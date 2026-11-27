@@ -15,14 +15,21 @@ const keepBytes = 1.5 * 1024 * 1024;
 const keptTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 /**
- * @param {{ onChange: () => void, onError: (message: string) => void, onPrepare?: (state: { done: number, total: number } | undefined) => void }} hooks
+ * @param {{ kept: { images: readonly AttachedImage[], keep: (images: readonly AttachedImage[]) => void }, onChange: () => void, onError: (message: string) => void, onPrepare?: (state: { done: number, total: number } | undefined) => void }} hooks —
+ *   kept: the images the box held when it was last shown, and where the ones it holds are kept as they change
+ *   (attachment-store.js): it is made again when its session is opened again
  */
-export function createAttachmentPicker({ onChange, onError, onPrepare }) {
+export function createAttachmentPicker({ kept, onChange, onError, onPrepare }) {
   const input = h('input', { attrs: { type: 'file', accept: 'image/*', multiple: '', hidden: '' } });
   const button = h('button', { className: 'composer-attach', title: 'Attach images', attrs: { type: 'button', 'aria-label': 'Attach images' } }, [icon('attach')]);
   const list = h('div', { className: 'composer-attachments', attrs: { hidden: '' } });
-  /** @type {AttachedImage[]} */
-  let images = [];
+  /** @type {readonly AttachedImage[]} */
+  let images = kept.images;
+  /** @param {readonly AttachedImage[]} now */
+  const hold = (now) => {
+    images = now;
+    kept.keep(now);
+  };
   /** Object URLs created for thumbnail previews, revoked once removed or cleared. @type {Map<AttachedImage, string>} */
   const previews = new Map();
   /** Thumbnail containers by image, so upload state updates without redrawing every thumbnail. @type {Map<AttachedImage, HTMLElement>} */
@@ -74,7 +81,7 @@ export function createAttachmentPicker({ onChange, onError, onPrepare }) {
         remove.addEventListener('click', () => {
           if (locked) return;
           revokePreview(image);
-          images = images.filter((other) => other !== image);
+          hold(images.filter((other) => other !== image));
           render();
           onChange();
         });
@@ -99,7 +106,7 @@ export function createAttachmentPicker({ onChange, onError, onPrepare }) {
         done++;
         if (ready === undefined) onError(`Could not read ${file.name} as an image.`);
         else {
-          images = [...images, { mediaType: ready.mediaType, blob: ready.blob, uploaded: undefined, partial: undefined }];
+          hold([...images, { mediaType: ready.mediaType, blob: ready.blob, uploaded: undefined, partial: undefined }]);
           render();
         }
         if (eligible.length > 1) onPrepare?.({ done, total: eligible.length });
@@ -111,6 +118,8 @@ export function createAttachmentPicker({ onChange, onError, onPrepare }) {
       onChange();
     }
   };
+  // the images kept for the box when it was shown before
+  render();
   button.addEventListener('click', () => input.click());
   input.addEventListener('change', () => {
     void add([...(input.files ?? [])]);
@@ -157,9 +166,10 @@ export function createAttachmentPicker({ onChange, onError, onPrepare }) {
     },
     clear() {
       for (const image of images) revokePreview(image);
-      images = [];
+      hold([]);
       render();
     },
+    // the box goes, its images stay kept for its session
     dispose() {
       for (const image of images) revokePreview(image);
       images = [];

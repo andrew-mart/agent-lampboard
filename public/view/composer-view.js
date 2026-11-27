@@ -13,6 +13,7 @@ import { createPhraseCount } from '../model/phrases.js';
 import { answerBlocks, sideAnswerMarkdown } from '../model/side-answer.js';
 import { completeCommand, parseCommands } from '../model/command-suggest.js';
 import { createAttachmentPicker } from './attachment-picker.js';
+import { createAttachmentStore } from './attachment-store.js';
 import { createPhraseBar } from './phrase-bar.js';
 import { createCommandMenu } from './command-menu.js';
 import { createDialogCard } from './dialog-card.js';
@@ -74,17 +75,18 @@ const noPhrases = { count: createPhraseCount(async () => []), shown: () => false
 
 /**
  * @param {string} sessionId
- * @param {{ agent: import('../model/composer.js').Agent, focusBox: 'when-ready' | 'no', placeOf: () => Ran | undefined, asides: import('./aside-store.js').AsideStore, onSent: (text: string) => void, phrases?: { count: import('../model/phrases.js').PhraseCount, shown: () => boolean, watch: (listener: () => void) => () => void }, onDialog: () => void, onAtPrompt?: (at: boolean) => void }} options —
+ * @param {{ agent: import('../model/composer.js').Agent, focusBox: 'when-ready' | 'no', placeOf: () => Ran | undefined, asides: import('./aside-store.js').AsideStore, attached?: import('./attachment-store.js').AttachmentStore, onSent: (text: string) => void, phrases?: { count: import('../model/phrases.js').PhraseCount, shown: () => boolean, watch: (listener: () => void) => () => void }, onDialog: () => void, onAtPrompt?: (at: boolean) => void }} options —
  *   agent: whose session; focusBox when-ready: the user opened the session, so the box takes the focus once the session can be written to; no:
  *   following the active session switched to it. placeOf: where the session ran in herdr, if known. asides:
- *   the side questions and answers of the page's sessions — one outlives the box it was asked in. onSent: a prompt the
+ *   the side questions and answers of the page's sessions — one outlives the box it was asked in. attached: the images
+ *   attached in the page's sessions' boxes — they outlive the box, as its text does; none given: this box's own. onSent: a prompt the
  *   session's terminal took — the feed shows it until Claude Code writes it down. phrases: the phrases sent most, in a
  *   row over the box (phrase-bar.js). onDialog: the terminal shows a dialog —
  *   a slash command sent may have opened it, /mcp, and it is written down only once the dialog does something, if ever;
  *   onAtPrompt: whether the agent is at its prompt now — idle and asking nothing, or closed — told as its state comes
  * @returns {{ element: HTMLElement, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working
  */
-export function createComposer(sessionId, { agent, focusBox, placeOf, asides, onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined }) {
+export function createComposer(sessionId, { agent, focusBox, placeOf, asides, attached = createAttachmentStore(), onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined }) {
   /** @type {import('../model/composer.js').Keyboard} */
   const keyboard = matchMedia('(pointer: coarse)').matches ? 'touch' : 'physical';
   const draftKey = `viewer.draft.${sessionId}`;
@@ -140,6 +142,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, on
     uploadCancel.hidden = !state.cancellable;
   };
   const attachments = createAttachmentPicker({
+    kept: { images: attached.get(sessionId), keep: (images) => attached.set(sessionId, images) },
     onChange: () => refreshButtons(),
     onError: (message) => say(message, 'error'),
     onPrepare: (state) => {

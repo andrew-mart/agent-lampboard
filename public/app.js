@@ -10,6 +10,7 @@ import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
 import { createComposer } from './view/composer-view.js';
 import { createAsideStore } from './view/aside-store.js';
+import { createAttachmentStore } from './view/attachment-store.js';
 import { listenForCopies } from './view/markdown-copy.js';
 import { commandOf } from './view/command-mentions.js';
 import { pointText } from './view/point-replies.js';
@@ -625,6 +626,8 @@ function createPage() {
   });
   /** The side questions (/btw) of the sessions opened: an answer outlives the session's box. */
   const asides = createAsideStore();
+  /** The images attached in the sessions' boxes: in a box again when its session is opened again. */
+  const attached = createAttachmentStore();
   /**
    * The herdr pane whose terminal the page shows (#/pane/<id>) instead of a session; sessionWhenOpened: the session in it
    * then — one Claude Code starts in it later takes the page to its feed.
@@ -1381,6 +1384,7 @@ function createPage() {
       agent,
       focusBox: followedTo === id ? 'no' : 'when-ready',
       asides,
+      attached,
       // a prompt the terminal took shows in the feed at once, until Claude Code writes it down
       onSent: (text) => view?.expectPrompt(text),
       // the phrases sent most, over the box — on or off as this device had it last
