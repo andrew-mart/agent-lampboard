@@ -65,7 +65,7 @@ const promptLine = (uuid, text) =>
 /**
  * A fake terminal sender: records calls, sends nothing to herdr.
  * @param {string} [takenBack] - the prompt Esc takes back into the box, as if Claude had not started on it
- * @param {string} [refused] - a prompt the terminal does not take
+ * @param {string | ((text: string) => boolean)} [refused] - a prompt the terminal does not take
  */
 function fakeComposer(takenBack, refused) {
   /** @type {string[][]} */
@@ -81,7 +81,8 @@ function fakeComposer(takenBack, refused) {
       /** @param {string} id @param {string} text @returns {Promise<import('../server/composer.js').SendOutcome>} */
       send: async (id, text) => {
         calls.push(['send', id, text]);
-        return text === refused ? { ok: false, error: 'not-typed' } : { ok: true, pane: 'w3D:p1' };
+        const rejected = typeof refused === 'function' ? refused(text) : text === refused;
+        return rejected ? { ok: false, error: 'not-typed' } : { ok: true, pane: 'w3D:p1' };
       },
       /** @param {string} id @param {string} text @returns {Promise<import('../server/composer.js').SendOutcome>} */
       sendNow: async (id, text) => {
@@ -147,7 +148,7 @@ const webWorkspace = {
 
 /**
  * @param {import('node:test').TestContext} t
- * @param {{ takenBack?: string, refused?: string, palette?: import('../public/model/palettes.js').Palette, publicAddresses?: readonly import('../server/app.js').PublicAddress[], sessionRunning?: boolean, editor?: 'set' | 'none', vscode?: import('../server/vscode.js').VsCode | undefined, codexRoot?: string | undefined, codexInUse?: boolean, chatgptUsage?: import('../public/model/usage.js').Usage | undefined, agyUsage?: import('../public/model/usage.js').Usage | undefined, agyModels?: readonly import('../public/model/agy-models.js').AgyModel[] | undefined, agy?: string | undefined, agyRewound?: { conversation: string, step: number, at: number } | undefined, sessionStatus?: import('../public/model/session-status.js').SessionStatus | undefined, statusRead?: Promise<unknown>, paneFolder?: string | undefined }} [options] - takenBack: see
+ * @param {{ takenBack?: string, refused?: string | ((text: string) => boolean), palette?: import('../public/model/palettes.js').Palette, publicAddresses?: readonly import('../server/app.js').PublicAddress[], sessionRunning?: boolean, editor?: 'set' | 'none', vscode?: import('../server/vscode.js').VsCode | undefined, codexRoot?: string | undefined, codexInUse?: boolean, chatgptUsage?: import('../public/model/usage.js').Usage | undefined, agyUsage?: import('../public/model/usage.js').Usage | undefined, agyModels?: readonly import('../public/model/agy-models.js').AgyModel[] | undefined, agy?: string | undefined, agyRewound?: { conversation: string, step: number, at: number } | undefined, sessionStatus?: import('../public/model/session-status.js').SessionStatus | undefined, statusRead?: Promise<unknown>, paneFolder?: string | undefined }} [options] - takenBack: see
  *   fakeComposer; refused: a prompt the terminal does not take; palette, publicAddresses: what the viewer is started with; sessionRunning: whether Claude Code has the
  *   session open; editor: whether the viewer opens files in an editor — the files it is asked to open are recorded;
  *   vscode: VS Code's web server behind /vscode/; codexRoot: Codex's sessions folder; codexInUse: whether Codex has a
@@ -1529,6 +1530,215 @@ test('upload_Should_ServeOnlyImagesTheViewerSaved', async (t) => {
   const statuses = await Promise.all(['/api/upload/..%2Foutside.png', '/api/upload/missing.png', '/api/upload/notes.txt'].map(async (path) => (await fetch(`${base}${path}`)).status));
 
   assert.deepEqual(statuses, [404, 404, 404]);
+});
+
+test('uploadImage_Should_SaveBinaryImagesIndividually_And_RouteLargeImageBatchesThroughPromptFile', async (t) => {
+  const { port, base, calls } = await withServer(t);
+  /** @type {string[]} */
+  const names = [];
+  for (let i = 0; i < 12; i++) {
+    const response = await fetch(`${base}/api/upload`, {
+      method: 'POST',
+      headers: { Origin: `http://127.0.0.1:${port}`, 'X-Viewer': '1', 'Content-Type': 'image/png' },
+      body: pngBytes,
+    });
+    assert.equal(response.status, 200);
+    const json = await response.json();
+    assert.equal(json.ok, true);
+    assert.equal(typeof json.name, 'string');
+    names.push(json.name);
+  }
+
+  // Small batch (<= 10 images and <= 1024 bytes) still goes directly into the terminal
+  const smallResponse = await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: 'Check 2 pages', uploads: names.slice(0, 2) }));
+  assert.equal(smallResponse.status, 200);
+  const smallTyped = calls[0]?.[2] ?? '';
+  const smallLines = smallTyped.split('\n');
+  assert.equal(smallLines[0], 'Check 2 pages');
+  assert.equal(smallLines[2], 'Attached images:');
+  assert.deepEqual(
+    smallLines.slice(3).map((filePath) => basename(filePath)),
+    names.slice(0, 2),
+  );
+  assert.deepEqual(await readFile(smallLines[3] ?? ''), pngBytes);
+
+  // Large batch (> 10 images) automatically goes through a prompt file so terminal input never overflows or scrambles paths
+  const largeResponse = await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: 'Check all 12 pages', uploads: names }));
+  assert.equal(largeResponse.status, 200);
+  const largeTyped = calls[1]?.[2] ?? '';
+  assert.ok(Buffer.byteLength(largeTyped) <= 1024, `expected short prompt-file line, got ${Buffer.byteLength(largeTyped)} bytes`);
+  assert.ok(largeTyped.includes('12 attached images'), `expected image count in prompt-file line, got: ${largeTyped}`);
+  const largePromptFile = /file (\S+\.md)/.exec(largeTyped)?.[1];
+  assert.ok(largePromptFile !== undefined, `expected prompt file path in: ${largeTyped}`);
+  const largeSaved = (await readFile(largePromptFile, 'utf8')).split('\n');
+  assert.equal(largeSaved[0], 'Check all 12 pages');
+  assert.equal(largeSaved[2], 'Attached images:');
+  assert.deepEqual(
+    largeSaved.slice(3).map((filePath) => basename(filePath)),
+    names,
+  );
+
+  // Even a single image whose combined prompt exceeds 1024 bytes goes through a prompt file
+  const longText = 'Explain every line in detail. '.repeat(40).trim();
+  const longResponse = await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: longText, uploads: names.slice(0, 1) }));
+  assert.equal(longResponse.status, 200);
+  const longTyped = calls[2]?.[2] ?? '';
+  assert.ok(Buffer.byteLength(longTyped) <= 1024, `expected short prompt-file line, got ${Buffer.byteLength(longTyped)} bytes`);
+  assert.ok(longTyped.includes('1 attached image'), `expected singular image count, got: ${longTyped}`);
+  const longPromptFile = /file (\S+\.md)/.exec(longTyped)?.[1];
+  assert.ok(longPromptFile !== undefined, `expected prompt file path in: ${longTyped}`);
+  const longSaved = (await readFile(longPromptFile, 'utf8')).split('\n');
+  assert.equal(longSaved[0], longText);
+  assert.equal(longSaved[2], 'Attached images:');
+  assert.equal(basename(longSaved[3] ?? ''), names[0]);
+});
+
+test('uploadImage_Should_RejectBadRequests_And_SendShouldReportMissingUploadsWithoutDeletingOnRefusal', async (t) => {
+  const { port, base, calls } = await withServer(t, { refused: (/** @type {string} */ text) => text.startsWith('Refuse me') });
+  const noViewer = await fetch(`${base}/api/upload`, {
+    method: 'POST',
+    headers: { Origin: `http://127.0.0.1:${port}`, 'Content-Type': 'image/png' },
+    body: pngBytes,
+  });
+  const svgType = await fetch(`${base}/api/upload`, {
+    method: 'POST',
+    headers: { Origin: `http://127.0.0.1:${port}`, 'X-Viewer': '1', 'Content-Type': 'image/svg+xml' },
+    body: Buffer.from('<svg/>'),
+  });
+  const emptyBody = await fetch(`${base}/api/upload`, {
+    method: 'POST',
+    headers: { Origin: `http://127.0.0.1:${port}`, 'X-Viewer': '1', 'Content-Type': 'image/png' },
+    body: Buffer.alloc(0),
+  });
+  const badName = await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: 'Look', uploads: ['../outside.png'] }));
+  const missing = await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: 'Look', uploads: ['20261126_000000-deadbeef.png'] }));
+  const missingJson = JSON.parse(missing.body);
+
+  // Pre-uploaded image stays on disk even if /api/send is refused by the terminal, so retry does not re-upload it
+  const uploaded = await fetch(`${base}/api/upload`, {
+    method: 'POST',
+    headers: { Origin: `http://127.0.0.1:${port}`, 'X-Viewer': '1', 'Content-Type': 'image/png' },
+    body: pngBytes,
+  });
+  const { name } = await uploaded.json();
+  const refusedSend = await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: 'Refuse me', uploads: [name] }));
+  const stillThere = await fetch(`${base}/api/upload/${name}`);
+  const retriedSend = await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: 'Accept me', uploads: [name] }));
+
+  assert.deepEqual(
+    {
+      noViewer: noViewer.status,
+      svgType: svgType.status,
+      emptyBody: emptyBody.status,
+      badName: badName.status,
+      missingStatus: missing.status,
+      missingJson,
+      refusedOutcome: JSON.parse(refusedSend.body),
+      stillThere: stillThere.status,
+      retriedOutcome: JSON.parse(retriedSend.body),
+      calls: calls.length,
+    },
+    {
+      noViewer: 403,
+      svgType: 400,
+      emptyBody: 400,
+      badName: 400,
+      missingStatus: 409,
+      missingJson: { ok: false, error: 'missing-uploads', missing: ['20261126_000000-deadbeef.png'] },
+      refusedOutcome: { ok: false, error: 'not-typed' },
+      stillThere: 200,
+      retriedOutcome: { ok: true, pane: 'w3D:p1' },
+      calls: 2,
+    },
+  );
+});
+
+test('uploadImage_Should_AssembleMultiChunkUpload_HidePartialFiles_And_RecoverOffsetMismatch', async (t) => {
+  const { port, base, root } = await withServer(t);
+  const total = 700 * 1024;
+  const payload = Buffer.alloc(total);
+  for (let i = 0; i < total; i++) payload[i] = i % 251;
+  pngBytes.copy(payload, 0);
+  const chunkSize = 256 * 1024;
+  const uploadId = 'chunked-test-01';
+  const headers = { Origin: `http://127.0.0.1:${port}`, 'X-Viewer': '1', 'Content-Type': 'image/png' };
+  /** @param {number} offset @param {Uint8Array<ArrayBuffer>} slice */
+  const sendChunk = (offset, slice) =>
+    fetch(`${base}/api/upload?id=${uploadId}&offset=${offset}&total=${total}`, { method: 'POST', headers, body: slice });
+
+  const bytes = new Uint8Array(payload);
+  const first = await sendChunk(0, bytes.slice(0, chunkSize));
+  const firstJson = await first.json();
+  const hiddenPartial = await fetch(`${base}/api/upload/.part-${uploadId}.png`);
+  // Client resends wrong offset (e.g. lost reply): server reports exact bytes on disk via 409
+  const mismatch = await sendChunk(100, bytes.slice(100, 200));
+  const mismatchJson = await mismatch.json();
+  const second = await sendChunk(chunkSize, bytes.slice(chunkSize, chunkSize * 2));
+  const secondJson = await second.json();
+  const third = await sendChunk(chunkSize * 2, bytes.slice(chunkSize * 2));
+  const thirdJson = await third.json();
+  // Retrying the final chunk after a dropped 200 ACK returns the same finalized name idempotently
+  const replayFinal = await sendChunk(chunkSize * 2, bytes.slice(chunkSize * 2));
+  const replayFinalJson = await replayFinal.json();
+
+  assert.equal(first.status, 200);
+  assert.deepEqual(firstJson, { ok: true, done: false, received: chunkSize });
+  assert.equal(hiddenPartial.status, 404);
+  assert.equal(mismatch.status, 409);
+  assert.deepEqual(mismatchJson, { ok: false, error: 'offset-mismatch', received: chunkSize });
+  assert.equal(second.status, 200);
+  assert.deepEqual(secondJson, { ok: true, done: false, received: chunkSize * 2 });
+  assert.equal(third.status, 200);
+  assert.equal(thirdJson.ok, true);
+  assert.equal(thirdJson.done, true);
+  assert.equal(typeof thirdJson.name, 'string');
+  assert.equal(replayFinal.status, 200);
+  assert.deepEqual(replayFinalJson, thirdJson);
+
+  const served = await fetch(`${base}/api/upload/${thirdJson.name}`);
+  assert.equal(served.status, 200);
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()), payload);
+  const files = await readdir(join(root, 'uploads'));
+  assert.deepEqual(files, [thirdJson.name]);
+});
+
+test('uploadImage_Should_RejectInvalidChunkParameters_And_OversizedChunks', async (t) => {
+  const { port, base } = await withServer(t);
+  const headers = { Origin: `http://127.0.0.1:${port}`, 'X-Viewer': '1', 'Content-Type': 'image/png' };
+  /** @param {string} query @param {Uint8Array<ArrayBuffer>} body */
+  const send = (query, body) => fetch(`${base}/api/upload?${query}`, { method: 'POST', headers, body });
+  const sample = new Uint8Array(pngBytes);
+
+  const badId = await send('id=../evil&offset=0&total=100', sample);
+  const missingOffset = await send('id=valid-id-01&total=100', sample);
+  const totalTooBig = await send(`id=valid-id-02&offset=0&total=${16 * 1024 * 1024}`, sample);
+  const offsetPastEnd = await send('id=valid-id-03&offset=100&total=100', sample);
+  const exceedsTotal = await send('id=valid-id-04&offset=0&total=4', new Uint8Array(10));
+  const chunkTooBig = await send(`id=valid-id-05&offset=0&total=${2 * 1024 * 1024}`, new Uint8Array(1024 * 1024 + 1));
+  const missingPart = await send('id=valid-id-06&offset=50&total=200', new Uint8Array(50));
+
+  assert.deepEqual(
+    {
+      badId: badId.status,
+      missingOffset: missingOffset.status,
+      totalTooBig: totalTooBig.status,
+      offsetPastEnd: offsetPastEnd.status,
+      exceedsTotal: exceedsTotal.status,
+      chunkTooBig: chunkTooBig.status,
+      missingPartStatus: missingPart.status,
+      missingPartBody: await missingPart.json(),
+    },
+    {
+      badId: 400,
+      missingOffset: 400,
+      totalTooBig: 413,
+      offsetPastEnd: 400,
+      exceedsTotal: 400,
+      chunkTooBig: 413,
+      missingPartStatus: 409,
+      missingPartBody: { ok: false, error: 'offset-mismatch', received: 0 },
+    },
+  );
 });
 
 /** @param {string} uuid @param {string} parentUuid @param {string} text */
