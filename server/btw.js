@@ -100,8 +100,22 @@ export function sidePanel(screen, question) {
   if (body.some((line) => /^\s*\S\s+Answering…\s*$/.test(line))) return { state: 'answering' };
   // The panel pads its lines with a blank line above and below. A blank line of the answer itself at the edge of the
   // view is inside the next view: the views overlap by all but three lines.
-  const width = [...(lines[top] ?? '')].length - answerIndent;
-  return { state: 'answered', lines: withoutBlankEnds(body.map((line) => line.trimEnd().replace(/^ {1,6}/, ''))), width };
+  const columns = [...(lines[top] ?? '')].length;
+  return { state: 'answered', lines: withoutBlankEnds(body.map((line) => withoutScrollMark(line, columns).replace(/^ {1,6}/, ''))), width: columns - answerIndent };
+}
+
+/** How Claude Code 2.1.332 marks the view of a panel scrolled through: ↑ with more above, ↓ with more below. */
+const scrollMark = /\s+[↑↓]$/;
+
+/**
+ * A line of the panel without the mark of its view's edge — in the terminal's last column, past the answer — and
+ * without the spaces at its end.
+ * @param {string} line
+ * @param {number} columns — the terminal's width, as the panel's top edge spans it
+ */
+function withoutScrollMark(line, columns) {
+  const trimmed = line.trimEnd();
+  return [...trimmed].length === columns && scrollMark.test(trimmed) ? trimmed.replace(scrollMark, '') : trimmed;
 }
 
 /**

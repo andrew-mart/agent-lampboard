@@ -7,12 +7,14 @@ import { driveBtw, readBtw, sidePanel } from '../server/btw.js';
  * the side questions asked before listed over it, one line each: "Answering…" for a few looks, then the answer
  * `height` lines at a time, indented and with a blank line above and below, as Claude Code draws it; ↓ scrolls it by three
  * lines, Esc closes it.
- * @param {{ answer: readonly string[], height?: number, answeringLooks?: number, box?: string, asks?: boolean, columns?: number, before?: readonly string[], open?: boolean }} side —
+ * @param {{ answer: readonly string[], height?: number, answeringLooks?: number, box?: string, asks?: boolean, columns?: number, before?: readonly string[], open?: boolean, marks?: boolean }} side —
  *   box: text in the prompt box before the question; asks: false — Enter leaves the question in the box, as with a
  *   conversation that has nothing in it yet; columns: the terminal's width, the panel's top edge spans it; before: the
- *   side questions asked before; open: the panel of the last of them left open in the terminal
+ *   side questions asked before; open: the panel of the last of them left open in the terminal; marks: the view's edges
+ *   marked in the terminal's last column, as Claude Code 2.1.332 does — ↑ on its first line with more above, ↓ on its
+ *   last with more below
  */
-function fakeClaude({ answer, height = 5, answeringLooks = 2, box = '', asks = true, columns = 80, before = [], open = false }) {
+function fakeClaude({ answer, height = 5, answeringLooks = 2, box = '', asks = true, columns = 80, before = [], open = false, marks = false }) {
   const last = before.at(-1);
   /** @type {{ box: string, typed: string[], keys: string[], asked: string[], overlay: { question: string, looksLeft: number, scroll: number } | undefined }} */
   const state = { box, typed: [], keys: [], asked: [...before], overlay: open && last !== undefined ? { question: last, looksLeft: 0, scroll: 0 } : undefined };
@@ -27,6 +29,10 @@ function fakeClaude({ answer, height = 5, answeringLooks = 2, box = '', asks = t
       return [...above, '▔'.repeat(columns), '', ...asked, '      ✽ Answering…', '    Esc to close'].join('\n');
     }
     const shown = answer.slice(overlay.scroll, overlay.scroll + height).map((line) => (line === '' ? '' : `      ${line}`));
+    /** @param {number} at @param {string} arrow */
+    const mark = (at, arrow) => shown.splice(at, 1, `${(shown[at] ?? '').padEnd(columns - 1)}${arrow}`);
+    if (marks && overlay.scroll > 0) mark(0, '↑');
+    if (marks && overlay.scroll + height < answer.length) mark(shown.length - 1, '↓');
     return [...above, '▔'.repeat(columns), '', ...asked, '', ...shown, '', footer].join('\n');
   };
   /** @type {import('../server/claude-screen.js').Terminal} */
@@ -78,6 +84,16 @@ test('driveBtw_Should_AskInTerminal_And_GiveWholeAnswerScrolledThrough_And_Close
 
   assert.deepEqual(outcome, { ok: true, answer: answer.join('\n') });
   assert.deepEqual({ typed: claude.state.typed, open: claude.state.overlay !== undefined, box: claude.state.box }, { typed: [`/btw ${question}`], open: false, box: '' });
+});
+
+// Claude Code 2.1.332 marks the panel's view in the terminal's last column — ↑ with more above, ↓ with more below: the
+// marks are no part of the answer, and the views scrolled through still join
+test('driveBtw_Should_GiveWholeAnswer_When_PanelMarksItsScrolledEdgesWithArrows', async () => {
+  const claude = fakeClaude({ answer, marks: true });
+
+  const outcome = await driveBtw(claude.terminal, { question, wait: noWait });
+
+  assert.deepEqual(outcome, { ok: true, answer: answer.join('\n') });
 });
 
 // A draft typed in the terminal would run into the question: the box is left as it is
