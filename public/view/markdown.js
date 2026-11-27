@@ -5,7 +5,7 @@ import hljs from 'highlight.js';
 import { Marked } from 'marked';
 import { splitLineNumbers } from '../model/code-gutter.js';
 import { h } from './dom.js';
-import { linkFileRefs } from './file-links.js';
+import { linkFileRefs, putCaptionInPlaceOf } from './file-links.js';
 import { icon } from './icons.js';
 
 // a line break in an answer is a line break, as the terminal shows it — not a space within the paragraph
@@ -130,10 +130,10 @@ export function renderMarkdown(source) {
     link.rel = 'noopener noreferrer';
   }
   linkFileRefs(fragment);
-  // A heading that is nothing but a file path names the code below it: it is shown as a caption, not as a heading.
+  // A heading that is nothing but a file path names the code below it: a caption line, not a heading.
   for (const heading of fragment.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
     const links = heading.querySelectorAll('a.file-link');
-    if (links.length === 1 && heading.textContent?.trim() === links[0]?.textContent?.trim()) heading.classList.add('file-caption');
+    if (links.length === 1 && heading.textContent?.trim() === links[0]?.textContent?.trim()) putCaptionInPlaceOf(heading);
   }
   for (const code of fragment.querySelectorAll('pre > code')) {
     const language = /language-([\w+-]+)/.exec(code.className)?.[1];
@@ -266,7 +266,9 @@ export function codeFrame(pre, text, language) {
     });
   });
   const wrap = h('button', { className: 'code-wrap', attrs: { type: 'button' } }, [icon('wrap')]);
-  const bar = h('div', { className: 'code-bar' }, [h('span', { text: language ?? '' }), h('span', { className: 'code-tools' }, [wrap, copy])]);
+  // the language named by the page's style, not as text: a copy of the answer takes no line of it (style.css)
+  const named = h('span', { className: 'code-language', attrs: { 'data-language': language ?? '' } });
+  const bar = h('div', { className: 'code-bar' }, [named, h('span', { className: 'code-tools' }, [wrap, copy])]);
   const frame = h('div', { className: 'code-frame' }, [bar, pre]);
   /** @param {boolean} wrapped */
   const showWrapped = (wrapped) => {

@@ -88,6 +88,26 @@ test('copySelection_Should_CopyFeedSelectionAsMarkdown_WhenAsked_AndLeaveTheRest
   ]);
 });
 
+// Copied as markdown, an answer goes to a paste that takes formatting — Typora — as its own HTML: no bar over the code,
+// no column of line numbers, no buttons; the path over a fragment a line of text there and in the markdown
+test('copySelection_Should_CopyAnswersOwnHtml_WithoutPagesParts', () => {
+  const thread = window.document.createElement('div');
+  thread.className = 'thread';
+  thread.append(renderMarkdown('### D:/dev/app/cart.js:9\n```js\n  9  function total(cart) {\n 10    return 0;\n```'));
+  window.document.body.replaceChildren(thread);
+  window.getSelection()?.selectAllChildren(thread);
+  /** @type {Record<string, string>} */
+  const data = {};
+  copySelection({ clipboardData: { setData: (type, value) => void (data[type] = value) }, preventDefault: () => undefined }, 'markdown');
+  const pasted = window.document.createElement('div');
+  pasted.innerHTML = data['text/html'] ?? '';
+
+  assert.deepEqual(
+    { pageParts: pasted.querySelectorAll('.code-bar, .gutter, button, svg').length, caption: pasted.querySelector('.file-caption')?.tagName, code: pasted.querySelector('pre code')?.textContent, text: data['text/plain'] },
+    { pageParts: 0, caption: 'P', code: 'function total(cart) {\n  return 0;', text: 'D:/dev/app/cart.js:9\n\n```js\nfunction total(cart) {\n  return 0;\n```' },
+  );
+});
+
 // Ctrl+C copies from the feed as the reader set it — the browser's own copy unless markdown was asked for — and
 // Ctrl+Shift+C as markdown whatever the setting, in any keyboard layout; in a text field Ctrl+Shift+C is the field's
 test('listenForCopies_Should_CopyFeedAsMarkdownOnCtrlShiftC_AndAsSetOnCtrlC', () => {

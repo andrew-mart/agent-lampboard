@@ -7,7 +7,10 @@
  * The page's own parts inside an answer, not the answer's: a 👉 made a button is the answer's (point-replies.js), and so
  * is a command it names (command-mentions.js).
  */
-const notTheAnswer = 'button:not(.point-reply):not(.command-mention), svg, .code-bar, .gutter, .icon, .bookmark-flag, .table-tools, [aria-hidden="true"]';
+const pageParts = 'button:not(.point-reply):not(.command-mention), .code-bar, .gutter, .icon, .bookmark-flag, .table-tools';
+
+/** What the answer's text leaves out: the page's own parts, and what is drawn for the eye alone. */
+const notTheAnswer = `${pageParts}, svg, [aria-hidden="true"]`;
 
 /**
  * @param {Node} root — an answer, or a part of the feed the reader selected (a Range's contents)
@@ -183,7 +186,8 @@ function tableOf(table) {
 
 /**
  * A copy of what is selected in the feed or a side answer goes as markdown — the formatting as well, for a paste that
- * takes it — when asked for; anywhere else the browser copies as it does.
+ * takes it, as the answer's own HTML without the page's parts — when asked for; anywhere else the browser copies as it
+ * does.
  * @param {{ clipboardData: Pick<DataTransfer, 'setData'> | null, preventDefault: () => void }} event — the copy event
  * @param {'markdown' | 'plain'} as
  */
@@ -198,6 +202,7 @@ export function copySelection(event, as) {
   const holder = document.createElement('div');
   holder.append(range.cloneContents());
   event.clipboardData.setData('text/plain', markdownOf(holder));
+  for (const part of holder.querySelectorAll(pageParts)) part.remove();
   event.clipboardData.setData('text/html', holder.innerHTML);
   event.preventDefault();
 }

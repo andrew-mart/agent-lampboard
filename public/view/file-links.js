@@ -55,9 +55,20 @@ async function linkWholeWhereFound(offered) {
     markFileLink(link, longer);
     const heading = link.closest('h1, h2, h3, h4, h5, h6');
     if (heading !== null && heading.querySelectorAll('a.file-link').length === 1 && heading.textContent?.trim() === longer.text.trim()) {
-      heading.classList.add('file-caption');
+      putCaptionInPlaceOf(heading);
     }
   }
+}
+
+/**
+ * A heading that is nothing but a file path names the code under it: a line of text in its place — the same to the eye
+ * (style.css: .file-caption), and no heading where it is copied to.
+ * @param {Element} heading
+ */
+export function putCaptionInPlaceOf(heading) {
+  const caption = h('p', { className: 'file-caption' });
+  caption.append(...heading.childNodes);
+  heading.replaceWith(caption);
 }
 
 /**

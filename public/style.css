@@ -3454,8 +3454,8 @@ input.herdr-row-name.failed {
   margin: 0 0 0.9em;
 }
 
-/* A heading that is only a file path (### path:line) is the caption of the code below it, not a heading.
-   The second selector outweighs the headings of answers. */
+/* A heading that is only a file path (### path:line) is the caption of the code below it: a line of text (markdown.js),
+   no heading where the answer is copied to. The second selector outweighs the paragraphs of answers. */
 .md .file-caption,
 .md.answer .file-caption {
   margin: 1.1em 0 0.4em;
@@ -3485,6 +3485,11 @@ input.herdr-row-name.failed {
   background: var(--bg-code-bar);
   color: var(--text-3);
   font: 12px/1 var(--font-ui);
+}
+
+/* the code's language, drawn from its attribute: not text of the page, so a copy of the answer takes no line of it */
+.code-language::before {
+  content: attr(data-language);
 }
 
 .copy {

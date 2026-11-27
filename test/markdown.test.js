@@ -15,12 +15,16 @@ const html = (fragment) => {
   return holder;
 };
 
+// The code's language named over it — drawn by the page, not text of it: copied, the code takes no extra line "bash"
 test('renderMarkdown_Should_WrapCodeBlockIntoFrameWithLanguage', () => {
   const holder = html(renderMarkdown('Text\n\n```bash\nls -la\n```\n\nAfter'));
 
   const frame = holder.querySelector('.code-frame');
   assert.ok(frame);
-  assert.equal(frame.querySelector('.code-bar span')?.textContent, 'bash');
+  assert.deepEqual(
+    { language: frame.querySelector('.code-bar .code-language')?.getAttribute('data-language'), barText: frame.querySelector('.code-bar')?.textContent },
+    { language: 'bash', barText: '' },
+  );
   assert.equal(frame.querySelector('pre code')?.textContent, 'ls -la\n');
   assert.deepEqual(
     [...holder.children].map((child) => child.tagName),
@@ -73,7 +77,7 @@ const fileLinks = (holder) =>
   }));
 
 test('renderMarkdown_Should_TurnFilePathsInTextHeadingsAndInlineCodeIntoLinks', () => {
-  const holder = html(renderMarkdown('### D:/dev/x/a.cs:41\n\nSee D:/dev/x/b.js:7-9 and `D:\\dev\\x\\c.md`'));
+  const holder = html(renderMarkdown('### Changes in D:/dev/x/a.cs:41\n\nSee D:/dev/x/b.js:7-9 and `D:\\dev\\x\\c.md`'));
 
   assert.deepEqual(fileLinks(holder), [
     { text: 'D:/dev/x/a.cs:41', path: 'D:/dev/x/a.cs', line: '41', inside: 'H3' },
@@ -104,15 +108,17 @@ test('renderMarkdown_Should_OpenFileUrlLinksInPanel', () => {
   ]);
 });
 
-test('renderMarkdown_Should_MakeHeadingOfJustFilePathCaptionOverCode', () => {
+// A heading of nothing but a file path names the code under it: a caption, a line of text — copied elsewhere, to Typora,
+// it is no big heading — while other headings stay headings
+test('renderMarkdown_Should_MakeHeadingOfJustFilePathCaptionLineOverCode', () => {
   const holder = html(renderMarkdown('### D:/dev/app/server/rewind.js:131\n```js\nawait keys();\n```\n\n### Results\n\n### Changes in D:/dev/app/a.js'));
 
-  const headings = [...holder.querySelectorAll('h3')].map((heading) => [heading.textContent, heading.classList.contains('file-caption')]);
+  const blocks = [...holder.querySelectorAll('h3, .file-caption')].map((block) => [block.tagName, block.textContent, block.classList.contains('file-caption')]);
 
-  assert.deepEqual(headings, [
-    ['D:/dev/app/server/rewind.js:131', true],
-    ['Results', false],
-    ['Changes in D:/dev/app/a.js', false],
+  assert.deepEqual(blocks, [
+    ['P', 'D:/dev/app/server/rewind.js:131', true],
+    ['H3', 'Results', false],
+    ['H3', 'Changes in D:/dev/app/a.js', false],
   ]);
 });
 
@@ -216,8 +222,8 @@ test('renderMarkdown_Should_LinkPathThroughFolderWithSpaces_WhenViewerFindsTheFi
 });
 
 // A heading whose entire text is a path with spaces in both folder and file name expands once the viewer confirms the
-// file exists, keeping its line number and turning the heading into a file-caption
-test('renderMarkdown_Should_ExpandSpacedPathInHeading_AndMarkAsFileCaption', async (t) => {
+// file exists, keeping its line number and turning the heading into a caption line
+test('renderMarkdown_Should_ExpandSpacedPathInHeading_AndMakeItCaptionLine', async (t) => {
   const target = 'D:/work/docs/reports/2025-04 - итоги/2025-04 - итоги.md';
   const before = globalThis.fetch;
   Object.assign(globalThis, {
@@ -227,23 +233,25 @@ test('renderMarkdown_Should_ExpandSpacedPathInHeading_AndMarkAsFileCaption', asy
 
   const holder = html(renderMarkdown(`### ${target}:18\n\n\`\`\`markdown\n18 - note\n\`\`\``));
   await new Promise((resolve) => setTimeout(resolve, 0));
-  const heading = holder.querySelector('h3');
-  const link = heading?.querySelector('a.file-link');
+  const caption = holder.querySelector('.file-caption');
+  const link = caption?.querySelector('a.file-link');
 
   assert.deepEqual(
     {
-      caption: heading?.classList.contains('file-caption'),
+      caption: caption?.tagName,
+      headings: holder.querySelectorAll('h3').length,
       text: link?.textContent,
       path: link?.getAttribute('data-path'),
       line: link?.getAttribute('data-line'),
-      headingText: heading?.textContent,
+      captionText: caption?.textContent,
     },
     {
-      caption: true,
+      caption: 'P',
+      headings: 0,
       text: `${target}:18`,
       path: target,
       line: '18',
-      headingText: `${target}:18`,
+      captionText: `${target}:18`,
     },
   );
 });
