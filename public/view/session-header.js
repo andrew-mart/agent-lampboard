@@ -145,8 +145,8 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
 }
 
 /**
- * @param {{ sessionId: string, place: SessionPlace | undefined, currentBranch: () => Promise<string | undefined>, tables: SessionTables, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], details: readonly HTMLElement[], modelControl?: { trigger: HTMLButtonElement, panel: HTMLElement } }} parts
- *   sessionId — the agent's id of the session, as its transcript is named;
+ * @param {{ sessionId: string, agent: import('../model/composer.js').Agent, place: SessionPlace | undefined, currentBranch: () => Promise<string | undefined>, tables: SessionTables, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], details: readonly HTMLElement[], modelControl?: { trigger: HTMLButtonElement, panel: HTMLElement } }} parts
+ *   sessionId — the agent's id of the session, as its transcript is named; agent — whose session it is;
  *   currentBranch — the branch checked out in the session's folder now (the transcript keeps the one it saw first);
  *   tables — how this session shows its tables, chosen in the details;
  *   leading — before the title (the session list's drawer button); navigation — buttons that always stay in view;
@@ -158,7 +158,7 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
  *   ones as the details are drawn anew; modelControl — interactive model & effort trigger and popover (agy), replacing
  *   the read-only model chip while active
  */
-export function createSessionHeader({ sessionId, place, currentBranch, tables, leading, navigation, folds, tools, rare, rareOpeners, details: ownRows, modelControl }) {
+export function createSessionHeader({ sessionId, agent, place, currentBranch, tables, leading, navigation, folds, tools, rare, rareOpeners, details: ownRows, modelControl }) {
   /** @type {SessionMeta} */
   let meta = {};
   let where = place;
@@ -170,7 +170,7 @@ export function createSessionHeader({ sessionId, place, currentBranch, tables, l
     document.title = `${frame.title.textContent} — Agent Lampboard`;
     const gauge = meta.model === undefined || meta.contextTokens === undefined ? undefined : contextGauge({ model: meta.model, tokens: meta.contextTokens, extended: meta.extendedContext === true, window: meta.contextWindow });
     frame.facts.replaceChildren(...factChips({ sessionId, cwd: where?.cwd, branch, meta, gauge, modelTrigger: modelControl?.trigger }), frame.detailsToggle);
-    frame.details.replaceChildren(...detailRows({ sessionId, cwd: where?.cwd, branch, meta, gauge }), ...tablesRow(tables, render), ...ownRows);
+    frame.details.replaceChildren(...detailRows({ sessionId, agent, cwd: where?.cwd, branch, meta, gauge }), ...tablesRow(tables, render), ...ownRows);
   };
 
   const frame = createHeaderFrame({
@@ -361,11 +361,12 @@ function ring(share) {
 }
 
 /**
- * The details: full path, branch, model, context used and left, cost, the session's id.
- * @param {Facts} facts
+ * The details: full path, branch, model, context used and left, cost, the session's id — and a reference to the
+ * session naming its agent.
+ * @param {Facts & { agent: import('../model/composer.js').Agent }} facts — agent: whose session it is
  * @returns {HTMLElement[]}
  */
-function detailRows({ sessionId, cwd, branch, meta, gauge }) {
+function detailRows({ sessionId, agent, cwd, branch, meta, gauge }) {
   /** @type {[string, (string | HTMLElement)[]][]} */
   const rows = [];
   if (cwd !== undefined) rows.push(['Folder', [h('code', { text: cwd })]]);
@@ -373,20 +374,28 @@ function detailRows({ sessionId, cwd, branch, meta, gauge }) {
   if (meta.model !== undefined) rows.push(['Model', [`${modelName(meta.model)}${meta.effort === undefined ? '' : ` · effort ${meta.effort}`}`]]);
   if (gauge !== undefined) rows.push(['Context', contextDetail(gauge)]);
   if (meta.costUsd !== undefined) rows.push(['Cost', [`$${meta.costUsd.toFixed(2)}`]]);
-  rows.push(['Session', [h('code', { text: sessionId }), copyIdButton(sessionId)]]);
+  const reference = copyButton({ text: `${referenceNames[agent]} ${sessionId}`, label: 'Copy a reference to this session for another agent', shown: 'links' });
+  rows.push(['Session', [h('code', { text: sessionId }), copyButton({ text: sessionId, label: 'Copy the session id', shown: 'copy' }), reference]]);
   return rows.flatMap(([label, value]) => [h('dt', { text: label }), h('dd', {}, value)]);
 }
 
 /**
- * Copies the session's id; a tick for a moment once it is copied.
- * @param {string} sessionId
+ * How a session is named to another agent, its id after it: the reference copied from the details, for one agent's
+ * session to be told of another's.
+ * @type {Readonly<Record<import('../model/composer.js').Agent, string>>}
  */
-function copyIdButton(sessionId) {
-  const button = h('button', { className: 'icon-button head-copy', title: 'Copy the session id', attrs: { type: 'button', 'aria-label': 'Copy the session id' } }, [icon('copy')]);
+const referenceNames = { claude: 'claude code', codex: 'codex', agy: 'agy' };
+
+/**
+ * Copies a text — the session's id, a reference to the session — telling it on hover; a tick for a moment once copied.
+ * @param {{ text: string, label: string, shown: 'copy' | 'links' }} what — label: what it does; shown: its icon
+ */
+function copyButton({ text, label, shown }) {
+  const button = h('button', { className: 'icon-button head-copy', title: `${label}: ${text}`, attrs: { type: 'button', 'aria-label': label } }, [icon(shown)]);
   button.addEventListener('click', () => {
-    void navigator.clipboard.writeText(sessionId).then(() => {
+    void navigator.clipboard.writeText(text).then(() => {
       button.replaceChildren(icon('check'));
-      setTimeout(() => button.replaceChildren(icon('copy')), 1500);
+      setTimeout(() => button.replaceChildren(icon(shown)), 1500);
     });
   });
   return button;

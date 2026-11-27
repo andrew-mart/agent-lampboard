@@ -22,8 +22,9 @@ const { createPaneHeader, createSessionHeader } = await import('../public/view/s
 /**
  * A session's header, with no folder or branch known yet and nothing around it.
  * @param {string} sessionId
+ * @param {import('../public/model/composer.js').Agent} [agent]
  */
-const headerOf = (sessionId) => createSessionHeader({ sessionId, place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [] });
+const headerOf = (sessionId, agent = 'claude') => createSessionHeader({ sessionId, agent, place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [] });
 
 // On a narrow screen the buttons used less there fold into the view menu, as its first group — the words of what they do
 // beside them, as the view buttons have — and come back to their places, in their order, once the screen is wide; one of
@@ -49,7 +50,7 @@ test('sessionHeader_Should_FoldLessUsedButtonsIntoViewMenu_OnNarrowScreen_AndBac
   const keep = button('keep');
   const vscode = button('vscode');
   const activity = button('activity');
-  const header = createSessionHeader({ sessionId: '0d3f9a2c-1b7e-4c55-9e0a-6f2d8b41c7e3', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [group(outline, history, changes, files), group(herdr, keep, vscode)], folds: [history, changes, herdr, vscode], tools: [group(activity)], rare: [], rareOpeners: [], details: [] });
+  const header = createSessionHeader({ agent: 'claude', sessionId: '0d3f9a2c-1b7e-4c55-9e0a-6f2d8b41c7e3', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [group(outline, history, changes, files), group(herdr, keep, vscode)], folds: [history, changes, herdr, vscode], tools: [group(activity)], rare: [], rareOpeners: [], details: [] });
   t.after(header.dispose);
   const shown = () => {
     const all = [...header.element.querySelectorAll('button[data-name]')].filter((one) => one instanceof window.HTMLElement);
@@ -109,7 +110,7 @@ test('sessionHeader_Should_ShowSessionId_ShortAmongFacts_InFullInDetails', (t) =
 // their end, the same, as the details are drawn anew with the session's facts
 test('sessionHeader_Should_KeepRowsOfThePagesOwnInDetails_AsTheyAreDrawnAnew', (t) => {
   const row = window.document.createElement('div');
-  const header = createSessionHeader({ sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [row] });
+  const header = createSessionHeader({ agent: 'claude', sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [row] });
   t.after(header.dispose);
   const last = () => header.element.querySelector('.head-details')?.lastElementChild;
 
@@ -136,6 +137,28 @@ test('sessionHeader_Should_CopyWholeSessionId_FromDetails', async (t) => {
   assert.deepEqual(copied, ['675eea90-5475-430f-ad4a-86e0de5c27cb']);
 });
 
+// Beside the id, a reference to the session naming its agent is copied — for a session of another agent to be told of
+// it: "claude code <id>", "codex <id>", "agy <id>"
+test('sessionHeader_Should_CopyReferenceNamingSessionsAgent_FromDetails', async (t) => {
+  /** @type {string[]} */
+  const copied = [];
+  Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText: async (/** @type {string} */ text) => void copied.push(text) }, configurable: true });
+  t.after(() => Reflect.deleteProperty(globalThis.navigator, 'clipboard'));
+  /** @type {readonly import('../public/model/composer.js').Agent[]} */
+  const agents = ['claude', 'codex', 'agy'];
+
+  for (const agent of agents) {
+    const header = headerOf('675eea90-5475-430f-ad4a-86e0de5c27cb', agent);
+    t.after(header.dispose);
+    const copy = header.element.querySelector('.head-details button[aria-label="Copy a reference to this session for another agent"]');
+    assert.ok(copy instanceof window.HTMLButtonElement, `no reference button for ${agent}`);
+    copy.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  assert.deepEqual(copied, ['claude code 675eea90-5475-430f-ad4a-86e0de5c27cb', 'codex 675eea90-5475-430f-ad4a-86e0de5c27cb', 'agy 675eea90-5475-430f-ad4a-86e0de5c27cb']);
+});
+
 // The view buttons used rarely — the theme, the agents' lamps — stand behind ⋯ even on a wide screen, as the last group
 // of its menu, ⋯ at the end of the row; the others stay in the row
 test('sessionHeader_Should_KeepRarelyUsedToolsBehindMenu_EvenOnWideScreen', (t) => {
@@ -144,7 +167,7 @@ test('sessionHeader_Should_KeepRarelyUsedToolsBehindMenu_EvenOnWideScreen', (t) 
   const button = (name) => Object.assign(window.document.createElement('button'), { className: 'icon-button', textContent: name });
   const activity = window.document.createElement('span');
   activity.append(button('activity'));
-  const header = createSessionHeader({ sessionId: '0d3f9a2c-1b7e-4c55-9e0a-6f2d8b41c7e3', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [activity], rare: [button('lamps'), button('theme')], rareOpeners: [], details: [] });
+  const header = createSessionHeader({ agent: 'claude', sessionId: '0d3f9a2c-1b7e-4c55-9e0a-6f2d8b41c7e3', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [activity], rare: [button('lamps'), button('theme')], rareOpeners: [], details: [] });
   t.after(header.dispose);
   const actions = header.element.querySelector('.head-actions');
   assert.ok(actions instanceof window.HTMLElement);
@@ -169,7 +192,7 @@ test('sessionHeader_Should_PutMenuAway_WhenRareButtonOpeningElsewhereIsPressed',
   const button = (name) => Object.assign(window.document.createElement('button'), { className: 'icon-button', textContent: name });
   const vscode = button('vscode');
   const theme = button('theme');
-  const header = createSessionHeader({ sessionId: '0d3f9a2c-1b7e-4c55-9e0a-6f2d8b41c7e3', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [theme], rareOpeners: [vscode], details: [] });
+  const header = createSessionHeader({ agent: 'claude', sessionId: '0d3f9a2c-1b7e-4c55-9e0a-6f2d8b41c7e3', place: undefined, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [theme], rareOpeners: [vscode], details: [] });
   t.after(header.dispose);
   const open = () => header.element.querySelector('.head-tools.open') !== null;
   const more = () => header.element.querySelector('.head-more')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -188,7 +211,7 @@ test('sessionHeader_Should_PutMenuAway_WhenRareButtonOpeningElsewhereIsPressed',
 // The session wrote something — a checkout among it, maybe: the header asks for the branch at once, not at its time
 test('sessionHeader_Should_AskForTheBranchAtOnce_WhenPoked', async () => {
   let asked = 0;
-  const header = createSessionHeader({ sessionId: '3f2c9a50-1111-4222-8333-944455556666', place: undefined, currentBranch: async () => (asked++, 'main'), tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [] });
+  const header = createSessionHeader({ agent: 'claude', sessionId: '3f2c9a50-1111-4222-8333-944455556666', place: undefined, currentBranch: async () => (asked++, 'main'), tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [] });
   await new Promise((resolve) => setTimeout(resolve, 10));
   const atStart = asked;
 
@@ -312,6 +335,7 @@ test('sessionHeader_Should_MountInteractiveModelTriggerInFactsSlot_WithoutToggli
 
   const header = createSessionHeader({
     sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb',
+    agent: 'agy',
     place: undefined,
     currentBranch: async () => undefined,
     tables: { value: () => 'default', choose: () => undefined },
