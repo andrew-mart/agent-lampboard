@@ -48,7 +48,7 @@ import { menuPrompts, rewindTarget } from './rewind.js';
 import { createSessionIndex } from './sessions.js';
 import { slimEntry } from './slim.js';
 import { createFeedPages } from './feeds.js';
-import { openingPart, streamTranscript } from './stream.js';
+import { earlierPrompts, openingPart, streamTranscript } from './stream.js';
 import { readLineAt } from './tail.js';
 import { feedVersion } from './feed-version.js';
 import { createChanges } from './changes.js';
@@ -473,6 +473,8 @@ async function handle(deps, request, response) {
       return withSession(url, response, async (id) => sendEntry(deps, url, id, response));
     case '/api/snapshot':
       return withSession(url, response, async (id) => sendSnapshot(deps, url, id, response));
+    case '/api/prompts':
+      return withSession(url, response, async (id) => sendEarlierPrompts(deps, url, id, response));
     default:
       if (url.pathname.startsWith(folderPrefix)) return sendFolderFile(url, response);
       return servePage(deps, url.pathname, response);
@@ -1719,6 +1721,29 @@ async function sendSnapshot(deps, url, id, response) {
   }
   const read = await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
   return sendJson(response, openingPart(read.entries, await rewoundPrompt(deps, id, read.entries.map(({ link }) => link)), tailOf(url)));
+}
+
+/**
+ * The prompts of the earlier entries a session's feed opened without — `first`, as many as the stream counted them: its
+ * outline lists them over those of the entries loaded, a click on one loading the feed back to it.
+ * @param {Deps} deps
+ * @param {URL} url
+ * @param {string} id
+ * @param {http.ServerResponse} response
+ */
+async function sendEarlierPrompts(deps, url, id, response) {
+  const first = Number(url.searchParams.get('first'));
+  if (!Number.isSafeInteger(first) || first < 0) {
+    response.writeHead(400).end('Bad count of earlier entries');
+    return;
+  }
+  const path = await deps.index.find(id);
+  if (path === undefined) {
+    response.writeHead(404).end('Not found');
+    return;
+  }
+  const read = await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
+  return sendJson(response, { prompts: earlierPrompts(read.entries, await rewoundPrompt(deps, id, read.entries.map(({ link }) => link)), first) });
 }
 
 /**

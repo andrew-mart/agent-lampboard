@@ -23,6 +23,8 @@ export function createSessionRelay() {
   let status = 'connecting';
   /** The prompts since the feed last started over. @type {Anchor[]} */
   let prompts = [];
+  /** Those of the earlier entries the feed opened without, since it last started over. @type {readonly Anchor[]} */
+  let earlierPrompts = [];
   return {
     listener: {
       onMeta(next) {
@@ -37,8 +39,13 @@ export function createSessionRelay() {
         prompts.push(prompt);
         target?.onPrompt(prompt);
       },
+      onEarlierPrompts(next) {
+        earlierPrompts = next;
+        target?.onEarlierPrompts(next);
+      },
       onReset() {
         prompts = [];
+        earlierPrompts = [];
         target?.onReset();
       },
     },
@@ -48,6 +55,7 @@ export function createSessionRelay() {
       next.onMeta(meta);
       next.onStatus(status);
       for (const prompt of prompts) next.onPrompt(prompt);
+      if (earlierPrompts.length > 0) next.onEarlierPrompts(earlierPrompts);
     },
     detach() {
       target = undefined;

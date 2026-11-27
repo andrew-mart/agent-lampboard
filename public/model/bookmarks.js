@@ -39,6 +39,16 @@ function anchorKind(value) {
   }
 }
 
+/**
+ * A prompt as the outline lists it and a bookmark keeps it: the feed's own, and those the server gives of the entries
+ * the feed opened without (server/stream.js: earlierPrompts).
+ * @param {Pick<import('./entry.js').PromptEvent, 'id' | 'text' | 'at'>} prompt
+ * @returns {Bookmark}
+ */
+export function promptAnchor(prompt) {
+  return { id: prompt.id, kind: 'prompt', label: anchorLabel(prompt.text), at: prompt.at };
+}
+
 const maxLabelLength = 80;
 
 /**

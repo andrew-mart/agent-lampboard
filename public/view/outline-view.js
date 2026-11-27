@@ -6,7 +6,9 @@ import { icon } from './icons.js';
 /**
  * @typedef {import('../model/bookmarks.js').Bookmark} Bookmark
  * @typedef {{ id: string, label: string, at: string }} PromptEntry
- * @typedef {{ addPrompt: (prompt: PromptEntry) => void, setBookmarks: (bookmarks: readonly Bookmark[]) => void, setCurrent: (index: number) => void, clear: () => void }} OutlineView
+ * @typedef {{ addPrompt: (prompt: PromptEntry) => void, setEarlierPrompts: (prompts: readonly PromptEntry[]) => void, setBookmarks: (bookmarks: readonly Bookmark[]) => void, setCurrent: (index: number) => void, clear: () => void }} OutlineView
+ *   — addPrompt: one of the entries loaded, after the others; setEarlierPrompts: those of the earlier entries the feed
+ *   opened without, over them; setCurrent: the one of the entries loaded being read
  */
 
 /** @type {Readonly<Record<Bookmark['kind'], string>>} */
@@ -25,8 +27,10 @@ export function createOutline({ element, onJump, onRemove }) {
     h('section', { className: 'outline-section' }, [h('div', { className: 'outline-title' }, [h('span', { text: 'Bookmarks' }), bookmarkCount]), bookmarkList]),
     h('section', { className: 'outline-section' }, [h('div', { className: 'outline-title' }, [h('span', { text: 'My prompts' }), promptCount]), promptList]),
   );
-  /** @type {HTMLElement[]} */
+  /** The prompts of the entries loaded, in the feed's order. @type {HTMLElement[]} */
   const promptItems = [];
+  /** The prompts of the earlier entries the feed opened without, listed over those. @type {HTMLElement[]} */
+  let earlierItems = [];
   let current = -1;
 
   const jumpItem = (/** @type {string} */ id, /** @type {HTMLElement[]} */ children, /** @type {string} */ className) => {
@@ -38,22 +42,42 @@ export function createOutline({ element, onJump, onRemove }) {
     return item;
   };
 
+  /** @param {PromptEntry} prompt */
+  const promptItem = (prompt) => {
+    const time = new Date(prompt.at);
+    return jumpItem(
+      prompt.id,
+      [
+        h('span', { className: 'outline-number' }),
+        h('span', { className: 'outline-label', text: prompt.label === '' ? 'Image only' : prompt.label, title: prompt.label }),
+        h('span', { className: 'outline-time', text: time.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }), title: time.toLocaleString() }),
+      ],
+      'prompt',
+    );
+  };
+  /** The prompts numbered from the session's first, the earlier ones first; their count. */
+  const renumber = () => {
+    const all = [...earlierItems, ...promptItems];
+    all.forEach((item, index) => {
+      const number = item.querySelector('.outline-number');
+      if (number !== null) number.textContent = String(index + 1);
+    });
+    promptCount.textContent = all.length === 0 ? '' : String(all.length);
+  };
+
   const api = {
     /** @param {PromptEntry} prompt */
     addPrompt(prompt) {
-      const time = new Date(prompt.at);
-      const item = jumpItem(
-        prompt.id,
-        [
-          h('span', { className: 'outline-number', text: String(promptItems.length + 1) }),
-          h('span', { className: 'outline-label', text: prompt.label === '' ? 'Image only' : prompt.label, title: prompt.label }),
-          h('span', { className: 'outline-time', text: time.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }), title: time.toLocaleString() }),
-        ],
-        'prompt',
-      );
+      const item = promptItem(prompt);
       promptItems.push(item);
       promptList.append(item);
-      promptCount.textContent = String(promptItems.length);
+      renumber();
+    },
+    /** @param {readonly PromptEntry[]} prompts */
+    setEarlierPrompts(prompts) {
+      earlierItems = prompts.map(promptItem);
+      promptList.replaceChildren(...earlierItems, ...promptItems);
+      renumber();
     },
     /** @param {readonly Bookmark[]} bookmarks */
     setBookmarks(bookmarks) {
@@ -90,6 +114,7 @@ export function createOutline({ element, onJump, onRemove }) {
     },
     clear() {
       promptItems.length = 0;
+      earlierItems = [];
       current = -1;
       promptList.replaceChildren();
       promptCount.textContent = '';

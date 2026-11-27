@@ -96,6 +96,8 @@ async function mounted(t, saved, bookmarks, checks) {
   const metas = [];
   /** The statuses told, the latest last. @type {import('../public/view/session-view.js').SessionStatus[]} */
   const statuses = [];
+  /** The prompts of the earlier entries told, the latest last. @type {(readonly import('../public/view/session-view.js').Anchor[])[]} */
+  const earlierPrompts = [];
   const scroller = window.document.createElement('div');
   window.document.body.append(scroller);
   const view = mountSession({
@@ -108,7 +110,7 @@ async function mounted(t, saved, bookmarks, checks) {
     sendQueueNow: undefined,
     startAt: undefined,
     keeping: { load: async () => saved, save: (feed) => void saves.push(feed), online: () => true, onOnline: () => () => undefined },
-    listener: { onMeta: (meta) => metas.push(meta), onStatus: (status) => void statuses.push(status), onPrompt: () => undefined, onReset: () => undefined },
+    listener: { onMeta: (meta) => metas.push(meta), onStatus: (status) => void statuses.push(status), onPrompt: () => undefined, onEarlierPrompts: (prompts) => void earlierPrompts.push(prompts), onReset: () => undefined },
     openFeed: (wanted) => {
       const feed = new FakeFeed(wanted);
       feeds.push(feed);
@@ -128,7 +130,7 @@ async function mounted(t, saved, bookmarks, checks) {
   });
   /** Whether the mark of being brought up to date sits under the session's latest message, the feed shown. */
   const markUnderFeed = () => view.element.querySelector('.updating')?.previousElementSibling?.matches('.thread:not(.kept)') === true;
-  return { view, source, feeds, saves, seen, markUnderFeed, metas, statuses };
+  return { view, source, feeds, saves, seen, markUnderFeed, metas, statuses, earlierPrompts };
 }
 
 // A session with nothing written down yet — Codex opened in a tab writes its conversation only with the first message —
@@ -247,6 +249,46 @@ test('mountSession_Should_OpenWithLatestEntriesFirst_ThenEarlierOnes_MarkedWhere
       first: { tail: 50, seen: { prompts: ['Latest question'], loading: false, updating: false }, earlierMark: true, letGo: true },
       then: { tail: 2000, seen: { prompts: ['First question', 'Second question', 'Latest question'], loading: false, updating: false }, earlierMark: false },
       askedAgain: false,
+    },
+  );
+});
+
+// A long session's feed opens without its earlier entries, counted: the prompts among them are asked of the viewer —
+// as many entries as it counted — for the outline to list them all; the answer for a count the feed has since gone
+// past, the rest of its tail in, is dropped
+test('mountSession_Should_TellPromptsOfEarlierEntries_AskedOfViewer', async (t) => {
+  /** @type {string[]} */
+  const asked = [];
+  const first = { id: 'u1', kind: 'prompt', label: 'First question', at };
+  const before = globalThis.fetch;
+  Object.assign(globalThis, {
+    fetch: async (/** @type {string} */ url) => {
+      asked.push(url);
+      const count = new URL(url, 'http://localhost').searchParams.get('first');
+      return new Response(JSON.stringify({ prompts: count === '2' ? [first] : [first, { id: 'u2', kind: 'prompt', label: 'Second question', at }] }), { headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+  t.after(() => Object.assign(globalThis, { fetch: before }));
+  const { feeds, earlierPrompts } = await mounted(t, undefined);
+  const latest = feeds[0];
+  assert.ok(latest);
+  latest.emit('open');
+  latest.emit('earlier', { count: 52 });
+  latest.emit('entries', [prompt('u53', 'Latest question')]);
+  latest.emit('ready');
+  const tail = feeds[1];
+  assert.ok(tail, 'the rest of the tail not asked for');
+  tail.emit('open');
+  tail.emit('earlier', { count: 2 });
+  tail.emit('entries', [prompt('u3', 'Third question'), prompt('u53', 'Latest question')]);
+  tail.emit('ready');
+  await settled();
+
+  assert.deepEqual(
+    { asked, told: earlierPrompts },
+    {
+      asked: ['/api/prompts?session=3f2c9a50-1111-4222-8333-944455556666&first=52', '/api/prompts?session=3f2c9a50-1111-4222-8333-944455556666&first=2'],
+      told: [[first]],
     },
   );
 });

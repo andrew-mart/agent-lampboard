@@ -1,7 +1,7 @@
 // @ts-check
 // Session feed: subscribes to the entry stream and renders entries as they arrive.
 import { expandedRows, layoutActivity } from '../model/activity.js';
-import { anchorLabel } from '../model/bookmarks.js';
+import { anchorLabel, parseBookmarks, promptAnchor } from '../model/bookmarks.js';
 import { interpretEntry } from '../model/entry.js';
 import { formatDuration, formatMoment, formatTokens } from '../model/format.js';
 import { isRecord, text } from '../model/narrow.js';
@@ -23,7 +23,9 @@ import { createToolRow } from './tool-view.js';
  * @typedef {{ title?: string, customTitle?: string, model?: string, contextTokens?: number, contextWindow?: number, contextAt?: number, effort?: string, costUsd?: number, extendedContext?: boolean }} SessionMeta
  * @typedef {'connecting' | 'missing' | 'idle' | 'working'} SessionStatus
  * @typedef {import('../model/bookmarks.js').Bookmark} Anchor — a message one can come back to: a prompt, an answer, a subagent report
- * @typedef {{ onMeta: (meta: SessionMeta) => void, onStatus: (status: SessionStatus) => void, onPrompt: (prompt: Anchor) => void, onReset: () => void }} SessionListener
+ * @typedef {{ onMeta: (meta: SessionMeta) => void, onStatus: (status: SessionStatus) => void, onPrompt: (prompt: Anchor) => void, onEarlierPrompts: (prompts: readonly Anchor[]) => void, onReset: () => void }} SessionListener
+ *   — onPrompt: a prompt of the entries shown; onEarlierPrompts: those of the earlier entries the feed opened without,
+ *   as the viewer gives them; onReset: the feed starts over, the prompts told before with it
  * @typedef {(wanted: import('./feed-hub.js').Wanted) => import('./feed-hub.js').FeedSource} OpenFeed — a session's feed from
  *   the viewer, over the page's stream (feed-hub.js)
  * @typedef {{ anchor: (anchor: Anchor, content: HTMLElement) => HTMLElement, onPrompt: (prompt: Anchor) => void, loadEntry: import('./tool-view.js').LoadEntry, sendQueueNow: (() => void) | undefined, openFeed: OpenFeed }} FeedHooks — sendQueueNow:
@@ -138,7 +140,23 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     feed.reset();
     anchors.clear();
     prompts.length = 0;
+    // an answer still coming for the earlier prompts is the feed's before
+    earlierAsked++;
     listener.onReset();
+  };
+  /** The latest ask for the prompts of the earlier entries: an answer to one asked before it is dropped. */
+  let earlierAsked = 0;
+  /**
+   * The prompts among the earlier entries the feed opened without, asked of the viewer for the outline to list them all
+   * (server/stream.js: earlierPrompts); a subagent's feed lists none.
+   * @param {number} count
+   */
+  const askEarlierPrompts = (count) => {
+    const turn = ++earlierAsked;
+    if (count === 0 || agentId !== undefined) return;
+    void fetchEarlierPrompts(sessionId, count).then((earlier) => {
+      if (turn === earlierAsked && !disposed && earlier !== undefined) listener.onEarlierPrompts(earlier);
+    });
   };
   /** @type {SessionMeta} */
   let meta = {};
@@ -217,6 +235,11 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     earlier.textContent = part < count ? `Show ${part.toLocaleString('en-US')} of ${count.toLocaleString('en-US')} earlier entries` : `Show ${count.toLocaleString('en-US')} earlier entries`;
     earlier.hidden = !(count > 0);
   };
+  /** How many entries the feed opened without: on the button that loads them, their prompts asked for. @param {number} count */
+  const learnEarlier = (count) => {
+    showEarlier(count);
+    askEarlierPrompts(count);
+  };
   /**
    * The session's feed from the viewer, over the page's stream: from the copy held — what came since alone — or, with
    * none to go on from, from its start.
@@ -259,7 +282,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     });
     next.on('earlier', (data) => {
       copy.take('earlier', data);
-      showEarlier(copy.earlier());
+      learnEarlier(copy.earlier());
       cutShort = true;
     });
     next.on('session-status', (data) => {
@@ -416,7 +439,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       meta = { ...meta, ...update };
       listener.onMeta(metaWithStatus(meta, sessionStatus));
     }
-    showEarlier(copy.earlier());
+    learnEarlier(copy.earlier());
     showFeed();
     thread.after(updating);
     updatingText.textContent = 'Updating…';
@@ -831,8 +854,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
     if ('at' in event) lastActivity = Math.max(lastActivity, Date.parse(event.at));
     switch (event.kind) {
       case 'prompt': {
-        /** @type {Anchor} */
-        const prompt = { id: event.id, kind: 'prompt', label: anchorLabel(event.text), at: event.at };
+        const prompt = promptAnchor(event);
         top(hooks.anchor(prompt, promptBubble(event)));
         hooks.onPrompt(prompt);
         written(event.text, event.id);
@@ -1224,8 +1246,21 @@ export async function openSubagentTranscript(sessionId, toolUseId, holder, openF
     checks: undefined,
     onRewind: undefined,
     sendQueueNow: undefined,
-    listener: { onMeta: () => {}, onStatus: () => {}, onPrompt: () => {}, onReset: () => {} },
+    listener: { onMeta: () => {}, onStatus: () => {}, onPrompt: () => {}, onEarlierPrompts: () => {}, onReset: () => {} },
     openFeed,
   });
   scroller.append(view.element);
+}
+
+/**
+ * The prompts of the first so many entries of a session the viewer shows — the earlier ones its feed opened without.
+ * @param {string} sessionId
+ * @param {number} first
+ * @returns {Promise<readonly Anchor[] | undefined>} — none when the viewer did not answer
+ */
+async function fetchEarlierPrompts(sessionId, first) {
+  const response = await fetch(`/api/prompts?${new URLSearchParams({ session: sessionId, first: String(first) })}`).catch(() => undefined);
+  if (response?.ok !== true) return undefined;
+  const json = await response.json().catch(() => undefined);
+  return isRecord(json) ? parseBookmarks(json.prompts) : undefined;
 }

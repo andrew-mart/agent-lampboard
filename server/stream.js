@@ -10,6 +10,8 @@
 // the copy is dropped — the feed starts over;
 // so is a copy further behind than the tail the page asks for: what came since would keep the latest waiting behind it.
 import { setTimeout as delay } from 'node:timers/promises';
+import { promptAnchor } from '../public/model/bookmarks.js';
+import { interpretEntry } from '../public/model/entry.js';
 import { checkedEntries, chainOn, chainStart, tailCheck } from '../public/model/feed-check.js';
 import { rewoundEntries } from './branch.js';
 
@@ -223,6 +225,21 @@ export function openingPart(entries, rewoundAt, tail) {
   const shown = shownEntries(entries, rewoundEntries(entries.map(({ link }) => link), rewoundAt));
   const earlier = tail === undefined ? 0 : Math.max(shown.length - tail, 0);
   return { earlier, entries: shown.slice(earlier) };
+}
+
+/**
+ * The prompts among the earlier entries a page opened the transcript without — the first so many it shows — as its
+ * outline lists prompts: it lists them over those of the entries loaded.
+ * @param {readonly CachedEntry[]} entries — the whole transcript
+ * @param {string | undefined} rewoundAt — the prompt the page rewound the session to, if it did
+ * @param {number} first — how many entries the page opened without
+ * @returns {import('../public/model/bookmarks.js').Bookmark[]}
+ */
+export function earlierPrompts(entries, rewoundAt, first) {
+  return openingPart(entries, rewoundAt, undefined)
+    .entries.slice(0, first)
+    .flatMap((entry) => interpretEntry(entry))
+    .flatMap((event) => (event.kind === 'prompt' ? [promptAnchor(event)] : []));
 }
 
 /**

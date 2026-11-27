@@ -2101,6 +2101,27 @@ test('stream_Should_SendOnlyLatestEntriesOfLongSessionAndCountEarlierOnes', asyn
   assert.equal((await next()).event, 'ready');
 });
 
+// A long session's feed opens without its earlier entries, counted: the prompts among them are given at once — their
+// outline lists them all — labelled as the feed labels its prompts; a count that is no count is refused
+test('prompts_Should_GivePromptsOfEarlierEntriesTheFeedOpenedWithout', async (t) => {
+  const { file, base } = await withServer(t);
+  await appendFile(file, answerLine('a1', 'u1') + childPrompt('p2', 'a1', '## Second *question*\nwith more') + answerLine('a2', 'p2') + childPrompt('p3', 'a2', 'Third question') + answerLine('a3', 'p3'));
+
+  const reply = await (await fetch(`${base}/api/prompts?session=${sessionId}&first=4`)).json();
+  const strange = await fetch(`${base}/api/prompts?session=${sessionId}&first=many`);
+
+  assert.deepEqual(
+    { prompts: reply.prompts, strange: strange.status },
+    {
+      prompts: [
+        { id: 'u1', kind: 'prompt', label: 'First question', at },
+        { id: 'p2', kind: 'prompt', label: 'Second question', at },
+      ],
+      strange: 400,
+    },
+  );
+});
+
 test('entry_Should_GiveWholeEntryWhoseToolOutputTheStreamLeftOut', async (t) => {
   const { file, base } = await withServer(t);
   const output = 'x'.repeat(5000);

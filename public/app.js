@@ -1467,6 +1467,8 @@ function createPage() {
         outline.addPrompt(prompt);
         if (loaded) spy.update();
       },
+      // the prompts of the entries not loaded, over those: a click on one loads the feed back to it (onJump)
+      onEarlierPrompts: outline.setEarlierPrompts,
       onReset: outline.clear,
     });
     /** What shows the session — its header, outline, box — let go of. */
