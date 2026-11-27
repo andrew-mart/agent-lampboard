@@ -2746,6 +2746,27 @@ test('pathsExisting_Should_TellWhichPathsAreFiles', async (t) => {
   assert.deepEqual({ status: reply.status, existing, strange: strange.status }, { status: 200, existing: [file], strange: 400 });
 });
 
+// The page asks which of the folders worked in are folders on the viewer's computer still — a new workspace's form
+// offers those alone: the folders there are told, as asked; a file, nothing there, a path not from a root are not; all
+// the folders a long history ran in are asked about at once; what is no list of paths is refused
+test('foldersExisting_Should_TellWhichPathsAreFolders', async (t) => {
+  const { port, root } = await withServer(t);
+  const folder = join(root, 'shop');
+  await mkdir(folder, { recursive: true });
+  const file = join(folder, 'catalog.md');
+  await writeFile(file, '# Catalog\n');
+  const many = Array.from({ length: 300 }, (_, at) => join(root, `gone-${at}`));
+
+  const reply = await post(port, '/api/folders/existing', pageHeaders(port), JSON.stringify({ paths: [folder, file, join(root, 'billing'), 'shop'] }));
+  const long = await post(port, '/api/folders/existing', pageHeaders(port), JSON.stringify({ paths: [...many, folder] }));
+  const strange = await post(port, '/api/folders/existing', pageHeaders(port), JSON.stringify({ paths: 'shop' }));
+
+  /** @param {{ status: number | undefined, body: string }} answer */
+  const existing = (answer) => (answer.status === 200 ? JSON.parse(answer.body).existing : answer.body);
+
+  assert.deepEqual({ told: existing(reply), long: existing(long), strange: strange.status }, { told: [folder], long: [folder], strange: 400 });
+});
+
 // A page's diagnostics are written down by the viewer with the browser that told them; what is no report is refused,
 // and another site writes none
 test('diagnostics_Should_WriteDownPagesReport_WithItsBrowser', async (t) => {

@@ -374,9 +374,10 @@ function link(target, className, children) {
 
 /**
  * @typedef {import('../model/herdr.js').TabChange} TabChange
- * @typedef {{ createWorkspace: (label: string, folder: string, start: import('../model/herdr.js').TabStart, missing: import('../model/herdr.js').MissingFolder) => Promise<import('../model/herdr.js').NewWorkspace>, open: (target: string) => void, folders: () => readonly string[], foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, closeWorkspace: (workspaceId: string) => Promise<TabChange>, hideWorkspace: (workspaceId: string) => Promise<TabChange>, showWorkspace: (workspaceId: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, renameTab: (tabId: string, label: string) => Promise<TabChange>, closeTab: (tabId: string) => Promise<TabChange>, hidePane: (paneId: string) => Promise<TabChange>, showHidden: () => Promise<TabChange>, keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, sessionOrder: { value: () => import('../model/herdr.js').SessionOrder, choose: (order: import('../model/herdr.js').SessionOrder) => void }, recentIcons: () => readonly string[] }} SidebarActions
+ * @typedef {{ createWorkspace: (label: string, folder: string, start: import('../model/herdr.js').TabStart, missing: import('../model/herdr.js').MissingFolder) => Promise<import('../model/herdr.js').NewWorkspace>, open: (target: string) => void, folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, closeWorkspace: (workspaceId: string) => Promise<TabChange>, hideWorkspace: (workspaceId: string) => Promise<TabChange>, showWorkspace: (workspaceId: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, renameTab: (tabId: string, label: string) => Promise<TabChange>, closeTab: (tabId: string) => Promise<TabChange>, hidePane: (paneId: string) => Promise<TabChange>, showHidden: () => Promise<TabChange>, keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, sessionOrder: { value: () => import('../model/herdr.js').SessionOrder, choose: (order: import('../model/herdr.js').SessionOrder) => void }, recentIcons: () => readonly string[] }} SidebarActions
  *   — createWorkspace, and the renames and closings, resolve once the page shows the change; open goes to a page address;
- *   folders: the folders to offer for a new workspace — typed before, where sessions ran; foldersOnDisk: those on the
+ *   folders: the folders to offer for a new workspace — typed before, where sessions ran; foldersThere: which of them
+ *   are folders on the viewer's computer, as asked — none: it could not tell; foldersOnDisk: those on the
  *   viewer's computer for what is typed, offered after them; separator: how that computer parts a path; keptLit: whether an agent is
  *   kept lit to come back to now; keepLit: it marked so, or its mark taken off (model/lamps.js); sessionOrder: how the
  *   sessions are listed, chosen at the head of their list — their lamps lit first, or the latest change first
@@ -476,7 +477,7 @@ const newWorkspaceRefusals = {
  * @param {HTMLElement} element — the sidebar's place for it
  * @param {SidebarActions} actions
  */
-export function createHerdrSidebar(element, { createWorkspace, open, folders, foldersOnDisk, separator, renameWorkspace, closeWorkspace, hideWorkspace, showWorkspace, setWorkspaceIcon, iconTags, renameTab, closeTab, hidePane, showHidden, keptLit, keepLit, sessionOrder, recentIcons }) {
+export function createHerdrSidebar(element, { createWorkspace, open, folders, foldersThere, foldersOnDisk, separator, renameWorkspace, closeWorkspace, hideWorkspace, showWorkspace, setWorkspaceIcon, iconTags, renameTab, closeTab, hidePane, showHidden, keptLit, keepLit, sessionOrder, recentIcons }) {
   /** How long each workspace and agent has been at work: their robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   let shown = '';
@@ -696,10 +697,19 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     /** @type {readonly string[]} */
     let found = [];
     let asked = 0;
+    // The folders worked in gone from the disk — moved, deleted — as the viewer told when the form opened: none offered
+    // until it has told — a list shifting under a finger as they went would have the wrong one tapped — all of them
+    // when it could not tell.
+    /** @type {ReadonlySet<string> | undefined} */
+    let gone;
+    const workedIn = () => {
+      const left = gone;
+      return left === undefined ? [] : folders().filter((path) => !left.has(path));
+    };
     const choices = h('div', { className: 'herdr-new-folders' });
     const narrow = () => {
       choices.replaceChildren(
-        ...folderOffers(folders(), found, folder.value, offeredFolders).map((path) => {
+        ...folderOffers(workedIn(), found, folder.value, offeredFolders).map((path) => {
           const button = h('button', { text: path, title: path, attrs: { type: 'button' } });
           button.addEventListener('click', () => {
             folder.value = path;
@@ -718,6 +728,11 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
         narrow();
       });
     };
+    const known = folders();
+    void foldersThere(known).then((there) => {
+      gone = new Set(there === undefined ? [] : known.filter((path) => !there.includes(path)));
+      narrow();
+    });
     narrow();
     const error = h('div', { className: 'herdr-new-error', attrs: { role: 'alert' } });
     // a folder that is not there: offered to be made, the workspace opened there as it was asked for

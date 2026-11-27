@@ -558,6 +558,7 @@ function createPage() {
       address.go(target);
     },
     folders: knownFolders,
+    foldersThere,
     foldersOnDisk,
     separator: () => pathSeparator,
     renameWorkspace: (workspace, label) => changeTab('/api/workspace/rename', { workspace, label }),
@@ -2404,6 +2405,17 @@ async function fetchLinks(root, path) {
 async function subfolderNames(folder) {
   const listing = await fetchFolder(folder);
   return listing?.ok === true ? listing.entries.filter((entry) => entry.kind === 'folder').map((entry) => entry.name) : [];
+}
+
+/**
+ * Which of the folders are folders on the viewer's computer, as asked; none when it could not tell.
+ * @param {readonly string[]} folders
+ * @returns {Promise<readonly string[] | undefined>}
+ */
+async function foldersThere(folders) {
+  const response = await fetch('/api/folders/existing', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ paths: folders }) }).catch(() => undefined);
+  const json = response?.ok === true ? await response.json().catch(() => undefined) : undefined;
+  return isRecord(json) && Array.isArray(json.existing) ? json.existing.filter((one) => typeof one === 'string') : undefined;
 }
 
 /**

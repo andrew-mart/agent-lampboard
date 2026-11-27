@@ -709,6 +709,7 @@ async function handleWrite(deps, url, request, response) {
   if (url.pathname === '/api/seen') return markSeen(deps, body, response);
   if (url.pathname === '/api/diagnostics') return recordDiagnostics(deps, request, body, response);
   if (url.pathname === '/api/paths/existing') return sendExisting(body, response);
+  if (url.pathname === '/api/folders/existing') return sendFoldersThere(body, response);
   if (url.pathname === '/api/kept') return markKept(deps, body, response);
   if (url.pathname === '/api/pane/input') return typeIntoPane(deps, body, response);
   if (url.pathname === '/api/tab/rename') return renameTab(deps, body, response);
@@ -2164,19 +2165,49 @@ const searchRefusalStatus = { ...folderRefusalStatus, 'bad-pattern': 400, 'no-gi
 const maxPathsAsked = 50;
 
 /**
+ * The paths a page asks about: none for what is no list of paths, or a longer one than is answered.
+ * @param {unknown} body — { paths: string[] }
+ * @param {number} most
+ * @returns {readonly string[] | undefined}
+ */
+function askedPaths(body, most) {
+  const asked = isRecord(body) && Array.isArray(body.paths) ? body.paths : undefined;
+  const paths = asked?.flatMap((path) => (typeof path === 'string' ? [path] : []));
+  return asked === undefined || paths === undefined || paths.length !== asked.length || paths.length > most ? undefined : paths;
+}
+
+/**
  * Which of the paths a page found are files here: a path through a folder with spaces is linked whole only if it is
  * (public/view/file-links.js). Each told as asked.
  * @param {unknown} body — { paths: string[] }
  * @param {http.ServerResponse} response
  */
 async function sendExisting(body, response) {
-  const asked = isRecord(body) && Array.isArray(body.paths) ? body.paths : undefined;
-  const paths = asked?.flatMap((path) => (typeof path === 'string' ? [path] : []));
-  if (asked === undefined || paths === undefined || paths.length !== asked.length || paths.length > maxPathsAsked) {
+  const paths = askedPaths(body, maxPathsAsked);
+  if (paths === undefined) {
     response.writeHead(400).end('Bad paths');
     return;
   }
   const found = await Promise.all(paths.map(async (path) => ((await fileAt(path, homedir())).ok ? [path] : [])));
+  return sendJson(response, { existing: found.flat() });
+}
+
+/** The folders a page asks about at once, at most: all those a long history of sessions ran in. */
+const maxFoldersAsked = 1000;
+
+/**
+ * Which of the folders worked in are folders here still: a new workspace's form offers those alone
+ * (public/view/herdr-panel.js). Each told as asked.
+ * @param {unknown} body — { paths: string[] }
+ * @param {http.ServerResponse} response
+ */
+async function sendFoldersThere(body, response) {
+  const paths = askedPaths(body, maxFoldersAsked);
+  if (paths === undefined) {
+    response.writeHead(400).end('Bad paths');
+    return;
+  }
+  const found = await Promise.all(paths.map(async (path) => ((await folderAt(path, homedir())).ok ? [path] : [])));
   return sendJson(response, { existing: found.flat() });
 }
 

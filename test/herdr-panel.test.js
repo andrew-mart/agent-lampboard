@@ -33,7 +33,7 @@ const web = {
 };
 
 /** A sidebar nobody opens a workspace from. @type {import('../public/view/herdr-panel.js').SidebarActions} */
-const noActions = { createWorkspace: async () => ({ ok: false, error: 'failed' }), open: () => undefined, folders: () => [], foldersOnDisk: async () => [], separator: () => '/', renameWorkspace: async () => ({ ok: false, error: 'failed' }), closeWorkspace: async () => ({ ok: false, error: 'failed' }), hideWorkspace: async () => ({ ok: false, error: 'failed' }), showWorkspace: async () => ({ ok: false, error: 'failed' }), setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }), iconTags: async () => ({}), renameTab: async () => ({ ok: false, error: 'failed' }), closeTab: async () => ({ ok: false, error: 'failed' }), hidePane: async () => ({ ok: false, error: 'failed' }), showHidden: async () => ({ ok: false, error: 'failed' }), keptLit: () => false, keepLit: () => undefined, sessionOrder: { value: () => 'lamps', choose: () => undefined }, recentIcons: () => [] };
+const noActions = { createWorkspace: async () => ({ ok: false, error: 'failed' }), open: () => undefined, folders: () => [], foldersThere: async (folders) => folders, foldersOnDisk: async () => [], separator: () => '/', renameWorkspace: async () => ({ ok: false, error: 'failed' }), closeWorkspace: async () => ({ ok: false, error: 'failed' }), hideWorkspace: async () => ({ ok: false, error: 'failed' }), showWorkspace: async () => ({ ok: false, error: 'failed' }), setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }), iconTags: async () => ({}), renameTab: async () => ({ ok: false, error: 'failed' }), closeTab: async () => ({ ok: false, error: 'failed' }), hidePane: async () => ({ ok: false, error: 'failed' }), showHidden: async () => ({ ok: false, error: 'failed' }), keptLit: () => false, keepLit: () => undefined, sessionOrder: { value: () => 'lamps', choose: () => undefined }, recentIcons: () => [] };
 
 test('tabBar_Should_OfferSeparateGptStartOnlyWhenConfigured', async () => {
   const { bar, asked, click } = barAboveSession();
@@ -570,6 +570,7 @@ test('herdrSidebar_Should_OpenNewWorkspace_FromItsNameAndFolder', async () => {
     },
     open: (target) => opened.push(target),
     folders: () => [],
+    foldersThere: async (folders) => folders,
     foldersOnDisk: async () => [],
     separator: () => '/',
     sessionOrder: { value: () => 'lamps', choose: () => undefined },
@@ -951,11 +952,12 @@ test('herdrSidebar_Should_HideButtonsOnClick_And_KeepNameBox_WhileHerdrIsLookedA
 // The folder of a new workspace is picked from those the page offers — typed before, where sessions ran, the latest
 // first — listed under its box, to tap on a phone too; what is typed there narrows them, however its slashes lean. A
 // folder picked goes into the box, names the workspace while it has no name of its own, and leaves nothing more offered
-test('herdrSidebar_Should_OfferFoldersForNewWorkspace_ListedUnderItsBox', () => {
+test('herdrSidebar_Should_OfferFoldersForNewWorkspace_ListedUnderItsBox', async () => {
   const element = window.document.createElement('div');
   const sidebar = createHerdrSidebar(element, { ...noActions, folders: () => ['D:/dev/billing', '/home/ann/notes', 'D:/dev/shop'] });
   sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
   sidebar.newButton.click();
+  await settled();
   const folder = element.querySelector('.herdr-new-folder');
   const name = element.querySelector('.herdr-new-name');
   assert.ok(folder instanceof window.HTMLInputElement && name instanceof window.HTMLInputElement);
@@ -975,13 +977,14 @@ test('herdrSidebar_Should_OfferFoldersForNewWorkspace_ListedUnderItsBox', () => 
 
 // The folders worked in are read again as the box changes: those the page learns of while the form is open — the
 // history of sessions come late — are offered too
-test('herdrSidebar_Should_OfferFoldersWorkedIn_AsThePageLearnsOfThem', () => {
+test('herdrSidebar_Should_OfferFoldersWorkedIn_AsThePageLearnsOfThem', async () => {
   /** @type {readonly string[]} */
   let known = [];
   const element = window.document.createElement('div');
   const sidebar = createHerdrSidebar(element, { ...noActions, folders: () => known });
   sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
   sidebar.newButton.click();
+  await settled();
   const folder = element.querySelector('.herdr-new-folder');
   assert.ok(folder instanceof window.HTMLInputElement);
 
@@ -990,6 +993,45 @@ test('herdrSidebar_Should_OfferFoldersWorkedIn_AsThePageLearnsOfThem', () => {
   folder.dispatchEvent(new window.Event('input', { bubbles: true }));
 
   assert.deepEqual([...element.querySelectorAll('.herdr-new-folders button')].map((one) => one.textContent), ['D:/dev/shop']);
+});
+
+// The folders worked in that are gone from the disk — moved, deleted — are not offered: the viewer is asked which of
+// them are there as the form opens, and they are offered once it has told — a list shifting under a finger as they
+// went would have the wrong one tapped
+test('herdrSidebar_Should_OfferOnlyFoldersWorkedInStillOnDisk', async () => {
+  /** @type {(readonly string[])[]} */
+  const asked = [];
+  const element = window.document.createElement('div');
+  const sidebar = createHerdrSidebar(element, {
+    ...noActions,
+    folders: () => ['D:/dev/shop', 'D:/old/billing', 'D:/dev/notes'],
+    foldersThere: async (folders) => {
+      asked.push(folders);
+      return ['D:/dev/shop', 'D:/dev/notes'];
+    },
+  });
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.newButton.click();
+  const offered = () => [...element.querySelectorAll('.herdr-new-folders button')].map((one) => one.textContent);
+
+  const untold = offered();
+  await settled();
+
+  assert.deepEqual(
+    { asked, untold, told: offered() },
+    { asked: [['D:/dev/shop', 'D:/old/billing', 'D:/dev/notes']], untold: [], told: ['D:/dev/shop', 'D:/dev/notes'] },
+  );
+});
+
+// The viewer out of reach cannot tell which of the folders worked in are there: they are all offered
+test('herdrSidebar_Should_OfferAllFoldersWorkedIn_WhenViewerCannotTellWhichAreThere', async () => {
+  const element = window.document.createElement('div');
+  const sidebar = createHerdrSidebar(element, { ...noActions, folders: () => ['D:/dev/shop', 'D:/old/billing'], foldersThere: async () => undefined });
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.newButton.click();
+  await settled();
+
+  assert.deepEqual([...element.querySelectorAll('.herdr-new-folders button')].map((one) => one.textContent), ['D:/dev/shop', 'D:/old/billing']);
 });
 
 // After the folders worked in, those found on the disk for what is typed are offered — as the viewer's computer writes
