@@ -133,6 +133,20 @@ test('findFileRefs_Should_OfferPathThroughFolderWithSpaces_ForTheViewerToFind', 
   );
 });
 
+// A long word after a path that ends in a word — a hash, an id — is no name with spaces going on: it is found so at
+// once, not after cutting the word every which way, the time doubling with each letter (a 40-letter one held the page
+// for minutes); in parentheses as well
+test('findFileRefs_Should_LeaveLongWordAfterPathAtOnce', () => {
+  const word = 'a'.repeat(24);
+  const sources = [`Готово: D:/dev/app ${word}`, `Готово: D:/dev/app (${word} ${word})${word}`];
+
+  const started = performance.now();
+  const found = sources.map((source) => findFileRefs(source).map(({ text, longer }) => ({ text, longer })));
+  const ms = performance.now() - started;
+
+  assert.deepEqual({ found, quick: ms < 100 }, { found: [[{ text: 'D:/dev/app', longer: undefined }], [{ text: 'D:/dev/app', longer: undefined }]], quick: true });
+});
+
 // A file whose name has spaces is one reference up to its extension and line — in a sentence, a heading or inline code;
 // a folder followed by words, or a file followed by other words, keeps the spaces out
 test('findFileRefs_Should_TakeFileNameWithSpaces_UpToItsExtension', () => {
@@ -151,5 +165,74 @@ test('findFileRefs_Should_TakeFileNameWithSpaces_UpToItsExtension', () => {
       [{ text: 'D:/dev/app/a.md', path: 'D:/dev/app/a.md', line: undefined }],
       [{ text: 'D:/dev/app', path: 'D:/dev/app', line: undefined }],
     ],
+  );
+});
+
+// Paths with spaces in both folder and file names — including long multi-word names, balanced parentheses like
+// "(копия).pdf", and numeric date dots like "04.2025" — offer the full path up to its extension and line, leaving outer
+// parentheses outside; single-folder spaced names with parentheses are linked directly
+test('findFileRefs_Should_HandleSpacesInBothFolderAndFileName_IncludingParensAndDateDots', () => {
+  const longerOf = (/** @type {string} */ source) => findFileRefs(source).map(({ text, longer }) => ({ text, longer }));
+
+  assert.deepEqual(
+    {
+      heading: longerOf('D:/work/docs/reports/2025-04 - итоги/2025-04 - итоги.md:18'),
+      parensInName: longerOf('D:/work/docs/reports/2025-04 - итоги/2025-03-28 сводный отчёт по кварталу (копия).pdf — оригинал'),
+      dateDot: longerOf('D:/work/docs/reports/2025-04 - итоги/04.2025 - итоги.md:4-9'),
+      outerParens: longerOf('(D:/work/docs/reports/2025-04 - итоги/2025-04 - итоги.md)'),
+      singleFolderParens: findFileRefs('Файл D:/work/docs/2025-03-28 сводный отчёт по кварталу (копия).pdf готов').map(({ text, path }) => ({ text, path })),
+    },
+    {
+      heading: [
+        {
+          text: 'D:/work/docs/reports/2025-04',
+          longer: {
+            text: 'D:/work/docs/reports/2025-04 - итоги/2025-04 - итоги.md:18',
+            path: 'D:/work/docs/reports/2025-04 - итоги/2025-04 - итоги.md',
+            line: 18,
+            endLine: undefined,
+          },
+        },
+      ],
+      parensInName: [
+        {
+          text: 'D:/work/docs/reports/2025-04',
+          longer: {
+            text: 'D:/work/docs/reports/2025-04 - итоги/2025-03-28 сводный отчёт по кварталу (копия).pdf',
+            path: 'D:/work/docs/reports/2025-04 - итоги/2025-03-28 сводный отчёт по кварталу (копия).pdf',
+            line: undefined,
+            endLine: undefined,
+          },
+        },
+      ],
+      dateDot: [
+        {
+          text: 'D:/work/docs/reports/2025-04',
+          longer: {
+            text: 'D:/work/docs/reports/2025-04 - итоги/04.2025 - итоги.md:4-9',
+            path: 'D:/work/docs/reports/2025-04 - итоги/04.2025 - итоги.md',
+            line: 4,
+            endLine: 9,
+          },
+        },
+      ],
+      outerParens: [
+        {
+          text: 'D:/work/docs/reports/2025-04',
+          longer: {
+            text: 'D:/work/docs/reports/2025-04 - итоги/2025-04 - итоги.md',
+            path: 'D:/work/docs/reports/2025-04 - итоги/2025-04 - итоги.md',
+            line: undefined,
+            endLine: undefined,
+          },
+        },
+      ],
+      singleFolderParens: [
+        {
+          text: 'D:/work/docs/2025-03-28 сводный отчёт по кварталу (копия).pdf',
+          path: 'D:/work/docs/2025-03-28 сводный отчёт по кварталу (копия).pdf',
+        },
+      ],
+    },
   );
 });
