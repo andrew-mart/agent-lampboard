@@ -10,6 +10,7 @@ import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
 import { createComposer } from './view/composer-view.js';
 import { createAsideStore } from './view/aside-store.js';
+import { foldUsageMeters } from './view/usage-folds.js';
 import { createAttachmentStore } from './view/attachment-store.js';
 import { listenForCopies } from './view/markdown-copy.js';
 import { commandOf } from './view/command-mentions.js';
@@ -144,6 +145,10 @@ const emptyState = byId('empty-state', HTMLElement);
 const usageBadge = byId('usage', HTMLElement);
 const codexUsageBadge = byId('usage-codex', HTMLElement);
 const agyUsageBadge = byId('usage-agy', HTMLElement);
+/** The usage windows whose lines are folded to their percent, as this browser keeps them. */
+const usageFoldsKey = 'viewer.usageFolds';
+// a window's lines folded to their percent by a click on one of its meters, and back by another (view/usage-folds.js)
+foldUsageMeters(byId('usage-rows', HTMLElement), { read: () => readStorage(usageFoldsKey), write: (value) => writeStorage(usageFoldsKey, value) });
 /** How busy the viewer's computer is, in the corner of the tabs' row (view/system-meters.js). */
 const systemMeters = createSystemMeters({ readProcesses });
 const updateNotice = createUpdateNotice();
@@ -2210,7 +2215,8 @@ function showUsage(badge, usage, agent) {
     return element;
   });
   badge.replaceChildren(...(agent === undefined ? [] : [h('span', { className: 'usage-agent' }, [agentMark(agent)])]), ...meters);
-  badge.title = named === undefined ? title : `${named}\n${title}`;
+  const hint = 'A click on a meter folds its lines to the percent, on every row; another unfolds them';
+  badge.title = `${named === undefined ? title : `${named}\n${title}`}\n${hint}`;
 }
 
 /**
@@ -2221,7 +2227,7 @@ function showUsage(badge, usage, agent) {
  */
 function usageMeter(meter) {
   const said = meter.percent === undefined ? '—' : `${Math.round(meter.percent)}%`;
-  const element = h('span', { className: 'usage-meter', attrs: { 'data-gap': meter.gap?.kind ?? 'none' } }, [
+  const element = h('span', { className: 'usage-meter', attrs: { 'data-gap': meter.gap?.kind ?? 'none', 'data-window': meter.name, role: 'button', tabindex: '0' } }, [
     h('span', { className: 'usage-name', text: meter.name }),
     // the line's glow: its own copy, blurred, under it
     h('span', { className: 'usage-line' }, [h('span', { className: 'usage-glow', attrs: { 'aria-hidden': 'true' } })]),
