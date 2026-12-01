@@ -169,6 +169,16 @@ export function createAttachmentPicker({ kept, onChange, onError, onPrepare }) {
       hold([]);
       render();
     },
+    /**
+     * Images that went with a prompt the terminal did not take, back after those the box holds.
+     * @param {readonly AttachedImage[]} back
+     */
+    putBack(back) {
+      if (back.length === 0) return;
+      hold([...images, ...back]);
+      render();
+      onChange();
+    },
     // the box goes, its images stay kept for its session
     dispose() {
       for (const image of images) revokePreview(image);

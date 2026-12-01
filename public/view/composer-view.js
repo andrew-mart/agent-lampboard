@@ -14,6 +14,7 @@ import { answerBlocks, sideAnswerMarkdown } from '../model/side-answer.js';
 import { completeCommand, parseCommands } from '../model/command-suggest.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createAttachmentStore } from './attachment-store.js';
+import { createSendingStore } from './sending-store.js';
 import { createPhraseBar } from './phrase-bar.js';
 import { createCommandMenu } from './command-menu.js';
 import { createDialogCard } from './dialog-card.js';
@@ -71,6 +72,9 @@ const noPhrases = { count: createPhraseCount(async () => []), shown: () => false
  * @typedef {{ workspace: string, tab: string | undefined, runningNow: { id: string, title: string, agent: import('../model/composer.js').Agent } | undefined }} Ran — where
  *   a session ran in herdr: its workspace, its tab's name — when it had one; runningNow: the conversation its tab went
  *   on with — /clear, /new or /resume typed there — while it runs, and whose it is
+ * @typedef {{ kind: 'outcome', outcome: import('../model/composer.js').SendOutcome } | { kind: 'missing-uploads', missing: readonly string[] } | { kind: 'refused', message: string } | { kind: 'unreachable' }} SendReply
+ *   — the viewer's reply to a prompt sent: how the terminal took it; uploaded images it no longer has (409); refused
+ *   (4xx); none, or a 5xx
  */
 
 /** How long the send button shows its tick once the terminal took a prompt. */
@@ -78,11 +82,13 @@ const sentMs = 1600;
 
 /**
  * @param {string} sessionId
- * @param {{ agent: import('../model/composer.js').Agent, focusBox: 'when-ready' | 'no', placeOf: () => Ran | undefined, asides: import('./aside-store.js').AsideStore, attached?: import('./attachment-store.js').AttachmentStore, onSent: (text: string) => void, phrases?: { count: import('../model/phrases.js').PhraseCount, shown: () => boolean, watch: (listener: () => void) => () => void }, onDialog: () => void, onAtPrompt?: (at: boolean) => void }} options —
+ * @param {{ agent: import('../model/composer.js').Agent, focusBox: 'when-ready' | 'no', placeOf: () => Ran | undefined, asides: import('./aside-store.js').AsideStore, attached?: import('./attachment-store.js').AttachmentStore, onTheWay?: import('./sending-store.js').SendingStore, onSent: (text: string) => void, phrases?: { count: import('../model/phrases.js').PhraseCount, shown: () => boolean, watch: (listener: () => void) => () => void }, onDialog: () => void, onAtPrompt?: (at: boolean) => void }} options —
  *   agent: whose session; focusBox when-ready: the user opened the session, so the box takes the focus once the session can be written to; no:
  *   following the active session switched to it. placeOf: where the session ran in herdr, if known. asides:
  *   the side questions and answers of the page's sessions — one outlives the box it was asked in. attached: the images
- *   attached in the page's sessions' boxes — they outlive the box, as its text does; none given: this box's own. onSent: a prompt the
+ *   attached in the page's sessions' boxes — they outlive the box, as its text does; none given: this box's own. onTheWay:
+ *   the prompts the page's boxes sent, on their way — a box made again shows its session's going, and how it went; none
+ *   given: this box's own. onSent: a prompt the
  *   session's terminal took — the feed shows it until Claude Code writes it down. phrases: the phrases sent most, in a
  *   row over the box (phrase-bar.js). onDialog: the terminal shows a dialog —
  *   a slash command sent may have opened it, /mcp, and it is written down only once the dialog does something, if ever;
@@ -90,7 +96,7 @@ const sentMs = 1600;
  * @returns {{ element: HTMLElement, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, takeBackQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working;
  *   takeBackQueue: what waits in the agent's queue back into the box
  */
-export function createComposer(sessionId, { agent, focusBox, placeOf, asides, attached = createAttachmentStore(), onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined }) {
+export function createComposer(sessionId, { agent, focusBox, placeOf, asides, attached = createAttachmentStore(), onTheWay = createSendingStore(), onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined }) {
   /** @type {import('../model/composer.js').Keyboard} */
   const keyboard = matchMedia('(pointer: coarse)').matches ? 'touch' : 'physical';
   const draftKey = `viewer.draft.${sessionId}`;
@@ -121,6 +127,8 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
   /** The viewer answers: a prompt goes now — else it waits in the browser, and images cannot go at all. */
   let reachable = false;
   let sending = false;
+  /** The box let go of — another session shown: a prompt it sent may still go, its reply told to no one here. */
+  let disposed = false;
   /** The session's side question is being answered: the box waits. */
   let asking = false;
   /** Claude works: a prompt waits in Claude Code's queue, unless sent now. */
@@ -446,6 +454,17 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     showSending('arrow');
     say(outcome === undefined ? 'The viewer server did not answer.' : outcomeMessage(outcome), 'error');
   };
+  /**
+   * A prompt the terminal took: the feed told — it shows the prompt as sent until the agent writes it down — and a tick
+   * on the send button.
+   * @param {{ shown: string | undefined }} taken — what the feed shows: none for an empty box sent
+   */
+  const tellTaken = ({ shown }) => {
+    if (shown !== undefined) onSent(shown);
+    void phraseBar.refresh();
+    say('', 'ok');
+    showSending('sent');
+  };
   /** The prompt the viewer held whole that this box took last: one held still, as the reply came, is not taken again. */
   let cutTaken = '';
   /**
@@ -538,7 +557,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
    * Posts a prompt to /api/send, distinguishing terminal outcomes, missing pre-uploaded files (409), server refusals
    * (4xx), and unreachable/5xx errors.
    * @param {{ text: string, uploads?: readonly string[], images?: readonly never[], id: string, now?: true, throughFile?: true }} payload
-   * @returns {Promise<{ kind: 'outcome', outcome: import('../model/composer.js').SendOutcome } | { kind: 'missing-uploads', missing: readonly string[] } | { kind: 'refused', message: string } | { kind: 'unreachable' }>}
+   * @returns {Promise<SendReply>}
    */
   const postSend = async (payload) => {
     const response = await fetch('/api/send', {
@@ -750,9 +769,54 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     attachments.setLocked(true);
     refreshButtons();
     const text = input.value;
+    // the prompt left out of what a box made again starts with — another session looked at while it goes, this one
+    // opened again: the terminal has it then; not taken, it is kept again (keepAgain)
+    writeDraft(draftKey, '');
+    attached.set(sessionId, []);
+    /** The prompt not taken: kept again for a box made again, as this box holds it — its images as they went, the box let go of. */
+    const keepAgain = () => {
+      writeDraft(draftKey, input.value);
+      attached.set(sessionId, disposed ? images : attachments.images());
+    };
     // the id it goes by: should its reply not come, it waits under it and, sent again, is typed once
     const id = newPromptId();
     const flags = { ...(now ? { now: /** @type {const} */ (true) } : {}), ...(how === 'through a file' ? { throughFile: /** @type {const} */ (true) } : {}) };
+    /** @type {(end: import('./sending-store.js').SendEnd) => void} */
+    let finish = () => undefined;
+    onTheWay.start(
+      sessionId,
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    /**
+     * How the prompt went: kept as a box made again is to find it, then told — to this box, or, this one let go of, to
+     * the box made again for the session meanwhile.
+     * @param {import('./sending-store.js').SendEnd} end
+     */
+    const endWith = (end) => {
+      sending = false;
+      attachments.setLocked(false);
+      showSending('arrow');
+      if (disposed) {
+        if (end.kind === 'kept') keepAgain();
+        if (end.kind === 'waiting') outbox.add(id, text);
+      } else if (end.kind === 'taken') {
+        input.value = '';
+        writeDraft(draftKey, '');
+        attachments.clear();
+        fit();
+        throughFile.hidden = true;
+        tellTaken(end);
+      } else if (end.kind === 'kept') {
+        keepAgain();
+        say(end.why, 'error');
+      } else waitToSend(id, text, end.why);
+      finish(end);
+      if (disposed) return;
+      refreshButtons();
+      void refreshLive();
+    };
 
     /** @param {boolean} allowReupload @returns {Promise<void>} */
     const run = async (allowReupload) => {
@@ -777,14 +841,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
         });
         uploadController = undefined;
         showUploadBox(undefined);
-        if (!batch.ok) {
-          sending = false;
-          attachments.setLocked(false);
-          say(uploadFailureMessage(batch), 'error');
-          refreshButtons();
-          void refreshLive();
-          return;
-        }
+        if (!batch.ok) return endWith({ kind: 'kept', text, images, why: uploadFailureMessage(batch) });
         uploads = batch.names;
       }
       // at once: under a heavy load the terminal may take a while to take it
@@ -795,41 +852,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
         attachments.forgetUploaded(new Set(reply.missing));
         return run(false);
       }
-      sending = false;
-      attachments.setLocked(false);
-      showSending('arrow');
-      if (reply.kind === 'unreachable' && images.length === 0) {
-        waitToSend(id, text, 'The viewer did not answer: the prompt waits here and goes once it answers again.');
-        void refreshLive();
-        return;
-      }
-      switch (reply.kind) {
-        case 'outcome':
-          if (reply.outcome.ok) {
-            if (text !== '' || images.length > 0) onSent(text);
-            void phraseBar.refresh();
-            input.value = '';
-            writeDraft(draftKey, '');
-            attachments.clear();
-            fit();
-            throughFile.hidden = true;
-          }
-          tellSent(reply.outcome);
-          break;
-        case 'refused':
-          say(`${reply.message} The text stays in the box.`, 'error');
-          break;
-        case 'missing-uploads':
-          say('Some uploaded images were missing on the server — press Send to upload them again.', 'error');
-          break;
-        case 'unreachable':
-          say('The viewer server did not answer. The text stays in the box.', 'error');
-          break;
-        default:
-          unexpectedSendReply(reply);
-      }
-      refreshButtons();
-      void refreshLive();
+      endWith(sendEndOf(reply, text, images));
     };
     void run(true);
   };
@@ -967,6 +990,25 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
   // the browser online again: the viewer asked at once, so that what waits goes without waiting for the next look
   const onOnline = () => void refreshLive();
   window.addEventListener('online', onOnline);
+  // a prompt the session's box sent before it was let go of — another session looked at — still on its way: shown going
+  // here, and how it went — not taken, back in this box
+  const goingNow = onTheWay.going(sessionId);
+  if (goingNow !== undefined) {
+    showSending('sending');
+    void goingNow.then((end) => {
+      if (disposed) return;
+      showSending('arrow');
+      if (end.kind === 'taken') tellTaken(end);
+      else if (end.kind === 'kept') {
+        putIntoBox(end.text);
+        attachments.putBack(end.images);
+        say(end.why, 'error');
+      } else {
+        showWaiting(outbox.waiting());
+        say(end.why, 'busy');
+      }
+    });
+  }
   // An empty box already has the height of one line; measuring it would make the browser lay out the whole page.
   if (input.value !== '') requestAnimationFrame(fit);
   return {
@@ -1007,6 +1049,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
       });
     },
     dispose() {
+      disposed = true;
       clearTimeout(sentTimer);
       uploadController?.abort();
       attachments.dispose();
@@ -1086,6 +1129,31 @@ function answerBlock(block) {
  */
 function unexpected(value) {
   throw new Error(`Unexpected side answer block ${JSON.stringify(value)}`);
+}
+
+/**
+ * How a prompt sent went, as the viewer's reply tells it: taken; waiting in the browser — the viewer did not answer,
+ * and it can go again under its id, but its images cannot; or not taken — back for the box, and why.
+ * @param {SendReply} reply
+ * @param {string} text — the prompt sent
+ * @param {readonly import('./attachment-picker.js').AttachedImage[]} images — its images
+ * @returns {import('./sending-store.js').SendEnd}
+ */
+function sendEndOf(reply, text, images) {
+  switch (reply.kind) {
+    case 'outcome':
+      if (reply.outcome.ok) return { kind: 'taken', shown: text !== '' || images.length > 0 ? text : undefined };
+      return { kind: 'kept', text, images, why: outcomeMessage(reply.outcome) };
+    case 'refused':
+      return { kind: 'kept', text, images, why: `${reply.message} The text stays in the box.` };
+    case 'missing-uploads':
+      return { kind: 'kept', text, images, why: 'Some uploaded images were missing on the server — press Send to upload them again.' };
+    case 'unreachable':
+      if (images.length === 0) return { kind: 'waiting', why: 'The viewer did not answer: the prompt waits here and goes once it answers again.' };
+      return { kind: 'kept', text, images, why: 'The viewer server did not answer. The text stays in the box.' };
+    default:
+      return unexpectedSendReply(reply);
+  }
 }
 
 /**
