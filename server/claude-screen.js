@@ -110,3 +110,18 @@ export function plainScreen(styled) {
   const box = top === undefined ? -1 : top + 1;
   return plain.map((line, index) => `${(index === box && line.trimStart().startsWith('❯') ? (lines[index] ?? '').replace(dimText, '').replace(escape, '') : line).trimEnd()}\n`).join('');
 }
+
+/** What Claude Code's empty prompt box tells — dim — while messages wait in its queue. */
+const queuedHint = /^\s*❯\s+Press up to edit queued messages\s*$/;
+
+/**
+ * Whether messages wait in Claude Code's queue, as its empty prompt box tells: its line alone — the conversation over it
+ * may well hold these words.
+ * @param {string} styled — the screen with its escape sequences, as herdr reads it in ansi
+ * @returns {boolean}
+ */
+export function holdsQueued(styled) {
+  const plain = styled.split('\n').map((line) => line.replace(/\r$/, '').replace(escape, ''));
+  const [top] = plain.flatMap((line, index) => (rule.test(line) ? [index] : [])).slice(-2);
+  return top !== undefined && queuedHint.test(plain[top + 1] ?? '');
+}

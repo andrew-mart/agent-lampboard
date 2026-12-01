@@ -107,7 +107,7 @@ async function mounted(t, saved, bookmarks, checks) {
     bookmarks,
     checks,
     onRewind: undefined,
-    sendQueueNow: undefined,
+    queue: undefined,
     startAt: undefined,
     keeping: { load: async () => saved, save: (feed) => void saves.push(feed), online: () => true, onOnline: () => () => undefined },
     listener: { onMeta: (meta) => metas.push(meta), onStatus: (status) => void statuses.push(status), onPrompt: () => undefined, onEarlierPrompts: (prompts) => void earlierPrompts.push(prompts), onReset: () => undefined },

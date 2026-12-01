@@ -4,7 +4,7 @@
 // Claude Code waits for — its AskUserQuestion dialog — shows above the box too, and is answered from there (/api/dialog).
 // A command typed — a slash first — has the session's commands and skills offered over the box (command-menu.js).
 import { pollWhileShown } from './polling.js';
-import { askerNames, btwMessage, composerState, outcomeMessage, parseBtwReply, parseHeldCut, parseLiveState, parseOutcome, parseStopOutcome, promptCutMessage, promptForBox, sideQuestionOf, stopMessage, withCommand, withPasted, withPoint } from '../model/composer.js';
+import { askerNames, btwMessage, composerState, outcomeMessage, parseBtwReply, parseTakeBack, takeBackMessage, parseHeldCut, parseLiveState, parseOutcome, parseStopOutcome, promptCutMessage, promptForBox, sideQuestionOf, stopMessage, withCommand, withPasted, withPoint } from '../model/composer.js';
 import { parseDialogReply } from '../model/dialog.js';
 import { parseNewTab } from '../model/herdr.js';
 import { defaultStallTimeoutMs, parseUploadReply, uploadImages, uploadProgressText } from '../model/image-upload.js';
@@ -87,7 +87,8 @@ const sentMs = 1600;
  *   row over the box (phrase-bar.js). onDialog: the terminal shows a dialog —
  *   a slash command sent may have opened it, /mcp, and it is written down only once the dialog does something, if ever;
  *   onAtPrompt: whether the agent is at its prompt now — idle and asking nothing, or closed — told as its state comes
- * @returns {{ element: HTMLElement, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working
+ * @returns {{ element: HTMLElement, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, takeBackQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working;
+ *   takeBackQueue: what waits in the agent's queue back into the box
  */
 export function createComposer(sessionId, { agent, focusBox, placeOf, asides, attached = createAttachmentStore(), onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined }) {
   /** @type {import('../model/composer.js').Keyboard} */
@@ -263,6 +264,20 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
       void refreshLive();
     });
   };
+  /**
+   * What waits in the agent's queue taken back out of its terminal into this box, before what it holds — to be changed
+   * there, or dropped (server/composer.js: takeBackQueue); not taken — why, under the box.
+   */
+  const takeBackQueue = () => {
+    void post('/api/queue/back', {}).then((json) => {
+      const outcome = parseTakeBack(json);
+      if (outcome?.ok === true) {
+        say('', 'ok');
+        fill(outcome.text);
+      } else say(outcome === undefined ? 'The viewer server did not answer.' : takeBackMessage(outcome, agent), 'error');
+      void refreshLive();
+    });
+  };
   /** @param {readonly string[]} items */
   const showQueued = (items) => {
     queued.hidden = items.length === 0;
@@ -273,7 +288,11 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
         const title = agent === 'agy' ? 'Send immediately into agy’s current turn' : 'Into Codex’s turn under way, not waiting for it to end';
         const now = h('button', { className: 'composer-queued-now', text: 'Send now', attrs: { type: 'button', title } });
         now.addEventListener('click', sendQueuedNow);
-        return h('li', {}, [words, now]);
+        if (agent !== 'agy') return h('li', {}, [words, now]);
+        // ↑ on agy's empty box takes its whole queue back: the button stands on its last row, beside Send now
+        const back = h('button', { className: 'composer-queued-edit', text: 'Edit', attrs: { type: 'button', title: 'Back into this box, to change or drop: agy takes its queue back from its terminal (↑ there)' } });
+        back.addEventListener('click', takeBackQueue);
+        return h('li', {}, [words, back, now]);
       }),
     );
   };
@@ -498,7 +517,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     reopen.title = runningNow === undefined ? 'A tab of the workspace it ran in, named as before; Claude Code resumes the session there' : 'A copy of its tab in the workspace; Claude Code resumes the session there';
   };
   /**
-   * @param {'/api/send' | '/api/interrupt' | '/api/btw' | '/api/dialog' | '/api/history/reopen' | '/api/cut-taken'} path
+   * @param {'/api/send' | '/api/interrupt' | '/api/btw' | '/api/dialog' | '/api/history/reopen' | '/api/cut-taken' | '/api/queue/back'} path
    * @param {{ text?: string, images?: readonly never[], uploads?: readonly string[], now?: true, id?: string, question?: string, resume?: true, steps?: readonly import('../model/dialog.js').DialogStep[], shown?: string }} payload — now: past
    *   Claude Code's queue; id: a prompt's, typed once however often it is sent; shown: the options of the dialog answered; resume: a side question's answer asked
    *   for again, the question not asked anew
@@ -974,6 +993,8 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     putCommand: putAtCursor,
     /** The session wrote something, or herdr's tabs changed: what the terminal shows asked for at once — a dialog may be open. */
     pokeLive: () => live.poke(),
+    /** What waits in Claude Code's queue, back into the box to be changed or dropped — ✎ on a waiting message, ↑ in the terminal. */
+    takeBackQueue,
     /** What waits in Claude Code's queue, sent now — ⏩ on a waiting message, as Ctrl+Enter in the terminal. */
     sendQueue: () => {
       say('', 'ok');

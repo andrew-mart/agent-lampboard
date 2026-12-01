@@ -18,16 +18,19 @@ export function sentBubble(text) {
 
 /**
  * @param {string} waiting — its text; '' — a prompt of images only
- * @param {(() => void) | undefined} sendNow — sends what waits in the queue now; none where nothing can be sent
+ * @param {{ sendNow: () => void, takeBack: () => void } | undefined} queue — what can be done with the queue: sent now,
+ *   or taken back into the page's box — the whole of it, as ↑ in the terminal takes it; none where nothing can be done
  * @returns {HTMLElement}
  */
-export function waitingBubble(waiting, sendNow) {
+export function waitingBubble(waiting, queue) {
   const bubble = h('div', { className: 'bubble' }, [
     h('div', { className: 'bubble-text', text: waiting === '' ? 'Images' : waiting }),
     h('div', { className: 'queued', text: 'Queued — Claude reads it after the current step' }),
   ]);
-  if (sendNow === undefined) return h('div', { className: 'msg user waiting' }, [bubble]);
-  const button = h('button', { className: 'icon-button waiting-send-now', title: 'Send now, past the queue (Ctrl+Enter)', attrs: { type: 'button', 'aria-label': 'Send now' } }, [icon('forward')]);
-  button.addEventListener('click', sendNow);
-  return h('div', { className: 'msg user waiting' }, [button, bubble]);
+  if (queue === undefined) return h('div', { className: 'msg user waiting' }, [bubble]);
+  const back = h('button', { className: 'icon-button waiting-take-back', title: 'Back into the box, to change or drop — the messages waiting in the queue, all of them (↑ in the terminal)', attrs: { type: 'button', 'aria-label': 'Back into the box' } }, [icon('edit')]);
+  back.addEventListener('click', queue.takeBack);
+  const now = h('button', { className: 'icon-button waiting-send-now', title: 'Send now, past the queue (Ctrl+Enter)', attrs: { type: 'button', 'aria-label': 'Send now' } }, [icon('forward')]);
+  now.addEventListener('click', queue.sendNow);
+  return h('div', { className: 'msg user waiting' }, [back, now, bubble]);
 }

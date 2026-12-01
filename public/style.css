@@ -2812,6 +2812,23 @@ input.herdr-row-name.failed {
   gap: 6px;
 }
 
+/* the queue back into the page's box, to change or drop (composer-view.js: takeBackQueue): a pencil, drawn in lines */
+.waiting-take-back {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--text-3);
+}
+
+.waiting-take-back:hover {
+  color: var(--accent);
+}
+
+.waiting-take-back svg {
+  width: 14px;
+  height: 14px;
+}
+
 .waiting-send-now {
   flex: none;
   width: 28px;
@@ -4432,7 +4449,8 @@ table.diff tr.gap td {
 }
 
 /* the last one queued can go now, into the turn under way (composer-view.js): its button after its words */
-.composer-queued-now {
+.composer-queued-now,
+.composer-queued-edit {
   margin-left: 8px;
   padding: 1px 8px;
   border: 1px solid var(--border);
@@ -4445,7 +4463,8 @@ table.diff tr.gap td {
   cursor: pointer;
 }
 
-.composer-queued-now:hover {
+.composer-queued-now:hover,
+.composer-queued-edit:hover {
   border-color: var(--border-strong);
   color: var(--text);
 }

@@ -12,7 +12,7 @@ import { agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
 import { driveAgyBtw, readAgyBtw, withAgyBtwClosed } from './agy-btw.js';
 import { driveAgyRewind } from './agy-rewind.js';
 import { driveBtw, readBtw, withPanelClosed } from './btw.js';
-import { inputBox, plainScreen, settleOn, settleWhileChanging, settleWithin, squash } from './claude-screen.js';
+import { holdsQueued, inputBox, plainScreen, settleOn, settleWhileChanging, settleWithin, squash } from './claude-screen.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { driveCodexRewind } from './codex-rewind.js';
 import { codexDialog, codexInputBox, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent } from './codex-screen.js';
@@ -29,6 +29,7 @@ import { driveStop } from './stop.js';
  * @typedef {import('./registry.js').LiveRecord} LiveRecord
  * @typedef {import('../public/model/composer.js').LiveState} LiveState — the /api/live contract, shared with the page
  * @typedef {import('../public/model/composer.js').SendOutcome} SendOutcome
+ * @typedef {import('../public/model/composer.js').TakeBackOutcome} TakeBackOutcome
  * @typedef {{ stepsUp: number, prompt: string, sentAt: number | undefined, action: import('./rewind.js').RewindAction }} RewindRequest
  *   sentAt — when the message was sent, ms: told apart from others of the same words by its age
  * @typedef {import('./rewind.js').RewindOutcome | { ok: false, error: 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'busy' | 'subagent' }} RewindReply
@@ -43,6 +44,10 @@ import { driveStop } from './stop.js';
 const presenceTtlMs = 30_000;
 /** Backspaces sent to herdr at once, taking back a prompt Codex did not take. */
 const eraseChunk = 100;
+/** Backspaces more than the box shows, for the breaks it draws in a long line. */
+const eraseMore = 10;
+/** How many times a box is erased before it is let be. */
+const clearTries = 3;
 /** How much of what a terminal showed lately is read for an answer taller than its screen. */
 const recentLines = 400;
 /** A pause between the keys of an answer to a dialog. */
@@ -322,6 +327,44 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   }
 
   /**
+   * The agent's box emptied of what it shows: backspaces for each character of it and a few more — the box draws a long
+   * line wrapped, a break more for each — until it shows nothing; a few tries.
+   * @param {Place} place
+   * @param {string} shown — what the box shows now
+   * @returns {Promise<boolean>} — whether it is empty
+   */
+  async function cleared(place, shown) {
+    const terminal = terminalOf(place);
+    let left = shown;
+    for (let tries = 0; tries < clearTries && left !== ''; tries++) {
+      await erase(terminal, [...left].length + eraseMore);
+      const now = await settleOn(terminal, (ms) => delay(ms), (screen) => boxOf(place.agent, screen) === '');
+      const box = now === undefined ? boxOf(place.agent, (await terminal.read()) ?? '') : '';
+      if (box === undefined) return false;
+      left = box;
+    }
+    return left === '';
+  }
+
+  /**
+   * What the agent's box shows once ↑ put its queue there; undefined if it does not. Claude Code's read off its screen
+   * with styles: until then its box shows the hint, the first letter under the cursor in reverse video — the plain
+   * screen keeps that letter as one typed.
+   * @param {Place} place
+   * @returns {Promise<string | undefined>}
+   */
+  async function queueShown(place) {
+    const wait = (/** @type {number} */ ms) => delay(ms);
+    if (place.agent === 'claude') {
+      const styled = { ...terminalOf(place), read: () => styledScreenOf(place.pane) };
+      const taken = await settleOn(styled, wait, (screen) => !holdsQueued(screen) && (boxOf('claude', plainScreen(screen)) ?? '') !== '');
+      return taken === undefined ? undefined : boxOf('claude', plainScreen(taken));
+    }
+    const taken = await settleOn(terminalOf(place), wait, (screen) => (boxOf(place.agent, screen) ?? '') !== '');
+    return taken === undefined ? undefined : boxOf(place.agent, taken);
+  }
+
+  /**
    * A prompt into Claude Code's box, then Enter.
    * @param {Place} place
    * @param {string} input
@@ -534,6 +577,37 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         const outcome = place.agent === 'codex' ? await sendToCodex(place, input, place.status === 'busy' ? 'tab' : 'enter') : place.agent === 'agy' ? await sendToAgy(place, input, await agySubmitKey(place, 'queued')) : await sendToClaude(place, input);
         if (outcome.ok) sentPrompts.set(sessionId, [...(sentPrompts.get(sessionId) ?? []), input].slice(-keptPrompts));
         return outcome;
+      });
+    },
+    /**
+     * What waits in the agent's queue taken back out of its terminal for the page's box — to be changed there, or dropped:
+     * Claude Code's and agy's ↑ on an empty box puts every queued message into it, a line each — the turn under way goes
+     * on — and backspaces clear it. The messages as the page sent them when the box holds the last it sent — the box
+     * wraps a long line — else as the box shows them. Nothing queued, or a draft in the box: nothing is pressed — ↑ would
+     * bring back an old prompt, or move in the draft. Codex takes back its last alone (shift+←): its page offers no such.
+     * @param {string} sessionId
+     * @returns {Promise<TakeBackOutcome>}
+     */
+    async takeBackQueue(sessionId) {
+      return inTurn(sessionId, async () => {
+        const found = await target(sessionId);
+        if (!found.ok) return found;
+        const { place } = found;
+        if (place.agent === 'codex') return { ok: false, error: 'not-taken' };
+        const terminal = terminalOf(place);
+        const screen = await terminal.read();
+        const box = screen === undefined ? undefined : boxOf(place.agent, screen);
+        if (screen === undefined || box === undefined) return { ok: false, error: 'asking' };
+        const waits = place.agent === 'agy' ? agyQueued(screen).length > 0 : holdsQueued((await styledScreenOf(place.pane)) ?? '');
+        // Claude Code's hint shows in its empty box alone; its first letter under the cursor reads as one typed
+        if (box !== '' && !(place.agent === 'claude' && waits)) return { ok: false, error: 'box-not-empty' };
+        if (!waits) return { ok: false, error: 'empty' };
+        const pressed = await press(place, [['send-keys', 'up']]);
+        if (!pressed.ok) return pressed;
+        const shown = await queueShown(place);
+        if (shown === undefined || shown === '') return { ok: false, error: 'not-taken' };
+        if (!(await cleared(place, shown))) return { ok: false, error: 'box-not-cleared' };
+        return { ok: true, text: queuedAsSent(shown, sentPrompts.get(sessionId) ?? []) };
       });
     },
     /**
@@ -771,4 +845,21 @@ function boxOf(agent, screen) {
  */
 function holdsTyped(box, text) {
   return box !== undefined && (/\[Pasted (text|Content)/.test(box) || squash(box).includes(squash(text).slice(-24)));
+}
+
+/**
+ * The messages a box took back out of the agent's queue, as the page sent them: the last of the prompts sent whose words,
+ * run together, are the box's — the box puts them a line each and wraps a long one — joined as messages are; none of
+ * them — queued in the terminal itself — the box's words as it shows them.
+ * @param {string} shown — what the box shows
+ * @param {readonly string[]} sent — the prompts the page sent the session, the latest last
+ * @returns {string}
+ */
+export function queuedAsSent(shown, sent) {
+  const words = squash(shown);
+  for (let from = sent.length - 1; from >= 0; from--) {
+    const run = sent.slice(from);
+    if (squash(run.join('')) === words) return run.join('\n\n');
+  }
+  return shown;
 }

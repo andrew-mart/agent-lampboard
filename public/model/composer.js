@@ -21,6 +21,10 @@ import { isRecord, text } from './narrow.js';
  * The /api/interrupt reply. prompt — a prompt Claude had not started on, taken out of the terminal's box for the page's
  * box; box-not-cleared — it came back into the terminal's box but could not be taken out of it.
  * @typedef {{ ok: true, pane: string, prompt: string | undefined } | { ok: false, error: SendRefusal | 'box-not-cleared' }} StopOutcome
+ * The /api/queue/back reply: the messages waiting in the agent's queue, taken out of its terminal for the page's box.
+ * empty — nothing waits in the queue; box-not-empty — the terminal's box holds a draft; box-not-cleared — they came out
+ * of the queue into the terminal's box and stay there.
+ * @typedef {{ ok: true, text: string } | { ok: false, error: SendRefusal | 'box-not-empty' | 'box-not-cleared' }} TakeBackOutcome
  * @typedef {{ shown: boolean, enabled: boolean, canInterrupt: boolean, canReopen: boolean, placeholder: string, hint: string }} ComposerView
  *   canReopen: the session is not running — it can be opened again in herdr, where it ran
  * @typedef {'physical' | 'touch'} Keyboard
@@ -79,6 +83,42 @@ export function composerState(live, session) {
       return unavailable('Could not reach herdr. Start the viewer from a herdr pane.');
     default:
       return exhaustive(live);
+  }
+}
+
+/**
+ * The /api/queue/back reply; none for one of another shape.
+ * @param {unknown} json
+ * @returns {TakeBackOutcome | undefined}
+ */
+export function parseTakeBack(json) {
+  if (!isRecord(json)) return undefined;
+  if (json.ok === true) {
+    const words = text(json.text);
+    return words === undefined ? undefined : { ok: true, text: words };
+  }
+  if (json.error === 'box-not-empty' || json.error === 'box-not-cleared') return { ok: false, error: json.error };
+  const outcome = parseOutcome(json);
+  return outcome === undefined || outcome.ok ? undefined : outcome;
+}
+
+/**
+ * Why what waits in the agent's queue did not come back to the box.
+ * @param {Exclude<TakeBackOutcome, { ok: true }>} refused
+ * @param {Agent} agent
+ * @returns {string}
+ */
+export function takeBackMessage(refused, agent) {
+  const name = agentNames[agent];
+  switch (refused.error) {
+    case 'empty':
+      return `Nothing waits in ${name}’s queue now.`;
+    case 'box-not-empty':
+      return `${name}’s terminal has words typed in its box — clear them there, then take the queue back.`;
+    case 'box-not-cleared':
+      return `The queued messages left ${name}’s queue for its terminal’s box and stay there — change or clear them in the terminal.`;
+    default:
+      return outcomeMessage({ ok: false, error: refused.error });
   }
 }
 

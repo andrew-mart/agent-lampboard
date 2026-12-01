@@ -89,6 +89,11 @@ function fakeComposer(takenBack, refused) {
         calls.push(['sendNow', id, text]);
         return { ok: true, pane: 'w3D:p1' };
       },
+      /** @param {string} id @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>} */
+      takeBackQueue: async (id) => {
+        calls.push(['takeBackQueue', id]);
+        return { ok: true, text: 'Check the limits' };
+      },
       /** @param {string} id @returns {Promise<import('../server/composer.js').StopReply>} */
       interrupt: async (id) => {
         calls.push(['interrupt', id]);
@@ -1896,6 +1901,15 @@ test('rewind_Should_RefuseUnknownMessageOrActionWithoutTouchingTerminal', async 
 
   assert.deepEqual(replies.map((reply) => reply.status), [404, 400]);
   assert.deepEqual(calls, []);
+});
+
+// What waits in the session's queue is taken back for the page's box: the terminal's words come back to the page
+test('queueBack_Should_TakeSessionsQueueBackForThePagesBox', async (t) => {
+  const { port, calls } = await withServer(t);
+
+  const response = await post(port, '/api/queue/back', pageHeaders(port), JSON.stringify({ session: sessionId }));
+
+  assert.deepEqual({ reply: JSON.parse(response.body), asked: calls.filter(([name]) => name === 'takeBackQueue') }, { reply: { ok: true, text: 'Check the limits' }, asked: [['takeBackQueue', sessionId]] });
 });
 
 test('interrupt_Should_HideStoppedPromptClaudeGaveBackFromFeedAtOnce', { timeout: 5000 }, async (t) => {

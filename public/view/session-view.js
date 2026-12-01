@@ -26,10 +26,12 @@ import { createToolRow } from './tool-view.js';
  * @typedef {{ onMeta: (meta: SessionMeta) => void, onStatus: (status: SessionStatus) => void, onPrompt: (prompt: Anchor) => void, onEarlierPrompts: (prompts: readonly Anchor[]) => void, onReset: () => void }} SessionListener
  *   — onPrompt: a prompt of the entries shown; onEarlierPrompts: those of the earlier entries the feed opened without,
  *   as the viewer gives them; onReset: the feed starts over, the prompts told before with it
+ * @typedef {{ sendNow: () => void, takeBack: () => void }} FeedQueue — what waits in Claude Code's queue: sent now, or
+ *   taken back out of its terminal into the page's box
  * @typedef {(wanted: import('./feed-hub.js').Wanted) => import('./feed-hub.js').FeedSource} OpenFeed — a session's feed from
  *   the viewer, over the page's stream (feed-hub.js)
- * @typedef {{ anchor: (anchor: Anchor, content: HTMLElement) => HTMLElement, onPrompt: (prompt: Anchor) => void, loadEntry: import('./tool-view.js').LoadEntry, sendQueueNow: (() => void) | undefined, openFeed: OpenFeed }} FeedHooks — sendQueueNow:
- *   what waits in Claude Code's queue, sent now; none where nothing can be sent; openFeed: for a subagent's transcript
+ * @typedef {{ anchor: (anchor: Anchor, content: HTMLElement) => HTMLElement, onPrompt: (prompt: Anchor) => void, loadEntry: import('./tool-view.js').LoadEntry, queue: FeedQueue | undefined, openFeed: OpenFeed }} FeedHooks — queue:
+ *   what can be done with what waits in Claude Code's queue; none where nothing can be done; openFeed: for a subagent's transcript
  * @typedef {{ element: HTMLElement, dispose: () => void, scrollToAnchor: (id: string) => boolean, promptElements: () => readonly HTMLElement[], place: () => ReadingPlace, hasEarlier: () => boolean, loadEarlier: () => Promise<void>, keepPlace: (change: () => void) => void, expectPrompt: (text: string) => void, forgetSentCommands: () => void, agentAtPrompt: (at: boolean) => void, forgetSent: () => void, setLead: (lead: HTMLElement | undefined) => void, restore: (place: ReadingPlace) => void }} MountedSession
  * restore — the reader taken back to the place they were at — the session shown again, its feed gone on out of sight;
  * expectPrompt — a prompt sent from the page: shown, as sent, until Claude Code writes it down; forgetSentCommands —
@@ -74,14 +76,14 @@ const keepDelayMs = 120_000;
 const retryMs = 20_000;
 
 /**
- * @param {{ scroller: HTMLElement, sessionId: string, agentId: string | undefined, bookmarks: import('./bookmark-store.js').BookmarkStore | undefined, checks: import('./check-store.js').CheckStore | undefined, onRewind: ((prompt: Anchor) => void) | undefined, listener: SessionListener, startAt: ReadingPlace | undefined, keeping: Keeping | undefined, sendQueueNow: (() => void) | undefined, openFeed: OpenFeed }} options
+ * @param {{ scroller: HTMLElement, sessionId: string, agentId: string | undefined, bookmarks: import('./bookmark-store.js').BookmarkStore | undefined, checks: import('./check-store.js').CheckStore | undefined, onRewind: ((prompt: Anchor) => void) | undefined, listener: SessionListener, startAt: ReadingPlace | undefined, keeping: Keeping | undefined, queue: FeedQueue | undefined, openFeed: OpenFeed }} options
  * — bookmarks: undefined for a nested subagent feed, which has no bookmarks; checks: the green checks on messages, likewise;
  *   onRewind: likewise, a subagent cannot be rewound;
  * startAt — where the reader left the session last time; undefined — at the bottom; keeping — the copy kept to read
  * offline and to go on from, undefined for a nested subagent feed; openFeed: the session's feed from the viewer
  * @returns {MountedSession}
  */
-export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, onRewind, listener, startAt, keeping, sendQueueNow, openFeed }) {
+export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, onRewind, listener, startAt, keeping, queue, openFeed }) {
   // The history arrives in batches of a thousand entries: laid out after each, a long session would be laid out again
   // and again as it grows. It stays hidden until the whole history is in, then is shown once, at the bottom.
   const thread = h('div', { className: 'thread', attrs: { hidden: '' } });
@@ -125,7 +127,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
   };
   const feed = createFeed({ thread, waitingBox }, sessionId, {
     loadEntry,
-    sendQueueNow,
+    queue,
     openFeed,
     anchor: anchors.decorate,
     onPrompt(prompt) {
@@ -414,7 +416,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       }
       return;
     }
-    const keptFeed = createFeed({ thread: keptThread, waitingBox: h('div') }, sessionId, { loadEntry, sendQueueNow: undefined, anchor: (_, content) => content, onPrompt: () => {}, openFeed });
+    const keptFeed = createFeed({ thread: keptThread, waitingBox: h('div') }, sessionId, { loadEntry, queue: undefined, anchor: (_, content) => content, onPrompt: () => {}, openFeed });
     const update = keptFeed.apply(saved.entries);
     if (Object.keys(update).length > 0) listener.onMeta(metaWithStatus({ ...update, ...meta }, sessionStatus));
     keptThread.after(updating);
@@ -787,7 +789,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
     const key = JSON.stringify([waiting, unwritten]);
     if (key === shownWaiting) return;
     shownWaiting = key;
-    waitingBox.replaceChildren(...waiting.map((prompt) => waitingBubble(prompt, hooks.sendQueueNow)), ...unwritten.map(sentBubble));
+    waitingBox.replaceChildren(...waiting.map((prompt) => waitingBubble(prompt, hooks.queue)), ...unwritten.map(sentBubble));
     waitingBox.hidden = waiting.length + unwritten.length === 0;
   };
   /** The prompts written down, by their ids — kept as the feed is laid out anew: a prompt coming again is no new one. */
@@ -1245,7 +1247,7 @@ export async function openSubagentTranscript(sessionId, toolUseId, holder, openF
     bookmarks: undefined,
     checks: undefined,
     onRewind: undefined,
-    sendQueueNow: undefined,
+    queue: undefined,
     listener: { onMeta: () => {}, onStatus: () => {}, onPrompt: () => {}, onEarlierPrompts: () => {}, onReset: () => {} },
     openFeed,
   });

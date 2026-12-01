@@ -267,6 +267,91 @@ test('liveState_And_sendNow_Should_ExposeAgyQueuedMessages_AndFlushThemWithAltM_
   );
 });
 
+/**
+ * agy at work in its pane: a message entered goes into its queue, listed over its box; ↑ on its empty box puts the queue
+ * into the box, a line each — its long lines wrapped at 40 columns — and a backspace takes a character off it. A run of
+ * backspaces is told as one, however many presses it took.
+ * @param {{ typedThere?: readonly string[], draft?: string }} [options] the messages queued in the terminal itself, and
+ *   what its box holds
+ */
+function queueingAgy({ typedThere = [], draft = '' } = {}) {
+  let box = draft;
+  let queue = [...typedThere];
+  /** The keys pressed, a run of backspaces as one. @type {string[]} */
+  const pressed = [];
+  /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
+  const run = async (args) => {
+    const [, command, , argument] = args;
+    const keys = args.slice(3);
+    if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'agy', pane_id: 'w2:p1' }] } }, text: '' };
+    if (command === 'read') {
+      const queued = queue.map((item, at) => (at === queue.length - 1 ? `▸ ${item} (alt+m to send immediately)` : `▸ ${item}`));
+      const wrapped = box.split('\n').flatMap((line) => line.match(/.{1,40}/g) ?? ['']);
+      const boxLines = wrapped.map((line, at) => (at === 0 ? `> ${line}` : `  ${line}`).trimEnd());
+      const footer = queue.length > 0 ? '  Press up to edit queued messages' : 'esc to cancel';
+      return { ok: true, json: undefined, text: [...banner, '⢿  Generating...', ...queued, rule, ...boxLines, rule, footer].join('\n') };
+    }
+    if ((command === 'send-text' || command === 'paste-text') && argument !== undefined) box += argument;
+    if (command === 'send-keys') {
+      for (const key of keys) {
+        if (key === 'enter' && box !== '') {
+          queue.push(box);
+          box = '';
+        }
+        if (key === 'up' && box === '' && queue.length > 0) {
+          box = queue.join('\n');
+          queue = [];
+        }
+        if (key === 'backspace') box = box.slice(0, -1);
+      }
+      const backspaces = keys.every((key) => key === 'backspace');
+      if (!backspaces || pressed.at(-1) !== 'backspaces') pressed.push(backspaces ? 'backspaces' : keys.join(' '));
+    }
+    return { ok: true, json: { result: { type: 'ok' } }, text: '' };
+  };
+  return { run, pressed, left: () => ({ box, queue }) };
+}
+
+// What waits in agy's queue comes back out of its terminal for the page's box, to be changed or dropped there: ↑ on its
+// empty box puts the queued messages into it and backspaces clear it, the turn under way going on. They come back as the
+// page sent them — a long one whole, though the box wraps it — and one queued in the terminal as its box shows it.
+// Nothing queued, or a draft in its box: nothing is pressed — ↑ would bring back an old prompt, or move in the draft
+test('takeBackQueue_Should_TakeAgyQueuedMessagesOutOfItsTerminal_AsThePageSentThem', async () => {
+  const busy = /** @type {const} */ ({ found: 'pane', pane: 'w2:p1', working: true });
+  /** @param {ReturnType<typeof queueingAgy>} agy */
+  const composerFor = (agy) => createComposer({ readRecords: async () => [], herdr: agy.run, codexPlace: async () => ({ found: 'none' }), agyPlace: async () => busy });
+  const long = 'Use no_proxy for the browser and keep the shop cookies between the runs';
+
+  const sentFromPage = queueingAgy();
+  const fromPage = composerFor(sentFromPage);
+  await fromPage.send(conversation, long);
+  await fromPage.send(conversation, 'Also save raw JSON');
+  const queuedBefore = sentFromPage.left().queue.length;
+  const pressedBefore = sentFromPage.pressed.length;
+  const tookBack = await fromPage.takeBackQueue(conversation);
+  const typedThere = queueingAgy({ typedThere: ['Check the logs too'] });
+  const tookTyped = await composerFor(typedThere).takeBackQueue(conversation);
+  const nothing = queueingAgy();
+  const tookNothing = await composerFor(nothing).takeBackQueue(conversation);
+  const drafting = queueingAgy({ typedThere: ['Check the logs too'], draft: 'half a thought' });
+  const tookDraft = await composerFor(drafting).takeBackQueue(conversation);
+
+  assert.deepEqual(
+    {
+      fromPage: { queuedBefore, outcome: tookBack, pressed: sentFromPage.pressed.slice(pressedBefore), left: sentFromPage.left() },
+      typedThere: { outcome: tookTyped, left: typedThere.left() },
+      nothing: { outcome: tookNothing, pressed: nothing.pressed },
+      drafting: { outcome: tookDraft, pressed: drafting.pressed, left: drafting.left() },
+    },
+    {
+      fromPage: { queuedBefore: 2, outcome: { ok: true, text: `${long}\n\nAlso save raw JSON` }, pressed: ['up', 'backspaces'], left: { box: '', queue: [] } },
+      typedThere: { outcome: { ok: true, text: 'Check the logs too' }, left: { box: '', queue: [] } },
+      nothing: { outcome: { ok: false, error: 'empty' }, pressed: [] },
+      drafting: { outcome: { ok: false, error: 'box-not-empty' }, pressed: [], left: { box: 'half a thought', queue: ['Check the logs too'] } },
+    },
+  );
+});
+
 // When agy's settings.json has queuedMessages set to "send-immediately", Enter sends immediately and alt+m queues:
 // while agy works, send uses alt+m and sendNow uses enter; while idle, Enter always sends
 test('send_And_sendNow_Should_SwapEnterAndAltM_WhenAgyIsInSendImmediatelyMode', async () => {

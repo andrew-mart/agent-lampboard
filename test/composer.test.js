@@ -34,6 +34,74 @@ function fakeHerdr({ fail = false, missing = false, screens = [''], runsIn = () 
 /** @param {readonly unknown[]} records @param {ReturnType<typeof fakeHerdr>} herdr */
 const composerOf = (records, herdr) => createComposer({ readRecords: async () => records, herdr: herdr.run, codexPlace: async () => ({ found: 'none' }) });
 
+/**
+ * Claude Code at work in pane w3D:p1: a message entered goes into its queue; its empty box tells so, dim — under the
+ * cursor, its first letter in reverse video, as a live Claude Code draws it; ↑ on the empty box puts the queue into it, a
+ * line each, and a backspace takes a character off it. A run of backspaces is told as one.
+ * @param {{ said?: string, hint?: 'dim' | 'under-cursor' }} [options] a line of the conversation over the box, and how the
+ *   box's hint is drawn
+ */
+function queueingClaude({ said = '● Working on it', hint = 'dim' } = {}) {
+  let box = '';
+  let queue = /** @type {string[]} */ ([]);
+  /** @type {string[]} */
+  const pressed = [];
+  /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
+  const run = async (args) => {
+    const [, command, , pane] = args;
+    const keys = args.slice(3);
+    if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'claude', pane_id: 'w3D:p1' }] } }, text: '' };
+    if (command === 'process-info') return { ok: true, json: { result: { process_info: { foreground_processes: [{ pid: pane === 'w3D:p1' ? 94168 : 555 }] } } }, text: '' };
+    if (command === 'read') {
+      const lines = box.split('\n');
+      const drawn = hint === 'dim' ? '\u001b[2mPress up to edit queued messages\u001b[22m' : '\u001b[0m\u001b[7mP\u001b[0m\u001b[2mress up to edit queued messages\u001b[0m';
+      const boxLines = box === '' && queue.length > 0 ? [`❯ ${drawn}`] : lines.map((line, at) => (at === 0 ? `❯ ${line}` : `  ${line}`));
+      return { ok: true, json: undefined, text: [said, '✶ Brewing…', '────────', ...boxLines, '────────', '  ⏵⏵ bypass permissions on'].join('\n') };
+    }
+    if (command === 'send-text' && keys[0] !== undefined) box += keys[0];
+    if (command === 'send-keys') {
+      for (const key of keys) {
+        if (key === 'enter' && box !== '') {
+          queue.push(box);
+          box = '';
+        }
+        if (key === 'up' && box === '' && queue.length > 0) {
+          box = queue.join('\n');
+          queue = [];
+        }
+        if (key === 'backspace') box = box.slice(0, -1);
+      }
+      const backspaces = keys.every((key) => key === 'backspace');
+      if (!backspaces || pressed.at(-1) !== 'backspaces') pressed.push(backspaces ? 'backspaces' : keys.join(' '));
+    }
+    return { ok: true, json: { result: { type: 'ok' } }, text: '' };
+  };
+  return { run, pressed, left: () => ({ box, queue }) };
+}
+
+// What waits in Claude Code's queue comes back out of its terminal for the page's box, as in agy's: ↑ on its empty box,
+// then backspaces — the messages as the page sent them. Its queue is told by its empty box alone: the same words in the
+// conversation over it mean nothing waits, and nothing is pressed
+test('takeBackQueue_Should_TakeClaudeCodesQueuedMessagesOutOfItsTerminal', async () => {
+  const sentFromPage = queueingClaude();
+  const claude = composerOf([record], { run: sentFromPage.run, calls: [] });
+  await claude.send(sessionId, 'Check the limits');
+  await claude.send(sessionId, 'and the retries');
+  const pressedBefore = sentFromPage.pressed.length;
+  const tookBack = await claude.takeBackQueue(sessionId);
+  const talkedOf = queueingClaude({ said: '● Press up to edit queued messages — Claude Code says so while messages wait' });
+  const tookNothing = await composerOf([record], { run: talkedOf.run, calls: [] }).takeBackQueue(sessionId);
+  const cursor = queueingClaude({ hint: 'under-cursor' });
+  const cursorClaude = composerOf([record], { run: cursor.run, calls: [] });
+  await cursorClaude.send(sessionId, 'Check the limits');
+  const tookUnderCursor = await cursorClaude.takeBackQueue(sessionId);
+
+  assert.deepEqual(
+    { tookBack, pressed: sentFromPage.pressed.slice(pressedBefore), left: sentFromPage.left(), tookNothing, pressedForNothing: talkedOf.pressed, tookUnderCursor, leftUnderCursor: cursor.left() },
+    { tookBack: { ok: true, text: 'Check the limits\n\nand the retries' }, pressed: ['up', 'backspaces'], left: { box: '', queue: [] }, tookNothing: { ok: false, error: 'empty' }, pressedForNothing: [], tookUnderCursor: { ok: true, text: 'Check the limits' }, leftUnderCursor: { box: '', queue: [] } },
+  );
+});
+
 test('liveState_Should_FindPaneWhereSessionRuns', async () => {
   const herdr = fakeHerdr();
 

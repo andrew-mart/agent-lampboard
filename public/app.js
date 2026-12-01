@@ -899,7 +899,7 @@ function createPage() {
   /**
    * A session's feed, mounted: what is kept of it as it was shown while it is out of sight (warm-sessions.js), its feed
    * going on — its header, outline and box are made anew each time it is shown.
-   * @typedef {{ scroller: HTMLElement, view: import('./view/session-view.js').MountedSession, bookmarks: ReturnType<typeof createBookmarkStore>, relay: ReturnType<typeof createSessionRelay>, agent: SessionInfo['agent'], queue: { send: () => void }, dispose: () => void }} FeedPart
+   * @typedef {{ scroller: HTMLElement, view: import('./view/session-view.js').MountedSession, bookmarks: ReturnType<typeof createBookmarkStore>, relay: ReturnType<typeof createSessionRelay>, agent: SessionInfo['agent'], queue: { send: () => void, takeBack: () => void }, dispose: () => void }} FeedPart
    *   relay: what the feed tells, passed on to what shows it now; queue: ⏩ on a message waiting in Claude Code's queue —
    *   the box shown sends the queue now
    */
@@ -1119,7 +1119,7 @@ function createPage() {
     const scroller = h('div', { className: 'scroller' });
     const bookmarks = createBookmarkStore(id);
     const relay = createSessionRelay();
-    const queue = { send: () => undefined };
+    const queue = { send: () => undefined, takeBack: () => undefined };
     const view = mountSession({
       scroller,
       sessionId: id,
@@ -1130,7 +1130,7 @@ function createPage() {
       checks: undefined,
       // Antigravity CLI is rewound in its terminal alone
       onRewind: (prompt) => rewindDialog.open(id, prompt, agent),
-      sendQueueNow: () => queue.send(),
+      queue: { sendNow: () => queue.send(), takeBack: () => queue.takeBack() },
       startAt: places.get(id),
       openFeed: feedHub.open,
       keeping: {
@@ -1436,6 +1436,7 @@ function createPage() {
       className: 'outline-resizer',
     });
     part.queue.send = () => composer.sendQueue();
+    part.queue.takeBack = () => composer.takeBackQueue();
     showSessionParts(header.element, scroller, [tasks.element, dock.element, composer.element, tabsGrip], [outlineResizer, outlineElement]);
     // shown at once as it was, the reader where they were
     // swiped to, it shows already where it is to be: not scrolled there again
@@ -1481,6 +1482,7 @@ function createPage() {
       stopHearing();
       part.relay.detach();
       part.queue.send = () => undefined;
+      part.queue.takeBack = () => undefined;
       header.dispose();
       agyModel.dispose();
       system.dispose();
