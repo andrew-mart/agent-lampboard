@@ -196,7 +196,9 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     input.setSelectionRange(put.at, put.at);
   };
   // what the clipboard holds, pressed in — as Ctrl+V does, where there is no Ctrl+V: its words in place of what is
-  // selected in the box, a picture attached; a clipboard the browser keeps from the page is told of
+  // selected in the box, a picture attached. A clipboard the browser keeps from the page is told of, and the way past:
+  // Safari hands it over only once Paste is tapped in the bubble it shows by the button, a tap elsewhere refuses it;
+  // the box itself takes a paste — held with a finger, or Ctrl+V — words and pictures alike
   const paste = h('button', { className: 'composer-paste', title: 'Paste from the clipboard', attrs: { type: 'button', 'aria-label': 'Paste from the clipboard' } }, [icon('paste')]);
   // pressing it leaves the box's selection where it is
   paste.addEventListener('mousedown', (event) => event.preventDefault());
@@ -207,7 +209,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
         if (words !== undefined) setBox(withPasted(input.value, words, input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length));
         if (pictures.length === 0 && words === undefined) say('The clipboard holds nothing to paste.', 'error');
       },
-      () => say('The browser did not let the page read the clipboard.', 'error'),
+      () => say('The browser kept the clipboard from the page — tap Paste if it asks, or paste in the box itself: hold a finger in it, or Ctrl+V.', 'error'),
     );
   });
   // the phrases sent most, over the box: one pressed goes into it
