@@ -5307,6 +5307,60 @@ table.diff tr.gap td {
   height: 17px;
 }
 
+/* A prompt going, told by the button in place of words under the box (composer-view.js: showSending): it keeps its
+   colour, a ring spinning in place of its arrow; taken, a tick pops in on green for a moment */
+.composer-send[data-state] {
+  background: var(--accent);
+  color: #fff;
+}
+
+.send-spinner {
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgb(255 255 255 / 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: send-spin 0.8s linear infinite;
+}
+
+@keyframes send-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.composer-send[data-state='sent'] {
+  background: color-mix(in oklch, var(--ok) 82%, black);
+  transition: background-color 0.2s ease;
+}
+
+.composer-send[data-state='sent'] .icon {
+  animation: send-tick 0.32s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+@keyframes send-tick {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .send-spinner {
+    animation: send-breathe 1.2s ease-in-out infinite alternate;
+  }
+
+  .composer-send[data-state='sent'] .icon {
+    animation: none;
+  }
+
+  @keyframes send-breathe {
+    to {
+      opacity: 0.45;
+    }
+  }
+}
+
 /* Send immediately while agy works (alt+m in its terminal) */
 .composer-send-now {
   display: grid;

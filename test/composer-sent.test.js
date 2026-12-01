@@ -11,8 +11,8 @@ const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 /**
- * A prompt sent from the box, the viewer's answer held back until told: what the box said meanwhile, and after; what
- * the feed was told was sent.
+ * A prompt sent from the box, the viewer's answer held back until told: what the box said under it and what its send
+ * button showed meanwhile, after, and a while after; what the feed was told was sent.
  * @param {unknown} answer — the viewer's reply to the send
  */
 async function sendHeld(answer) {
@@ -39,25 +39,38 @@ async function sendHeld(answer) {
   box.value = 'Check the limits';
   box.dispatchEvent(new window.Event('input', { bubbles: true }));
   box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  const status = () => composer.element.querySelector('.composer-status')?.textContent;
-  const meanwhile = status();
+  const shown = () => ({
+    said: composer.element.querySelector('.composer-status')?.textContent ?? '',
+    button: composer.element.querySelector('.composer-send')?.getAttribute('data-state') ?? 'arrow',
+  });
+  const meanwhile = shown();
   release?.();
   await settle();
-  const after = status();
+  const after = shown();
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  const later = shown();
   composer.dispose();
   composer.element.remove();
-  return { meanwhile, after, sent };
+  return { meanwhile, after, later, sent };
 }
 
-// A prompt being sent says so at once — under a heavy load the terminal may take long to take it; taken, the feed shows
-// it as sent until Claude Code writes it down; not taken, the feed is told nothing and the box says why
-test('composer_Should_SayItSendsAtOnce_AndTellTheFeedWhatTheTerminalTook', async () => {
+// A prompt being sent shows so at once — under a heavy load the terminal may take long to take it — on the send button,
+// not in words taking a line under the box: it spins while the prompt goes; taken, a tick for a moment, then its arrow
+// again, the feed showing the prompt as sent until Claude Code writes it down; not taken, its arrow at once, the feed
+// told nothing and the box saying why under it
+test('composer_Should_ShowOnSendButtonThatItSends_AndTellTheFeedWhatTheTerminalTook', async () => {
   const taken = await sendHeld({ ok: true, pane: 'w1:p1' });
   const refused = await sendHeld({ ok: false, error: 'send-failed' });
 
   assert.deepEqual(
-    { meanwhile: [taken.meanwhile, refused.meanwhile], sent: [taken.sent, refused.sent], refusedSays: refused.after !== '' && refused.after !== taken.meanwhile },
-    { meanwhile: ['Sending to the terminal…', 'Sending to the terminal…'], sent: [['Check the limits'], []], refusedSays: true },
+    {
+      taken: { meanwhile: taken.meanwhile, after: taken.after, later: taken.later, sent: taken.sent },
+      refused: { meanwhile: refused.meanwhile, button: refused.after.button, says: refused.after.said !== '', sent: refused.sent },
+    },
+    {
+      taken: { meanwhile: { said: '', button: 'sending' }, after: { said: '', button: 'sent' }, later: { said: '', button: 'arrow' }, sent: ['Check the limits'] },
+      refused: { meanwhile: { said: '', button: 'sending' }, button: 'arrow', says: true, sent: [] },
+    },
   );
 });
 

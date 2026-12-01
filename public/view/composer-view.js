@@ -73,6 +73,9 @@ const noPhrases = { count: createPhraseCount(async () => []), shown: () => false
  *   on with — /clear, /new or /resume typed there — while it runs, and whose it is
  */
 
+/** How long the send button shows its tick once the terminal took a prompt. */
+const sentMs = 1600;
+
 /**
  * @param {string} sessionId
  * @param {{ agent: import('../model/composer.js').Agent, focusBox: 'when-ready' | 'no', placeOf: () => Ran | undefined, asides: import('./aside-store.js').AsideStore, attached?: import('./attachment-store.js').AttachmentStore, onSent: (text: string) => void, phrases?: { count: import('../model/phrases.js').PhraseCount, shown: () => boolean, watch: (listener: () => void) => () => void }, onDialog: () => void, onAtPrompt?: (at: boolean) => void }} options —
@@ -96,7 +99,8 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
   const interrupt = h('button', { className: 'composer-stop', title: 'Stop — press Esc in the session terminal', attrs: { type: 'button', hidden: '', 'aria-label': 'Stop' } }, [icon('stop')]);
   // while agy works, Enter queues — this sends the box's prompt immediately into its active turn (alt+m in its terminal)
   const sendNowButton = h('button', { className: 'composer-send-now', title: keyboard === 'touch' ? 'Send immediately' : 'Send immediately (Ctrl+Enter)', attrs: { type: 'button', hidden: '', 'aria-label': 'Send immediately' } }, [icon('forward')]);
-  const send = h('button', { className: 'composer-send', title: keyboard === 'touch' ? 'Send' : 'Send (Enter)', attrs: { type: 'submit', 'aria-label': 'Send' } }, [icon('send')]);
+  const sendTitle = keyboard === 'touch' ? 'Send' : 'Send (Enter)';
+  const send = h('button', { className: 'composer-send', title: sendTitle, attrs: { type: 'submit', 'aria-label': 'Send' } }, [icon('send')]);
   // what comes to mind while the agent works is set aside rather than sent: in its queue it would break into the turn
   const setAsideButton = h('button', { className: 'icon-button composer-later', title: keyboard === 'touch' ? 'Set aside for later' : 'Set aside for later (Alt+Enter)', attrs: { type: 'button', 'aria-label': 'Set aside for later' } }, [icon('later')]);
   const hint = h('div', { className: 'composer-hint' });
@@ -124,6 +128,8 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
   let focusPending = focusBox === 'when-ready' && keyboard === 'physical';
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let noticeTimer;
+  /** The tick on the send button, put away after a moment. @type {ReturnType<typeof setTimeout> | undefined} */
+  let sentTimer;
   /** Active chunked image upload, cancelled by Cancel or on dispose. @type {AbortController | undefined} */
   let uploadController;
   // the images going, in the box's row of buttons in the phrases' place — the box keeps its height: a pill that fills as
@@ -248,11 +254,11 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     if (!enabled || sending || asking || !reachable) return;
     sending = true;
     refreshButtons();
-    say('Sending to the terminal…', 'busy');
+    say('', 'ok');
+    showSending('sending');
     void post('/api/send', { text: '', images: [], id: newPromptId(), now: true }).then((json) => {
-      const outcome = parseOutcome(json);
       sending = false;
-      say(outcome === undefined ? 'The viewer server did not answer.' : outcomeMessage(outcome), outcome?.ok === true ? 'ok' : 'error');
+      tellSent(parseOutcome(json));
       refreshButtons();
       void refreshLive();
     });
@@ -390,6 +396,34 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     status.textContent = message;
     status.dataset.tone = tone;
     if (tone === 'ok') noticeTimer = setTimeout(() => (status.textContent = ''), noticeMs);
+  };
+  /**
+   * How a prompt goes, told by the send button in place of words taking a line under the box: a ring spinning in place
+   * of its arrow while it goes; a tick for a moment once the terminal took it; its arrow again after. Said on hover.
+   * @param {'arrow' | 'sending' | 'sent'} state
+   */
+  const showSending = (state) => {
+    clearTimeout(sentTimer);
+    if (state === 'arrow') send.removeAttribute('data-state');
+    else send.dataset.state = state;
+    send.replaceChildren(state === 'sending' ? h('span', { className: 'send-spinner', attrs: { 'aria-hidden': 'true' } }) : icon(state === 'sent' ? 'check' : 'send'));
+    const said = state === 'sending' ? 'Sending to the terminal…' : state === 'sent' ? 'Sent to the terminal' : undefined;
+    send.title = said ?? sendTitle;
+    send.setAttribute('aria-label', said ?? 'Send');
+    if (state === 'sent') sentTimer = setTimeout(() => showSending('arrow'), sentMs);
+  };
+  /**
+   * How the terminal took what was sent: a tick on the send button — or, not taken, why under the box.
+   * @param {ReturnType<typeof parseOutcome>} outcome — none when the viewer did not answer
+   */
+  const tellSent = (outcome) => {
+    if (outcome?.ok === true) {
+      say('', 'ok');
+      showSending('sent');
+      return;
+    }
+    showSending('arrow');
+    say(outcome === undefined ? 'The viewer server did not answer.' : outcomeMessage(outcome), 'error');
   };
   /** The prompt the viewer held whole that this box took last: one held still, as the reply came, is not taken again. */
   let cutTaken = '';
@@ -733,7 +767,8 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
         uploads = batch.names;
       }
       // at once: under a heavy load the terminal may take a while to take it
-      say(images.length > 0 ? `Sending ${images.length === 1 ? 'the image' : `${images.length} images`} to the terminal…` : 'Sending to the terminal…', 'busy');
+      say('', 'ok');
+      showSending('sending');
       const reply = await postSend(uploads === undefined ? { text, images: [], id, ...flags } : { text, uploads, id, ...flags });
       if (reply.kind === 'missing-uploads' && allowReupload) {
         attachments.forgetUploaded(new Set(reply.missing));
@@ -741,6 +776,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
       }
       sending = false;
       attachments.setLocked(false);
+      showSending('arrow');
       if (reply.kind === 'unreachable' && images.length === 0) {
         waitToSend(id, text, 'The viewer did not answer: the prompt waits here and goes once it answers again.');
         void refreshLive();
@@ -757,7 +793,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
             fit();
             throughFile.hidden = true;
           }
-          say(outcomeMessage(reply.outcome), reply.outcome.ok ? 'ok' : 'error');
+          tellSent(reply.outcome);
           break;
         case 'refused':
           say(`${reply.message} The text stays in the box.`, 'error');
@@ -940,14 +976,15 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     pokeLive: () => live.poke(),
     /** What waits in Claude Code's queue, sent now — ⏩ on a waiting message, as Ctrl+Enter in the terminal. */
     sendQueue: () => {
-      say('Sending the queue now…', 'ok');
+      say('', 'ok');
+      showSending('sending');
       void post('/api/send', { text: '', images: [], now: true }).then((json) => {
-        const outcome = parseOutcome(json);
-        say(outcome === undefined ? 'The viewer server did not answer.' : outcomeMessage(outcome), outcome?.ok === true ? 'ok' : 'error');
+        tellSent(parseOutcome(json));
         void refreshLive();
       });
     },
     dispose() {
+      clearTimeout(sentTimer);
       uploadController?.abort();
       attachments.dispose();
       live.stop();
