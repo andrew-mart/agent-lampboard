@@ -30,6 +30,8 @@ const truncatedCue = /\.\.\.\s*\(truncated\)/;
 const scrollRange = /↑\/↓ to scroll \((\d+)-(\d+) of (\d+)\)/;
 /** Lines never joined onto an adjacent line during soft-wrap unwrapping. */
 const tableLine = /^\s*[┌│├└]/;
+/** The rule agy draws under a table's header, without an outer frame: ─ across, ┼ under each │ — cut short at times. */
+const tableRule = /^─+┼[─┼]*[^\s─┼]?$/;
 const listLine = /^\s*(?:[•*-]|\d+\.)\s/;
 const headingLine = /^\s*#{1,6}\s/;
 /** ANSI SGR escape sequence. */
@@ -114,7 +116,151 @@ async function answerOf(terminal, wait, asked, styled) {
   const lines = await readToEnd(terminal, wait, asked, expanded, styled);
   await closePanel(terminal, wait, asked);
   if (lines === undefined) return { ok: false, error: 'answer-unreadable' };
-  return { ok: true, answer: styledLinesToMarkdown(unwrappedStyled(withoutBlankEnds(lines), expanded.width)).join('\n') };
+  return { ok: true, answer: answerMarkdown(withoutBlankEnds(lines), expanded.width) };
+}
+
+/**
+ * The answer as Markdown: the tables agy drew back into Markdown tables, set apart by blank lines; the rest unwrapped,
+ * its styles recovered.
+ * @param {readonly StyledLine[]} lines
+ * @param {number} width — the overlay's wrap width
+ * @returns {string}
+ */
+function answerMarkdown(lines, width) {
+  /** @type {string[]} */
+  const out = [];
+  let at = 0;
+  while (at < lines.length) {
+    const table = drawnTableAt(lines, at);
+    if (table !== undefined) {
+      if (out.length > 0 && out.at(-1) !== '') out.push('');
+      out.push(...table.markdown);
+      if (table.end < lines.length && lines[table.end]?.plain !== '') out.push('');
+      at = table.end;
+      continue;
+    }
+    let end = at + 1;
+    while (end < lines.length && drawnTableAt(lines, end) === undefined) end += 1;
+    out.push(...styledLinesToMarkdown(unwrappedStyled(lines.slice(at, end), width)));
+    at = end;
+  }
+  return out.join('\n');
+}
+
+/**
+ * A table agy drew from Markdown, its header at `at`, as Markdown again. agy draws it without an outer frame: the
+ * header's cells parted by │, a rule of ─ under it, ┼ under each │ — cut short at times — then the rows, their cells
+ * parted by │ in the same places, and no rule between them. A cell too long for its column is word-wrapped over the
+ * next lines — broken after a hyphen too — so a line goes on the row above it when each of its cells continues one: its
+ * first word would not have fit after that cell on the line above. A line whose cell would have fit there, or where
+ * the line above has none, starts a row.
+ * @param {readonly StyledLine[]} lines
+ * @param {number} at
+ * @returns {{ markdown: string[], end: number } | undefined} — end: the first line after the table
+ */
+function drawnTableAt(lines, at) {
+  const header = lines[at];
+  const rule = lines[at + 1];
+  if (header === undefined || rule === undefined || !tableRule.test(rule.plain)) return undefined;
+  const bars = [...header.plain].flatMap((char, column) => (char === '│' ? [column] : []));
+  if (bars.length === 0 || [...rule.plain].indexOf('┼') !== bars[0]) return undefined;
+  let end = at + 2;
+  while (end < lines.length && bars.every((column) => [...(lines[end]?.plain ?? '')][column] === '│')) end += 1;
+  const body = lines.slice(at + 2, end).map((line) => cellsOf(line, bars));
+  const lastWidth = Math.max(0, ...body.map((cells) => [...(cells.at(-1)?.plain ?? '')].length));
+  const widths = [...bars.map((column, index) => column - (index === 0 ? 2 : (bars[index - 1] ?? 0) + 3)), lastWidth];
+  /** @type {StyledLine[][][]} */
+  const rows = [];
+  for (const cells of body) {
+    const above = rows.at(-1);
+    const goesOn = above !== undefined && cells.every((cell, index) => cell.plain === '' || wrapsFrom(above[index]?.at(-1)?.plain ?? '', cell.plain, widths[index] ?? 0));
+    if (goesOn) cells.forEach((cell, index) => cell.plain !== '' && above[index]?.push(cell));
+    else rows.push(cells.map((cell) => (cell.plain === '' ? [] : [cell])));
+  }
+  const line = (/** @type {readonly string[]} */ cells) => `| ${cells.join(' | ')} |`;
+  const heads = cellsOf(header, bars).map((cell) => cell.plain.replaceAll('|', '\\|'));
+  return { markdown: [line(heads), line(heads.map(() => '---')), ...rows.map((row) => line(row.map(cellMarkdown)))], end };
+}
+
+/**
+ * Whether a cell's line goes on from the cell above it: word-wrap took its first word down, not having room for it.
+ * @param {string} above — the cell on the line above; none: the cell ended
+ * @param {string} next
+ * @param {number} width — of the cell's column
+ */
+function wrapsFrom(above, next, width) {
+  const word = next.split(/\s/, 1)[0] ?? '';
+  return above !== '' && [...above].length + 1 + [...word].length > width;
+}
+
+/**
+ * A drawn table's line parted into its cells at the │ columns — each cell's text, and its styles when the line has them.
+ * @param {StyledLine} line
+ * @param {readonly number[]} bars
+ * @returns {StyledLine[]}
+ */
+function cellsOf(line, bars) {
+  const plain = [...line.plain];
+  const parts = [...bars, Infinity].map((column, index) => plain.slice(index === 0 ? 0 : (bars[index - 1] ?? 0) + 1, column).join('').trim());
+  const styled = line.ansi === undefined ? undefined : ansiCells(line.ansi, bars);
+  return parts.map((text, index) => ({ plain: text, ansi: styled?.[index] }));
+}
+
+/**
+ * An ANSI line parted at the │ columns, each part's styles kept, its spaces at either end dropped.
+ * @param {string} ansi
+ * @param {readonly number[]} bars
+ * @returns {string[]}
+ */
+function ansiCells(ansi, bars) {
+  /** @type {string[]} */
+  const cells = [''];
+  let column = 0;
+  for (const token of ansi.split(/(\x1b\[[0-9;]*m)/)) {
+    if (/^\x1b\[[0-9;]*m$/.test(token)) {
+      cells[cells.length - 1] += token;
+      continue;
+    }
+    for (const char of token) {
+      if (bars.includes(column)) cells.push('');
+      else cells[cells.length - 1] += char;
+      column += 1;
+    }
+  }
+  return cells.map((cell) => trimLeadingSpacesAnsi(trimTrailingSpacesAnsi(cell)));
+}
+
+/**
+ * Trailing visible spaces dropped from an ANSI string, its escapes kept.
+ * @param {string} ansi
+ */
+function trimTrailingSpacesAnsi(ansi) {
+  const tokens = ansi.split(/(\x1b\[[0-9;]*m)/);
+  for (let index = tokens.length - 1; index >= 0; index -= 1) {
+    const token = tokens[index] ?? '';
+    if (/^\x1b\[[0-9;]*m$/.test(token)) continue;
+    const trimmed = token.trimEnd();
+    tokens[index] = trimmed;
+    if (trimmed !== '') break;
+  }
+  return tokens.join('');
+}
+
+/**
+ * A table cell's lines as one Markdown cell: joined by a space — none after a hyphen a word was broken at — its styles
+ * recovered when each line has them, a | in it escaped.
+ * @param {readonly StyledLine[]} pieces
+ * @returns {string}
+ */
+function cellMarkdown(pieces) {
+  const joined = pieces.reduce((sum, piece) => {
+    if (sum === undefined) return piece;
+    const gap = /\p{L}-$/u.test(sum.plain) ? '' : ' ';
+    return { plain: `${sum.plain}${gap}${piece.plain}`, ansi: sum.ansi !== undefined && piece.ansi !== undefined ? `${sum.ansi}${gap}${piece.ansi}` : undefined };
+  }, /** @type {StyledLine | undefined} */ (undefined));
+  if (joined === undefined) return '';
+  const text = joined.ansi === undefined ? joined.plain : ansiProseLineToMarkdown(joined.plain, joined.ansi).trim();
+  return text.replaceAll('|', '\\|');
 }
 
 /**

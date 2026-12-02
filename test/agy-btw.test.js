@@ -210,6 +210,46 @@ test('driveAgyBtw_Should_ExpandTruncatedAnswer_ScrollToEnd_UnwrapAndDismissWithE
   );
 });
 
+// agy draws a Markdown table of a /btw answer without its outer frame: cells parted by │, a ─┼─ rule under the header,
+// a long cell word-wrapped over the next lines of its column — at a hyphen too — and no rule between rows: a row ends
+// where the next line's first word would have fit after a cell. The page gets the table back as Markdown
+test('driveAgyBtw_Should_TurnAgysDrawnTableBackIntoMarkdown', async () => {
+  /** @param {readonly [string, string, string]} cells — of a line, as agy pads them into its columns */
+  const drawn = ([plan, price, suits]) => ` ${plan.padEnd(20)} │ ${price.padEnd(22)} │ ${suits}`.trimEnd();
+  const answer = [
+    'Two plans compared:',
+    '',
+    drawn(['Plan', 'Price', 'Who it suits']),
+    `${'─'.repeat(22)}┼${'─'.repeat(24)}┼${'─'.repeat(9)}`,
+    drawn(['Dawn Drop leaves', 'Twelve dollars a month', 'Early commuters who']),
+    drawn(['parcels in a porch', 'for up to fifteen', 'order groceries.']),
+    drawn(['vault at dawn.', 'drops.', '']),
+    drawn(['Metro Lockers', 'Ninety-six dollars a', 'Renters without a']),
+    drawn(['', 'year with a fourteen-', 'doorman.']),
+    drawn(['', 'day cooling-off', '']),
+    drawn(['', 'window.', '']),
+    '',
+    'Pick by schedule.',
+  ];
+  const agy = fakeAgy({ answer, preview: 20, height: 20, columns: 90 });
+
+  const outcome = await driveAgyBtw(agy.terminal, { question: 'which delivery plan?', wait: noWait });
+
+  assert.deepEqual(outcome, {
+    ok: true,
+    answer: [
+      'Two plans compared:',
+      '',
+      '| Plan | Price | Who it suits |',
+      '| --- | --- | --- |',
+      '| Dawn Drop leaves parcels in a porch vault at dawn. | Twelve dollars a month for up to fifteen drops. | Early commuters who order groceries. |',
+      '| Metro Lockers | Ninety-six dollars a year with a fourteen-day cooling-off window. | Renters without a doorman. |',
+      '',
+      'Pick by schedule.',
+    ].join('\n'),
+  });
+});
+
 // Short answer needs neither Tab nor ↓; an earlier /btw panel left open is closed first with Enter; a draft in the box
 // or an open dialog refuses without typing anything; a question that never opens a panel presses no dismiss key
 test('driveAgyBtw_Should_HandleShortAnswer_ExistingPanel_Draft_Dialog_AndUnopenedPanel', async () => {
