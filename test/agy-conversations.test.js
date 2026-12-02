@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { agyHome } from '../test-support/agy-home.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
@@ -33,5 +34,26 @@ test('agyConversations_Should_ListTopConversationsWithTheirTitleFolderAndWhoRuns
       { id: 'c3', itsTranscript: true, facts: { title: undefined, cwd: '/home/ann/notes', kind: 'interactive' } },
       { id: 'e5', itsTranscript: true, facts: { title: undefined, cwd: undefined, kind: 'sdk' } },
     ],
+  );
+});
+
+// A file of agy's summaries that cannot be copied — agy writing it keeps it from the copy on Windows (EBUSY) — leaves
+// the conversations listed all the same: with the summaries read before, and none before the first
+test('agyConversations_Should_ListConversations_WhenTheirSummariesCannotBeCopied', async () => {
+  const home = await agyHome({ conversations: [{ id: 'a1', request: 'Count the shop tests', summary: { title: 'Count the shop tests', folder: 'file:///D:/dev/shop' } }], typedIn: [] });
+  const conversations = createAgyConversations(home);
+  await conversations.list();
+  // no copy is made of a folder: one in the place of agy's write-ahead log
+  await mkdir(join(home, 'conversation_summaries.db-wal'));
+
+  const meanwhile = await conversations.list();
+  const first = await createAgyConversations(home).list();
+
+  assert.deepEqual(
+    { meanwhile: meanwhile.map(({ id, facts }) => ({ id, facts })), first: first.map(({ id, facts }) => ({ id, facts })) },
+    {
+      meanwhile: [{ id: 'a1', facts: { title: 'Count the shop tests', cwd: 'D:/dev/shop', kind: 'interactive' } }],
+      first: [{ id: 'a1', facts: { title: undefined, cwd: undefined, kind: 'sdk' } }],
+    },
   );
 });

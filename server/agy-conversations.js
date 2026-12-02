@@ -40,8 +40,9 @@ export function createAgyConversations(home) {
     const folder = await copies;
     const [database] = files;
     if (database === undefined || stamps[0] === '-') return new Map();
-    const copied = await Promise.all(files.map(async (file, at) => (stamps[at] === '-' ? false : copyFile(file, join(folder, `summaries${file.slice(database.length)}`)).then(() => true))));
-    const found = copied[0] === true ? await readSummaries(join(folder, 'summaries')) : undefined;
+    // a file agy writes may be kept from the copy — Windows refuses it then (EBUSY): read again at the next look
+    const copied = await Promise.all(files.map(async (file, at) => (stamps[at] === '-' ? 'none' : copyFile(file, join(folder, `summaries${file.slice(database.length)}`)).then(() => 'copied', () => 'refused'))));
+    const found = copied[0] === 'copied' && !copied.includes('refused') ? await readSummaries(join(folder, 'summaries')) : undefined;
     if (found !== undefined) {
       read = { stamp, summaries: found };
       return found;
