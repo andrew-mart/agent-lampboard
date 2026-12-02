@@ -136,12 +136,13 @@ test('restartButton_Should_OfferRestartInOtherLauncher_WhileViewerHasClaudeGpt',
 });
 
 // Exit beside the restarts: the session's agent — Claude Code, Codex or agy — quits to its tab's shell once a second
-// press confirms it; there while one of them runs the session in a herdr tab, named in its title, and says so when it
-// did not quit
+// press confirms it; there while one of them runs the session in a herdr tab, named in its title. It says so when the
+// agent did not quit; once it did, that it did — not offering to quit again while herdr still tells the agent in the
+// tab — until herdr no longer tells it there
 test('exitButton_Should_QuitAgentToShellOnSecondPress_ShownWhileClaudeCodexOrAgyRunsInHerdr', async () => {
   const button = document.createElement('button');
   /** @type {import('../public/model/herdr.js').TabChange[]} */
-  const outcomes = [{ ok: true }, { ok: false, error: 'failed' }];
+  const outcomes = [{ ok: false, error: 'failed' }, { ok: true }];
   let asked = 0;
   const show = exitButton(button, session, {
     exit: async () => {
@@ -162,22 +163,32 @@ test('exitButton_Should_QuitAgentToShellOnSecondPress_ShownWhileClaudeCodexOrAgy
   const first = { asked, words: button.textContent };
   button.click();
   await settled();
-  const second = { asked, failed: button.classList.contains('failed') };
+  const notQuit = { asked, failed: button.classList.contains('failed'), words: button.textContent };
   button.click();
   button.click();
   await settled();
-  const third = { asked, failed: button.classList.contains('failed'), words: button.textContent };
+  const quit = { asked, failed: button.classList.contains('failed'), words: button.textContent };
+  show(runningIn('claude'));
+  button.click();
+  button.click();
+  await settled();
+  const stillTold = { asked, words: button.textContent };
+  show({ herdr: true, workspaces: [] });
+  show(runningIn('claude'));
+  const runningAgain = button.textContent;
 
   assert.deepEqual(
-    { before, inCodex, inAgy, nowhere, first, second, third },
+    { before, inCodex, inAgy, nowhere, first, notQuit, quit, stillTold, runningAgain },
     {
       before: true,
       inCodex: { hidden: false, words: 'Exit to the terminal' },
       inAgy: { hidden: false, title: 'Exit to the terminal: Antigravity CLI quits in its tab — its turn and background commands end — and the tab stays at its shell' },
       nowhere: true,
       first: { asked: 0, words: 'Press again to exit' },
-      second: { asked: 1, failed: false },
-      third: { asked: 2, failed: true, words: 'Not exited — try again' },
+      notQuit: { asked: 1, failed: true, words: 'Not exited — try again' },
+      quit: { asked: 2, failed: false, words: 'Exited to the terminal' },
+      stillTold: { asked: 2, words: 'Exited to the terminal' },
+      runningAgain: 'Exit to the terminal',
     },
   );
 });

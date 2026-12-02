@@ -83,7 +83,9 @@ export function restartButton(button, sessionId, { variables: set, launcher, thr
 /**
  * The button beside the restarts that quits the session's agent — Claude Code, Codex or agy — to its tab's shell: its
  * turn and background commands end, the tab stays at its shell's prompt. A first press asks, a second within a few
- * seconds quits; there while one of them runs the session in a herdr tab.
+ * seconds quits; there while one of them runs the session in a herdr tab. Once the agent quit it says so, until herdr
+ * no longer tells the agent in the tab — herdr takes a few seconds to see it gone, and a press meanwhile finds nothing
+ * to quit.
  * @param {HTMLButtonElement} button
  * @param {string} sessionId
  * @param {{ exit: () => Promise<import('../model/herdr.js').TabChange> }} how — exit: the agent quit, once confirmed
@@ -94,16 +96,18 @@ export function exitButton(button, sessionId, { exit }) {
   let agent = 'Claude Code';
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let asking;
-  /** @param {'ready' | 'asking' | 'failed'} state */
+  /** The agent quit from here, herdr telling it in the tab still. */
+  let exited = false;
+  /** @param {'ready' | 'asking' | 'failed' | 'exited'} state */
   const draw = (state) => {
     const quits = `${agent} quits in its tab — its turn and background commands end — and the tab stays at its shell`;
-    const titles = { ready: `Exit to the terminal: ${quits}`, asking: `Press again to exit: ${quits}`, failed: `${agent} did not quit — press to try again` };
-    const words = { ready: 'Exit to the terminal', asking: 'Press again to exit', failed: 'Not exited — try again' };
+    const titles = { ready: `Exit to the terminal: ${quits}`, asking: `Press again to exit: ${quits}`, failed: `${agent} did not quit — press to try again`, exited: `${agent} quit — the tab is at its shell` };
+    const words = { ready: 'Exit to the terminal', asking: 'Press again to exit', failed: 'Not exited — try again', exited: 'Exited to the terminal' };
     button.classList.toggle('asking', state === 'asking');
     button.classList.toggle('failed', state === 'failed');
     button.title = titles[state];
     button.setAttribute('aria-label', button.title);
-    button.replaceChildren(icon(state === 'asking' ? 'check' : 'shell'), h('span', { text: words[state] }));
+    button.replaceChildren(icon(state === 'asking' || state === 'exited' ? 'check' : 'shell'), h('span', { text: words[state] }));
   };
   const settle = () => {
     clearTimeout(asking);
@@ -112,6 +116,7 @@ export function exitButton(button, sessionId, { exit }) {
   button.hidden = true;
   draw('ready');
   button.addEventListener('click', () => {
+    if (exited) return;
     if (asking === undefined) {
       asking = setTimeout(() => {
         asking = undefined;
@@ -125,7 +130,8 @@ export function exitButton(button, sessionId, { exit }) {
     button.disabled = true;
     void exit().then((outcome) => {
       button.disabled = false;
-      draw(outcome.ok ? 'ready' : 'failed');
+      exited = outcome.ok;
+      draw(outcome.ok ? 'exited' : 'failed');
     });
   });
   return (layout) => {
@@ -133,7 +139,11 @@ export function exitButton(button, sessionId, { exit }) {
     const quitting = pane?.agent === 'claude' || pane?.agent === 'codex' || pane?.agent === 'agy' ? pane.agent : undefined;
     button.hidden = quitting === undefined;
     if (quitting !== undefined) agent = askerNames[quitting];
-    if (button.hidden) settle();
-    if (asking === undefined && !button.classList.contains('failed')) draw('ready');
+    if (button.hidden) {
+      settle();
+      exited = false;
+      button.classList.remove('failed');
+    }
+    if (asking === undefined && !exited && !button.classList.contains('failed')) draw('ready');
   };
 }
