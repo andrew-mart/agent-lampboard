@@ -22,6 +22,7 @@ function pinsShown(outcomes = [], start = undefined) {
   const left = [...outcomes];
   const view = createPinsView({
     open: (path) => void asked.push(['open', path]),
+    openFolder: (path) => void asked.push(['open folder', path]),
     unpin: (path) => void asked.push(['unpin', path]),
     pinPath: async (scope, path) => {
       asked.push(['pin', scope, path]);
@@ -75,6 +76,19 @@ test('pinsView_Should_ListPinnedFilesOnce_MarkedByWhereTheyArePinned_OpeningAndU
   );
 });
 
+// A folder pinned is listed as one — marked a folder, by its own name, without a file's icon — and a click shows its
+// files
+test('pinsView_Should_ListPinnedFolder_ShowingItsFilesAtClick', () => {
+  const { view, asked, element } = pinsShown();
+
+  view.show({ folder: [], session: [{ path: 'D:\\dev\\shop\\docs', at: '2026-10-28T09:10:00.000Z', kind: 'folder' }] });
+  const row = element('.pin-row');
+  const drawn = { folder: row.classList.contains('folder'), name: row.querySelector('.pin-name')?.textContent, fileIcon: row.querySelector('.file-icon') !== null };
+  element('.pin-open').click();
+
+  assert.deepEqual({ drawn, asked }, { drawn: { folder: true, name: 'docs', fileIcon: false }, asked: [['open folder', 'D:\\dev\\shop\\docs']] });
+});
+
 // A file is pinned by its path too: + over the list asks for it — the spaces and quotes around a path pasted in left out
 // — and where to pin it, the project or this session; with no file there it says why and asks on, pinned it asks no more
 test('pinsView_Should_PinFileByItsPath_ToProjectOrSession_TellingWhyNot', async () => {
@@ -99,7 +113,7 @@ test('pinsView_Should_PinFileByItsPath_ToProjectOrSession_TellingWhyNot', async 
         ['pin', 'session', 'D:\\dev\\shop\\docs\\api.md'],
         ['pin', 'folder', 'D:\\dev\\shop\\docs\\spec.md'],
       ],
-      told: 'No file there.',
+      told: 'Nothing there: no file or folder.',
       asking: false,
     },
   );

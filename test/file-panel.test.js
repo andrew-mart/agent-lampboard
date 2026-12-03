@@ -48,8 +48,10 @@ function keptInMemory() {
  * @param {() => void} [onDocs] - its documents changed, or it was opened or put away
  * @param {{ kept: import('../public/view/file-panel.js').KeptDocs, openKeptNote: (id: string, session: string) => void }} [keeping]
  *   - where the documents put away are kept — by default a store of this panel's own — and how a note kept is opened
+ * @param {import('../public/view/pin-button.js').PinFiles} [pins] - the files pinned beside the open session: by default
+ *   no session open, nothing to pin a file beside
  */
-function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undefined), fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined }, onDocs = () => undefined, keeping = { kept: keptInMemory(), openKeptNote: () => undefined }) {
+function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undefined), fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined }, onDocs = () => undefined, keeping = { kept: keptInMemory(), openKeptNote: () => undefined }, pins = { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined }) {
   const layout = window.document.createElement('main');
   const panel = window.document.createElement('aside');
   panel.hidden = true;
@@ -68,8 +70,7 @@ function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undef
     layout,
     editor,
     vscode,
-    // no session open: nothing to pin a file beside
-    pins: { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined },
+    pins,
     fileManager,
     // a folder linked: its files, with nothing in them
     folder: (root) => ({ root, listFolder: async (path) => ({ ok: true, path, entries: [], more: false }), search: async () => undefined, links: async () => undefined, transfer: noTransfer }),
@@ -674,6 +675,33 @@ test('filePanel_Should_ShowFolderLinkedAsItsFiles', async () => {
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+// The pin over the panel is there over a folder's files too, a session open: pressed, it pins the folder — as the
+// viewer keeps it, without the slash it was written with — where it is chosen
+test('filePanel_Should_PinFolderShownAsItsFiles', async () => {
+  /** @type {string[][]} */
+  const pinned = [];
+  const { panel, files } = filePanel(undefined, undefined, undefined, undefined, undefined, undefined, {
+    scopesOf: () => [],
+    pin: async (path, scope) => {
+      pinned.push([path, scope]);
+      return 'pinned';
+    },
+    unpin: () => undefined,
+  });
+
+  files.showFolder('D:/dev/x/');
+  await drawn();
+  const slot = panel.querySelector('.panel-pin-slot');
+  const pin = panel.querySelector('.panel-pin');
+  assert.ok(slot instanceof window.HTMLElement && pin instanceof window.HTMLButtonElement);
+  const shown = { hidden: slot.hidden, title: pin.title };
+  pin.click();
+  panel.querySelector('.panel-pin-to-session')?.dispatchEvent(new window.MouseEvent('click'));
+  await drawn();
+
+  assert.deepEqual({ shown, pinned }, { shown: { hidden: false, title: 'Pin the folder beside the session, in its outline' }, pinned: [['D:/dev/x', 'session']] });
 });
 
 // The panel closed keeps what it showed last: reopened — a phone's second swipe from the right edge — it shows it again,

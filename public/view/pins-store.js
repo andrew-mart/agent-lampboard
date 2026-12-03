@@ -10,15 +10,14 @@ import { isRecord } from '../model/narrow.js';
  * @typedef {import('../model/pins.js').SessionPins} SessionPins
  * @typedef {import('../model/pins.js').PinScope} PinScope
  * @typedef {import('../model/pins.js').PinChange} PinChange
- * @typedef {'pinned' | 'not-found' | 'not-a-file' | 'not-absolute' | 'failed'} PinOutcome — how a change went: done, or
- *   refused — no file at the path, a folder there, a path not absolute — or the viewer not answering
+ * @typedef {'pinned' | 'not-found' | 'not-absolute' | 'failed'} PinOutcome — how a change went: done, or refused — no
+ *   file or folder at the path, a path not absolute — or the viewer not answering
  */
 
-/** Why a file was not pinned — a path typed in the outline, the file in the side panel. */
+/** Why a file or folder was not pinned — a path typed in the outline, the one shown in the side panel. */
 /** @type {Readonly<Record<Exclude<PinOutcome, 'pinned'>, string>>} */
 export const pinRefusals = {
-  'not-found': 'No file there.',
-  'not-a-file': 'That is a folder, not a file.',
+  'not-found': 'Nothing there: no file or folder.',
   'not-absolute': 'The whole path, please: from a drive, from /, or from ~/.',
   failed: 'The viewer did not answer.',
 };
@@ -101,5 +100,5 @@ async function sendChange(sessionId, scope, change) {
   const json = await response?.json().catch(() => undefined);
   if (response?.ok === true) return { ok: true, pins: parseSessionPins(json) };
   const error = isRecord(json) ? json.error : undefined;
-  return { ok: false, error: error === 'not-found' || error === 'not-a-file' || error === 'not-absolute' ? error : 'failed' };
+  return { ok: false, error: error === 'not-found' || error === 'not-absolute' ? error : 'failed' };
 }

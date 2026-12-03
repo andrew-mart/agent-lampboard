@@ -19,7 +19,7 @@ import { parseBookmarkChange } from '../public/model/bookmarks.js';
 import { parseCheckChange } from '../public/model/checks.js';
 import { parseLaterChange } from '../public/model/later.js';
 import { parseNoteChange } from '../public/model/notes.js';
-import { parsePinChange } from '../public/model/pins.js';
+import { parsePinChange, pinAsFound } from '../public/model/pins.js';
 import { iconValue, parseIcon } from '../public/model/icon-choice.js';
 import { placeOf } from '../public/model/herdr.js';
 import { isRecord, text } from '../public/model/narrow.js';
@@ -37,7 +37,7 @@ import { vscodeFileAddress } from '../public/model/vscode.js';
 import { assetFile, folderFileAt, sandboxPolicy } from 'file-views/server';
 import { editorImports, editorModuleFile, editorModuleFiles, editorModulesPrefix } from './editor-modules.js';
 import { createFileIcons, fileIconAnswer, fileIconsManifest, fileIconsPrefix } from './file-icons.js';
-import { createTextFile, fileAt, readImageFile, readTextFile, saveTextFile, wholePath } from './files.js';
+import { createTextFile, fileAt, pinnableAt, readImageFile, readTextFile, saveTextFile, wholePath } from './files.js';
 import { fileLinks } from './links.js';
 import { folderAt, listFolder, searchProject, searchTimeoutMs } from './project.js';
 import { createSentPrompts } from './sent-prompts.js';
@@ -815,14 +815,15 @@ async function handleWrite(deps, url, request, response) {
         response.writeHead(400).end('Bad change of the pinned files');
         return;
       }
-      // a file pinned is a file there: a path typed by hand may name none
-      const found = change.action === 'add' ? await fileAt(change.pin.path, homedir()) : undefined;
+      // a file or folder pinned is one there — a path typed by hand may name none — and pinned as what it is
+      const found = change.action === 'add' ? await pinnableAt(change.pin.path, homedir()) : undefined;
       if (found?.ok === false) return sendJson(response, { ok: false, error: found.error }, found.error === 'not-found' ? 404 : 400);
+      const made = change.action === 'add' && found?.ok === true ? { ...change, pin: pinAsFound(change.pin, found.kind) } : change;
       if (scope === 'session') {
-        await deps.pins.change({ folder: undefined, session: sessionId }, 'session', change);
+        await deps.pins.change({ folder: undefined, session: sessionId }, 'session', made);
         return sendJson(response, await sessionPins(deps, sessionId));
       }
-      if ((await deps.desks.changePins(sessionId, change)) === undefined) {
+      if ((await deps.desks.changePins(sessionId, made)) === undefined) {
         response.writeHead(404).end('No folder known for the session to keep its desk in');
         return;
       }

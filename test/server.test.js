@@ -1186,6 +1186,26 @@ test('later_Should_KeepPromptSetAsideOnPage_AndRefuseChangeOfUnknownShape', asyn
   assert.deepEqual({ added: added.status, listed: await listed.json(), refused: refused.status }, { added: 200, listed: [setAside], refused: 400 });
 });
 
+// A folder is pinned as a file is, marked a folder by the viewer — its path as typed, without the slash it may end in;
+// what the viewer finds there decides it, not what the page says: a file said to be a folder is pinned as a file
+test('pins_Should_PinFolderToo_MarkedFolderByWhatIsThere', async (t) => {
+  const { port, root } = await withServer(t);
+  await mkdir(join(root, 'docs'));
+  await writeFile(join(root, 'docs', 'spec.md'), '# Spec\n');
+  const at = '2026-10-28T09:00:00.000Z';
+
+  const folder = await post(port, '/api/pins', pageHeaders(port), JSON.stringify({ session: sessionId, scope: 'session', change: { action: 'add', pin: { path: `${join(root, 'docs')}${sep}`, at } } }));
+  const file = await post(port, '/api/pins', pageHeaders(port), JSON.stringify({ session: sessionId, scope: 'session', change: { action: 'add', pin: { path: join(root, 'docs', 'spec.md'), at, kind: 'folder' } } }));
+
+  assert.deepEqual(
+    { folder: [folder.status, JSON.parse(folder.body)], file: JSON.parse(file.body) },
+    {
+      folder: [200, { folder: [], session: [{ path: join(root, 'docs'), at, kind: 'folder' }] }],
+      file: { folder: [], session: [{ path: join(root, 'docs', 'spec.md'), at }, { path: join(root, 'docs'), at, kind: 'folder' }] },
+    },
+  );
+});
+
 /** @type {import('../public/model/notes.js').Note} */
 const note = { id: 'n1', text: '**TODO** check the build', at: '2026-10-27T09:00:00.000Z', shown: 'inline' };
 

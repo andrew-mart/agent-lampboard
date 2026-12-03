@@ -1367,6 +1367,10 @@ function createPage() {
         drawers.close();
         filePanel.open({ path, line: undefined, endLine: undefined });
       },
+      openFolder: (path) => {
+        drawers.close();
+        filePanel.showFolder(path);
+      },
       unpin: (path) => pins.unpin(path),
       pinPath: (scope, path) => pins.pin(scope, path),
       rename: (path, name) => pins.rename(path, name),

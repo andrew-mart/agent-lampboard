@@ -6,8 +6,9 @@ import { isRecord, text } from './narrow.js';
 
 /**
  * @typedef {'folder' | 'session'} PinScope — the session's project folder, or the session alone
- * @typedef {{ path: string, at: string, name?: string }} Pin — path: the file's, as the side panel opened it — or as
- *   typed; at: when it was pinned; name: given it in the list by hand, the file's own unchanged
+ * @typedef {{ path: string, at: string, name?: string, kind?: 'folder' }} Pin — path: the file's or folder's, as the side
+ *   panel opened it — or as typed; at: when it was pinned; name: given it in the list by hand, the file's own unchanged;
+ *   kind: a folder pinned — none for a file
  * @typedef {{ action: 'add', pin: Pin } | { action: 'remove', path: string } | { action: 'name', path: string, name: string }} PinChange
  *   — name: the pin named so, a blank name giving back the file's
  * @typedef {{ folder: readonly Pin[], session: readonly Pin[] }} SessionPins — a session's pins: its folder's, its own
@@ -83,8 +84,20 @@ export function parsePins(stored) {
   return stored.filter(isRecord).flatMap((item) => {
     const path = text(item.path);
     const at = text(item.at);
-    return path === undefined || path.trim() === '' || at === undefined ? [] : [named({ path, at }, text(item.name))];
+    if (path === undefined || path.trim() === '' || at === undefined) return [];
+    return [named(item.kind === 'folder' ? { path, at, kind: 'folder' } : { path, at }, text(item.name))];
   });
+}
+
+/**
+ * A pin as what is at its path: a folder's marked so, its path without the slash it may end in — a root's kept, ~/
+ * too; a file's unmarked, whatever the page said.
+ * @param {Pin} pin
+ * @param {'file' | 'folder'} kind — what the viewer found there
+ * @returns {Pin}
+ */
+export function pinAsFound({ kind: _said, ...pin }, kind) {
+  return kind === 'folder' ? { ...pin, path: pin.path.replace(/(?<=[^\\/:~])[\\/]+$/, ''), kind: 'folder' } : pin;
 }
 
 /**

@@ -53,7 +53,8 @@ import { createPinButton } from './pin-button.js';
  *   its line, in its project's folder, in a tab of its own
  * @typedef {{ element: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined }} ShownList — a list drawn
  *   by its own view: reload draws it anew, summary goes under the panel's title
- * @typedef {ShownList & { name: () => string, icon: string, back: string, backTitle: string, beside: boolean, actions: HTMLElement | undefined }} Listing
+ * @typedef {ShownList & { name: () => string, icon: string, back: string, backTitle: string, beside: boolean, actions: HTMLElement | undefined, folder?: string }} Listing
+ *   — folder: the folder whose files the list shows, which the pin over it pins
  *   — name: the panel's title, as it is now
  *   — actions: the list's own buttons — a note's — in the panel's head before ↻, in one row with the panel's
  *   — beside: a file opened from the list shows beside it, the list staying on the left — the project's files
@@ -625,7 +626,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     where.textContent = '';
     for (const button of [view, scripts, editHere, linksButton, inEditor, inVsCode, inFolderSlot, copy, copyPath]) button.hidden = true;
     updateBack();
-    pin.show(undefined);
+    pin.show(listing.folder, 'folder');
     listActions.replaceChildren(...(listing.actions === undefined ? [] : [listing.actions]));
     listActions.hidden = listing.actions === undefined;
     reload.hidden = false;
@@ -659,8 +660,12 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     projectShown = { root: source.root, view };
     return view;
   };
-  /** @param {ReturnType<typeof createProjectView>} view @returns {Listing} */
-  const filesListing = (view) => ({ ...view, name: () => 'Files', icon: 'folder', back: '← Files', backTitle: "Back to the project's files", beside: true, actions: undefined });
+  /**
+   * @param {ReturnType<typeof createProjectView>} view
+   * @param {string} root — the folder whose files they are
+   * @returns {Listing}
+   */
+  const filesListing = (view, root) => ({ ...view, name: () => 'Files', icon: 'folder', back: '← Files', backTitle: "Back to the project's files", beside: true, actions: undefined, folder: root });
   /** A file, or nothing, in place of the list: its buttons go with it. */
   const dropListActions = () => {
     listActions.hidden = true;
@@ -677,7 +682,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   /** @param {string} path — a folder: its files, as a project of its own */
   const openFolder = (path) => {
     const root = path.replace(/(?<=[^\\/:])[\\/]+$/, '');
-    showListing(filesListing(projectShown?.root === root ? projectShown.view : projectViewOf(folder(root))));
+    showListing(filesListing(projectShown?.root === root ? projectShown.view : projectViewOf(folder(root)), root));
   };
   /**
    * @param {FileTarget} target
@@ -798,7 +803,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     showProject(source) {
       clearTrail();
       // the same project's files as they were left
-      showListing(filesListing(projectShown?.root === source.root ? projectShown.view : projectViewOf(source)));
+      showListing(filesListing(projectShown?.root === source.root ? projectShown.view : projectViewOf(source), source.root));
     },
     /**
      * @param {'definition' | 'uses'} intent
@@ -811,9 +816,9 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
       const known = projectShown?.root === source.root ? projectShown.view : undefined;
       const view = known ?? projectViewOf(source);
       // a project shown before keeps its tree; a new one reads it
-      if (known === undefined) showListing(filesListing(view));
+      if (known === undefined) showListing(filesListing(view, source.root));
       else {
-        listing = filesListing(view);
+        listing = filesListing(view, source.root);
         backToList = false;
         showList();
       }

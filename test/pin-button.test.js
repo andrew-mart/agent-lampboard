@@ -109,5 +109,5 @@ test('pinButton_Should_SayWhyFileWasNotPinned', async () => {
   outcome = 'pinned';
   const made = await pinned();
 
-  assert.deepEqual({ refused, unanswered, made }, { refused: 'No file there.', unanswered: 'The viewer did not answer.', made: '' });
+  assert.deepEqual({ refused, unanswered, made }, { refused: 'Nothing there: no file or folder.', unanswered: 'The viewer did not answer.', made: '' });
 });

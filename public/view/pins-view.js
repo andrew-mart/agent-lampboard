@@ -1,9 +1,10 @@
 // @ts-check
-// The files pinned beside the session, in the outline under its notes: those pinned to the session first, then its
-// desk's, each once, by the name given it — else its file's — marked by where it is pinned; a click opens one in the
-// side panel — where 📌 over a file pins it — ✎ names it in the list, its file's name left as it is, and × unpins it
-// from everywhere it is pinned. + over the list pins a file by its path, typed or pasted in, to the desk or to the
-// session — what is on the disk offered under it as it is typed, folder by folder; with no file there it says why.
+// The files and folders pinned beside the session, in the outline under its notes: those pinned to the session first, then its
+// desk's, each once, by the name given it — else its own — marked by where it is pinned; a click opens one in the side
+// panel, a folder as its files — where 📌 over a file or a folder's files pins it — ✎ names it in the list, its own
+// name left as it is, and × unpins it from everywhere it is pinned. + over the list pins a file or folder by its path,
+// typed or pasted in, to the desk or to the session — what is on the disk offered under it as it is typed, folder by
+// folder; with nothing there it says why.
 import { pinKey, pinLabel } from '../model/pins.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -21,16 +22,16 @@ import { pinRefusals } from './pins-store.js';
 const maxOffers = 30;
 
 /**
- * @param {{ open: (path: string) => void, unpin: (path: string) => void, pinPath: (scope: PinScope, path: string) => Promise<PinOutcome>, rename: (path: string, name: string) => void, pathsOnDisk: (typed: string) => Promise<readonly import('../model/pins.js').PathOffer[]>, iconOf: (name: string) => HTMLElement, startPath: () => string | undefined }} actions
- *   — open: a file shown in the side panel; unpin: a file unpinned from everywhere it is pinned; pinPath: a file pinned
- *   by its path, how that went; rename: a pinned file named in the list, a blank name giving back the file's; iconOf: a
- *   file's icon; startPath: where the path to pin starts — the session's project folder, ending with its separator; none
- *   while the session's folder is not known
+ * @param {{ open: (path: string) => void, openFolder: (path: string) => void, unpin: (path: string) => void, pinPath: (scope: PinScope, path: string) => Promise<PinOutcome>, rename: (path: string, name: string) => void, pathsOnDisk: (typed: string) => Promise<readonly import('../model/pins.js').PathOffer[]>, iconOf: (name: string) => HTMLElement, startPath: () => string | undefined }} actions
+ *   — open: a file shown in the side panel; openFolder: a folder's files shown there; unpin: a file or folder unpinned
+ *   from everywhere it is pinned; pinPath: a file or folder pinned by its path, how that went; rename: a pinned one named
+ *   in the list, a blank name giving back its own; iconOf: a file's icon; startPath: where the path to pin starts — the
+ *   session's project folder, ending with its separator; none while the session's folder is not known
  * @returns {{ element: HTMLElement, show: (pins: SessionPins) => void }} — show: the pins as they stand now
  */
-export function createPinsView({ open, unpin, pinPath, rename, pathsOnDisk, iconOf, startPath }) {
+export function createPinsView({ open, openFolder, unpin, pinPath, rename, pathsOnDisk, iconOf, startPath }) {
   const count = h('span', { className: 'outline-count' });
-  const adding = h('button', { className: 'icon-button pins-add', title: 'Pin a file by its path', attrs: { type: 'button', 'aria-label': 'Pin a file by its path' } }, [icon('plus')]);
+  const adding = h('button', { className: 'icon-button pins-add', title: 'Pin a file or folder by its path', attrs: { type: 'button', 'aria-label': 'Pin a file or folder by its path' } }, [icon('plus')]);
   const asking = h('div', { className: 'pins-asking', attrs: { hidden: '' } });
   const list = h('div', { className: 'pins-list' });
   const element = h('section', { className: 'outline-section pins' }, [h('div', { className: 'outline-title' }, [h('span', { text: 'Pinned' }), h('span', { className: 'pins-title-end' }, [count, adding])]), asking, list]);
@@ -42,7 +43,7 @@ export function createPinsView({ open, unpin, pinPath, rename, pathsOnDisk, icon
 
   /** The path asked for, and where to pin it: To the desk, To this session. */
   const askPath = () => {
-    const field = h('input', { className: 'pins-path', attrs: { type: 'text', placeholder: 'The path of a file: D:\\…, /home/…, ~/…', 'aria-label': 'The path of a file to pin', autocomplete: 'off', spellcheck: 'false' } });
+    const field = h('input', { className: 'pins-path', attrs: { type: 'text', placeholder: 'The path of a file or folder: D:\\…, /home/…, ~/…', 'aria-label': 'The path of a file or folder to pin', autocomplete: 'off', spellcheck: 'false' } });
     const told = h('div', { className: 'pins-told' });
     // what is on the disk for the path typed: a folder picked goes on into it, a file picked is the path to pin; an
     // answer for what was typed before is dropped
@@ -158,11 +159,13 @@ export function createPinsView({ open, unpin, pinPath, rename, pathsOnDisk, icon
   const pinRow = (pin, scopes) => {
     const label = pinLabel(pin);
     const where = scopes.map((scope) => (scope === 'session' ? 'session' : 'desk')).join(' · ');
-    const opening = h('button', { className: 'pin-open', title: `${pin.path} — pinned to the ${where}`, attrs: { type: 'button' } }, [iconOf(pin.path.split(/[\\/]/).pop() ?? pin.path), h('span', { className: 'pin-name', text: label }), h('span', { className: 'pin-scope', text: where })]);
-    const renaming = h('button', { className: 'icon-button pin-rename', title: 'Name it in the list — the file keeps its name', attrs: { type: 'button', 'aria-label': `Name ${label} in the list` } }, [icon('edit')]);
-    const removing = h('button', { className: 'icon-button pin-remove', title: 'Unpin the file', attrs: { type: 'button', 'aria-label': `Unpin ${label}` } }, [icon('cross')]);
-    const row = h('div', { className: 'pin-row' }, [opening, renaming, removing]);
-    opening.addEventListener('click', () => open(pin.path));
+    const folder = pin.kind === 'folder';
+    const mark = folder ? icon('folder') : iconOf(pin.path.split(/[\\/]/).pop() ?? pin.path);
+    const opening = h('button', { className: 'pin-open', title: `${pin.path} — pinned to the ${where}`, attrs: { type: 'button' } }, [mark, h('span', { className: 'pin-name', text: label }), h('span', { className: 'pin-scope', text: where })]);
+    const renaming = h('button', { className: 'icon-button pin-rename', title: `Name it in the list — the ${folder ? 'folder' : 'file'} keeps its name`, attrs: { type: 'button', 'aria-label': `Name ${label} in the list` } }, [icon('edit')]);
+    const removing = h('button', { className: 'icon-button pin-remove', title: `Unpin the ${folder ? 'folder' : 'file'}`, attrs: { type: 'button', 'aria-label': `Unpin ${label}` } }, [icon('cross')]);
+    const row = h('div', { className: folder ? 'pin-row folder' : 'pin-row' }, [opening, renaming, removing]);
+    opening.addEventListener('click', () => (folder ? openFolder(pin.path) : open(pin.path)));
     renaming.addEventListener('click', () => startNaming(row, pin.path, pin.name));
     removing.addEventListener('click', () => unpin(pin.path));
     return row;
@@ -178,7 +181,7 @@ export function createPinsView({ open, unpin, pinPath, rename, pathsOnDisk, icon
       }
     }
     count.textContent = files.size === 0 ? '' : String(files.size);
-    list.replaceChildren(...(files.size === 0 ? [h('div', { className: 'outline-empty pins-empty', text: 'Files kept at hand: + pins one by its path, 📌 over a file in the side panel pins it.' })] : [...files.values()].map(({ pin, scopes }) => pinRow(pin, scopes))));
+    list.replaceChildren(...(files.size === 0 ? [h('div', { className: 'outline-empty pins-empty', text: 'Files and folders kept at hand: + pins one by its path, 📌 in the side panel pins the file or folder shown.' })] : [...files.values()].map(({ pin, scopes }) => pinRow(pin, scopes))));
   };
 
   draw();

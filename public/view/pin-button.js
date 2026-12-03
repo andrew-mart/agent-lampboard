@@ -1,8 +1,8 @@
 // @ts-check
-// The pin over a file in the side panel: pins it beside the open session — on the session's desk (desks.js), every
+// The pin over a file in the side panel — or over a folder's files, the folder — pins it beside the open session — on the session's desk (desks.js), every
 // session at the desk showing it, or to the session alone, chosen once it is pressed — and, pressed while it is pinned,
-// unpins it from everywhere it is. A pin the viewer refused, or did not answer, says why under it. There over a file
-// while a session is open, none otherwise.
+// unpins it from everywhere it is. A pin the viewer refused, or did not answer, says why under it. There over a file or
+// a folder's files while a session is open, none otherwise.
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { pinRefusals } from './pins-store.js';
@@ -17,8 +17,9 @@ import { pinRefusals } from './pins-store.js';
 
 /**
  * @param {PinFiles} pins
- * @returns {{ element: HTMLElement, show: (path: string | undefined) => void, refresh: () => void }} — show: the file the
- *   panel shows now, none for a list; refresh: drawn again for the pins as they stand
+ * @returns {{ element: HTMLElement, show: (path: string | undefined, what?: 'file' | 'folder') => void, refresh: () => void }}
+ *   — show: the file the panel shows now — or the folder whose files it lists — none for another list; refresh: drawn
+ *   again for the pins as they stand
  */
 export function createPinButton(pins) {
   const button = h('button', { className: 'icon-button panel-pin', attrs: { type: 'button' } }, [icon('pin')]);
@@ -32,7 +33,7 @@ export function createPinButton(pins) {
     });
     return made;
   };
-  const choice = h('div', { className: 'panel-pin-choice', attrs: { hidden: '', role: 'group', 'aria-label': 'Pin the file' } }, [
+  const choice = h('div', { className: 'panel-pin-choice', attrs: { hidden: '', role: 'group', 'aria-label': 'Where to pin it' } }, [
     toward('folder', 'To the desk', "Pin it on the session's desk: every session at the desk shows it"),
     toward('session', 'To this session', 'Pin it beside this session alone'),
   ]);
@@ -60,15 +61,17 @@ export function createPinButton(pins) {
     choice.hidden = true;
     told.hidden = true;
   };
-  /** The file shown in the panel. */
+  /** The file shown in the panel, or the folder whose files it lists. */
   /** @type {string | undefined} */
   let path;
+  /** @type {'file' | 'folder'} */
+  let what = 'file';
   const draw = () => {
     const scopes = path === undefined ? undefined : pins.scopesOf(path);
     element.hidden = scopes === undefined;
     const pinned = scopes !== undefined && scopes.length > 0;
     const where = (scopes ?? []).map((scope) => (scope === 'folder' ? 'the desk' : 'this session')).join(' and ');
-    button.title = pinned ? `Unpin the file — pinned to ${where}` : 'Pin the file beside the session, in its outline';
+    button.title = pinned ? `Unpin the ${what} — pinned to ${where}` : `Pin the ${what} beside the session, in its outline`;
     button.setAttribute('aria-label', button.title);
     button.setAttribute('aria-pressed', String(pinned));
     if (element.hidden || pinned) choice.hidden = true;
@@ -93,8 +96,9 @@ export function createPinButton(pins) {
   draw();
   return {
     element,
-    show(next) {
+    show(next, shownWhat = 'file') {
       path = next;
+      what = shownWhat;
       fold();
       draw();
     },
