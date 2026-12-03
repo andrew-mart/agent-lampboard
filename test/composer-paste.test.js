@@ -66,3 +66,36 @@ test('composer_Should_PasteClipboard_WordsAtCursor_PicturesAttached', async (t) 
 
   assert.deepEqual({ words, pictures, kept: box.value, told: status.dataset.tone }, { words: "Fix last month's totals", pictures: 1, kept: "Fix last month's totals", told: 'error' });
 });
+
+// A clipboard the browser keeps from the page is written down by the viewer (/api/diagnostics) — how the browser
+// refused it and the state of the page as it did, never what the clipboard holds: Safari refuses on some page loads and
+// not on others, and only the device sees why
+test('composer_Should_TellTheViewerHowTheBrowserRefusedTheClipboard', async (t) => {
+  /** @type {unknown[]} */
+  const told = [];
+  // the test before leaves its draft: none here
+  localStorage.clear();
+  Object.assign(globalThis, {
+    matchMedia: () => ({ matches: false }),
+    fetch: async (/** @type {string} */ path, /** @type {RequestInit | undefined} */ init) => {
+      if (path === '/api/diagnostics') told.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: clipboardOf([]) });
+  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  t.after(() => composer.dispose());
+  window.document.body.append(composer.element);
+  await settled();
+  const paste = composer.element.querySelector('.composer-paste');
+  assert.ok(paste instanceof window.HTMLButtonElement);
+
+  paste.click();
+  await settled();
+
+  const reports = told.flatMap((report) => (typeof report === 'object' && report !== null && 'clipboard' in report ? [report.clipboard] : []));
+  assert.deepEqual(
+    reports.map((report) => (typeof report === 'object' && report !== null && 'refused' in report && 'reading' in report ? { refused: report.refused, reading: report.reading } : report)),
+    [{ refused: 'NotAllowedError', reading: 'read' }],
+  );
+});

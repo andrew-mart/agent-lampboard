@@ -65,6 +65,34 @@ async function readClipboard() {
   return { words, pictures };
 }
 
+/**
+ * The page as the paste button is pressed: whether the browser counts the press a user's, the page's focus, whether it
+ * shows, whether it runs from the Home Screen, and how long since it loaded and since it came on screen.
+ * @param {number} onScreenSince — when it came on screen last (performance.now)
+ */
+function pageAsPressed(onScreenSince) {
+  const now = performance.now();
+  const activation = 'userActivation' in navigator ? { active: navigator.userActivation.isActive, ever: navigator.userActivation.hasBeenActive } : undefined;
+  const homeScreen = matchMedia('(display-mode: standalone)').matches || ('standalone' in navigator && navigator.standalone === true);
+  return { at: now, activation, focus: document.hasFocus(), visible: document.visibilityState, homeScreen, ageMs: Math.round(now), shownMs: Math.round(now - onScreenSince) };
+}
+
+/**
+ * A clipboard the browser kept from the page, written down by the viewer (/api/diagnostics): what the browser said,
+ * how long after the press — at once: no Paste bubble asked; later: the bubble shown and let go of — and the page as it
+ * was pressed; never what the clipboard holds. Safari refuses it on some page loads and not on others, and only the
+ * device sees why.
+ * @param {unknown} error — the refusal
+ * @param {ReturnType<typeof pageAsPressed>} pressed
+ */
+function tellClipboardRefused(error, pressed) {
+  const { at, ...page } = pressed;
+  const refused = isRecord(error) ? textOf(error.name) : undefined;
+  const message = isRecord(error) ? textOf(error.message) : undefined;
+  const clipboard = { refused: refused ?? String(error), message, reading: typeof navigator.clipboard.read === 'function' ? 'read' : 'readText', afterMs: Math.round(performance.now() - at), ...page };
+  void fetch('/api/diagnostics', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ clipboard }), keepalive: true }).catch(() => undefined);
+}
+
 /** No phrases at hand: the row stays off. */
 const noPhrases = { count: createPhraseCount(async () => []), shown: () => false, watch: () => () => undefined };
 
@@ -211,15 +239,25 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
   // pressing it leaves the box's selection where it is
   paste.addEventListener('mousedown', (event) => event.preventDefault());
   paste.addEventListener('click', () => {
+    const pressed = pageAsPressed(onScreenSince);
     void readClipboard().then(
       async ({ words, pictures }) => {
         if (pictures.length > 0) await attachments.add(pictures);
         if (words !== undefined) setBox(withPasted(input.value, words, input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length));
         if (pictures.length === 0 && words === undefined) say('The clipboard holds nothing to paste.', 'error');
       },
-      () => say('The browser kept the clipboard from the page — tap Paste if it asks, or paste in the box itself: hold a finger in it, or Ctrl+V.', 'error'),
+      (error) => {
+        say('The browser kept the clipboard from the page — tap Paste if it asks, or paste in the box itself: hold a finger in it, or Ctrl+V.', 'error');
+        tellClipboardRefused(error, pressed);
+      },
     );
   });
+  /** When the page last came on screen — back from another app, the clipboard copied there. */
+  let onScreenSince = performance.now();
+  const onShown = () => {
+    if (document.visibilityState === 'visible') onScreenSince = performance.now();
+  };
+  document.addEventListener('visibilitychange', onShown);
   // the phrases sent most, over the box: one pressed goes into it
   const phraseBar = createPhraseBar({ ...phrases, put: putAtCursor });
   // the box emptied at a press, its draft with it — where a phone has no Ctrl+A; the images attached stay
@@ -1050,6 +1088,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     },
     dispose() {
       disposed = true;
+      document.removeEventListener('visibilitychange', onShown);
       clearTimeout(sentTimer);
       uploadController?.abort();
       attachments.dispose();
