@@ -61,12 +61,14 @@ const notReadAhead = new Set(['node_modules', 'bower_components', '.venv', 'venv
 
 /**
  * @param {ProjectSource} source
- * @returns {{ element: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined, searchFor: (query: SearchQuery, how?: { name?: string }) => Promise<Match[]>, select: (path: string) => void }}
+ * @param {() => void} [onChosen] what is chosen in the tree changed: a folder clicked, a file shown
+ * @returns {{ element: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined, searchFor: (query: SearchQuery, how?: { name?: string }) => Promise<Match[]>, select: (path: string) => void, chosen: () => { path: string, kind: 'folder' | 'file' } }}
  *   — reload: the tree read again, and the search done again; summary: the project's folder, for the panel's header;
  *   searchFor: a search asked from elsewhere — a name, the editor's word under the cursor: its definitions found come
- *   back; select: the file shown beside the tree, marked in it
+ *   back; select: the file shown beside the tree, marked in it; chosen: what is chosen in the project — a folder
+ *   clicked, the file shown — else the project's folder
  */
-export function createProjectView({ root, listFolder, search, openFile, iconOf, transfer }) {
+export function createProjectView({ root, listFolder, search, openFile, iconOf, transfer }, onChosen = () => undefined) {
   const separator = root.includes('\\') ? '\\' : '/';
   const field = h('input', { className: 'project-query', attrs: { type: 'search', placeholder: 'Search the project', 'aria-label': 'Search the project', enterkeyhint: 'search', autocomplete: 'off', spellcheck: 'false' } });
   const caseToggle = toggle('Aa', 'Match case');
@@ -169,6 +171,7 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
     pointDownload();
     chosenUpload.title = `Upload files into ${pathLabel(chosenFolder())}`;
     chosenUpload.setAttribute('aria-label', chosenUpload.title);
+    onChosen();
   };
   /** @param {string} words */
   const tell = (words) => {
@@ -455,6 +458,7 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
       await readAhead(root);
     },
     summary: () => root,
+    chosen: chosenItem,
     select: (path) => {
       selected = { path, kind: 'file' };
       markChosen();

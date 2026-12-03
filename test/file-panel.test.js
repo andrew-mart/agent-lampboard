@@ -701,7 +701,45 @@ test('filePanel_Should_PinFolderShownAsItsFiles', async () => {
   panel.querySelector('.panel-pin-to-session')?.dispatchEvent(new window.MouseEvent('click'));
   await drawn();
 
-  assert.deepEqual({ shown, pinned }, { shown: { hidden: false, title: 'Pin the folder beside the session, in its outline' }, pinned: [['D:/dev/x', 'session']] });
+  assert.deepEqual({ shown, pinned }, { shown: { hidden: false, title: 'Pin the folder x beside the session, in its outline' }, pinned: [['D:/dev/x', 'session']] });
+});
+
+// The pin over a project's files pins what is chosen in its tree, as the download beside the search gives it: a folder
+// clicked there — named so in the pin's title — else the project's own folder
+test('filePanel_Should_PinFolderChosenInTree', async () => {
+  /** @type {string[][]} */
+  const pinned = [];
+  const { panel, files } = filePanel(undefined, undefined, undefined, undefined, undefined, undefined, {
+    scopesOf: () => [],
+    pin: async (path, scope) => {
+      pinned.push([path, scope]);
+      return 'pinned';
+    },
+    unpin: () => undefined,
+  });
+  files.showProject({
+    root: 'D:/dev/shop',
+    listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'specs', kind: 'folder' }] : [], more: false }),
+    search: async () => undefined,
+    transfer: noTransfer,
+  });
+  await drawn();
+  const pin = panel.querySelector('.panel-pin');
+  const specs = panel.querySelector('.project-entry[data-kind="folder"]');
+  assert.ok(pin instanceof window.HTMLButtonElement && specs instanceof window.HTMLButtonElement);
+  const before = pin.title;
+
+  specs.click();
+  await drawn();
+  const chosen = pin.title;
+  pin.click();
+  panel.querySelector('.panel-pin-to-folder')?.dispatchEvent(new window.MouseEvent('click'));
+  await drawn();
+
+  assert.deepEqual(
+    { before, chosen, pinned },
+    { before: 'Pin the folder shop beside the session, in its outline', chosen: 'Pin the folder specs beside the session, in its outline', pinned: [['D:/dev/shop/specs', 'folder']] },
+  );
 });
 
 // The panel closed keeps what it showed last: reopened — a phone's second swipe from the right edge — it shows it again,

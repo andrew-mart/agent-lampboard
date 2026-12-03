@@ -71,7 +71,8 @@ export function createPinButton(pins) {
     element.hidden = scopes === undefined;
     const pinned = scopes !== undefined && scopes.length > 0;
     const where = (scopes ?? []).map((scope) => (scope === 'folder' ? 'the desk' : 'this session')).join(' and ');
-    button.title = pinned ? `Unpin the ${what} — pinned to ${where}` : `Pin the ${what} beside the session, in its outline`;
+    const name = path?.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? '';
+    button.title = pinned ? `Unpin the ${what} ${name} — pinned to ${where}` : `Pin the ${what} ${name} beside the session, in its outline`;
     button.setAttribute('aria-label', button.title);
     button.setAttribute('aria-pressed', String(pinned));
     if (element.hidden || pinned) choice.hidden = true;
