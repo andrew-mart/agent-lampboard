@@ -63,7 +63,7 @@ function projectOf(lines = [], transfer = {}) {
       ...transfer,
     },
   });
-  document.body.replaceChildren(view.element);
+  document.body.replaceChildren(view.element, view.actions);
   /** Lets the page's promises settle. */
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   /** The tree's rows as shown, indented by depth. */
@@ -89,24 +89,22 @@ function projectOf(lines = [], transfer = {}) {
     const bar = view.element.querySelector('.project-transfer progress');
     return { text: view.element.querySelector('.project-transfer')?.textContent, bar: bar === null ? undefined : [bar.getAttribute('value'), bar.getAttribute('max')] };
   };
-  return { view, opened, asked, uploads, settle, tree, row, pick, transferShown };
+  /** A button over the tree — the panel's head holds them — going by what is chosen in it. @param {string} selector */
+  const action = (selector) => view.actions.querySelector(selector);
+  return { view, opened, asked, uploads, settle, tree, row, pick, transferShown, action };
 }
 
-// Each file in the tree downloads from its row as it is, each folder as a zip, from the viewer's addresses for them;
-// each under its own name
-test('projectView_Should_OfferDownloadOfEachFileAndFolderInTree', async () => {
+// The download and the upload stand over the tree, apart from it — the panel puts them in its head — and go by what is
+// chosen in it: its rows carry no buttons of their own
+test('projectView_Should_KeepDownloadAndUploadOverTree_NoneInItsRows', async () => {
   const project = projectOf();
   await project.view.reload();
   project.row('src').click();
   await project.settle();
 
   assert.deepEqual(
-    [...project.view.element.querySelectorAll('.project-tree a.project-download')].map((link) => [link.getAttribute('href'), link.getAttribute('download')]),
-    [
-      ['/download/folder?D:/dev/shop/src', 'src.zip'],
-      ['/download/file?D:/dev/shop/src/limits.ts', 'limits.ts'],
-      ['/download/file?D:/dev/shop/README.md', 'README.md'],
-    ],
+    { over: { download: project.action('.project-download') !== null, upload: project.action('.project-upload') !== null }, inTree: project.view.element.querySelectorAll('.project-download, .project-upload').length },
+    { over: { download: true, upload: true }, inTree: 0 },
   );
 });
 
@@ -116,14 +114,15 @@ test('projectView_Should_UploadFilesPickedIntoFolder_ReplacingOnlyOnceConfirmed'
   const project = projectOf();
   await project.view.reload();
 
-  project.view.element.querySelector('.project-search .project-upload')?.dispatchEvent(new window.MouseEvent('click'));
+  project.action('.project-upload')?.dispatchEvent(new window.MouseEvent('click'));
   project.pick(['notes.md', 'README.md']);
   await project.settle();
   const asking = project.view.element.querySelector('.project-transfer-question')?.textContent;
   project.view.element.querySelector('.project-transfer-replace')?.dispatchEvent(new window.MouseEvent('click'));
   await project.settle();
-  const [uploadIntoSrc] = [...project.view.element.querySelectorAll('.project-tree .project-upload')];
-  uploadIntoSrc?.dispatchEvent(new window.MouseEvent('click'));
+  project.row('src').click();
+  await project.settle();
+  project.action('.project-upload')?.dispatchEvent(new window.MouseEvent('click'));
   project.pick(['orders.ts']);
   await project.settle();
 
@@ -158,10 +157,10 @@ test('projectView_Should_TellHowFarEachUploadGot_ItsBarFilling', async () => {
   });
   await project.view.reload();
 
-  project.view.element.querySelector('.project-search .project-upload')?.dispatchEvent(new window.MouseEvent('click'));
+  project.action('.project-upload')?.dispatchEvent(new window.MouseEvent('click'));
   project.pick(['big.zip', 'notes.md'], 2048);
   await project.settle();
-  project.view.element.querySelector('.project-search .project-upload')?.dispatchEvent(new window.MouseEvent('click'));
+  project.action('.project-upload')?.dispatchEvent(new window.MouseEvent('click'));
   project.pick(['empty.txt'], 0);
   await project.settle();
 
@@ -202,19 +201,20 @@ test('projectView_Should_LeaveDownloadToBrowser', async () => {
     return leftToBrowser;
   };
 
-  const file = await press([...project.view.element.querySelectorAll('.project-tree a.project-download')].find((link) => link.getAttribute('download') === 'limits.ts'));
-  const zip = await press(project.view.element.querySelector('.project-search a.project-download'));
+  const zip = await press(project.action('a.project-download'));
+  project.view.select('D:/dev/shop/src/limits.ts');
+  const file = await press(project.action('a.project-download'));
 
-  assert.deepEqual([file, zip], [true, true]);
+  assert.deepEqual([zip, file], [true, true]);
 });
 
-// The download beside the search gives what is chosen in the tree, as its title says: a folder clicked as a zip, the
-// file shown as it is; the project as a zip while nothing is chosen, or the file shown is not in the project
-test('projectView_Should_DownloadFromBesideSearchWhatIsChosenInTree', async () => {
+// The download over the tree gives what is chosen in it, as its title says: a folder clicked as a zip, the file shown
+// as it is; the project as a zip while nothing is chosen, or the file shown is not in the project
+test('projectView_Should_DownloadWhatIsChosenInTree', async () => {
   const project = projectOf();
   await project.view.reload();
   const offered = () => {
-    const link = project.view.element.querySelector('.project-search .project-download');
+    const link = project.action('.project-download');
     return [link?.getAttribute('href'), link?.getAttribute('download'), link?.getAttribute('title')];
   };
 
@@ -238,14 +238,14 @@ test('projectView_Should_DownloadFromBesideSearchWhatIsChosenInTree', async () =
   );
 });
 
-// The upload beside the search goes where its title says: into the folder chosen in the tree — clicked, closed again
-// too — marked there, or into the folder holding the file shown; into the project's own folder while nothing is chosen,
-// or the file shown is not in the project
-test('projectView_Should_UploadFromBesideSearchIntoFolderChosenInTree', async () => {
+// The upload over the tree goes where its title says: into the folder chosen in it — clicked, closed again too —
+// marked there, or into the folder holding the file shown; into the project's own folder while nothing is chosen, or
+// the file shown is not in the project
+test('projectView_Should_UploadIntoFolderChosenInTree', async () => {
   const project = projectOf();
   await project.view.reload();
-  const upload = project.view.element.querySelector('.project-search .project-upload');
-  assert.ok(upload instanceof window.HTMLElement, 'no upload beside the search');
+  const upload = project.action('.project-upload');
+  assert.ok(upload instanceof window.HTMLElement, 'no upload over the tree');
   /** @type {string[]} */
   const titles = [];
   /** @param {string} name */
@@ -295,7 +295,7 @@ test('projectView_Should_OfferBothNames_When_FileThereDiffersOnlyInCase', async 
   const replaceAs = (name) => [...project.view.element.querySelectorAll('.project-transfer-replace')].find((button) => button.textContent === name)?.dispatchEvent(new window.MouseEvent('click'));
   /** @param {string} name */
   const upload = async (name) => {
-    project.view.element.querySelector('.project-search .project-upload')?.dispatchEvent(new window.MouseEvent('click'));
+    project.action('.project-upload')?.dispatchEvent(new window.MouseEvent('click'));
     project.pick([name]);
     await project.settle();
   };
@@ -342,7 +342,7 @@ test('projectView_Should_UploadFileUnderNewName_AskingAgain_While_ThatNameIsTher
     return offered;
   };
 
-  project.view.element.querySelector('.project-search .project-upload')?.dispatchEvent(new window.MouseEvent('click'));
+  project.action('.project-upload')?.dispatchEvent(new window.MouseEvent('click'));
   project.pick(['README.md']);
   await project.settle();
   const offered = rename('readme.MD');

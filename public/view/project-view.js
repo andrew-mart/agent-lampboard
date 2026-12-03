@@ -2,10 +2,11 @@
 // A session's project in the side panel: its folders as a tree — a folder opens in place, shown at once from what was
 // read ahead under the one opened before it, read again then and drawn anew if it changed — and its text searched, by text or pattern, case and whole word as asked; a match opens its file at its line, a file opens in
 // the panel. The search shows in place of the tree while there is something to search for. A name looked for from the
-// editor shows its definitions first, then its uses (definitions.js). Each file downloads as it is, each folder as a
-// zip; files picked for a folder upload into it, the folder shown as it is then. Beside the search both go by what is
-// chosen in the tree — a folder clicked, the file shown: the download gives it, the upload goes into the folder chosen or
-// the one holding the file; with nothing chosen in the project, the project's own folder. One by a name
+// editor shows its definitions first, then its uses (definitions.js). A file downloads as it is, a folder as a zip;
+// files picked for a folder upload into it, the folder shown as it is then. Both stand over the tree — the panel puts
+// them in its head — and go by what is chosen in it — a folder clicked, the file shown: the download gives it, the
+// upload goes into the folder chosen or the one holding the file; with nothing chosen in the project, the project's own
+// folder. The tree's rows carry no buttons of their own. One by a name
 // already there is asked about: replace the file there — named as it was or as it came, when the names differ only in
 // case — upload it under a name of its own, or skip it. An upload tells how far it got as it goes, under the search: of
 // how many picked, and its share of the file's length. A download is the browser's own, into its downloads, its
@@ -62,8 +63,8 @@ const notReadAhead = new Set(['node_modules', 'bower_components', '.venv', 'venv
 /**
  * @param {ProjectSource} source
  * @param {() => void} [onChosen] what is chosen in the tree changed: a folder clicked, a file shown
- * @returns {{ element: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined, searchFor: (query: SearchQuery, how?: { name?: string }) => Promise<Match[]>, select: (path: string) => void, chosen: () => { path: string, kind: 'folder' | 'file' } }}
- *   — reload: the tree read again, and the search done again; summary: the project's folder, for the panel's header;
+ * @returns {{ element: HTMLElement, actions: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined, searchFor: (query: SearchQuery, how?: { name?: string }) => Promise<Match[]>, select: (path: string) => void, chosen: () => { path: string, kind: 'folder' | 'file' } }}
+ *   — actions: the download and the upload, to stand over the tree; reload: the tree read again, and the search done again; summary: the project's folder, for the panel's header;
  *   searchFor: a search asked from elsewhere — a name, the editor's word under the cursor: its definitions found come
  *   back; select: the file shown beside the tree, marked in it; chosen: what is chosen in the project — a folder
  *   clicked, the file shown — else the project's folder
@@ -82,7 +83,9 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
   const told = h('div', { className: 'project-transfer', attrs: { hidden: '' } });
   const chosenDownload = downloadLink({ path: root, kind: 'folder', saved: `${rootName}.zip` });
   const chosenUpload = uploadButton(`Upload files into ${rootName}`, () => chosenFolder());
-  const element = h('div', { className: 'project' }, [h('div', { className: 'project-search' }, [field, caseToggle, wordToggle, patternToggle, chosenDownload, chosenUpload]), told, picker, results, tree]);
+  const element = h('div', { className: 'project' }, [h('div', { className: 'project-search' }, [field, caseToggle, wordToggle, patternToggle]), told, picker, results, tree]);
+  // over the tree, apart from it: the panel puts them in its head
+  const actions = h('span', { className: 'project-over' }, [chosenDownload, chosenUpload]);
   /** The folders open in the tree, by their paths. */
   /** @type {Set<string>} */
   const open = new Set();
@@ -106,13 +109,13 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
   const childOf = (/** @type {string} */ folder, /** @type {string} */ name) => `${folder.replace(/[\\/]$/, '')}${separator}${name}`;
 
   /**
-   * A file, or a folder as a zip, downloaded by the browser under its own name, into its downloads. The download beside
-   * the search is pointed again at what is chosen as that changes (pointDownload).
+   * A file, or a folder as a zip, downloaded by the browser under its own name, into its downloads. The download over
+   * the tree is pointed again at what is chosen as that changes (pointDownload).
    * @param {Downloaded} target
    */
   function downloadLink({ path, kind, saved }) {
     const title = kind === 'file' ? `Download ${saved}` : `Download ${saved.replace(/\.zip$/, '')} as a zip`;
-    return h('a', { className: 'project-download', title, attrs: { href: transfer.address(path, kind), download: saved, 'aria-label': title } }, [icon('download')]);
+    return h('a', { className: 'icon-button project-download', title, attrs: { href: transfer.address(path, kind), download: saved, 'aria-label': title } }, [icon('download')]);
   }
 
   /**
@@ -120,7 +123,7 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
    * @param {string} title @param {() => string} folder
    */
   function uploadButton(title, folder) {
-    const button = h('button', { className: 'project-upload', title, attrs: { type: 'button', 'aria-label': title } }, [icon('upload')]);
+    const button = h('button', { className: 'icon-button project-upload', title, attrs: { type: 'button', 'aria-label': title } }, [icon('upload')]);
     button.addEventListener('click', () => {
       pickingFor = folder();
       picker.value = '';
@@ -139,17 +142,17 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
     return plain(path) === plain(root) || plain(path).startsWith(`${plain(root)}/`);
   };
   /**
-   * What the buttons beside the search are for: the folder or file chosen in the project, else the project's folder.
+   * What the buttons over the tree are for: the folder or file chosen in the project, else the project's folder.
    * @returns {{ path: string, kind: 'folder' | 'file' }}
    */
   const chosenItem = () => (selected !== undefined && inProject(selected.path) ? selected : { path: root, kind: 'folder' });
-  /** The folder the upload beside the search goes into: the one chosen, or the one holding the file chosen. */
+  /** The folder the upload over the tree goes into: the one chosen, or the one holding the file chosen. */
   const chosenFolder = () => {
     const item = chosenItem();
     return item.kind === 'folder' ? item.path : item.path.replace(/[\\/][^\\/]*$/, '');
   };
   /**
-   * What the download beside the search gives: what is chosen — a folder as a zip, a file as it is — under its name.
+   * What the download over the tree gives: what is chosen — a folder as a zip, a file as it is — under its name.
    * @returns {Downloaded}
    */
   const chosenTarget = () => {
@@ -157,7 +160,7 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
     const name = path === root ? rootName : (path.split(/[\\/]/).pop() ?? path);
     return { path, kind, saved: kind === 'file' ? name : `${name}.zip` };
   };
-  /** The download beside the search pointed at what is chosen. */
+  /** The download over the tree pointed at what is chosen. */
   const pointDownload = () => {
     const { path, kind, saved } = chosenTarget();
     chosenDownload.setAttribute('href', transfer.address(path, kind));
@@ -165,7 +168,7 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
     chosenDownload.title = kind === 'file' ? `Download ${pathLabel(path)}` : `Download ${pathLabel(path)} as a zip`;
     chosenDownload.setAttribute('aria-label', chosenDownload.title);
   };
-  /** What is chosen marked in the tree, and the buttons beside the search pointed at it. */
+  /** What is chosen marked in the tree, and the buttons over it pointed at it. */
   const markChosen = () => {
     for (const row of tree.querySelectorAll('.project-entry')) row.classList.toggle('selected', row.getAttribute('title') === selected?.path);
     pointDownload();
@@ -325,8 +328,7 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
         const path = childOf(folder, entry.name);
         const row = h('button', { className: 'project-entry', title: path, attrs: { type: 'button', 'data-depth': String(depth), 'data-kind': entry.kind } }, [iconOf(entry.name, entry.kind, open.has(path)), entry.name]);
         row.style.setProperty('--depth', String(depth));
-        const actions = h('span', { className: 'project-actions' }, entry.kind === 'file' ? [downloadLink({ path, kind: 'file', saved: entry.name })] : [downloadLink({ path, kind: 'folder', saved: `${entry.name}.zip` }), uploadButton('Upload files into this folder', () => path)]);
-        const item = h('li', { className: 'project-item' }, [row, actions]);
+        const item = h('li', { className: 'project-item' }, [row]);
         row.classList.toggle('selected', path === selected?.path);
         if (entry.kind === 'file') {
           row.addEventListener('click', () => openFile({ path, line: undefined, endLine: undefined }));
@@ -448,6 +450,7 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
 
   return {
     element,
+    actions,
     reload: async () => {
       // a search asked while the tree is read is not done twice
       const searching = field.value !== '';

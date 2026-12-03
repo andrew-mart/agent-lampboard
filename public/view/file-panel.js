@@ -664,7 +664,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     return view;
   };
   /** @param {ReturnType<typeof createProjectView>} view @returns {Listing} */
-  const filesListing = (view) => ({ ...view, name: () => 'Files', icon: 'folder', back: '← Files', backTitle: "Back to the project's files", beside: true, actions: undefined, pinned: view.chosen });
+  const filesListing = (view) => ({ ...view, name: () => 'Files', icon: 'folder', back: '← Files', backTitle: "Back to the project's files", beside: true, actions: view.actions, pinned: view.chosen });
   /** The pin over a list: what the list pins — none for a list of other things. @param {Listing} shownList */
   const showPinOf = (shownList) => {
     const item = shownList.pinned?.();
@@ -702,7 +702,11 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     keepDoc({ key: `file:${target.path}`, kind: 'file', target });
     onDocs();
     showingList = false;
-    dropListActions();
+    // the project's files beside the file keep their buttons in the head: they go by the file now, chosen in the tree
+    if (panel.classList.contains('split') && listing?.actions !== undefined) {
+      listActions.replaceChildren(listing.actions);
+      listActions.hidden = false;
+    } else dropListActions();
     note.hidden = true;
     // beside the project's files, or along a link trail, the way back stays
     updateBack();

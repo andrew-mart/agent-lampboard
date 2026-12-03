@@ -7894,7 +7894,7 @@ a.file-link:hover {
   background: var(--bg-hover);
 }
 
-/* the folder or file chosen in the tree — where the upload beside the search goes — lit as a whole row */
+/* the folder or file chosen in the tree — what the download and upload over it go by — lit as a whole row */
 .project-item:has(> .project-entry.selected) {
   background: var(--bg-selected);
 }
@@ -7904,56 +7904,10 @@ a.file-link:hover {
   background: none;
 }
 
-/* shown as the row is pointed at — always there on a touch screen */
-.project-actions {
+/* the download and upload over the tree, in the panel's head with its own buttons */
+.project-over {
   display: flex;
-  flex: none;
   gap: 2px;
-  padding-right: 4px;
-  opacity: 0;
-}
-
-.project-item:hover .project-actions,
-.project-actions:focus-within {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .project-actions {
-    opacity: 1;
-  }
-}
-
-.project-download,
-.project-upload {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--text-3);
-  cursor: pointer;
-}
-
-.project-search .project-download,
-.project-search .project-upload {
-  width: 30px;
-  height: 30px;
-}
-
-.project-download:hover,
-.project-upload:hover {
-  background: var(--bg-hover);
-  color: var(--text);
-}
-
-.project-item .project-download:hover,
-.project-item .project-upload:hover {
-  background: var(--bg-selected);
 }
 
 .project-picker {

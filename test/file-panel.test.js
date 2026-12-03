@@ -624,6 +624,33 @@ test('filePanel_Should_ShowFileBesideProjectsTree_TreeStaying', async () => {
   );
 });
 
+// A project's download and upload stand in the panel's head, by its reload and pin — kept there while a file opened from
+// the tree shows beside it, going by that file; a file shown alone has none
+test('filePanel_Should_KeepProjectsDownloadAndUploadInHead_WhileItsTreeIsBeside', async () => {
+  const { panel, files, open } = filePanel();
+  files.showProject({
+    root: 'D:/dev/shop',
+    listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }] : [], more: false }),
+    search: async () => undefined,
+    transfer: noTransfer,
+  });
+  await drawn();
+  const inHead = () => {
+    const slot = panel.querySelector('.panel-head .panel-list-actions');
+    return slot instanceof window.HTMLElement && !slot.hidden && slot.querySelector('.project-download') !== null && slot.querySelector('.project-upload') !== null;
+  };
+
+  const listed = inHead();
+  [...panel.querySelectorAll('.project-entry')].find((one) => one.textContent === 'README.md')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await drawn();
+  const beside = inHead();
+  files.close();
+  open('D:/dev/x/notes.md');
+  await drawn();
+
+  assert.deepEqual({ listed, beside, alone: inHead() }, { listed: true, beside: true, alone: false });
+});
+
 // Beside the project's files a file can take the whole panel: a button hides the files and shows them again; the files'
 // list itself has no such button
 test('filePanel_Should_HideProjectsTreeBesideFile_AndShowItAgain', async () => {
