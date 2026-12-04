@@ -238,6 +238,52 @@ test('tabBar_Should_NameOpenTab_WithEnter_And_LeaveItWithEscape', async () => {
   assert.deepEqual({ empty, asked, boxes: bar.element.querySelectorAll('input.herdr-tab-name').length }, { empty: '', asked: [['rename', 'w2:t1', 'checkout']], boxes: 0 });
 });
 
+/** web with its first tab named so, its session's id a real one's. @param {string} label */
+const webWithIdOf = (label) => ({
+  ...web,
+  tabs: [{ id: 'w2:t1', number: 1, label, status: /** @type {const} */ ('idle'), panes: [paneOf({ id: 'w2:p1', session: '7d4e1b20-2222-4333-8444-955566667777' })] }, ...web.tabs.slice(1)],
+});
+
+// Naming the open tab, its session's id can go ahead of the name: the id on a button by the box, pressed, puts it there;
+// a tab named so opens its box with the name alone, the button pressed, and the button let go names it without the id;
+// a tab with no session has no such button
+test('tabBar_Should_PutSessionsIdAheadOfName_WhileItsButtonIsPressed', async () => {
+  /** @param {string} label @param {(box: HTMLInputElement, toggle: HTMLElement) => void} change */
+  const named = async (label, change) => {
+    const { bar, asked, click } = barAboveSession('7d4e1b20-2222-4333-8444-955566667777', webWithIdOf(label));
+    click('.herdr-chip.selected');
+    click('.herdr-tab-rename');
+    const box = bar.element.querySelector('input.herdr-tab-name');
+    const toggle = bar.element.querySelector('.herdr-tab-id-prefix');
+    assert.ok(box instanceof window.HTMLInputElement && toggle instanceof window.HTMLElement);
+    const opened = { box: box.value, id: toggle.textContent, pressed: toggle.getAttribute('aria-pressed') };
+    change(box, toggle);
+    box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+    await settled();
+    return { opened, asked };
+  };
+  const plain = barAboveSession('s1', web);
+  plain.bar.render({ herdr: true, workspaces: [web] }, { kind: 'pane', id: 'w2:p2' }, new Map());
+  plain.click('.herdr-chip.selected');
+  plain.click('.herdr-tab-rename');
+
+  assert.deepEqual(
+    {
+      fresh: await named('1', (box, toggle) => {
+        toggle.click();
+        box.value = 'release';
+      }),
+      prefixed: await named('7d4e1b20 release', (box, toggle) => toggle.click()),
+      noSession: plain.bar.element.querySelector('.herdr-tab-id-prefix') === null,
+    },
+    {
+      fresh: { opened: { box: '', id: '7d4e1b20', pressed: 'false' }, asked: [['rename', 'w2:t1', '7d4e1b20 release']] },
+      prefixed: { opened: { box: 'release', id: '7d4e1b20', pressed: 'true' }, asked: [['rename', 'w2:t1', 'release']] },
+      noSession: true,
+    },
+  );
+});
+
 // F2 names the open tab as its ✎ does — the page hands the key to the bar: the box holds the tab's name, Enter names the
 // tab in herdr
 test('tabBar_Should_NameOpenTab_OnKey', async () => {
@@ -836,6 +882,21 @@ test('herdrSidebar_Should_NameAndCloseOpenWorkspaceAndSession_FromButtonsShownOn
     tabName: '',
     changes: [['rename workspace', 'w2', 'shop'], ['close workspace', 'w2'], ['rename tab', 'w2:t1', 'checkout'], ['close tab', 'w2:t1']],
   });
+});
+
+// Naming the open session's tab in the sidebar, its id can go ahead of the name too, from the button with the id on it
+test('herdrSidebar_Should_PutSessionsIdAheadOfTabsName_WhileItsButtonIsPressed', async () => {
+  const { element, sidebar, changes } = changingSidebar();
+  const workspace = webWithIdOf('1');
+  sidebar.render({ herdr: true, workspaces: [workspace] }, { kind: 'session', id: '7d4e1b20-2222-4333-8444-955566667777' }, '', new Map());
+
+  clickOn(element, '.herdr-tab.selected');
+  pressIn(element, '.herdr-row-rename');
+  pressIn(element, '.herdr-row-id-prefix');
+  nameIn(element, 'release');
+  await new Promise((done) => setTimeout(done, 0));
+
+  assert.deepEqual(changes, [['rename tab', 'w2:t1', '7d4e1b20 release']]);
 });
 
 // The open session's buttons keep its agent's lamp lit to come back to: pressed while it is kept, a press takes the mark

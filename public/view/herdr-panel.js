@@ -5,7 +5,7 @@
 import { folderOffers, workspaceNameOf } from '../model/folders.js';
 import { iconColors, iconValue, parseIcon, searchIcons } from '../model/icon-choice.js';
 import { iconsAtHand } from '../model/recent-icons.js';
-import { agentPaneOf, placeOf, searchLayout, sessionsByActivity, tabName, tabTarget, workspacesShown } from '../model/herdr.js';
+import { agentPaneOf, idPrefixOf, placeOf, searchLayout, sessionsByActivity, splitIdPrefix, tabName, tabTarget, withIdPrefix, workspacesShown } from '../model/herdr.js';
 import { groupLamp, paneLamp } from '../model/lamps.js';
 import { isRecord } from '../model/narrow.js';
 import { jokeAt, storyAt } from '../model/stories.js';
@@ -112,6 +112,19 @@ function tabContent(tab) {
  */
 function givenName(workspace, tab) {
   return tab.label === String(workspace.tabs.findIndex((one) => one.id === tab.id) + 1) ? '' : tab.label;
+}
+
+/**
+ * The button ahead of a tab's name box that puts its session's id ahead of the name — the id on it: pressed, the name
+ * goes with the id. Pressing it leaves the box focused, the naming going on.
+ * @param {{ prefix: string, pressed: boolean, className: string }} how — pressed: the name had the id ahead of it
+ * @returns {{ element: HTMLButtonElement, on: () => boolean }}
+ */
+function idPrefixToggle({ prefix, pressed, className }) {
+  const button = h('button', { className: `herdr-id-prefix ${className}`, text: prefix, title: `The session's id ahead of the name: ${prefix} …`, attrs: { type: 'button', 'aria-pressed': String(pressed) } });
+  button.addEventListener('mousedown', (event) => event.preventDefault());
+  button.addEventListener('click', () => button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true')));
+  return { element: button, on: () => button.getAttribute('aria-pressed') === 'true' };
 }
 
 /** Every emoji to pick an icon from (emoji-picker-element), from the viewer itself (server/app.js: vendor). */
@@ -385,7 +398,7 @@ function link(target, className, children) {
  * @typedef {{ atHand: readonly string[], current: string | undefined, setIcon: (icon: string | undefined) => Promise<TabChange>, tags: () => Promise<Readonly<Record<string, readonly string[]>>> }} RowIcon
  *   — a row's icon, picked as it is named: the emoji at hand; the icon now; how one its name cannot hold — Lucide's — is
  *   kept, or taken back; the words Lucide's icons are found by
- * @typedef {{ label: string, icon: RowIcon | undefined, rename: (label: string) => Promise<TabChange>, close: () => Promise<TabChange>, hiding: { way: 'hide' | 'show', change: () => Promise<TabChange>, title: string } | undefined, keep: { lit: () => boolean, toggle: () => void } | undefined, names: string, closes: string }} RowSubject
+ * @typedef {{ label: string, icon: RowIcon | undefined, idPrefix: string | undefined, rename: (label: string) => Promise<TabChange>, close: () => Promise<TabChange>, hiding: { way: 'hide' | 'show', change: () => Promise<TabChange>, title: string } | undefined, keep: { lit: () => boolean, toggle: () => void } | undefined, names: string, closes: string }} RowSubject
  *   — what a row stands for, to name and close: its name now, its icon — none: no icon to pick — how to change it;
  *   hiding: it hidden from the list, or one hidden shown there again — none: it is not hidden from there; keep: its
  *   agent kept lit to come back to — lit: whether it is now — none: a row of no one agent; the buttons' titles
@@ -525,9 +538,19 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     const rowIcon = subject.icon;
     const named = rowIcon === undefined ? { icon: undefined, name: subject.label } : splitTabIcon(subject.label);
     box.value = named.name;
+    // a tab's session's id ahead of its name or not — its icon, in the box as it was, ahead of both
+    const prefix = subject.idPrefix;
+    const iconed = splitTabIcon(subject.label);
+    const split = prefix === undefined ? undefined : splitIdPrefix(iconed.name, prefix);
+    if (split !== undefined) box.value = labelWithIcon(iconed.icon, split.name);
+    const idToggle = prefix === undefined || split === undefined ? undefined : idPrefixToggle({ prefix, pressed: split.prefixed, className: 'herdr-row-id-prefix' });
     const picker = rowIcon === undefined ? undefined : createIconPicker(rowIcon.current, box, { icons: rowIcon.atHand, title: 'Icon of the workspace', onLeave: () => leave(), lucide: { tags: rowIcon.tags } });
     /** @returns {Naming} — the name typed, with the icon picked — or the one it had while none is */
     const typed = () => {
+      if (prefix !== undefined && idToggle !== undefined) {
+        const typedName = splitTabIcon(box.value);
+        return { label: labelWithIcon(typedName.icon, idToggle.on() ? withIdPrefix(prefix, typedName.name) : typedName.name), keeps: false, icon: undefined };
+      }
       if (picker === undefined) return { label: box.value, keeps: false, icon: undefined };
       return picker.picked() ? withIcon(box.value, picker.icon()) : { label: labelWithIcon(named.icon, box.value), keeps: false, icon: undefined };
     };
@@ -558,9 +581,9 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       if (busy && !sending && box.isConnected) redraw();
     };
     box.addEventListener('blur', (event) => {
-      if (!(picker?.holds(event.relatedTarget) ?? false)) leave();
+      if (!(picker?.holds(event.relatedTarget) ?? false) && event.relatedTarget !== idToggle?.element) leave();
     });
-    text.replaceWith(...(picker === undefined ? [] : [picker.element]), box);
+    text.replaceWith(...(picker === undefined ? [] : [picker.element]), ...(idToggle === undefined ? [] : [idToggle.element]), box);
     dressed.querySelector('.herdr-row-actions')?.remove();
     box.focus();
     box.select();
@@ -907,6 +930,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
               ? { way: 'show', change: () => showWorkspace(workspace.id), title: 'Show this workspace in the list again' }
               : { way: 'hide', change: () => hideWorkspace(workspace.id), title: 'Hide this workspace from the list, open as it is: it comes back while an agent of it waits for you' },
           keep: undefined,
+          idPrefix: undefined,
           names: 'Name this workspace',
           closes: 'Close the workspace: what runs in its tabs stops',
         };
@@ -927,6 +951,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
         offerChanges(row, '.herdr-tab-text', {
           label: givenName(workspace, tab),
           icon: undefined,
+          idPrefix: idPrefixOf(tab),
           rename: (label) => renameTab(tab.id, label),
           close: () => closeTab(tab.id),
           hiding: paneLamp(pane, seen) === 'idle' ? { way: 'hide', change: () => hidePane(pane.id), title: 'Hide until its agent changes state' } : undefined,
@@ -1077,7 +1102,11 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     busy = true;
     const box = h('input', { className: 'herdr-tab-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Tab name', 'aria-label': `Name of tab ${tab.label}` } });
     const named = splitTabIcon(given);
-    box.value = named.name;
+    // its session's id ahead of its name or not
+    const prefix = idPrefixOf(tab);
+    const split = prefix === undefined ? { prefixed: false, name: named.name } : splitIdPrefix(named.name, prefix);
+    box.value = split.name;
+    const idToggle = prefix === undefined ? undefined : idPrefixToggle({ prefix, pressed: split.prefixed, className: 'herdr-tab-id-prefix' });
     const picker = createIconPicker(named.icon, box, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', onLeave: () => leave(), lucide: undefined });
     let sending = false;
     box.addEventListener('keydown', (event) => {
@@ -1088,7 +1117,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
       }
       if (event.key !== 'Enter' || sending) return;
       event.preventDefault();
-      const label = labelWithIcon(picker.icon(), box.value);
+      const label = labelWithIcon(picker.icon(), prefix !== undefined && idToggle?.on() === true ? withIdPrefix(prefix, box.value) : box.value);
       if (label === '') return finish();
       sending = true;
       box.disabled = true;
@@ -1106,9 +1135,9 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
       if (busy && !sending && box.isConnected) finish();
     };
     box.addEventListener('blur', (event) => {
-      if (!picker.holds(event.relatedTarget)) leave();
+      if (!picker.holds(event.relatedTarget) && event.relatedTarget !== idToggle?.element) leave();
     });
-    chip.replaceWith(picker.element, box);
+    chip.replaceWith(picker.element, ...(idToggle === undefined ? [] : [idToggle.element]), box);
     actions.hidden = true;
     box.focus();
     box.select();

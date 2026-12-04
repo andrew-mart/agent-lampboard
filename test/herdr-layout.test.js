@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, placeOf, searchLayout, sessionsByActivity, successorIn, tabBeside, tabName, tabTarget, workspacesShown } from '../public/model/herdr.js';
+import { agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, placeOf, searchLayout, sessionsByActivity, splitIdPrefix, successorIn, tabBeside, tabName, tabTarget, withIdPrefix, workspacesShown } from '../public/model/herdr.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 
@@ -53,6 +53,15 @@ test('tabName_Should_NameUnnamedTabBySessionInIt_ElseByItsNumber', () => {
   assert.ok(hotels !== undefined);
 
   assert.deepEqual([tabName(tripPlans, hotels), ...unnamed.tabs.map((tab) => tabName(unnamed, tab))], ['hotels', '7d4e1b20', '2']);
+});
+
+// A tab's name may have the id of its session ahead of it — the id's first characters, as a tab nobody named shows:
+// the name is told apart from it, and the id is put ahead of a name again
+test('splitIdPrefix_And_withIdPrefix_Should_TellAndPutSessionsIdAheadOfName', () => {
+  assert.deepEqual(
+    [splitIdPrefix('7d4e1b20 hotels', '7d4e1b20'), splitIdPrefix('hotels', '7d4e1b20'), splitIdPrefix('7d4e1b20hotels', '7d4e1b20'), withIdPrefix('7d4e1b20', ' hotels ')],
+    [{ prefixed: true, name: 'hotels' }, { prefixed: false, name: 'hotels' }, { prefixed: false, name: '7d4e1b20hotels' }, '7d4e1b20 hotels'],
+  );
 });
 
 // A swipe goes to the tab beside the one open, in herdr's order of its workspace's tabs — its session's feed, or the

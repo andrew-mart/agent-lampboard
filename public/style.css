@@ -1858,6 +1858,28 @@ input.herdr-tab-name.failed {
   border-color: var(--danger);
 }
 
+/* Ahead of a tab's name box, its session's id: pressed, it goes ahead of the name (herdr-panel.js: idPrefixToggle) —
+   the accent's colour while it is */
+.herdr-id-prefix {
+  flex: none;
+  align-self: center;
+  margin-right: 4px;
+  padding: 2px 7px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 7px;
+  background: none;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.herdr-id-prefix[aria-pressed='true'] {
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 /* A workspace or a session in the sidebar, its buttons shown on a double click in place of its status; being named,
    a box in place of its name. */
 .herdr-row-actions {

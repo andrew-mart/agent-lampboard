@@ -52,8 +52,39 @@ const sessionIdShown = 8;
  */
 export function tabName(workspace, tab) {
   const numbered = tab.label === String(workspace.tabs.findIndex((one) => one.id === tab.id) + 1);
-  const session = numbered ? tab.panes.find((pane) => pane.session !== undefined)?.session : undefined;
-  return session === undefined ? tab.label : session.slice(0, sessionIdShown);
+  const prefix = numbered ? idPrefixOf(tab) : undefined;
+  return prefix ?? tab.label;
+}
+
+/**
+ * The first characters of the id of the session running in a tab — what names a tab nobody named, and what may go ahead
+ * of a name given it; none while no session runs there.
+ * @param {HerdrTab} tab
+ * @returns {string | undefined}
+ */
+export function idPrefixOf(tab) {
+  return tab.panes.find((pane) => pane.session !== undefined)?.session?.slice(0, sessionIdShown);
+}
+
+/**
+ * A tab's name told apart from its session's id ahead of it — a word of its own there.
+ * @param {string} name — without its icon (tab-icon.js)
+ * @param {string} prefix — the session's id's first characters (idPrefixOf)
+ * @returns {{ prefixed: boolean, name: string }}
+ */
+export function splitIdPrefix(name, prefix) {
+  const words = name.trim();
+  if (words === prefix) return { prefixed: true, name: '' };
+  return words.startsWith(`${prefix} `) ? { prefixed: true, name: words.slice(prefix.length).trim() } : { prefixed: false, name: words };
+}
+
+/**
+ * A name with its session's id ahead of it.
+ * @param {string} prefix — the session's id's first characters (idPrefixOf)
+ * @param {string} name
+ */
+export function withIdPrefix(prefix, name) {
+  return [prefix, name.trim()].filter((part) => part !== '').join(' ');
 }
 
 /**
