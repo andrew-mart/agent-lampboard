@@ -1,6 +1,6 @@
 // @ts-check
 // Pictures in the feed — screenshots attached to prompts, images in tool results — as thumbnails, and over the whole
-// page when one is clicked.
+// page when one is clicked; the pictures attached in the prompt box show over it too (attachment-picker.js).
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -21,7 +21,7 @@ export function inlineImage(image) {
  * larger — a click beside it, × or Esc close it.
  * @param {string} url
  */
-function showOverPage(url) {
+export function showOverPage(url) {
   const picture = h('img', { className: 'image-viewer-picture', attrs: { alt: '' } });
   picture.src = url;
   const closing = h('button', { className: 'icon-button image-viewer-close', title: 'Close (Esc)', attrs: { type: 'button', 'aria-label': 'Close' } }, [icon('cross')]);

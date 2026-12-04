@@ -1,7 +1,9 @@
 // @ts-check
-// Images attached in the prompt box: picked from files or the camera, pasted or dropped; shown as thumbnails until sent.
+// Images attached in the prompt box: picked from files or the camera, pasted or dropped; shown as thumbnails until sent,
+// one pressed shown larger over the whole page, as a picture in the feed is (picture.js).
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { showOverPage } from './picture.js';
 
 /**
  * An image waiting in the box to be uploaded and sent.
@@ -75,7 +77,11 @@ export function createAttachmentPicker({ kept, onChange, onError, onPrepare }) {
       ...images.map((image) => {
         const preview = h('img', { attrs: { alt: '' } });
         const url = previewOf(image);
-        if (url !== '') preview.src = url;
+        if (url !== '') {
+          preview.src = url;
+          preview.title = 'Show it larger';
+          preview.addEventListener('click', () => showOverPage(url));
+        }
         const remove = h('button', { className: 'attachment-remove', title: 'Remove', attrs: { type: 'button', 'aria-label': 'Remove image' } }, [icon('cross')]);
         remove.disabled = locked;
         remove.addEventListener('click', () => {

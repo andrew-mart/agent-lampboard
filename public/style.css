@@ -5085,6 +5085,11 @@ table.diff tr.gap td {
   transition: opacity 0.25s ease, border-color 0.25s ease;
 }
 
+/* pressed, the picture shows larger over the whole page (picture.js) */
+.attachment img[src] {
+  cursor: zoom-in;
+}
+
 .attachment-remove {
   position: absolute;
   top: -7px;
