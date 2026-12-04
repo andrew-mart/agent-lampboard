@@ -1173,12 +1173,20 @@ button {
   color: var(--text-3);
 }
 
-/* An open tab with nothing running in it — brought back after a restart of the computer — goes on with its conversation
-   (herdr-panel.js: continueButton): a small button of the accent's colour beside it, there without a click on the tab. */
-.herdr-tab-continue {
+/* A terminal's tab with nothing running in it — brought back after a restart of the computer — goes on with its
+   conversation (continue-button.js): a small button of the accent's colour in the header's line of facts, after them. */
+.continue-slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+}
+
+.continue-tab {
   flex: none;
   align-self: center;
-  margin: 0 4px;
+  margin: 0;
   padding: 2px 10px;
   border: 1px solid var(--accent);
   border-radius: 999px;
@@ -1190,12 +1198,12 @@ button {
   cursor: pointer;
 }
 
-.herdr-tab-continue:hover {
+.continue-tab:hover {
   background: var(--accent);
   color: var(--bg);
 }
 
-.herdr-tab-continue:disabled {
+.continue-tab:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -1380,7 +1388,7 @@ button {
   }
 }
 
-.herdr-tab-continue-failed,
+.continue-tab-failed,
 .herdr-tab-duplicate-failed,
 .herdr-tab-icon-failed {
   align-self: center;

@@ -258,6 +258,7 @@ test('paneHeader_Should_ShowTitleFolderBranchStatusAndDetails_AndFoldToolsOnNarr
     rare: [],
     rareOpeners: [vscode],
     details: [systemRow],
+    going: window.document.createElement('span'),
   });
   t.after(header.dispose);
   await new Promise((resolve) => setTimeout(resolve, 10));
@@ -314,6 +315,34 @@ test('paneHeader_Should_ShowTitleFolderBranchStatusAndDetails_AndFoldToolsOnNarr
       foldedInMenu: true,
     },
   );
+});
+
+// Over a terminal the header keeps what the page gives it to go on — Continue, for a tab with nothing running in it —
+// in the line of its facts, after them, as its facts are drawn anew
+test('paneHeader_Should_KeepContinueInLineOfItsFacts', (t) => {
+  const going = window.document.createElement('span');
+  const header = createPaneHeader({
+    paneId: 'w2:p4',
+    title: 'web · deploy',
+    folder: 'D:\\web',
+    status: 'unknown',
+    currentBranch: async () => undefined,
+    leading: window.document.createElement('div'),
+    navigation: [],
+    folds: [],
+    tools: [],
+    rare: [],
+    rareOpeners: [],
+    details: [],
+    going,
+  });
+  t.after(header.dispose);
+  const last = () => header.element.querySelector('.head-facts')?.lastElementChild === going;
+
+  const drawn = last();
+  header.update({ title: 'web · deploy', folder: 'D:\\web\\api', status: 'unknown' });
+
+  assert.deepEqual({ drawn, drawnAgain: last() }, { drawn: true, drawnAgain: true });
 });
 
 // When a session provides an interactive model picker (agy), its trigger replaces the read-only model chip in the

@@ -153,12 +153,11 @@ test('tabNaming_Should_StartFromEmptyBox_ForUnnamedTabMovedElsewhere', () => {
  * opens as w2:p9.
  * @param {string} [session]
  * @param {import('../public/model/herdr.js').HerdrWorkspace} [workspace]
- * @param {{ copies: boolean, continuing?: import('../public/view/herdr-panel.js').TabActions['continuing'], continues?: boolean, corner?: HTMLElement, recent?: readonly string[] }} [herdr]
- *   - copies: herdr opens a tab's copy, as w2:p8; it does unless told; continuing: what a tab with nothing in it would go
- *   on with — nothing, unless told; continues: whether herdr starts it there; corner: what stands at the bar's end;
- *   recent: the icons put on tabs and workspaces last — none, unless told
+ * @param {{ copies: boolean, corner?: HTMLElement, recent?: readonly string[] }} [herdr]
+ *   - copies: herdr opens a tab's copy, as w2:p8; it does unless told; corner: what stands at the bar's end; recent: the
+ *   icons put on tabs and workspaces last — none, unless told
  */
-function barAboveSession(session = 's1', workspace = web, { copies, continuing = () => undefined, continues = true, corner = document.createElement('div'), recent = [] } = { copies: true }) {
+function barAboveSession(session = 's1', workspace = web, { copies, corner = document.createElement('div'), recent = [] } = { copies: true }) {
   /** @type {(string | undefined)[][]} */
   const asked = [];
   /** The panes whose agents are kept lit. */
@@ -180,11 +179,6 @@ function barAboveSession(session = 's1', workspace = web, { copies, continuing =
     duplicate: async (tab) => {
       asked.push(['duplicate', tab]);
       return copies ? { ok: true, target: '#/pane/w2:p8' } : { ok: false, error: 'failed' };
-    },
-    continuing,
-    continueTab: async (tab) => {
-      asked.push(['continue', tab]);
-      return continues ? { ok: true } : { ok: false, error: 'failed' };
     },
     rename: async (tab, label) => {
       asked.push(['rename', tab, label]);
@@ -276,66 +270,6 @@ test('tabBar_Should_DuplicateOpenTab_And_GoToItsCopy', async () => {
     { copied: copied.asked, refused: refused.asked, told: refused.bar.element.querySelector('.herdr-tab-duplicate-failed')?.textContent },
     { copied: [['duplicate', 'w2:t3'], ['open', '#/pane/w2:p8']], refused: [['duplicate', 'w2:t3']], told: 'herdr did not open a copy.' },
   );
-});
-
-/** web after a restart of the computer: its tabs deploy and scratch brought back with their shells alone. */
-const restarted = {
-  ...web,
-  tabs: [
-    ...web.tabs,
-    { id: 'w2:t4', number: 4, label: 'deploy', status: /** @type {const} */ ('unknown'), folder: 'D:/web', panes: [paneOf({ id: 'w2:p4', agent: undefined })] },
-    { id: 'w2:t5', number: 5, label: 'scratch', status: /** @type {const} */ ('unknown'), panes: [paneOf({ id: 'w2:p5', agent: undefined })] },
-  ],
-};
-
-// An open tab with nothing running in it — as herdr brings tabs back after a restart of the computer — offers to go on
-// with the conversation that ran in it, or in its folder, named on the button's hover; a press asks for it, and one not
-// started is told beside it; a tab with an agent in it, or with nothing to go on with, offers nothing
-test('tabBar_Should_OfferToContinueOpenTabWithNothingInIt_AndAskForIt', async () => {
-  /** @type {import('../public/view/herdr-panel.js').TabActions['continuing']} */
-  const continuing = ({ workspace, tab, folder }) => (workspace === 'web' && tab === 'deploy' && folder === 'D:/web' ? { title: 'Resume “Ship the release”, the conversation that ran here last' } : undefined);
-  /** @param {boolean} continues @param {string | undefined} pane — the terminal open; none, the session s1 */
-  const barOver = (continues, pane) => {
-    const made = barAboveSession('s1', restarted, { copies: true, continuing, continues });
-    if (pane !== undefined) made.bar.render({ herdr: true, workspaces: [restarted] }, { kind: 'pane', id: pane }, new Map());
-    return made;
-  };
-  const [started, refused, scratch, withAgent] = [barOver(true, 'w2:p4'), barOver(false, 'w2:p4'), barOver(true, 'w2:p5'), barOver(true, undefined)];
-  const hover = started.bar.element.querySelector('.herdr-tab-continue')?.getAttribute('title');
-
-  started.click('.herdr-tab-continue');
-  refused.click('.herdr-tab-continue');
-  await settled();
-
-  assert.deepEqual(
-    {
-      hover,
-      started: started.asked,
-      refused: refused.asked,
-      told: refused.bar.element.querySelector('.herdr-tab-continue-failed')?.textContent,
-      offered: [scratch, withAgent].map((one) => one.bar.element.querySelector('.herdr-tab-continue') !== null),
-    },
-    {
-      hover: 'Resume “Ship the release”, the conversation that ran here last',
-      started: [['continue', 'w2:t4']],
-      refused: [['continue', 'w2:t4']],
-      told: 'Not continued: something runs in this tab, or its conversation runs already.',
-      offered: [false, false],
-    },
-  );
-});
-
-// What the open tab goes on with is named once the page knows it — the session list in after herdr was looked at: the
-// bar drawn again tells it, herdr unchanged
-test('tabBar_Should_NameWhatOpenTabContinues_OnceThePageKnowsIt', () => {
-  let title = 'Claude Code resumes “a conversation”, the conversation that ran here last';
-  const { bar } = barAboveSession('s1', restarted, { copies: true, continuing: () => ({ title }) });
-  bar.render({ herdr: true, workspaces: [restarted] }, { kind: 'pane', id: 'w2:p4' }, new Map());
-
-  title = 'Claude Code resumes “Ship the release”, the conversation that ran here last';
-  bar.refresh();
-
-  assert.equal(bar.element.querySelector('.herdr-tab-continue')?.getAttribute('title'), 'Claude Code resumes “Ship the release”, the conversation that ran here last');
 });
 
 // What the page puts in the bar's corner — how busy the computer is — stands at its right end, beside the strip the tabs

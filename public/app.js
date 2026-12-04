@@ -12,6 +12,7 @@ import { createComposer } from './view/composer-view.js';
 import { createAsideStore } from './view/aside-store.js';
 import { foldUsageMeters } from './view/usage-folds.js';
 import { createAttachmentStore } from './view/attachment-store.js';
+import { continueOffer, createContinueButton } from './view/continue-button.js';
 import { createSendingStore } from './view/sending-store.js';
 import { listenForCopies } from './view/markdown-copy.js';
 import { commandOf } from './view/command-mentions.js';
@@ -602,6 +603,19 @@ function createPage() {
     },
   });
   sidebarHead.show({ mode: 'sessions', herdr: false });
+  /**
+   * What a tab with nothing running in it goes on with — the conversation that ran there last, or its folder's latest —
+   * named on its Continue (continue-button.js); none, nothing to offer.
+   * @type {import('./view/continue-button.js').Continuing}
+   */
+  const continuing = (where) => {
+    const next = tabToContinue(history, sessions, where);
+    if (next.kind === 'running' || next.kind === 'none') return undefined;
+    const info = sessions.find((session) => session.id === next.session);
+    const named = `“${info?.title ?? 'a conversation'}”`;
+    if (next.kind === 'latest-in-folder') return { title: `Claude Code resumes ${named}, the latest conversation of this tab's folder, as claude --continue does` };
+    return { title: `${info === undefined ? askerNames.claude : askerNames[info.agent]} resumes ${named}, the conversation that ran here last` };
+  };
   const tabBar = createTabBar({
     keptLit: (pane) => keptNow(pane, keptPanes),
     keepLit: (pane) => page.toggleKept(pane),
@@ -613,17 +627,6 @@ function createPage() {
     },
     create: (tab, start, label) => newTab(tab, start, label),
     duplicate: (tab) => duplicateTab(tab),
-    // a tab with nothing running in it goes on with the conversation that ran there last, or its folder's latest, named on
-    // its button; with none, it offers nothing
-    continuing: (where) => {
-      const next = tabToContinue(history, sessions, where);
-      if (next.kind === 'running' || next.kind === 'none') return undefined;
-      const info = sessions.find((session) => session.id === next.session);
-      const named = `“${info?.title ?? 'a conversation'}”`;
-      if (next.kind === 'latest-in-folder') return { title: `Claude Code resumes ${named}, the latest conversation of this tab's folder, as claude --continue does` };
-      return { title: `${info === undefined ? askerNames.claude : askerNames[info.agent]} resumes ${named}, the conversation that ran here last` };
-    },
-    continueTab: (tab) => changeTab('/api/tab/continue', { tab }),
     renameWorkspace: (workspace, label) => changeTab('/api/workspace/rename', { workspace, label }),
     setWorkspaceIcon: (workspace, icon) => changeTab('/api/workspace/icon', { workspace, icon: icon === undefined ? null : icon }),
     iconTags: lucideTags,
@@ -859,6 +862,8 @@ function createPage() {
     const folder = () => paneFolder(paneId);
     const herdrTab = herdrTabButtonFor(opened);
     const keepLit = keepLitButtonFor(opened);
+    // a tab with nothing running in it offers to go on with its conversation, under the terminal's name
+    const going = createContinueButton((tab) => changeTab('/api/tab/continue', { tab }));
     const system = createSystemRow({ page: window, read: readSystem, readProcesses, everyMs: systemEveryMs });
     const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
@@ -876,6 +881,7 @@ function createPage() {
       rare: rareTools(),
       rareOpeners: [labelled(vscode)],
       details: [system.row],
+      going: going.element,
     });
     showPaneParts(header.element, terminal.element);
     currentPane = {
@@ -885,6 +891,7 @@ function createPage() {
         herdrTab.show(herdrLayout);
         keepLit.show(herdrLayout, keptPanes);
         header.update({ title: paneName(paneId), folder: folder(), status: paneStatus(paneId) });
+        going.show(continueOffer(herdrLayout, opened, continuing));
       },
       dispose() {
         terminal.dispose();
@@ -1644,8 +1651,9 @@ function createPage() {
       listMinute = minute;
       sessions = merged;
       renderList();
-      // a conversation of a tab is shown once the list has it — and named on the tab bar's Continue
+      // a conversation of a tab is shown once the list has it — and named on a terminal's Continue
       current?.showTab();
+      currentPane?.showHerdr();
       redrawHistory();
       tabBar.refresh();
       void offline.saveList(sessions, listVersion);

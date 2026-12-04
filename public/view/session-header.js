@@ -221,9 +221,11 @@ export function createSessionHeader({ sessionId, agent, place, currentBranch, ta
 /**
  * The header over a herdr pane's terminal: the pane's name, its folder and git branch — opening into details with the
  * full values and the rows the page adds — and the same action buttons and view menu as a session's header.
- * @param {{ paneId: string, title: string, folder: string | undefined, status: import('../model/herdr.js').AgentStatus, currentBranch: () => Promise<string | undefined>, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], details: readonly HTMLElement[] }} parts
+ * @param {{ paneId: string, title: string, folder: string | undefined, status: import('../model/herdr.js').AgentStatus, currentBranch: () => Promise<string | undefined>, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], details: readonly HTMLElement[], going: HTMLElement }} parts
+ *   — going: what the page offers to go on with in the tab — Continue (continue-button.js) — in the line of the facts,
+ *   after them
  */
-export function createPaneHeader({ paneId, title: initialTitle, folder: initialFolder, status: initialStatus, currentBranch, leading, navigation, folds, tools, rare, rareOpeners, details: ownRows }) {
+export function createPaneHeader({ paneId, title: initialTitle, folder: initialFolder, status: initialStatus, currentBranch, leading, navigation, folds, tools, rare, rareOpeners, details: ownRows, going }) {
   let heading = initialTitle;
   let cwd = initialFolder;
   /** @type {string | undefined} */
@@ -239,7 +241,7 @@ export function createPaneHeader({ paneId, title: initialTitle, folder: initialF
     if (cwd !== undefined) chips.push(chip('folder', 'fact-folder', [h('span', { text: folderName(cwd) })], cwd));
     if (branch !== undefined) chips.push(chip('branch', 'fact-branch', [h('span', { text: branch })], `Branch ${branch}`));
     if (chips.length === 0) chips.push(h('span', { className: 'fact fact-session', title: `Pane ${paneId}` }, [h('span', { text: paneId })]));
-    frame.facts.replaceChildren(...chips, frame.detailsToggle);
+    frame.facts.replaceChildren(...chips, frame.detailsToggle, going);
     /** @type {[string, (string | HTMLElement)[]][]} */
     const rows = [];
     if (cwd !== undefined) rows.push(['Folder', [h('code', { text: cwd })]]);

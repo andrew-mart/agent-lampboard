@@ -945,12 +945,10 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
 }
 
 /**
- * @typedef {{ keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, rename: (tabId: string, label: string) => Promise<import('../model/herdr.js').TabChange>, close: (tabId: string) => Promise<import('../model/herdr.js').TabChange>, move: (tabId: string, place: number) => Promise<import('../model/herdr.js').TabChange>, open: (target: string) => void, create: (besideTab: string, start: import('../model/herdr.js').TabStart, label: string | undefined) => Promise<import('../model/herdr.js').NewTab>, duplicate: (tabId: string) => Promise<import('../model/herdr.js').NewTab>, continuing: (where: import('../model/history.js').TabByName) => { title: string } | undefined, continueTab: (tabId: string) => Promise<TabChange>, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, corner: HTMLElement, recentIcons: () => readonly string[] }} TabActions
+ * @typedef {{ keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, rename: (tabId: string, label: string) => Promise<import('../model/herdr.js').TabChange>, close: (tabId: string) => Promise<import('../model/herdr.js').TabChange>, move: (tabId: string, place: number) => Promise<import('../model/herdr.js').TabChange>, open: (target: string) => void, create: (besideTab: string, start: import('../model/herdr.js').TabStart, label: string | undefined) => Promise<import('../model/herdr.js').NewTab>, duplicate: (tabId: string) => Promise<import('../model/herdr.js').NewTab>, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, corner: HTMLElement, recentIcons: () => readonly string[] }} TabActions
  *   — keptLit: whether an agent is kept lit to come back to now; keepLit: it marked so, or its mark taken off
  *   (model/lamps.js); rename, close, move, create and duplicate resolve once the page shows the change; move: to a
  *   place between the tabs as they stand, 0 before the first; duplicate: a copy of the tab, the session in it forked;
- *   continuing: what a tab with nothing running in it would go on with, told on its button — none, nothing to offer;
- *   continueTab: it started there;
  *   open goes to a page address; renameWorkspace, setWorkspaceIcon and iconTags: the workspace's icon picked from the
  *   bar's head; corner: what stands at the bar's right end, after the tabs — how busy the computer is
  */
@@ -961,11 +959,10 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
  * named goes by its number — and closed, which
  * stops what runs in it, so closing asks first; the page then stays in the
  * workspace, on the tab after the closed one, or before it when it was the last. "+" opens a tab beside the open one —
- * a terminal, or Claude Code — and the page goes to it. An open tab with nothing running in it — as herdr brings tabs
- * back after a restart of the computer — offers to go on with its conversation.
+ * a terminal, or Claude Code — and the page goes to it.
  * @param {TabActions} actions
  */
-export function createTabBar({ keptLit, keepLit, rename, close, move, open, create, duplicate, continuing, continueTab, renameWorkspace, setWorkspaceIcon, iconTags, corner, recentIcons }) {
+export function createTabBar({ keptLit, keepLit, rename, close, move, open, create, duplicate, renameWorkspace, setWorkspaceIcon, iconTags, corner, recentIcons }) {
   /** How long each tab has been at work: its robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   const element = h('nav', { className: 'herdr-tab-bar', attrs: { 'aria-label': 'herdr tabs', hidden: '' } });
@@ -1173,26 +1170,6 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
   };
 
   /**
-   * The open tab with nothing running in it goes on with its conversation on a press — the page looks at herdr again
-   * and finds it there; one not started is told beside the button.
-   * @param {import('../model/herdr.js').HerdrTab} tab
-   * @param {{ title: string }} offer
-   */
-  const continueButton = (tab, offer) => {
-    const button = h('button', { className: 'herdr-tab-continue', text: 'Continue', title: offer.title, attrs: { type: 'button' } });
-    button.addEventListener('click', () => {
-      button.disabled = true;
-      if (button.nextElementSibling?.matches('.herdr-tab-continue-failed')) button.nextElementSibling.remove();
-      void continueTab(tab.id).then((outcome) => {
-        if (outcome.ok) return;
-        button.disabled = false;
-        button.after(h('span', { className: 'herdr-tab-continue-failed', text: 'Not continued: something runs in this tab, or its conversation runs already.' }));
-      });
-    });
-    return button;
-  };
-
-  /**
    * The tab's icon picked from its buttons, no naming first: the icons open under it — the emoji only, which its name in
    * herdr holds — the one picked goes ahead of the tab's name, the name kept, ✕ takes it off; one herdr does not take is
    * told beside the buttons.
@@ -1284,9 +1261,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
       given = { layout, opened, seen };
       if (busy) return;
       const place = opened === undefined ? undefined : placeOf(layout, opened);
-      // what the open tab would go on with, nothing running in it — the conversation that ran there ends meanwhile
-      const offer = place === undefined || agentPaneOf(place.tab) !== undefined ? undefined : continuing({ workspace: place.workspace.label, tab: place.tab.label, folder: place.tab.folder });
-      const look = JSON.stringify([place?.workspace, place?.tab.id, [...seen], offer]);
+      const look = JSON.stringify([place?.workspace, place?.tab.id, [...seen]]);
       if (look === shown) return;
       shown = look;
       element.hidden = place === undefined;
@@ -1311,7 +1286,6 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
         // its agent kept lit to come back to — none for a tab with no agent in it
         const agent = agentPaneOf(tab);
         const actions = h('span', { className: 'herdr-tab-actions' }, [...(agent === undefined ? [] : [keepButton(agent)]), picking, naming, duplicating, closing]);
-        const going = offer === undefined ? [] : [continueButton(tab, offer)];
         actions.hidden = buttonsOf !== tab.id;
         // the open tab is open already: a click on it shows or hides its buttons
         chip.addEventListener('click', (event) => {
@@ -1324,7 +1298,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
         picking.addEventListener('click', () => startPickingIcon(picking, actions, place.workspace, tab));
         duplicating.addEventListener('click', () => startDuplicating(duplicating, actions, tab));
         closing.addEventListener('click', () => startClosing(actions, tab, place.workspace.tabs));
-        return [chip, ...going, actions];
+        return [chip, actions];
       });
       const adding = h('button', { className: 'icon-button herdr-tab-new', title: 'New tab', attrs: { type: 'button', 'aria-label': 'New tab' } }, [icon('plus')]);
       adding.addEventListener('click', () => startAdding(adding, place.tab));
