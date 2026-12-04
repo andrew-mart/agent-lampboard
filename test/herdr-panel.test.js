@@ -101,7 +101,7 @@ test('herdrSidebar_Should_LeadSessionRowWithItsTitle_And_TellWorkspaceAndTabUnde
     [...element.querySelectorAll('.herdr-tabs .herdr-tab-text')].map((text) => [...text.children].map((line) => line.textContent)),
     [
       ['Upgrade to Node 24', 'web · node-24 · codex'],
-      ['Fix the flaky checkout test', 'web · 1'],
+      ['Fix the flaky checkout test', 'web · s1'],
       ['notes', 'web'],
     ],
   );
@@ -119,15 +119,15 @@ const moved = {
   ],
 };
 
-// Above the open session the tabs of its workspace, as herdr shows them: by their names alone — one nobody named by its
-// place, as herdr names it — never by the numbers they were opened with
-test('tabBar_Should_NameTabsAsHerdrDoes', () => {
+// Above the open session the tabs of its workspace by their names alone — one nobody named, which herdr numbers by its
+// place, by the session running in it — never by the numbers they were opened with
+test('tabBar_Should_NameTabsByTheirNames_UnnamedOneByItsSession', () => {
   const chipsOf = (/** @type {import('../public/model/herdr.js').HerdrWorkspace} */ workspace) => {
     const { bar } = barAboveSession('s1', workspace);
     return [...bar.element.querySelectorAll('.herdr-chip')].map((chip) => chip.textContent);
   };
 
-  assert.deepEqual([chipsOf(web), chipsOf(moved)], [['1', 'node-24', 'notes'], ['main', '2']]);
+  assert.deepEqual([chipsOf(web), chipsOf(moved)], [['s1', 'node-24', 'notes'], ['main', 's1']]);
 });
 
 // A tab nobody named has no name to start naming it from, wherever it was moved: the box is empty above the session and
@@ -1466,11 +1466,11 @@ test('tabBar_Should_MoveTabDraggedWithMouse_ToWhereItIsLetGo', async () => {
   const { bar, asked } = barAboveSession();
   const tabs = laidOut(bar);
 
-  tabs.press('1', 90);
+  tabs.press('s1', 90);
   tabs.move(200);
   tabs.move(360);
   tabs.release(360);
-  tabs.click('1');
+  tabs.click('s1');
   const dropped = { order: tabs.order(), buttons: bar.element.querySelector('.herdr-tab-actions:not([hidden])') !== null };
   await settled();
   tabs.layOut();
@@ -1479,7 +1479,7 @@ test('tabBar_Should_MoveTabDraggedWithMouse_ToWhereItIsLetGo', async () => {
   tabs.release(205);
   await settled();
 
-  assert.deepEqual({ dropped, asked }, { dropped: { order: ['node-24', 'notes', '1'], buttons: false }, asked: [['move', 'w2:t1', '3']] });
+  assert.deepEqual({ dropped, asked }, { dropped: { order: ['node-24', 'notes', 's1'], buttons: false }, asked: [['move', 'w2:t1', '3']] });
 });
 
 // On a phone a swipe across the tabs scrolls them: a tab is dragged once a finger rests on it a moment

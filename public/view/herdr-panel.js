@@ -5,7 +5,7 @@
 import { folderOffers, workspaceNameOf } from '../model/folders.js';
 import { iconColors, iconValue, parseIcon, searchIcons } from '../model/icon-choice.js';
 import { iconsAtHand } from '../model/recent-icons.js';
-import { agentPaneOf, placeOf, searchLayout, sessionsByActivity, tabTarget, workspacesShown } from '../model/herdr.js';
+import { agentPaneOf, placeOf, searchLayout, sessionsByActivity, tabName, tabTarget, workspacesShown } from '../model/herdr.js';
 import { groupLamp, paneLamp } from '../model/lamps.js';
 import { isRecord } from '../model/narrow.js';
 import { jokeAt, storyAt } from '../model/stories.js';
@@ -328,8 +328,9 @@ function createIconPicker(initial, nameBox, { icons, title, onLeave, lucide }) {
 function paneRowParts({ workspace, tab, pane }, lamp) {
   const what = pane.agent === 'claude' ? undefined : pane.agent;
   const title = pane.title === '' ? undefined : pane.title;
-  const where = [workspaceName(workspace), title === undefined ? undefined : tab.label, what].filter((part) => part !== undefined).join(' · ');
-  return sessionRowParts({ icon: workspace.icon, title: title === undefined ? tab.label : title, where }, [lamp]);
+  const named = tabName(workspace, tab);
+  const where = [workspaceName(workspace), title === undefined ? undefined : named, what].filter((part) => part !== undefined).join(' · ');
+  return sessionRowParts({ icon: workspace.icon, title: title === undefined ? named : title, where }, [lamp]);
 }
 
 /**
@@ -1272,7 +1273,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
       }
       if (buttonsOf !== place.tab.id) buttonsOf = undefined;
       const chips = place.workspace.tabs.flatMap((tab) => {
-        const chip = link(tabTarget(tab), 'herdr-chip', [lampOf(clock, tab.id, place.workspace.number, groupLamp(tab.status, tab.panes, seen)), h('span', { text: tab.label })]);
+        const chip = link(tabTarget(tab), 'herdr-chip', [lampOf(clock, tab.id, place.workspace.number, groupLamp(tab.status, tab.panes, seen)), h('span', { text: tabName(place.workspace, tab) })]);
         chip.title = tabContent(tab);
         chip.dataset.tab = tab.id;
         chip.draggable = false;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, placeOf, searchLayout, sessionsByActivity, successorIn, tabBeside, tabTarget, workspacesShown } from '../public/model/herdr.js';
+import { agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, placeOf, searchLayout, sessionsByActivity, successorIn, tabBeside, tabName, tabTarget, workspacesShown } from '../public/model/herdr.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 
@@ -35,6 +35,24 @@ test('tabTarget_Should_OpenSessionOfClaudeTab_AndTerminalOfAnyOther', () => {
   const [checklist] = notebook.tabs;
 
   assert.deepEqual([resume, apply, search, checklist].map((tab) => tab && tabTarget(tab)), [`#/${session}`, '#/pane/w2:p2', '#/pane/w2:p3', '#/pane/w3:p1']);
+});
+
+// A tab is named as it was named; one nobody named — herdr numbers it by its place — by the session running in it, its
+// id's first characters, and by its number while none runs there
+test('tabName_Should_NameUnnamedTabBySessionInIt_ElseByItsNumber', () => {
+  /** @type {import('../public/model/herdr.js').HerdrWorkspace} */
+  const unnamed = {
+    ...notebook,
+    tabs: [
+      { id: 'w3:t1', number: 1, label: '1', status: 'idle', panes: [{ id: 'w3:p1', agent: 'claude', status: 'idle', title: 'Checklist', session, size: undefined, activity: 60 }] },
+      { id: 'w3:t2', number: 2, label: '2', status: 'unknown', panes: [{ id: 'w3:p2', agent: undefined, status: 'unknown', title: 'powershell', session: undefined, size: undefined, activity: undefined }] },
+    ],
+  };
+
+  const [hotels] = tripPlans.tabs;
+  assert.ok(hotels !== undefined);
+
+  assert.deepEqual([tabName(tripPlans, hotels), ...unnamed.tabs.map((tab) => tabName(unnamed, tab))], ['hotels', '7d4e1b20', '2']);
 });
 
 // A swipe goes to the tab beside the one open, in herdr's order of its workspace's tabs — its session's feed, or the

@@ -26,7 +26,7 @@ import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown } from '
 import { createFeedPager } from './view/feed-pager.js';
 import { createSwipeAlong } from './view/swipe-along.js';
 import { createPageAddress } from './view/page-address.js';
-import { agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, placeOf, successorIn, tabBeside } from './model/herdr.js';
+import { agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, placeOf, successorIn, tabBeside, tabName } from './model/herdr.js';
 import { folderChoices, folderSearch, foundFolders, rememberFolder, systemFolder } from './model/folders.js';
 import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
@@ -676,7 +676,7 @@ function createPage() {
    */
   const paneName = (paneId) => {
     const place = placeOf(herdrLayout, { kind: 'pane', id: paneId });
-    return place === undefined ? paneId : `${place.workspace.label} · ${place.tab.label}`;
+    return place === undefined ? paneId : `${place.workspace.label} · ${tabName(place.workspace, place.tab)}`;
   };
   /** The settings controls shown behind ⋯ in both session and terminal headers. */
   const rareTools = () => [

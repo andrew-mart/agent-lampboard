@@ -39,6 +39,23 @@ import { isRecord, text } from './narrow.js';
  *   feed, or a pane's terminal
  */
 
+/** How many characters of a session's id name its tab, as its id's first part does: b0b4221e. */
+const sessionIdShown = 8;
+
+/**
+ * A tab as the page names it: by the name it was given; one nobody named — herdr numbers it by its place among its
+ * workspace's tabs — by the session running in it, its id's first characters, which tell it apart where a number does
+ * not; with none running there, by its number.
+ * @param {HerdrWorkspace} workspace
+ * @param {HerdrTab} tab
+ * @returns {string}
+ */
+export function tabName(workspace, tab) {
+  const numbered = tab.label === String(workspace.tabs.findIndex((one) => one.id === tab.id) + 1);
+  const session = numbered ? tab.panes.find((pane) => pane.session !== undefined)?.session : undefined;
+  return session === undefined ? tab.label : session.slice(0, sessionIdShown);
+}
+
 /**
  * The page address a tab opens: the feed of its Claude Code session, or else the terminal of its pane — a shell, nvim,
  * another agent. A tab split into panes opens the one with a session, else its first pane.
