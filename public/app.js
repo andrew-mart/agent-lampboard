@@ -2535,7 +2535,8 @@ function restartButtonFor(sessionId, throughGpt) {
   const buttons = [made('none', 'as-it-ran'), made('given', 'as-it-ran'), made('none', 'other')];
   // and beside them Claude Code, Codex or agy quit to the tab's shell
   const exiting = h('button', { className: 'head-restart head-exit', attrs: { type: 'button' } });
-  const showExit = exitButton(exiting, sessionId, { exit: () => changeTab('/api/session/exit', { session: sessionId }) });
+  // the agent quit, the page goes on to the tab's terminal: the tab stays at its shell, in its workspace
+  const showExit = exitButton(exiting, sessionId, { exit: () => changeTab('/api/session/exit', { session: sessionId }), onExited: (pane) => address.go(`#/pane/${pane}`) });
   const named = h('dt', { text: 'Restart' });
   const row = h('div', { className: 'head-detail' }, [named, h('dd', { className: 'head-restarts' }, [...buttons.map(({ button }) => button), exiting])]);
   return {

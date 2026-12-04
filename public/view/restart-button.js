@@ -85,19 +85,24 @@ export function restartButton(button, sessionId, { variables: set, launcher, thr
  * turn and background commands end, the tab stays at its shell's prompt. A first press asks, a second within a few
  * seconds quits; there while one of them runs the session in a herdr tab. Once the agent quit it says so, until herdr
  * no longer tells the agent in the tab — herdr takes a few seconds to see it gone, and a press meanwhile finds nothing
- * to quit.
+ * to quit — and the page goes on to the tab's terminal.
  * @param {HTMLButtonElement} button
  * @param {string} sessionId
- * @param {{ exit: () => Promise<import('../model/herdr.js').TabChange> }} how — exit: the agent quit, once confirmed
+ * @param {{ exit: () => Promise<import('../model/herdr.js').TabChange>, onExited: (paneId: string) => void }} how — exit:
+ *   the agent quit, once confirmed; onExited: it quit — its pane as herdr told it when Exit was pressed: herdr looked at
+ *   again once it quit has the session in no pane
  * @returns {(layout: import('../model/herdr.js').HerdrLayout) => void} — the button shown anew for what herdr has now
  */
-export function exitButton(button, sessionId, { exit }) {
+export function exitButton(button, sessionId, { exit, onExited }) {
   /** The agent in the session's tab, as herdr told it last. */
   let agent = 'Claude Code';
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let asking;
   /** The agent quit from here, herdr telling it in the tab still. */
   let exited = false;
+  /** The session's pane, as herdr told it last. */
+  /** @type {string | undefined} */
+  let paneId;
   /** @param {'ready' | 'asking' | 'failed' | 'exited'} state */
   const draw = (state) => {
     const quits = `${agent} quits in its tab — its turn and background commands end — and the tab stays at its shell`;
@@ -128,16 +133,19 @@ export function exitButton(button, sessionId, { exit }) {
     settle();
     draw('ready');
     button.disabled = true;
+    const from = paneId;
     void exit().then((outcome) => {
       button.disabled = false;
       exited = outcome.ok;
       draw(outcome.ok ? 'exited' : 'failed');
+      if (outcome.ok && from !== undefined) onExited(from);
     });
   });
   return (layout) => {
     const pane = placeOf(layout, { kind: 'session', id: sessionId })?.tab.panes.find((one) => one.session === sessionId);
     const quitting = pane?.agent === 'claude' || pane?.agent === 'codex' || pane?.agent === 'agy' ? pane.agent : undefined;
     button.hidden = quitting === undefined;
+    paneId = pane?.id;
     if (quitting !== undefined) agent = askerNames[quitting];
     if (button.hidden) {
       settle();

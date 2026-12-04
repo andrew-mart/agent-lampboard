@@ -149,6 +149,7 @@ test('exitButton_Should_QuitAgentToShellOnSecondPress_ShownWhileClaudeCodexOrAgy
       asked += 1;
       return outcomes[asked - 1] ?? { ok: false, error: 'failed' };
     },
+    onExited: () => undefined,
   });
 
   const before = button.hidden;
@@ -191,6 +192,35 @@ test('exitButton_Should_QuitAgentToShellOnSecondPress_ShownWhileClaudeCodexOrAgy
       runningAgain: 'Exit to the terminal',
     },
   );
+});
+
+// The agent quit, the page goes on to its tab's terminal — the tab stays at its shell, in its workspace — the pane told
+// as it was when Exit was pressed: herdr looked at again once it quit has the session in no pane; an agent that did not
+// quit leaves the page where it is
+test('exitButton_Should_GoToTheTabsTerminal_OnceTheAgentQuit', async () => {
+  /** @param {import('../public/model/herdr.js').TabChange} outcome */
+  const pressed = async (outcome) => {
+    /** @type {string[]} */
+    const went = [];
+    const button = document.createElement('button');
+    /** @type {(layout: import('../public/model/herdr.js').HerdrLayout) => void} */
+    let show = () => undefined;
+    show = exitButton(button, session, {
+      exit: async () => {
+        // the page looks at herdr again before the exit is told: the session in no pane now
+        show({ herdr: true, workspaces: [] });
+        return outcome;
+      },
+      onExited: (pane) => void went.push(pane),
+    });
+    show(runningIn('claude'));
+    button.click();
+    button.click();
+    await settled();
+    return went;
+  };
+
+  assert.deepEqual({ quit: await pressed({ ok: true }), stayed: await pressed({ ok: false, error: 'failed' }) }, { quit: ['w2:p1'], stayed: [] });
 });
 
 // For an agy session in a herdr tab, only the plain restart is shown — while the viewer has agy — naming Antigravity
