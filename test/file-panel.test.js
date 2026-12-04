@@ -325,32 +325,32 @@ test('filePanel_Should_DrawMarkdownDocument_WithItsLinksToFilesOpeningInPanel', 
   );
 });
 
-// A markdown file opens drawn as a document even from a link to a line of it — as the feed's links mostly are; Source
-// over the panel shows its text, the linked line marked, and Document the drawn document again
+// A markdown file opens drawn as a document even from a link to a line of it — as the feed's links mostly are; the
+// view's one button over the panel — named for the view it switches to — shows its text, the linked line marked, and
+// pressed again the drawn document
 test('filePanel_Should_OpenMarkdownLinkedAtLineAsDocument_And_ShowItsSourceAtThatLine', async () => {
   serveTexts({ 'D:/dev/x/notes.md': '# Notes\n\nfirst\n\nsecond\n' });
   const { panel, files } = filePanel();
-  const shown = () => ({ source: panel.querySelector('.panel-body .fv-code') !== null, document: panel.querySelector('.panel-body .fv-markdown') !== null, mark: panel.querySelector('.panel-body .fv-line-mark') !== null });
-  /** @param {string} label */
-  const press = (label) => {
-    const button = [...panel.querySelectorAll('.panel-view button')].find((one) => one.textContent === label);
-    assert.ok(button instanceof window.HTMLButtonElement, label);
+  const shown = () => ({ source: panel.querySelector('.panel-body .fv-code') !== null, document: panel.querySelector('.panel-body .fv-markdown') !== null, mark: panel.querySelector('.panel-body .fv-line-mark') !== null, button: panel.querySelector('.panel-view-toggle')?.getAttribute('title') });
+  const press = () => {
+    const button = panel.querySelector('.panel-view-toggle');
+    assert.ok(button instanceof window.HTMLButtonElement, 'no button for the view');
     button.click();
   };
 
   files.open({ path: 'D:/dev/x/notes.md', line: 5, endLine: undefined });
   await settled();
   const atLine = shown();
-  press('Source');
+  press();
   await settled();
   const source = shown();
-  press('Document');
+  press();
   await settled();
 
   assert.deepEqual({ atLine, source, back: shown() }, {
-    atLine: { source: false, document: true, mark: false },
-    source: { source: true, document: false, mark: true },
-    back: { source: false, document: true, mark: false },
+    atLine: { source: false, document: true, mark: false, button: 'Show the source' },
+    source: { source: true, document: false, mark: true, button: 'Show as a document' },
+    back: { source: false, document: true, mark: false, button: 'Show the source' },
   });
 });
 
@@ -377,7 +377,7 @@ test('filePanel_Should_DrawPageInSandboxedFrame_And_RunScriptsOnlyWhenAsked', as
   press('.panel-scripts');
   await settled();
   const running = frame();
-  press('.panel-view-source');
+  press('.panel-view-toggle');
   await settled();
 
   assert.deepEqual(
@@ -1304,7 +1304,7 @@ test('filePanel_Should_RestoreViewModeAndScroll_When_GoingBackToDocument', async
   };
 
   // Source mode + scroll restored
-  const sourceButton = [...panel.querySelectorAll('.panel-view button')].find((one) => one.textContent === 'Source');
+  const sourceButton = panel.querySelector('.panel-view-toggle');
   assert.ok(sourceButton instanceof window.HTMLButtonElement);
   sourceButton.click();
   await settled();

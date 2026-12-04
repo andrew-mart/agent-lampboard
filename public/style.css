@@ -7612,33 +7612,6 @@ a.file-link:hover {
   color: var(--accent);
 }
 
-/* a document drawn, or its text: the two named side by side, the one shown lit (file-panel.js) */
-.panel-view {
-  display: inline-flex;
-  flex: none;
-  margin: 0 4px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.panel-view button {
-  padding: 2px 8px;
-  border: none;
-  border-radius: 6px;
-  background: none;
-  color: var(--text-3);
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  cursor: pointer;
-}
-
-.panel-view button[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
-}
-
 .code-edit {
   display: flex;
   flex-direction: column;

@@ -219,10 +219,9 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   onComputer(inFolder, fileManager.places, () => {
     if (current !== undefined) fileManager.show(current.path);
   });
-  // a document drawn, or its text: the two named, the one shown pressed
-  const showDocument = h('button', { className: 'panel-view-document', text: 'Document', title: 'Show as a document', attrs: { type: 'button' } });
-  const showSource = h('button', { className: 'panel-view-source', text: 'Source', title: 'Show the source', attrs: { type: 'button' } });
-  const view = h('span', { className: 'panel-view', attrs: { role: 'group', 'aria-label': 'Show the file as' } }, [showDocument, showSource]);
+  // a document drawn, or its text: one button, showing and named for the view it switches to
+  const view = panelButton('file-code', 'Show the source');
+  view.classList.add('panel-view-toggle');
   view.hidden = true;
   // a page's scripts: off until asked
   const scripts = panelButton('skill', "Run the page's scripts");
@@ -454,8 +453,10 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     editHere.title = editing ? 'Show the file' : 'Edit the file here';
     reload.hidden = editing;
     view.hidden = editing || !sourced;
-    showDocument.setAttribute('aria-pressed', String(mode === 'document'));
-    showSource.setAttribute('aria-pressed', String(mode === 'source'));
+    const other = mode === 'document' ? { icon: 'file-code', title: 'Show the source' } : { icon: 'file-text', title: 'Show as a document' };
+    view.replaceChildren(icon(other.icon));
+    view.title = other.title;
+    view.setAttribute('aria-label', other.title);
     scripts.hidden = editing || kind !== 'html' || mode !== 'document';
     coloured = kind === 'pdf' || kind === 'docx' ? kind : undefined;
     showColours();
@@ -906,8 +907,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     mode = next;
     load(current);
   };
-  showDocument.addEventListener('click', () => showAs('document'));
-  showSource.addEventListener('click', () => showAs('source'));
+  view.addEventListener('click', () => showAs(mode === 'document' ? 'source' : 'document'));
   scripts.addEventListener('click', () => {
     if (current === undefined) return;
     pageScripts = pageScripts === 'on' ? 'off' : 'on';
