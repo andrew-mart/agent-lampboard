@@ -7220,7 +7220,7 @@ a.file-link:hover {
   border-left: 1px solid var(--border);
   background: var(--bg-elev);
   /* beside the project's files only when there is room for both */
-  container-type: inline-size;
+  container: file-panel / inline-size;
 }
 
 /* The panel's top — a grip and the head, its buttons among them — laid out as their own only on a phone, where the panel
@@ -7318,13 +7318,14 @@ a.file-link:hover {
   }
 }
 
-/* the file — its head, its body */
+/* the file — its head, its body; how wide it is tells whether the file's name has room beside the buttons */
 .panel-main {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  container: panel-main / inline-size;
 }
 
 /* the project's files on the left of the file opened from them */
@@ -7356,14 +7357,14 @@ a.file-link:hover {
 }
 
 /* the button that hides them only where they could show beside the file */
-@container (max-width: 560px) {
+@container file-panel (max-width: 560px) {
   .file-panel .panel-tree {
     display: none;
   }
 }
 
 /* too narrow for both — a phone, a narrow panel — one at a time, the way back to the files kept */
-@container (max-width: 560px) {
+@container file-panel (max-width: 560px) {
   .file-panel.split .panel-side {
     display: none;
   }
@@ -7373,9 +7374,9 @@ a.file-link:hover {
   }
 }
 
-/* too narrow for the file's name beside the buttons — a phone, a narrow panel — the name has a line of its own over
-   them: beside them it was cut to a few letters */
-@container (max-width: 560px) {
+/* too narrow for the file's name beside the buttons — a phone, a narrow panel, the file beside the project's files —
+   the name has a line of its own over them: beside them it was cut to a few letters, or to none, its icon over them */
+@container panel-main (max-width: 560px) {
   .file-panel .panel-head {
     flex-wrap: wrap;
     row-gap: 6px;
