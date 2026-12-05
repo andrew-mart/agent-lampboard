@@ -204,6 +204,16 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   const copyPath = h('button', { className: 'icon-button panel-path-copy', title: 'Copy path', attrs: { type: 'button', 'aria-label': 'Copy path' } }, [icon('copy')]);
   copyPath.hidden = true;
   const path = h('div', { className: 'panel-path' }, [pathText, copyPath]);
+  /**
+   * The path — or the list's summary — over the panel: in one line that the mouse selecting past its end scrolls, as a
+   * text box does; another one is shown from its beginning, the same one stays where it was scrolled to.
+   * @param {string} shown
+   */
+  const showPath = (shown) => {
+    if (pathText.textContent === shown) return;
+    pathText.textContent = shown;
+    pathText.scrollLeft = 0;
+  };
   const where = h('span', { className: 'panel-line' });
   const inEditor = panelButton('external', 'Open in the editor at this line');
   inEditor.classList.add('panel-editor');
@@ -622,7 +632,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     name.textContent = listing.name();
     headIcon.replaceChildren(icon(listing.icon));
     reload.title = 'Reload';
-    pathText.textContent = listing.summary() ?? '';
+    showPath(listing.summary() ?? '');
     pathText.title = '';
     where.textContent = '';
     for (const button of [view, scripts, editHere, linksButton, inEditor, inVsCode, inFolderSlot, copy, copyPath]) button.hidden = true;
@@ -643,7 +653,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   const retitle = () => {
     if (!showingList || listing === undefined) return;
     name.textContent = listing.name();
-    pathText.textContent = listing.summary() ?? '';
+    showPath(listing.summary() ?? '');
   };
   /** @param {Listing} shownList */
   const showListing = (shownList) => {
@@ -724,7 +734,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     name.textContent = target.path.split(/[\\/]/).pop() ?? target.path;
     headIcon.replaceChildren(iconOf(name.textContent, 'file', false));
     reload.title = 'Reload file';
-    pathText.textContent = target.path;
+    showPath(target.path);
     pathText.title = target.path;
     where.textContent = lineLabel(target);
     pageScripts = 'off';

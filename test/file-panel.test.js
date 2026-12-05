@@ -442,6 +442,22 @@ test('filePanel_Should_ShowBranchChanges_And_GoBackToThemFromFileOpenedThere', a
   );
 });
 
+// A long path scrolled sideways — the mouse selecting it past its end — keeps its place while its file is shown again at
+// another line; another file's path starts at its beginning
+test('filePanel_Should_ShowAnotherFilesPath_FromItsBeginning', () => {
+  const { panel, files } = filePanel();
+  files.open({ path: 'D:/dev/shop/src/checkout/limits/rules.ts', line: 3, endLine: undefined });
+  const path = panel.querySelector('.panel-path-text');
+  assert.ok(path instanceof window.HTMLElement);
+  path.scrollLeft = 120;
+
+  files.open({ path: 'D:/dev/shop/src/checkout/limits/rules.ts', line: 9, endLine: undefined });
+  const sameFile = path.scrollLeft;
+  files.open({ path: 'D:/dev/shop/src/checkout/limits/prices.ts', line: undefined, endLine: undefined });
+
+  assert.deepEqual({ sameFile, another: path.scrollLeft }, { sameFile: 120, another: 0 });
+});
+
 // A note opened from its name among the notes shows in the panel in place of a file, marked as a note, under its name,
 // when it was written under that; the note changed — renamed here or on another device — its title shows the name it
 // has now; ↻ reads the note again, not a file

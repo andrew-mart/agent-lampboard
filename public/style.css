@@ -7501,18 +7501,28 @@ a.file-link:hover {
   font: 11.5px/1.5 var(--font-mono);
 }
 
+/* the file's path in one line, cut at its edge as a text box cuts its text: the mouse selecting past its end scrolls
+   it on to the rest, as it does a text box — no ellipsis, which would stay where the text was cut and leave the line
+   empty once scrolled; no bar to scroll it by */
 .panel-path-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-x: auto;
+  overflow-y: hidden;
   white-space: nowrap;
+  scrollbar-width: none;
 }
 
+.panel-path-text::-webkit-scrollbar {
+  display: none;
+}
+
+/* not taken into the path selected past its end: what is copied is the path alone, no line breaks after it */
 .panel-path-copy.icon-button {
   flex: none;
   width: 18px;
   height: 18px;
   padding: 0;
   color: var(--text-4);
+  user-select: none;
 }
 
 .panel-path-copy.icon-button:hover {
