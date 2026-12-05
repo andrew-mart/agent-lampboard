@@ -26,7 +26,7 @@ import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown } from '
 import { createFeedPager } from './view/feed-pager.js';
 import { createSwipeAlong } from './view/swipe-along.js';
 import { createPageAddress } from './view/page-address.js';
-import { agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, placeOf, successorIn, tabBeside, tabName } from './model/herdr.js';
+import { addressAfterMove, agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, successorIn, tabBeside, tabName } from './model/herdr.js';
 import { folderChoices, folderSearch, foundFolders, rememberFolder, systemFolder } from './model/folders.js';
 import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
@@ -579,6 +579,8 @@ function createPage() {
     closeTab: (tab) => changeTab('/api/tab/close', { tab }),
     hidePane: (pane) => changeTab('/api/herdr/hide', { pane }),
     showHidden: () => changeTab('/api/herdr/show', {}),
+    moveToWorkspace: moveTabToWorkspace,
+    elementAt,
     // the icons put on tabs and workspaces last, at hand first: none told, none used yet
     recentIcons: () => herdrLayout.recentIcons ?? [],
     keptLit: (pane) => keptNow(pane, keptPanes),
@@ -632,6 +634,8 @@ function createPage() {
     iconTags: lucideTags,
     corner: systemMeters.element,
     recentIcons: () => herdrLayout.recentIcons ?? [],
+    moveToWorkspace: moveTabToWorkspace,
+    elementAt,
   });
   /** The side questions (/btw) of the sessions opened: an answer outlives the session's box. */
   const asides = createAsideStore();
@@ -2822,6 +2826,37 @@ async function changeTab(path, change) {
   const outcome = parseTabChange(response?.ok ? await response.json().catch(() => undefined) : undefined);
   if (outcome.ok) await page.refreshHerdr();
   return outcome;
+}
+
+/**
+ * A herdr tab dragged onto another workspace in the sidebar: it goes there. Once done the page looks at herdr again and,
+ * on one of the tab's terminals, goes on to it — herdr gives the panes it moves new ids.
+ * @param {string} tab
+ * @param {string} workspace
+ * @returns {Promise<import('./model/herdr.js').TabMoved>}
+ */
+async function moveTabToWorkspace(tab, workspace) {
+  const response = await fetch('/api/tab/to-workspace', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
+    body: JSON.stringify({ tab, workspace }),
+  }).catch(() => undefined);
+  const outcome = parseTabMoved(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  if (!outcome.ok) return outcome;
+  await page.refreshHerdr();
+  const next = addressAfterMove(location.hash, outcome.panes);
+  if (next !== undefined) address.go(next);
+  return outcome;
+}
+
+/**
+ * What the page shows at a point: where a tab is dragged to.
+ * @param {number} x
+ * @param {number} y
+ * @returns {Element | undefined}
+ */
+function elementAt(x, y) {
+  return document.elementFromPoint(x, y) ?? undefined;
 }
 
 /**

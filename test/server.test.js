@@ -181,7 +181,7 @@ async function withServer(t, { takenBack, refused, palette = 'clay', publicAddre
   // tabs renamed and closed are recorded
   /** @type {string[][]} */
   const tabChanges = [];
-  /** @type {Pick<ReturnType<typeof import('../server/herdr-view.js').createHerdrView>, 'workspacesOf' | 'forkedFrom' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} */
+  /** @type {Pick<ReturnType<typeof import('../server/herdr-view.js').createHerdrView>, 'workspacesOf' | 'forkedFrom' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} */
   const herdrView = {
     forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
     workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
@@ -219,6 +219,10 @@ async function withServer(t, { takenBack, refused, palette = 'clay', publicAddre
     moveTab: async (tab, place) => {
       tabChanges.push(['move', tab, String(place)]);
       return { ok: true };
+    },
+    moveTabToWorkspace: async (tab, workspace) => {
+      tabChanges.push(['move to workspace', tab, workspace]);
+      return { ok: true, panes: [{ from: 'w1:p1', to: 'w3:p2' }] };
     },
     setWorkspaceIcon: async (workspace, icon) => {
       tabChanges.push(['icon', workspace, icon ?? 'none']);
@@ -503,6 +507,20 @@ test('tabs_Should_MoveTabDraggedOnViewerPage_And_RefuseWhatIsNoPlace', async (t)
   assert.deepEqual(
     { moved: [moved.status, JSON.parse(moved.body)], refused, tabChanges },
     { moved: [200, { ok: true }], refused: [400, 400, 400], tabChanges: [['move', 'w1:t1', '2']] },
+  );
+});
+
+// A tab dragged onto another workspace on the page goes there, the page told its panes' new ids; what is no tab or no
+// workspace is refused before herdr is asked
+test('tabs_Should_MoveTabDraggedOntoWorkspace_And_RefuseWhatIsNone', async (t) => {
+  const { port, tabChanges } = await withServer(t);
+
+  const moved = await post(port, '/api/tab/to-workspace', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', workspace: 'w3' }));
+  const refused = await Promise.all([{ tab: 'w1:t1' }, { workspace: 'w3' }, { tab: 'w1:t1', workspace: 'w3:t1' }].map(async (body) => (await post(port, '/api/tab/to-workspace', pageHeaders(port), JSON.stringify(body))).status));
+
+  assert.deepEqual(
+    { moved: [moved.status, JSON.parse(moved.body)], refused, tabChanges },
+    { moved: [200, { ok: true, panes: [{ from: 'w1:p1', to: 'w3:p2' }] }], refused: [400, 400, 400], tabChanges: [['move to workspace', 'w1:t1', 'w3']] },
   );
 });
 

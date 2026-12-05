@@ -33,7 +33,7 @@ const web = {
 };
 
 /** A sidebar nobody opens a workspace from. @type {import('../public/view/herdr-panel.js').SidebarActions} */
-const noActions = { createWorkspace: async () => ({ ok: false, error: 'failed' }), open: () => undefined, folders: () => [], foldersThere: async (folders) => folders, foldersOnDisk: async () => [], separator: () => '/', renameWorkspace: async () => ({ ok: false, error: 'failed' }), closeWorkspace: async () => ({ ok: false, error: 'failed' }), hideWorkspace: async () => ({ ok: false, error: 'failed' }), showWorkspace: async () => ({ ok: false, error: 'failed' }), setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }), iconTags: async () => ({}), renameTab: async () => ({ ok: false, error: 'failed' }), closeTab: async () => ({ ok: false, error: 'failed' }), hidePane: async () => ({ ok: false, error: 'failed' }), showHidden: async () => ({ ok: false, error: 'failed' }), keptLit: () => false, keepLit: () => undefined, sessionOrder: { value: () => 'lamps', choose: () => undefined }, recentIcons: () => [] };
+const noActions = { createWorkspace: async () => ({ ok: false, error: 'failed' }), open: () => undefined, folders: () => [], foldersThere: async (folders) => folders, foldersOnDisk: async () => [], separator: () => '/', renameWorkspace: async () => ({ ok: false, error: 'failed' }), closeWorkspace: async () => ({ ok: false, error: 'failed' }), hideWorkspace: async () => ({ ok: false, error: 'failed' }), showWorkspace: async () => ({ ok: false, error: 'failed' }), setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }), iconTags: async () => ({}), renameTab: async () => ({ ok: false, error: 'failed' }), closeTab: async () => ({ ok: false, error: 'failed' }), hidePane: async () => ({ ok: false, error: 'failed' }), showHidden: async () => ({ ok: false, error: 'failed' }), keptLit: () => false, keepLit: () => undefined, sessionOrder: { value: () => 'lamps', choose: () => undefined }, recentIcons: () => [], moveToWorkspace: async () => ({ ok: false, error: 'failed' }), elementAt: () => undefined };
 
 test('tabBar_Should_OfferSeparateGptStartOnlyWhenConfigured', async () => {
   const { bar, asked, click } = barAboveSession();
@@ -153,11 +153,12 @@ test('tabNaming_Should_StartFromEmptyBox_ForUnnamedTabMovedElsewhere', () => {
  * opens as w2:p9.
  * @param {string} [session]
  * @param {import('../public/model/herdr.js').HerdrWorkspace} [workspace]
- * @param {{ copies: boolean, corner?: HTMLElement, recent?: readonly string[] }} [herdr]
+ * @param {{ copies: boolean, corner?: HTMLElement, recent?: readonly string[], elementAt?: (x: number, y: number) => Element | undefined }} [herdr]
  *   - copies: herdr opens a tab's copy, as w2:p8; it does unless told; corner: what stands at the bar's end; recent: the
- *   icons put on tabs and workspaces last — none, unless told
+ *   icons put on tabs and workspaces last — none, unless told; elementAt: what the page shows at a point — nothing, unless
+ *   told
  */
-function barAboveSession(session = 's1', workspace = web, { copies, corner = document.createElement('div'), recent = [] } = { copies: true }) {
+function barAboveSession(session = 's1', workspace = web, { copies, corner = document.createElement('div'), recent = [], elementAt = () => undefined } = { copies: true }) {
   /** @type {(string | undefined)[][]} */
   const asked = [];
   /** The panes whose agents are kept lit. */
@@ -192,6 +193,11 @@ function barAboveSession(session = 's1', workspace = web, { copies, corner = doc
       asked.push(['move', tab, String(place)]);
       return { ok: true };
     },
+    moveToWorkspace: async (tab, workspace) => {
+      asked.push(['to workspace', tab, workspace]);
+      return { ok: true };
+    },
+    elementAt,
     renameWorkspace: async (id, label) => {
       asked.push(['rename workspace', id, label]);
       return { ok: true };
@@ -567,6 +573,8 @@ test('herdrSidebar_Should_OpenNewWorkspace_FromItsNameAndFolder', async () => {
     keptLit: () => false,
     keepLit: () => undefined,
     recentIcons: () => [],
+    moveToWorkspace: async () => ({ ok: false, error: 'failed' }),
+    elementAt: () => undefined,
   });
   const layout = { herdr: true, workspaces: [web] };
   sidebar.render(layout, undefined, '', new Map());
@@ -1541,6 +1549,86 @@ test('tabBar_Should_MoveTabDraggedWithMouse_ToWhereItIsLetGo', async () => {
   await settled();
 
   assert.deepEqual({ dropped, asked }, { dropped: { order: ['node-24', 'notes', 's1'], buttons: false }, asked: [['move', 'w2:t1', '3']] });
+});
+
+/**
+ * The sidebar's rows of workspaces web (w2) and recipes (w3), as a drag reaches them: recipes' past x 2000, web's past
+ * x 3000 — nothing between the bar and them.
+ */
+function workspaceRowsAt() {
+  const row = (/** @type {string} */ id) => Object.assign(window.document.createElement('a'), { className: 'herdr-workspace' });
+  const [recipes, own] = [row('w3'), row('w2')];
+  recipes.dataset.workspace = 'w3';
+  own.dataset.workspace = 'w2';
+  window.document.body.append(recipes, own);
+  return { recipes, own, elementAt: (/** @type {number} */ x) => (x >= 3000 ? own : x >= 2000 ? recipes : undefined) };
+}
+
+// A tab dragged off the bar onto another workspace in the sidebar goes there: the workspace lit while the tab is over it,
+// herdr asked to move it there, the bar's tabs as they stood; over its own workspace it is not let go there, nor moved
+// among the tabs
+test('tabBar_Should_MoveTabDraggedOntoAnotherWorkspace', async () => {
+  const rows = workspaceRowsAt();
+  const { bar, asked } = barAboveSession('s1', web, { copies: true, elementAt: rows.elementAt });
+  const tabs = laidOut(bar);
+
+  tabs.press('s1', 90);
+  tabs.move(200);
+  tabs.move(2100);
+  const lit = { recipes: rows.recipes.classList.contains('drop-into'), own: rows.own.classList.contains('drop-into') };
+  tabs.release(2100);
+  await settled();
+  tabs.layOut();
+  tabs.press('node-24', 190);
+  tabs.move(260);
+  tabs.move(3100);
+  const ownLit = rows.own.classList.contains('drop-into');
+  tabs.release(3100);
+  await settled();
+
+  assert.deepEqual(
+    { lit, ownLit, asked, order: tabs.order(), stillLit: [rows.recipes, rows.own].some((one) => one.classList.contains('drop-into')) },
+    { lit: { recipes: true, own: false }, ownLit: false, asked: [['to workspace', 'w2:t1', 'w3']], order: ['s1', 'node-24', 'notes'], stillLit: false },
+  );
+});
+
+// A session's row in the sidebar dragged onto another workspace takes its tab there; the sessions stay in their order,
+// no place among them marked while it is over them
+test('herdrSidebar_Should_MoveSessionsTabDraggedOntoAnotherWorkspace', async () => {
+  const element = window.document.createElement('div');
+  window.document.body.append(element);
+  /** @type {string[][]} */
+  const moved = [];
+  const recipes = { ...web, id: 'w3', number: 3, label: 'recipes', activeTab: 'w3:t1', tabs: [{ id: 'w3:t1', number: 1, label: 'soups', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: 'w3:p1', session: 's9' })] }] };
+  /** @type {HTMLElement | undefined} */
+  let target;
+  const sidebar = createHerdrSidebar(element, {
+    ...noActions,
+    moveToWorkspace: async (tab, workspace) => {
+      moved.push([tab, workspace]);
+      return { ok: true };
+    },
+    elementAt: (x) => (x >= 2000 ? target : undefined),
+  });
+  sidebar.render({ herdr: true, workspaces: [web, recipes] }, undefined, '', new Map());
+  const recipesRow = element.querySelector('.herdr-workspace[data-workspace="w3"]');
+  assert.ok(recipesRow instanceof window.HTMLElement, 'no row for recipes');
+  target = recipesRow;
+  const row = [...element.querySelectorAll('.herdr-tabs .herdr-tab')].find((one) => one.textContent?.includes('Fix the flaky checkout test'));
+  assert.ok(row instanceof window.HTMLElement, 'no row for the session');
+  const pointer = (/** @type {string} */ type, /** @type {EventTarget} */ at, /** @type {number} */ x) => at.dispatchEvent(new window.PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 10, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  const order = () => [...element.querySelectorAll('.herdr-tabs .herdr-tab')].map((one) => one.querySelector('.herdr-tab-title')?.textContent);
+  const before = order();
+
+  pointer('pointerdown', row, 50);
+  pointer('pointermove', window, 70);
+  const marked = element.querySelector('.drop-before, .drop-after') !== null;
+  pointer('pointermove', window, 2100);
+  const lit = recipesRow.classList.contains('drop-into');
+  pointer('pointerup', window, 2100);
+  await settled();
+
+  assert.deepEqual({ marked, lit, moved, order: order() }, { marked: false, lit: true, moved: [['w2:t1', 'w3']], order: before });
 });
 
 // On a phone a swipe across the tabs scrolls them: a tab is dragged once a finger rests on it a moment

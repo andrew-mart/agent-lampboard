@@ -1130,6 +1130,22 @@ button {
   box-shadow: inset -2px 0 0 var(--accent);
 }
 
+/* a session's row dragged in the sidebar, faint, the page's words not picked up on its way; the workspace a tab dragged —
+   from the bar or from there — goes to, let go over it: ringed in the accent */
+.herdr-tabs.dragging-items {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.herdr-tab.dragging {
+  opacity: 0.45;
+}
+
+.herdr-workspace.drop-into {
+  background: var(--bg-selected);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
 .herdr-chip.selected {
   background: var(--bg-selected);
   color: var(--text);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, placeOf, searchLayout, sessionsByActivity, splitIdPrefix, successorIn, tabBeside, tabName, tabTarget, withIdPrefix, workspacesShown } from '../public/model/herdr.js';
+import { addressAfterMove, agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, searchLayout, sessionsByActivity, splitIdPrefix, successorIn, tabBeside, tabName, tabTarget, withIdPrefix, workspacesShown } from '../public/model/herdr.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 
@@ -249,6 +249,26 @@ test('parseNewTab_Should_TakeAddressOfNewTab_And_CountAnyOtherAsFailed', () => {
   assert.deepEqual(
     [{ ok: true, target: '#/pane/w2:p9' }, { ok: true }, { ok: false, error: 'failed' }, undefined].map(parseNewTab),
     [{ ok: true, target: '#/pane/w2:p9' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }],
+  );
+});
+
+// A tab moved to another workspace comes back with its panes' new ids — a pane told without one left out; a reply
+// without them — or none — is a tab not moved
+test('parseTabMoved_Should_TakePanesNewIds_And_CountAnyOtherAsFailed', () => {
+  assert.deepEqual(
+    [{ ok: true, panes: [{ from: 'w2:p1', to: 'w3:p4' }, { from: 'w2:p2' }] }, { ok: true }, { ok: false, error: 'failed' }, undefined].map(parseTabMoved),
+    [{ ok: true, panes: [{ from: 'w2:p1', to: 'w3:p4' }] }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }],
+  );
+});
+
+// The page on a terminal of a tab moved to another workspace goes on to it under its new id; on a session's feed — it
+// follows its session — or on a terminal not moved, it stays where it is
+test('addressAfterMove_Should_FollowTerminalShown_And_LeaveOthersBe', () => {
+  const panes = [{ from: 'w2:p1', to: 'w3:p4' }, { from: 'w2:p2', to: 'w3:p5' }];
+
+  assert.deepEqual(
+    ['#/pane/w2:p2', '#/pane/w2:p9', `#/${session}`, ''].map((hash) => addressAfterMove(hash, panes)),
+    ['#/pane/w3:p5', undefined, undefined, undefined],
   );
 });
 

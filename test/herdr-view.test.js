@@ -578,6 +578,61 @@ test('moveTab_Should_MoveTabInHerdr_And_ShowOrderAtOnce', async () => {
   assert.deepEqual({ outcome, changes: herdr.changes, names: tabNames(await view.layout()) }, { outcome: { ok: true }, changes: ['tab move w2:t1 2'], names: ['tests', '1'] });
 });
 
+// A tab dragged onto another workspace goes there: herdr moves its first pane into a new tab of that workspace, named as
+// it was — one nobody named numbered there anew — and its other panes into that tab beside it; what runs in them goes
+// on, under the new ids herdr gives the panes, told with their old ones. A tab already in that workspace, or a tab or
+// workspace herdr has not, is not moved
+test('moveTabToWorkspace_Should_MoveItsPanesIntoNewTabThere_NamedAsItWas', async () => {
+  /** @type {string[]} */
+  const changes = [];
+  const shown = fakeHerdr({
+    workspaces: [{ workspace_id: 'w2', label: 'garden' }, { workspace_id: 'w3', label: 'recipes' }],
+    tabs: [
+      { tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'seeds', agent_status: 'idle' },
+      { tab_id: 'w2:t2', workspace_id: 'w2', number: 2, label: '2', agent_status: 'idle' },
+      { tab_id: 'w3:t1', workspace_id: 'w3', number: 1, label: 'soups', agent_status: 'idle' },
+    ],
+    panes: [
+      { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/dev/garden' },
+      { pane_id: 'w2:p2', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/dev/garden' },
+      { pane_id: 'w2:p3', workspace_id: 'w2', tab_id: 'w2:t2', cwd: 'D:/dev/garden' },
+      { pane_id: 'w3:p1', workspace_id: 'w3', tab_id: 'w3:t1', cwd: 'D:/dev/garden' },
+    ],
+  });
+  let made = 1;
+  let panesThere = 1;
+  /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
+  const run = async (args) => {
+    if (args[0] !== 'pane' || args[1] !== 'move') return shown(args);
+    changes.push(args.join(' '));
+    made += args.includes('--new-tab') ? 1 : 0;
+    panesThere += 1;
+    return { ok: true, json: { result: { type: 'pane_moved', move_result: { changed: true, created_tab: args.includes('--new-tab') ? { tab_id: `w3:t${made}` } : null, pane: { pane_id: `w3:p${panesThere}` } } } }, text: '' };
+  };
+  const folder = tempDir('ccw-move-');
+  const view = createHerdrView({ herdr: run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+
+  const outcomes = [await view.moveTabToWorkspace('w2:t1', 'w3'), await view.moveTabToWorkspace('w2:t2', 'w3'), await view.moveTabToWorkspace('w3:t1', 'w3'), await view.moveTabToWorkspace('w2:t9', 'w3'), await view.moveTabToWorkspace('w2:t1', 'w9')];
+
+  assert.deepEqual(
+    { outcomes, changes },
+    {
+      outcomes: [
+        { ok: true, panes: [{ from: 'w2:p1', to: 'w3:p2' }, { from: 'w2:p2', to: 'w3:p3' }] },
+        { ok: true, panes: [{ from: 'w2:p3', to: 'w3:p4' }] },
+        { ok: false, error: 'failed' },
+        { ok: false, error: 'failed' },
+        { ok: false, error: 'failed' },
+      ],
+      changes: [
+        'pane move w2:p1 --new-tab --workspace w3 --label seeds --no-focus',
+        'pane move w2:p2 --tab w3:t2 --split right --no-focus',
+        'pane move w2:p3 --new-tab --workspace w3 --no-focus',
+      ],
+    },
+  );
+});
+
 // A tab closed from the page is closed in herdr — what runs in it stops — and is gone from the page at once
 test('closeTab_Should_CloseTabInHerdr_And_LeaveItOutAtOnce', async () => {
   const herdr = tabsHerdr();

@@ -307,7 +307,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
  * @typedef {{ index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, chatgptUsage: ReadUsage, agyUsage: ReadUsage, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, seen: Seen, kept: Kept, diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
  *   instance: this run of the viewer, told apart from any other — see /api/machine; vscode: VS Code's web server
  *   behind /vscode/, none when the viewer runs none
- * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
+ * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
  * @typedef {Pick<ReturnType<typeof import('./terminal.js').createTerminals>, 'stream' | 'type'>} Terminals
  * @typedef {ReturnType<typeof import('./uploads.js').createUploads>} Uploads
  * @typedef {ReturnType<typeof import('./prompt-files.js').createPromptFiles>} PromptFiles
@@ -718,6 +718,7 @@ async function handleWrite(deps, url, request, response) {
   if (url.pathname === '/api/tab/close') return closeTab(deps, body, response);
   if (url.pathname === '/api/tab/focus') return focusTab(deps, body, response);
   if (url.pathname === '/api/tab/move') return moveTab(deps, body, response);
+  if (url.pathname === '/api/tab/to-workspace') return moveTabToWorkspace(deps, body, response);
   if (url.pathname === '/api/tab/new') return newTab(deps, body, response);
   if (url.pathname === '/api/tab/duplicate') return duplicateTab(deps, body, response);
   if (url.pathname === '/api/tab/continue') return continueTab(deps, body, response);
@@ -1056,6 +1057,25 @@ async function moveTab(deps, body, response) {
     return;
   }
   return sendJson(response, await deps.herdrView.moveTab(tab, place));
+}
+
+/** herdr's workspace id, as a tab's place names it before its colon: w2, w3D. */
+const workspaceIdPattern = /^[\w-]{1,40}$/;
+
+/**
+ * A herdr tab dragged in the page onto another workspace: it goes there.
+ * @param {Deps} deps
+ * @param {unknown} body — { tab, workspace }
+ * @param {http.ServerResponse} response
+ */
+async function moveTabToWorkspace(deps, body, response) {
+  const tab = tabOf(body);
+  const workspace = isRecord(body) && typeof body.workspace === 'string' && workspaceIdPattern.test(body.workspace) ? body.workspace : undefined;
+  if (tab === undefined || workspace === undefined) {
+    response.writeHead(400).end('Bad tab or workspace');
+    return;
+  }
+  return sendJson(response, await deps.herdrView.moveTabToWorkspace(tab, workspace));
 }
 
 /**

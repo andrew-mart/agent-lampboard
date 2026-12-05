@@ -450,6 +450,35 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       return changed(await herdr(['tab', 'move', tabId, String(place)]));
     },
     /**
+     * Moves a tab into another workspace, after its tabs: herdr moves its first pane into a new tab there, named as the tab
+     * was — one nobody named, numbered by herdr by its place, numbered there anew — and its other panes into that tab beside
+     * it; what runs in them goes on, their panes' ids new. herdr closes the workspace it leaves when it was its last tab.
+     * @param {string} tabId
+     * @param {string} workspaceId — where it goes: another workspace
+     * @returns {Promise<import('../public/model/herdr.js').TabMoved>}
+     */
+    async moveTabToWorkspace(tabId, workspaceId) {
+      const view = await currentView();
+      const tab = view?.snapshot.tabs.find((known) => known.id === tabId);
+      const [first, ...rest] = view?.snapshot.panes.filter((pane) => pane.tabId === tabId) ?? [];
+      const there = view?.snapshot.workspaces.some((workspace) => workspace.id === workspaceId) ?? false;
+      if (view === undefined || tab === undefined || first === undefined || !there || tab.workspaceId === workspaceId) return { ok: false, error: 'failed' };
+      const place = view.snapshot.tabs.filter((known) => known.workspaceId === tab.workspaceId).findIndex((known) => known.id === tabId);
+      const named = tab.label !== String(place + 1);
+      const moved = await herdr(['pane', 'move', first.paneId, '--new-tab', '--workspace', workspaceId, ...(named ? ['--label', tab.label] : []), '--no-focus']);
+      latest = undefined;
+      const told = succeeded(moved) ? moved.json : undefined;
+      const created = createdTabOf(told);
+      if (created === undefined) return { ok: false, error: 'failed' };
+      const panes = [...paneMovedOf(first.paneId, told)];
+      for (const pane of rest) {
+        const beside = await herdr(['pane', 'move', pane.paneId, '--tab', created, '--split', 'right', '--no-focus']);
+        if (!succeeded(beside)) return { ok: false, error: 'failed' };
+        panes.push(...paneMovedOf(pane.paneId, beside.json));
+      }
+      return { ok: true, panes };
+    },
+    /**
      * Names a workspace, as herdr's own rename does.
      * @param {string} workspaceId
      * @param {string} label
@@ -863,6 +892,28 @@ const shellLooks = 30;
 function rootPaneOf(json) {
   const result = isRecord(json) && isRecord(json.result) ? json.result : undefined;
   return result !== undefined && isRecord(result.root_pane) ? text(result.root_pane.pane_id) : undefined;
+}
+
+/**
+ * The tab herdr made for a pane it moved into a new tab, as it tells it.
+ * @param {unknown} json — the `herdr pane move` reply
+ * @returns {string | undefined}
+ */
+function createdTabOf(json) {
+  const result = isRecord(json) && isRecord(json.result) && isRecord(json.result.move_result) ? json.result.move_result : undefined;
+  return result !== undefined && isRecord(result.created_tab) ? text(result.created_tab.tab_id) : undefined;
+}
+
+/**
+ * A pane herdr moved, under the new id it gave it, as it tells it.
+ * @param {string} from — its id before
+ * @param {unknown} json — the `herdr pane move` reply
+ * @returns {import('../public/model/herdr.js').PaneMoved[]} — none: herdr told no new id
+ */
+function paneMovedOf(from, json) {
+  const result = isRecord(json) && isRecord(json.result) && isRecord(json.result.move_result) ? json.result.move_result : undefined;
+  const to = result !== undefined && isRecord(result.pane) ? text(result.pane.pane_id) : undefined;
+  return to === undefined ? [] : [{ from, to }];
 }
 
 /**

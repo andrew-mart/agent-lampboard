@@ -35,6 +35,9 @@ import { isRecord, text } from './narrow.js';
  *   not-created: it could not be made
  * @typedef {{ ok: true } | { ok: false, error: 'empty' | 'failed' }} TabChange — a tab renamed or closed from the page; empty: a name of
  *   nothing but spaces; failed: herdr did not do it
+ * @typedef {{ from: string, to: string }} PaneMoved — a pane herdr moved: its id before, and the new one it gave it
+ * @typedef {{ ok: true, panes: readonly PaneMoved[] } | { ok: false, error: 'failed' }} TabMoved — a tab moved to another
+ *   workspace from the page; panes: its panes, under their new ids — none told by herdr left out
  * @typedef {{ kind: 'session', id: string } | { kind: 'pane', id: string }} Opened — what the page shows: a session's
  *   feed, or a pane's terminal
  */
@@ -296,6 +299,40 @@ export function sessionsByActivity(workspaces, search, seen, order) {
 export function parseTabChange(json) {
   if (isRecord(json) && json.ok === true) return { ok: true };
   return { ok: false, error: isRecord(json) && json.error === 'empty' ? 'empty' : 'failed' };
+}
+
+/**
+ * Reply of /api/tab/to-workspace: the tab's panes under their new ids — one told without them left out; any other reply —
+ * or none, the viewer out of reach — is a tab not moved.
+ * @param {unknown} json
+ * @returns {TabMoved}
+ */
+export function parseTabMoved(json) {
+  if (!isRecord(json) || json.ok !== true || !Array.isArray(json.panes)) return { ok: false, error: 'failed' };
+  return { ok: true, panes: json.panes.flatMap(paneMovedOf) };
+}
+
+/**
+ * @param {unknown} json — a pane in the /api/tab/to-workspace reply
+ * @returns {PaneMoved[]} — none: not one
+ */
+function paneMovedOf(json) {
+  const from = isRecord(json) ? text(json.from) : undefined;
+  const to = isRecord(json) ? text(json.to) : undefined;
+  return from === undefined || to === undefined ? [] : [{ from, to }];
+}
+
+/**
+ * Where the page goes once a tab moved to another workspace: on one of its terminals, on to it under the new id herdr
+ * gave it; none — it stays — on a session's feed, which follows its session, or on anything else.
+ * @param {string} hash — location.hash
+ * @param {readonly PaneMoved[]} panes — the tab's
+ * @returns {string | undefined}
+ */
+export function addressAfterMove(hash, panes) {
+  const opened = openedAt(hash);
+  const moved = opened?.kind === 'pane' ? panes.find(({ from }) => from === opened.id) : undefined;
+  return moved === undefined ? undefined : `#/pane/${moved.to}`;
 }
 
 /**
