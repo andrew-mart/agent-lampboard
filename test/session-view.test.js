@@ -399,6 +399,62 @@ test('mountSession_Should_OfferAnswersBookmarkUnderItToo_BothFlagsShowingIt', as
   assert.deepEqual({ before, after }, { before: ['corner false', 'under false'], after: ['corner true', 'under true'] });
 });
 
+// Each prompt and answer has a button that copies it — the feed keeping no bookmarks too: the prompt as it was typed, the
+// answer as it was written, its markdown, not the page's text of it; once copied the button says so for a moment
+test('mountSession_Should_CopyEachMessage_AsItWasWritten', async (t) => {
+  /** @type {string[]} */
+  const copied = [];
+  const clipboard = Object.getOwnPropertyDescriptor(globalThis.navigator, 'clipboard');
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (/** @type {string} */ text) => void copied.push(text) } });
+  t.after(() => {
+    if (clipboard === undefined) Reflect.deleteProperty(globalThis.navigator, 'clipboard');
+    else Object.defineProperty(globalThis.navigator, 'clipboard', clipboard);
+  });
+  const { view, source } = await mounted(t, undefined);
+  source.emit('open');
+  source.emit('entries', [prompt('u1', 'Rename the *shop* module\nto store'), answer('a1', 'Done: **shop** is `store` now.\n\n- tests pass')]);
+  source.emit('ready');
+  await settled();
+  const buttons = [...view.element.querySelectorAll('.copy-toggle')].filter((button) => button instanceof window.HTMLElement);
+  const before = buttons.map((button) => button.getAttribute('aria-label'));
+
+  for (const button of buttons) button.click();
+  await settled();
+  const after = buttons.map((button) => button.getAttribute('aria-label'));
+  view.dispose();
+
+  assert.deepEqual(
+    { copied, before, after },
+    { copied: ['Rename the *shop* module\nto store', 'Done: **shop** is `store` now.\n\n- tests pass'], before: ['Copy this message', 'Copy this message'], after: ['Copied', 'Copied'] },
+  );
+});
+
+// A message's copy the browser refuses — or a page it gives no clipboard to — the button says so, not that it copied
+test('mountSession_Should_SayMessageNotCopied_WhenBrowserRefuses', async (t) => {
+  const clipboard = Object.getOwnPropertyDescriptor(globalThis.navigator, 'clipboard');
+  t.after(() => {
+    if (clipboard === undefined) Reflect.deleteProperty(globalThis.navigator, 'clipboard');
+    else Object.defineProperty(globalThis.navigator, 'clipboard', clipboard);
+  });
+  const { view, source } = await mounted(t, undefined);
+  source.emit('open');
+  source.emit('entries', [prompt('u1', 'Question'), answer('a1', 'The answer.')]);
+  source.emit('ready');
+  await settled();
+  const [first, second] = [...view.element.querySelectorAll('.copy-toggle')].filter((button) => button instanceof window.HTMLElement);
+  assert.ok(first !== undefined && second !== undefined);
+
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async () => Promise.reject(new Error('NotAllowedError')) } });
+  first.click();
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: undefined });
+  second.click();
+  await settled();
+  const told = [first, second].map((button) => button.getAttribute('aria-label'));
+  view.dispose();
+
+  assert.deepEqual(told, ['The browser did not let the page copy', 'The browser did not let the page copy']);
+});
+
 // Beside each bookmark flag a message has a check: pressed, the message is checked — every check of it shows it —
 // pressed again, it is not
 test('mountSession_Should_OfferACheckBesideEachBookmarkFlag_AllShowingTheMessageChecked', async (t) => {

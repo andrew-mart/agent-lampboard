@@ -7035,6 +7035,48 @@ table.diff tr.gap td {
   color: var(--lamp-done);
 }
 
+/* Copy a message as it was written: shown as its other buttons are — on a prompt, the leftmost of them; on an answer,
+   in the empty column left of it, at its first line: the column right of it holds the flag and the check, and under
+   them a one-line answer has no room — an unseen button there would take the next answer's flag's clicks. */
+.copy-toggle {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.msg.user > .copy-toggle {
+  align-self: center;
+}
+
+.anchored > .copy-toggle {
+  position: absolute;
+  top: -2px;
+  left: -32px;
+}
+
+.anchor:hover > .copy-toggle,
+.copy-toggle:focus-visible {
+  opacity: 1;
+}
+
+.copy-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.copy-toggle .icon {
+  width: 16px;
+  height: 16px;
+}
+
 /* Rewind to before a prompt: next to its bookmark flag, shown the same way. */
 .rewind-toggle {
   display: grid;
@@ -13951,6 +13993,13 @@ a.file-link:hover {
     margin: 2px 0 0 4px;
   }
 
+  /* the copy button in the corner too, left of the check: the column left of the answer is too narrow on a phone */
+  .anchored > .copy-toggle {
+    position: static;
+    float: right;
+    margin: -4px 0 4px 4px;
+  }
+
   /* the space under the box is the strip that slides up the recent tabs (.tabs-grip) */
   .composer {
     padding: 0 10px;
@@ -14171,7 +14220,8 @@ a.file-link:hover {
 @media (hover: none) {
   .bookmark-toggle,
   .check-toggle,
-  .rewind-toggle {
+  .rewind-toggle,
+  .copy-toggle {
     opacity: 0.4;
   }
 

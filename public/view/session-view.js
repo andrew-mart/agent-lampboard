@@ -30,7 +30,7 @@ import { createToolRow } from './tool-view.js';
  *   taken back out of its terminal into the page's box
  * @typedef {(wanted: import('./feed-hub.js').Wanted) => import('./feed-hub.js').FeedSource} OpenFeed — a session's feed from
  *   the viewer, over the page's stream (feed-hub.js)
- * @typedef {{ anchor: (anchor: Anchor, content: HTMLElement) => HTMLElement, onPrompt: (prompt: Anchor) => void, loadEntry: import('./tool-view.js').LoadEntry, queue: FeedQueue | undefined, openFeed: OpenFeed }} FeedHooks — queue:
+ * @typedef {{ anchor: (anchor: Anchor, content: HTMLElement, text: string) => HTMLElement, onPrompt: (prompt: Anchor) => void, loadEntry: import('./tool-view.js').LoadEntry, queue: FeedQueue | undefined, openFeed: OpenFeed }} FeedHooks — queue:
  *   what can be done with what waits in Claude Code's queue; none where nothing can be done; openFeed: for a subagent's transcript
  * @typedef {{ element: HTMLElement, dispose: () => void, scrollToAnchor: (id: string) => boolean, promptElements: () => readonly HTMLElement[], place: () => ReadingPlace, hasEarlier: () => boolean, loadEarlier: () => Promise<void>, keepPlace: (change: () => void) => void, expectPrompt: (text: string) => void, forgetSentCommands: () => void, agentAtPrompt: (at: boolean) => void, forgetSent: () => void, setLead: (lead: HTMLElement | undefined) => void, restore: (place: ReadingPlace) => void }} MountedSession
  * restore — the reader taken back to the place they were at — the session shown again, its feed gone on out of sight;
@@ -671,7 +671,8 @@ function metaWithStatus(meta, status) {
 
 /**
  * Messages one can come back to: each has a bookmark flag — an answer one under it as well, where it is read to its
- * end — and beside each flag a check that marks the message green, done with; its element can be found by id.
+ * end — and beside each flag a check that marks the message green, done with; its element can be found by id. Each
+ * can be copied as it was written, the feed keeping bookmarks or not.
  * @param {import('./bookmark-store.js').BookmarkStore | undefined} bookmarks
  * @param {import('./check-store.js').CheckStore | undefined} checks
  * @param {((prompt: Anchor) => void) | undefined} onRewind — offers to rewind to a prompt; undefined in a subagent feed
@@ -697,9 +698,10 @@ function createAnchors(bookmarks, checks, onRewind) {
      * A prompt already sits in a .msg.user row, so the flag goes left of the bubble; answers and reports get wrapped.
      * @param {Anchor} anchor
      * @param {HTMLElement} content
+     * @param {string} text — the message as it was written: what its copy button copies
      * @returns {HTMLElement}
      */
-    decorate(anchor, content) {
+    decorate(anchor, content, text) {
       const holder = anchor.kind === 'prompt' ? content : h('div', { className: 'anchored' }, [content]);
       holder.classList.add('anchor');
       holder.dataset.anchor = anchor.id;
@@ -745,6 +747,11 @@ function createAnchors(bookmarks, checks, onRewind) {
         });
         holder.prepend(rewind);
       }
+      // leftmost of a prompt's buttons; an answer's after its corner pair — left of the answer, or on a phone in its
+      // corner beside them (style.css)
+      const copy = copyMessageButton(text);
+      if (anchor.kind === 'prompt') holder.prepend(copy);
+      else content.before(copy);
       registry.set(anchor.id, { element: holder, buttons, checkButtons });
       return holder;
     },
@@ -857,7 +864,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
     switch (event.kind) {
       case 'prompt': {
         const prompt = promptAnchor(event);
-        top(hooks.anchor(prompt, promptBubble(event)));
+        top(hooks.anchor(prompt, promptBubble(event), event.text));
         hooks.onPrompt(prompt);
         written(event.text, event.id);
         working = true;
@@ -878,7 +885,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
         // what it asks the reader to answer, and the commands it names, pressed, go into the prompt box (app.js)
         markPoints(shown);
         markCommands(shown);
-        currentTurn().append(hooks.anchor(answer, shown));
+        currentTurn().append(hooks.anchor(answer, shown, event.text));
         activity = undefined;
         break;
       }
@@ -918,7 +925,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
       case 'subagent-report': {
         /** @type {Anchor} */
         const report = { id: event.id, kind: 'report', label: anchorLabel(event.text), at: event.at };
-        top(hooks.anchor(report, card(`Subagent report${event.name === undefined ? '' : `: ${event.name}`}`, event.text, 'report')));
+        top(hooks.anchor(report, card(`Subagent report${event.name === undefined ? '' : `: ${event.name}`}`, event.text, 'report'), event.text));
         break;
       }
       case 'context-summary':
@@ -1156,6 +1163,38 @@ function renderActivityHeader(header, layout) {
 function exhaustive(event) {
   throw new Error(`Unhandled display event ${JSON.stringify(event)}`);
 }
+
+/**
+ * A message's copy button: the message as it was written — an answer's markdown, not the page's text of it — put on the
+ * clipboard; for a moment after, a tick and "Copied", or a cross and why not, should the browser refuse.
+ * @param {string} text
+ * @returns {HTMLButtonElement}
+ */
+function copyMessageButton(text) {
+  const button = h('button', { className: 'copy-toggle', attrs: { type: 'button' } }, []);
+  /** @param {string} label @param {string} drawn */
+  const show = (label, drawn) => {
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.replaceChildren(icon(drawn));
+  };
+  show('Copy this message', 'copy');
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    // a page the browser gives no clipboard to — not a secure one — refuses as one that is refused
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(text))
+      .then(
+        () => show('Copied', 'check'),
+        () => show('The browser did not let the page copy', 'cross'),
+      )
+      .then(() => void setTimeout(() => show('Copy this message', 'copy'), copiedShownMs));
+  });
+  return button;
+}
+
+/** How long a message's copy button tells it copied, or could not. */
+const copiedShownMs = 1500;
 
 /**
  * @param {import('../model/entry.js').PromptEvent} event
