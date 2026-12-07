@@ -1079,9 +1079,10 @@ async function moveTabToWorkspace(deps, body, response) {
 }
 
 /**
- * A herdr tab opened from the page's tab bar, beside the open one: a shell, or Claude Code started in it.
+ * A herdr tab opened from the page's tab bar, beside the open one — in a folder of its own, or in that one's — a shell,
+ * or Claude Code started in it.
  * @param {Deps} deps
- * @param {unknown} body — { tab, start }
+ * @param {unknown} body — { tab, start, label?, folder? }
  * @param {http.ServerResponse} response
  */
 async function newTab(deps, body, response) {
@@ -1092,7 +1093,8 @@ async function newTab(deps, body, response) {
     return;
   }
   const label = isRecord(body) ? text(body.label) : undefined;
-  return sendJson(response, await deps.herdrView.createTab(tab, start, label));
+  const folder = isRecord(body) ? text(body.folder) : undefined;
+  return sendJson(response, await deps.herdrView.createTab(tab, start, label, folder));
 }
 
 /**

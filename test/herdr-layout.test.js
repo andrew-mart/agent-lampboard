@@ -244,11 +244,12 @@ test('parseTabChange_Should_TakeKnownReplies_And_CountAnyOtherAsFailed', () => {
   );
 });
 
-// A tab opened from the page comes back with its page address; a reply without one — or none — is a tab not opened
+// A tab opened from the page comes back with its page address, or as not opened for its folder, not there; a reply
+// without an address — or none — is a tab not opened
 test('parseNewTab_Should_TakeAddressOfNewTab_And_CountAnyOtherAsFailed', () => {
   assert.deepEqual(
-    [{ ok: true, target: '#/pane/w2:p9' }, { ok: true }, { ok: false, error: 'failed' }, undefined].map(parseNewTab),
-    [{ ok: true, target: '#/pane/w2:p9' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }],
+    [{ ok: true, target: '#/pane/w2:p9' }, { ok: false, error: 'no-folder' }, { ok: true }, { ok: false, error: 'failed' }, { ok: false, error: 'boom' }, undefined].map(parseNewTab),
+    [{ ok: true, target: '#/pane/w2:p9' }, { ok: false, error: 'no-folder' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }],
   );
 });
 

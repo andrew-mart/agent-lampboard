@@ -252,8 +252,8 @@ async function withServer(t, { takenBack, refused, palette = 'clay', publicAddre
       tabChanges.push(['show workspace', workspace]);
       return { ok: true };
     },
-    createTab: async (beside, start, label) => {
-      tabChanges.push(['create', beside, start, String(label)]);
+    createTab: async (beside, start, label, folder) => {
+      tabChanges.push(['create', beside, start, String(label), String(folder)]);
       return { ok: true, target: '#/pane/w1:p2' };
     },
     duplicateTab: async (tab) => {
@@ -662,20 +662,20 @@ test('workspaces_Should_OpenNewWorkspace_And_RefuseUnknownStart', async (t) => {
   );
 });
 
-// A new tab is asked for beside the open one, under a name or none, with a shell, Claude Code, Codex or Antigravity CLI
-// in it; anything else is refused before herdr
+// A new tab is asked for beside the open one, under a name or none, in a folder of its own or none, with a shell, Claude
+// Code, Codex or Antigravity CLI in it; anything else is refused before herdr
 test('tabs_Should_OpenNewTabBesideOne_And_RefuseUnknownStart', async (t) => {
   const { port, tabChanges } = await withServer(t);
 
   const opened = await post(port, '/api/tab/new', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', start: 'claude', label: 'api' }));
-  const unnamed = await post(port, '/api/tab/new', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', start: 'shell' }));
+  const unnamed = await post(port, '/api/tab/new', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', start: 'shell', folder: 'D:/dev/api' }));
   const codex = await post(port, '/api/tab/new', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', start: 'codex' }));
   const agy = await post(port, '/api/tab/new', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', start: 'agy' }));
   const strange = await post(port, '/api/tab/new', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', start: 'rm -rf' }));
 
   assert.deepEqual(
     { opened: [opened.status, JSON.parse(opened.body)], unnamed: unnamed.status, codex: codex.status, agy: agy.status, strange: strange.status, tabChanges },
-    { opened: [200, { ok: true, target: '#/pane/w1:p2' }], unnamed: 200, codex: 200, agy: 200, strange: 400, tabChanges: [['create', 'w1:t1', 'claude', 'api'], ['create', 'w1:t1', 'shell', 'undefined'], ['create', 'w1:t1', 'codex', 'undefined'], ['create', 'w1:t1', 'agy', 'undefined']] },
+    { opened: [200, { ok: true, target: '#/pane/w1:p2' }], unnamed: 200, codex: 200, agy: 200, strange: 400, tabChanges: [['create', 'w1:t1', 'claude', 'api', 'undefined'], ['create', 'w1:t1', 'shell', 'undefined', 'D:/dev/api'], ['create', 'w1:t1', 'codex', 'undefined', 'undefined'], ['create', 'w1:t1', 'agy', 'undefined', 'undefined']] },
   );
 });
 

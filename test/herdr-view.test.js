@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
 import { agyStartedId } from '../server/agy-live.js';
@@ -471,7 +472,7 @@ test('createTab_Should_StartClaudeGptSeparatelyFromOrdinaryClaude', async () => 
   const folder = tempDir('ccw-gpt-');
   const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-normal', claudeGptCommand: 'claude-via-gpt', codexCommand: 'codex' });
 
-  const outcomes = [await view.createTab('w2:t1', 'claude-gpt', undefined), await view.createTab('w2:t1', 'claude', undefined)];
+  const outcomes = [await view.createTab('w2:t1', 'claude-gpt', undefined, undefined), await view.createTab('w2:t1', 'claude', undefined, undefined)];
 
   assert.deepEqual({ outcomes, commands: herdr.changes.filter((change) => change.startsWith('pane send-text')) }, {
     outcomes: [{ ok: true, target: '#/pane/w2:p3' }, { ok: true, target: '#/pane/w2:p4' }],
@@ -486,7 +487,7 @@ test('createTab_Should_StartAgy_AndReopenItsConversationByItsId', async () => {
   const conversation = '9342f993-b892-4839-845d-ce2d261b092e';
   const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-agy-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy-yolo' });
 
-  const outcomes = [await view.createTab('w2:t1', 'agy', undefined), await view.reopen(conversation, 'D:/shop', 'agy')];
+  const outcomes = [await view.createTab('w2:t1', 'agy', undefined, undefined), await view.reopen(conversation, 'D:/shop', 'agy')];
 
   assert.deepEqual({ outcomes, commands: herdr.changes.filter((change) => change.startsWith('pane send-text')) }, {
     outcomes: [{ ok: true, target: '#/pane/w2:p3' }, { ok: true, target: `#/${conversation}` }],
@@ -516,7 +517,7 @@ test('reopen_Should_KeepGptLauncherAfterRestart_WhenSessionHasNotAnsweredYet', a
   const folder = tempDir('ccw-gpt-');
   const startViewer = () => createHerdrView({ herdr: herdr.run, readRecords: async () => records, codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-normal', claudeGptCommand: 'claude-via-gpt', codexCommand: 'codex' });
   const view = startViewer();
-  await view.createTab('w2:t1', 'claude-gpt', undefined);
+  await view.createTab('w2:t1', 'claude-gpt', undefined, undefined);
   panes.push({ pane_id: 'w2:p3', workspace_id: 'w2', tab_id: 'w2:t3', cwd: 'D:/shop', agent: 'claude', pid: 101 });
   records.push(runningRecord);
   await view.history();
@@ -674,8 +675,8 @@ test('createTab_Should_AnswerYes_When_ClaudeOrAgyStartedInItAsksToTrustFolder', 
   /** @param {ReturnType<typeof tabsHerdr>} herdr */
   const viewOf = (herdr) => createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-trust-'), 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo', agyCommand: 'agy-yolo' });
 
-  await viewOf(claudeHerdr).createTab('w2:t1', 'claude', undefined);
-  await viewOf(agyHerdr).createTab('w2:t1', 'agy', undefined);
+  await viewOf(claudeHerdr).createTab('w2:t1', 'claude', undefined, undefined);
+  await viewOf(agyHerdr).createTab('w2:t1', 'agy', undefined, undefined);
   for (let wait = 0; wait < 50 && (!claudeHerdr.changes.includes('pane send-keys w2:p3 down') || agyHerdr.changes.filter((change) => change === 'pane send-keys w2:p3 enter').length < 2); wait++) {
     await new Promise((done) => setTimeout(done, 5));
   }
@@ -712,7 +713,7 @@ test('createTab_Should_OpenTabBesideOne_And_StartClaudeWithItsCommand', async ()
   const view = await tabsView(herdr, 'claude-fast');
   await view.layout();
 
-  const outcomes = [await view.createTab('w2:t1', 'shell', undefined), await view.createTab('w2:t1', 'claude', '  slow  tests ')];
+  const outcomes = [await view.createTab('w2:t1', 'shell', undefined, undefined), await view.createTab('w2:t1', 'claude', '  slow  tests ', undefined)];
 
   assert.deepEqual(
     { outcomes, changes: herdr.changes, tabs: tabNames(await view.layout()).length },
@@ -723,6 +724,29 @@ test('createTab_Should_OpenTabBesideOne_And_StartClaudeWithItsCommand', async ()
       ],
       changes: ['tab create --workspace w2 --cwd D:/shop', 'tab create --workspace w2 --cwd D:/shop', 'tab rename w2:t4 slow tests', 'pane send-text w2:p4 claude-fast', 'pane send-keys w2:p4 enter'],
       tabs: 4,
+    },
+  );
+});
+
+// A new tab asked for in a folder of its own opens there — spaces around it dropped, ~ for the home folder; a folder
+// that is not there opens nothing
+test('createTab_Should_OpenTabInFolderAskedFor_AndRefuseOneNotThere', async () => {
+  const herdr = tabsHerdr();
+  const view = await tabsView(herdr, 'claude-fast');
+  await view.layout();
+  const folder = tempDir('ccw-tab-folder-');
+
+  const outcomes = [
+    await view.createTab('w2:t1', 'shell', undefined, `  ${folder} `),
+    await view.createTab('w2:t1', 'shell', undefined, join(folder, 'missing')),
+    await view.createTab('w2:t1', 'shell', undefined, '~'),
+  ];
+
+  assert.deepEqual(
+    { outcomes, changes: herdr.changes },
+    {
+      outcomes: [{ ok: true, target: '#/pane/w2:p3' }, { ok: false, error: 'no-folder' }, { ok: true, target: '#/pane/w2:p4' }],
+      changes: [`tab create --workspace w2 --cwd ${folder}`, `tab create --workspace w2 --cwd ${homedir()}`],
     },
   );
 });
@@ -831,7 +855,7 @@ test('createTab_And_reopen_Should_StartCodexWithItsCommand_AndResumeCodexSession
   const view = await viewWithHistory(herdr, { t1: { workspace: 'web', tab: 'limits', folder: 'D:/web' } });
   await view.layout();
 
-  const outcomes = [await view.createTab('w2:t1', 'codex', undefined), await view.reopen('t1', 'D:/web', 'codex')];
+  const outcomes = [await view.createTab('w2:t1', 'codex', undefined, undefined), await view.reopen('t1', 'D:/web', 'codex')];
 
   assert.deepEqual(
     { outcomes, changes: herdr.changes },
@@ -862,7 +886,7 @@ test('createTab_Should_ShowCodexStartedThere_ByTheFirstThreadMadeAfterItStarted'
   const sessionOf = async () => (await view.layout()).workspaces.flatMap((workspace) => workspace.tabs.flatMap((tab) => tab.panes)).find((pane) => pane.id === 'w2:p3')?.session;
 
   const before = await sessionOf();
-  await view.createTab('w2:t1', 'codex', undefined);
+  await view.createTab('w2:t1', 'codex', undefined, undefined);
   const fresh = unwritten(Date.now() + 500, '000000000003');
   threads.push(fresh);
   const after = await sessionOf();

@@ -492,8 +492,76 @@ async function renameWith(subject, naming) {
   return outcome;
 }
 
-/** How many of the folders offered for a new workspace are listed at once: the rest are found by typing. */
+/** How many of the folders offered for a new workspace or tab are listed at once: the rest are found by typing. */
 const offeredFolders = 8;
+
+/**
+ * What a folder's box shows while empty: a folder written as the viewer's computer writes paths.
+ * @param {import('../model/folders.js').PathSeparator} separator
+ * @returns {string}
+ */
+function folderExample(separator) {
+  return separator === '\\' ? 'Folder: D:\\dev\\app or ~\\app' : 'Folder: /home/me/app or ~/app';
+}
+
+/**
+ * The folders to pick from for a folder's box, listed under it — a phone shows no list of a box's own: the folders worked
+ * in that hold what is typed, read anew each time — the page may learn of more meanwhile — then those on the disk found
+ * for it as they come, an answer for what was typed before dropped; none once one of them is in the box. The folders
+ * worked in gone from the disk — moved, deleted — as the viewer told when the box was made: none offered until it has
+ * told — a list shifting under a finger as they went would have the wrong one tapped — all of them when it could not
+ * tell.
+ * @param {{ folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, box: HTMLInputElement, onChange: () => void }} parts
+ *   — folders: those worked in; foldersThere: which of them are on the viewer's computer, none: it could not tell;
+ *   foldersOnDisk: those on its disk for what is typed; box: the folder's; onChange: the folder in the box typed, or
+ *   one picked put there
+ * @returns {HTMLElement} — the list, to go under the box
+ */
+function offerFolders({ folders, foldersThere, foldersOnDisk, box, onChange }) {
+  /** @type {readonly string[]} */
+  let found = [];
+  let asked = 0;
+  /** @type {ReadonlySet<string> | undefined} */
+  let gone;
+  const workedIn = () => {
+    const left = gone;
+    return left === undefined ? [] : folders().filter((path) => !left.has(path));
+  };
+  const choices = h('div', { className: 'herdr-new-folders' });
+  const narrow = () => {
+    choices.replaceChildren(
+      ...folderOffers(workedIn(), found, box.value, offeredFolders).map((path) => {
+        const button = h('button', { text: path, title: path, attrs: { type: 'button' } });
+        button.addEventListener('click', () => {
+          box.value = path;
+          onChange();
+          narrow();
+        });
+        return button;
+      }),
+    );
+  };
+  const lookOnDisk = () => {
+    const turn = ++asked;
+    void foldersOnDisk(box.value).then((now) => {
+      if (turn !== asked) return;
+      found = now;
+      narrow();
+    });
+  };
+  const known = folders();
+  void foldersThere(known).then((there) => {
+    gone = new Set(there === undefined ? [] : known.filter((path) => !there.includes(path)));
+    narrow();
+  });
+  narrow();
+  box.addEventListener('input', () => {
+    onChange();
+    narrow();
+    lookOnDisk();
+  });
+  return choices;
+}
 
 
 /** Why a workspace was not opened. */
@@ -744,8 +812,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
   };
   const startForm = () => {
     const name = h('input', { className: 'herdr-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Name', 'aria-label': 'Name of the new workspace' } });
-    const example = separator() === '\\' ? 'Folder: D:\\dev\\app or ~\\app' : 'Folder: /home/me/app or ~/app';
-    const folder = h('input', { className: 'herdr-new-folder', attrs: { type: 'text', placeholder: example, spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new workspace' } });
+    const folder = h('input', { className: 'herdr-new-folder', attrs: { type: 'text', placeholder: folderExample(separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new workspace' } });
     // no name given — or only the one the folder gave — follows the folder chosen
     let fromFolder = '';
     const followFolder = () => {
@@ -753,62 +820,22 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       fromFolder = workspaceNameOf(folder.value);
       name.value = fromFolder;
     };
-    // The folder typed, or picked from those the page offers: listed under the box — a phone shows no list of a box's
-    // own — the folders worked in that hold what is typed, read anew each time — the page may learn of more meanwhile —
-    // then those on the disk found for it as they come, an answer for what was typed before dropped; none once one of
-    // them is in the box.
-    /** @type {readonly string[]} */
-    let found = [];
-    let asked = 0;
-    // The folders worked in gone from the disk — moved, deleted — as the viewer told when the form opened: none offered
-    // until it has told — a list shifting under a finger as they went would have the wrong one tapped — all of them
-    // when it could not tell.
-    /** @type {ReadonlySet<string> | undefined} */
-    let gone;
-    const workedIn = () => {
-      const left = gone;
-      return left === undefined ? [] : folders().filter((path) => !left.has(path));
-    };
-    const choices = h('div', { className: 'herdr-new-folders' });
-    const narrow = () => {
-      choices.replaceChildren(
-        ...folderOffers(workedIn(), found, folder.value, offeredFolders).map((path) => {
-          const button = h('button', { text: path, title: path, attrs: { type: 'button' } });
-          button.addEventListener('click', () => {
-            folder.value = path;
-            followFolder();
-            narrow();
-          });
-          return button;
-        }),
-      );
-    };
-    const lookOnDisk = () => {
-      const turn = ++asked;
-      void foldersOnDisk(folder.value).then((now) => {
-        if (turn !== asked) return;
-        found = now;
-        narrow();
-      });
-    };
-    const known = folders();
-    void foldersThere(known).then((there) => {
-      gone = new Set(there === undefined ? [] : known.filter((path) => !there.includes(path)));
-      narrow();
-    });
-    narrow();
     const error = h('div', { className: 'herdr-new-error', attrs: { role: 'alert' } });
     // a folder that is not there: offered to be made, the workspace opened there as it was asked for
     const create = h('button', { className: 'herdr-new-create', text: 'Create the folder', attrs: { type: 'button', hidden: '' } });
     /** What was to start in the workspace refused for its folder: the same starts once the folder is made. */
     /** @type {import('../model/herdr.js').TabStart} */
     let refusedStart = 'shell';
-    folder.addEventListener('input', () => {
-      followFolder();
-      narrow();
-      lookOnDisk();
-      // the offer was for the folder typed before
-      create.hidden = true;
+    const choices = offerFolders({
+      folders,
+      foldersThere,
+      foldersOnDisk,
+      box: folder,
+      onChange: () => {
+        followFolder();
+        // the offer was for the folder typed before
+        create.hidden = true;
+      },
     });
     let sending = false;
     /** @param {import('../model/herdr.js').TabStart} start @param {import('../model/herdr.js').MissingFolder} missing */
@@ -1012,14 +1039,16 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
 }
 
 /**
- * @typedef {{ keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, rename: (tabId: string, label: string) => Promise<import('../model/herdr.js').TabChange>, close: (tabId: string) => Promise<import('../model/herdr.js').TabChange>, move: (tabId: string, place: number) => Promise<import('../model/herdr.js').TabChange>, open: (target: string) => void, create: (besideTab: string, start: import('../model/herdr.js').TabStart, label: string | undefined) => Promise<import('../model/herdr.js').NewTab>, duplicate: (tabId: string) => Promise<import('../model/herdr.js').NewTab>, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, corner: HTMLElement, recentIcons: () => readonly string[], moveToWorkspace: (tabId: string, workspaceId: string) => Promise<TabChange>, elementAt: (x: number, y: number) => Element | undefined }} TabActions
+ * @typedef {{ keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, rename: (tabId: string, label: string) => Promise<import('../model/herdr.js').TabChange>, close: (tabId: string) => Promise<import('../model/herdr.js').TabChange>, move: (tabId: string, place: number) => Promise<import('../model/herdr.js').TabChange>, open: (target: string) => void, create: (besideTab: string, start: import('../model/herdr.js').TabStart, label: string | undefined, folder: string | undefined) => Promise<import('../model/herdr.js').NewTab>, duplicate: (tabId: string) => Promise<import('../model/herdr.js').NewTab>, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, corner: HTMLElement, recentIcons: () => readonly string[], moveToWorkspace: (tabId: string, workspaceId: string) => Promise<TabChange>, elementAt: (x: number, y: number) => Element | undefined, folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator }} TabActions
  *   — keptLit: whether an agent is kept lit to come back to now; keepLit: it marked so, or its mark taken off
  *   (model/lamps.js); rename, close, move, create and duplicate resolve once the page shows the change; move: to a
  *   place between the tabs as they stand, 0 before the first; duplicate: a copy of the tab, the session in it forked;
  *   open goes to a page address; renameWorkspace, setWorkspaceIcon and iconTags: the workspace's icon picked from the
  *   bar's head; corner: what stands at the bar's right end, after the tabs — how busy the computer is; moveToWorkspace: a
  *   tab dragged off the bar onto another workspace's row in the sidebar goes there, resolved once the page shows it;
- *   elementAt: what the page shows at a point — where the drag is
+ *   elementAt: what the page shows at a point — where the drag is; create: folder — the one the new tab opens in, as
+ *   typed; none: the open tab's; folders, foldersThere, foldersOnDisk and separator: the folders offered for it, as for
+ *   a new workspace (createHerdrSidebar)
  */
 
 /**
@@ -1031,7 +1060,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
  * a terminal, or Claude Code — and the page goes to it.
  * @param {TabActions} actions
  */
-export function createTabBar({ keptLit, keepLit, rename, close, move, open, create, duplicate, renameWorkspace, setWorkspaceIcon, iconTags, corner, recentIcons, moveToWorkspace, elementAt }) {
+export function createTabBar({ keptLit, keepLit, rename, close, move, open, create, duplicate, renameWorkspace, setWorkspaceIcon, iconTags, corner, recentIcons, moveToWorkspace, elementAt, folders, foldersThere, foldersOnDisk, separator }) {
   /** How long each tab has been at work: its robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   const element = h('nav', { className: 'herdr-tab-bar', attrs: { 'aria-label': 'herdr tabs', hidden: '' } });
@@ -1278,7 +1307,60 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
   };
 
   /**
-   * "+" gives way to the new tab's name and the choice of what it runs; Enter starts Claude Code, Escape leaves it.
+   * The box of the folder a new tab opens in, over the page under its button, the folders to pick from under it (as for a
+   * new workspace): put away on a press elsewhere, the folder in it kept, or on Escape, what was typed dropped; Enter
+   * keeps it and starts Claude Code there, as it does from the name's box. Its keys are its own, not the page's — whose
+   * Escape stops Claude.
+   * @param {HTMLElement} from — its button
+   * @param {string} shown — the folder in the box as it opens
+   * @param {{ onKept: (typed: string) => void, onDropped: () => void, onEnter: () => void }} told
+   * @returns {{ keep: () => void, drop: () => void }} — put away, what is in it kept or not
+   */
+  const openTabFolder = (from, shown, { onKept, onDropped, onEnter }) => {
+    const box = h('input', { className: 'herdr-tab-folder-box', attrs: { type: 'text', placeholder: folderExample(separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new tab' } });
+    box.value = shown;
+    const holder = h('div', { className: 'herdr-tab-folder' }, [box, offerFolders({ folders, foldersThere, foldersOnDisk, box, onChange: () => undefined })]);
+    const drop = () => {
+      window.document.removeEventListener('pointerdown', onPress, true);
+      holder.remove();
+    };
+    const keep = () => {
+      drop();
+      onKept(box.value);
+    };
+    /** @param {Event} press */
+    const onPress = (press) => {
+      // its own button puts it away itself
+      if (press.target instanceof window.Node && (holder.contains(press.target) || from.contains(press.target))) return;
+      keep();
+    };
+    box.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        drop();
+        onDropped();
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        keep();
+        onEnter();
+      }
+    });
+    const at = from.getBoundingClientRect();
+    const width = Math.min(420, window.innerWidth - 16);
+    holder.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - width - 8))}px`;
+    holder.style.top = `${at.bottom + 4}px`;
+    holder.style.maxHeight = `${Math.max(160, window.innerHeight - at.bottom - 16)}px`;
+    window.document.body.append(holder);
+    window.document.addEventListener('pointerdown', onPress, true);
+    box.focus();
+    box.select();
+    return { keep, drop };
+  };
+
+  /**
+   * "+" gives way to the new tab's name and the choice of what it runs; Enter starts Claude Code, Escape leaves it. It
+   * opens in the open tab's folder, unless another is typed in the box its folder button opens.
    * @param {HTMLElement} adding
    * @param {import('../model/herdr.js').HerdrTab} beside — the open tab
    */
@@ -1288,19 +1370,57 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
     // the new tab's choices stay while the focus is elsewhere
     const picker = createIconPicker(undefined, name, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', onLeave: () => undefined, lucide: undefined });
+    // the folder it opens in, as typed: none — the open tab's, the box left as it opened or emptied
+    /** @type {string | undefined} */
+    let folder;
+    const folderButton = drawnButton('herdr-tab-new-folder', icon('folder'), 'Folder');
+    const showFolder = () => {
+      const label = folder === undefined ? `Opens in the open tab's folder${beside.folder === undefined ? '' : `, ${beside.folder}`}: another from here` : `Opens in ${folder}`;
+      folderButton.title = label;
+      folderButton.setAttribute('aria-label', label);
+      folderButton.setAttribute('aria-pressed', String(folder !== undefined));
+    };
+    showFolder();
+    /** The folder's box while it is open. */
+    /** @type {{ keep: () => void, drop: () => void } | undefined} */
+    let folderBox;
+    folderButton.addEventListener('click', () => {
+      if (folderBox !== undefined) return folderBox.keep();
+      folderBox = openTabFolder(folderButton, folder ?? beside.folder ?? '', {
+        onKept: (typed) => {
+          folderBox = undefined;
+          const chosen = typed.trim();
+          folder = chosen === '' || chosen === beside.folder ? undefined : chosen;
+          showFolder();
+        },
+        onDropped: () => {
+          folderBox = undefined;
+          name.focus();
+        },
+        onEnter: () => add('claude'),
+      });
+    });
+    /** The form left: its folder's box put away with it. */
+    const leave = () => {
+      folderBox?.drop();
+      finish();
+    };
     /** @param {import('../model/herdr.js').TabStart} start */
     const add = (start) => {
+      // a start pressed with the folder's box open takes the folder in it
+      folderBox?.keep();
       for (const button of choices.querySelectorAll('button')) button.disabled = true;
       const label = labelWithIcon(picker.icon(), name.value.replace(/\s+/g, ' '));
-      void create(beside.id, start, label === '' ? undefined : label).then((outcome) => {
+      const asked = folder;
+      void create(beside.id, start, label === '' ? undefined : label, asked).then((outcome) => {
         if (outcome.ok) {
-          finish();
+          leave();
           open(outcome.target);
           return;
         }
         for (const button of choices.querySelectorAll('button')) button.disabled = false;
         message.hidden = false;
-        message.textContent = 'herdr did not open a tab.';
+        message.textContent = outcome.error === 'no-folder' ? `No folder ${asked ?? ''}` : 'herdr did not open a tab.';
       });
     };
     /** @param {import('../model/herdr.js').TabStart} start @param {string} text @param {string} className */
@@ -1312,15 +1432,15 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     name.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        finish();
+        leave();
       } else if (event.key === 'Enter') {
         event.preventDefault();
         add('claude');
       }
     });
     const cancel = iconButton('herdr-tab-new-cancel', 'cross', 'Cancel (Esc)');
-    cancel.addEventListener('click', finish);
-    const choices = h('span', { className: 'herdr-tab-confirm' }, [picker.element, name, choice('shell', 'Terminal', 'herdr-tab-new-shell'), choice('claude', 'Claude Code (Enter)', 'herdr-tab-new-claude'), ...(given?.layout.claudeGpt === true ? [choice('claude-gpt', 'Claude GPT', 'herdr-tab-new-gpt')] : []), choice('codex', 'Codex', 'herdr-tab-new-codex'), ...(given?.layout.agy === true ? [choice('agy', 'Antigravity CLI', 'herdr-tab-new-agy')] : []), cancel, message]);
+    cancel.addEventListener('click', leave);
+    const choices = h('span', { className: 'herdr-tab-confirm' }, [picker.element, name, folderButton, choice('shell', 'Terminal', 'herdr-tab-new-shell'), choice('claude', 'Claude Code (Enter)', 'herdr-tab-new-claude'), ...(given?.layout.claudeGpt === true ? [choice('claude-gpt', 'Claude GPT', 'herdr-tab-new-gpt')] : []), choice('codex', 'Codex', 'herdr-tab-new-codex'), ...(given?.layout.agy === true ? [choice('agy', 'Antigravity CLI', 'herdr-tab-new-agy')] : []), cancel, message]);
     adding.replaceWith(choices);
     name.focus();
   };

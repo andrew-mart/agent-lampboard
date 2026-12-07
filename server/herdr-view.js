@@ -352,18 +352,22 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       return { herdr: true, sessions: Object.fromEntries(found), icons: Object.fromEntries(iconed) };
     },
     /**
-     * A new tab beside one — in its workspace, in the folder of its pane — named, or numbered by herdr, with a shell, or
-     * Claude Code or Codex started in it.
+     * A new tab beside one — in its workspace, in the folder asked for or else in that of its pane — named, or numbered by
+     * herdr, with a shell, or Claude Code or Codex started in it. A folder asked for that is not there opens nothing.
      * @param {string} besideTab
      * @param {import('../public/model/herdr.js').TabStart} start
      * @param {string | undefined} label
+     * @param {string | undefined} folder — as typed in the page, ~ for the home folder; none: the pane's beside
      * @returns {Promise<import('../public/model/herdr.js').NewTab>}
      */
-    async createTab(besideTab, start, label) {
+    async createTab(besideTab, start, label, folder) {
       const view = await currentView();
       const beside = view?.snapshot.panes.find((pane) => pane.tabId === besideTab);
       if (beside === undefined) return { ok: false, error: 'failed' };
-      const reply = await herdr(['tab', 'create', '--workspace', beside.workspaceId, ...(beside.cwd === undefined ? [] : ['--cwd', beside.cwd])]);
+      const asked = folder === undefined ? undefined : typedFolder(folder);
+      if (asked !== undefined && !(await isFolderAt(asked))) return { ok: false, error: 'no-folder' };
+      const cwd = asked ?? beside.cwd;
+      const reply = await herdr(['tab', 'create', '--workspace', beside.workspaceId, ...(cwd === undefined ? [] : ['--cwd', cwd])]);
       const pane = succeeded(reply) ? rootPaneOf(reply.json) : undefined;
       if (pane === undefined) return { ok: false, error: 'failed' };
       latest = undefined;
@@ -414,8 +418,8 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     async createWorkspace(label, folder, start, missing) {
       const name = label.replace(/\s+/g, ' ').trim();
       if (name === '') return { ok: false, error: 'empty' };
-      const cwd = folder.trim().replace(/^~(?=$|[\\/])/, homedir());
-      const isFolder = isAbsolute(cwd) && (await stat(cwd).then((found) => found.isDirectory(), () => false));
+      const cwd = typedFolder(folder);
+      const isFolder = await isFolderAt(cwd);
       if (!isFolder && (missing === 'refuse' || !isAbsolute(cwd))) return { ok: false, error: 'no-folder' };
       if (!isFolder && !(await mkdir(cwd, { recursive: true }).then(() => true, () => false))) return { ok: false, error: 'not-created' };
       const reply = await herdr(['workspace', 'create', '--label', name, '--cwd', cwd]);
@@ -902,6 +906,23 @@ function rootPaneOf(json) {
 function createdTabOf(json) {
   const result = isRecord(json) && isRecord(json.result) && isRecord(json.result.move_result) ? json.result.move_result : undefined;
   return result !== undefined && isRecord(result.created_tab) ? text(result.created_tab.tab_id) : undefined;
+}
+
+/**
+ * A folder as typed in the page: the spaces around it dropped, ~ ahead of it the home folder.
+ * @param {string} folder
+ * @returns {string}
+ */
+function typedFolder(folder) {
+  return folder.trim().replace(/^~(?=$|[\\/])/, homedir());
+}
+
+/**
+ * @param {string} path
+ * @returns {Promise<boolean>} — whether it is a folder there, a whole path to it
+ */
+async function isFolderAt(path) {
+  return isAbsolute(path) && (await stat(path).then((found) => found.isDirectory(), () => false));
 }
 
 /**

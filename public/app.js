@@ -627,7 +627,16 @@ function createPage() {
     open: (target) => {
       address.go(target);
     },
-    create: (tab, start, label) => newTab(tab, start, label),
+    create: async (tab, start, label, folder) => {
+      const written = folder === undefined ? undefined : systemFolder(folder, pathSeparator);
+      const outcome = await newTab(tab, start, label, written);
+      if (outcome.ok && written !== undefined) writeStorage(foldersKey, JSON.stringify(rememberFolder(typedFolders(), written)));
+      return outcome;
+    },
+    folders: knownFolders,
+    foldersThere,
+    foldersOnDisk,
+    separator: () => pathSeparator,
     duplicate: (tab) => duplicateTab(tab),
     renameWorkspace: (workspace, label) => changeTab('/api/workspace/rename', { workspace, label }),
     setWorkspaceIcon: (workspace, icon) => changeTab('/api/workspace/icon', { workspace, icon: icon === undefined ? null : icon }),
@@ -2864,13 +2873,14 @@ function elementAt(x, y) {
  * @param {string} tab — the open tab
  * @param {import('./model/herdr.js').TabStart} start
  * @param {string | undefined} label — the new tab's name; none: herdr numbers it
+ * @param {string | undefined} folder — the folder it opens in; none: the open tab's
  * @returns {Promise<import('./model/herdr.js').NewTab>}
  */
-async function newTab(tab, start, label) {
+async function newTab(tab, start, label, folder) {
   const response = await fetch('/api/tab/new', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-    body: JSON.stringify({ tab, start, label }),
+    body: JSON.stringify({ tab, start, label, folder }),
   }).catch(() => undefined);
   const outcome = parseNewTab(response?.ok ? await response.json().catch(() => undefined) : undefined);
   if (outcome.ok) await page.refreshHerdr();

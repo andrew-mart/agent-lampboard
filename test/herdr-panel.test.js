@@ -153,12 +153,13 @@ test('tabNaming_Should_StartFromEmptyBox_ForUnnamedTabMovedElsewhere', () => {
  * opens as w2:p9.
  * @param {string} [session]
  * @param {import('../public/model/herdr.js').HerdrWorkspace} [workspace]
- * @param {{ copies: boolean, corner?: HTMLElement, recent?: readonly string[], elementAt?: (x: number, y: number) => Element | undefined }} [herdr]
+ * @param {{ copies: boolean, corner?: HTMLElement, recent?: readonly string[], elementAt?: (x: number, y: number) => Element | undefined, folders?: readonly string[], foldersThere?: boolean }} [herdr]
  *   - copies: herdr opens a tab's copy, as w2:p8; it does unless told; corner: what stands at the bar's end; recent: the
  *   icons put on tabs and workspaces last — none, unless told; elementAt: what the page shows at a point — nothing, unless
- *   told
+ *   told; folders: the folders worked in — none, unless told; foldersThere: whether a folder asked of a new tab is there
+ *   — it is, unless told
  */
-function barAboveSession(session = 's1', workspace = web, { copies, corner = document.createElement('div'), recent = [], elementAt = () => undefined } = { copies: true }) {
+function barAboveSession(session = 's1', workspace = web, { copies, corner = document.createElement('div'), recent = [], elementAt = () => undefined, folders = [], foldersThere = true } = { copies: true }) {
   /** @type {(string | undefined)[][]} */
   const asked = [];
   /** The panes whose agents are kept lit. */
@@ -173,10 +174,14 @@ function barAboveSession(session = 's1', workspace = web, { copies, corner = doc
     open: (target) => {
       asked.push(['open', target]);
     },
-    create: async (beside, start, label) => {
-      asked.push(['create', beside, start, label]);
-      return { ok: true, target: '#/pane/w2:p9' };
+    create: async (beside, start, label, folder) => {
+      asked.push(['create', beside, start, label, ...(folder === undefined ? [] : [folder])]);
+      return folder === undefined || foldersThere ? { ok: true, target: '#/pane/w2:p9' } : { ok: false, error: 'no-folder' };
     },
+    folders: () => folders,
+    foldersThere: async (known) => known,
+    foldersOnDisk: async () => [],
+    separator: () => '/',
     duplicate: async (tab) => {
       asked.push(['duplicate', tab]);
       return copies ? { ok: true, target: '#/pane/w2:p8' } : { ok: false, error: 'failed' };
@@ -463,6 +468,77 @@ test('tabBar_Should_OpenNewNamedTabWithTerminalClaudeOrCodex_And_GoToIt', async 
   await settled();
 
   assert.deepEqual(asked, [['create', 'w2:t1', 'claude', 'slow tests'], ['open', '#/pane/w2:p9'], ['create', 'w2:t1', 'shell', undefined], ['open', '#/pane/w2:p9'], ['create', 'w2:t1', 'codex', 'review'], ['open', '#/pane/w2:p9']]);
+});
+
+/** web, its first tab in D:/dev/shop. */
+const inShop = { ...web, tabs: web.tabs.map((tab) => (tab.id === 'w2:t1' ? { ...tab, folder: 'D:/dev/shop' } : tab)) };
+/** The new tab's folder box, over the page — none while it is put away. */
+const tabFolderBox = () => window.document.querySelector('.herdr-tab-folder input');
+/** @param {string} value */
+const typeTabFolder = (value) => {
+  const box = tabFolderBox();
+  assert.ok(box instanceof window.HTMLInputElement, 'no folder box');
+  box.value = value;
+  box.dispatchEvent(new window.Event('input', { bubbles: true }));
+};
+
+// The new tab's folder button opens a box over the page holding the open tab's folder, the folders worked in under it —
+// those it holds; what is typed narrows them, one picked goes into the box; the tab opens in the folder picked, the box
+// put away
+test('tabBar_Should_OpenNewTabInFolderPicked_FromFolderButton', async () => {
+  const { bar, asked, click } = barAboveSession('s1', inShop, { copies: true, folders: ['D:/dev/billing', 'D:/dev/shop/api'] });
+  const offered = () => [...window.document.querySelectorAll('.herdr-tab-folder .herdr-new-folders button')].map((one) => one.textContent);
+
+  click('.herdr-tab-new');
+  click('.herdr-tab-new-folder');
+  await settled();
+  const openedBox = tabFolderBox();
+  const opened = { folder: openedBox instanceof window.HTMLInputElement ? openedBox.value : undefined, offered: offered() };
+  typeTabFolder('bill');
+  const narrowed = offered();
+  [...window.document.querySelectorAll('.herdr-tab-folder .herdr-new-folders button')].find((one) => one.textContent === 'D:/dev/billing')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  click('.herdr-tab-new-shell');
+  await settled();
+
+  assert.deepEqual(
+    { opened, narrowed, asked, box: tabFolderBox() },
+    { opened: { folder: 'D:/dev/shop', offered: ['D:/dev/shop/api'] }, narrowed: ['D:/dev/billing'], asked: [['create', 'w2:t1', 'shell', undefined, 'D:/dev/billing'], ['open', '#/pane/w2:p9']], box: null },
+  );
+});
+
+// The folder box left as it opened asks for no folder: the tab opens in the open one's; Escape there puts it away, what
+// was typed dropped; a folder that is not there opens no tab — the bar says so, its choices kept to put it right
+test('tabBar_Should_AskNoFolderOfItsOwn_UnlessOneTyped_AndSayWhenItIsNotThere', async () => {
+  const { bar, asked, click } = barAboveSession('s1', inShop, { copies: true, foldersThere: false });
+
+  click('.herdr-tab-new');
+  click('.herdr-tab-new-folder');
+  click('.herdr-tab-new-shell');
+  await settled();
+  click('.herdr-tab-new');
+  click('.herdr-tab-new-folder');
+  typeTabFolder('D:/dev/elsewhere');
+  tabFolderBox()?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  const putAway = tabFolderBox() === null;
+  click('.herdr-tab-new-shell');
+  await settled();
+  click('.herdr-tab-new');
+  click('.herdr-tab-new-folder');
+  typeTabFolder('D:/nowhere');
+  click('.herdr-tab-new-claude');
+  await settled();
+  const failed = bar.element.querySelector('.herdr-tab-new-failed');
+
+  assert.deepEqual(
+    { asked, putAway, told: failed instanceof window.HTMLElement && !failed.hidden ? failed.textContent : undefined, choicesKept: bar.element.querySelector('.herdr-tab-new-claude') !== null },
+    {
+      asked: [['create', 'w2:t1', 'shell', undefined], ['open', '#/pane/w2:p9'], ['create', 'w2:t1', 'shell', undefined], ['open', '#/pane/w2:p9'], ['create', 'w2:t1', 'claude', undefined, 'D:/nowhere']],
+      putAway: true,
+      told: 'No folder D:/nowhere',
+      choicesKept: true,
+    },
+  );
+  click('.herdr-tab-new-cancel');
 });
 
 // A workspace's rows take its colour — its own row and the rows of the sessions running in it — set apart from another

@@ -22,7 +22,8 @@ import { isRecord, text } from './narrow.js';
  *   agy: a new tab may start Antigravity CLI — it has run on the viewer's computer; restartEnv: the variables a session
  *   restarted from the page starts with, each NAME=VALUE, none when there are none; recentIcons: the icons put on tabs
  *   and workspaces last, the latest first (model/recent-icons.js), none before any
- * @typedef {{ ok: true, target: string } | { ok: false, error: 'failed' }} NewTab — a tab opened from the page; target: its page address
+ * @typedef {{ ok: true, target: string } | { ok: false, error: 'no-folder' | 'failed' }} NewTab — a tab opened from the page; target:
+ *   its page address; no-folder: the folder it was asked for in is not there
  * @typedef {'lamps' | 'activity'} SessionOrder — the sessions with their lamp lit first, or by the latest change alone
  * @typedef {'shell' | 'claude' | 'claude-gpt' | 'codex' | 'agy'} TabStart — the shell, ordinary Claude Code, Claude Code through GPT, Codex, or
  *   Antigravity CLI
@@ -336,13 +337,15 @@ export function addressAfterMove(hash, panes) {
 }
 
 /**
- * Reply of /api/tab/new; any other — or none, the viewer out of reach — is a tab not opened.
+ * Reply of /api/tab/new — a tab opened, or not for its folder; any other — or none, the viewer out of reach — is a tab
+ * not opened.
  * @param {unknown} json
  * @returns {NewTab}
  */
 export function parseNewTab(json) {
   const target = isRecord(json) && json.ok === true ? text(json.target) : undefined;
-  return target === undefined ? { ok: false, error: 'failed' } : { ok: true, target };
+  if (target !== undefined) return { ok: true, target };
+  return { ok: false, error: isRecord(json) && json.error === 'no-folder' ? 'no-folder' : 'failed' };
 }
 
 /**
