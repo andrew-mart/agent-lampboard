@@ -5,8 +5,9 @@ import { JSDOM } from 'jsdom';
 // DOMPurify binds to window on import, so the DOM is set up before the module loads.
 // jsdom, not happy-dom: under happy-dom DOMPurify lets <script> and onerror through, which defeats the safety check.
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
-Object.assign(globalThis, { window, document: window.document, NodeFilter: window.NodeFilter, Text: window.Text });
+Object.assign(globalThis, { window, document: window.document, NodeFilter: window.NodeFilter, Text: window.Text, Element: window.Element, Node: window.Node });
 const { renderMarkdown, typesetMath } = await import('../public/view/markdown.js');
+const { markdownOf } = await import('../public/view/markdown-copy.js');
 
 /** @param {DocumentFragment} fragment */
 const html = (fragment) => {
@@ -147,10 +148,10 @@ test('renderMarkdown_Should_WidenTableOnItsButtonAndFitItBackOnNextClick', () =>
   assert.deepEqual([widened, frame.dataset.width], ['wide', 'fit']);
 });
 
-// A code block's long lines scroll sideways, a text block's — words, a letter — wrap in its width from the start; the
-// Wrap button over either turns its lines the other way, pressed again it lets them be as they were
-test('renderMarkdown_Should_WrapTextBlocksFromStart_AndAnyBlockOnItsButton', () => {
-  const pressed = ['text', 'plaintext', 'sh'].map((language) => {
+// A block's long lines wrap in its width from the start, whatever it holds — words, markdown, code, no language named;
+// the Wrap button over it scrolls them sideways instead, pressed again it wraps them again
+test('renderMarkdown_Should_WrapEveryBlockFromStart_AndScrollItSidewaysOnItsButton', () => {
+  const pressed = ['text', 'markdown', 'sh', ''].map((language) => {
     const frame = html(renderMarkdown(`\`\`\`${language}\nThe 14 hours of the move went into the parts that only had to be done once\n\`\`\``)).querySelector('.code-frame');
     const button = frame?.querySelector('.code-bar button.code-wrap');
     assert.ok(frame instanceof window.HTMLElement && button instanceof window.HTMLElement, 'no Wrap over the code');
@@ -165,13 +166,42 @@ test('renderMarkdown_Should_WrapTextBlocksFromStart_AndAnyBlockOnItsButton', () 
   assert.deepEqual(pressed, [
     ['on true', 'off false', 'on true'],
     ['on true', 'off false', 'on true'],
-    ['off false', 'on true', 'off false'],
+    ['on true', 'off false', 'on true'],
+    ['on true', 'off false', 'on true'],
   ]);
 });
 
+/**
+ * A numbered block's rows as shown: each number and the line beside it.
+ * @param {Element} frame
+ * @returns {string[][]}
+ */
+function numberedRows(frame) {
+  return [...frame.querySelectorAll('.gutter')].map((number) => [number.textContent ?? '', (number.nextElementSibling?.textContent ?? '').replace(/\n$/, '')]);
+}
+
+// A comment going on across a numbered fragment's lines is drawn as one in each line's row: its highlight goes on past
+// the line's end; the code copied from the answer is the code as written, its numbers left out
+test('renderMarkdown_Should_KeepHighlightGoingOnAcrossNumberedLines', () => {
+  const holder = html(renderMarkdown('```js\n 20  /* the cart\n 21     is empty */\n 22  return 0;\n```'));
+  const frame = holder.querySelector('.code-frame');
+  assert.ok(frame instanceof window.HTMLElement, 'no frame around the code');
+  const comments = [...frame.querySelectorAll('.gutter + *')].map((line) => line.querySelector('.hljs-comment')?.textContent);
+
+  assert.deepEqual(
+    { rows: numberedRows(frame), comments, copied: markdownOf(holder) },
+    {
+      rows: [['20', '/* the cart'], ['21', '   is empty */'], ['22', 'return 0;']],
+      comments: ['/* the cart', '   is empty */', undefined],
+      copied: '```js\n/* the cart\n   is empty */\nreturn 0;\n```',
+    },
+  );
+});
+
 // A fragment quoted with its lines' numbers — right-aligned in a column before the code, "..." where lines are left out —
-// shows them in a column of their own, out of the code: the copy button copies the code alone. A block whose lines only
-// start with numbers, not in such a column, stays as it is
+// shows each line beside its number, a row of its own — a long line wrapped keeps its number beside it — the numbers out
+// of the code: the copy button copies the code alone. A block whose lines only start with numbers, not in such a column,
+// stays as it is
 test('renderMarkdown_Should_KeepLineNumbersOfQuotedFragmentOutOfCodeCopied', async (t) => {
   /** @type {string[]} */
   const copied = [];
@@ -185,8 +215,12 @@ test('renderMarkdown_Should_KeepLineNumbersOfQuotedFragmentOutOfCodeCopied', asy
   await new Promise((resolve) => setTimeout(resolve, 0));
 
   assert.deepEqual(
-    { numbers: fragment.querySelector('pre > .gutter')?.textContent, code: fragment.querySelector('pre code')?.textContent, copied, listNumbers: list.querySelector('.gutter') },
-    { numbers: '9\n10\n...\n14', code: 'function total(cart) {\n\n\n  return sum;', copied: ['function total(cart) {\n\n\n  return sum;', '3  apples\n12  pears\n'], listNumbers: null },
+    { rows: numberedRows(fragment), copied, listNumbers: list.querySelector('.gutter') },
+    {
+      rows: [['9', 'function total(cart) {'], ['10', ''], ['...', ''], ['14', '  return sum;']],
+      copied: ['function total(cart) {\n\n\n  return sum;', '3  apples\n12  pears\n'],
+      listNumbers: null,
+    },
   );
 });
 

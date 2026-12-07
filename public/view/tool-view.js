@@ -8,7 +8,7 @@ import { h } from './dom.js';
 import { inlineImage } from './picture.js';
 import { fileLink } from './file-links.js';
 import { icon } from './icons.js';
-import { codeFrame, highlightInto, languageOfPath, renderMarkdown } from './markdown.js';
+import { codeFrame, highlightInto, languageOfPath, numberLines, renderMarkdown } from './markdown.js';
 
 /**
  * @typedef {import('../model/entry.js').ToolCallEvent} ToolCallEvent
@@ -272,11 +272,12 @@ function numberedFile(output, path) {
   const lines = output.split('\n').slice(0, shownLines);
   const parsed = lines.map((line) => /^\s*(\d+)\t(.*)$/.exec(line));
   if (parsed.some((match) => match === null)) return outputBlock(output, false);
-  const numbers = parsed.map((match) => match?.[1] ?? '').join('\n');
+  const numbers = parsed.map((match) => match?.[1] ?? '');
   const source = parsed.map((match) => match?.[2] ?? '').join('\n');
   const code = h('code');
   highlightInto(code, source, languageOfPath(path) ?? 'plaintext');
-  const pre = h('pre', { className: 'code numbered' }, [h('span', { className: 'gutter', text: numbers }), code]);
+  const pre = h('pre', { className: 'code' }, [code]);
+  numberLines(pre, code, numbers);
   return codeFrame(pre, source, path.split(/[\\/]/).pop());
 }
 

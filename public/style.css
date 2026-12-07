@@ -3699,17 +3699,22 @@ pre.code .prompt {
   user-select: none;
 }
 
-/* a file read with its lines' numbers, and a fragment quoted so in an answer (markdown.js): the numbers in a column of
-   their own, out of the code selected and copied */
+/* a file read with its lines' numbers, and a fragment quoted so in an answer (markdown.js): a line a row, its number in
+   a column of its own beside it — a long line wrapped keeps its number beside it — out of the code selected and copied */
 pre.code.numbered,
 .code-frame pre.numbered {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 14px;
+  column-gap: 14px;
+}
+
+pre.code.numbered > code,
+.code-frame pre.numbered > code {
+  display: contents;
 }
 
 pre.code .gutter,
-.code-frame pre.numbered > .gutter {
+.code-frame pre.numbered .gutter {
   color: var(--text-4);
   text-align: right;
   user-select: none;

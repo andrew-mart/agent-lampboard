@@ -144,10 +144,7 @@ export function renderMarkdown(source) {
     const source = numbered === undefined ? (code.textContent ?? '') : numbered.code;
     if (language !== undefined) highlightInto(code, source, language);
     else if (numbered !== undefined) code.textContent = source;
-    if (numbered !== undefined) {
-      pre.classList.add('numbered');
-      pre.prepend(h('span', { className: 'gutter', text: numbered.numbers }));
-    }
+    if (numbered !== undefined) numberLines(pre, code, numbered.numbers.split('\n'));
     // codeFrame moves pre inside the frame, so its place in the document is marked first.
     const place = document.createComment('');
     pre.replaceWith(place);
@@ -246,12 +243,63 @@ function isWide(frame) {
   return frame.isConnected && getComputedStyle(frame).getPropertyValue('--table-width').trim() === 'max-content';
 }
 
-/** The languages of blocks holding words, not code — a letter, a message: their long lines wrap from the start. */
-const proseLanguages = new Set(['text', 'txt', 'plaintext', 'plain']);
+/**
+ * A block of code with its lines' numbers — a fragment quoted so, a file read so — laid out a line a row, its number
+ * beside it: a long line wrapped goes on under itself, the numbers under it staying beside their lines. The numbers are
+ * the page's, out of the code selected and copied; the highlight of a comment or a string going on across lines goes on
+ * in each line's row.
+ * @param {HTMLElement} pre
+ * @param {Element} code — in it, highlighted or not, its lines parted by line breaks
+ * @param {readonly string[]} numbers — each line's, as shown: "..." for lines left out
+ */
+export function numberLines(pre, code, numbers) {
+  const lines = linesOf(code);
+  // parted as they were written: a line break after each but the last
+  code.replaceChildren(...lines.flatMap((line, at) => [h('span', { className: 'gutter', text: numbers[at] ?? '' }), h('span', { className: 'code-line' }, at < lines.length - 1 ? [...line, '\n'] : line)]));
+  pre.classList.add('numbered');
+}
 
 /**
- * A code block with a language label, a Wrap button — its long lines wrapped in its width, not scrolled sideways — and a
- * copy button. A block of words, not code, is wrapped from the start.
+ * What is in a code element, line by line: each piece of text in copies of the spans it is in — a span going on past a
+ * line's end, cut there, goes on in the next line.
+ * @param {Node} element
+ * @returns {Node[][]}
+ */
+function linesOf(element) {
+  /** @type {Node[][]} */
+  const lines = [[]];
+  /** @param {Node} node @param {readonly Element[]} spans — those it is in, the outermost first */
+  const walk = (node, spans) => {
+    for (const child of node.childNodes) {
+      if (child instanceof window.Element) walk(child, [...spans, child]);
+      else if (child instanceof window.Text) {
+        (child.textContent ?? '').split('\n').forEach((piece, at) => {
+          if (at > 0) lines.push([]);
+          if (piece !== '') lines.at(-1)?.push(inSpans(piece, spans));
+        });
+      }
+    }
+  };
+  walk(element, []);
+  return lines;
+}
+
+/**
+ * @param {string} text
+ * @param {readonly Element[]} spans — the outermost first
+ * @returns {Node} — the text in copies of the spans
+ */
+function inSpans(text, spans) {
+  return spans.reduceRight((/** @type {Node} */ inner, span) => {
+    const copy = span.cloneNode(false);
+    copy.appendChild(inner);
+    return copy;
+  }, document.createTextNode(text));
+}
+
+/**
+ * A code block with a language label, a Wrap button — its long lines wrapped in its width, or scrolled sideways — and a
+ * copy button. Its long lines wrap from the start, whatever it holds: words, markdown or code.
  * @param {HTMLElement} pre
  * @param {string} text
  * @param {string | undefined} language
@@ -277,7 +325,7 @@ export function codeFrame(pre, text, language) {
     wrap.title = wrapped ? 'Scroll long lines sideways' : 'Wrap long lines';
     wrap.setAttribute('aria-label', wrap.title);
   };
-  showWrapped(language !== undefined && proseLanguages.has(language.toLowerCase()));
+  showWrapped(true);
   wrap.addEventListener('click', () => showWrapped(frame.dataset.wrap !== 'on'));
   return frame;
 }
