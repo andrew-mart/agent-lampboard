@@ -29,6 +29,7 @@ function pinsShown(outcomes = [], start = undefined) {
       return left.shift() ?? 'failed';
     },
     rename: (path, name) => void asked.push(['rename', path, name]),
+    move: (path, place) => void asked.push(['move', path, String(place)]),
     pathsOnDisk: async (typed) => {
       asked.push(['offers', typed]);
       if (typed === 'D:\\dev\\shop\\') return [{ path: 'D:\\dev\\shop\\docs\\', name: 'docs', kind: 'folder' }];
@@ -199,4 +200,41 @@ test('pinsView_Should_NamePinnedFileInList_FileNameUnchanged', () => {
     { offered, asked, label: view.element.querySelector('.pin-name')?.textContent },
     { offered: ['', 'spec.md'], asked: [['rename', spec.path, 'Spec v2']], label: 'Spec v2' },
   );
+});
+
+// A pin is dragged by its row to another place in the list: the place it is let go at told — between the rows as they
+// stood — the click that ends the drag opening nothing; let go where it was, or a mouse moved a pixel or two, nothing
+test('pinsView_Should_MovePinDraggedByItsRowToAnotherPlace', () => {
+  const { view, asked } = pinsShown();
+  const readme = { path: 'D:\\dev\\shop\\README.md', at: '2026-10-28T09:10:00.000Z' };
+  view.show({ session: [spec], folder: [design, readme] });
+  /** The rows as drawn now, laid out 40px apart — a drag let go where it was draws them anew. */
+  const laidOut = () => {
+    const rows = [...view.element.querySelectorAll('.pin-row')].filter((row) => row instanceof window.HTMLElement);
+    rows.forEach((row, at) => Object.defineProperty(row, 'getBoundingClientRect', { value: () => ({ top: 40 * at, bottom: 40 * at + 30, height: 30, left: 0, right: 200, width: 200, x: 0, y: 40 * at, toJSON: () => undefined }), configurable: true }));
+    return rows;
+  };
+  /** @param {string} type @param {EventTarget} at @param {number} y */
+  const pointer = (type, at, y) => at.dispatchEvent(new window.PointerEvent(type, { bubbles: true, cancelable: true, clientX: 20, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  /** @param {Element} from @param {number} y @param {readonly number[]} path */
+  const drag = (from, y, path) => {
+    pointer('pointerdown', from, y);
+    for (const step of path) pointer('pointermove', window, step);
+    pointer('pointerup', window, path.at(-1) ?? y);
+  };
+  /** @param {number} at */
+  const rowAt = (at) => {
+    const row = laidOut()[at];
+    assert.ok(row !== undefined);
+    return row;
+  };
+
+  drag(rowAt(0), 15, [17]);
+  drag(rowAt(0), 15, [30, 25]);
+  const opening = rowAt(2).querySelector('.pin-open');
+  assert.ok(opening instanceof window.HTMLElement);
+  drag(opening, 95, [80, 5]);
+  opening.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+
+  assert.deepEqual(asked, [['move', readme.path, '0']]);
 });

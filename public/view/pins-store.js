@@ -3,7 +3,7 @@
 // folder's — every session in it shows them, on every device — and its own. A change shows at once; the server's reply
 // then replaces them. Coming back to the window reloads them, so a file pinned elsewhere appears. A reply asked for
 // before the latest change — the pins reloaded, an earlier change's — comes without it and is dropped.
-import { changePins, parseSessionPins, scopesOf } from '../model/pins.js';
+import { changePins, parseSessionPins, pinMoves, scopesOf } from '../model/pins.js';
 import { isRecord } from '../model/narrow.js';
 
 /**
@@ -76,6 +76,13 @@ export function createPinsStore(sessionId, onChange) {
     /** A pinned file named in the list — a blank name giving back the file's — wherever it is pinned. @param {string} path @param {string} name */
     rename(path, name) {
       for (const scope of scopesOf(pins, path)) void change(scope, { action: 'name', path, name });
+    },
+    /**
+     * A pin let go at another place in the list, as model/pins.js lists them: moved in each list it is in (pinMoves).
+     * @param {string} path @param {number} place — between the pins as listed, 0 before the first
+     */
+    move(path, place) {
+      for (const { scope, change: made } of pinMoves(pins, path, place)) void change(scope, made);
     },
     dispose() {
       window.removeEventListener('focus', reload);

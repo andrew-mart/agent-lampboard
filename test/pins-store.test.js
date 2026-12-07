@@ -45,6 +45,37 @@ test('pinsStore_Should_PinFileWhereAsked_AndUnpinItFromEverywhere', async () => 
   );
 });
 
+// A pin let go at another place in the list — as listed, the session's first — shows there at once, in each list it is
+// in; the server is told of each
+test('pinsStore_Should_MovePinWhereItIsLetGo_InEachListItIsIn', async () => {
+  /** @type {{ scope: unknown, change: Record<string, unknown> }[]} */
+  const sent = [];
+  /** @type {((json: unknown) => void)[]} */
+  const replies = [];
+  globalThis.fetch = async (url, init) =>
+    new Promise((resolve) => {
+      if (typeof init?.body === 'string') {
+        const { scope, change } = JSON.parse(init.body);
+        sent.push({ scope, change });
+      }
+      replies.push((json) => resolve(new Response(JSON.stringify(json))));
+    });
+  const notes = { path: 'D:\\dev\\shop\\notes.md', at: '2026-10-28T09:00:00.000Z' };
+  const plan = { path: 'D:\\dev\\shop\\plan.md', at: '2026-10-28T09:00:00.000Z' };
+  const todo = { path: 'D:\\dev\\shop\\todo.md', at: '2026-10-28T09:00:00.000Z' };
+  const store = createPinsStore('s1', () => undefined);
+  replies.shift()?.({ folder: [plan, todo], session: [notes, plan] });
+  await new Promise((settled) => setTimeout(settled, 0));
+
+  store.move(plan.path, 0);
+  const names = (/** @type {readonly { path: string }[]} */ pins) => pins.map((pin) => pin.path.split('\\').pop());
+
+  assert.deepEqual(
+    { session: names(store.now().session), folder: names(store.now().folder), sent: sent.map(({ scope, change }) => [scope, change.path === plan.path ? 'plan.md' : change.path, change.before]) },
+    { session: ['plan.md', 'notes.md'], folder: ['plan.md', 'todo.md'], sent: [['folder', 'plan.md', todo.path], ['session', 'plan.md', notes.path]] },
+  );
+});
+
 // A path typed by hand is pinned once the viewer finds a file there — then "pinned" comes back; with no file there the
 // pin goes again and why comes back. A pinned file named by hand is named wherever it is pinned
 test('pinsStore_Should_TellWhetherPathIsPinned_AndNamePinWhereverItIsPinned', async () => {

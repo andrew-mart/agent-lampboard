@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changePins, parsePinChange, parsePins, parseSessionPins, pathOffers, pathTyped, pinLabel, scopesOf } from '../public/model/pins.js';
+import { changePins, parsePinChange, parsePins, parseSessionPins, pathOffers, pathTyped, pinLabel, pinMoves, scopesOf } from '../public/model/pins.js';
 
 /** @typedef {import('../public/model/pins.js').Pin} Pin */
 
@@ -47,6 +47,54 @@ test('parseSessionPins_And_parsePinChange_Should_ReadOnlyWellFormed', () => {
       reply: { folder: [spec], session: [] },
       none: { folder: [], session: [] },
       changes: [{ action: 'add', pin: spec }, { action: 'remove', path: spec.path }, undefined, undefined],
+    },
+  );
+});
+
+// A pin moved goes before the pin named — however either path is written — or, none named or one not in the list, to
+// its end; a pin not in the list moves nothing. The change goes to the server and back as it is
+test('changePins_Should_MovePinBeforeAnother_OrToTheEnd', () => {
+  /** @type {Pin} */
+  const readme = { path: 'D:\\dev\\shop\\README.md', at: '2026-10-28T09:10:00.000Z' };
+  const list = [spec, design, readme];
+
+  assert.deepEqual(
+    {
+      before: changePins(list, { action: 'move', path: 'd:/dev/shop/readme.md', before: 'D:/DEV/shop/docs/spec.md' }),
+      toEnd: changePins(list, { action: 'move', path: spec.path, before: undefined }),
+      beforeOneNotThere: changePins(list, { action: 'move', path: spec.path, before: 'D:\\dev\\shop\\LICENSE' }),
+      notPinned: changePins(list, { action: 'move', path: 'D:\\dev\\shop\\LICENSE', before: spec.path }),
+      read: [parsePinChange({ action: 'move', path: spec.path, before: design.path }), parsePinChange({ action: 'move', path: spec.path }), parsePinChange({ action: 'move', before: spec.path })],
+    },
+    {
+      before: [readme, spec, design],
+      toEnd: [design, readme, spec],
+      beforeOneNotThere: [design, readme, spec],
+      notPinned: list,
+      read: [{ action: 'move', path: spec.path, before: design.path }, { action: 'move', path: spec.path, before: undefined }, undefined],
+    },
+  );
+});
+
+// A pin let go at a place among the pins as listed — the session's first, then the desk's, one pinned to both once, with
+// the session's — moves in each list it is in: before the first pin of that list listed after the place, none such — to
+// that list's end; it does not change lists
+test('pinMoves_Should_MovePinInEachListItIsIn_BeforeThatListsNextPinAfterThePlace', () => {
+  /** @param {string} name @returns {Pin} */
+  const pin = (name) => ({ path: `D:/dev/shop/${name}`, at: '2026-10-28T09:00:00.000Z' });
+  const [a, b, c, d] = [pin('a.md'), pin('b.md'), pin('c.md'), pin('d.md')];
+  // listed: a, b — the session's — then c, d; b is the desk's too, first there
+  const pins = { session: [a, b], folder: [b, c, d] };
+
+  /** The moves by the list each is in. @param {string} path @param {number} place */
+  const moves = (path, place) => Object.fromEntries(pinMoves(pins, path, place).map(({ scope, change }) => [scope, change]));
+
+  assert.deepEqual(
+    { dBeforeC: moves(d.path, 2), aToEnd: moves(a.path, 4), bToTop: moves(b.path, 0) },
+    {
+      dBeforeC: { folder: { action: 'move', path: d.path, before: c.path } },
+      aToEnd: { session: { action: 'move', path: a.path, before: undefined } },
+      bToTop: { session: { action: 'move', path: b.path, before: a.path }, folder: { action: 'move', path: b.path, before: c.path } },
     },
   );
 });

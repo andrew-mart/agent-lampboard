@@ -1394,6 +1394,7 @@ function createPage() {
       unpin: (path) => pins.unpin(path),
       pinPath: (scope, path) => pins.pin(scope, path),
       rename: (path, name) => pins.rename(path, name),
+      move: (path, place) => pins.move(path, place),
       iconOf: (name) => iconOf(name, 'file', false),
       // the path to pin starts at the desk's folder — before there is a desk, the session's — as the viewer's computer
       // writes paths

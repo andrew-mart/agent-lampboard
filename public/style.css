@@ -6687,6 +6687,24 @@ table.diff tr.gap td {
   color: var(--text);
 }
 
+/* while a pin is dragged by its row: it pale, where it goes marked by a line, no words picked up on the way */
+.pins-list.dragging-items {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.pins-list > .pin-row.dragging {
+  opacity: 0.45;
+}
+
+.pins-list > .pin-row.drop-before {
+  box-shadow: 0 -2px 0 0 var(--accent);
+}
+
+.pins-list > .pin-row.drop-after {
+  box-shadow: 0 2px 0 0 var(--accent);
+}
+
 /* while a note is dragged: it pale, where it goes marked by a line, no words picked up on the way */
 .notes-list.dragging-items {
   cursor: grabbing;

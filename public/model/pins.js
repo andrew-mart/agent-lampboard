@@ -9,8 +9,9 @@ import { isRecord, text } from './narrow.js';
  * @typedef {{ path: string, at: string, name?: string, kind?: 'folder' }} Pin — path: the file's or folder's, as the side
  *   panel opened it — or as typed; at: when it was pinned; name: given it in the list by hand, the file's own unchanged;
  *   kind: a folder pinned — none for a file
- * @typedef {{ action: 'add', pin: Pin } | { action: 'remove', path: string } | { action: 'name', path: string, name: string }} PinChange
- *   — name: the pin named so, a blank name giving back the file's
+ * @typedef {{ action: 'add', pin: Pin } | { action: 'remove', path: string } | { action: 'name', path: string, name: string } | { action: 'move', path: string, before: string | undefined }} PinChange
+ *   — name: the pin named so, a blank name giving back the file's; move: the pin put before the one at before, or —
+ *   none, or one not in the list — at its end
  * @typedef {{ folder: readonly Pin[], session: readonly Pin[] }} SessionPins — a session's pins: its folder's, its own
  */
 
@@ -24,7 +25,8 @@ export function pinKey(path) {
 }
 
 /**
- * A file pinned goes first, once however its path is written; unpinned, it is gone however it is written.
+ * A file pinned goes first, once however its path is written; unpinned, it is gone however it is written; moved, it goes
+ * where it is put, among the others as they are.
  * @param {readonly Pin[]} list
  * @param {PinChange} change
  * @returns {readonly Pin[]}
@@ -37,9 +39,27 @@ export function changePins(list, change) {
       return list.filter((pin) => pinKey(pin.path) !== pinKey(change.path));
     case 'name':
       return list.map((pin) => (pinKey(pin.path) === pinKey(change.path) ? named(pin, change.name) : pin));
+    case 'move':
+      return moved(list, change.path, change.before);
     default:
       return exhaustive(change);
   }
+}
+
+/**
+ * The list with the pin at path put before the one at before — none, or one not in the list: at its end; a pin not in
+ * the list moves nothing.
+ * @param {readonly Pin[]} list
+ * @param {string} path
+ * @param {string | undefined} before
+ * @returns {readonly Pin[]}
+ */
+function moved(list, path, before) {
+  const pin = list.find((one) => pinKey(one.path) === pinKey(path));
+  if (pin === undefined) return list;
+  const rest = list.filter((one) => one !== pin);
+  const at = before === undefined ? -1 : rest.findIndex((one) => pinKey(one.path) === pinKey(before));
+  return at === -1 ? [...rest, pin] : [...rest.slice(0, at), pin, ...rest.slice(at)];
 }
 
 /**
@@ -119,6 +139,7 @@ export function parsePinChange(value) {
   const path = text(value.path);
   if (value.action === 'remove' && path !== undefined) return { action: 'remove', path };
   if (value.action === 'name' && path !== undefined && typeof value.name === 'string') return { action: 'name', path, name: value.name };
+  if (value.action === 'move' && path !== undefined) return { action: 'move', path, before: text(value.before) };
   const [pin] = value.action === 'add' ? parsePins([value.pin]) : [];
   return pin === undefined ? undefined : { action: 'add', pin };
 }
@@ -166,4 +187,38 @@ export function pathOffers({ folder, start }, entries) {
     name: entry.name,
     kind: entry.kind,
   }));
+}
+
+/**
+ * The pins as listed beside the session: those pinned to it first, then its desk's, each once — one pinned to both with
+ * the session's — with where each is pinned.
+ * @param {SessionPins} pins
+ * @returns {readonly { pin: Pin, scopes: readonly PinScope[] }[]}
+ */
+export function pinsListed(pins) {
+  /** @type {Map<string, { pin: Pin, scopes: PinScope[] }>} */
+  const listed = new Map();
+  for (const [scope, pinned] of /** @type {const} */ ([['session', pins.session], ['folder', pins.folder]])) {
+    for (const pin of pinned) {
+      const known = listed.get(pinKey(pin.path));
+      listed.set(pinKey(pin.path), known === undefined ? { pin, scopes: [scope] } : { ...known, scopes: [...known.scopes, scope] });
+    }
+  }
+  return [...listed.values()];
+}
+
+/**
+ * A pin let go at a place among the pins as listed: in each list it is in, it goes before the first pin of that list
+ * listed after the place — none such, to that list's end. It stays in its lists: one of the session's let go among the
+ * desk's goes to the end of the session's, one of the desk's let go among the session's to the start of the desk's.
+ * @param {SessionPins} pins
+ * @param {string} path — the pin's
+ * @param {number} place — between the pins as listed, the one moved among them: 0 before the first
+ * @returns {readonly { scope: PinScope, change: PinChange }[]}
+ */
+export function pinMoves(pins, path, place) {
+  const after = pinsListed(pins)
+    .slice(place)
+    .filter(({ pin }) => pinKey(pin.path) !== pinKey(path));
+  return scopesOf(pins, path).map((scope) => ({ scope, change: { action: 'move', path, before: after.find(({ scopes }) => scopes.includes(scope))?.pin.path } }));
 }
