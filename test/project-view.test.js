@@ -41,9 +41,22 @@ function projectOf(lines = [], transfer = {}) {
    *  there — told apart from it in no case, as on Windows — only to replace it. */
   /** @type {[string, string, 'keep' | 'replace'][]} */
   const uploads = [];
+  /** How the tree is listed, as kept; the orders chosen. */
+  /** @type {import('../public/model/project.js').FolderOrder} */
+  let sorted = 'name';
+  /** @type {string[]} */
+  const orders = [];
   const view = createProjectView({
     root: 'D:/dev/shop',
-    listFolder: async (path) => ({ ok: true, path, entries: folders[path] ?? [], more: false }),
+    // listed by date, the viewer's order here: the other way round
+    listFolder: async (path, order) => ({ ok: true, path, entries: order === 'modified' ? [...(folders[path] ?? [])].reverse() : (folders[path] ?? []), more: false }),
+    order: {
+      value: () => sorted,
+      choose: (order) => {
+        sorted = order;
+        orders.push(order);
+      },
+    },
     search: async (query) => {
       asked.push(query);
       return { ok: true, root: 'D:/dev/shop', matches: lines.filter((line) => line.text.toLowerCase().includes(query.text.toLowerCase())), more: false };
@@ -91,8 +104,36 @@ function projectOf(lines = [], transfer = {}) {
   };
   /** A button over the tree — the panel's head holds them — going by what is chosen in it. @param {string} selector */
   const action = (selector) => view.actions.querySelector(selector);
-  return { view, opened, asked, uploads, settle, tree, row, pick, transferShown, action };
+  return { view, opened, asked, uploads, settle, tree, row, pick, transferShown, action, orders };
 }
+
+// The tree is listed by name, or — the clock over it pressed — by date modified, as the viewer lists them, the folders
+// open staying open; the choice kept for the next time, pressed again by name
+test('projectView_Should_ListTreeByDateModified_FromClockOverIt', async () => {
+  const project = projectOf();
+  await project.view.reload();
+  project.row('src').click();
+  await project.settle();
+  const clock = project.action('.project-order');
+  assert.ok(clock instanceof window.HTMLElement, 'no clock over the tree');
+  const byName = { tree: project.tree(), pressed: clock.getAttribute('aria-pressed') };
+
+  clock.click();
+  await project.settle();
+  const byDate = { tree: project.tree(), pressed: clock.getAttribute('aria-pressed') };
+  clock.click();
+  await project.settle();
+
+  assert.deepEqual(
+    { byName, byDate, again: project.tree(), kept: project.orders },
+    {
+      byName: { tree: ['src', '  limits.ts', 'README.md'], pressed: 'false' },
+      byDate: { tree: ['README.md', 'src', '  limits.ts'], pressed: 'true' },
+      again: ['src', '  limits.ts', 'README.md'],
+      kept: ['modified', 'name'],
+    },
+  );
+});
 
 // The download and the upload stand over the tree, apart from it — the panel puts them in its head — and go by what is
 // chosen in it: its rows carry no buttons of their own
@@ -513,6 +554,7 @@ function heldProject(folders) {
         asked.push(path);
         held.push(() => resolve({ ok: true, path, entries: folders[path] ?? [], more: false }));
       }),
+    order: { value: () => 'name', choose: () => undefined },
     search: async () => undefined,
     openFile: () => undefined,
     iconOf,

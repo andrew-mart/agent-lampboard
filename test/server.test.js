@@ -2743,21 +2743,26 @@ test('editorModules_Should_ServeOnlyScriptsOfEditorsPackages', async (t) => {
   assert.deepEqual(statuses, [200, 404, 404, 404]);
 });
 
-// The file panel browses a project's folders and searches its text through the viewer
+// The file panel browses a project's folders — by name, or by date modified when asked — and searches its text through
+// the viewer
 test('project_Should_ListFolder_And_SearchText', async (t) => {
   const { base, root } = await withServer(t);
   const project = join(root, 'shop');
   await mkdir(join(project, 'src'), { recursive: true });
   await writeFile(join(project, 'src', 'limits.ts'), 'export const perSecond = 10;\n');
   await writeFile(join(project, 'README.md'), '# Shop\n');
+  await writeFile(join(project, 'NOTES.md'), '- prices\n');
+  await utimes(join(project, 'NOTES.md'), new Date('2026-01-01'), new Date('2026-01-01'));
+  await utimes(join(project, 'README.md'), new Date('2026-02-01'), new Date('2026-02-01'));
 
   const listed = await (await fetch(`${base}/api/dir?path=${encodeURIComponent(project)}`)).json();
+  const byDate = await (await fetch(`${base}/api/dir?path=${encodeURIComponent(project)}&order=modified`)).json();
   const found = await (await fetch(`${base}/api/search?root=${encodeURIComponent(project)}&q=perSecond&mode=text&case=1&word=1`)).json();
   const bad = await fetch(`${base}/api/search?root=${encodeURIComponent(project)}&q=&mode=text`);
 
   assert.deepEqual(
-    { entries: listed.entries, found: found.matches.map((/** @type {{ path: string, line: number }} */ match) => [match.path, match.line]), bad: bad.status },
-    { entries: [{ name: 'src', kind: 'folder' }, { name: 'README.md', kind: 'file' }], found: [[join(project, 'src', 'limits.ts'), 1]], bad: 400 },
+    { entries: listed.entries, byDate: byDate.entries.map((/** @type {{ name: string }} */ entry) => entry.name), found: found.matches.map((/** @type {{ path: string, line: number }} */ match) => [match.path, match.line]), bad: bad.status },
+    { entries: [{ name: 'src', kind: 'folder' }, { name: 'NOTES.md', kind: 'file' }, { name: 'README.md', kind: 'file' }], byDate: ['src', 'README.md', 'NOTES.md'], found: [[join(project, 'src', 'limits.ts'), 1]], bad: 400 },
   );
 });
 

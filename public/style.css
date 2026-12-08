@@ -8043,6 +8043,11 @@ a.file-link:hover {
 }
 
 /* the download and upload over the tree, in the panel's head with its own buttons */
+/* the tree listed by date modified: its clock lit */
+.project-order[aria-pressed='true'] {
+  color: var(--accent);
+}
+
 .project-over {
   display: flex;
   gap: 2px;

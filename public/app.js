@@ -293,7 +293,7 @@ const mountNotesEditor = async (host, options) =>
     : (await import('./view/note-editor-cm.js')).mountNoteEditor(host, options);
 /** The documents the side panel showed, put away under the feed as cards to open again, in any session (doc-dock.js). */
 const dock = createDocDock({ docs: () => filePanel.docs(), open: (key) => filePanel.showDoc(key), close: (key) => filePanel.forgetDoc(key), iconOf: (name) => iconOf(name, 'file', false) });
-const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor: async (host, options) => (await import('./view/markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount: mountNotesEditor, onOpen: (target) => openFromNote(target, 'panel') }), notesEngine, keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) }, openKeptNote: (noteId, sessionId) => page.openNote(noteId, sessionId), panel: byId('file-panel', HTMLElement), layout, editor: createEditorOpener(machine, places), fileManager: { places, show: (path) => void openFileManager({ path }) }, vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)), project: (path) => projectSource(projectOfFile(path, page.folder())), folder: projectSource, iconOf, pins: { scopesOf: (path) => { const pins = page.pins(); return pins === undefined ? undefined : scopesOf(pins.now(), path); }, pin: async (path, scope) => { const pins = page.pins(); return pins === undefined ? 'failed' : pins.pin(scope, path); }, unpin: (path) => page.pins()?.unpin(path) } });
+const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor: async (host, options) => (await import('./view/markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount: mountNotesEditor, onOpen: (target) => openFromNote(target, 'panel') }), notesEngine, keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) }, openKeptNote: (noteId, sessionId) => page.openNote(noteId, sessionId), panel: byId('file-panel', HTMLElement), layout, editor: createEditorOpener(machine, places), fileManager: { places, show: (path) => void openFileManager({ path }) }, vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)), project: (path) => projectSource(projectOfFile(path, page.folder())), folder: projectSource, iconOf, pins: { scopesOf: (path) => { const pins = page.pins(); return pins === undefined ? undefined : scopesOf(pins.now(), path); }, pin: async (path, scope) => { const pins = page.pins(); return pins === undefined ? 'failed' : pins.pin(scope, path); }, unpin: (path) => page.pins()?.unpin(path) }, folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) } });
 // the documents put away before a reload, kept by this browser: in the dock as the page opens
 docsChanged();
 // the notes' editor switched — behind ⋯, over a note, over a markdown file: the file being edited goes over to it
@@ -1320,7 +1320,7 @@ function createPage() {
     const pathsOnDisk = async (typed) => {
       const where = pathTyped(typed);
       if (where === undefined) return [];
-      const listing = await fetchFolder(where.folder);
+      const listing = await fetchFolder(where.folder, 'name');
       return listing?.ok === true ? pathOffers(where, listing.entries) : [];
     };
     // The session's desk, named over its notes (desks.js): another taken up, one made, the desk moved — its notes and
@@ -2447,7 +2447,7 @@ async function fetchLinks(root, path) {
  * @returns {Promise<readonly string[]>}
  */
 async function subfolderNames(folder) {
-  const listing = await fetchFolder(folder);
+  const listing = await fetchFolder(folder, 'name');
   return listing?.ok === true ? listing.entries.filter((entry) => entry.kind === 'folder').map((entry) => entry.name) : [];
 }
 
@@ -2465,9 +2465,10 @@ async function foldersThere(folders) {
 /**
  * A folder's folders and files.
  * @param {string} path
+ * @param {import('./model/project.js').FolderOrder} order — how they are listed: by name, or by date modified
  */
-async function fetchFolder(path) {
-  const response = await fetch(`/api/dir?${new URLSearchParams({ path })}`).catch(() => undefined);
+async function fetchFolder(path, order) {
+  const response = await fetch(`/api/dir?${new URLSearchParams({ path, order })}`).catch(() => undefined);
   return parseFolderListing(await response?.json().catch(() => undefined));
 }
 
@@ -2792,6 +2793,8 @@ function writeStorage(key, value) {
 const foldersKey = 'viewer.workspaceFolders';
 /** The order the herdr sidebar lists the sessions in: their lamps lit first, or the latest change first. */
 const sessionOrderKey = 'viewer.sessionOrder';
+/** How the projects' trees in the side panel are listed: by name, or by date modified (project-view.js). */
+const folderOrderKey = 'viewer.folderOrder';
 
 /** @returns {readonly import('./model/herdr.js').Opened[]} */
 function recentOpened() {

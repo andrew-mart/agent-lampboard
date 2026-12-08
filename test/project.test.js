@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
-import { listFolder, searchProject } from '../server/project.js';
+import { createFolderDates, listFolder, searchProject } from '../server/project.js';
 
-const limits = { home: tmpdir(), maxEntries: 100, maxMatches: 100, timeoutMs: 20_000 };
+const limits = { home: tmpdir(), maxEntries: 100, maxMatches: 100, timeoutMs: 20_000, order: /** @type {const} */ ('name'), dates: createFolderDates({ now: () => Date.now(), keptMs: 0, forgetMs: 0, maxFiles: 1000 }) };
 
 /** A project folder of files by their paths from it. @param {Record<string, string>} files */
 async function project(files) {
@@ -34,6 +34,87 @@ test('listFolder_Should_ListFoldersThenFilesByName_WithoutGitsOwnFolder', async 
     { name: 'b10.txt', kind: 'file' },
     { name: 'README.md', kind: 'file' },
   ]);
+});
+
+// Sorted by date modified, a folder shows its folders first, then its files, each the latest changed first — a folder by
+// the latest file anywhere in it, not by its own date; one with no file in it by its own — those changed at once by
+// name, as a person sorts them; only so many of them, the latest
+test('listFolder_Should_ListFoldersThenFiles_TheLatestChangedFirst_WhenSortedByDate', async () => {
+  const root = await project({ 'old/a.ts': '', 'new/deep/b.ts': '', 'mid/c.ts': '', 'early.md': '', 'late.md': '', 'b2.txt': '', 'b10.txt': '' });
+  await mkdir(join(root, 'empty'));
+  /** @param {string} path @param {string} when */
+  const changedAt = (path, when) => utimes(join(root, path), new Date(when), new Date(when));
+  // the files first: a folder's own date set after them stays
+  for (const [path, when] of /** @type {const} */ ([
+    ['old/a.ts', '2026-01-01'],
+    ['new/deep/b.ts', '2026-03-01'],
+    ['mid/c.ts', '2026-02-01'],
+    ['early.md', '2026-01-05'],
+    ['late.md', '2026-03-05'],
+    ['b2.txt', '2026-02-05'],
+    ['b10.txt', '2026-02-05'],
+    ['old', '2026-04-01'],
+    ['new/deep', '2025-01-01'],
+    ['new', '2025-01-01'],
+    ['mid', '2025-01-01'],
+    ['empty', '2026-02-15'],
+  ])) await changedAt(path, when);
+
+  const listed = await listFolder(root, { ...limits, order: 'modified' });
+  const latest = await listFolder(root, { ...limits, order: 'modified', maxEntries: 4 });
+
+  assert.deepEqual(
+    { listed: listed.ok && listed.entries.map((entry) => entry.name), latest: latest.ok && [latest.entries.map((entry) => entry.name), latest.more] },
+    { listed: ['new', 'empty', 'mid', 'old', 'late.md', 'b2.txt', 'b10.txt', 'early.md'], latest: [['new', 'empty', 'mid', 'old'], true] },
+  );
+});
+
+// In a repository a folder is dated by the latest of the files git sees in it — its own and new ones — not by those it
+// ignores: what is built there anew each time dates nothing; a folder of ignored files alone goes by its own date
+test('listFolder_Should_DateFolderByFilesGitSees_NotIgnoredOnes', async () => {
+  const root = await project({ '.gitignore': 'build/\n', 'src/a.ts': '', 'docs/x.md': '', 'build/out.js': '' });
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  /** @param {string} path @param {string} when */
+  const changedAt = (path, when) => utimes(join(root, path), new Date(when), new Date(when));
+  for (const [path, when] of /** @type {const} */ ([
+    ['src/a.ts', '2026-01-01'],
+    ['docs/x.md', '2026-02-01'],
+    ['build/out.js', '2026-05-01'],
+    ['.gitignore', '2026-01-02'],
+    ['src', '2025-01-01'],
+    ['docs', '2025-01-01'],
+    ['build', '2025-01-01'],
+  ])) await changedAt(path, when);
+
+  const listed = await listFolder(root, { ...limits, order: 'modified' });
+
+  assert.deepEqual(listed.ok && listed.entries.map((entry) => entry.name), ['docs', 'src', 'build', '.gitignore']);
+});
+
+// A folder's dates found are good a while; gone stale they are given at once all the same — a tree read folder by
+// folder waits for none — while they are found anew, the new ones given then
+test('createFolderDates_Should_GiveStaleDatesAtOnce_WhileFindingThemAnew', async () => {
+  const root = await project({ 'src/a.ts': '' });
+  const file = join(root, 'src', 'a.ts');
+  await utimes(file, new Date('2026-01-01'), new Date('2026-01-01'));
+  let clock = 0;
+  const dates = createFolderDates({ now: () => clock, keptMs: 100, forgetMs: 60_000, maxFiles: 1000 });
+  /** The date of src, as the dates give it now. */
+  const dateOfSrc = async () => (await dates.newestUnder(root))(join(root, 'src'));
+
+  const first = await dateOfSrc();
+  await utimes(file, new Date('2026-03-01'), new Date('2026-03-01'));
+  clock = 50;
+  const good = await dateOfSrc();
+  clock = 500;
+  const stale = await dateOfSrc();
+  let anew = stale;
+  for (let tries = 0; tries < 100 && anew === stale; tries++) {
+    await new Promise((done) => setTimeout(done, 20));
+    anew = await dateOfSrc();
+  }
+
+  assert.deepEqual([first, good, stale, anew], [Date.parse('2026-01-01'), Date.parse('2026-01-01'), Date.parse('2026-01-01'), Date.parse('2026-03-01')]);
 });
 
 // The project's text is searched as git sees it — its files and new ones, not what it ignores — each match with its

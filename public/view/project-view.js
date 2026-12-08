@@ -11,14 +11,18 @@
 // case — upload it under a name of its own, or skip it. An upload tells how far it got as it goes, under the search: of
 // how many picked, and its share of the file's length. A download is the browser's own, into its downloads, its
 // progress told there: the page does not hold the file meanwhile, which a tablet's page could not keep for a big one.
+// The clock over the tree lists every folder in it by date modified, the latest first — the folders first still — or,
+// pressed again, by name; the page keeps the choice.
 import { isDefinition } from '../model/definitions.js';
 import { formatBytes } from '../model/format.js';
+import { builtFolders } from '../model/project.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
 /**
  * @typedef {import('../model/project.js').SearchQuery} SearchQuery
  * @typedef {import('../model/project.js').FolderListing} FolderListing
+ * @typedef {import('../model/project.js').FolderOrder} FolderOrder
  * @typedef {import('../model/project.js').SearchFound} SearchFound
  * @typedef {import('../model/project.js').Match} Match
  * @typedef {import('./file-links.js').FileTarget} FileTarget
@@ -31,9 +35,9 @@ import { icon } from './icons.js';
  *   download; saved: the name it is saved under
  * @typedef {{ kind: 'upload', name: string, existing: 'keep' | 'replace' } | { kind: 'skip' }} UploadAnswer — what to do
  *   with a file whose name is there already
- * @typedef {{ root: string, listFolder: (path: string) => Promise<FolderListing | undefined>, search: (query: SearchQuery) => Promise<SearchFound | undefined>, openFile: (target: FileTarget) => void, iconOf: import('./file-icons.js').IconOf, transfer: Transfer }} ProjectSource
+ * @typedef {{ root: string, listFolder: (path: string, order: FolderOrder) => Promise<FolderListing | undefined>, search: (query: SearchQuery) => Promise<SearchFound | undefined>, openFile: (target: FileTarget) => void, iconOf: import('./file-icons.js').IconOf, transfer: Transfer, order: { value: () => FolderOrder, choose: (order: FolderOrder) => void } }} ProjectSource
  *   — root: the project's folder, the session's; openFile: a file into the panel, at a line or not; iconOf: a file's or
- *   folder's icon; transfer: its files downloaded and uploaded
+ *   folder's icon; transfer: its files downloaded and uploaded; order: how the tree is listed, as the page keeps it
  */
 
 /** @type {Readonly<Record<string, string>>} */
@@ -57,8 +61,6 @@ const typingMs = 350;
 const aheadLevels = 2;
 /** How many folders are read ahead at most each time: a folder of very many is not read through. */
 const aheadFolders = 40;
-/** Folders of what is installed or built, opened seldom and holding very many: read when opened, not ahead. */
-const notReadAhead = new Set(['node_modules', 'bower_components', '.venv', 'venv', '__pycache__', 'obj', 'target', 'dist', 'build', '.next', '.gradle', '.idea', '.vs', 'coverage']);
 
 /**
  * @param {ProjectSource} source
@@ -69,7 +71,7 @@ const notReadAhead = new Set(['node_modules', 'bower_components', '.venv', 'venv
  *   back; select: the file shown beside the tree, marked in it; chosen: what is chosen in the project — a folder
  *   clicked, the file shown — else the project's folder
  */
-export function createProjectView({ root, listFolder, search, openFile, iconOf, transfer }, onChosen = () => undefined) {
+export function createProjectView({ root, listFolder, search, openFile, iconOf, transfer, order }, onChosen = () => undefined) {
   const separator = root.includes('\\') ? '\\' : '/';
   const field = h('input', { className: 'project-query', attrs: { type: 'search', placeholder: 'Search the project', 'aria-label': 'Search the project', enterkeyhint: 'search', autocomplete: 'off', spellcheck: 'false' } });
   const caseToggle = toggle('Aa', 'Match case');
@@ -84,8 +86,18 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
   const chosenDownload = downloadLink({ path: root, kind: 'folder', saved: `${rootName}.zip` });
   const chosenUpload = uploadButton(`Upload files into ${rootName}`, () => chosenFolder());
   const element = h('div', { className: 'project' }, [h('div', { className: 'project-search' }, [field, caseToggle, wordToggle, patternToggle]), told, picker, results, tree]);
+  // how the tree is listed: by name, or — pressed — by date modified
+  const sorting = h('button', { className: 'icon-button project-order', attrs: { type: 'button' } }, [icon('clock-down')]);
+  const showOrder = () => {
+    const byDate = order.value() === 'modified';
+    const label = byDate ? 'Listed by date modified, the latest first: list by name' : 'List by date modified, the latest first';
+    sorting.title = label;
+    sorting.setAttribute('aria-label', label);
+    sorting.setAttribute('aria-pressed', String(byDate));
+  };
+  showOrder();
   // over the tree, apart from it: the panel puts them in its head
-  const actions = h('span', { className: 'project-over' }, [chosenDownload, chosenUpload]);
+  const actions = h('span', { className: 'project-over' }, [sorting, chosenDownload, chosenUpload]);
   /** The folders open in the tree, by their paths. */
   /** @type {Set<string>} */
   const open = new Set();
@@ -282,9 +294,11 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
   const read = (folder) => {
     const already = reading.get(folder);
     if (already !== undefined) return already;
-    const asked = listFolder(folder).then((listing) => {
-      reading.delete(folder);
-      if (listing !== undefined) listings.set(folder, listing);
+    // listed as the tree is listed now: an answer listed otherwise — the order changed meanwhile — is not kept
+    const sortedAs = order.value();
+    const asked = listFolder(folder, sortedAs).then((listing) => {
+      if (reading.get(folder) === asked) reading.delete(folder);
+      if (listing !== undefined && sortedAs === order.value()) listings.set(folder, listing);
       return listing;
     });
     reading.set(folder, asked);
@@ -297,7 +311,7 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
   const listingOf = async (folder) => listings.get(folder) ?? (await read(folder));
   /**
    * Reads ahead the folders under this one not read yet, so they open at once: so many levels down, so many folders at
-   * most, none of what is installed or built.
+   * most, none of what is installed or built — opened seldom, holding very many: read when opened.
    * @param {string} folder
    */
   const readAhead = async (folder) => {
@@ -307,7 +321,7 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
       const read = await Promise.all(level.map(async (path) => ({ path, listing: await listingOf(path) })));
       // the folders take turns: one of very many does not take every place from the others
       level = takeTurns(
-        read.map(({ path, listing }) => (listing?.ok === true ? listing.entries.filter((entry) => entry.kind === 'folder' && !notReadAhead.has(entry.name)).map((entry) => childOf(path, entry.name)) : [])),
+        read.map(({ path, listing }) => (listing?.ok === true ? listing.entries.filter((entry) => entry.kind === 'folder' && !builtFolders.has(entry.name)).map((entry) => childOf(path, entry.name)) : [])),
         left,
       );
       left -= level.length;
@@ -447,6 +461,15 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
       void runSearch();
     });
   }
+
+  sorting.addEventListener('click', () => {
+    order.choose(order.value() === 'modified' ? 'name' : 'modified');
+    showOrder();
+    // what was read is listed the other way: read again, as the tree shows it now, then ahead
+    listings.clear();
+    reading.clear();
+    void readAgain([root, ...open]).then(() => readAhead(root));
+  });
 
   return {
     element,

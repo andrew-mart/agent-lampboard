@@ -9,6 +9,8 @@ import { count, isRecord, text } from './narrow.js';
  * @typedef {{ path: string, line: number, column: number, text: string }} Match — path: the file's whole; line, column:
  *   from 1; text: the line's
  * @typedef {'not-absolute' | 'not-found' | 'not-a-folder'} FolderRefusal
+ * @typedef {'name' | 'modified'} FolderOrder — how a folder's folders, then its files, are listed: by name, as a person
+ *   sorts them, or by date modified, the latest first
  * @typedef {{ ok: true, path: string, entries: FolderEntry[], more: boolean } | { ok: false, error: FolderRefusal }} FolderListing
  *   — more: the folder holds more than came
  * @typedef {{ ok: true } | { ok: false, error: 'exists', name: string } | { ok: false, error: 'too-large' | 'bad-name' | 'failed' }} UploadOutcome
@@ -17,6 +19,18 @@ import { count, isRecord, text } from './narrow.js';
  * @typedef {{ ok: true, root: string, matches: Match[], more: boolean } | { ok: false, error: FolderRefusal | 'bad-pattern' | 'no-git' }} SearchFound
  *   — more: the search stopped at its limit
  */
+
+/** Folders of what is installed or built: holding very many, opened seldom, made anew by a build. */
+export const builtFolders = new Set(['node_modules', 'bower_components', '.venv', 'venv', '__pycache__', 'obj', 'target', 'dist', 'build', '.next', '.gradle', '.idea', '.vs', 'coverage']);
+
+/**
+ * How a folder is asked to be listed: by date modified, or else by name.
+ * @param {unknown} value — /api/dir's order
+ * @returns {FolderOrder}
+ */
+export function folderOrderOf(value) {
+  return value === 'modified' ? 'modified' : 'name';
+}
 
 /**
  * The /api/dir reply; an entry that cannot be read is left out, a reply of another shape is none.

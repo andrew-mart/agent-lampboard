@@ -20,6 +20,7 @@ import { parseCheckChange } from '../public/model/checks.js';
 import { parseLaterChange } from '../public/model/later.js';
 import { parseNoteChange } from '../public/model/notes.js';
 import { parsePinChange, pinAsFound } from '../public/model/pins.js';
+import { folderOrderOf } from '../public/model/project.js';
 import { iconValue, parseIcon } from '../public/model/icon-choice.js';
 import { placeOf } from '../public/model/herdr.js';
 import { isRecord, text } from '../public/model/narrow.js';
@@ -39,7 +40,7 @@ import { editorImports, editorModuleFile, editorModuleFiles, editorModulesPrefix
 import { createFileIcons, fileIconAnswer, fileIconsManifest, fileIconsPrefix } from './file-icons.js';
 import { createTextFile, fileAt, pinnableAt, readImageFile, readTextFile, saveTextFile, wholePath } from './files.js';
 import { fileLinks } from './links.js';
-import { folderAt, listFolder, searchProject, searchTimeoutMs } from './project.js';
+import { createFolderDates, folderAt, listFolder, searchProject, searchTimeoutMs } from './project.js';
 import { createSentPrompts } from './sent-prompts.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from './transfer.js';
 import { readBranch, workTreeOf } from './git.js';
@@ -254,6 +255,8 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   /** @type {Set<string>} */
   const allowedOrigins = new Set();
   const fileIcons = createFileIcons();
+  // a folder's date — the latest file in it — found for a repository at once, kept while the tree reads its folders
+  const folderDates = createFolderDates({ now: () => Date.now(), keptMs: folderDatesKeptMs, forgetMs: folderDatesForgetMs, maxFiles: maxDatedFiles });
   /** The prompts sent under an id, so that one sent again — its reply lost on the way — is typed once. */
   const sentPrompts = createSentPrompts(sentPromptsKept);
   // a prompt Claude Code wrote down with a piece gone: Claude stopped, the prompt held whole for a page (prompt-cuts.js)
@@ -268,7 +271,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
     giveUpMs: cutWatchMs,
   });
   /** @type {Deps} */
-  const deps = { index, allowedHosts, allowedOrigins, pollMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, rewinds, transcripts, feeds, palette, herdrView, terminals, usage, system, processes, chatgptUsage, agyUsage, agyModels, agyRewound, phrases, subagentsWork, sessionStatus, isRunning, editor, fileManager, commands, vscode, instance, fileIcons, sentPrompts, promptCuts };
+  const deps = { index, allowedHosts, allowedOrigins, pollMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, rewinds, transcripts, feeds, palette, herdrView, terminals, usage, system, processes, chatgptUsage, agyUsage, agyModels, agyRewound, phrases, subagentsWork, sessionStatus, isRunning, editor, fileManager, commands, vscode, instance, fileIcons, folderDates, sentPrompts, promptCuts };
   const server = http.createServer((request, response) => {
     handle(deps, request, response).catch((error) => {
       console.error(`${request.method} ${request.url} failed`, error);
@@ -304,7 +307,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
 
 /**
  * @typedef {ReturnType<typeof createSessionIndex>} SessionIndex — Claude Code's sessions and Codex's (sessions.js)
- * @typedef {{ index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, chatgptUsage: ReadUsage, agyUsage: ReadUsage, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, seen: Seen, kept: Kept, diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
+ * @typedef {{ index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, chatgptUsage: ReadUsage, agyUsage: ReadUsage, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, seen: Seen, kept: Kept, diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
  *   instance: this run of the viewer, told apart from any other — see /api/machine; vscode: VS Code's web server
  *   behind /vscode/, none when the viewer runs none
  * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
@@ -462,7 +465,7 @@ async function handle(deps, request, response) {
     case '/api/file/image':
       return sendFileImage(url, response);
     case '/api/dir':
-      return sendFolder(url, response);
+      return sendFolder(deps, url, response);
     case '/api/search':
       return sendSearch(url, response);
     case '/api/links':
@@ -2166,12 +2169,13 @@ const maxUploadBytes = 1024 ** 3;
 const refusalStatus = { 'not-absolute': 400, 'not-a-file': 400, 'not-found': 404, 'too-large': 413, binary: 415 };
 const maxFileBytes = 2 * 1024 * 1024;
 /**
- * A project's folder for the file panel: its folders, then its files.
- * @param {URL} url — ?path=<the folder>
+ * A project's folder for the file panel: its folders, then its files — by name, or by date modified, the latest first.
+ * @param {Deps} deps
+ * @param {URL} url — ?path=<the folder>&order=name|modified
  * @param {http.ServerResponse} response
  */
-async function sendFolder(url, response) {
-  const listing = await listFolder(url.searchParams.get('path') ?? '', { home: homedir(), maxEntries: maxFolderEntries });
+async function sendFolder(deps, url, response) {
+  const listing = await listFolder(url.searchParams.get('path') ?? '', { home: homedir(), maxEntries: maxFolderEntries, order: folderOrderOf(url.searchParams.get('order')), dates: deps.folderDates });
   return sendJson(response, listing, listing.ok ? 200 : folderRefusalStatus[listing.error]);
 }
 
@@ -2205,6 +2209,12 @@ async function sendLinks(url, response) {
 const linksRefusalStatus = { 'not-absolute': 400, 'not-found': 404, 'too-large': 413, 'not-a-folder': 400 };
 
 const maxFolderEntries = 5000;
+/** How long a repository's folders' dates stay good: then they are found anew, given meanwhile as they were. */
+const folderDatesKeptMs = 5000;
+/** How long a repository's folders' dates not asked about are kept: a tree not looked at a while is found anew. */
+const folderDatesForgetMs = 10 * 60_000;
+/** How many files a folder's date is looked for among at most: beyond, the dates are as far as they got. */
+const maxDatedFiles = 100_000;
 const maxSearchMatches = 1000;
 const maxSearchChars = 1000;
 /** @type {Readonly<Record<import('./project.js').FolderRefusal, number>>} */

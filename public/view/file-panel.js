@@ -23,7 +23,7 @@ import { createPinButton } from './pin-button.js';
 
 /**
  * @typedef {import('./file-links.js').FileTarget} FileTarget
- * @typedef {Omit<import('./project-view.js').ProjectSource, 'openFile' | 'iconOf'>} ProjectSource
+ * @typedef {Omit<import('./project-view.js').ProjectSource, 'openFile' | 'iconOf' | 'order'>} ProjectSource
  * @typedef {ProjectSource & { links: (path: string) => Promise<import('../model/project.js').FileLinks | undefined> }} Project
  *   — a file's project: its folders, its search, a file's links in it
  * @typedef {{ open: (target: FileTarget) => void, follow: (target: FileTarget) => void, notesEditorChanged: () => void, showChanges: (source: Omit<import('./changes-view.js').ChangesSource, 'openFile'>) => void, showHistory: (history: ShownList) => void, showNote: (note: ShownList & { id: string, session: string, name: () => string, actions: HTMLElement }) => void, listChanged: (list: ShownList) => Promise<void>, showNotesHistory: (history: ShownList) => void, showProject: (source: ProjectSource) => void, showFolder: (path: string) => void, pinsChanged: () => void, findName: (intent: 'definition' | 'uses', name: string, path: string) => Promise<void>, close: () => void, isOpen: () => boolean, reopen: () => boolean, docs: () => readonly DocShown[], shownDoc: () => string | undefined, showDoc: (key: string) => void, forgetDoc: (key: string) => void, top: HTMLElement }} FilePanel
@@ -184,7 +184,7 @@ function remember(key, value) {
 }
 
 /**
- * @param {{ onDocs: () => void, markdownEditor: import('./file-editor.js').MakeEditor, notesEngine: import('./file-editor.js').NotesEngine, keptDocs: KeptDocs, openKeptNote: (id: string, session: string) => void, panel: HTMLElement, layout: HTMLElement, editor: import('./editor-opener.js').EditorOpener, vscode: Promise<OpenInVsCode | undefined>, fileManager: FileManager, project: (path: string) => Project, folder: (root: string) => Project, iconOf: import('./file-icons.js').IconOf, pins: import('./pin-button.js').PinFiles }} parts —
+ * @param {{ onDocs: () => void, markdownEditor: import('./file-editor.js').MakeEditor, notesEngine: import('./file-editor.js').NotesEngine, keptDocs: KeptDocs, openKeptNote: (id: string, session: string) => void, panel: HTMLElement, layout: HTMLElement, editor: import('./editor-opener.js').EditorOpener, vscode: Promise<OpenInVsCode | undefined>, fileManager: FileManager, project: (path: string) => Project, folder: (root: string) => Project, iconOf: import('./file-icons.js').IconOf, pins: import('./pin-button.js').PinFiles, folderOrder: import('./project-view.js').ProjectSource['order'] }} parts —
  *   folder: a folder linked, as a project of its own; vscode: none when the viewer runs no VS Code; fileManager: the
  *   file shown in its folder, from a browser on the viewer's computer;
  *   editor: opens the file at its line in the editor of the viewer's computer, from a browser there; project: the
@@ -192,10 +192,11 @@ function remember(key, value) {
  *   markdownEditor: a markdown file edited as a note is, in the notes' editor (markdown-file-editor.js); notesEngine: the
  *   notes' editor switched over such a file — notesEditorChanged makes it anew; keptDocs: the documents put away, kept
  *   over a reload; openKeptNote: a note kept, opened again by the page — it shows it in the panel; onDocs: its
- *   documents changed, or it was opened or put away — the dock under the feed drawn anew
+ *   documents changed, or it was opened or put away — the dock under the feed drawn anew; folderOrder: how the projects'
+ *   trees are listed — by name, or by date modified — as the page keeps it
  * @returns {FilePanel}
  */
-export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs, openKeptNote, panel, layout, editor, vscode, fileManager, project, folder, iconOf, pins }) {
+export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs, openKeptNote, panel, layout, editor, vscode, fileManager, project, folder, iconOf, pins, folderOrder }) {
   const name = h('div', { className: 'panel-name' });
   /** What the panel shows, at the head of its title: the file's icon, or the list's */
   const headIcon = h('span', { className: 'panel-icon' }, [icon('read')]);
@@ -668,7 +669,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   /** @param {ProjectSource} source */
   const projectViewOf = (source) => {
     // the pin over the tree pins what is chosen in it
-    const view = createProjectView({ ...source, openFile: openFromList, iconOf }, () => {
+    const view = createProjectView({ ...source, openFile: openFromList, iconOf, order: folderOrder }, () => {
       if (showingList && listing !== undefined && listing.element === view.element) showPinOf(listing);
     });
     projectShown = { root: source.root, view };

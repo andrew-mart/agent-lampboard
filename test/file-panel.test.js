@@ -72,6 +72,7 @@ function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undef
     vscode,
     pins,
     fileManager,
+    folderOrder: { value: () => 'name', choose: () => undefined },
     // a folder linked: its files, with nothing in them
     folder: (root) => ({ root, listFolder: async (path) => ({ ok: true, path, entries: [], more: false }), search: async () => undefined, links: async () => undefined, transfer: noTransfer }),
     // an icon that tells what it was asked for

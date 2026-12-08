@@ -4,7 +4,8 @@
 // files minded all the same. A search stops at so many matches, and says there were more.
 import { spawn } from 'node:child_process';
 import { readdir, stat } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { builtFolders } from '../public/model/project.js';
 
 /**
  * @typedef {{ text: string, mode: 'text' | 'regex', caseSensitive: boolean, wholeWord: boolean }} SearchQuery
@@ -14,6 +15,9 @@ import { isAbsolute, join } from 'node:path';
  * @typedef {'not-absolute' | 'not-found' | 'not-a-folder'} FolderRefusal
  * @typedef {{ ok: true, path: string, entries: FolderEntry[], more: boolean } | { ok: false, error: FolderRefusal }} FolderListing
  * @typedef {{ ok: true, root: string, matches: Match[], more: boolean } | { ok: false, error: FolderRefusal | 'bad-pattern' | 'no-git' }} SearchOutcome
+ * @typedef {{ newestUnder: (folder: string) => Promise<(path: string) => number | undefined> }} FolderDates — the latest
+ *   file's date under each folder in a folder, as found a while ago or now (createFolderDates); none for a folder with
+ *   no file in it
  */
 
 /** A match's line longer than this is cut around the match. */
@@ -23,12 +27,14 @@ export const searchTimeoutMs = 20_000;
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
 /**
- * A folder's folders, then its files, each by name as a person sorts them; git's own folder left out.
+ * A folder's folders, then its files, each by name as a person sorts them — or by date modified, the latest first: a
+ * folder by the latest file in it (dates), one with no file in it by its own date; git's own folder left out. Only so
+ * many: the first as sorted.
  * @param {string} requested — an absolute path, or a path from the home folder (~/…)
- * @param {{ home: string, maxEntries: number }} options
+ * @param {{ home: string, maxEntries: number, order: import('../public/model/project.js').FolderOrder, dates: FolderDates }} options
  * @returns {Promise<FolderListing>}
  */
-export async function listFolder(requested, { home, maxEntries }) {
+export async function listFolder(requested, { home, maxEntries, order, dates }) {
   const folder = await folderAt(requested, home);
   if (!folder.ok) return folder;
   const dirents = await readdir(folder.path, { withFileTypes: true });
@@ -41,8 +47,184 @@ export async function listFolder(requested, { home, maxEntries }) {
         return isFolder === undefined ? [] : [{ name: dirent.name, kind: isFolder ? /** @type {const} */ ('folder') : /** @type {const} */ ('file') }];
       }),
   );
-  const sorted = entries.flat().sort((a, b) => (a.kind === b.kind ? names.compare(a.name, b.name) : a.kind === 'folder' ? -1 : 1));
+  const sorted = order === 'modified' ? await latestFirst(folder.path, entries.flat(), await dates.newestUnder(folder.path)) : entries.flat().sort((a, b) => foldersFirst(a, b) || names.compare(a.name, b.name));
   return { ok: true, path: folder.path, entries: sorted.slice(0, maxEntries), more: sorted.length > maxEntries };
+}
+
+/**
+ * A folder's entries, its folders first, each the latest changed first — a folder by the latest file in it, one with no
+ * file in it by its own date — those changed at once by name; one gone from the disk meanwhile left out.
+ * @param {string} folder
+ * @param {readonly FolderEntry[]} entries — its
+ * @param {(path: string) => number | undefined} newestIn — the latest file's date in a folder there
+ * @returns {Promise<FolderEntry[]>}
+ */
+async function latestFirst(folder, entries, newestIn) {
+  const dated = await Promise.all(
+    entries.map(async (entry) => {
+      const path = join(folder, entry.name);
+      const found = await stat(path).catch(() => undefined);
+      if (found === undefined) return [];
+      const inside = entry.kind === 'folder' ? newestIn(path) : undefined;
+      return [{ entry, modified: inside === undefined ? found.mtimeMs : inside }];
+    }),
+  );
+  return dated
+    .flat()
+    .sort((a, b) => foldersFirst(a.entry, b.entry) || b.modified - a.modified || names.compare(a.entry.name, b.entry.name))
+    .map(({ entry }) => entry);
+}
+
+/**
+ * @param {FolderEntry} a
+ * @param {FolderEntry} b
+ * @returns {number} — a folder before a file, two of a kind as they are
+ */
+function foldersFirst(a, b) {
+  return a.kind === b.kind ? 0 : a.kind === 'folder' ? -1 : 1;
+}
+
+/**
+ * The latest file's date under each folder: in a repository, of the files git sees — its own and new ones, not those
+ * it ignores — found for the whole repository at once; outside one, of the files under the folder asked about, but in
+ * what is installed or built. Found once, then kept: gone stale they are given at once all the same while they are
+ * found anew — a tree read folder by folder waits for the first look only; not asked about a long while, forgotten. So
+ * many files at most — beyond, the dates are as far as they got.
+ * @param {{ now: () => number, keptMs: number, forgetMs: number, maxFiles: number }} parts — keptMs: how long dates
+ *   found stay good; forgetMs: how long dates not found anew are kept
+ * @returns {FolderDates}
+ */
+export function createFolderDates({ now, keptMs, forgetMs, maxFiles }) {
+  /**
+   * What is known of the folders under a folder looked through — a repository's top, or a folder outside one, as given:
+   * the dates found last, and when; the look finding them now, if one does.
+   */
+  /** @type {Map<string, { top: string, last: { at: number, newest: ReadonlyMap<string, number> } | undefined, looking: Promise<ReadonlyMap<string, number>> | undefined }>} */
+  const known = new Map();
+  /** @param {string} top @returns {Promise<ReadonlyMap<string, number>>} */
+  const lookThrough = (top) => {
+    const key = folderKey(top);
+    const last = known.get(key)?.last;
+    const looking = filesUnder(top, maxFiles).then((files) => newestByFolder(top, files));
+    known.set(key, { top, last, looking });
+    void looking.then(
+      (newest) => known.set(key, { top, last: { at: now(), newest }, looking: undefined }),
+      () => known.set(key, { top, last, looking: undefined }),
+    );
+    return looking;
+  };
+  return {
+    async newestUnder(folder) {
+      const key = folderKey(folder);
+      for (const [under, { last, looking }] of known) if (looking === undefined && (last === undefined || now() - last.at >= forgetMs)) known.delete(under);
+      // what is known under this folder, or under one it is in
+      const kept = [...known.entries()].find(([under]) => key === under || key.startsWith(`${under}${sep(under)}`))?.[1];
+      if (kept?.last !== undefined) {
+        if (now() - kept.last.at >= keptMs && kept.looking === undefined) void lookThrough(kept.top);
+        const newest = kept.last.newest;
+        return (path) => newest.get(folderKey(path));
+      }
+      const newest = await (kept?.looking ?? lookThrough((await repositoryTop(folder)) ?? folder));
+      return (path) => newest.get(folderKey(path));
+    },
+  };
+}
+
+/**
+ * @param {string} path
+ * @returns {string} — a folder's path as dates are kept by it: whole, its slashes as the system's, one case on Windows
+ */
+function folderKey(path) {
+  const whole = resolve(path);
+  return process.platform === 'win32' ? whole.toLowerCase() : whole;
+}
+
+/** @param {string} key @returns {string} — the separator in it */
+function sep(key) {
+  return key.includes('\\') ? '\\' : '/';
+}
+
+/**
+ * The top of the repository a folder is in.
+ * @param {string} folder
+ * @returns {Promise<string | undefined>} — none outside one, or with no git
+ */
+async function repositoryTop(folder) {
+  const said = await gitSays(folder, ['rev-parse', '--show-toplevel']);
+  const top = said?.trim();
+  return top === undefined || top === '' ? undefined : top;
+}
+
+/**
+ * The files under a folder: in a repository those git sees, its own and new ones; outside one all, but in what is
+ * installed or built; so many at most.
+ * @param {string} top
+ * @param {number} maxFiles
+ * @returns {Promise<string[]>} — their whole paths
+ */
+async function filesUnder(top, maxFiles) {
+  const listed = await gitSays(top, ['ls-files', '-co', '--exclude-standard', '-z']);
+  if (listed !== undefined) return listed.split('\0').filter((path) => path !== '').slice(0, maxFiles).map((path) => join(top, path));
+  /** @type {string[]} */
+  const files = [];
+  /** @param {string} folder */
+  const walk = async (folder) => {
+    const dirents = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    for (const dirent of dirents) {
+      if (files.length >= maxFiles) return;
+      if (dirent.isDirectory()) {
+        if (dirent.name !== '.git' && !builtFolders.has(dirent.name)) await walk(join(folder, dirent.name));
+      } else if (dirent.isFile()) files.push(join(folder, dirent.name));
+    }
+  };
+  await walk(top);
+  return files;
+}
+
+/**
+ * The latest file's date under each folder under the top, the top too.
+ * @param {string} top
+ * @param {readonly string[]} files — under it, whole paths
+ * @returns {Promise<ReadonlyMap<string, number>>} — by folderKey
+ */
+async function newestByFolder(top, files) {
+  /** @type {Map<string, number>} */
+  const newest = new Map();
+  const topKey = folderKey(top);
+  for (let at = 0; at < files.length; at += statsAtOnce) {
+    const dated = await Promise.all(files.slice(at, at + statsAtOnce).map(async (file) => ({ file, found: await stat(file).catch(() => undefined) })));
+    for (const { file, found } of dated) {
+      if (found === undefined) continue;
+      // every folder it is in, up to the top
+      for (let folder = dirname(file); ; folder = dirname(folder)) {
+        const key = folderKey(folder);
+        const known = newest.get(key);
+        if (known === undefined || known < found.mtimeMs) newest.set(key, found.mtimeMs);
+        if (key === topKey || relative(topKey, key).startsWith('..') || dirname(folder) === folder) break;
+      }
+    }
+  }
+  return newest;
+}
+
+/** How many files are looked at at once for their dates. */
+const statsAtOnce = 2048;
+
+/**
+ * What git prints for a command in a folder.
+ * @param {string} dir
+ * @param {readonly string[]} args
+ * @returns {Promise<string | undefined>} — none when it fails: not a repository, no git
+ */
+function gitSays(dir, args) {
+  return new Promise((done) => {
+    const child = spawn('git', ['-c', 'safe.directory=*', '-c', 'core.quotepath=off', '--no-optional-locks', ...args], { cwd: dir, windowsHide: true });
+    /** @type {Buffer[]} */
+    const out = [];
+    child.stdout.on('data', (chunk) => out.push(chunk));
+    child.on('error', () => done(undefined));
+    child.on('close', (code) => done(code === 0 ? Buffer.concat(out).toString('utf8') : undefined));
+  });
 }
 
 /**
