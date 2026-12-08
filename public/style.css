@@ -13862,8 +13862,13 @@ a.file-link:hover {
     transform: none;
   }
 
+  /* At the top of the screen, iOS 26's Home Screen app blurs what lies under the status bar and some way below it —
+     unless a box stuck there across the width, its background solid, gives the status bar its colour (WebKit's
+     fixed container edges). What stands there does: the list here, a session's or terminal's header (.session-head);
+     neither moves, nothing scrolling under it. */
   :root[data-view="list"] .sidebar {
-    position: static;
+    position: sticky;
+    top: 0;
     width: auto;
     border-right: 0;
     box-shadow: none;
@@ -13918,7 +13923,10 @@ a.file-link:hover {
    * Header: the session list's button, the title and the actions on the first row; the facts across the whole width
    * on the second; the folder and the cost only in the details.
    */
+  /* stuck at the top, solid: iOS 26 colours the status bar with it, not blurring the header (.sidebar above) */
   .session-head {
+    position: sticky;
+    top: 0;
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
       "lead title actions"
