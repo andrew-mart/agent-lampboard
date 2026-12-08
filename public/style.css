@@ -487,9 +487,31 @@ button {
   background: linear-gradient(in oklab 90deg, var(--used-start) 0%, var(--used-end) calc(var(--elapsed) * 1% - var(--blend)), var(--gap-start) var(--blended), var(--gap-end) calc(var(--at-use) + var(--narrowing) * 0.45), var(--border) calc(var(--at-use) + var(--narrowing) * 0.9));
 }
 
+/* as wide for every share — 100% too — and for a window not counted: the rows' windows stand one above the other */
 .usage-percent {
-  min-width: 3ch;
+  min-width: 4.4ch;
   color: var(--text-2);
+}
+
+/* A window's meters drawn flat (usage-folds.js), on every row: each stretch one colour, edged hard — what is used blue,
+   the spare room green, the overspent red — one height all along, no glow. */
+.usage-rows[data-flat~='5h'] .usage-meter[data-window='5h'] .usage-glow,
+.usage-rows[data-flat~='7d'] .usage-meter[data-window='7d'] .usage-glow,
+.usage-rows[data-flat~='5h'] .usage-meter[data-window='5h'][data-gap='spare'] .usage-line::after,
+.usage-rows[data-flat~='7d'] .usage-meter[data-window='7d'][data-gap='spare'] .usage-line::after {
+  display: none;
+}
+
+.usage-rows[data-flat~='5h'] .usage-meter[data-window='5h'] .usage-line::before,
+.usage-rows[data-flat~='7d'] .usage-meter[data-window='7d'] .usage-line::before {
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--used-end) 0 var(--at-use), var(--gap-end) var(--at-use) calc(var(--elapsed) * 1%), var(--border) calc(var(--elapsed) * 1%));
+  mask: linear-gradient(transparent 1.5px, #000 1.5px 7.5px, transparent 7.5px);
+}
+
+.usage-rows[data-flat~='5h'] .usage-meter[data-window='5h'][data-gap='over'] .usage-line::before,
+.usage-rows[data-flat~='7d'] .usage-meter[data-window='7d'][data-gap='over'] .usage-line::before {
+  background: linear-gradient(90deg, var(--used-end) 0 calc(var(--elapsed) * 1%), var(--gap-end) calc(var(--elapsed) * 1%) var(--at-use), var(--border) var(--at-use));
 }
 
 .usage-meter[data-gap='over'] .usage-percent {

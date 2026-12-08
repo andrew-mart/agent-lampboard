@@ -2247,7 +2247,7 @@ function showUsage(badge, usage, agent) {
     return element;
   });
   badge.replaceChildren(...(agent === undefined ? [] : [h('span', { className: 'usage-agent' }, [agentMark(agent)])]), ...meters);
-  const hint = 'A click on a meter folds its lines to the percent, on every row; another unfolds them';
+  const hint = 'A click on a meter draws its lines flat, on every row; another folds them to the percent; a third brings them back';
   badge.title = `${named === undefined ? title : `${named}\n${title}`}\n${hint}`;
 }
 
