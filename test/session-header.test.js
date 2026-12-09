@@ -137,6 +137,27 @@ test('sessionHeader_Should_CopyWholeSessionId_FromDetails', async (t) => {
   assert.deepEqual(copied, ['675eea90-5475-430f-ad4a-86e0de5c27cb']);
 });
 
+// The folder is copied whole from the details, beside it — a session's and a terminal's alike
+test('headers_Should_CopyWholeFolder_FromDetails', async (t) => {
+  /** @type {string[]} */
+  const copied = [];
+  Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText: async (/** @type {string} */ text) => void copied.push(text) }, configurable: true });
+  t.after(() => Reflect.deleteProperty(globalThis.navigator, 'clipboard'));
+  const session = createSessionHeader({ agent: 'claude', sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb', place: { title: undefined, cwd: 'D:/dev/shop' }, currentBranch: async () => undefined, tables: { value: () => 'default', choose: () => undefined }, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [] });
+  t.after(session.dispose);
+  const pane = createPaneHeader({ paneId: 'w2:p4', title: 'web · deploy', folder: 'D:\\web\\api', status: 'unknown', currentBranch: async () => undefined, leading: window.document.createElement('div'), navigation: [], folds: [], tools: [], rare: [], rareOpeners: [], details: [], going: window.document.createElement('span') });
+  t.after(pane.dispose);
+
+  for (const header of [session, pane]) {
+    const copy = header.element.querySelector('.head-details button[aria-label="Copy the folder"]');
+    assert.ok(copy instanceof window.HTMLButtonElement, 'no copy beside the folder');
+    copy.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  assert.deepEqual(copied, ['D:/dev/shop', 'D:\\web\\api']);
+});
+
 // Beside the id, a reference to the session naming its agent is copied — for a session of another agent to be told of
 // it: "claude code <id>", "codex <id>", "agy <id>"
 test('sessionHeader_Should_CopyReferenceNamingSessionsAgent_FromDetails', async (t) => {

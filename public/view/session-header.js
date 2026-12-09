@@ -244,7 +244,7 @@ export function createPaneHeader({ paneId, title: initialTitle, folder: initialF
     frame.facts.replaceChildren(...chips, frame.detailsToggle, going);
     /** @type {[string, (string | HTMLElement)[]][]} */
     const rows = [];
-    if (cwd !== undefined) rows.push(['Folder', [h('code', { text: cwd })]]);
+    if (cwd !== undefined) rows.push(['Folder', folderDetail(cwd)]);
     if (branch !== undefined) rows.push(['Branch', [h('code', { text: branch })]]);
     rows.push(['Pane', [h('code', { text: paneId })]]);
     frame.details.replaceChildren(...rows.flatMap(([label, value]) => [h('dt', { text: label }), h('dd', {}, value)]), ...ownRows);
@@ -363,15 +363,15 @@ function ring(share) {
 }
 
 /**
- * The details: full path, branch, model, context used and left, cost, the session's id — and a reference to the
- * session naming its agent.
+ * The details: full path — copied from beside it — branch, model, context used and left, cost, the session's id — and a
+ * reference to the session naming its agent.
  * @param {Facts & { agent: import('../model/composer.js').Agent }} facts — agent: whose session it is
  * @returns {HTMLElement[]}
  */
 function detailRows({ sessionId, agent, cwd, branch, meta, gauge }) {
   /** @type {[string, (string | HTMLElement)[]][]} */
   const rows = [];
-  if (cwd !== undefined) rows.push(['Folder', [h('code', { text: cwd })]]);
+  if (cwd !== undefined) rows.push(['Folder', folderDetail(cwd)]);
   if (branch !== undefined) rows.push(['Branch', [h('code', { text: branch })]]);
   if (meta.model !== undefined) rows.push(['Model', [`${modelName(meta.model)}${meta.effort === undefined ? '' : ` · effort ${meta.effort}`}`]]);
   if (gauge !== undefined) rows.push(['Context', contextDetail(gauge)]);
@@ -389,7 +389,17 @@ function detailRows({ sessionId, agent, cwd, branch, meta, gauge }) {
 const referenceNames = { claude: 'claude code', codex: 'codex', agy: 'agy' };
 
 /**
- * Copies a text — the session's id, a reference to the session — telling it on hover; a tick for a moment once copied.
+ * A folder in the details, whole, and beside it the button that copies it.
+ * @param {string} folder
+ * @returns {HTMLElement[]}
+ */
+function folderDetail(folder) {
+  return [h('code', { text: folder }), copyButton({ text: folder, label: 'Copy the folder', shown: 'copy' })];
+}
+
+/**
+ * Copies a text — the session's id, a reference to the session, a folder — telling it on hover; a tick for a moment once
+ * copied.
  * @param {{ text: string, label: string, shown: 'copy' | 'links' }} what — label: what it does; shown: its icon
  */
 function copyButton({ text, label, shown }) {
