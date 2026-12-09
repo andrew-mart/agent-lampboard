@@ -193,6 +193,12 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* What is selected — in the feed, a box, a panel — marked as the editors mark it: the accent, thinned, under the text in
+   its own colour. The browser's own mark is pale on the dark theme: the light text was lost on it */
+::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
 [hidden] {
   display: none !important;
 }
