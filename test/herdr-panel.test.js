@@ -311,6 +311,23 @@ test('tabBar_Should_NameOpenTab_OnKey', async () => {
   assert.deepEqual({ named, boxes: bar.element.querySelectorAll('input.herdr-tab-name').length, asked }, { named: 'notes', boxes: 0, asked: [['rename', 'w2:t3', 'docs']] });
 });
 
+// Alt+T opens a new tab's form beside the open tab as "+" does — the page hands the key to the bar: Enter there starts
+// Claude Code beside it; while the open tab is being named, nothing opens
+test('tabBar_Should_OpenNewTabForm_OnKey', async () => {
+  const { bar, asked } = barAboveSession('s3');
+
+  bar.addTabBeside();
+  const box = bar.element.querySelector('input.herdr-tab-new-name');
+  assert.ok(box instanceof window.HTMLInputElement, 'no form for a new tab');
+  box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+  await settled();
+  bar.nameOpenTab();
+  bar.addTabBeside();
+  const whileNaming = bar.element.querySelectorAll('input.herdr-tab-new-name').length;
+
+  assert.deepEqual({ asked, whileNaming }, { asked: [['create', 'w2:t3', 'claude', undefined], ['open', '#/pane/w2:p9']], whileNaming: 0 });
+});
+
 // The open tab's buttons duplicate it too: herdr's copy of it opens — its session forked — and the page goes to it; a
 // copy herdr did not open is told beside the buttons, the page staying where it is
 test('tabBar_Should_DuplicateOpenTab_And_GoToItsCopy', async () => {

@@ -1088,6 +1088,9 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
   /** Names the open tab as drawn last, as its ✎ does; none while no tab is open. */
   /** @type {(() => void) | undefined} */
   let nameOpen;
+  /** Opens a new tab's form beside the open tab as drawn last, as "+" does; none while no tab is open. */
+  /** @type {(() => void) | undefined} */
+  let addBeside;
 
   const finish = () => {
     busy = false;
@@ -1461,6 +1464,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
       shown = look;
       element.hidden = place === undefined;
       nameOpen = undefined;
+      addBeside = undefined;
       if (place === undefined) {
         element.replaceChildren();
         return;
@@ -1495,8 +1499,10 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
         closing.addEventListener('click', () => startClosing(actions, tab, place.workspace.tabs));
         return [chip, actions];
       });
-      const adding = h('button', { className: 'icon-button herdr-tab-new', title: 'New tab', attrs: { type: 'button', 'aria-label': 'New tab' } }, [icon('plus')]);
-      adding.addEventListener('click', () => startAdding(adding, place.tab));
+      const adding = h('button', { className: 'icon-button herdr-tab-new', title: 'New tab beside this one (Alt+T)', attrs: { type: 'button', 'aria-label': 'New tab' } }, [icon('plus')]);
+      const besideOpen = () => startAdding(adding, place.tab);
+      addBeside = besideOpen;
+      adding.addEventListener('click', besideOpen);
       strip.replaceChildren(h('span', { className: 'herdr-chip-workspace' }, [...workspaceIconButton(place.workspace), workspaceName(place.workspace)]), ...chips, adding);
       element.replaceChildren(strip, corner);
       element.querySelector('.herdr-chip.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -1504,6 +1510,13 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     /** Names the open tab, as its ✎ does — F2 on the page; while a tab is being named, closed or dragged, nothing. */
     nameOpenTab() {
       if (!busy) nameOpen?.();
+    },
+    /**
+     * Opens a new tab's form beside the open tab, as "+" does — Alt+T on the page; while a tab is being named, added,
+     * closed or dragged, nothing.
+     */
+    addTabBeside() {
+      if (!busy) addBeside?.();
     },
     /** Drawn again as herdr was told last: what the open tab goes on with comes with the session list and its history. */
     refresh() {

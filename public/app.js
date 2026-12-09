@@ -353,6 +353,12 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     page.nameOpenTab();
   }
+  // Alt+T opens a new tab beside the open one, the prompt's box in focus too — by the key's place: Alt+Е too; a
+  // terminal's programs keep the key (readline's transpose-words)
+  if (event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey && event.code === 'KeyT' && !(event.target instanceof Element && event.target.closest('.terminal-view') !== null)) {
+    event.preventDefault();
+    page.addTabBeside();
+  }
   // Ctrl+Q — one hand, at the keyboard's left — keeps the open agent's lamp lit to come back to, or lets it go out; by
   // the key's place: Ctrl+Й too
   if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.code === 'KeyQ' && !(event.target instanceof Element && event.target.closest('.terminal-view') !== null)) {
@@ -1631,6 +1637,10 @@ function createPage() {
     /** Names the open herdr tab, as its ✎ does: the page's F2. */
     nameOpenTab() {
       tabBar.nameOpenTab();
+    },
+    /** Opens a new herdr tab's form beside the open one, as "+" does: the page's Alt+T. */
+    addTabBeside() {
+      tabBar.addTabBeside();
     },
     /**
      * The session list saved the last time the viewer answered, shown at once as the page opens, and the session the
