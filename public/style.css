@@ -404,8 +404,9 @@ button {
 }
 
 /* the gap's colour follows the pace (app.js: --pace, percent points the use lags behind the time, below 0 ahead of it):
-   green with room to spare, yellow as the use catches the time up, red once it is well ahead. Spare is room not used
-   yet, not part of the bar: pale — the overspent red is used, as bright as the blue */
+   green with room to spare, yellow as the use catches the time up, turning smoothly red as it runs ahead — wholly red 30
+   points ahead: the overspends a window sees stay told apart. Spare is room not used yet, not part of the bar: pale —
+   the overspent red is used, as bright as the blue */
 .usage-meter[data-gap='spare'] {
   --greenness: clamp(0, calc(var(--pace, 0) / 20), 1);
   --gap-start: oklch(from color-mix(in oklch, #6ee7b7 calc(var(--greenness) * 100%), #fde047) calc(l * var(--usage-room-lightness)) calc(c * var(--usage-room-chroma)) h / var(--usage-room-alpha));
@@ -415,7 +416,7 @@ button {
 .usage-meter[data-gap='over'] {
   --used: var(--gap-to, 0);
   --elapsed: var(--fill, 0);
-  --redness: clamp(0, calc(var(--pace, 0) / -15), 1);
+  --redness: clamp(0, calc(var(--pace, 0) / -30), 1);
   --gap-start: color-mix(in oklch, #fb7185 calc(var(--redness) * 100%), #fde047);
   --gap-end: color-mix(in oklch, #dc2626 calc(var(--redness) * 100%), #eab308);
 }
