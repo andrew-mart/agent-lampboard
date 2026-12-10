@@ -119,8 +119,8 @@ test('notePanel_Should_ShowNoteInItsEditor_SavingWhatIsTyped', () => {
   assert.deepEqual({ title: panel.name(), shown: editor.element.textContent, asked }, { title: 'Plan', shown: plan.text, asked: [['edit', 'n3', '# Plan\n- check the build and the deploy']] });
 });
 
-// The note is named in a field above it: empty, its first line standing in, while it has none; the name is saved a
-// second after the typing stops — at once on Enter, which goes on to the note, or when the field is left
+// The note is named in a field above it: its first line there, while it has no name; the name is saved a second after
+// the typing stops — at once on Enter, which goes on to the note, or when the field is left
 test('notePanel_Should_NameNoteInFieldAboveIt_SavedAsItIsTyped', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { asked, editor, field } = noteOpen();
@@ -140,7 +140,49 @@ test('notePanel_Should_NameNoteInFieldAboveIt_SavedAsItIsTyped', (t) => {
 
   assert.deepEqual(
     { offered, typing, asked, onToNote: editor.focused },
-    { offered: ['', 'Plan'], typing: [], asked: [['rename', 'n3', 'Week'], ['rename', 'n3', 'Week plan'], ['rename', 'n3', 'Week plan, v2']], onToNote: true },
+    { offered: ['Plan', ''], typing: [], asked: [['rename', 'n3', 'Week'], ['rename', 'n3', 'Week plan'], ['rename', 'n3', 'Week plan, v2']], onToNote: true },
+  );
+});
+
+// While the note has no name, the field holds its first line — its first heading, as a note mostly starts — as the name,
+// following it as the note is typed or comes again, and the first line left as it stands saves no name; a name typed over
+// it is the note's own, the first line changing under it; the field emptied gives the note no name, its first line back
+test('notePanel_Should_FillNameWithFirstLine_FollowingItUntilNamedByHand', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { panel, asked, editor, field, kept } = noteOpen();
+  /** @param {string} value */
+  const type = (value) => {
+    field().value = value;
+    field().dispatchEvent(new window.Event('input', { bubbles: true }));
+    field().dispatchEvent(new window.FocusEvent('blur'));
+    return field().value;
+  };
+
+  editor.save?.('# Release plan\n- check the build');
+  const typedInNote = field().value;
+  kept.now = { ...plan, text: '## Release on **Friday**' };
+  await panel.reload();
+  const cameAgain = field().value;
+  const leftAsItStands = type('Release on Friday');
+  const named = type('Friday');
+  editor.save?.('# Release moved to Monday');
+  const namedThen = field().value;
+  const emptied = type('');
+
+  assert.deepEqual(
+    { typedInNote, cameAgain, leftAsItStands, named, namedThen, emptied, renamed: asked.filter(([what]) => what === 'rename') },
+    {
+      typedInNote: 'Release plan',
+      cameAgain: 'Release on Friday',
+      leftAsItStands: 'Release on Friday',
+      named: 'Friday',
+      namedThen: 'Friday',
+      emptied: 'Release moved to Monday',
+      renamed: [
+        ['rename', 'n3', 'Friday'],
+        ['rename', 'n3', ''],
+      ],
+    },
   );
 });
 

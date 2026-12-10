@@ -1,6 +1,6 @@
 // @ts-check
 // A note in the side panel, the whole of it — opened from its name among the notes, or written new: its name in a field
-// above it, the note in its editor (note-editor.js), always there to be typed in — what is typed, and the name, saved as
+// above it — its first line there, following it, while it has none — the note in its editor (note-editor.js), always there to be typed in — what is typed, and the name, saved as
 // they go; its buttons in the panel's head, in one row with ↻ and ×: ↶ and ↷, the notes' editor switched — a live
 // preview, as Obsidian has it, or blocks, as Notion has them — its source, the fallback, and the bin, which removes it
 // once ✓ confirms; and the button that saves it to a file, in the session's folder under its name unless another path
@@ -40,31 +40,50 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   }
   const id = first.id;
   const field = h('input', { className: 'note-panel-name', attrs: { type: 'text', 'aria-label': 'Name — its first line names the note if none', autocomplete: 'off', spellcheck: 'false' } });
-  field.value = first.name ?? '';
-  field.placeholder = placeholderOf(first);
-  const editor = editorOf({ text: first.text, save: (text) => edit(id, text) });
+  /** The note's first line, which names it while it has no name (noteTitle): its first heading, as a note mostly starts. */
+  let firstLine = noteTitle(first.text);
+  /** The name as last saved — empty for none: the field differs from it while a save waits. */
+  let savedName = first.name ?? '';
+  /** The field shows the note's name — its first line while it has none — unless it is being typed in. */
+  const showName = () => {
+    if (window.document.activeElement === field || waiting !== undefined) return;
+    field.value = savedName === '' ? firstLine : savedName;
+    field.placeholder = firstLine === '' ? 'Its first line, if no name' : '';
+  };
+  const editor = editorOf({
+    text: first.text,
+    save: (text) => {
+      edit(id, text);
+      firstLine = noteTitle(text);
+      showName();
+    },
+  });
   /** The note saved to a file: the path, Save, and what came of it, between the name and the note while it is asked. */
   const filing = h('div', { className: 'note-file', attrs: { hidden: '' } });
   /** The note put on another desk: the desks around but the session's, under the name while they are asked. */
   const desking = h('div', { className: 'note-desks', attrs: { hidden: '' } });
   element.replaceChildren(field, filing, desking, editor.element);
 
-  /** The name as last saved: the field differs from it while a save waits. */
-  let savedName = field.value;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let waiting;
+  showName();
   const saveName = () => {
     clearTimeout(waiting);
     waiting = undefined;
-    if (field.value === savedName) return;
-    savedName = field.value;
-    rename(id, field.value);
+    // the first line left as it stands, or nothing, is no name of the note's own: the first line goes on naming it
+    const name = field.value.trim() === '' || field.value.trim() === firstLine ? '' : field.value;
+    if (name === savedName) return;
+    savedName = name;
+    rename(id, name);
   };
   field.addEventListener('input', () => {
     clearTimeout(waiting);
     waiting = setTimeout(saveName, saveAfter);
   });
-  field.addEventListener('blur', saveName);
+  field.addEventListener('blur', () => {
+    saveName();
+    showName();
+  });
   field.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     // the name given, on to what the note says
@@ -194,11 +213,9 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
         return;
       }
       editor.show(now.text);
-      field.placeholder = placeholderOf(now);
-      if (window.document.activeElement !== field && field.value === savedName) {
-        field.value = now.name ?? '';
-        savedName = field.value;
-      }
+      firstLine = noteTitle(now.text);
+      if (window.document.activeElement !== field && waiting === undefined) savedName = now.name ?? '';
+      showName();
     },
     summary() {
       const now = note();
@@ -218,16 +235,6 @@ const fileRefusals = {
   'read-only': 'The viewer may not write there.',
   failed: 'The viewer did not answer.',
 };
-
-/**
- * What names the note while its field is empty: its first line.
- * @param {Note} note
- * @returns {string}
- */
-function placeholderOf(note) {
-  const title = noteTitle(note.text);
-  return title === '' ? 'Its first line, if no name' : title;
-}
 
 /** A note opened that is gone already. @returns {HTMLElement} */
 function gone() {
