@@ -735,9 +735,10 @@ test('renameWorkspace_And_closeWorkspace_Should_ChangeWorkspaceInHerdr', async (
   assert.deepEqual({ outcomes, changes: herdr.changes }, { outcomes: [{ ok: true }, { ok: false, error: 'empty' }, { ok: true }, { ok: false, error: 'failed' }], changes: ['workspace rename w2 shop front', 'workspace close w2'] });
 });
 
-// A new tab opens beside the one it is asked from — its workspace, its folder — under the name it is given, and the page
-// goes to it; for Claude Code the command the viewer was told to start it with is typed into it
-test('createTab_Should_OpenTabBesideOne_And_StartClaudeWithItsCommand', async () => {
+// A new tab opens beside the one it is asked from — right after it among its workspace's tabs, in its folder — under
+// the name it is given, and the page goes to it; for Claude Code the command the viewer was told to start it with is
+// typed into it
+test('createTab_Should_OpenTabRightAfterOne_And_StartClaudeWithItsCommand', async () => {
   const herdr = tabsHerdr();
   const view = await tabsView(herdr, 'claude-fast');
   await view.layout();
@@ -745,14 +746,14 @@ test('createTab_Should_OpenTabBesideOne_And_StartClaudeWithItsCommand', async ()
   const outcomes = [await view.createTab('w2:t1', 'shell', undefined, undefined), await view.createTab('w2:t1', 'claude', '  slow  tests ', undefined)];
 
   assert.deepEqual(
-    { outcomes, changes: herdr.changes, tabs: tabNames(await view.layout()).length },
+    { outcomes, started: herdr.changes.filter((change) => change.startsWith('pane ')), tabs: tabNames(await view.layout()) },
     {
       outcomes: [
         { ok: true, target: '#/pane/w2:p3' },
         { ok: true, target: '#/pane/w2:p4' },
       ],
-      changes: ['tab create --workspace w2 --cwd D:/shop', 'tab create --workspace w2 --cwd D:/shop', 'tab rename w2:t4 slow tests', 'pane send-text w2:p4 claude-fast', 'pane send-keys w2:p4 enter'],
-      tabs: 4,
+      started: ['pane send-text w2:p4 claude-fast', 'pane send-keys w2:p4 enter'],
+      tabs: ['1', 'slow tests', '3', 'tests'],
     },
   );
 });
@@ -775,7 +776,7 @@ test('createTab_Should_OpenTabInFolderAskedFor_AndRefuseOneNotThere', async () =
     { outcomes, changes: herdr.changes },
     {
       outcomes: [{ ok: true, target: '#/pane/w2:p3' }, { ok: false, error: 'no-folder' }, { ok: true, target: '#/pane/w2:p4' }],
-      changes: [`tab create --workspace w2 --cwd ${folder}`, `tab create --workspace w2 --cwd ${homedir()}`],
+      changes: [`tab create --workspace w2 --cwd ${folder}`, 'tab move w2:t3 1', `tab create --workspace w2 --cwd ${homedir()}`, 'tab move w2:t4 1'],
     },
   );
 });
@@ -893,7 +894,7 @@ test('createTab_And_reopen_Should_StartCodexWithItsCommand_AndResumeCodexSession
         { ok: true, target: '#/pane/w2:p3' },
         { ok: true, target: '#/t1' },
       ],
-      changes: ['tab create --workspace w2 --cwd D:/shop', 'pane send-text w2:p3 codex-yolo', 'pane send-keys w2:p3 enter', 'tab create --workspace w2 --cwd D:/web', 'tab rename w2:t4 limits', 'pane send-text w2:p4 codex-yolo resume t1', 'pane send-keys w2:p4 enter'],
+      changes: ['tab create --workspace w2 --cwd D:/shop', 'tab move w2:t3 1', 'pane send-text w2:p3 codex-yolo', 'pane send-keys w2:p3 enter', 'tab create --workspace w2 --cwd D:/web', 'tab rename w2:t4 limits', 'pane send-text w2:p4 codex-yolo resume t1', 'pane send-keys w2:p4 enter'],
     },
   );
 });

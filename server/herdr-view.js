@@ -370,7 +370,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     async createTab(besideTab, start, label, folder) {
       const view = await currentView();
       const beside = view?.snapshot.panes.find((pane) => pane.tabId === besideTab);
-      if (beside === undefined) return { ok: false, error: 'failed' };
+      if (view === undefined || beside === undefined) return { ok: false, error: 'failed' };
       const asked = folder === undefined ? undefined : typedFolder(folder);
       if (asked !== undefined && !(await isFolderAt(asked))) return { ok: false, error: 'no-folder' };
       const cwd = asked ?? beside.cwd;
@@ -379,6 +379,9 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       if (pane === undefined) return { ok: false, error: 'failed' };
       latest = undefined;
       const tab = succeeded(reply) ? tabOf(reply.json) : undefined;
+      // herdr opens it after the workspace's last tab: it goes right after the one it is opened beside
+      const besideAt = view.snapshot.tabs.filter((known) => known.workspaceId === beside.workspaceId).findIndex((known) => known.id === besideTab);
+      if (tab !== undefined && besideAt >= 0) await herdr(['tab', 'move', tab, String(besideAt + 1)]);
       const name = label?.replace(/\s+/g, ' ').trim();
       if (tab !== undefined && name !== undefined && name !== '') {
         await herdr(['tab', 'rename', tab, name]);
