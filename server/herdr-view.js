@@ -303,6 +303,18 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
   };
 
   /**
+   * Moves a tab just opened right after the one it is opened from: herdr opens it after its workspace's last tab.
+   * @param {import('./herdr.js').HerdrSnapshot} snapshot — herdr as it was before the tab opened
+   * @param {string} opened
+   * @param {string} from — the tab it is opened from, in the same workspace
+   */
+  const moveRightAfter = async (snapshot, opened, from) => {
+    const workspace = snapshot.tabs.find((known) => known.id === from)?.workspaceId;
+    const fromAt = snapshot.tabs.filter((known) => known.workspaceId === workspace).findIndex((known) => known.id === from);
+    if (fromAt >= 0) await herdr(['tab', 'move', opened, String(fromAt + 1)]);
+  };
+
+  /**
    * Ends what runs in a pane over its shell — leaving the shell there; false if herdr does not tell the shell, nothing
    * runs over it, or a process did not end.
    * @param {string} paneId
@@ -379,9 +391,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       if (pane === undefined) return { ok: false, error: 'failed' };
       latest = undefined;
       const tab = succeeded(reply) ? tabOf(reply.json) : undefined;
-      // herdr opens it after the workspace's last tab: it goes right after the one it is opened beside
-      const besideAt = view.snapshot.tabs.filter((known) => known.workspaceId === beside.workspaceId).findIndex((known) => known.id === besideTab);
-      if (tab !== undefined && besideAt >= 0) await herdr(['tab', 'move', tab, String(besideAt + 1)]);
+      if (tab !== undefined) await moveRightAfter(view.snapshot, tab, besideTab);
       const name = label?.replace(/\s+/g, ' ').trim();
       if (tab !== undefined && name !== undefined && name !== '') {
         await herdr(['tab', 'rename', tab, name]);
@@ -391,7 +401,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       return { ok: true, target: `#/pane/${pane}` };
     },
     /**
-     * A copy of a tab: a new tab in its workspace and folder, named "<its name>::<the first number not taken>" — a copy
+     * A copy of a tab: a new tab right after it, in its workspace and folder, named "<its name>::<the first number not taken>" — a copy
      * of a copy counted on from the same name — with the session in it forked: Claude Code resumes it as a new session of
      * its own, Codex forks its thread; a tab with no session gets a shell. The page goes to the new tab.
      * @param {string} tabId
@@ -411,6 +421,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       if (pane === undefined) return { ok: false, error: 'failed' };
       latest = undefined;
       const created = succeeded(reply) ? tabOf(reply.json) : undefined;
+      if (created !== undefined) await moveRightAfter(view.snapshot, created, tabId);
       const names = view.snapshot.tabs.filter((known) => known.workspaceId === source.workspaceId).map((known) => known.label);
       if (created !== undefined) await herdr(['tab', 'rename', created, copyName(tab.label, names)]);
       if (forked !== undefined && !(await startAgent(pane, forked.agent, { session: forked.session, as: 'fork' }))) return { ok: false, error: 'failed' };

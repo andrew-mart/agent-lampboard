@@ -958,7 +958,7 @@ test('duplicateTab_Should_OpenTabInItsFolder_ForkingItsSession', async () => {
   const outcomes = [await view.duplicateTab('w2:t1'), await view.duplicateTab('w2:t3'), await view.duplicateTab('w2:t4'), await view.duplicateTab('w2:t2')];
 
   assert.deepEqual(
-    { outcomes, changes: herdr.changes },
+    { outcomes, changes: herdr.changes.filter((change) => !change.startsWith('tab move')) },
     {
       outcomes: ['w2:p5', 'w2:p6', 'w2:p7', 'w2:p8'].map((pane) => ({ ok: true, target: `#/pane/${pane}` })),
       changes: [
@@ -979,6 +979,17 @@ test('duplicateTab_Should_OpenTabInItsFolder_ForkingItsSession', async () => {
       ],
     },
   );
+});
+
+// A tab's copy opens right after it among its workspace's tabs — herdr would put it after the last — the page going to it
+test('duplicateTab_Should_OpenCopyRightAfterItsTab', async () => {
+  const herdr = tabsHerdr();
+  const view = await tabsView(herdr);
+  await view.layout();
+
+  const outcome = await view.duplicateTab('w2:t1');
+
+  assert.deepEqual({ outcome, tabs: tabNames(await view.layout()) }, { outcome: { ok: true, target: '#/pane/w2:p3' }, tabs: ['1', '1::1', 'tests'] });
 });
 
 // A session's id goes to a shell as typed: one that is no id — a record written over by hand — opens no copy at all
