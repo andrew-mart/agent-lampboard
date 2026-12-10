@@ -2,6 +2,7 @@
 // Viewer page: session list on the left, the selected session on the right. Session address is #/<id>.
 import { formatAgo } from './model/format.js';
 import { isRecord, text } from './model/narrow.js';
+import { compactAtOf } from './model/agy-compact.js';
 import { currentIndex, stepTarget } from './model/outline.js';
 import { keepingDue, keptEntries, sessionsToSave } from './model/offline.js';
 import { groupedSessions, listedSessions, mergeSessions, rowsToDraw } from './model/session-list.js';
@@ -92,7 +93,7 @@ import { createSidebarHead } from './view/sidebar-head.js';
 import { createTasksView } from './view/tasks-view.js';
 import { createHistoryView, earlierLink } from './view/history-view.js';
 import { herdrTabButton } from './view/herdr-tab-button.js';
-import { exitButton, restartButton } from './view/restart-button.js';
+import { compactAtBox, exitButton, restartButton } from './view/restart-button.js';
 import { createEffortRow } from './view/effort-row.js';
 import { createAgyModelPicker } from './view/agy-model-picker.js';
 import { parseAgyModelsReply } from './model/agy-models.js';
@@ -2552,10 +2553,20 @@ function herdrTabButtonFor(opened) {
  * @returns {{ row: HTMLElement, show: (layout: import('./model/herdr.js').HerdrLayout) => void }}
  */
 function restartButtonFor(sessionId, throughGpt) {
+  // where an agy session compacts — kept for it by the viewer — set with its restart: the box is there for agy alone
+  const compact = compactAtBox(sessionId, readAgyCompact(sessionId));
+  /** @param {import('./model/herdr.js').RestartLauncher} asked @param {'none' | 'given'} variables */
+  const restartAs = (asked, variables) => {
+    if (compact.element.hidden) return changeTab('/api/session/restart', { session: sessionId, variables, launcher: asked });
+    const at = compact.asked();
+    // what is no threshold restarts nothing: the box says why
+    if (!at.ok) return Promise.resolve(/** @type {const} */ ({ ok: false, error: 'failed' }));
+    return changeTab('/api/session/restart', { session: sessionId, variables, launcher: asked, compactAt: at.compactAt });
+  };
   /** @param {'none' | 'given'} variables @param {'as-it-ran' | 'other'} launcher */
   const made = (variables, launcher) => {
     const button = h('button', { className: 'head-restart', attrs: { type: 'button' } });
-    return { button, show: restartButton(button, sessionId, { variables, launcher, throughGpt, restart: (asked) => changeTab('/api/session/restart', { session: sessionId, variables, launcher: asked }) }) };
+    return { button, show: restartButton(button, sessionId, { variables, launcher, throughGpt, restart: (asked) => restartAs(asked, variables) }) };
   };
   const buttons = [made('none', 'as-it-ran'), made('given', 'as-it-ran'), made('none', 'other')];
   // and beside them Claude Code, Codex or agy quit to the tab's shell
@@ -2563,17 +2574,29 @@ function restartButtonFor(sessionId, throughGpt) {
   // the agent quit, the page goes on to the tab's terminal: the tab stays at its shell, in its workspace
   const showExit = exitButton(exiting, sessionId, { exit: () => changeTab('/api/session/exit', { session: sessionId }), onExited: (pane) => address.go(`#/pane/${pane}`) });
   const named = h('dt', { text: 'Restart' });
-  const row = h('div', { className: 'head-detail' }, [named, h('dd', { className: 'head-restarts' }, [...buttons.map(({ button }) => button), exiting])]);
+  const row = h('div', { className: 'head-detail' }, [named, h('dd', { className: 'head-restarts' }, [compact.element, ...buttons.map(({ button }) => button), exiting])]);
   return {
     row,
     /** @param {import('./model/herdr.js').HerdrLayout} layout */
     show: (layout) => {
+      compact.show(layout);
       for (const { show } of buttons) show(layout);
       showExit(layout);
       // a Codex session has no restart, only the way out
       named.textContent = buttons.some(({ button }) => !button.hidden) ? 'Restart' : 'Exit';
     },
   };
+}
+
+/**
+ * Where an agy session compacts, as the viewer keeps it; none — agy's own, or the viewer out of reach.
+ * @param {string} sessionId
+ * @returns {Promise<string | undefined>}
+ */
+async function readAgyCompact(sessionId) {
+  const response = await fetch(`/api/agy-compact?${new URLSearchParams({ session: sessionId })}`).catch(() => undefined);
+  const json = response?.ok ? await response.json().catch(() => undefined) : undefined;
+  return isRecord(json) ? compactAtOf(json.compactAt) : undefined;
 }
 
 /**
@@ -2836,7 +2859,7 @@ function typedFolders() {
  * herdr taken to a tab — from the tab bar, the sidebar or over a session; once done the page looks at herdr again, so the
  * change shows at once.
  * @param {'/api/tab/rename' | '/api/tab/close' | '/api/tab/focus' | '/api/tab/move' | '/api/tab/continue' | '/api/workspace/rename' | '/api/workspace/close' | '/api/workspace/hide' | '/api/workspace/show' | '/api/workspace/icon' | '/api/herdr/hide' | '/api/herdr/show' | '/api/session/restart' | '/api/session/exit'} path
- * @param {{ tab: string, label?: string } | { tab: string, place: number } | { workspace: string, label?: string } | { workspace: string, icon: string | null } | { pane: string } | { session: string, variables: 'none' | 'given', launcher: import('./model/herdr.js').RestartLauncher } | { session: string } | Record<string, never>} change
+ * @param {{ tab: string, label?: string } | { tab: string, place: number } | { workspace: string, label?: string } | { workspace: string, icon: string | null } | { pane: string } | { session: string, variables: 'none' | 'given', launcher: import('./model/herdr.js').RestartLauncher, compactAt?: string | null } | { session: string } | Record<string, never>} change
  *   — an icon: one of Lucide's, kept for the workspace; null: none
  * @returns {Promise<import('./model/herdr.js').TabChange>}
  */

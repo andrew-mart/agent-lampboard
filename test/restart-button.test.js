@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 // the icons are drawn as their module loads: the DOM is set up first
 Object.assign(globalThis, { window, document: window.document });
-const { exitButton, restartButton } = await import('../public/view/restart-button.js');
+const { compactAtBox, exitButton, restartButton } = await import('../public/view/restart-button.js');
 
 const session = '6f1c2a3b-5d4e-4f60-8a7b-9c0d1e2f3a4b';
 /** @param {'claude' | 'codex' | 'agy'} agent @returns {import('../public/model/herdr.js').HerdrLayout} */
@@ -263,6 +263,49 @@ test('restartButton_Should_OfferPlainRestartForAgyOnlyWhenViewerHasAgy_NamingAnt
       askingTitle: 'Press again to restart: Antigravity CLI quits in its tab — its turn and background commands end — and resumes the session there',
       asked: ['as-it-ran'],
       backToClaude: 'Restart the session: Claude Code quits in its tab — its turn and background commands end — and resumes the session there',
+    },
+  );
+});
+
+// Beside an agy session's restart, the box of where it compacts: what is kept for it, to change — a threshold, as agy
+// takes it, or nothing for agy's own; what is no threshold is marked so and not asked for. There while the session runs
+// in agy in herdr, the viewer having agy; what is typed before the kept one comes is left as typed
+test('compactAtBox_Should_OfferKeptThreshold_ForAgySessions_AndTellWhatIsAsked', async () => {
+  const box = compactAtBox(session, Promise.resolve('800K'));
+  const withAgy = { ...runningIn('agy'), agy: /** @type {const} */ (true) };
+  /** @param {string} value */
+  const type = (value) => {
+    box.element.value = value;
+    box.element.dispatchEvent(new window.Event('input', { bubbles: true }));
+    return { asked: box.asked(), marked: box.element.classList.contains('invalid') };
+  };
+
+  box.show(withAgy);
+  await settled();
+  const shown = { hidden: box.element.hidden, value: box.element.value, asked: box.asked() };
+  const typed = [type(' 0.5m '), type(''), type('rm -rf ~'), type('80%')];
+  box.show({ ...runningIn('claude'), agy: true });
+  const inClaude = box.element.hidden;
+  box.show(runningIn('agy'));
+  const withoutAgy = box.element.hidden;
+  const early = compactAtBox(session, new Promise((resolve) => setTimeout(() => resolve('800K'), 5)));
+  early.element.value = '70%';
+  early.element.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.deepEqual(
+    { shown, typed, inClaude, withoutAgy, early: early.element.value },
+    {
+      shown: { hidden: false, value: '800K', asked: { ok: true, compactAt: '800K' } },
+      typed: [
+        { asked: { ok: true, compactAt: '0.5M' }, marked: false },
+        { asked: { ok: true, compactAt: null }, marked: false },
+        { asked: { ok: false }, marked: true },
+        { asked: { ok: true, compactAt: '80%' }, marked: false },
+      ],
+      inClaude: true,
+      withoutAgy: true,
+      early: '70%',
     },
   );
 });

@@ -6,10 +6,56 @@
 // press again — a second, within a few seconds, restarts; there while the session runs in Claude Code or agy (when the
 // viewer has agy) in a herdr tab — the one with variables only for Claude Code while there are some, the one in the
 // other launcher only for Claude Code while the viewer has Claude Code through GPT — none otherwise.
+import { compactAtOf } from '../model/agy-compact.js';
 import { askerNames } from '../model/composer.js';
 import { placeOf } from '../model/herdr.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+
+/**
+ * The box beside an agy session's restart of where it compacts its conversation — agy's AGY_CLI_AUTO_COMPACT_OVERRIDE,
+ * kept for the session by the viewer and set at every start of it from the page: what is kept for it now, to change — a
+ * count of tokens, K or M of them, a share of the model's window; nothing — agy's own. What is no threshold is marked
+ * so and not asked for; what is typed before the kept one comes is left as typed. There while the session runs in agy
+ * in a herdr tab, the viewer having agy.
+ * @param {string} sessionId
+ * @param {Promise<string | undefined>} kept — the session's threshold kept now; none: agy's own
+ * @returns {{ element: HTMLInputElement, asked: () => ({ ok: true, compactAt: string | null } | { ok: false }), show: (layout: import('../model/herdr.js').HerdrLayout) => void }}
+ *   — asked: the threshold to restart with — null: agy's own, as the request says it — or none, what is typed being no
+ *   threshold
+ */
+export function compactAtBox(sessionId, kept) {
+  const element = h('input', { className: 'head-compact', attrs: { type: 'text', placeholder: "Compacts at agy's own", spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Where agy compacts the session' } });
+  element.title = "Where agy compacts this conversation, from its next start on: tokens (700000), K or M of them (800K, 0.5M), or a share of the model's window (80%); empty — agy's own";
+  let typed = false;
+  /** @returns {{ ok: true, compactAt: string | null } | { ok: false }} */
+  const asked = () => {
+    if (element.value.trim() === '') return { ok: true, compactAt: null };
+    const at = compactAtOf(element.value);
+    return at === undefined ? { ok: false } : { ok: true, compactAt: at };
+  };
+  const mark = () => {
+    element.classList.toggle('invalid', !asked().ok);
+  };
+  element.addEventListener('input', () => {
+    typed = true;
+    mark();
+  });
+  void kept.then((at) => {
+    if (typed || at === undefined) return;
+    element.value = at;
+    mark();
+  });
+  element.hidden = true;
+  return {
+    element,
+    asked,
+    show(layout) {
+      const pane = placeOf(layout, { kind: 'session', id: sessionId })?.tab.panes.find((one) => one.session === sessionId);
+      element.hidden = !(pane?.agent === 'agy' && layout.agy === true);
+    },
+  };
+}
 
 /** How long the button waits for the second press that confirms a restart. */
 const askingMs = 5000;

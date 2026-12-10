@@ -48,9 +48,12 @@ import { observed } from './session-history.js';
 const noRestarting = { env: [], shell: 'posix', endProcess: async () => false };
 /** A viewer that keeps no icons used last: the pickers' usual ones are at hand. */
 const noRecentIcons = { all: async () => [], use: async () => undefined };
+/** A viewer that keeps no thresholds for agy sessions: each compacts as agy itself has it. */
+/** @type {import('./agy-compact.js').AgyCompact} */
+const noAgyCompact = { get: async () => undefined, set: async () => undefined };
 
 /**
- * @param {{ herdr: import('./composer.js').RunHerdr, readRecords: () => Promise<readonly unknown[]>, codexThreads: () => Promise<readonly import('./codex-live.js').LiveThread[]>, icons: { iconsOf: (workspaces: readonly import('./workspace-icons.js').IconedWorkspace[]) => Promise<ReadonlyMap<string, string>>, setIcon: (folder: string, icon: string | undefined) => Promise<void> }, hidden: ReturnType<typeof import('./hidden-panes.js').createHiddenPanes>, hiddenWorkspaces: ReturnType<typeof import('./hidden-workspaces.js').createHiddenWorkspaces>, file: string, refreshMs: number, claudeCommand: string, claudeGptCommand?: string | undefined, claudeModelOf?: ((session: string) => Promise<import('./claude-model.js').LastAnswer | undefined>) | undefined, codexCommand: string, agyCommand?: string | undefined, agyRuns?: () => Promise<readonly import('./agy-live.js').AgyRun[]>, listed?: () => Promise<readonly { id: string, title: string | undefined }[]>, agySeen?: (pids: readonly number[]) => void, trust: { looks: number, stepMs: number }, restart?: Restarting, recentIcons?: { all: () => Promise<string[]>, use: (icon: string) => Promise<void> } }} deps
+ * @param {{ herdr: import('./composer.js').RunHerdr, readRecords: () => Promise<readonly unknown[]>, codexThreads: () => Promise<readonly import('./codex-live.js').LiveThread[]>, icons: { iconsOf: (workspaces: readonly import('./workspace-icons.js').IconedWorkspace[]) => Promise<ReadonlyMap<string, string>>, setIcon: (folder: string, icon: string | undefined) => Promise<void> }, hidden: ReturnType<typeof import('./hidden-panes.js').createHiddenPanes>, hiddenWorkspaces: ReturnType<typeof import('./hidden-workspaces.js').createHiddenWorkspaces>, file: string, refreshMs: number, claudeCommand: string, claudeGptCommand?: string | undefined, claudeModelOf?: ((session: string) => Promise<import('./claude-model.js').LastAnswer | undefined>) | undefined, codexCommand: string, agyCommand?: string | undefined, agyRuns?: () => Promise<readonly import('./agy-live.js').AgyRun[]>, listed?: () => Promise<readonly { id: string, title: string | undefined }[]>, agySeen?: (pids: readonly number[]) => void, trust: { looks: number, stepMs: number }, restart?: Restarting, recentIcons?: { all: () => Promise<string[]>, use: (icon: string) => Promise<void> }, agyCompact?: import('./agy-compact.js').AgyCompact }} deps
  *   readRecords — contents of ~/.claude/sessions/*.json; codexThreads — the threads Codex has open now; agyRuns — agy's
  *   processes alive now (agy-live.js), none told — no agy; listed — the sessions listed, with their titles: an agy
  *   pane is titled by its conversation's; agySeen — told the processes herdr names agy in agy panes: they are agy's,
@@ -60,9 +63,10 @@ const noRecentIcons = { all: async () => [], use: async () => undefined };
  *   workspaces of sessions seen running are kept; refreshMs — herdr is asked at most this often; claudeCommand,
  *   codexCommand, agyCommand — what starts Claude Code, Codex and Antigravity CLI in a new tab — none, no agy;
  *   restart — how a session is restarted where it runs; recentIcons — the icons put on tabs and workspaces last
- *   (recent-icons.js)
+ *   (recent-icons.js); agyCompact — where each agy session compacts, set in the page (agy-compact.js): an agy
+ *   conversation the viewer resumes goes on so — none kept, as agy itself has it
  */
-export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidden, hiddenWorkspaces, file, refreshMs, claudeCommand, claudeGptCommand, claudeModelOf = async () => undefined, codexCommand, agyCommand, agyRuns = async () => [], listed = async () => [], agySeen = () => undefined, trust, restart = noRestarting, recentIcons = noRecentIcons }) {
+export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidden, hiddenWorkspaces, file, refreshMs, claudeCommand, claudeGptCommand, claudeModelOf = async () => undefined, codexCommand, agyCommand, agyRuns = async () => [], listed = async () => [], agySeen = () => undefined, trust, restart = noRestarting, recentIcons = noRecentIcons, agyCompact = noAgyCompact }) {
   /**
    * A process's pane does not change while it runs: process-info is asked once for each Claude process — by its key
    * (registry.js): the number goes to another process once it is gone.
@@ -276,8 +280,11 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     }
     const goingOn = agent === 'codex' ? codexGoingOn(goOn) : agent === 'agy' ? agyGoingOn(goOn) : claudeGoingOn(goOn);
     const command = [startCommand, ...goingOn, ...(gpt && gptModel !== undefined ? ['--model', gptModel] : [])];
+    // an agy conversation goes on compacting where it was set to, for this start alone
+    const compactAt = agent === 'agy' && goOn?.as === 'resume' ? await agyCompact.get(goOn.session) : undefined;
+    const around = compactAt === undefined ? { before: '', after: '' } : compactingAt(compactAt, restart.shell);
     const startedAt = Date.now();
-    const started = succeeded(await herdr(['pane', 'send-text', pane, `${ahead}${command.join(' ')}`])) && succeeded(await herdr(['pane', 'send-keys', pane, 'enter']));
+    const started = succeeded(await herdr(['pane', 'send-text', pane, `${ahead}${around.before}${command.join(' ')}${around.after}`])) && succeeded(await herdr(['pane', 'send-keys', pane, 'enter']));
     if (started && gpt) gptPanes.add(pane);
     if (started && agent === 'codex') codexStarts.set(pane, startedAt);
     if (started && claude && goOn?.as === 'resume') launches.set(goOn.session, { launcher: gpt ? 'claude-gpt' : 'claude', at: Date.now() });
@@ -970,6 +977,20 @@ function folderName(folder) {
  */
 function shellVariables(env, shell) {
   return env.map(({ name, value }) => (shell === 'powershell' ? `$env:${name}='${value}'; ` : `${name}=${value} `)).join('');
+}
+
+/** The variable agy reads where to compact a conversation at (agy 1.5.15). */
+const agyCompactVariable = 'AGY_CLI_AUTO_COMPACT_OVERRIDE';
+
+/**
+ * What goes around agy's command for it to compact at a threshold, for that start alone: in a POSIX shell the variable
+ * ahead of the command; in PowerShell set ahead and taken away once agy is done — the tab's shell left as it was.
+ * @param {string} at — a threshold (public/model/agy-compact.js): nothing a shell reads otherwise than as written
+ * @param {'powershell' | 'posix'} shell
+ * @returns {{ before: string, after: string }}
+ */
+function compactingAt(at, shell) {
+  return shell === 'powershell' ? { before: `$env:${agyCompactVariable}='${at}'; `, after: `; Remove-Item Env:${agyCompactVariable}` } : { before: `${agyCompactVariable}=${at} `, after: '' };
 }
 
 /**

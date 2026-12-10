@@ -495,6 +495,35 @@ test('createTab_Should_StartAgy_AndReopenItsConversationByItsId', async () => {
   });
 });
 
+// An agy conversation resumed by the viewer goes on with the threshold kept for it — AGY_CLI_AUTO_COMPACT_OVERRIDE set for
+// that start alone: ahead of the command in a POSIX shell; in PowerShell set ahead and taken away once agy is done, the
+// tab's shell left as it was. A conversation with none kept starts as ever
+test('reopen_Should_ResumeAgyConversationWithItsThreshold_ForThatStartAlone', async () => {
+  const conversation = '9342f993-b892-4839-845d-ce2d261b092e';
+  const other = '5b1d7c2e-8a3f-4e6d-9c0b-2a1e3f4d5c6b';
+  /** @type {import('../server/agy-compact.js').AgyCompact} */
+  const agyCompact = { get: async (session) => (session === conversation ? '800K' : undefined), set: async () => undefined };
+  /** @param {'posix' | 'powershell'} shell */
+  const commandsIn = async (shell) => {
+    const herdr = tabsHerdr();
+    const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-agy-compact-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy-yolo', agyCompact, restart: { env: [], shell, endProcess: async () => true } });
+    await view.reopen(conversation, 'D:/shop', 'agy');
+    await view.reopen(other, 'D:/shop', 'agy');
+    return herdr.changes.filter((change) => change.startsWith('pane send-text'));
+  };
+
+  assert.deepEqual(
+    { posix: await commandsIn('posix'), powershell: await commandsIn('powershell') },
+    {
+      posix: [`pane send-text w5:p1 AGY_CLI_AUTO_COMPACT_OVERRIDE=800K agy-yolo --conversation ${conversation}`, `pane send-text w5:p1 agy-yolo --conversation ${other}`],
+      powershell: [
+        `pane send-text w5:p1 $env:AGY_CLI_AUTO_COMPACT_OVERRIDE='800K'; agy-yolo --conversation ${conversation}; Remove-Item Env:AGY_CLI_AUTO_COMPACT_OVERRIDE`,
+        `pane send-text w5:p1 agy-yolo --conversation ${other}`,
+      ],
+    },
+  );
+});
+
 test('reopen_Should_KeepGptLauncherAndModel_ForSessionStartedOutsideViewer', async () => {
   const herdr = tabsHerdr();
   const folder = tempDir('ccw-gpt-');

@@ -2657,6 +2657,21 @@ input.herdr-row-name.failed {
   cursor: pointer;
 }
 
+/* where an agy session compacts, beside its restart (restart-button.js compactAtBox): what is no threshold marked */
+.head-compact {
+  width: 13em;
+  padding: 3px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+
+.head-compact.invalid {
+  border-color: var(--danger);
+}
+
 .head-restart .icon {
   flex: none;
   width: 14px;

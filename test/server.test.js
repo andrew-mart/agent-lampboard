@@ -24,6 +24,7 @@ import { createSeenFile } from '../server/seen.js';
 import { createDiagnosticsLog } from '../server/diagnostics.js';
 import { createKeptFile } from '../server/kept.js';
 import { createPhrasesFile } from '../server/phrases.js';
+import { createAgyCompactFile } from '../server/agy-compact.js';
 import { createUploads } from '../server/uploads.js';
 import { createPromptFiles } from '../server/prompt-files.js';
 import { createVsCode } from '../server/vscode.js';
@@ -295,7 +296,7 @@ async function withServer(t, { takenBack, refused, palette = 'clay', publicAddre
   // the file manager opens what is asked
   /** @type {import('../server/file-manager.js').FileManagerTarget[]} */
   const shownInFileManager = [];
-  const server = await startServer({ index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: createBookmarkFile(join(root, 'bookmarks.json')), checks: createCheckFile(join(root, 'checks.json')), later: createLaterFile(join(root, 'later.json')), desks, pins: createPinsFile(join(root, 'pins.json')), seen: createSeenFile(join(root, 'seen.json'), { limit: 100 }), kept: createKeptFile(join(root, 'kept.json'), { limit: 100 }), diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: createPhrasesFile(join(root, 'phrases.json')), agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
+  const server = await startServer({ index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: createBookmarkFile(join(root, 'bookmarks.json')), checks: createCheckFile(join(root, 'checks.json')), later: createLaterFile(join(root, 'later.json')), desks, pins: createPinsFile(join(root, 'pins.json')), seen: createSeenFile(join(root, 'seen.json'), { limit: 100 }), kept: createKeptFile(join(root, 'kept.json'), { limit: 100 }), diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: createPhrasesFile(join(root, 'phrases.json')), agyCompact: createAgyCompactFile(join(root, 'agy-compact.json')), agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
       await statusRead;
       return id === sessionId ? sessionStatus : undefined;
     } });
@@ -409,6 +410,28 @@ test('sessionExit_Should_PassFromViewerPage_And_RefuseWhatIsNoSession', async (t
   const strange = await post(port, '/api/session/exit', pageHeaders(port), JSON.stringify({ session: '$(reboot)' }));
 
   assert.deepEqual({ reply: [exited.status, JSON.parse(exited.body)], refused: strange.status, tabChanges }, { reply: [200, { ok: true }], refused: 400, tabChanges: [['exit', sessionId]] });
+});
+
+// An agy session restarted from its page with a threshold to compact at keeps it from then on, the page told it back:
+// sent with none, it stays as kept; null, agy's own again; what is no threshold — it is typed into a shell — is refused
+// before anything restarts
+test('agyCompact_Should_KeepThresholdSentWithRestart_AndTellItBack', async (t) => {
+  const { port, tabChanges } = await withServer(t);
+  const restart = (/** @type {Record<string, unknown>} */ more) => post(port, '/api/session/restart', pageHeaders(port), JSON.stringify({ session: sessionId, variables: 'none', ...more }));
+  const told = async () => JSON.parse((await rawGet(port, `/api/agy-compact?session=${sessionId}`, {})).body.toString());
+
+  await restart({ compactAt: ' 800k ' });
+  const set = await told();
+  await restart({});
+  const kept = await told();
+  const refused = (await restart({ compactAt: '800K; rm -rf ~' })).status;
+  const stillKept = await told();
+  await restart({ compactAt: null });
+
+  assert.deepEqual(
+    { set, kept, refused, stillKept, cleared: await told(), restarts: tabChanges.filter(([change]) => change === 'restart').length },
+    { set: { compactAt: '800K' }, kept: { compactAt: '800K' }, refused: 400, stillKept: { compactAt: '800K' }, cleared: { compactAt: null }, restarts: 3 },
+  );
 });
 
 // A session restarted from its page: herdr's view restarts it where it runs — plainly, or with the variables given, as a
