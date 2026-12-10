@@ -84,6 +84,24 @@ test('pinButton_Should_OpenChoiceRightward_WhereLeftwardItWouldGoOffScreen', () 
   assert.deepEqual({ atLeftEdge, farFromIt }, { atLeftEdge: true, farFromIt: false });
 });
 
+// On a phone the panel head's buttons scroll sideways, and a row that scrolls cuts off whatever hangs below it: the
+// choice, hung under the 📌 inside that row, was there and unseen. It is placed on the screen by the 📌's edges instead
+test('pinButton_Should_PlaceChoiceByPinEdgesOnScreen_SoTheScrollingRowItStandsInDoesNotCutItOff', () => {
+  const pin = createPinButton({ scopesOf: () => [], pin: async () => 'pinned', unpin: () => undefined });
+  window.document.body.replaceChildren(pin.element);
+  const button = pin.element.querySelector('.panel-pin');
+  const choice = pin.element.querySelector('.panel-pin-choice');
+  assert.ok(button instanceof window.HTMLElement && choice instanceof window.HTMLElement);
+  // the 📌 32 wide, at 200 from the screen's left and 100 from its top
+  button.getBoundingClientRect = () => new window.DOMRect(200, 100, 32, 32);
+  pin.show(spec);
+
+  button.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const edges = ['--pin-bottom', '--pin-left', '--pin-right'].map((name) => choice.style.getPropertyValue(name));
+
+  assert.deepEqual(edges, ['132px', '200px', '232px']);
+});
+
 // A pin the viewer refuses — no file at the path any more — or does not answer says why by the 📌; one made says nothing
 test('pinButton_Should_SayWhyFileWasNotPinned', async () => {
   /** @type {import('../public/view/pins-store.js').PinOutcome} */

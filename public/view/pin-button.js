@@ -43,9 +43,15 @@ export function createPinButton(pins) {
   /**
    * What comes under the pin shown — the choice, why it was not pinned — hung leftward from it, or, where that would
    * take it off the screen's left edge, rightward: on a phone the pin stands at the left of the head's second row.
+   * Placed on the screen by the pin's edges rather than inside the head: on a phone the head's buttons scroll
+   * sideways, and a row that scrolls cuts off whatever hangs below it.
    * @param {HTMLElement} under
    */
   const unfold = (under) => {
+    const pin = button.getBoundingClientRect();
+    under.style.setProperty('--pin-bottom', `${pin.bottom}px`);
+    under.style.setProperty('--pin-left', `${pin.left}px`);
+    under.style.setProperty('--pin-right', `${pin.right}px`);
     under.classList.remove('rightward');
     under.hidden = false;
     under.classList.toggle('rightward', under.getBoundingClientRect().left < 0);
