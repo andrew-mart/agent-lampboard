@@ -14034,6 +14034,12 @@ a.file-link:hover {
     display: none;
   }
 
+  /* The tabs' row over the header that follows it (.session-head, lifted over the feed): the open tab's popup — its
+     buttons, a new tab's form, a name's box — stands down over the header, not under it; still under the drawers */
+  .herdr-tab-bar {
+    z-index: 21;
+  }
+
   /*
    * Header: the session list's button, the title and the actions on the first row; the facts across the whole width
    * on the second; the folder and the cost only in the details.
