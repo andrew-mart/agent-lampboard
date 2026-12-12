@@ -228,15 +228,17 @@ function barAboveSession(session = 's1', workspace = web, { copies, corner = doc
 /** Lets the bar's awaited calls finish. */
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-// The open tab is named where it is shown: ✎ turns it into a box — empty for a tab nobody named — Enter names it, Esc
-// leaves it as it was
-test('tabBar_Should_NameOpenTab_WithEnter_And_LeaveItWithEscape', async () => {
+// The open tab is named in its popup: Rename puts a box there in place of its buttons — empty for a tab nobody named —
+// under the tab, which stays shown; Enter names it, Esc leaves it as it was
+test('tabBar_Should_NameOpenTab_InItsPopup_WithEnter_And_LeaveItWithEscape', async () => {
   const { bar, asked, click } = barAboveSession();
 
   click('.herdr-chip.selected');
   click('.herdr-tab-rename');
   const box = bar.element.querySelector('input.herdr-tab-name');
   assert.ok(box instanceof window.HTMLInputElement);
+  const popup = box.closest('.herdr-tab-actions');
+  const naming = { inPopup: popup instanceof window.HTMLElement && !popup.hidden, tabShown: bar.element.querySelector('.herdr-chip.selected') !== null, buttons: popup?.querySelectorAll('.herdr-tab-item').length };
   const empty = box.value;
   box.value = 'checkout';
   box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
@@ -246,7 +248,10 @@ test('tabBar_Should_NameOpenTab_WithEnter_And_LeaveItWithEscape', async () => {
   bar.element.querySelector('input.herdr-tab-name')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
   await settled();
 
-  assert.deepEqual({ empty, asked, boxes: bar.element.querySelectorAll('input.herdr-tab-name').length }, { empty: '', asked: [['rename', 'w2:t1', 'checkout']], boxes: 0 });
+  assert.deepEqual(
+    { naming, empty, asked, boxes: bar.element.querySelectorAll('input.herdr-tab-name').length },
+    { naming: { inPopup: true, tabShown: true, buttons: 0 }, empty: '', asked: [['rename', 'w2:t1', 'checkout']], boxes: 0 },
+  );
 });
 
 /** web with its first tab named so, its session's id a real one's. @param {string} label */
@@ -295,20 +300,22 @@ test('tabBar_Should_PutSessionsIdAheadOfName_WhileItsButtonIsPressed', async () 
   );
 });
 
-// F2 names the open tab as its ✎ does — the page hands the key to the bar: the box holds the tab's name, Enter names the
-// tab in herdr
+// F2 names the open tab as its Rename does — the page hands the key to the bar: the box in the tab's popup, shown at
+// once, holds the tab's name; Enter names the tab in herdr
 test('tabBar_Should_NameOpenTab_OnKey', async () => {
   const { bar, asked } = barAboveSession('s3');
 
   bar.nameOpenTab();
   const box = bar.element.querySelector('input.herdr-tab-name');
   assert.ok(box instanceof window.HTMLInputElement);
+  const popup = box.closest('.herdr-tab-actions');
+  const inPopup = popup instanceof window.HTMLElement && !popup.hidden;
   const named = box.value;
   box.value = 'docs';
   box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
   await settled();
 
-  assert.deepEqual({ named, boxes: bar.element.querySelectorAll('input.herdr-tab-name').length, asked }, { named: 'notes', boxes: 0, asked: [['rename', 'w2:t3', 'docs']] });
+  assert.deepEqual({ inPopup, named, boxes: bar.element.querySelectorAll('input.herdr-tab-name').length, asked }, { inPopup: true, named: 'notes', boxes: 0, asked: [['rename', 'w2:t3', 'docs']] });
 });
 
 // Alt+T opens a new tab's form beside the open tab as "+" does — the page hands the key to the bar: Enter there starts
@@ -344,6 +351,23 @@ test('tabBar_Should_DuplicateOpenTab_And_GoToItsCopy', async () => {
     { copied: copied.asked, refused: refused.asked, told: refused.bar.element.querySelector('.herdr-tab-duplicate-failed')?.textContent },
     { copied: [['duplicate', 'w2:t3'], ['open', '#/pane/w2:p8']], refused: [['duplicate', 'w2:t3']], told: 'herdr did not open a copy.' },
   );
+});
+
+// The open tab's buttons open a new tab beside it too, right after the one that duplicates it: the new tab's form in
+// the popup in their place, as the strip's "+" opens it — Enter starts Claude Code beside the open tab
+test('tabBar_Should_OpenNewTabForm_FromOpenTabsButtons_BesideDuplicate', async () => {
+  const { bar, asked, click } = barAboveSession('s3');
+
+  click('.herdr-chip.selected');
+  const besideDuplicate = bar.element.querySelector('.herdr-tab-duplicate')?.nextElementSibling?.getAttribute('aria-label');
+  click('.herdr-tab-add');
+  const box = bar.element.querySelector('input.herdr-tab-new-name');
+  assert.ok(box instanceof window.HTMLInputElement, 'no form for a new tab');
+  const buttonsAway = bar.element.querySelector('.herdr-tab-duplicate') === null;
+  box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+  await settled();
+
+  assert.deepEqual({ besideDuplicate, buttonsAway, asked }, { besideDuplicate: 'New tab beside this one', buttonsAway: true, asked: [['create', 'w2:t3', 'claude', undefined], ['open', '#/pane/w2:p9']] });
 });
 
 // What the page puts in the bar's corner — how busy the computer is — stands at its right end, beside the strip the tabs
@@ -427,17 +451,59 @@ test('tabBar_Should_OpenNeighbourTab_When_OpenTabIsClosed', async () => {
   ]);
 });
 
-// The open tab's buttons stay out of the way: a second click on the open tab shows them, the next one hides them
-test('tabBar_Should_ShowOpenTabsButtons_OnlyWhenItIsClickedAgain', () => {
-  const { bar, click } = barAboveSession();
-  const shown = () => [...bar.element.querySelectorAll('.herdr-tab-actions')].some((actions) => actions instanceof window.HTMLElement && !actions.hidden);
+// The open tab's buttons stay out of the way: a second click on the open tab shows them in a popup under it — out of
+// the strip the tabs scroll in, each button named, the key that does the same beside it — the next click puts it away,
+// as a press elsewhere does, or Escape, which goes no further: not to the page's, which stops Claude
+test('tabBar_Should_ShowOpenTabsButtons_InPopupUnderIt_WhenItIsClickedAgain', () => {
+  const { bar, click } = barAboveSession('s3');
+  window.document.body.replaceChildren(bar.element);
+  let escapesPast = 0;
+  /** @param {KeyboardEvent} event */
+  const count = (event) => (escapesPast += event.key === 'Escape' ? 1 : 0);
+  window.document.addEventListener('keydown', count);
+  const popup = () => bar.element.querySelector('.herdr-tab-actions');
+  const shown = () => popup() instanceof window.HTMLElement && !popup()?.hasAttribute('hidden');
 
   const before = shown();
   click('.herdr-chip.selected');
-  const afterSecondClick = shown();
+  const opened = {
+    shown: shown(),
+    inStrip: bar.element.querySelector('.herdr-tab-strip')?.contains(popup()),
+    named: [...(popup()?.querySelectorAll('button') ?? [])].map((one) => [one.querySelector('.herdr-tab-item-name')?.textContent, one.querySelector('.herdr-tab-item-key')?.textContent]),
+  };
   click('.herdr-chip.selected');
+  const clickedAgain = shown();
+  click('.herdr-chip.selected');
+  window.document.body.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
+  const pressedElsewhere = shown();
+  click('.herdr-chip.selected');
+  popup()?.querySelector('button')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  const escaped = shown();
+  window.document.removeEventListener('keydown', count);
+  window.document.body.replaceChildren();
 
-  assert.deepEqual([before, afterSecondClick, shown()], [false, true, false]);
+  assert.deepEqual(
+    { before, opened, clickedAgain, pressedElsewhere, escaped, escapesPast },
+    {
+      before: false,
+      opened: {
+        shown: true,
+        inStrip: false,
+        named: [
+          ['Keep its lamp lit', 'Ctrl+Q'],
+          ['Icon', undefined],
+          ['Rename', 'F2'],
+          ['Duplicate', undefined],
+          ['New tab beside', 'Alt+T'],
+          ['Close', undefined],
+        ],
+      },
+      clickedAgain: false,
+      pressedElsewhere: false,
+      escaped: false,
+      escapesPast: 0,
+    },
+  );
 });
 
 // The open tab's buttons keep its agent's lamp lit, to come back to later, as the session's row in the sidebar does —
@@ -857,8 +923,8 @@ test('tabBar_Should_PutPickedIconAheadOfTabName_WhenNamingOrOpeningIt', async ()
   ]);
 });
 
-// The click on the open tab that shows its buttons shows its icon among them — a drawn smile, no text, while it has
-// none: a press on it opens the icons at once, no naming first, and the one picked goes ahead of the tab's name in
+// The click on the open tab that shows its buttons shows its icon among them, ahead of their name — a drawn smile, no
+// text, while it has none: a press on it opens the icons at once, no naming first, and the one picked goes ahead of the tab's name in
 // herdr, the name kept; ✕ takes the icon off
 test('tabBar_Should_PickTabsIcon_FromItsButtons_NoNamingFirst', async () => {
   const withBug = { ...web, tabs: web.tabs.map((tab) => (tab.id === 'w2:t3' ? { ...tab, label: '🐞 notes' } : tab)) };
@@ -867,7 +933,7 @@ test('tabBar_Should_PickTabsIcon_FromItsButtons_NoNamingFirst', async () => {
     const { bar, asked, click } = barAboveSession('s3', workspace);
     window.document.body.append(bar.element);
     click('.herdr-chip.selected');
-    const shown = bar.element.querySelector('.herdr-tab-icon-pick')?.textContent;
+    const shown = bar.element.querySelector('.herdr-tab-icon-pick')?.firstElementChild?.textContent;
     click('.herdr-tab-icon-pick');
     const naming = bar.element.querySelector('input.herdr-tab-name') !== null;
     const choice = [...window.document.querySelectorAll('.herdr-icon-palette .herdr-icon-at-hand button')].find((button) => button.textContent === icon || button.getAttribute('aria-label') === icon);

@@ -1054,7 +1054,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
 /**
  * The tabs of the open session's or terminal's herdr workspace, above it. A second click on the open tab shows its
  * buttons: its agent's lamp can be kept lit to come back to, its icon picked at once, it can be named — a tab nobody
- * named goes by its number — and closed, which
+ * named goes by its number — duplicated, a new tab opened beside it, as "+" opens one, and it can be closed, which
  * stops what runs in it, so closing asks first; the page then stays in the
  * workspace, on the tab after the closed one, or before it when it was the last. "+" opens a tab beside the open one —
  * a terminal, or Claude Code — and the page goes to it.
@@ -1091,10 +1091,51 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
   /** Opens a new tab's form beside the open tab as drawn last, as "+" does; none while no tab is open. */
   /** @type {(() => void) | undefined} */
   let addBeside;
+  /** The open tab as drawn last — its chip — and the popup of its buttons. */
+  /** @type {{ tabId: string, chip: HTMLElement, popup: HTMLElement } | undefined} */
+  let buttonsPopup;
+
+  /** The popup put under its tab — in the bar, not in the strip, which would cut it off — as the strip is scrolled. */
+  const placeButtons = () => {
+    if (buttonsPopup === undefined || buttonsPopup.popup.hidden) return;
+    const barAt = element.getBoundingClientRect();
+    const chipAt = buttonsPopup.chip.getBoundingClientRect();
+    buttonsPopup.popup.style.left = `${Math.max(0, Math.min(chipAt.left - barAt.left, barAt.width - buttonsPopup.popup.offsetWidth))}px`;
+  };
+  /** A press away from the popup puts it away — not while a question or a form in it is open: they end themselves. */
+  const onPressAway = (/** @type {Event} */ press) => {
+    if (busy || buttonsPopup === undefined) return;
+    if (press.target instanceof window.Node && (buttonsPopup.popup.contains(press.target) || buttonsPopup.chip.contains(press.target))) return;
+    showButtons(undefined);
+  };
+  /** Escape puts the popup away and goes no further: not to the page's, which stops Claude. */
+  const onEscape = (/** @type {KeyboardEvent} */ event) => {
+    if (event.key !== 'Escape' || busy || !element.isConnected) return;
+    event.preventDefault();
+    event.stopPropagation();
+    showButtons(undefined);
+  };
+  /**
+   * The open tab's buttons shown in their popup, or put away.
+   * @param {string | undefined} tabId — the open tab's, or none
+   */
+  const showButtons = (tabId) => {
+    buttonsOf = tabId;
+    if (buttonsPopup !== undefined) buttonsPopup.popup.hidden = buttonsOf !== buttonsPopup.tabId;
+    placeButtons();
+    if (buttonsOf === undefined) {
+      window.document.removeEventListener('pointerdown', onPressAway, true);
+      window.document.removeEventListener('keydown', onEscape, true);
+    } else {
+      window.document.addEventListener('pointerdown', onPressAway, true);
+      window.document.addEventListener('keydown', onEscape, true);
+    }
+  };
+  strip.addEventListener('scroll', placeButtons);
 
   const finish = () => {
     busy = false;
-    buttonsOf = undefined;
+    showButtons(undefined);
     shown = '';
     if (given !== undefined) bar.render(given.layout, given.opened, given.seen);
   };
@@ -1153,12 +1194,14 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
    * @returns {HTMLButtonElement}
    */
   const keepButton = (pane) => {
-    const button = h('button', { className: 'icon-button herdr-tab-keep', attrs: { type: 'button' } }, [icon('later')]);
+    const name = h('span', { className: 'herdr-tab-item-name' });
+    const button = h('button', { className: 'herdr-tab-item herdr-tab-keep', attrs: { type: 'button', role: 'menuitem' } }, [icon('later'), name, h('kbd', { className: 'herdr-tab-item-key', text: 'Ctrl+Q' })]);
     const show = () => {
       const lit = keptLit(pane);
       button.title = lit ? 'Let its lamp go out: no need to come back' : 'Keep its lamp lit, to come back to later (Ctrl+Q)';
       button.setAttribute('aria-label', button.title);
       button.setAttribute('aria-pressed', String(lit));
+      name.textContent = lit ? 'Let its lamp go out' : 'Keep its lamp lit';
     };
     show();
     button.addEventListener('click', () => {
@@ -1169,13 +1212,12 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
   };
 
   /**
-   * The tab's chip turns into a box with its name.
-   * @param {HTMLElement} chip
-   * @param {HTMLElement} actions
+   * The tab's popup gives its buttons' place to a box with its name, under the tab, which stays shown.
+   * @param {HTMLElement} actions — the popup of the tab's buttons
    * @param {import('../model/herdr.js').HerdrTab} tab
    * @param {string} given — the name it was given, none for a tab nobody named
    */
-  const startNaming = (chip, actions, tab, given) => {
+  const startNaming = (actions, tab, given) => {
     busy = true;
     const box = h('input', { className: 'herdr-tab-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Tab name', 'aria-label': `Name of tab ${tab.label}` } });
     const named = splitTabIcon(given);
@@ -1214,8 +1256,8 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     box.addEventListener('blur', (event) => {
       if (!picker.holds(event.relatedTarget) && event.relatedTarget !== idToggle?.element) leave();
     });
-    chip.replaceWith(picker.element, ...(idToggle === undefined ? [] : [idToggle.element]), box);
-    actions.hidden = true;
+    actions.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...(idToggle === undefined ? [] : [idToggle.element]), box]));
+    showButtons(tab.id);
     box.focus();
     box.select();
   };
@@ -1249,7 +1291,16 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
         question.textContent = 'herdr did not close the tab.';
       });
     });
-    actions.replaceWith(h('span', { className: 'herdr-tab-confirm', attrs: { role: 'alertdialog', 'aria-label': 'Close the tab' } }, [yes, no, question]));
+    const asking = h('span', { className: 'herdr-tab-confirm', attrs: { role: 'alertdialog', 'aria-label': 'Close the tab' } }, [yes, no, question]);
+    // Escape keeps the tab and goes no further: not to the page's, which stops Claude
+    asking.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish();
+    });
+    actions.replaceChildren(asking);
+    placeButtons();
     yes.focus();
   };
 
@@ -1364,10 +1415,11 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
   /**
    * "+" gives way to the new tab's name and the choice of what it runs; Enter starts Claude Code, Escape leaves it. It
    * opens in the open tab's folder, unless another is typed in the box its folder button opens.
-   * @param {HTMLElement} adding
+   * @param {(form: HTMLElement) => void} put — the form put where it was asked: in place of the strip's "+", or in the
+   *   popup of the open tab's buttons
    * @param {import('../model/herdr.js').HerdrTab} beside — the open tab
    */
-  const startAdding = (adding, beside) => {
+  const startAdding = (put, beside) => {
     busy = true;
     const message = h('span', { className: 'herdr-tab-new-failed', attrs: { hidden: '' } });
     const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
@@ -1444,7 +1496,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     const cancel = iconButton('herdr-tab-new-cancel', 'cross', 'Cancel (Esc)');
     cancel.addEventListener('click', leave);
     const choices = h('span', { className: 'herdr-tab-confirm' }, [picker.element, name, folderButton, choice('shell', 'Terminal', 'herdr-tab-new-shell'), choice('claude', 'Claude Code (Enter)', 'herdr-tab-new-claude'), ...(given?.layout.claudeGpt === true ? [choice('claude-gpt', 'Claude GPT', 'herdr-tab-new-gpt')] : []), choice('codex', 'Codex', 'herdr-tab-new-codex'), ...(given?.layout.agy === true ? [choice('agy', 'Antigravity CLI', 'herdr-tab-new-agy')] : []), cancel, message]);
-    adding.replaceWith(choices);
+    put(choices);
     name.focus();
   };
 
@@ -1465,11 +1517,14 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
       element.hidden = place === undefined;
       nameOpen = undefined;
       addBeside = undefined;
+      if (place === undefined || buttonsOf !== place.tab.id) showButtons(undefined);
+      buttonsPopup = undefined;
       if (place === undefined) {
         element.replaceChildren();
         return;
       }
-      if (buttonsOf !== place.tab.id) buttonsOf = undefined;
+      /** The popup of the open tab's buttons, out of the strip. @type {HTMLElement[]} */
+      const popups = [];
       const chips = place.workspace.tabs.flatMap((tab) => {
         const chip = link(tabTarget(tab), 'herdr-chip', [lampOf(clock, tab.id, place.workspace.number, groupLamp(tab.status, tab.panes, seen)), h('span', { text: tabName(place.workspace, tab) })]);
         chip.title = tabContent(tab);
@@ -1478,34 +1533,45 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
         chip.classList.toggle('selected', tab.id === place.tab.id);
         if (tab.id !== place.tab.id) return [chip];
         const tabIcon = splitTabIcon(givenName(place.workspace, tab)).icon;
-        const picking = h('button', { className: `icon-button herdr-tab-icon-pick${tabIcon === undefined ? ' empty' : ''}`, title: 'Icon of this tab', attrs: { type: 'button', 'aria-label': 'Icon of this tab' } }, [tabIcon === undefined ? icon('smile') : emojiIcon(tabIcon)]);
-        const naming = h('button', { className: 'icon-button herdr-tab-rename', title: 'Name this tab', attrs: { type: 'button', 'aria-label': 'Name this tab' } }, [icon('edit')]);
-        const duplicating = h('button', { className: 'icon-button herdr-tab-duplicate', title: 'Duplicate this tab: its session forked into a new one', attrs: { type: 'button', 'aria-label': 'Duplicate this tab' } }, [icon('duplicate')]);
-        const closing = h('button', { className: 'icon-button herdr-tab-close', title: 'Close this tab', attrs: { type: 'button', 'aria-label': 'Close this tab' } }, [icon('cross')]);
+        const picking = tabMenuItem({ className: `herdr-tab-icon-pick${tabIcon === undefined ? ' empty' : ''}`, glyph: tabIcon === undefined ? icon('smile') : emojiIcon(tabIcon), name: 'Icon', label: 'Icon of this tab', title: 'Icon of this tab', key: undefined });
+        const naming = tabMenuItem({ className: 'herdr-tab-rename', glyph: icon('edit'), name: 'Rename', label: 'Name this tab', title: 'Name this tab (F2)', key: 'F2' });
+        const duplicating = tabMenuItem({ className: 'herdr-tab-duplicate', glyph: icon('duplicate'), name: 'Duplicate', label: 'Duplicate this tab', title: 'Duplicate this tab: its session forked into a new one', key: undefined });
+        const addingHere = tabMenuItem({ className: 'herdr-tab-add', glyph: icon('plus'), name: 'New tab beside', label: 'New tab beside this one', title: 'New tab beside this one (Alt+T)', key: 'Alt+T' });
+        const closing = tabMenuItem({ className: 'herdr-tab-close', glyph: icon('cross'), name: 'Close', label: 'Close this tab', title: 'Close this tab: what runs in it stops, once confirmed', key: undefined });
         // its agent kept lit to come back to — none for a tab with no agent in it
         const agent = agentPaneOf(tab);
-        const actions = h('span', { className: 'herdr-tab-actions' }, [...(agent === undefined ? [] : [keepButton(agent)]), picking, naming, duplicating, closing]);
+        const actions = h('div', { className: 'herdr-tab-actions', attrs: { role: 'menu', 'aria-label': 'This tab' } }, [...(agent === undefined ? [] : [keepButton(agent)]), picking, naming, duplicating, addingHere, closing]);
         actions.hidden = buttonsOf !== tab.id;
+        buttonsPopup = { tabId: tab.id, chip, popup: actions };
+        popups.push(actions);
         // the open tab is open already: a click on it shows or hides its buttons
         chip.addEventListener('click', (event) => {
           event.preventDefault();
-          buttonsOf = buttonsOf === tab.id ? undefined : tab.id;
-          actions.hidden = buttonsOf !== tab.id;
+          showButtons(buttonsOf === tab.id ? undefined : tab.id);
         });
-        nameOpen = () => startNaming(chip, actions, tab, givenName(place.workspace, tab));
+        nameOpen = () => startNaming(actions, tab, givenName(place.workspace, tab));
         naming.addEventListener('click', nameOpen);
         picking.addEventListener('click', () => startPickingIcon(picking, actions, place.workspace, tab));
         duplicating.addEventListener('click', () => startDuplicating(duplicating, actions, tab));
+        // the new tab's form in the popup in place of the buttons, as the strip's "+" opens it
+        addingHere.addEventListener('click', () =>
+          startAdding((form) => {
+            actions.replaceChildren(form);
+            placeButtons();
+          }, tab),
+        );
         closing.addEventListener('click', () => startClosing(actions, tab, place.workspace.tabs));
-        return [chip, actions];
+        return [chip];
       });
       const adding = h('button', { className: 'icon-button herdr-tab-new', title: 'New tab beside this one (Alt+T)', attrs: { type: 'button', 'aria-label': 'New tab' } }, [icon('plus')]);
-      const besideOpen = () => startAdding(adding, place.tab);
+      const besideOpen = () => startAdding((form) => adding.replaceWith(form), place.tab);
       addBeside = besideOpen;
       adding.addEventListener('click', besideOpen);
       strip.replaceChildren(h('span', { className: 'herdr-chip-workspace' }, [...workspaceIconButton(place.workspace), workspaceName(place.workspace)]), ...chips, adding);
-      element.replaceChildren(strip, corner);
+      // the popup stands over the page under its tab wherever it is put: ahead of the strip, the corner left at the end
+      element.replaceChildren(...popups, strip, corner);
       element.querySelector('.herdr-chip.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      placeButtons();
     },
     /** Names the open tab, as its ✎ does — F2 on the page; while a tab is being named, closed or dragged, nothing. */
     nameOpenTab() {
@@ -1524,4 +1590,14 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     },
   };
   return bar;
+}
+
+/**
+ * A button of the popup of the open tab's buttons: its icon, its name, the key that does the same.
+ * @param {{ className: string, glyph: Element, name: string, label: string, title: string, key: string | undefined }} item
+ * @returns {HTMLButtonElement}
+ */
+function tabMenuItem({ className, glyph, name, label, title, key }) {
+  const keyShown = key === undefined ? [] : [h('kbd', { className: 'herdr-tab-item-key', text: key })];
+  return h('button', { className: `herdr-tab-item ${className}`, title, attrs: { type: 'button', role: 'menuitem', 'aria-label': label } }, [glyph, h('span', { className: 'herdr-tab-item-name', text: name }), ...keyShown]);
 }

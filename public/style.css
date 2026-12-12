@@ -1038,6 +1038,9 @@ button {
 /* The tabs of the open session's or terminal's herdr workspace, above it. */
 .herdr-tab-bar {
   container: tab-bar / inline-size;
+  /* the open tab's popup stands under it from here, over the session below */
+  position: relative;
+  z-index: 5;
   display: flex;
   flex: none;
   align-items: center;
@@ -1200,21 +1203,106 @@ button {
   pointer-events: none;
 }
 
-/* The open tab's icon, ✎ and ×, right after it: small, not to crowd the other tabs. */
+/* The open tab's buttons, in a popup under it once it is clicked again (herdr-panel.js): each a row with its icon, its
+   name and the key that does the same; closing's question and a new tab's form open in it. */
 .herdr-tab-actions {
+  position: absolute;
+  top: calc(100% - 2px);
+  left: 0;
+  z-index: 40;
   display: flex;
-  flex: none;
-  margin-right: 4px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 230px;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
 }
 
-.herdr-tab-actions .icon-button {
-  width: 24px;
-  height: 24px;
+.herdr-tab-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.herdr-tab-item:hover,
+.herdr-tab-item:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text);
+  outline: none;
+}
+
+.herdr-tab-item .icon,
+.herdr-tab-item svg {
+  width: 16px;
+  height: 16px;
+}
+
+.herdr-tab-item-name {
+  flex: 1;
+}
+
+.herdr-tab-item-key {
+  margin-left: 18px;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12px;
+}
+
+.herdr-tab-item.herdr-tab-close:hover {
+  color: var(--danger);
+}
+
+/* the tab's name typed in the popup: its icon, its session's id when it has one, and the box taking the rest */
+.herdr-tab-naming {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+}
+
+.herdr-tab-naming .herdr-tab-name {
+  flex: 1;
+  min-width: 200px;
+}
+
+/* closing's question and a new tab's form, in the popup: their controls wrap in its width */
+.herdr-tab-actions .herdr-tab-confirm {
+  flex-wrap: wrap;
+  padding: 4px;
+  white-space: normal;
+}
+
+.herdr-tab-actions .herdr-tab-duplicate-failed,
+.herdr-tab-actions .herdr-tab-icon-failed {
+  align-self: stretch;
+  margin: 4px 10px;
+  white-space: normal;
+}
+
+@media (pointer: coarse) {
+  .herdr-tab-item {
+    padding: 11px 12px;
+    font-size: 15px;
+  }
 }
 
 /* the tab's icon as its name has it, drawn as the icons beside it (icons.js: emojiIcon); a smile, faint, while it has
    none */
-.herdr-tab-actions .herdr-tab-icon-pick.empty {
+.herdr-tab-actions .herdr-tab-icon-pick.empty > :first-child {
   color: var(--text-3);
 }
 
@@ -1441,11 +1529,6 @@ button {
   color: var(--danger);
   font-size: 12px;
   white-space: nowrap;
-}
-
-.herdr-tab-actions .icon-button svg {
-  width: 13px;
-  height: 13px;
 }
 
 /* A new herdr workspace: "+" at the end of the sidebar's head, then its name, folder and what starts in it at the top of
