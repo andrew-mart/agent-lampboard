@@ -14028,10 +14028,13 @@ a.file-link:hover {
    * Header: the session list's button, the title and the actions on the first row; the facts across the whole width
    * on the second; the folder and the cost only in the details.
    */
-  /* stuck at the top, solid: iOS 26 colours the status bar with it, not blurring the header (.sidebar above) */
+  /* stuck at the top, solid: iOS 26 colours the status bar with it, not blurring the header (.sidebar above). Over the
+     feed and the terminal that follow it: stuck, it holds its ⋯ menu among its own layers, which the feed — placed too —
+     would otherwise lie over, taking the presses on the menu; under the drawers (.drawer-backdrop, .sidebar) */
   .session-head {
     position: sticky;
     top: 0;
+    z-index: 20;
     grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas:
       "lead title actions"
