@@ -47,6 +47,16 @@ export const askerNames = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigra
 const resumeCommands = { claude: (id) => `claude --resume ${id}`, codex: (id) => `codex resume ${id}`, agy: (id) => `agy --conversation ${id}` };
 
 /**
+ * What the box says while empty for an agent at its prompt — and before the viewer tells the session's state: the box
+ * takes typing then too.
+ * @param {Agent} agent
+ * @returns {string}
+ */
+export function messagePlaceholder(agent) {
+  return `Message ${agentNames[agent]}…`;
+}
+
+/**
  * @param {LiveState} live
  * @param {ComposedSession} session
  * @returns {ComposerView}
@@ -67,7 +77,7 @@ export function composerState(live, session) {
         enabled: true,
         canInterrupt: busy,
         canReopen: false,
-        placeholder: busy ? `${agentNames[session.agent]} is working — your message will be queued` : `Message ${agentNames[session.agent]}…`,
+        placeholder: busy ? `${agentNames[session.agent]} is working — your message will be queued` : messagePlaceholder(session.agent),
         hint: '',
       };
     }

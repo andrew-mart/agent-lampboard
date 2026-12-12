@@ -4,7 +4,7 @@
 // Claude Code waits for — its AskUserQuestion dialog — shows above the box too, and is answered from there (/api/dialog).
 // A command typed — a slash first — has the session's commands and skills offered over the box (command-menu.js).
 import { pollWhileShown } from './polling.js';
-import { askerNames, btwMessage, composerState, outcomeMessage, parseBtwReply, parseTakeBack, takeBackMessage, parseHeldCut, parseLiveState, parseOutcome, parseStopOutcome, promptCutMessage, promptForBox, sideQuestionOf, stopMessage, withCommand, withPasted, withPoint } from '../model/composer.js';
+import { askerNames, btwMessage, composerState, messagePlaceholder, outcomeMessage, parseBtwReply, parseTakeBack, takeBackMessage, parseHeldCut, parseLiveState, parseOutcome, parseStopOutcome, promptCutMessage, promptForBox, sideQuestionOf, stopMessage, withCommand, withPasted, withPoint } from '../model/composer.js';
 import { parseDialogReply } from '../model/dialog.js';
 import { parseNewTab } from '../model/herdr.js';
 import { defaultStallTimeoutMs, parseUploadReply, uploadImages, uploadProgressText } from '../model/image-upload.js';
@@ -27,6 +27,9 @@ import { browserLocks, browserStorage, createOutbox } from './outbox.js';
 
 /** How often to check whether the session is running and busy — and at once whenever told something changed (pokeLive). */
 const liveRefreshMs = 15_000;
+/** How long the session's state is waited for: a request the link lost — a phone's app put away and brought back — is
+ * given up then, the box going on as out of the viewer's reach, not shut while it hangs. */
+const liveAnswerMs = 10_000;
 /** A side question's answer whose request was lost is asked for again this long after, at most this many times: a viewer
  * restarting takes a few seconds, a network a while longer. */
 const askAgainMs = 3000;
@@ -131,6 +134,8 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
   // two lines at least: room for what is typed
   const input = h('textarea', { className: 'composer-input', attrs: { rows: '2', 'aria-label': 'Prompt for Claude' } });
   input.value = readDraft(draftKey);
+  // before the viewer tells the session's state the box takes typing: sending alone waits for that word
+  input.placeholder = messagePlaceholder(agent);
   const interrupt = h('button', { className: 'composer-stop', title: 'Stop — press Esc in the session terminal', attrs: { type: 'button', hidden: '', 'aria-label': 'Stop' } }, [icon('stop')]);
   // while agy works, Enter queues — this sends the box's prompt immediately into its active turn (alt+m in its terminal)
   const sendNowButton = h('button', { className: 'composer-send-now', title: keyboard === 'touch' ? 'Send immediately' : 'Send immediately (Ctrl+Enter)', attrs: { type: 'button', hidden: '', 'aria-label': 'Send immediately' } }, [icon('forward')]);
@@ -451,10 +456,12 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     // setting aside and images need the viewer: out of its reach the box only sends, to wait
     setAsideButton.disabled = !enabled || !reachable || input.value.trim() === '';
     laterList.allowSend(enabled && reachable && !busySending && input.value.trim() === '' && attachments.images().length === 0);
-    input.disabled = !enabled;
+    // shut once the viewer tells the session takes no prompt now — asking something, closed — not before it tells
+    const shut = reachable && !enabled;
+    input.disabled = shut;
     attachments.button.disabled = !enabled || !reachable || sending;
-    paste.disabled = !enabled || sending;
-    clear.disabled = !enabled;
+    paste.disabled = shut || sending;
+    clear.disabled = shut;
     // nothing in the box, nothing to clear
     clear.hidden = input.value === '';
   };
@@ -521,8 +528,11 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
   let liveSeq = 0;
   const refreshLive = async () => {
     const request = ++liveSeq;
-    const response = await fetch(`/api/live?session=${encodeURIComponent(sessionId)}`).catch(() => undefined);
+    const givingUp = new AbortController();
+    const giveUp = setTimeout(() => givingUp.abort(), liveAnswerMs);
+    const response = await fetch(`/api/live?session=${encodeURIComponent(sessionId)}`, { signal: givingUp.signal }).catch(() => undefined);
     const json = response?.ok ? await response.json().catch(() => undefined) : undefined;
+    clearTimeout(giveUp);
     if (request !== liveSeq) return;
     const live = parseLiveState(json);
     takeCut(parseHeldCut(json));
