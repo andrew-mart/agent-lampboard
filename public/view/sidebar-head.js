@@ -90,7 +90,7 @@ export function createSidebarHead({ row, searchRow, search, options, newWorkspac
      * @returns {HTMLButtonElement[]}
      */
     menuItems() {
-      const find = h('button', { className: 'icon-button sidebar-find', title: 'Search the sessions by title or folder', attrs: { type: 'button' } }, [icon('search'), h('span', { className: 'head-tool-label', text: 'Search the sessions' })]);
+      const find = h('button', { className: 'icon-button sidebar-find', title: "Search the sessions by title, folder or the start of a session's id", attrs: { type: 'button' } }, [icon('search'), h('span', { className: 'head-tool-label', text: 'Search the sessions' })]);
       find.addEventListener('click', () => {
         reveal();
         showSearch(true);

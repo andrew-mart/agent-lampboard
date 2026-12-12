@@ -4,7 +4,7 @@
 /**
  * SDK sessions (a program drives Claude Code: claude -p, the Agent SDK) are hidden unless shown; the search matches the
  * title, the folder, the herdr workspace, and the tab the session ran in — its name now or before — and its note,
- * ignoring case.
+ * ignoring case; or the start of the session's id.
  * @template {{ id: string, title: string | undefined, cwd: string | undefined, kind: 'interactive' | 'sdk' }} T
  * @param {readonly T[]} sessions
  * @param {{ sdk: 'hidden' | 'shown', search: string, workspaces: ReadonlyMap<string, string>, history: import('./history.js').History, closed: 'all' | 'only' }} options
@@ -17,7 +17,7 @@ export function listedSessions(sessions, { sdk, search, workspaces, history, clo
   return sessions.filter((session) => {
     const place = history[session.id];
     const found = [session.title, session.cwd, workspaces.get(session.id), place?.tab, ...(place?.earlierTabs ?? []), place?.note].join(' ').toLowerCase();
-    return (sdk === 'shown' || session.kind !== 'sdk') && (closed === 'all' || (place?.tab !== undefined && !place.open)) && (wanted === '' || found.includes(wanted));
+    return (sdk === 'shown' || session.kind !== 'sdk') && (closed === 'all' || (place?.tab !== undefined && !place.open)) && (wanted === '' || found.includes(wanted) || session.id.toLowerCase().startsWith(wanted));
   });
 }
 

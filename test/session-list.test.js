@@ -47,6 +47,18 @@ const workspaces = new Map([
   ['naming', 'notes'],
 ]);
 
+// A session is found by its id's start — as its chip and a tab nobody named show it — not by a stretch from its
+// middle
+test('listedSessions_Should_FindSessionByItsIdStart_IgnoringCase', () => {
+  const byIds = [
+    { id: '3f9c0d12-1111-4222-8333-944455556666', title: 'Plan a trip', cwd: 'D:\\trips', kind: /** @type {const} */ ('interactive') },
+    { id: 'c0ffee00-1111-4222-8333-944455556666', title: 'Brew notes', cwd: 'D:\\notes', kind: /** @type {const} */ ('interactive') },
+  ];
+  const found = (/** @type {string} */ search) => ids(listedSessions(byIds, { sdk: 'shown', search, workspaces: new Map(), history: {}, closed: 'all' }));
+
+  assert.deepEqual([found(' 3F9C0D12 '), found('0d12')], [['3f9c0d12-1111-4222-8333-944455556666'], []]);
+});
+
 test('listedSessions_Should_MatchSearchInHerdrWorkspaceToo', () => {
   assert.deepEqual(ids(listedSessions(sessions, { sdk: 'shown', search: 'WEBVIEW', workspaces, history: {}, closed: 'all' })), ['viewer']);
 });

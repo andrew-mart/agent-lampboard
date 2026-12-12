@@ -166,7 +166,7 @@ export function placeOf(layout, opened) {
 
 /**
  * The workspaces and tabs the search finds, ignoring case: a workspace whose name matches keeps all its tabs, another one
- * only the tabs whose name or terminal title match.
+ * only the tabs whose name or terminal title match, or whose session's id starts with it.
  * @param {readonly HerdrWorkspace[]} workspaces
  * @param {string} search
  * @returns {HerdrWorkspace[]}
@@ -177,9 +177,18 @@ export function searchLayout(workspaces, search) {
   const matches = (/** @type {string | undefined} */ value) => value !== undefined && value.toLowerCase().includes(wanted);
   return workspaces.flatMap((workspace) => {
     if (matches(workspace.label)) return [workspace];
-    const tabs = workspace.tabs.filter((tab) => matches(tab.label) || tab.panes.some((pane) => matches(pane.title)));
+    const tabs = workspace.tabs.filter((tab) => matches(tab.label) || tab.panes.some((pane) => matches(pane.title) || sessionIdStarts(pane, wanted)));
     return tabs.length === 0 ? [] : [{ ...workspace, tabs }];
   });
+}
+
+/**
+ * Whether the session running in a pane has an id starting with what is searched — as a tab nobody named shows it.
+ * @param {HerdrPane} pane
+ * @param {string} wanted — the search, trimmed and in lower case
+ */
+function sessionIdStarts(pane, wanted) {
+  return pane.session !== undefined && pane.session.toLowerCase().startsWith(wanted);
 }
 
 /**
@@ -268,7 +277,7 @@ export function workspacesShown(workspaces, seen) {
  * Every session herdr runs — a pane with a coding agent, in any workspace — in the order asked: those with their lamp
  * lit first — at work, asking, done with an answer not seen, kept to come back to (lamps.js) — then the idle ones,
  * each part as herdr lists its agents, the one whose agent changed state last first; or by that alone. The search
- * keeps those whose workspace, tab or terminal title match, ignoring case.
+ * keeps those whose workspace, tab or terminal title match, ignoring case, or whose session's id starts with it.
  * @param {readonly HerdrWorkspace[]} workspaces
  * @param {string} search — the search box text
  * @param {import('./lamps.js').SeenPanes} seen — the answers seen, their lamps out
@@ -281,7 +290,9 @@ export function sessionsByActivity(workspaces, search, seen, order) {
     workspace.tabs.flatMap((tab) => tab.panes.filter((pane) => pane.agent !== undefined).map((pane) => ({ workspace, tab, pane }))),
   );
   const found =
-    wanted === '' ? sessions : sessions.filter(({ workspace, tab, pane }) => [workspace.label, tab.label, pane.title].some((value) => value !== undefined && value.toLowerCase().includes(wanted)));
+    wanted === ''
+      ? sessions
+      : sessions.filter(({ workspace, tab, pane }) => [workspace.label, tab.label, pane.title].some((value) => value !== undefined && value.toLowerCase().includes(wanted)) || sessionIdStarts(pane, wanted));
   const lit = (/** @type {HerdrPane} */ pane) => {
     const lamp = paneLamp(pane, seen);
     return lamp !== 'idle' && lamp !== 'unknown';

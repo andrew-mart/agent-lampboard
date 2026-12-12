@@ -130,6 +130,14 @@ test('searchLayout_Should_KeepMatchingWorkspacesAndTabs_IgnoringCase', () => {
   assert.deepEqual(found('visas'), ['trip_plans: visas']);
 });
 
+// A tab is found by the id of the session running in it — by its start, as a tab nobody named shows it — not by a
+// stretch from its middle
+test('searchLayout_Should_FindTabBySessionIdStart_IgnoringCase', () => {
+  const found = (/** @type {string} */ text) => searchLayout(layout.workspaces, text).map((workspace) => `${workspace.label}: ${workspace.tabs.map((tab) => tab.label).join(', ')}`);
+
+  assert.deepEqual([found(' 7D4E1B20 '), found('1b20')], [['trip_plans: hotels'], []]);
+});
+
 // The address says what the page shows: a session's feed, or a herdr pane's terminal
 test('openedAt_Should_ReadSessionOrPaneFromAddress', () => {
   assert.deepEqual(
@@ -234,6 +242,13 @@ test('sessionsByActivity_Should_ListEverySessionOfEveryWorkspace_LitFirstOrLates
       latestChange: ['trip_plans/search/w2:p3', 'notebook/1/w3:p1', 'trip_plans/hotels/w2:p1'],
     },
   );
+});
+
+// A session herdr runs is found by its id's start too, not by a stretch from its middle
+test('sessionsByActivity_Should_FindSessionByItsIdStart_IgnoringCase', () => {
+  const found = (/** @type {string} */ text) => sessionsByActivity(layout.workspaces, text, new Map(), 'lamps').map(({ pane }) => pane.id);
+
+  assert.deepEqual([found(' 7D4E1B20 '), found('1b20')], [['w2:p1'], []]);
 });
 
 // What the viewer says about a tab named or closed; a reply it does not know — or none — is a change not made
