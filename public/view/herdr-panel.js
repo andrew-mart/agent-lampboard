@@ -1133,11 +1133,15 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
   };
   strip.addEventListener('scroll', placeButtons);
 
-  const finish = () => {
+  /** The bar drawn again as herdr has it now, a question or a form in it ended: the popup still open if it was. */
+  const backToButtons = () => {
     busy = false;
-    showButtons(undefined);
     shown = '';
     if (given !== undefined) bar.render(given.layout, given.opened, given.seen);
+  };
+  const finish = () => {
+    showButtons(undefined);
+    backToButtons();
   };
   // a tab dragged to another place among them, or onto another workspace in the sidebar: the bar stays as it is while it
   // is dragged and moved
@@ -1263,20 +1267,26 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
   };
 
   /**
-   * The tab's buttons give way to the question whether to close it.
-   * @param {HTMLElement} actions
+   * The Close item gives way to the question whether to close the tab, right in the menu, its other items staying.
+   * @param {HTMLElement} item — the Close item of the tab's popup
    * @param {import('../model/herdr.js').HerdrTab} tab
    * @param {readonly import('../model/herdr.js').HerdrTab[]} tabs — the tabs of its workspace
    */
-  const startClosing = (actions, tab, tabs) => {
+  const startClosing = (item, tab, tabs) => {
     const at = tabs.findIndex((known) => known.id === tab.id);
     const neighbour = tabs[at + 1] ?? tabs[at - 1];
     busy = true;
-    // two buttons say it all: ✓ closes — the title tells what that stops — ✕ keeps the tab
-    const yes = iconButton('herdr-tab-confirm-close', 'check', 'Close the tab: what runs in it stops');
-    const no = iconButton('herdr-tab-confirm-cancel', 'cross', 'Keep the tab');
-    const question = h('span', { className: 'herdr-tab-confirm-failed', attrs: { hidden: '' } });
-    no.addEventListener('click', finish);
+    // the item asks in its own row: Close — the title tells what that stops — or Keep
+    const yes = h('button', { className: 'herdr-tab-confirm-close', text: 'Close', title: 'Close the tab: what runs in it stops', attrs: { type: 'button' } });
+    const no = h('button', { className: 'herdr-tab-confirm-cancel', text: 'Keep', title: 'Keep the tab (Esc)', attrs: { type: 'button' } });
+    const question = h('span', { className: 'herdr-tab-item-name', text: 'Close this tab?' });
+    // the tab kept: the Close item back in its place, the menu still open
+    const keep = () => {
+      backToButtons();
+      const again = element.querySelector('.herdr-tab-close');
+      if (again instanceof window.HTMLElement) again.focus();
+    };
+    no.addEventListener('click', keep);
     yes.addEventListener('click', () => {
       yes.disabled = true;
       void close(tab.id).then((outcome) => {
@@ -1287,19 +1297,19 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
           return;
         }
         yes.disabled = false;
-        question.hidden = false;
+        question.classList.add('failed');
         question.textContent = 'herdr did not close the tab.';
       });
     });
-    const asking = h('span', { className: 'herdr-tab-confirm', attrs: { role: 'alertdialog', 'aria-label': 'Close the tab' } }, [yes, no, question]);
+    const asking = h('div', { className: 'herdr-tab-item herdr-tab-closing', attrs: { role: 'alertdialog', 'aria-label': 'Close the tab' } }, [icon('cross'), question, yes, no]);
     // Escape keeps the tab and goes no further: not to the page's, which stops Claude
     asking.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       event.preventDefault();
       event.stopPropagation();
-      finish();
+      keep();
     });
-    actions.replaceChildren(asking);
+    item.replaceWith(asking);
     placeButtons();
     yes.focus();
   };
@@ -1560,7 +1570,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
             placeButtons();
           }, tab),
         );
-        closing.addEventListener('click', () => startClosing(actions, tab, place.workspace.tabs));
+        closing.addEventListener('click', () => startClosing(closing, tab, place.workspace.tabs));
         return [chip];
       });
       const adding = h('button', { className: 'icon-button herdr-tab-new', title: 'New tab beside this one (Alt+T)', attrs: { type: 'button', 'aria-label': 'New tab' } }, [icon('plus')]);

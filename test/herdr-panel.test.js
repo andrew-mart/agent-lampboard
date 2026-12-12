@@ -407,12 +407,46 @@ test('tabBar_Should_CloseOpenTab_OnlyAfterItIsConfirmed', async () => {
   click('.herdr-tab-confirm-cancel');
   const closes = () => asked.filter(([kind]) => kind === 'close');
   const afterCancel = closes();
-  click('.herdr-chip.selected');
   click('.herdr-tab-close');
   click('.herdr-tab-confirm-close');
   await settled();
 
   assert.deepEqual({ afterCancel, closes: closes() }, { afterCancel: [], closes: [['close', 'w2:t1']] });
+});
+
+// Closing is asked right in the menu, in the Close item's place: the other items stay as they were around the question
+test('tabBar_Should_AskClosing_InTheCloseItemsPlace_TheOtherItemsStaying', () => {
+  const { bar, click } = barAboveSession('s3');
+  click('.herdr-chip.selected');
+  click('.herdr-tab-close');
+  const popup = bar.element.querySelector('.herdr-tab-actions');
+
+  assert.deepEqual(
+    {
+      shown: popup instanceof window.HTMLElement && !popup.hidden,
+      items: [...(popup?.children ?? [])].map((child) => (child.querySelector('.herdr-tab-confirm-close') !== null ? 'question' : child.classList[1])),
+    },
+    { shown: true, items: ['herdr-tab-keep', 'herdr-tab-icon-pick', 'herdr-tab-rename', 'herdr-tab-duplicate', 'herdr-tab-add', 'question'] },
+  );
+});
+
+// Keep — or Escape, which goes no further — puts the Close item back in its place, the menu still open
+test('tabBar_Should_PutCloseItemBack_OnKeepOrEscape_TheMenuStillOpen', () => {
+  const { bar, click } = barAboveSession('s3');
+  window.document.body.replaceChildren(bar.element);
+  const menu = () => {
+    const popup = bar.element.querySelector('.herdr-tab-actions');
+    return { shown: popup instanceof window.HTMLElement && !popup.hidden, last: popup?.lastElementChild?.classList[1], asked: popup?.querySelector('.herdr-tab-confirm-close') !== null };
+  };
+  click('.herdr-chip.selected');
+  click('.herdr-tab-close');
+  click('.herdr-tab-confirm-cancel');
+  const afterKeep = menu();
+  click('.herdr-tab-close');
+  const escape = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  bar.element.querySelector('.herdr-tab-confirm-close')?.dispatchEvent(escape);
+
+  assert.deepEqual({ afterKeep, afterEscape: menu(), escapeStopped: escape.defaultPrevented }, { afterKeep: { shown: true, last: 'herdr-tab-close', asked: false }, afterEscape: { shown: true, last: 'herdr-tab-close', asked: false }, escapeStopped: true });
 });
 
 // herdr is looked at every few seconds: a name half typed stays in its box when the tabs come again, changed
