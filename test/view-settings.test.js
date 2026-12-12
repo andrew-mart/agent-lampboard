@@ -25,6 +25,8 @@ const labels = [
   ['notes', 'blocks', 'Edit notes with a live preview, as Obsidian does (CodeMirror)'],
   ['sound', 'on', 'Mute the chime when an agent finishes'],
   ['sound', 'off', 'Chime when an agent finishes'],
+  ['meters', 'full', "Show the computer's meters in percent"],
+  ['meters', 'compact', "Show the computer's meters in full"],
 ];
 
 for (const [key, current, expected] of labels) {

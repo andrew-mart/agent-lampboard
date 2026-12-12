@@ -2,10 +2,10 @@
 // How busy the viewer's computer is, in the corner of the tabs' row: the processors busy, in a share; the memory and the
 // graphics card's memory, in GB taken of all, the card's load in a share after it — each with a short bar of its share
 // or memory, red when nearly full — the details on hover; in a narrow row each in a share alone, the card its load, for
-// the tabs to have room (style.css). A computer with no card shows none; nothing heard from the viewer, nothing at all;
-// and they give way while the side panel shows a document. A meter pressed lists the computer's processes under it, the
-// busiest with its resource first, asked for again every few seconds while the list shows; pressed again, Escape or a
-// press elsewhere, the list goes.
+// the tabs to have room — and so, with no bar, in any row once the view settings make them compact (style.css). A
+// computer with no card shows none; nothing heard from the viewer, nothing at all; and they give way while the side
+// panel shows a document. A meter pressed lists the computer's processes under it, the busiest with its resource first,
+// asked for again every few seconds while the list shows; pressed again, Escape or a press elsewhere, the list goes.
 import { h } from './dom.js';
 import { pollWhileShown } from './polling.js';
 

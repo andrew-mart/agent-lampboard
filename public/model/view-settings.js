@@ -26,6 +26,9 @@ export const choices = /** @type {const} */ ({
   sound: ['on', 'off'],
   // the phrases sent most, in a row over the box (phrase-bar.js), on this device
   phrases: ['off', 'on'],
+  // how busy the computer is (system-meters.js): in full — each with a bar and its amounts — or a share alone each,
+  // for the tabs to have room, on this device
+  meters: ['full', 'compact'],
   // the conversation's text, and the notes', in percent of the usual size: made smaller or larger a step at a time
   // (textSizeStep)
   size: textSizeChoices,
@@ -57,6 +60,7 @@ const resultNames = {
   diagnostics: { off: 'Stop recording diagnostics', on: 'Record diagnostics for the viewer' },
   sound: { off: 'Mute the chime when an agent finishes', on: 'Chime when an agent finishes' },
   phrases: { on: 'Show the phrases you send most, over the box', off: 'Hide the phrases over the box' },
+  meters: { compact: "Show the computer's meters in percent", full: "Show the computer's meters in full" },
   size: {},
   noteSize: {},
 };

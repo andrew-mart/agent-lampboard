@@ -63,7 +63,7 @@ Opens `http://127.0.0.1:7788` in your browser (if already running, it simply ope
 - **Workspaces, tabs, and conversation forking** — workspaces and sessions sit in the left sidebar; the active workspace's tabs sit above the chat. Reorder tabs, rename with `F2`, pick icons, switch with `Ctrl+Tab`, or duplicate a tab and fork its conversation (`claude --resume <id> --fork-session` / `codex fork <id>`).
 - **Status lamps and reminders** — colored lamps show whether an agent is working, waiting for input, or finished with an unread reply. Press the clock button or `Ctrl+Q` to keep a blue reminder lamp lit across all devices until you come back to that task.
 - **Declutter and restore** — hide idle workspaces with the crossed-out eye (they reappear automatically when an agent finishes or asks a question), browse past conversations, reopen closed `herdr` tabs with **Restore**, or resume after a reboot in one click with **Continue**.
-- **Rate limits and system load at a glance** — the sidebar header displays 5-hour and weekly usage bars for **Claude**, **Codex / ChatGPT**, and **Antigravity CLI (`agy`)**, while the top-right corner shows live **CPU**, **RAM**, and **GPU** load (click to inspect top processes).
+- **Rate limits and system load at a glance** — the sidebar header displays 5-hour and weekly usage bars for **Claude**, **Codex / ChatGPT**, and **Antigravity CLI (`agy`)**, while the top-right corner shows live **CPU**, **RAM**, and **GPU** load (click to inspect top processes; **⋯ → Show the computer's meters in percent** shrinks them to a share each).
 
 ![A herdr shell terminal in the dark theme](docs/terminal.png)
 

@@ -1911,6 +1911,7 @@ const rareSettings = [
   ['theme', 'moon'],
   ['sound', 'bell'],
   ['phrases', 'type'],
+  ['meters', 'gauge'],
   ['diagnostics', 'sliders'],
 ];
 const headerSettings = [...headerSettingGroups.flat(), ...rareSettings];
@@ -1943,6 +1944,8 @@ function createSettings(keepPlace) {
     root.dataset.tables = get('tables');
     root.dataset.width = get('width');
     root.dataset.lamps = get('lamps');
+    // how busy the computer is, in full or a share alone each (style.css: .system-meters)
+    root.dataset.meters = get('meters');
     // the conversation's text at the size chosen, in percent of the usual one (style.css: .session)
     root.style.setProperty('--text-size', String(Number(get('size')) / 100));
     root.style.setProperty('--note-text-size', String(Number(get('noteSize')) / 100));
@@ -2024,6 +2027,7 @@ function settingKeyOf(value) {
     case 'diagnostics':
     case 'sound':
     case 'phrases':
+    case 'meters':
       return value;
     default:
       return undefined;

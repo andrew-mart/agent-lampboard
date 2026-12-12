@@ -1467,6 +1467,16 @@ button {
   }
 }
 
+/* Made compact in the view settings (⋯): each says its share alone, with no bar, however wide the row. */
+:root[data-meters="compact"] .system-meter-bar,
+:root[data-meters="compact"] .system-meter-value {
+  display: none;
+}
+
+:root[data-meters="compact"] .system-meter-short {
+  display: inline;
+}
+
 .system-meter.full .system-meter-fill {
   background: var(--danger);
 }
