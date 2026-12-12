@@ -598,8 +598,9 @@ function createPage() {
       choose: (order) => writeStorage(sessionOrderKey, order),
     },
   });
-  // the sidebar's head, one row: 🔍, ⇄ to the other list, and the list's own — ⚙ for the sessions', herdr's ＋ for a new
-  // workspace; there is no herdr list before herdr is heard from
+  // the sidebar's head, one row: the list's own button — ⚙ for the sessions', herdr's ＋ for a new workspace; the search
+  // and the other list are in the header's ⋯ menu (menuItems), the sidebar brought out for them where it is a drawer;
+  // there is no herdr list before herdr is heard from
   const sidebarHead = createSidebarHead({
     row: brand,
     searchRow,
@@ -609,6 +610,9 @@ function createPage() {
     onMode: (mode) => {
       settings.set('sidebar', mode);
       page.renderHerdr();
+    },
+    reveal: () => {
+      if (matchMedia('(max-width: 820px)').matches && drawers.shown() !== 'sessions') drawers.toggle('sessions');
     },
   });
   sidebarHead.show({ mode: 'sessions', herdr: false });
@@ -899,7 +903,7 @@ function createPage() {
       folds,
       tools: settings.buttons(),
       rare: rareTools(),
-      rareOpeners: [labelled(vscode)],
+      rareOpeners: [...sidebarHead.menuItems(), labelled(vscode)],
       details: [system.row],
       going: going.element,
     });
@@ -1232,7 +1236,7 @@ function createPage() {
     const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
     const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, fileManager])];
-    const header = createSessionHeader({ sessionId: id, agent, place: info, currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [labelled(vscode)], details: [restart.row, effort.row, system.row], modelControl: { trigger: agyModel.trigger, panel: agyModel.panel } });
+    const header = createSessionHeader({ sessionId: id, agent, place: info, currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [...sidebarHead.menuItems(), labelled(vscode)], details: [restart.row, effort.row, system.row], modelControl: { trigger: agyModel.trigger, panel: agyModel.panel } });
     headerRef = header;
     const outlineElement = h('aside', { className: 'outline', attrs: { 'aria-label': 'Outline' } });
     const outline = createOutline({

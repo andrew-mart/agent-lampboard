@@ -9,7 +9,7 @@ const { createSidebarHead } = await import('../public/view/sidebar-head.js');
 
 /**
  * The sidebar's head as the page has it — its row, the search's row under it, the sessions list's options, herdr's ＋ —
- * with the searches and the lists asked for recorded.
+ * with the searches, the lists asked for and the sidebar brought out recorded; the items it hands the page's menu.
  */
 function sidebarHead() {
   const { document } = window;
@@ -24,18 +24,42 @@ function sidebarHead() {
   /** @type {string[]} */
   const told = [];
   search.addEventListener('input', () => told.push(`search: ${search.value}`));
-  const head = createSidebarHead({ row, searchRow, search, options, newWorkspace, onMode: (mode) => told.push(`list: ${mode}`) });
+  const head = createSidebarHead({ row, searchRow, search, options, newWorkspace, onMode: (mode) => told.push(`list: ${mode}`), reveal: () => told.push('sidebar brought out') });
+  const menu = document.createElement('div');
+  menu.append(...head.menuItems());
   /** @param {string} selector */
   const press = (selector) => {
-    const button = row.querySelector(selector) ?? searchRow.querySelector(selector);
+    const button = row.querySelector(selector) ?? searchRow.querySelector(selector) ?? menu.querySelector(selector);
     assert.ok(button instanceof window.HTMLElement, `no ${selector}`);
     button.click();
   };
-  return { head, row, searchRow, search, options, newWorkspace, told, press };
+  return { head, row, searchRow, search, options, newWorkspace, told, press, menu };
 }
 
-// Searching is seldom: the search is out of the way until 🔍 opens it in place of the head's row, its box focused; ✕ —
-// or Escape, which goes no further, not to the page's Escape that stops Claude — closes it, the search cleared
+// Searching and the other list are seldom: they are not in the sidebar's row, which keeps the list's own button alone —
+// herdr's ＋, the sessions list's ⚙ — but in the page's menu under ⋯ at the right of the header, each named
+test('sidebarHead_Should_HandSearchAndOtherListToPagesMenu_KeepingListsOwnButtonInItsRow', () => {
+  const page = sidebarHead();
+  const rowButtons = () => [...page.row.querySelectorAll('button')].filter((one) => !one.hidden).map((one) => (one === page.newWorkspace ? 'new workspace' : one.className.replace('icon-button ', '')));
+  const items = () => [...page.menu.querySelectorAll('button')].filter((one) => !one.hidden).map((one) => one.querySelector('.head-tool-label')?.textContent);
+
+  page.head.show({ mode: 'herdr', herdr: true });
+  const inHerdr = { row: rowButtons(), menu: items() };
+  page.head.show({ mode: 'sessions', herdr: true });
+  const inSessions = { row: rowButtons(), menu: items() };
+
+  assert.deepEqual(
+    { inHerdr, inSessions },
+    {
+      inHerdr: { row: ['new workspace'], menu: ['Search the sessions', 'Every session'] },
+      inSessions: { row: ['sidebar-options'], menu: ['Search the sessions', "herdr's workspaces"] },
+    },
+  );
+});
+
+// Search in the page's menu brings the sidebar out — a drawer on a narrow screen — and opens the search in place of its
+// head's row, its box focused; ✕ — or Escape, which goes no further, not to the page's Escape that stops Claude — closes
+// it, the search cleared
 test('sidebarHead_Should_OpenSearchInPlaceOfItsRow_And_CloseItCleared', () => {
   const page = sidebarHead();
   let escapesPast = 0;
@@ -55,14 +79,15 @@ test('sidebarHead_Should_OpenSearchInPlaceOfItsRow_And_CloseItCleared', () => {
 
   assert.deepEqual(
     { before, opened, closed, escaped: shown(), value: page.search.value, told: page.told, escapesPast },
-    { before: { row: true, search: false }, opened: { row: false, search: true, focused: true }, closed: { row: true, search: false }, escaped: { row: true, search: false }, value: '', told: ['search: ', 'search: '], escapesPast: 0 },
+    { before: { row: true, search: false }, opened: { row: false, search: true, focused: true }, closed: { row: true, search: false }, escaped: { row: true, search: false }, value: '', told: ['sidebar brought out', 'search: ', 'sidebar brought out', 'search: '], escapesPast: 0 },
   );
 });
 
-// ⇄ goes to the other list — herdr's or every session's — named for where it goes; without herdr there is no other
+// The other list in the page's menu — herdr's or every session's — named for where it goes, brings the sidebar out
+// showing it; without herdr there is no other
 test('sidebarHead_Should_SwitchToTheOtherList_NamedForWhereItGoes', () => {
   const page = sidebarHead();
-  const switching = () => page.row.querySelector('.sidebar-switch');
+  const switching = () => page.menu.querySelector('.sidebar-switch');
 
   page.head.show({ mode: 'herdr', herdr: true });
   const fromHerdr = switching()?.getAttribute('aria-label');
@@ -74,7 +99,7 @@ test('sidebarHead_Should_SwitchToTheOtherList_NamedForWhereItGoes', () => {
 
   assert.deepEqual(
     { fromHerdr, fromSessions, told: page.told, withoutHerdr: switching()?.hasAttribute('hidden') },
-    { fromHerdr: 'Sessions', fromSessions: 'herdr', told: ['list: sessions', 'list: herdr'], withoutHerdr: true },
+    { fromHerdr: 'Sessions', fromSessions: 'herdr', told: ['sidebar brought out', 'list: sessions', 'sidebar brought out', 'list: herdr'], withoutHerdr: true },
   );
 });
 
