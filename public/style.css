@@ -14122,8 +14122,8 @@ a.file-link:hover {
 
   /* At the top of the screen, iOS 26's Home Screen app blurs what lies under the status bar and some way below it —
      unless a box stuck there across the width, its background solid, gives the status bar its colour (WebKit's
-     fixed container edges). What stands there does: the list here, a session's or terminal's header (.session-head);
-     neither moves, nothing scrolling under it. */
+     fixed container edges). What stands there does: the list here, a session's or terminal's header (.session-head),
+     a herdr tab's tabs' row over that header (.herdr-tab-bar); none moves, nothing scrolling under it. */
   :root[data-view="list"] .sidebar {
     position: sticky;
     top: 0;
@@ -14178,9 +14178,20 @@ a.file-link:hover {
   }
 
   /* The tabs' row over the header that follows it (.session-head, lifted over the feed): the open tab's popup — its
-     buttons, a new tab's form, a name's box — stands down over the header, not under it; still under the drawers */
+     buttons, a new tab's form, a name's box — stands down over the header, not under it; still under the drawers.
+     Over a herdr tab's session it is the box at the top of the screen, not the header: stuck there and solid, it gives
+     iOS 26 the status bar's colour (.sidebar in the list view) — transparent and in the flow, it let the blur back */
   .herdr-tab-bar {
+    position: sticky;
+    top: 0;
     z-index: 21;
+    background: var(--bg);
+  }
+
+  /* the header under the tabs' row: not stuck too, which would put it under the row were the page ever scrolled; its
+     layer kept, its ⋯ menu over the feed */
+  .herdr-tab-bar:not([hidden]) + .session-head {
+    position: relative;
   }
 
   /*
