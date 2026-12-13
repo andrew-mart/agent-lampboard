@@ -99,6 +99,7 @@ import { createAgyModelPicker } from './view/agy-model-picker.js';
 import { parseAgyModelsReply } from './model/agy-models.js';
 import { createSystemRow } from './view/system-row.js';
 import { keepLitButton } from './view/keep-lit-button.js';
+import { lockPageZoom } from './view/zoom-lock.js';
 
 /**
  * activeAt — the session's last prompt or answer; agent — whose session it is: Claude Code's, or Codex's
@@ -318,6 +319,9 @@ mountSidebarResizer(byId('sidebar', HTMLElement));
 settings.applyAll();
 // A part of an answer copies as markdown, as the answer was written: on Ctrl+Shift+C, and on Ctrl+C when the reader asks.
 listenForCopies(document, () => (settings.get('copy') === 'markdown' ? 'markdown' : 'plain'));
+// On a touch screen the page keeps its scale: a pinch does not zoom it (view/zoom-lock.js); a double tap does not,
+// nor a tap in a field (style.css). A computer's trackpad, Safari's pinch on a Mac, still zooms.
+if (matchMedia('(any-pointer: coarse)').matches) lockPageZoom(document);
 // File links (marked up by view/file-links.js) open in the right-hand panel, not in the browser;
 // links inside the panel's own document are followed by filePanel itself.
 document.addEventListener('click', (event) => {

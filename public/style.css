@@ -193,6 +193,21 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* A page at its own scale on a touch screen: a double tap does not zoom it, nor a tap in a field — no field is
+   smaller than 16px there, as iPhone Safari zooms into a smaller one and stays zoomed after (a pinch: zoom-lock.js) */
+html {
+  touch-action: manipulation;
+}
+
+@media (pointer: coarse) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']),
+  textarea,
+  select,
+  [contenteditable='true'] {
+    font-size: max(16px, 1em) !important;
+  }
+}
+
 /* What is selected — in the feed, a box, a panel — marked as the editors mark it: the accent, thinned, under the text in
    its own colour. The browser's own mark is pale on the dark theme: the light text was lost on it */
 ::selection {
