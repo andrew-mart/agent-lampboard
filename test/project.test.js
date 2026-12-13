@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
@@ -72,10 +72,21 @@ test('listFolder_Should_ListFoldersThenFiles_TheLatestChangedFirst_WhenSortedByD
 // In a repository a folder is dated by the latest of the files git sees in it — its own and new ones — not by those it
 // ignores: what is built there anew each time dates nothing; a folder of ignored files alone goes by its own date
 test('listFolder_Should_DateFolderByFilesGitSees_NotIgnoredOnes', async () => {
+  const root = await datedRepository();
+
+  const listed = await listFolder(root, { ...limits, order: 'modified' });
+
+  assert.deepEqual(listed.ok && listed.entries.map((entry) => entry.name), ['docs', 'src', 'build', '.gitignore']);
+});
+
+/**
+ * A repository whose folders are dated by their files: src's file older than docs', build's — ignored — the newest of
+ * all; the folders themselves older still, all of one date.
+ * @returns {Promise<string>} — its path
+ */
+async function datedRepository() {
   const root = await project({ '.gitignore': 'build/\n', 'src/a.ts': '', 'docs/x.md': '', 'build/out.js': '' });
   execFileSync('git', ['init', '-q'], { cwd: root });
-  /** @param {string} path @param {string} when */
-  const changedAt = (path, when) => utimes(join(root, path), new Date(when), new Date(when));
   for (const [path, when] of /** @type {const} */ ([
     ['src/a.ts', '2026-01-01'],
     ['docs/x.md', '2026-02-01'],
@@ -84,11 +95,21 @@ test('listFolder_Should_DateFolderByFilesGitSees_NotIgnoredOnes', async () => {
     ['src', '2025-01-01'],
     ['docs', '2025-01-01'],
     ['build', '2025-01-01'],
-  ])) await changedAt(path, when);
+  ])) await utimes(join(root, path), new Date(when), new Date(when));
+  return root;
+}
 
-  const listed = await listFolder(root, { ...limits, order: 'modified' });
+// A folder asked for by another path to it — a link to it, as a temporary folder is on macOS (/var for /private/var),
+// or a short name on Windows (RUNNER~1) — is dated as by its own path, the one git gives the repository's top by; the
+// listing keeps the path asked for
+test('listFolder_Should_DateFolderByFilesGitSees_WhenAskedByAnotherPathToIt', async () => {
+  const root = await datedRepository();
+  const alias = join(tempDir('csv-alias-'), 'project');
+  await symlink(root, alias, 'junction');
 
-  assert.deepEqual(listed.ok && listed.entries.map((entry) => entry.name), ['docs', 'src', 'build', '.gitignore']);
+  const listed = await listFolder(alias, { ...limits, order: 'modified' });
+
+  assert.deepEqual(listed.ok && { path: listed.path, names: listed.entries.map((entry) => entry.name) }, { path: alias, names: ['docs', 'src', 'build', '.gitignore'] });
 });
 
 // A folder's dates found are good a while; gone stale they are given at once all the same — a tree read folder by

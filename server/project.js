@@ -3,7 +3,8 @@
 // is git's: in a repository its files and new ones, not what it ignores; outside one the folder's files, its ignore
 // files minded all the same. A search stops at so many matches, and says there were more.
 import { spawn } from 'node:child_process';
-import { readdir, stat } from 'node:fs/promises';
+// realpath: by the system's own — as realpath.native — which knows a Windows short name for the long one, as git does
+import { readdir, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { builtFolders } from '../public/model/project.js';
 
@@ -47,8 +48,22 @@ export async function listFolder(requested, { home, maxEntries, order, dates }) 
         return isFolder === undefined ? [] : [{ name: dirent.name, kind: isFolder ? /** @type {const} */ ('folder') : /** @type {const} */ ('file') }];
       }),
   );
-  const sorted = order === 'modified' ? await latestFirst(folder.path, entries.flat(), await dates.newestUnder(folder.path)) : entries.flat().sort((a, b) => foldersFirst(a, b) || names.compare(a.name, b.name));
+  const sorted = order === 'modified' ? await latestFirstThere(folder.path, entries.flat(), dates) : entries.flat().sort((a, b) => foldersFirst(a, b) || names.compare(a.name, b.name));
   return { ok: true, path: folder.path, entries: sorted.slice(0, maxEntries), more: sorted.length > maxEntries };
+}
+
+/**
+ * A folder's entries the latest changed first (latestFirst), the folder dated by its own path: the one git gives a
+ * repository's top by, while the path asked for may be another — a link to it, as a temporary folder is on macOS, or a
+ * short name of it on Windows — which the dates found under the top would not know.
+ * @param {string} folder — as asked for
+ * @param {readonly FolderEntry[]} entries — its
+ * @param {FolderDates} dates
+ * @returns {Promise<FolderEntry[]>}
+ */
+async function latestFirstThere(folder, entries, dates) {
+  const own = await realpath(folder);
+  return latestFirst(own, entries, await dates.newestUnder(own));
 }
 
 /**
@@ -145,14 +160,15 @@ function sep(key) {
 }
 
 /**
- * The top of the repository a folder is in.
+ * The top of the repository a folder is in, by its own path — as a folder asked about is taken (latestFirstThere): the
+ * dates found under it are kept by that path.
  * @param {string} folder
  * @returns {Promise<string | undefined>} — none outside one, or with no git
  */
 async function repositoryTop(folder) {
   const said = await gitSays(folder, ['rev-parse', '--show-toplevel']);
   const top = said?.trim();
-  return top === undefined || top === '' ? undefined : top;
+  return top === undefined || top === '' ? undefined : realpath(top);
 }
 
 /**
