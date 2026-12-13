@@ -4,8 +4,9 @@ import DOMPurify from 'dompurify';
 import hljs from 'highlight.js';
 import { Marked } from 'marked';
 import { splitLineNumbers } from '../model/code-gutter.js';
+import { localFileOf } from '../model/file-ref.js';
 import { h } from './dom.js';
-import { linkFileRefs, putCaptionInPlaceOf } from './file-links.js';
+import { fileLink, linkFileRefs, putCaptionInPlaceOf } from './file-links.js';
 import { icon } from './icons.js';
 import { htmlOf, plainTextOf } from './markdown-copy.js';
 
@@ -79,6 +80,24 @@ markdown.use({
   ],
 });
 
+markdown.use({
+  renderer: {
+    /**
+     * An image of a file on this computer — a picture the agent made, as Codex draws it in its terminal — is read by the
+     * viewer: the page cannot load the file's path. Marked by its path, to open in the panel (renderMarkdown); an image
+     * on the web is left to marked.
+     * @param {import('marked').Tokens.Image} image
+     * @returns {string | false}
+     */
+    image({ href, title, text }) {
+      const path = localFileOf(href);
+      if (path === undefined) return false;
+      const titled = title === null || title === undefined || title === '' ? '' : ` title="${escapeHtml(title)}"`;
+      return `<img src="/api/file/image?path=${encodeURIComponent(path)}" alt="${escapeHtml(text)}"${titled} data-path="${escapeHtml(path)}">`;
+    },
+  },
+});
+
 /** Link URLs that DOMPurify keeps: its default list plus file:, since such links open the file in the panel. */
 const allowedUris = /^(?:(?:(?:f|ht)tps?|mailto|tel|file):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i;
 
@@ -131,6 +150,16 @@ export function renderMarkdown(source) {
     link.rel = 'noopener noreferrer';
   }
   linkFileRefs(fragment);
+  // an image of a file on this computer opens the file in the panel on a tap, as its path does — linked after the
+  // file:/// links are read back into paths, which would take a path from the root or home for another
+  for (const image of fragment.querySelectorAll('img[data-path]')) {
+    const path = image.getAttribute('data-path');
+    if (path === null) continue;
+    image.removeAttribute('data-path');
+    const link = fileLink({ path, line: undefined, endLine: undefined }, '');
+    image.replaceWith(link);
+    link.append(image);
+  }
   // A heading that is nothing but a file path names the code below it: a caption line, not a heading.
   for (const heading of fragment.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
     const links = heading.querySelectorAll('a.file-link');

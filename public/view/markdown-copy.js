@@ -161,8 +161,11 @@ function inlineOf(node, written) {
     }
     case 'BR':
       return '\n';
-    case 'IMG':
-      return written === 'markdown' ? `![${node.getAttribute('alt') ?? ''}](${node.getAttribute('src') ?? ''})` : (node.getAttribute('alt') ?? '');
+    case 'IMG': {
+      // an image of a file on this computer, shown from the viewer: written by the file's path, as the agent wrote it
+      const shown = node.closest('a.file-link')?.getAttribute('data-path') ?? node.getAttribute('src') ?? '';
+      return written === 'markdown' ? `![${node.getAttribute('alt') ?? ''}](${shown})` : (node.getAttribute('alt') ?? '');
+    }
     default:
       return inner();
   }

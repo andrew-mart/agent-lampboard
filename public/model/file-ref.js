@@ -175,6 +175,17 @@ export function fileRefFromHref(href) {
 }
 
 /**
+ * The file of this computer an address names — an image's in an answer: a path from a drive, the root or the home
+ * folder, or a file:/// link. None for an address on the web, or a path from a folder the answer does not name.
+ * @param {string} href
+ * @returns {string | undefined}
+ */
+export function localFileOf(href) {
+  if (/^file:/i.test(href)) return fileRefFromHref(href)?.path;
+  return /^(?:[A-Za-z]:[\\/]|~\/|\/(?!\/))/.test(href) ? href : undefined;
+}
+
+/**
  * @param {string} value
  * @returns {string}
  */

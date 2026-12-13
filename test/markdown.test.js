@@ -350,3 +350,28 @@ test('renderMarkdown_Should_TypesetFormulas_AndLeaveMoneyAlone', async () => {
     },
   );
 });
+
+// An agent shows a picture it made as a markdown image of the file — Codex draws it in its terminal: the page shows it
+// from the viewer, which reads the file, by a path from a drive, the root or home, or a file:/// link; a tap on it opens
+// the file in the panel, as its path would. A picture on the web is shown from there, no file of this computer
+test('renderMarkdown_Should_ShowImageOfFileOnThisComputer_FromTheViewer_OpeningItInThePanel', () => {
+  const holder = html(renderMarkdown('![Evening skyline](D:/dev/shop/icons/skyline-128.png)\n\n![Shot](file:///Users/ann/shots/home%20page.png) ![Logo](~/pics/logo.svg)\n\n![Badge](https://example.com/badge.svg)'));
+
+  assert.deepEqual(
+    [...holder.querySelectorAll('img')].map((image) => ({ src: image.getAttribute('src'), alt: image.getAttribute('alt'), opens: image.closest('a.file-link')?.getAttribute('data-path') })),
+    [
+      { src: '/api/file/image?path=D%3A%2Fdev%2Fshop%2Ficons%2Fskyline-128.png', alt: 'Evening skyline', opens: 'D:/dev/shop/icons/skyline-128.png' },
+      { src: '/api/file/image?path=%2FUsers%2Fann%2Fshots%2Fhome%20page.png', alt: 'Shot', opens: '/Users/ann/shots/home page.png' },
+      { src: '/api/file/image?path=~%2Fpics%2Flogo.svg', alt: 'Logo', opens: '~/pics/logo.svg' },
+      { src: 'https://example.com/badge.svg', alt: 'Badge', opens: undefined },
+    ],
+  );
+});
+
+// An answer copied as markdown gives an image of a file on this computer by the file's path, as the agent wrote it —
+// not the viewer's address it is shown from
+test('markdownOf_Should_CopyImageOfFileOnThisComputer_ByItsPath', () => {
+  const holder = html(renderMarkdown('![Evening skyline](D:/dev/shop/icons/skyline-128.png)'));
+
+  assert.equal(markdownOf(holder), '![Evening skyline](D:/dev/shop/icons/skyline-128.png)');
+});
