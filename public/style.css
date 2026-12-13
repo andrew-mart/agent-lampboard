@@ -3652,6 +3652,48 @@ input.herdr-row-name.failed {
   color: var(--text-2);
 }
 
+/* A quote's copy button (markdown.js: quoteCopyButton) in its top right corner, the quote's text kept clear of it */
+.md blockquote:has(> .quote-copy) {
+  position: relative;
+  padding-right: 34px;
+}
+
+.quote-copy {
+  position: absolute;
+  top: -2px;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.quote-copy:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.quote-copy .icon {
+  width: 15px;
+  height: 15px;
+}
+
+@media (pointer: coarse) {
+  .md blockquote:has(> .quote-copy) {
+    padding-right: 42px;
+  }
+
+  .quote-copy {
+    width: 36px;
+    height: 36px;
+  }
+}
+
 .md hr {
   margin: 1.2em 0;
   border: 0;

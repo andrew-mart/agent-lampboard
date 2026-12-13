@@ -7,6 +7,7 @@ import { splitLineNumbers } from '../model/code-gutter.js';
 import { h } from './dom.js';
 import { linkFileRefs, putCaptionInPlaceOf } from './file-links.js';
 import { icon } from './icons.js';
+import { htmlOf, plainTextOf } from './markdown-copy.js';
 
 // a line break in an answer is a line break, as the terminal shows it — not a space within the paragraph
 const markdown = new Marked({ gfm: true, breaks: true });
@@ -155,6 +156,10 @@ export function renderMarkdown(source) {
     table.replaceWith(place);
     place.replaceWith(tableFrame(table));
   }
+  // a quote — often a message to pass on — copied whole by a button in its corner; a quote inside it goes along
+  for (const quote of fragment.querySelectorAll('blockquote')) {
+    if (!quote.matches('blockquote blockquote')) quote.prepend(quoteCopyButton(quote));
+  }
   // the formulas typeset once KaTeX has come — the TeX as written meanwhile, and for good where it cannot come
   void typesetMath(fragment).catch((error) => console.warn('The formulas of an answer were not typeset', error));
   return fragment;
@@ -192,6 +197,35 @@ function tableFrame(table) {
   labelWidthButton(frame, button);
   return frame;
 }
+
+/**
+ * A quote's copy button: what the quote says put on the clipboard, to be pasted into a messenger — formatted, as it
+ * shows, its paragraphs, bold and links kept and not a quote there; and as it reads, with no marks and no "> " ahead
+ * of its lines, where a paste takes no formatting. For a moment after, a tick, or a cross should the browser refuse.
+ * @param {Element} quote
+ * @returns {HTMLButtonElement}
+ */
+function quoteCopyButton(quote) {
+  const label = 'Copy the quote';
+  const button = h('button', { className: 'quote-copy', title: label, attrs: { type: 'button', 'aria-label': label } }, [icon('copy')]);
+  button.addEventListener('click', () => {
+    // a page the browser gives no clipboard to — not a secure one — refuses as one that is refused
+    void Promise.resolve()
+      .then(() => navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([plainTextOf(quote)], { type: 'text/plain' }), 'text/html': new Blob([htmlOf(quote)], { type: 'text/html' }) })]))
+      .then(
+        () => 'check',
+        () => 'cross',
+      )
+      .then((drawn) => {
+        button.replaceChildren(icon(drawn));
+        setTimeout(() => button.replaceChildren(icon('copy')), copiedShownMs);
+      });
+  });
+  return button;
+}
+
+/** How long a quote's copy button tells it copied, or could not. */
+const copiedShownMs = 1500;
 
 /**
  * The nearest element that scrolls what is inside it: the feed, or the panel of a subagent's transcript.

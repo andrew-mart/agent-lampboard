@@ -6,7 +6,7 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url:
 // DOMPurify binds to window on import (through markdown.js), so the DOM is set up before it loads.
 Object.assign(globalThis, { window, document: window.document, NodeFilter: window.NodeFilter, Text: window.Text, HTMLElement: window.HTMLElement, Element: window.Element, Node: window.Node });
 const { renderMarkdown } = await import('../public/view/markdown.js');
-const { copySelection, listenForCopies, markdownOf } = await import('../public/view/markdown-copy.js');
+const { copySelection, listenForCopies, markdownOf, plainTextOf } = await import('../public/view/markdown-copy.js');
 
 const answer = [
   '## Title',
@@ -44,6 +44,16 @@ function shown() {
 // with no copy buttons or labels of the page in it
 test('markdownOf_Should_GiveAnswerBackAsMarkdown', () => {
   assert.equal(markdownOf(shown()), answer);
+});
+
+// An answer as it reads, for a paste that takes no formatting: no marks of emphasis, code or headings — a link's
+// address after its words, a list's markers and a quote's "> " kept, as plain text writes them; a table's cells parted
+// by bars
+test('plainTextOf_Should_GiveAnswerAsItReads_WithNoMarks', () => {
+  assert.equal(
+    plainTextOf(shown()),
+    ['Title', '', 'Some bold and code and a link (https://x.y) and D:/dev/x/a.cs:12.', '', '- one', '- two', '  - nested', '', '1. first', '2. second', '', '> quoted', '', 'const a = 1;', 'const b = 2;', '', 'A | B', '1 | 2'].join('\n'),
+  );
 });
 
 // A part of an answer — from the middle of one paragraph to the middle of a list — keeps its marks for what it holds

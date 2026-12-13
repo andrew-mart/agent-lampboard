@@ -224,6 +224,49 @@ test('renderMarkdown_Should_KeepLineNumbersOfQuotedFragmentOutOfCodeCopied', asy
   );
 });
 
+// A quote — a message to pass on, as an answer often gives one — is copied whole by a button in its corner, to be
+// pasted into a messenger: formatted, its paragraphs and bold as they show, not a quote there — or, where a paste
+// takes no formatting, as it reads, with no marks and no "> " ahead of its lines; a quote inside it goes along, with
+// no button of its own. The button is the page's: neither its copy nor a copy of the answer takes it
+test('renderMarkdown_Should_CopyQuoteFormattedAndAsItReads_ByButtonInItsCorner', async (t) => {
+  /** @type {Record<string, Blob>[]} */
+  const written = [];
+  Object.defineProperty(navigator, 'clipboard', { value: { write: async (/** @type {{ items: Record<string, Blob> }[]} */ items) => void written.push(...items.map((item) => item.items)) }, configurable: true });
+  Object.assign(globalThis, { ClipboardItem: class {
+    /** @param {Record<string, Blob>} items */
+    constructor(items) {
+      this.items = items;
+    }
+  } });
+  t.after(() => {
+    Reflect.deleteProperty(navigator, 'clipboard');
+    Reflect.deleteProperty(globalThis, 'ClipboardItem');
+  });
+  const answer = "Then the message:\n\n> Hi Ann! **Monday** works for me.\n>\n> See you then.\n>\n> > Ann's note\n\nNot sent yet.";
+  const holder = html(renderMarkdown(answer));
+  const buttons = [...holder.querySelectorAll('button.quote-copy')];
+  buttons[0]?.dispatchEvent(new window.MouseEvent('click'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const [copied] = written;
+  const pasted = document.createElement('div');
+  pasted.innerHTML = (await copied?.['text/html']?.text()) ?? '';
+
+  assert.deepEqual(
+    {
+      buttons: buttons.map((button) => button.parentElement?.closest('blockquote')?.parentElement === holder),
+      plain: await copied?.['text/plain']?.text(),
+      formatted: { first: pasted.firstElementChild?.tagName, bold: pasted.querySelector('strong')?.textContent, paragraphs: pasted.querySelectorAll(':scope > p').length, buttons: pasted.querySelectorAll('button').length },
+      answerCopied: markdownOf(holder),
+    },
+    {
+      buttons: [true],
+      plain: "Hi Ann! Monday works for me.\n\nSee you then.\n\n> Ann's note",
+      formatted: { first: 'P', bold: 'Monday', paragraphs: 2, buttons: 0 },
+      answerCopied: answer,
+    },
+  );
+});
+
 // A path cut at a space where a folder's name goes on is linked whole once the viewer finds the file there — asked once
 // for every such path in the answer, the words after it joining the link; one it does not find stays as it was, the
 // words after it words
