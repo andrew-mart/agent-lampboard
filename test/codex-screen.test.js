@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codexDialog, codexInputBox, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from '../server/codex-screen.js';
+import { codexDialog, codexFooterModel, codexInputBox, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from '../server/codex-screen.js';
 
 const footer = ['', '  D:\\gits\\shop · main · No changes · GPT-6-Astra xhigh · 411K used · Context 42% used', '  ← for agents · ? for shortcuts'];
 
@@ -174,4 +174,24 @@ test('showsQueuedQuestion_Should_TellWhenQueuedQuestionWaitsForShiftLeftOverEmpt
   const draftInBox = ['• Queued follow-up inputs', '  ? 1 question', '  shift+← to answer', '', '› Wait a second', ...footer].join('\n');
 
   assert.deepEqual([ready, countdown, behindMessage, draftInBox].map(showsQueuedQuestion), [true, true, false, false]);
+});
+
+// Before its first message a Codex session has no file to name its model: its footer does — the model, by the name
+// Codex shows it, with the effort after it — told by the id Codex writes it with once it answers. A branch or a folder
+// in the footer is no model; a model Codex does not list, a footer naming none, the conversation quoting one — none
+test('codexFooterModel_Should_ReadModelAndEffortFromCodexsFooter_ByTheIdCodexWritesItWith', () => {
+  const models = [
+    { slug: 'gpt-6-astra', name: 'GPT-6-Astra' },
+    { slug: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' },
+  ];
+  const withEffort = ['', '› Ask Codex to do anything', ...footer].join('\n');
+  const spaced = ['', '› Ask Codex to do anything', '', '  ~/shop · GPT-6.1 Terra low · Context 0% used', '  ← for agents · ? for shortcuts'].join('\n');
+  const noEffort = ['', '› Ask Codex to do anything', '', '  ~/shop · GPT-6-Astra · Context 0% used'].join('\n');
+  const unlisted = ['', '› Ask Codex to do anything', '', '  ~/shop · GPT-9-Nova high · Context 0% used'].join('\n');
+  const quoted = ['› Which model is it?', '', '• GPT-6-Astra high · it says so.', '', '› Ask Codex to do anything', '', '  ~/shop · main · Context 0% used'].join('\n');
+
+  assert.deepEqual(
+    [withEffort, spaced, noEffort, unlisted, quoted].map((screen) => codexFooterModel(screen, models)),
+    [{ model: 'gpt-6-astra', effort: 'xhigh' }, { model: 'gpt-6.1-terra', effort: 'low' }, { model: 'gpt-6-astra' }, undefined, undefined],
+  );
 });

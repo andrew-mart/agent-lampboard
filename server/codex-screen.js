@@ -56,6 +56,30 @@ export function showsWorking(screen) {
 
 /** A line of the footer under Codex's prompt box: its status — how much of the context is used — or its shortcuts. */
 const boxFooter = /Context \d+% (?:used|left)|\? for shortcuts/;
+/** One of the items of Codex's footer, between its dots. */
+const footerItemSeparator = ' · ';
+
+/**
+ * The model Codex's footer names — its status line, under the box — and the effort after it: by the name Codex shows it
+ * with, told as the id Codex writes it with in its session file. A folder, a branch are no model: an item names one
+ * only as Codex lists it. None without the box, or with no model in the footer.
+ * @param {string} screen
+ * @param {readonly { slug: string, name: string }[]} models — Codex's models: the id, the name shown
+ * @returns {{ model: string, effort?: string } | undefined}
+ */
+export function codexFooterModel(screen, models) {
+  const { lines, top } = aroundBox(screen);
+  if (top === -1) return undefined;
+  for (const item of lines.slice(top + 1).flatMap((line) => line.trim().split(footerItemSeparator))) {
+    for (const { slug, name } of models) {
+      if (item === name) return { model: slug };
+      const effort = item.startsWith(`${name} `) ? item.slice(name.length + 1) : undefined;
+      if (effort !== undefined && /^[a-z]+$/.test(effort)) return { model: slug, effort };
+    }
+  }
+  return undefined;
+}
+
 /** A line of the footer under a question Codex asks without choices: its own-words line is marked › as the box is. */
 const noOptionsFooter = /\bNo options · enter (?:submit|accept|queue) · esc skip\b/;
 

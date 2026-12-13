@@ -1,0 +1,108 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tempDir } from '../test-support/temp-dir.js';
+import { createCodexModels, createCodexScreenStatus } from '../server/codex-status.js';
+
+const models = [{ slug: 'gpt-6-astra', name: 'GPT-6-Astra' }];
+/** Codex's screen with nothing sent yet, its footer naming the model. */
+const fresh = (/** @type {string} */ named) => ['', '› Ask Codex to do anything', '', `  ~/shop · main · ${named} · Context 0% used`, '  ← for agents · ? for shortcuts'].join('\n');
+
+/**
+ * The status as the viewer reads it of a Codex session, from fakes: the session's file written or not, the pane it
+ * runs in — or none — and the screen there, the clock; the screen and the clock changed by the test.
+ * @param {{ written?: boolean, inPane?: boolean, screen?: { text: string }, clock?: { ms: number } }} [setup]
+ */
+function screenStatus({ written = false, inPane = true, screen = { text: fresh('GPT-6-Astra xhigh') }, clock = { ms: 1000 } } = {}) {
+  const reads = { screens: 0 };
+  const statusOf = createCodexScreenStatus({
+    written: async () => written,
+    place: async () => (inPane ? { found: 'pane', pane: 'w1:p1', working: false } : { found: 'elsewhere' }),
+    screenOf: async () => {
+      reads.screens++;
+      return screen.text;
+    },
+    models: async () => models,
+    now: () => clock.ms,
+    rereadMs: 2000,
+  });
+  return { statusOf, reads };
+}
+
+// A Codex session has no file before its first message, and the file names its model: till then the footer of its
+// terminal does — the model and effort Codex shows there, as of when it was read
+test('codexScreenStatus_Should_TellModelAndEffortFromFooter_WhileSessionIsNotWritten', async () => {
+  const { statusOf } = screenStatus();
+
+  assert.deepEqual(await statusOf('a1b2c3d4-0000-7000-8000-000000000001'), { at: 1000, model: 'gpt-6-astra', effort: 'xhigh' });
+});
+
+// Once Codex has written the session, its file names the model: the screen is not read. A session in no pane — run
+// outside herdr, or closed — has no screen to read
+test('codexScreenStatus_Should_TellNothing_OnceSessionIsWritten_OrOutsideAPane', async () => {
+  const written = screenStatus({ written: true });
+  const outside = screenStatus({ inPane: false });
+
+  assert.deepEqual([await written.statusOf('a1b2c3d4-0000-7000-8000-000000000001'), written.reads.screens, await outside.statusOf('a1b2c3d4-0000-7000-8000-000000000002')], [undefined, 0, undefined]);
+});
+
+// The session's feed asks for its status every few hundred ms: the screen is read again only so often, and a reading
+// that names the same model and effort keeps the time it was first read — the page is told a status once. Another
+// model or effort chosen is a new status, as of when it was read
+test('codexScreenStatus_Should_ReadScreenOnlySoOften_AndKeepWhenItWasFirstRead_TillTheModelChanges', async () => {
+  const screen = { text: fresh('GPT-6-Astra xhigh') };
+  const clock = { ms: 1000 };
+  const { statusOf, reads } = screenStatus({ screen, clock });
+  const id = 'a1b2c3d4-0000-7000-8000-000000000001';
+  const first = await statusOf(id);
+  clock.ms = 2500;
+  const soon = await statusOf(id);
+  const readSoon = reads.screens;
+  clock.ms = 3500;
+  const same = await statusOf(id);
+  screen.text = fresh('GPT-6-Astra low');
+  clock.ms = 6000;
+  const changed = await statusOf(id);
+
+  assert.deepEqual([first, soon, readSoon, same, changed, reads.screens], [
+    { at: 1000, model: 'gpt-6-astra', effort: 'xhigh' },
+    { at: 1000, model: 'gpt-6-astra', effort: 'xhigh' },
+    1,
+    { at: 1000, model: 'gpt-6-astra', effort: 'xhigh' },
+    { at: 6000, model: 'gpt-6-astra', effort: 'low' },
+    3,
+  ]);
+});
+
+// Codex keeps the models it can run listed in its home: each by the id it writes a session with and the name it shows
+// — read anew once Codex lists them again; none before it has listed any
+test('codexModels_Should_ListIdAndShownName_ReadAnewWhenCodexListsThemAgain', async () => {
+  const file = join(tempDir('ccw-codex-models-'), 'models_cache.json');
+  const models = createCodexModels(file);
+  const none = await models();
+  await writeFile(file, JSON.stringify({ fetched_at: '2026-12-01T10:00:00Z', models: [{ slug: 'gpt-6-astra', display_name: 'GPT-6-Astra', visibility: 'list' }, { slug: 'gpt-6-luna', display_name: 'GPT-6-Luna', visibility: 'hide' }] }));
+  const listed = await models();
+  await writeFile(file, JSON.stringify({ fetched_at: '2026-12-02T10:00:00Z', models: [{ slug: 'gpt-6.1-terra', display_name: 'GPT-6.1 Terra' }, { slug: 'gpt-6.2-sol' }] }));
+  const again = await models();
+
+  assert.deepEqual([none, listed, again], [
+    [],
+    [
+      { slug: 'gpt-6-astra', name: 'GPT-6-Astra' },
+      { slug: 'gpt-6-luna', name: 'GPT-6-Luna' },
+    ],
+    [{ slug: 'gpt-6.1-terra', name: 'GPT-6.1 Terra' }],
+  ]);
+});
+
+// Codex writing its list anew, half of it there, is read the next time: the models listed before are kept till then
+test('codexModels_Should_KeepModelsListedBefore_WhileCodexWritesTheListAnew', async () => {
+  const file = join(tempDir('ccw-codex-models-'), 'models_cache.json');
+  const models = createCodexModels(file);
+  await writeFile(file, JSON.stringify({ models: [{ slug: 'gpt-6-astra', display_name: 'GPT-6-Astra' }] }));
+  await models();
+  await writeFile(file, '{"fetched_at":"2026-12-02T10:00:00Z","models":[{"slug":"gpt-6.1-te');
+
+  assert.deepEqual(await models(), [{ slug: 'gpt-6-astra', name: 'GPT-6-Astra' }]);
+});
