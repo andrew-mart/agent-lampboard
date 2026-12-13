@@ -2940,8 +2940,9 @@ input.herdr-row-name.failed {
 }
 
 /* The view buttons used rarely (app.js: rareSettings) behind ⋯ on a wide screen too: in a menu under it, each with the
-   words of what a click does, as all the view buttons have in the menu they fold into on a narrow screen. */
-@media (min-width: 821px) {
+   words of what a click does, as all the view buttons have in the menu they fold into on a narrow screen — or a touch
+   one, where they are that menu's last group. */
+@media (min-width: 821px) and (pointer: fine) {
   .head-tools:not(.open) > .head-rare {
     display: none;
   }
@@ -14238,8 +14239,12 @@ a.file-link:hover {
   .head-actions .head-more {
     display: inline-grid;
   }
+}
 
-  /* The view buttons fold into a menu under "⋯": an icon and the words of what a tap does. */
+/* The view buttons fold into a menu under "⋯": an icon and the words of what a tap does — on a narrow screen, and on
+   a touch screen of any width, an iPad's: switches set now and then, they leave the row to what is done there; the
+   buttons used less, folded on a narrow screen alone (session-header.js), stay in it */
+@media (max-width: 820px), (pointer: coarse) {
   .head-tools {
     position: absolute;
     top: calc(100% - 6px);
@@ -14296,7 +14301,9 @@ a.file-link:hover {
     height: 1px;
     margin: 4px 6px;
   }
+}
 
+@media (max-width: 820px) {
   .session {
     padding: 16px 14px 96px;
   }
