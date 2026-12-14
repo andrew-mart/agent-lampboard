@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commandQuery, completeCommand, parseCommands, rankCommands } from '../public/model/command-suggest.js';
+import { commandQuery, completeCommand, parseCommands, parseSkills, rankCommands } from '../public/model/command-suggest.js';
 
 /** @param {string} name @param {string} about @param {string} [source] */
 const command = (name, about, source = 'built-in') => ({ name, hint: '', about, source });
@@ -58,5 +58,14 @@ test('parseCommands_Should_TakeCommandsOfReply_LeavingOutWhatIsNoCommand', () =>
   assert.deepEqual(
     [parseCommands([command('/tdd', 'TDD', 'personal'), { name: 7 }, 'x']), parseCommands({ commands: [] })],
     [[command('/tdd', 'TDD', 'personal')], []],
+  );
+});
+
+// The skills a Codex session calls by $, of the viewer's reply: the names with $, not the slash commands; any other
+// shape none
+test('parseSkills_Should_TakeTheNamesCalledByDollar_OfReply', () => {
+  assert.deepEqual(
+    [parseSkills([command('$show', 'Publish a page', 'personal'), command('/review', 'Review'), { name: '$x' }]), parseSkills({ commands: [] })],
+    [new Set(['$show']), new Set()],
   );
 });

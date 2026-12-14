@@ -3,6 +3,7 @@
 import { formatAgo } from './model/format.js';
 import { isRecord, text } from './model/narrow.js';
 import { compactAtOf } from './model/agy-compact.js';
+import { parseSkills } from './model/command-suggest.js';
 import { currentIndex, stepTarget } from './model/outline.js';
 import { keepingDue, keptEntries, sessionsToSave } from './model/offline.js';
 import { groupedSessions, listedSessions, mergeSessions, rowsToDraw } from './model/session-list.js';
@@ -1180,6 +1181,15 @@ function createPage() {
       queue: { sendNow: () => queue.send(), takeBack: () => queue.takeBack() },
       startAt: places.get(id),
       openFeed: feedHub.open,
+      // the skills a Codex answer may name by $ — $show — made buttons as its slash commands are, once the viewer tells
+      // the session's (server/commands.js)
+      ...(agent === 'codex'
+        ? {
+            skills: fetch(`/api/commands?session=${encodeURIComponent(id)}`)
+              .then((response) => (response.ok ? response.json() : undefined))
+              .then(parseSkills, () => new Set()),
+          }
+        : {}),
       keeping: {
         load: () => offline.readFeed(id),
         save: (feed) => {

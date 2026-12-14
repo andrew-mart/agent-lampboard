@@ -219,13 +219,27 @@ function unquoted(value) {
 }
 
 /**
- * What a Codex session's "/" offers: Codex's built-in commands, and the user's own prompts as /prompts:<name>.
- * @param {{ home: string }} where — home: Codex's folder, ~/.codex
+ * What a Codex session offers: by "/", Codex's built-in commands and the user's own prompts as /prompts:<name>; by "$",
+ * the skills Codex finds — the project's, in .agents/skills of each folder from the session's up to the repository's
+ * root, the nearest first; the user's own, in ~/.agents/skills and in Codex's home; those Codex comes with, in its
+ * home's skills/.system. Of a skill's name, the first stays.
+ * @param {{ home: string, user: string, cwd: string | undefined }} where — home: Codex's folder, ~/.codex; user: the
+ *   user's home folder; cwd: the session's folder, none while it is not known
  * @returns {Promise<SlashCommand[]>} — by name
  */
-export async function codexCommands({ home }) {
+export async function codexCommands({ home, user, cwd }) {
   const prompts = await commandsIn(join(home, 'prompts'), 'personal', 'prompts:');
-  return [...prompts, ...codexBuiltIns.map((command) => ({ ...command, source: 'built-in' }))].sort(nameOrder);
+  const project = cwd === undefined ? [] : await projectFoldersUp(cwd);
+  const skills = [
+    ...(await Promise.all(project.map((folder) => skillsIn(join(folder, '.agents', 'skills'), 'project', '')))).flat(),
+    ...(await skillsIn(join(user, '.agents', 'skills'), 'personal', '')),
+    ...(await skillsIn(join(home, 'skills'), 'personal', '')),
+    ...(await skillsIn(join(home, 'skills', '.system'), 'built-in', '')),
+  ].map((skill) => ({ ...skill, name: `$${skill.name.slice('/'.length)}` }));
+  /** @type {Map<string, SlashCommand>} */
+  const byName = new Map();
+  for (const skill of skills) if (!byName.has(skill.name)) byName.set(skill.name, skill);
+  return [...prompts, ...codexBuiltIns.map((command) => ({ ...command, source: 'built-in' })), ...byName.values()].sort(nameOrder);
 }
 
 /** @param {SlashCommand} a @param {SlashCommand} b */

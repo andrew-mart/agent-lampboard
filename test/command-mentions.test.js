@@ -62,3 +62,21 @@ test('markCommands_Should_MakeCommandsAnAnswerNamesButtons_NotPathsLinksOrCodeBl
     ],
   );
 });
+
+// Codex calls a skill by $ and its name: one of its skills a Codex answer names — `$show`, or $show in its words — is a
+// button as a slash command is, giving it for the prompt box. A $ word that names no skill of the session's is left as
+// it is: a variable (`$null`, `$env:PATH`), a price ($5), a skill Codex does not have here
+test('markCommands_Should_MakeSkillsCodexAnswerNamesButtons_NotVariablesOrPrices', () => {
+  const words = ['Publish it: `$show`, or $show with the page.', '', 'The script sets `$null`, reads `$env:PATH`, costs $5; `$deploy` is not here.'].join('\n');
+  const element = window.document.createElement('div');
+  element.append(renderMarkdown(words));
+  markCommands(element, new Set(['$show', '$archify']));
+
+  assert.deepEqual(
+    [...element.querySelectorAll('button.command-mention')].map((command) => [command.textContent, commandOf(command)]),
+    [
+      ['$show', '$show'],
+      ['$show', '$show'],
+    ],
+  );
+});

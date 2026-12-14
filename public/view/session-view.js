@@ -30,8 +30,9 @@ import { createToolRow } from './tool-view.js';
  *   taken back out of its terminal into the page's box
  * @typedef {(wanted: import('./feed-hub.js').Wanted) => import('./feed-hub.js').FeedSource} OpenFeed — a session's feed from
  *   the viewer, over the page's stream (feed-hub.js)
- * @typedef {{ anchor: (anchor: Anchor, content: HTMLElement, text: string) => HTMLElement, onPrompt: (prompt: Anchor) => void, loadEntry: import('./tool-view.js').LoadEntry, queue: FeedQueue | undefined, openFeed: OpenFeed }} FeedHooks — queue:
- *   what can be done with what waits in Claude Code's queue; none where nothing can be done; openFeed: for a subagent's transcript
+ * @typedef {{ anchor: (anchor: Anchor, content: HTMLElement, text: string) => HTMLElement, onPrompt: (prompt: Anchor) => void, loadEntry: import('./tool-view.js').LoadEntry, queue: FeedQueue | undefined, openFeed: OpenFeed, skills: Promise<ReadonlySet<string>> }} FeedHooks — queue:
+ *   what can be done with what waits in Claude Code's queue; none where nothing can be done; openFeed: for a subagent's
+ *   transcript; skills: the session's skills called by $ — Codex's — with it, as they come
  * @typedef {{ element: HTMLElement, dispose: () => void, scrollToAnchor: (id: string) => boolean, promptElements: () => readonly HTMLElement[], place: () => ReadingPlace, hasEarlier: () => boolean, loadEarlier: () => Promise<void>, keepPlace: (change: () => void) => void, expectPrompt: (text: string) => void, forgetSentCommands: () => void, agentAtPrompt: (at: boolean) => void, forgetSent: () => void, setLead: (lead: HTMLElement | undefined) => void, restore: (place: ReadingPlace) => void }} MountedSession
  * restore — the reader taken back to the place they were at — the session shown again, its feed gone on out of sight;
  * expectPrompt — a prompt sent from the page: shown, as sent, until Claude Code writes it down; forgetSentCommands —
@@ -76,14 +77,15 @@ const keepDelayMs = 120_000;
 const retryMs = 20_000;
 
 /**
- * @param {{ scroller: HTMLElement, sessionId: string, agentId: string | undefined, bookmarks: import('./bookmark-store.js').BookmarkStore | undefined, checks: import('./check-store.js').CheckStore | undefined, onRewind: ((prompt: Anchor) => void) | undefined, listener: SessionListener, startAt: ReadingPlace | undefined, keeping: Keeping | undefined, queue: FeedQueue | undefined, openFeed: OpenFeed }} options
+ * @param {{ scroller: HTMLElement, sessionId: string, agentId: string | undefined, bookmarks: import('./bookmark-store.js').BookmarkStore | undefined, checks: import('./check-store.js').CheckStore | undefined, onRewind: ((prompt: Anchor) => void) | undefined, listener: SessionListener, startAt: ReadingPlace | undefined, keeping: Keeping | undefined, queue: FeedQueue | undefined, openFeed: OpenFeed, skills?: Promise<ReadonlySet<string>> }} options
  * — bookmarks: undefined for a nested subagent feed, which has no bookmarks; checks: the green checks on messages, likewise;
  *   onRewind: likewise, a subagent cannot be rewound;
  * startAt — where the reader left the session last time; undefined — at the bottom; keeping — the copy kept to read
- * offline and to go on from, undefined for a nested subagent feed; openFeed: the session's feed from the viewer
+ * offline and to go on from, undefined for a nested subagent feed; openFeed: the session's feed from the viewer;
+ * skills — the session's skills called by $ (Codex's), with it, as the viewer tells them; none: a session with none
  * @returns {MountedSession}
  */
-export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, onRewind, listener, startAt, keeping, queue, openFeed }) {
+export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, onRewind, listener, startAt, keeping, queue, openFeed, skills = Promise.resolve(new Set()) }) {
   // The history arrives in batches of a thousand entries: laid out after each, a long session would be laid out again
   // and again as it grows. It stays hidden until the whole history is in, then is shown once, at the bottom.
   const thread = h('div', { className: 'thread', attrs: { hidden: '' } });
@@ -129,6 +131,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     loadEntry,
     queue,
     openFeed,
+    skills,
     anchor: anchors.decorate,
     onPrompt(prompt) {
       const promptElement = anchors.find(prompt.id);
@@ -416,7 +419,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       }
       return;
     }
-    const keptFeed = createFeed({ thread: keptThread, waitingBox: h('div') }, sessionId, { loadEntry, queue: undefined, anchor: (_, content) => content, onPrompt: () => {}, openFeed });
+    const keptFeed = createFeed({ thread: keptThread, waitingBox: h('div') }, sessionId, { loadEntry, queue: undefined, anchor: (_, content) => content, onPrompt: () => {}, openFeed, skills });
     const update = keptFeed.apply(saved.entries);
     if (Object.keys(update).length > 0) listener.onMeta(metaWithStatus({ ...update, ...meta }, sessionStatus));
     keptThread.after(updating);
@@ -776,6 +779,13 @@ function createAnchors(bookmarks, checks, onRewind) {
  * @param {FeedHooks} hooks
  */
 function createFeed({ thread, waitingBox }, sessionId, hooks) {
+  /** The session's skills called by $, none till the viewer tells them: the answers shown till then marked again. */
+  /** @type {ReadonlySet<string>} */
+  let skills = new Set();
+  void hooks.skills.then((known) => {
+    skills = known;
+    for (const answer of thread.querySelectorAll('.md.answer')) markCommands(answer, skills);
+  });
   /** @type {import('../model/queue.js').Queue} */
   let queue = [];
   /** Prompts sent from the page that Claude Code has not written down yet: each goes once it does. */
@@ -884,7 +894,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
         const shown = h('div', { className: 'md answer' }, [renderMarkdown(event.text)]);
         // what it asks the reader to answer, and the commands it names, pressed, go into the prompt box (app.js)
         markPoints(shown);
-        markCommands(shown);
+        markCommands(shown, skills);
         currentTurn().append(hooks.anchor(answer, shown, event.text));
         activity = undefined;
         break;

@@ -86,8 +86,9 @@ const cursor = (token, held, earlier = 0) => ({ token, shown: earlier + held.len
  * @param {import('../public/view/offline-store.js').SavedFeed | undefined} saved
  * @param {import('../public/view/bookmark-store.js').BookmarkStore} [bookmarks]
  * @param {import('../public/view/check-store.js').CheckStore} [checks]
+ * @param {Promise<ReadonlySet<string>>} [skills] the session's skills called by $, as they come
  */
-async function mounted(t, saved, bookmarks, checks) {
+async function mounted(t, saved, bookmarks, checks, skills) {
   /** The feeds asked for, the latest last. @type {FakeFeed[]} */
   const feeds = [];
   /** The copies kept. @type {import('../public/view/offline-store.js').SavedFeed[]} */
@@ -106,6 +107,7 @@ async function mounted(t, saved, bookmarks, checks) {
     agentId: undefined,
     bookmarks,
     checks,
+    ...(skills === undefined ? {} : { skills }),
     onRewind: undefined,
     queue: undefined,
     startAt: undefined,
@@ -522,6 +524,31 @@ test('mountSession_Should_MakeAnAnswersPointsButtons_NotAPromptsOwn', async (t) 
   assert.deepEqual(
     [...view.element.querySelectorAll('button.point-reply')].map((point) => point.closest('.msg.user, .md.answer')?.className),
     ['md answer'],
+  );
+});
+
+// A skill of the session's an answer names by $ — Codex calls one so — is a button as a slash command is, once the
+// session's skills come: the answers shown before that too, and those that come after
+test('mountSession_Should_MakeSkillsAnAnswerNamesButtons_OnceTheSessionsSkillsCome', async (t) => {
+  /** @type {(skills: ReadonlySet<string>) => void} */
+  let tell = () => undefined;
+  const skills = new Promise((done) => {
+    tell = done;
+  });
+  const { view, source } = await mounted(t, undefined, undefined, undefined, skills);
+  source.emit('open');
+  source.emit('entries', [prompt('u1', 'Fix the buttons'), answer('a1', 'Fixed.\n\n👉 `$show` — update the page.')]);
+  source.emit('ready');
+  await settled();
+  const before = view.element.querySelectorAll('button.command-mention').length;
+  tell(new Set(['$show']));
+  await settled();
+  source.emit('entries', [prompt('u2', 'And the list?'), answer('a2', 'Done: $show it again.')]);
+  await settled();
+
+  assert.deepEqual(
+    { before, after: [...view.element.querySelectorAll('button.command-mention')].map((button) => button.getAttribute('data-command')) },
+    { before: 0, after: ['$show', '$show'] },
   );
 });
 

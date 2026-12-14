@@ -83,6 +83,25 @@ export function completeCommand(text, caret, name) {
  * @returns {SlashCommand[]}
  */
 export function parseCommands(json) {
+  return repliedCommands(json).filter((command) => command.name.startsWith('/'));
+}
+
+/**
+ * The skills a Codex session calls by $, of the viewer's /api/commands reply: their names, with it; none of a reply of
+ * another shape.
+ * @param {unknown} json
+ * @returns {ReadonlySet<string>}
+ */
+export function parseSkills(json) {
+  return new Set(repliedCommands(json).flatMap((command) => (command.name.startsWith('$') ? [command.name] : [])));
+}
+
+/**
+ * What the viewer offers of a session, by / and by $: what is no command left out.
+ * @param {unknown} json
+ * @returns {SlashCommand[]}
+ */
+function repliedCommands(json) {
   if (!Array.isArray(json)) return [];
   return json.flatMap((one) => {
     if (!isRecord(one)) return [];
@@ -90,6 +109,6 @@ export function parseCommands(json) {
     const hint = text(one.hint);
     const about = text(one.about);
     const source = text(one.source);
-    return name === undefined || hint === undefined || about === undefined || source === undefined || !name.startsWith('/') ? [] : [{ name, hint, about, source }];
+    return name === undefined || hint === undefined || about === undefined || source === undefined ? [] : [{ name, hint, about, source }];
   });
 }

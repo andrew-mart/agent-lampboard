@@ -89,11 +89,47 @@ test('codexCommands_Should_OfferBuiltInsAndUsersPrompts', async () => {
   const home = join(tempDir('codex-commands-'), 'codex');
   await put(join(home, 'prompts', 'fix.md'), '---\ndescription: Fix the failing test\nargument-hint: [test]\n---\nFix $ARGUMENTS');
 
-  const offered = await codexCommands({ home });
+  const offered = await codexCommands({ home, user: join(home, 'no-user'), cwd: undefined });
 
   assert.deepEqual(
     { review: offered.find((command) => command.name === '/review')?.source, prompts: offered.filter((command) => command.source !== 'built-in') },
     { review: 'built-in', prompts: [{ name: '/prompts:fix', hint: '[test]', about: 'Fix the failing test', source: 'personal' }] },
+  );
+});
+
+// Codex calls a skill by $ and its name: what it finds is offered as $<name> — the project's, in .agents/skills of each
+// folder from the session's up to the repository's root, then the user's own in ~/.agents/skills and in Codex's home,
+// then those Codex comes with, in its home's skills/.system; of a name, the first stays
+test('codexCommands_Should_OfferSkillsCodexFinds_ByDollarAndName', async () => {
+  const root = tempDir('codex-skills-');
+  const home = join(root, 'codex');
+  const user = join(root, 'ann');
+  const shop = join(root, 'shop');
+  const app = join(shop, 'app');
+  /** @param {string} name @param {string} about */
+  const skill = (name, about) => `---
+name: ${name}
+description: ${about}
+---
+`;
+  await put(join(shop, '.git', 'HEAD'), 'ref: refs/heads/main');
+  await put(join(root, '.agents', 'skills', 'above', 'SKILL.md'), skill('above', 'Not in the repository'));
+  await put(join(shop, '.agents', 'skills', 'deploy', 'SKILL.md'), skill('deploy', 'Deploy the shop'));
+  await put(join(user, '.agents', 'skills', 'archify', 'SKILL.md'), skill('archify', 'Diagrams as standalone HTML'));
+  await put(join(user, '.agents', 'skills', 'deploy', 'SKILL.md'), skill('deploy', 'Deploy anything'));
+  await put(join(home, 'skills', 'show', 'SKILL.md'), skill('show', 'Publish a page'));
+  await put(join(home, 'skills', '.system', 'skill-creator', 'SKILL.md'), skill('skill-creator', 'Create a skill'));
+
+  const offered = await codexCommands({ home, user, cwd: app });
+
+  assert.deepEqual(
+    offered.filter((command) => command.name.startsWith('$')),
+    [
+      { name: '$archify', hint: '', about: 'Diagrams as standalone HTML', source: 'personal' },
+      { name: '$deploy', hint: '', about: 'Deploy the shop', source: 'project' },
+      { name: '$show', hint: '', about: 'Publish a page', source: 'personal' },
+      { name: '$skill-creator', hint: '', about: 'Create a skill', source: 'built-in' },
+    ],
   );
 });
 

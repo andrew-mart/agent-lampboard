@@ -3,7 +3,8 @@
 // (app.js), to be sent from there. One in the answer's words is a word of its own — not a part of a path (D:/dev,
 // /home/ann/shop) or of an address, nor an address after its HTTP method (POST /score) — and gives the command alone;
 // one in code of its own (`/opsx:propose service-deploy`) gives all the code: the command with the words after it — not
-// a comparison (`/ready == 200`). Code blocks and links are left as they are.
+// a comparison (`/ready == 200`). Code blocks and links are left as they are. A skill Codex calls by $ and its name
+// ($show) is one too — only one the session has: a $ word is as often a variable ($null, $env:PATH).
 import { h } from './dom.js';
 
 /** A command's name after its slash: a letter, then letters, digits, - and _; a plugin's command after a colon. */
@@ -12,25 +13,29 @@ const name = '[a-z][a-z0-9_-]*(?::[a-z0-9_-]+)*';
  * A command in the answer's words: after the start, a space or an opening mark; before the end, a space, a closing
  * mark, or a stop with a space after it — not before a slash or a dot of a path.
  */
-const inWords = new RegExp(`(^|[\\s(«"'“])(\\/${name})(?=$|[\\s)»"'”,;!?]|[.:](?:\\s|$))`, 'g');
+const inWords = new RegExp(`(^|[\\s(«"'“])([/$]${name})(?=$|[\\s)»"'”,;!?]|[.:](?:\\s|$))`, 'g');
 /**
  * Code of its own a command opens: the command, then nothing more, or a space and what it takes — words, not a
  * comparison of an address's answer (`/ready == 200`).
  */
-const inCode = new RegExp(`^\\/${name}(?:$|\\s+[\\p{L}\\p{N}"'«-])`, 'u');
+const inCode = new RegExp(`^([/$]${name})(?:$|\\s+[\\p{L}\\p{N}"'«-])`, 'u');
 /** An address after its HTTP method (POST /score) is no command. */
 const afterMethod = /\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+$/;
 /** Where an answer's words are not its own words: code, links, and the page's buttons. */
 const notWords = 'pre, code, a, button';
 
 /**
- * The slash commands an answer names made buttons.
+ * The commands an answer names made buttons: its slash commands, and the session's skills it names by $.
  * @param {Element} root — an answer as the feed shows it
+ * @param {ReadonlySet<string>} [skills] the skills the session calls by $, with it: $show
  */
-export function markCommands(root) {
+export function markCommands(root, skills = new Set()) {
+  /** @param {string} command — a slash command, or a $ word: a skill only if the session has it */
+  const isCommand = (command) => !command.startsWith('$') || skills.has(command);
   for (const code of root.querySelectorAll('code')) {
     const text = (code.textContent ?? '').trim();
-    if (code.closest('pre, a, button') !== null || !inCode.test(text)) continue;
+    const command = inCode.exec(text)?.[1];
+    if (code.closest('pre, a, button') !== null || command === undefined || !isCommand(command)) continue;
     const button = commandButton(text);
     code.replaceWith(button);
     button.append(code);
@@ -39,7 +44,7 @@ export function markCommands(root) {
   /** @type {Text[]} */
   const words = [];
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) if (node instanceof Text && node.parentElement?.closest(notWords) === null) words.push(node);
-  for (const node of words) markWords(node);
+  for (const node of words) markWords(node, isCommand);
 }
 
 /**
@@ -54,9 +59,10 @@ export function commandOf(button) {
 /**
  * The commands in a run of an answer's words made buttons, the words around them kept.
  * @param {Text} node
+ * @param {(command: string) => boolean} isCommand — whether a word found is one: a $ word only if a skill is
  */
-function markWords(node) {
-  const found = [...node.data.matchAll(inWords)];
+function markWords(node, isCommand) {
+  const found = [...node.data.matchAll(inWords)].filter((match) => isCommand(match[2] ?? ''));
   if (found.length === 0) return;
   /** @type {(Text | HTMLButtonElement)[]} */
   const parts = [];
