@@ -182,6 +182,7 @@ export function createModelPicker(sessionId, { agent, find, parseEffort, choose,
 
   const close = () => {
     if (panel.hidden) return;
+    window.removeEventListener('resize', alignPanel);
     panel.hidden = true;
     trigger.setAttribute('aria-expanded', 'false');
   };
@@ -189,6 +190,7 @@ export function createModelPicker(sessionId, { agent, find, parseEffort, choose,
   const open = () => {
     onOpen?.();
     panel.hidden = false;
+    window.addEventListener('resize', alignPanel);
     trigger.setAttribute('aria-expanded', 'true');
     ensureLoaded();
     alignPanel();
@@ -238,6 +240,7 @@ export function createModelPicker(sessionId, { agent, find, parseEffort, choose,
     },
     close,
     dispose() {
+      close();
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     },

@@ -335,3 +335,19 @@ test('Changing Codex model keeps supported effort and uses the model default oth
   ctx.click('gpt-test');
   assert.deepEqual(ctx.sent, ['/model gpt-other --reasoning=medium', '/model gpt-other --reasoning=low', '/model gpt-test --reasoning=low']);
 });
+
+test('The open Codex menu stays inside the header when the window narrows', async (t) => {
+  const { picker } = codexPicker();
+  const host = document.createElement('header');
+  host.append(picker.trigger, picker.panel);
+  t.after(picker.dispose);
+  let width = 1100;
+  host.getBoundingClientRect = () => new window.DOMRect(0, 0, width, 80);
+  picker.trigger.getBoundingClientRect = () => new window.DOMRect(180, 10, 100, 20);
+  picker.show(runningIn('codex'));
+  picker.trigger.click();
+  await settled();
+  width = 390;
+  window.dispatchEvent(new window.Event('resize'));
+  assert.ok(Number.parseInt(picker.panel.style.left) + 340 <= width);
+});
