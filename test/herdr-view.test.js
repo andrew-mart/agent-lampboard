@@ -845,12 +845,13 @@ test('history_Should_StayTheSame_WhileNothingChanges', async (t) => {
  * A herdr view whose history already holds these sessions, closed: Claude Code starts with claude-fast.
  * @param {ReturnType<typeof tabsHerdr>} herdr
  * @param {Record<string, Partial<import('../public/model/history.js').Place>>} closed
+ * @param {readonly import('../server/codex-live.js').LiveThread[]} [threads]
  */
-async function viewWithHistory(herdr, closed) {
+async function viewWithHistory(herdr, closed, threads = []) {
   const folder = tempDir('ccw-workspaces-');
   const kept = Object.fromEntries(Object.entries(closed).map(([session, place]) => [session, { earlierTabs: [], open: false, firstSeen: 1, lastSeen: 2, ...place }]));
   await writeFile(join(folder, 'workspaces.json'), JSON.stringify(kept));
-  return createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo' });
+  return createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => threads, icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo' });
 }
 
 // A closed session opens where it was: a new tab of its workspace, named as before, in its folder, Claude Code resuming
@@ -1547,4 +1548,19 @@ test('restart_Should_EndAgyOverItsShell_AndResumeConversationOrStartFreshInItsTa
       vouchedAfterRestart: true,
     },
   );
+});
+
+test('After a viewer restart two empty Codex sessions keep their own model controls in their original terminals', async () => {
+  const herdr = tabsHerdr({ panes: [
+    { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term_a', cwd: 'D:/web', agent: 'codex' },
+    { pane_id: 'w2:p2', workspace_id: 'w2', tab_id: 'w2:t2', terminal_id: 'term_b', cwd: 'D:/web', agent: 'codex' },
+  ] });
+  const threads = ['second', 'first', 'elsewhere'].map((id) => ({ id, cwd: undefined, name: undefined, activeAt: undefined }));
+  const view = await viewWithHistory(herdr, {
+    first: { workspace: 'web', terminal: 'term_a' },
+    second: { workspace: 'web', terminal: 'term_b' },
+  }, threads);
+  assert.deepEqual(await view.codexPlace('first'), { found: 'pane', pane: 'w2:p1', working: false });
+  assert.deepEqual(await view.codexPlace('second'), { found: 'pane', pane: 'w2:p2', working: false });
+  assert.deepEqual(await view.codexPlace('elsewhere'), { found: 'elsewhere' });
 });

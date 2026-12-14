@@ -37,9 +37,10 @@ function madeAt(id) {
  * @param {readonly import('./herdr.js').Pane[]} panes
  * @param {readonly LiveThread[]} threads
  * @param {ReadonlyMap<string, number>} started — when the page started Codex in a pane, ms, by pane id
+ * @param {import('../public/model/history.js').History} [history]
  * @returns {Map<string, string>} — thread ids by pane id
  */
-export function codexPanes(panes, threads, started) {
+export function codexPanes(panes, threads, started, history = {}) {
   /** @type {Map<string, string>} */
   const found = new Map();
   const taken = new Set();
@@ -65,6 +66,15 @@ export function codexPanes(panes, threads, started) {
     const [last] = unnamed;
     const [thread] = free;
     if (unnamed.length === 1 && free.length === 1 && last !== undefined && thread !== undefined) found.set(last.pane.paneId, thread.id);
+  }
+  // A viewer restart loses launch times. The terminal id survives it, unlike a reusable pane number.
+  for (const pane of panes) {
+    if (pane.agent !== 'codex' || pane.terminal === undefined || found.has(pane.paneId) || started.has(pane.paneId)) continue;
+    const matches = threads.filter((thread) => thread.cwd === undefined && !taken.has(thread.id) && history[thread.id]?.terminal === pane.terminal);
+    const [match] = matches;
+    if (matches.length !== 1 || match === undefined) continue;
+    found.set(pane.paneId, match.id);
+    taken.add(match.id);
   }
   // Codex started from the page: the first thread not written yet made after its start, the earliest started first
   const startedHere = panes.flatMap((pane) => {

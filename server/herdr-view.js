@@ -229,7 +229,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     // Codex's threads are looked at only while a pane runs Codex; agy's runs, while one runs agy
     // a pane gone forgets when Codex was started in it
     for (const pane of codexStarts.keys()) if (!snapshot.panes.some((one) => one.paneId === pane)) codexStarts.delete(pane);
-    const codex = snapshot.panes.some((pane) => pane.agent === 'codex') ? codexPanes(snapshot.panes, await codexThreads(), codexStarts) : new Map();
+    const codex = snapshot.panes.some((pane) => pane.agent === 'codex') ? codexPanes(snapshot.panes, await codexThreads(), codexStarts, (await keptHistory()).history) : new Map();
     const agy = snapshot.panes.some((pane) => pane.agent === 'agy') ? await agyPanesNow(snapshot.panes) : { conversations: new Map(), started: new Map() };
     const sessions = new Map([...claude, ...codex, ...agy.conversations]);
     // an agy run before its first message shows by its own id, which no tab goes on with: agy makes the conversation
