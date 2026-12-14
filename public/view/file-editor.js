@@ -29,7 +29,7 @@ import { icon } from './icons.js';
 /** @type {Readonly<Record<string, string>>} */
 const openRefusals = {
   'not-found': 'File not found: it was deleted, renamed, or the path is not exact.',
-  'too-large': 'The file is larger than 2 MB and is not edited here.',
+  'too-large': 'The file is larger than 20 MB and is not edited here.',
   binary: 'This is not a text file.',
   'not-a-file': 'This is a folder, not a file.',
   'not-absolute': 'The path is not absolute — it is unclear which folder it is relative to.',
@@ -40,7 +40,7 @@ const openRefusals = {
 const saveRefusals = {
   'not-utf8': 'Not saved: the file is not in UTF-8, and saving would change its letters.',
   'read-only': 'Not saved: the viewer may not write this file.',
-  'too-large': 'Not saved: the text is larger than 2 MB.',
+  'too-large': 'Not saved: the text is larger than 20 MB.',
   'not-found': 'Not saved: the file is gone — deleted or renamed.',
 };
 

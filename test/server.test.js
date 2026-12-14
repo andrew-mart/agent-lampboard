@@ -1062,6 +1062,24 @@ test('file_Should_ReturnTextForPanelAndNotFoundForMissingFile', async (t) => {
   assert.deepEqual(await missing.json(), { ok: false, error: 'not-found' });
 });
 
+// The panel shows a text file up to 20 MB — a long log, an export of notes — and refuses a larger one
+test('file_Should_ReturnTextUpTo20MB_AndRefuseLargerFile', async (t) => {
+  const { root, base } = await withServer(t);
+  const shown = join(root, 'export.md');
+  const tooLarge = join(root, 'dump.md');
+  await writeFile(shown, 'a line of notes\n'.repeat(12 * 1024 * 1024 / 16));
+  await writeFile(tooLarge, 'a line of notes\n'.repeat(21 * 1024 * 1024 / 16));
+
+  const found = await fetch(`${base}/api/file?path=${encodeURIComponent(shown)}`);
+  const { content } = await found.json();
+  const refused = await fetch(`${base}/api/file?path=${encodeURIComponent(tooLarge)}`);
+
+  assert.deepEqual(
+    { found: found.status, length: content?.length, refused: refused.status, error: (await refused.json()).error },
+    { found: 200, length: 12 * 1024 * 1024, refused: 413, error: 'too-large' },
+  );
+});
+
 // The panel shows a linked picture as an <img>: its bytes come with their type, and a file that is no picture is refused
 test('fileImage_Should_SendPictureWithItsType_And_RefuseFileThatIsNoPicture', async (t) => {
   const { file, root, base } = await withServer(t);

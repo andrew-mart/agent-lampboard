@@ -15,7 +15,7 @@ import { h } from './dom.js';
 const refusals = {
   'not-absolute': 'The path is not absolute.',
   'not-found': 'The file is not there: deleted, or renamed.',
-  'too-large': 'The file is larger than 2 MB: its imports are not read.',
+  'too-large': 'The file is larger than 20 MB: its imports are not read.',
   'not-a-folder': "The project's folder is not there.",
 };
 

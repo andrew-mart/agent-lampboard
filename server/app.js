@@ -2183,7 +2183,8 @@ const maxUploadBytes = 1024 ** 3;
 
 /** @type {Readonly<Record<import('./files.js').FileRefusal, number>>} */
 const refusalStatus = { 'not-absolute': 400, 'not-a-file': 400, 'not-found': 404, 'too-large': 413, binary: 415 };
-const maxFileBytes = 2 * 1024 * 1024;
+/** A text file the panel reads, edits and saves: a long log, an export of notes, up to 20 MB. */
+const maxFileBytes = 20 * 1024 * 1024;
 /**
  * A project's folder for the file panel: its folders, then its files — by name, or by date modified, the latest first.
  * @param {Deps} deps

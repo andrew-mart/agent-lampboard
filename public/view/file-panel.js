@@ -127,7 +127,7 @@ function trailTitle(entry) {
 /** @type {Readonly<Record<string, string>>} */
 const refusals = {
   'not-found': 'File not found: it was deleted, renamed, or the path is not exact.',
-  'too-large': 'The file is larger than 2 MB and is not shown.',
+  'too-large': 'The file is larger than 20 MB and is not shown.',
   binary: 'This is not a text file.',
   'not-a-file': 'This is a folder, not a file.',
   'not-absolute': 'The path is not absolute — it is unclear which folder it is relative to.',
