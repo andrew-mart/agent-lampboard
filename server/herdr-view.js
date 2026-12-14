@@ -807,7 +807,7 @@ function layoutOf(snapshot, { sessionByPane, icons, hidden, hiddenWorkspaces, ti
           label: tab.label,
           status: tab.status,
           ...(folder === undefined ? {} : { folder }),
-          panes: panes.map((pane) => ({ id: pane.paneId, agent: pane.agent, status: pane.status, title: paneTitle(pane, sessionByPane.get(pane.paneId), titles), session: sessionByPane.get(pane.paneId), size: pane.size, activity: pane.activity, ...(hidden.has(pane.paneId) ? { hidden: true } : {}) })),
+          panes: panes.map((pane, index) => ({ id: pane.paneId, ...(index > 0 && pane.cwd !== undefined ? { folder: pane.cwd } : {}), agent: pane.agent, status: pane.status, title: paneTitle(pane, sessionByPane.get(pane.paneId), titles), session: sessionByPane.get(pane.paneId), size: pane.size, activity: pane.activity, ...(hidden.has(pane.paneId) ? { hidden: true } : {}) })),
         };
       }),
   }));

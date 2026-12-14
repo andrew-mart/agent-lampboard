@@ -27,7 +27,7 @@ import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown } from '
 import { createFeedPager } from './view/feed-pager.js';
 import { createSwipeAlong } from './view/swipe-along.js';
 import { createPageAddress } from './view/page-address.js';
-import { addressAfterMove, agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, successorIn, tabBeside, tabName } from './model/herdr.js';
+import { addressAfterMove, agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, runningSessionFolder, successorIn, tabBeside, tabName } from './model/herdr.js';
 import { folderChoices, folderSearch, foundFolders, rememberFolder, systemFolder } from './model/folders.js';
 import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
@@ -690,6 +690,15 @@ function createPage() {
    */
   const paneFolder = (paneId) => placeOf(herdrLayout, { kind: 'pane', id: paneId })?.tab.folder;
   /**
+   * Codex writes the session only with its first message. Until then the live pane tells the folder.
+   * @param {string} id
+   * @returns {import('./view/session-header.js').SessionPlace}
+   */
+  const sessionPlace = (id) => {
+    const listed = sessions.find((session) => session.id === id);
+    return { title: listed?.title, cwd: listed?.cwd ?? runningSessionFolder(herdrLayout, id) };
+  };
+  /**
    * The status of the agent in a pane, or 'unknown' for a plain terminal.
    * @param {string} paneId
    * @returns {import('./model/herdr.js').AgentStatus}
@@ -1237,14 +1246,14 @@ function createPage() {
     // how busy the viewer's computer is, on a phone: the tabs' row there has no room for it
     const system = createSystemRow({ page: window, read: readSystem, readProcesses, everyMs: systemEveryMs });
     const keepLit = keepLitButtonFor(opened);
-    const folder = () => sessions.find((session) => session.id === id)?.cwd;
+    const folder = () => sessionPlace(id).cwd;
     // from the conversation outward: the side panels of this conversation, its tab, its branch, its project; then where
     // the session runs and its folder lie, opened outside the page
     // those used less on a phone fold into the view menu there, with the words of what they do, for the title to have room
     const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
     const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, fileManager])];
-    const header = createSessionHeader({ sessionId: id, agent, place: info, currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [...sidebarHead.menuItems(), labelled(vscode)], details: [restart.row, effort.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
+    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [...sidebarHead.menuItems(), labelled(vscode)], details: [restart.row, effort.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
     headerRef = header;
     const outlineElement = h('aside', { className: 'outline', attrs: { 'aria-label': 'Outline' } });
     const outline = createOutline({
@@ -1616,7 +1625,7 @@ function createPage() {
     /** The open session's id, none while no session is open. */
     openId: () => current?.id,
     /** The open session's folder, none while no session is open or its folder is not known. */
-    folder: () => (current === undefined ? undefined : sessions.find((session) => session.id === current?.id)?.cwd),
+    folder: () => (current === undefined ? undefined : sessionPlace(current.id).cwd),
     /**
      * Runs a change that resizes the open session's feed, keeping the reader at the message they were at.
      * @param {() => void} change
@@ -1699,7 +1708,7 @@ function createPage() {
       // a session opened before the list had it was taken for Claude Code's: once the list tells it is Codex's, it is
       // opened again as Codex's
       if (info !== undefined && info.agent !== current?.agent) openAgain();
-      else if (info !== undefined) current?.header.updatePlace(info);
+      else if (current !== undefined) current.header.updatePlace(sessionPlace(current.id));
       this.followLatest();
     },
     /** The herdr workspaces of the sessions: they group the list and are searched by. */
@@ -1803,6 +1812,7 @@ function createPage() {
         void this.refreshHistory();
         address.go(`#/${wentOn}`);
       }
+      if (current !== undefined) current.header.updatePlace(sessionPlace(current.id));
       this.renderHerdr();
     },
     /** The answers seen on the other devices: their lamps go out here too. */

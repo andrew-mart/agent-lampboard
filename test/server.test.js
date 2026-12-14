@@ -30,6 +30,7 @@ import { createPromptFiles } from '../server/prompt-files.js';
 import { createVsCode } from '../server/vscode.js';
 import net from 'node:net';
 
+const emptyThread = '01a18cb3-a5fe-7523-836f-de7520188f53';
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 /** A session forked from it — a tab duplicated from the page — with no transcript of its own yet. */
 const forkedSession = '6f0e1d2c-3333-4444-8555-966677788899';
@@ -189,7 +190,7 @@ async function withServer(t, { takenBack, refused, palette = 'clay', publicAddre
     layout: async () => ({
       herdr: true,
       workspaces: [
-        paneFolder === undefined ? webWorkspace : { ...webWorkspace, tabs: webWorkspace.tabs.map((tab) => ({ ...tab, folder: paneFolder })) },
+        paneFolder === undefined ? webWorkspace : { ...webWorkspace, tabs: webWorkspace.tabs.map((tab) => ({ ...tab, folder: paneFolder, panes: tab.panes.map((pane) => ({ ...pane, agent: 'codex', session: emptyThread })) })) },
       ],
     }),
     history: async () => ({ [sessionId]: closedPlace }),
@@ -2104,6 +2105,15 @@ test('commands_Should_OfferWhatSessionsAgentHasInFolderItStartedIn', async (t) =
   const refused = await fetch(`${base}/api/commands?session=nope`);
 
   assert.deepEqual({ offered, refused: refused.status }, { offered: [{ name: '/claude', hint: '', about: 'D:\\dev\\x', source: 'built-in' }], refused: 400 });
+});
+
+test('A Codex session without a transcript reads the branch in its live project folder', async (t) => {
+  const repo = tempDir('csv-live-codex-');
+  await mkdir(join(repo, '.git'));
+  await writeFile(join(repo, '.git', 'HEAD'), 'ref: refs/heads/feature/cart\n');
+  const { base } = await withServer(t, { paneFolder: repo });
+  const response = await fetch(`${base}/api/branch?session=${emptyThread}`);
+  assert.deepEqual(await response.json(), { branch: 'feature/cart' });
 });
 
 test('branch_Should_ReadBranchCheckedOutInSessionFolderNotOneTranscriptRecorded', async (t) => {

@@ -204,8 +204,11 @@ export function createSessionHeader({ sessionId, agent, place, currentBranch, ta
     },
     /** @param {SessionPlace} next */
     updatePlace(next) {
+      const moved = where?.cwd !== next.cwd;
+      if (!moved && where?.title === next.title) return;
       where = next;
       render();
+      if (moved) frame.pokeBranch();
     },
     refresh: render,
     closeDetails: () => {

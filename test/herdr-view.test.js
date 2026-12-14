@@ -4,6 +4,7 @@ import { stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
+import { parseHerdrLayout, runningSessionFolder } from '../public/model/herdr.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { createHerdrView } from '../server/herdr-view.js';
 import { createHiddenPanes } from '../server/hidden-panes.js';
@@ -1563,4 +1564,16 @@ test('After a viewer restart two empty Codex sessions keep their own model contr
   assert.deepEqual(await view.codexPlace('first'), { found: 'pane', pane: 'w2:p1', working: false });
   assert.deepEqual(await view.codexPlace('second'), { found: 'pane', pane: 'w2:p2', working: false });
   assert.deepEqual(await view.codexPlace('elsewhere'), { found: 'elsewhere' });
+});
+
+test('The files button for a fresh Codex session uses its own pane even in a split tab', async () => {
+  const herdr = tabsHerdr({ panes: [
+    { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/web' },
+    { pane_id: 'w2:p2', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'codex' },
+  ] });
+  const view = await viewWithHistory(herdr, {}, [{ id: running, cwd: undefined, name: undefined, activeAt: undefined }]);
+  const layout = parseHerdrLayout(await view.layout());
+
+  assert.equal(runningSessionFolder(layout, running), 'D:/shop');
+  assert.equal(runningSessionFolder(layout, 'closed'), undefined);
 });

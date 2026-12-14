@@ -23,7 +23,7 @@ import { parsePinChange, pinAsFound } from '../public/model/pins.js';
 import { folderOrderOf } from '../public/model/project.js';
 import { compactAtOf } from '../public/model/agy-compact.js';
 import { iconValue, parseIcon } from '../public/model/icon-choice.js';
-import { placeOf } from '../public/model/herdr.js';
+import { placeOf, runningSessionFolder } from '../public/model/herdr.js';
 import { isRecord, text } from '../public/model/narrow.js';
 import { latestPrompt, standingRewind, takenBackPrompt, unansweredPrompt } from './branch.js';
 import { branchChanges, branchFileDiff } from './branch-changes.js';
@@ -1337,13 +1337,14 @@ async function readJsonBody(request, limit) {
 }
 
 /**
- * The folder the session works in, as its transcript says last.
+ * The last folder recorded by the session, or its live terminal's before the first message.
  * @param {Deps} deps
  * @param {string} id
  * @returns {Promise<string | undefined>}
  */
 async function sessionFolder(deps, id) {
-  return (await deps.index.list()).find((session) => session.id === id)?.cwd;
+  const cwd = (await deps.index.list()).find((session) => session.id === id)?.cwd;
+  return cwd === undefined ? runningSessionFolder(await deps.herdrView.layout(), id) : cwd;
 }
 
 /** How git names a commit: the only base a file's diff is asked from — anything else could be an order to git. */

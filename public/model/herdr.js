@@ -8,8 +8,9 @@ import { isRecord, text } from './narrow.js';
 /**
  * @typedef {'idle' | 'working' | 'blocked' | 'done' | 'unknown'} AgentStatus
  * @typedef {{ cols: number, rows: number }} PaneSize
- * @typedef {{ id: string, agent: string | undefined, status: AgentStatus, title: string | undefined, session: string | undefined, size: PaneSize | undefined, activity: number | undefined, hidden?: true, kept?: true }} HerdrPane
+ * @typedef {{ id: string, agent: string | undefined, status: AgentStatus, title: string | undefined, session: string | undefined, folder?: string, size: PaneSize | undefined, activity: number | undefined, hidden?: true, kept?: true }} HerdrPane
  *   agent: the coding agent herdr recognized there (claude, codex, …); session: the Claude Code session it runs;
+ *   folder: the pane's own folder in a split tab; the first pane's folder is on the tab.
  *   size: its terminal's, in columns and rows; activity: when its agent changed state last, in herdr's count — the
  *   larger, the more recent; hidden: its user hid it from the sidebar's list while idle, its agent not changed state
  *   since; kept: kept lit to come back to (lamps.js: keptLit), the page's own mark — herdr has none
@@ -165,6 +166,19 @@ export function placeOf(layout, opened) {
 }
 
 /**
+ * Before its first message a session only has the working folder of its terminal.
+ * @param {HerdrLayout} layout
+ * @param {string} id
+ * @returns {string | undefined}
+ */
+export function runningSessionFolder(layout, id) {
+  const tab = placeOf(layout, { kind: 'session', id })?.tab;
+  if (tab === undefined) return undefined;
+  if (tab.panes[0]?.session === id) return tab.folder;
+  return tab.panes.find((pane) => pane.session === id)?.folder;
+}
+
+/**
  * The workspaces and tabs the search finds, ignoring case: a workspace whose name matches keeps all its tabs, another one
  * only the tabs whose name or terminal title match, or whose session's id starts with it.
  * @param {readonly HerdrWorkspace[]} workspaces
@@ -253,8 +267,9 @@ function parsePane(raw) {
   const status = statuses.find((known) => known === raw.status);
   if (id === undefined || status === undefined) return [];
   const size = isRecord(raw.size) && Number.isInteger(raw.size.cols) && Number.isInteger(raw.size.rows) ? { cols: Number(raw.size.cols), rows: Number(raw.size.rows) } : undefined;
+  const folder = text(raw.folder);
   const activity = typeof raw.activity === 'number' ? raw.activity : undefined;
-  return [{ id, agent: text(raw.agent), status, title: text(raw.title), session: text(raw.session), size, activity, ...(raw.hidden === true ? { hidden: /** @type {const} */ (true) } : {}) }];
+  return [{ id, agent: text(raw.agent), status, title: text(raw.title), session: text(raw.session), ...(folder === undefined ? {} : { folder }), size, activity, ...(raw.hidden === true ? { hidden: /** @type {const} */ (true) } : {}) }];
 }
 
 /** The lamps that bring a hidden workspace back into the list: an answer not seen, a question, one kept to come back to. */
