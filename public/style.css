@@ -7973,6 +7973,10 @@ a.file-link:hover {
   background: var(--bg);
 }
 
+.panel-body .fv-markdown :not(pre) > code {
+  color: var(--inline-code);
+}
+
 /* A document's diagram as wide as the panel, not as the text's column: one wider than that is drawn smaller to fit —
    the whole of it in view — and a click shows it at its own size, scrolling sideways, and fits it again (file-panel.js).
    The panel's body is the width it takes; the document's padding is file-views' 22px on either side. */
