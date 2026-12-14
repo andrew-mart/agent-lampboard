@@ -209,6 +209,9 @@ const imageTypes = new Map([
   ['jpeg', 'image/jpeg'],
   ['gif', 'image/gif'],
   ['webp', 'image/webp'],
+  // a scan: the panel draws it (file-views), as browsers but Safari do not
+  ['tif', 'image/tiff'],
+  ['tiff', 'image/tiff'],
 ]);
 
 /**

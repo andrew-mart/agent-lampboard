@@ -1229,6 +1229,21 @@ test('fileImage_Should_SendPictureWithItsType_And_RefuseFileThatIsNoPicture', as
   assert.deepEqual({ status: transcript.status, body: await transcript.json() }, { status: 415, body: { ok: false, error: 'not-image' } });
 });
 
+// A scan in TIFF comes to the panel as a picture too — the page draws it, as browsers but Safari do not
+test('fileImage_Should_SendTiffScanAsPicture', async (t) => {
+  const { root, base } = await withServer(t);
+  const tiff = Buffer.from([0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00]);
+  const scans = [join(root, 'scan.tif'), join(root, 'fax.TIFF')];
+  await Promise.all(scans.map((scan) => writeFile(scan, tiff)));
+
+  const sent = await Promise.all(scans.map(async (scan) => {
+    const reply = await fetch(`${base}/api/file/image?path=${encodeURIComponent(scan)}`);
+    return { status: reply.status, type: reply.headers.get('content-type'), bytes: Buffer.from(await reply.arrayBuffer()) };
+  }));
+
+  assert.deepEqual(sent, scans.map(() => ({ status: 200, type: 'image/tiff', bytes: tiff })));
+});
+
 test('server_Should_RejectRequestForForeignHost', async (t) => {
   const { port } = await withServer(t);
 
