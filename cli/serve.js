@@ -153,15 +153,15 @@ export async function serve({ port, about, palette, publicAddresses, herdr, clau
   });
   await moveNotesOntoDesks({ index, herdrView, files: deskFiles, desks });
   const composer = createComposer({ readRecords, herdr: run, codexPlace: herdrView.codexPlace, agyPlace: herdrView.agyPlace, agyQueuedMode: () => readAgyQueuedMode(agyHome) });
-  // a Codex session's model before its first message, which Codex writes its file with: the footer of its terminal
+  // Read the current model even before a new turn records the change.
+  const codexModels = createCodexModels(join(codexHome, 'models_cache.json'));
   const codexScreenStatus = createCodexScreenStatus({
-    written: async (id) => (await index.find(id)) !== undefined,
     place: herdrView.codexPlace,
     screenOf: async (pane) => {
       const reply = await run(['pane', 'read', pane, '--source', 'visible', '--format', 'text']);
       return reply.ok ? reply.text : undefined;
     },
-    models: createCodexModels(join(codexHome, 'models_cache.json')),
+    models: codexModels,
     now: Date.now,
     rereadMs: 2000,
   });
@@ -187,7 +187,7 @@ export async function serve({ port, about, palette, publicAddresses, herdr, clau
             if (process.platform === 'win32' && desktopProgram !== undefined) bringForward(basename(desktopProgram).replace(/\.exe$/i, ''));
           },
         });
-  const server = await startServer({ index, host: '127.0.0.1', port, pollMs: 400, changesEveryMs: 2000, composer, bookmarks: createBookmarkFile(join(stateDir, 'bookmarks.json')), checks: createCheckFile(join(stateDir, 'checks.json')), later: createLaterFile(join(stateDir, 'later.json')), desks, pins: createPinsFile(join(stateDir, 'pins.json')), seen: createSeenFile(join(stateDir, 'seen.json'), { limit: 500 }), kept: createKeptFile(join(stateDir, 'kept.json'), { limit: 200 }), diagnostics: createDiagnosticsLog(join(stateDir, 'diagnostics.jsonl'), { maxBytes: 5_000_000 }), uploads: createUploads(join(stateDir, 'uploads')), promptFiles: createPromptFiles(join(stateDir, 'prompts')), about, palette, publicAddresses, herdrView, terminals, usage: () => readUsage(usageFiles), system: createLocalSystemUsage(), processes: createLocalProcesses(), chatgptUsage: () => readChatGptUsage(chatgptUsageFile, Date.now()), agyUsage: () => readAgyUsage(agyStatusLine, Date.now()), agyModels: agyModels === undefined ? async () => [] : agyModels.list, agyRewound: agyProcesses.rewound, phrases: createPhrasesFile(join(stateDir, 'phrases.json')), agyCompact, sessionStatus: async (id) => (await readSessionStatus(join(stateDir, 'session-status'), id)) ?? (await agyProcesses.statusOf(id)) ?? (await codexScreenStatus(id)), isRunning: async (id) => latestRecords(await readRecords()).has(id) || (await codexThreads.holds(id)) || (await agyProcesses.holds(id)), editor: editor !== undefined ? (path, line) => openInEditor(editor, path, line) : systemEditor, fileManager: openInFileManager, commands: ({ agent, cwd }) => (agent === 'codex' ? codexCommands({ home: codexHome }) : agent === 'agy' ? agyCommands({ config: join(homedir(), '.gemini', 'config'), cwd }) : claudeCommands({ config: claude, cwd })), vscode: vscodeServer, codexInUse: async () => (await codexThreads.open()).length > 0 });
+  const server = await startServer({ index, host: '127.0.0.1', port, pollMs: 400, changesEveryMs: 2000, composer, bookmarks: createBookmarkFile(join(stateDir, 'bookmarks.json')), checks: createCheckFile(join(stateDir, 'checks.json')), later: createLaterFile(join(stateDir, 'later.json')), desks, pins: createPinsFile(join(stateDir, 'pins.json')), seen: createSeenFile(join(stateDir, 'seen.json'), { limit: 500 }), kept: createKeptFile(join(stateDir, 'kept.json'), { limit: 200 }), diagnostics: createDiagnosticsLog(join(stateDir, 'diagnostics.jsonl'), { maxBytes: 5_000_000 }), uploads: createUploads(join(stateDir, 'uploads')), promptFiles: createPromptFiles(join(stateDir, 'prompts')), about, palette, publicAddresses, herdrView, terminals, usage: () => readUsage(usageFiles), system: createLocalSystemUsage(), processes: createLocalProcesses(), chatgptUsage: () => readChatGptUsage(chatgptUsageFile, Date.now()), agyUsage: () => readAgyUsage(agyStatusLine, Date.now()), codexModels: codexModels.choices, agyModels: agyModels === undefined ? async () => [] : agyModels.list, agyRewound: agyProcesses.rewound, phrases: createPhrasesFile(join(stateDir, 'phrases.json')), agyCompact, sessionStatus: async (id) => (await readSessionStatus(join(stateDir, 'session-status'), id)) ?? (await agyProcesses.statusOf(id)) ?? (await codexScreenStatus(id)), isRunning: async (id) => latestRecords(await readRecords()).has(id) || (await codexThreads.holds(id)) || (await agyProcesses.holds(id)), editor: editor !== undefined ? (path, line) => openInEditor(editor, path, line) : systemEditor, fileManager: openInFileManager, commands: ({ agent, cwd }) => (agent === 'codex' ? codexCommands({ home: codexHome }) : agent === 'agy' ? agyCommands({ config: join(homedir(), '.gemini', 'config'), cwd }) : claudeCommands({ config: claude, cwd })), vscode: vscodeServer, codexInUse: async () => (await codexThreads.open()).length > 0 });
   const url = `http://127.0.0.1:${server.port}/`;
   console.log(`Agent Lampboard ${about.version}: ${url}`);
   for (const publicAddress of publicAddresses) console.log(`Also answers at ${publicAddress.origin}/ — keep it behind a login such as Cloudflare Access`);

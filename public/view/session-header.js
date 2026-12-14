@@ -155,7 +155,7 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
  *   into a menu on a narrow screen; rare — view settings used rarely: in the menu, its last group, even on a wide
  *   screen; rareOpeners — buttons used rarely that open something elsewhere, VS Code: first in that group, the menu put
  *   away once one is pressed; details — rows of the page's own at the end of the details, each a dt and its dd in one element, the same
- *   ones as the details are drawn anew; modelControl — interactive model & effort trigger and popover (agy), replacing
+ *   ones as the details are drawn anew; modelControl — interactive model & effort trigger and popover (agy or Codex), replacing
  *   the read-only model chip while active
  */
 export function createSessionHeader({ sessionId, agent, place, currentBranch, tables, leading, navigation, folds, tools, rare, rareOpeners, details: ownRows, modelControl }) {

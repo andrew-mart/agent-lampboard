@@ -11,7 +11,7 @@ export function parseSessionStatus(raw) {
   if (!isRecord(raw) || typeof raw.at !== 'number' || !Number.isFinite(raw.at) || raw.at < 0 || typeof raw.model !== 'string' || raw.model.trim() === '' || raw.model.length > 200 || /[\u0000-\u001f]/.test(raw.model)) return undefined;
   const tokens = tokenCount(raw.contextTokens);
   const window = tokenCount(raw.contextWindow);
-  const effort = typeof raw.effort === 'string' && ['low', 'medium', 'high', 'xhigh', 'max'].includes(raw.effort) ? raw.effort : undefined;
+  const effort = typeof raw.effort === 'string' && /^[a-z]{1,32}$/.test(raw.effort) ? raw.effort : undefined;
   return {
     at: raw.at, model: raw.model.trim(),
     ...(tokens === undefined ? {} : { contextTokens: tokens }),

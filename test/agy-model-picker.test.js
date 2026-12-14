@@ -6,6 +6,8 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document, Node: window.Node });
 const { createAgyModelPicker } = await import('../public/view/agy-model-picker.js');
 
+const { createSessionModelPicker } = await import('../public/view/session-model-picker.js');
+
 const session = '6f1c2a3b-5d4e-4f60-8a7b-9c0d1e2f3a4b';
 
 /** @type {readonly import('../public/model/agy-models.js').AgyModel[]} */
@@ -281,4 +283,55 @@ test('agyModelPicker_Should_StayOpenOnInsideClick_AndCloseOnOutsidePointerDownOr
     { openAfterTrigger, openAfterInside, openAfterOutside, openAfterEscape, openAfterLeavingAgy },
     { openAfterTrigger: true, openAfterInside: true, openAfterOutside: false, openAfterEscape: false, openAfterLeavingAgy: false },
   );
+});
+
+test('A live Codex session can change reasoning without leaving the header or switching model', async (t) => {
+  const ctx = codexPicker();
+  t.after(ctx.picker.dispose);
+  ctx.picker.show(runningIn('codex'));
+  ctx.picker.showCurrent('gpt-test', 'high');
+  assert.equal(ctx.picker.trigger.hidden, false);
+  ctx.picker.trigger.click();
+  await settled();
+  ctx.click('high');
+  ctx.click('persistent');
+  await settled();
+  assert.deepEqual(ctx.sent, ['/model gpt-test --reasoning=persistent']);
+  assert.equal(ctx.picker.trigger.textContent, 'gpt-testpersistent');
+});
+
+function codexPicker() {
+  /** @type {string[]} */
+  const sent = [];
+  const picker = createSessionModelPicker(session, {
+    agent: 'codex', loadAgy: async () => [],
+    loadCodex: async () => ({ models: [
+      { slug: 'gpt-test', levels: ['low', 'high', 'persistent'], defaultLevel: 'high' },
+      { slug: 'gpt-other', levels: ['low', 'medium'], defaultLevel: 'medium' },
+    ] }),
+    send: async (command) => { sent.push(command); return true; },
+    onOpen: () => {}, onActiveChange: () => {},
+  });
+  /** @param {string} label */
+  function click(label) {
+    const button = [...picker.panel.querySelectorAll('button')].find((one) => one.textContent.startsWith(label));
+    assert.ok(button, label);
+    button.click();
+  }
+  return { picker, sent, click };
+}
+
+test('Changing Codex model keeps supported effort and uses the model default otherwise', async (t) => {
+  const ctx = codexPicker();
+  t.after(ctx.picker.dispose);
+  ctx.picker.show(runningIn('codex'));
+  ctx.picker.showCurrent('gpt-test', 'persistent');
+  ctx.picker.trigger.click();
+  await settled();
+  ctx.click('gpt-other');
+  await settled();
+  ctx.click('low');
+  await settled();
+  ctx.click('gpt-test');
+  assert.deepEqual(ctx.sent, ['/model gpt-other --reasoning=medium', '/model gpt-other --reasoning=low', '/model gpt-test --reasoning=low']);
 });

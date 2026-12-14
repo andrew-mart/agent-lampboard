@@ -2582,7 +2582,7 @@ input.herdr-row-name.failed {
   transform: rotate(-90deg);
 }
 
-/* Antigravity CLI's floating model and effort picker, opened directly from the header's model chip. */
+/* Model and effort picker shared by Codex and Antigravity CLI. */
 .agy-model-popover {
   position: absolute;
   top: calc(100% - 4px);
@@ -2606,8 +2606,14 @@ input.herdr-row-name.failed {
   display: none;
 }
 
+.agy-effort-section .segments {
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
 .agy-effort-section {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -14248,10 +14254,6 @@ a.file-link:hover {
 
   .head-details {
     margin: 8px 4px 0;
-  }
-
-  .agy-effort-section {
-    flex-wrap: wrap;
   }
 
   .agy-model-option {

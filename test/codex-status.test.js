@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
+import { parseSessionStatus } from '../public/model/session-status.js';
 import { createCodexModels, createCodexScreenStatus } from '../server/codex-status.js';
 
 const models = [{ slug: 'gpt-6-astra', name: 'GPT-6-Astra' }];
@@ -10,14 +11,13 @@ const models = [{ slug: 'gpt-6-astra', name: 'GPT-6-Astra' }];
 const fresh = (/** @type {string} */ named) => ['', '› Ask Codex to do anything', '', `  ~/shop · main · ${named} · Context 0% used`, '  ← for agents · ? for shortcuts'].join('\n');
 
 /**
- * The status as the viewer reads it of a Codex session, from fakes: the session's file written or not, the pane it
+ * The status as the viewer reads it of a Codex session, from fakes: the pane it
  * runs in — or none — and the screen there, the clock; the screen and the clock changed by the test.
- * @param {{ written?: boolean, inPane?: boolean, screen?: { text: string }, clock?: { ms: number } }} [setup]
+ * @param {{ inPane?: boolean, screen?: { text: string }, clock?: { ms: number } }} [setup]
  */
-function screenStatus({ written = false, inPane = true, screen = { text: fresh('GPT-6-Astra xhigh') }, clock = { ms: 1000 } } = {}) {
+function screenStatus({ inPane = true, screen = { text: fresh('GPT-6-Astra xhigh') }, clock = { ms: 1000 } } = {}) {
   const reads = { screens: 0 };
   const statusOf = createCodexScreenStatus({
-    written: async () => written,
     place: async () => (inPane ? { found: 'pane', pane: 'w1:p1', working: false } : { found: 'elsewhere' }),
     screenOf: async () => {
       reads.screens++;
@@ -38,13 +38,10 @@ test('codexScreenStatus_Should_TellModelAndEffortFromFooter_WhileSessionIsNotWri
   assert.deepEqual(await statusOf('a1b2c3d4-0000-7000-8000-000000000001'), { at: 1000, model: 'gpt-6-astra', effort: 'xhigh' });
 });
 
-// Once Codex has written the session, its file names the model: the screen is not read. A session in no pane — run
-// outside herdr, or closed — has no screen to read
-test('codexScreenStatus_Should_TellNothing_OnceSessionIsWritten_OrOutsideAPane', async () => {
-  const written = screenStatus({ written: true });
+test('codexScreenStatus_Should_NeverReadOutsideAPane', async () => {
   const outside = screenStatus({ inPane: false });
-
-  assert.deepEqual([await written.statusOf('a1b2c3d4-0000-7000-8000-000000000001'), written.reads.screens, await outside.statusOf('a1b2c3d4-0000-7000-8000-000000000002')], [undefined, 0, undefined]);
+  assert.equal(await outside.statusOf('a1b2c3d4-0000-7000-8000-000000000002'), undefined);
+  assert.equal(outside.reads.screens, 0);
 });
 
 // The session's feed asks for its status every few hundred ms: the screen is read again only so often, and a reading
@@ -105,4 +102,28 @@ test('codexModels_Should_KeepModelsListedBefore_WhileCodexWritesTheListAnew', as
   await writeFile(file, '{"fetched_at":"2026-12-02T10:00:00Z","models":[{"slug":"gpt-6.1-te');
 
   assert.deepEqual(await models(), [{ slug: 'gpt-6-astra', name: 'GPT-6-Astra' }]);
+});
+
+test('Codex offers only listed models and their own reasoning levels to the header', async () => {
+  const file = join(tempDir('ccw-codex-picker-'), 'models_cache.json');
+  await writeFile(file, JSON.stringify({ models: [
+    { slug: 'gpt-test', display_name: 'Test', visibility: 'list', default_reasoning_level: 'high',
+      supported_reasoning_levels: [{ effort: 'high' }, { effort: 'ultra' }, { effort: 'persistent' }, { effort: 'bad flag' }] },
+    { slug: 'private', display_name: 'Private', visibility: 'hide' },
+    { slug: 'bad --speed=fast', display_name: 'Bad', visibility: 'list' },
+  ] }));
+
+  const models = createCodexModels(file);
+  assert.deepEqual(await models.choices(), [{ slug: 'gpt-test', levels: ['high', 'ultra', 'persistent'], defaultLevel: 'high' }]);
+});
+
+test('The session header receives extended Codex effort levels from the footer', async () => {
+  const screen = { text: fresh('GPT-6-Astra ultra') };
+  const clock = { ms: 0 };
+  const { statusOf } = screenStatus({ screen, clock });
+  const first = parseSessionStatus(await statusOf('session'));
+  screen.text = fresh('GPT-6-Astra persistent');
+  clock.ms = 3000;
+  const next = parseSessionStatus(await statusOf('session'));
+  assert.deepEqual([first?.effort, next?.effort], ['ultra', 'persistent']);
 });

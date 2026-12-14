@@ -1,8 +1,8 @@
 // @ts-check
-// A Codex session's model before its first message. Codex writes its session file — the model in it — with that
-// message; till then the footer of its terminal, its status line, names the model: read off the pane it runs in.
+// The terminal footer reflects /model immediately, even between recorded turns.
 import { readFile, stat } from 'node:fs/promises';
 import { isRecord, text } from '../public/model/narrow.js';
+import { codexChoice } from '../public/model/codex-models.js';
 import { codexFooterModel } from './codex-screen.js';
 
 /**
@@ -10,22 +10,18 @@ import { codexFooterModel } from './codex-screen.js';
  */
 
 /**
- * The status of a Codex session not written yet — the model and effort its footer names — as of when that was first
+ * The status of a running Codex session — the model and effort its footer names — as of when that was first
  * read: the session's feed asks for it every few hundred ms, and the page is told a status once, anew as another model
- * or effort is chosen. The screen read again only once in rereadMs; none once the session is written, or outside a pane.
- * @param {{ written: (id: string) => Promise<boolean>, place: (id: string) => Promise<import('./herdr-view.js').AgentPlace>, screenOf: (pane: string) => Promise<string | undefined>, models: () => Promise<readonly { slug: string, name: string }[]>, now: () => number, rereadMs: number }} deps
- *   written — whether Codex has written the session's file; place — the pane it runs in (herdr-view.js codexPlace);
+ * or effort is chosen. The screen read again only once in rereadMs; none outside a pane.
+ * @param {{ place: (id: string) => Promise<import('./herdr-view.js').AgentPlace>, screenOf: (pane: string) => Promise<string | undefined>, models: () => Promise<readonly { slug: string, name: string }[]>, now: () => number, rereadMs: number }} deps
+ *   place — the pane it runs in (herdr-view.js codexPlace);
  *   screenOf — what a pane shows, as text; models — Codex's models, the id and the name shown (createCodexModels)
  * @returns {(id: string) => Promise<SessionStatus | undefined>}
  */
-export function createCodexScreenStatus({ written, place, screenOf, models, now, rereadMs }) {
+export function createCodexScreenStatus({ place, screenOf, models, now, rereadMs }) {
   /** @type {Map<string, { readAt: number, status: SessionStatus | undefined }>} */
   const read = new Map();
   return async (id) => {
-    if (await written(id)) {
-      read.delete(id);
-      return undefined;
-    }
     const before = read.get(id);
     if (before !== undefined && now() - before.readAt < rereadMs) return before.status;
     const status = statusRead(before?.status, await footerModel(id), now());
@@ -62,34 +58,45 @@ function statusRead(before, named, at) {
  * Codex's models, as it keeps them listed in its home (models_cache.json): the id it writes a session with, the name
  * it shows. Read anew once Codex lists them again; none while it has listed none.
  * @param {string} file
- * @returns {() => Promise<readonly { slug: string, name: string }[]>}
  */
 export function createCodexModels(file) {
-  /** @type {{ size: number, modifiedAt: number, models: readonly { slug: string, name: string }[] } | undefined} */
+  const empty = modelsOf(undefined);
+  /** @type {{ size: number, modifiedAt: number, models: ReturnType<typeof modelsOf> } | undefined} */
   let kept;
-  return async () => {
+  const read = async () => {
     const stats = await stat(file).catch(() => undefined);
-    if (stats === undefined) return [];
+    if (stats === undefined) return empty;
     if (kept !== undefined && kept.size === stats.size && kept.modifiedAt === stats.mtimeMs) return kept.models;
     const listed = await readFile(file, 'utf8')
       .then((content) => modelsOf(JSON.parse(content)))
       .catch(() => undefined);
     // a file being written, half of it there, is read the next time
-    if (listed === undefined) return kept?.models ?? [];
+    if (listed === undefined) return kept?.models ?? empty;
     kept = { size: stats.size, modifiedAt: stats.mtimeMs, models: listed };
     return listed;
   };
+  const names = async () => (await read()).names;
+  names.choices = async () => (await read()).choices;
+  return names;
 }
 
 /**
  * @param {unknown} cache — models_cache.json
- * @returns {{ slug: string, name: string }[]}
  */
 function modelsOf(cache) {
   const listed = isRecord(cache) && Array.isArray(cache.models) ? cache.models : [];
-  return listed.flatMap((model) => {
+  const choices = listed.flatMap((model) => {
+    if (!isRecord(model) || model.visibility !== 'list') return [];
+    const levels = Array.isArray(model.supported_reasoning_levels)
+      ? model.supported_reasoning_levels.map((item) => isRecord(item) ? item.effort : undefined)
+      : [];
+    const choice = codexChoice({ slug: model.slug, levels, defaultLevel: model.default_reasoning_level });
+    return choice === undefined ? [] : [choice];
+  });
+  const names = listed.flatMap((model) => {
     const slug = isRecord(model) ? text(model.slug) : undefined;
     const name = isRecord(model) ? text(model.display_name) : undefined;
     return slug === undefined || name === undefined ? [] : [{ slug, name }];
   });
+  return { names, choices };
 }

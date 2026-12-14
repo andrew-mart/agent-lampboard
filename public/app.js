@@ -95,7 +95,7 @@ import { createHistoryView, earlierLink } from './view/history-view.js';
 import { herdrTabButton } from './view/herdr-tab-button.js';
 import { compactAtBox, exitButton, restartButton } from './view/restart-button.js';
 import { createEffortRow } from './view/effort-row.js';
-import { createAgyModelPicker } from './view/agy-model-picker.js';
+import { createSessionModelPicker } from './view/session-model-picker.js';
 import { parseAgyModelsReply } from './model/agy-models.js';
 import { createSystemRow } from './view/system-row.js';
 import { keepLitButton } from './view/keep-lit-button.js';
@@ -1221,12 +1221,16 @@ function createPage() {
     const restart = restartButtonFor(id, () => history[id]?.claudeGpt === true);
     // how hard Claude Code thinks in it: /effort typed into its terminal
     const effort = createEffortRow(id, { set: (level) => typeIntoSession(id, `/effort ${level}`) });
-    // agy's model and effort picker right on the header's model chip: /model <slug> typed straight into its terminal
+    // The header sends /model directly, keeping drafts and attachments in the composer.
     /** @type {ReturnType<typeof createSessionHeader> | undefined} */
     let headerRef;
-    const agyModel = createAgyModelPicker(id, {
-      load: fetchAgyModels,
-      set: (modelId) => typeIntoSession(id, `/model ${modelId}`),
+    const modelPicker = createSessionModelPicker(id, {
+      agent, loadAgy: fetchAgyModels,
+      loadCodex: async () => {
+        const response = await fetch('/api/codex/models');
+        return response.ok ? response.json() : undefined;
+      },
+      send: (command) => typeIntoSession(id, command),
       onActiveChange: () => headerRef?.refresh(),
       onOpen: () => headerRef?.closeDetails(),
     });
@@ -1240,7 +1244,7 @@ function createPage() {
     const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
     const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, fileManager])];
-    const header = createSessionHeader({ sessionId: id, agent, place: info, currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [...sidebarHead.menuItems(), labelled(vscode)], details: [restart.row, effort.row, system.row], modelControl: { trigger: agyModel.trigger, panel: agyModel.panel } });
+    const header = createSessionHeader({ sessionId: id, agent, place: info, currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [...sidebarHead.menuItems(), labelled(vscode)], details: [restart.row, effort.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
     headerRef = header;
     const outlineElement = h('aside', { className: 'outline', attrs: { 'aria-label': 'Outline' } });
     const outline = createOutline({
@@ -1499,7 +1503,7 @@ function createPage() {
       onMeta(next) {
         header.onMeta(next);
         effort.showCurrent(next.effort);
-        agyModel.showCurrent(next.model, next.effort);
+        modelPicker.showCurrent(next.model, next.effort);
       },
       onStatus(next) {
         header.onStatus(next);
@@ -1528,7 +1532,7 @@ function createPage() {
       part.queue.send = () => undefined;
       part.queue.takeBack = () => undefined;
       header.dispose();
-      agyModel.dispose();
+      modelPicker.dispose();
       system.dispose();
       composer.dispose();
       tasks.dispose();
@@ -1569,7 +1573,7 @@ function createPage() {
         herdrTab.show(herdrLayout);
         restart.show(herdrLayout);
         effort.show(herdrLayout);
-        agyModel.show(herdrLayout);
+        modelPicker.show(herdrLayout);
         keepLit.show(herdrLayout, keptPanes);
       },
       // Like the terminal, the rewound message comes back into the box to be edited and sent again.
