@@ -1577,3 +1577,23 @@ test('The files button for a fresh Codex session uses its own pane even in a spl
   assert.equal(runningSessionFolder(layout, running), 'D:/shop');
   assert.equal(runningSessionFolder(layout, 'closed'), undefined);
 });
+
+test('A Codex tab keeps its feed when the thread moves into a worktree and the shell stays in the original folder', async () => {
+  const herdr = tabsHerdr({ panes: [
+    { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term_shop', cwd: 'D:/shop', agent: 'codex', terminal_title_stripped: 'List orders | shop' },
+  ] });
+  const view = await viewWithHistory(herdr, {
+    older: { workspace: 'web', terminal: 'term_shop' },
+    other: { workspace: 'web', terminal: 'term_other' },
+    orders: { workspace: 'web', terminal: 'term_shop' },
+  }, [
+    { id: 'older', cwd: 'C:/worktrees/old/shop', name: 'List', activeAt: 1 },
+    { id: 'other', cwd: 'C:/worktrees/other/shop', name: 'List orders', activeAt: 2 },
+    { id: 'orders', cwd: 'C:/worktrees/new/shop', name: 'List orders', activeAt: 3 },
+  ]);
+
+  const layout = await view.layout();
+  assert.equal(layout.workspaces[0]?.tabs[0]?.panes[0]?.session, 'orders');
+  assert.deepEqual(await view.codexPlace('orders'), { found: 'pane', pane: 'w2:p1', working: false });
+  assert.deepEqual(await view.codexPlace('other'), { found: 'elsewhere' });
+});

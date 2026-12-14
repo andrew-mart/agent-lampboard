@@ -30,7 +30,8 @@ function madeAt(id) {
 
 /**
  * The threads the Codex panes run: in a pane's folder, the thread its title names; then, of a folder's panes and
- * threads left, one pane runs the one thread with no name; then a pane Codex was started in from the page runs the
+ * threads left, the terminal and its title can identify a thread that switched folders. One pane runs the one
+ * thread with no name left in its folder; then a pane Codex was started in from the page runs the
  * first thread not written yet — Codex opened, nothing sent in it, its folder unknown — made after it started, the
  * panes taken in the order they were started; last, the one pane left with none runs the one thread not written yet.
  * Panes that cannot be told apart are left out — a terminal, not a feed.
@@ -60,6 +61,22 @@ export function codexPanes(panes, threads, started, history = {}) {
       found.set(pane.paneId, named.id);
       taken.add(named.id);
     }
+  }
+  // Codex can enter a worktree while herdr still reports the shell's original directory.
+  // Match a known terminal and the whole thread name before assigning unnamed threads.
+  for (const pane of panes) {
+    if (pane.agent !== 'codex' || pane.terminal === undefined || found.has(pane.paneId)) continue;
+    const matches = threads.filter((thread) =>
+      thread.cwd !== undefined && thread.name !== undefined && !taken.has(thread.id) &&
+      history[thread.id]?.terminal === pane.terminal &&
+      (pane.title === thread.name || pane.title?.startsWith(`${thread.name} | `) === true)
+    );
+    const [match] = matches;
+    if (matches.length !== 1 || match === undefined) continue;
+    found.set(pane.paneId, match.id);
+    taken.add(match.id);
+  }
+  for (const [folder, there] of byFolder) {
     // the one pane left runs the one thread left only when it has no name: a named one would show it in the title
     const unnamed = there.filter(({ pane }) => !found.has(pane.paneId));
     const free = left(folder).filter((thread) => thread.name === undefined);
