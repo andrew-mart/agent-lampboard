@@ -226,3 +226,14 @@ test('A numbered earlier prompt cannot turn a pending text question into a list 
   const dialog = codexDialog(screen);
   assert.deepEqual(dialog?.options.map((option) => option.label), ['Type your answer']);
 });
+
+test('Codex reads only the draft between the rules, keeping a blank line inside it', () => {
+  const box = (/** @type {string} */ text) => ['─────────', '› ' + text, '─────────', '  shop · GPT-6 high · Context 0% used', '  ⚠ 2 warnings · f2 to view'].join('\n');
+  assert.equal(codexInputBox(box('$review-notes')), '$review-notes');
+  assert.equal(codexInputBox(box('Check this\n\n  and this')), 'Check this\n\nand this');
+});
+
+test('The Codex voice indicator above the input does not put the footer into a draft', () => {
+  const screen = ['──────', ' voice ●  active', '', '› $practice', '──────', '  shop · Context 2% used'].join('\n');
+  assert.equal(codexInputBox(screen), '$practice');
+});

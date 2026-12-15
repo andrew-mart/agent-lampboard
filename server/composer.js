@@ -265,14 +265,16 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     if (screen === undefined || codexInputBox(screen) === undefined) return { ok: false, error: 'asking' };
     if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
     if (showsSideConversation(screen)) return { ok: false, error: 'side' };
-    // Codex's box is looked at after the key: a prompt it did not take is taken back out
-    const typed = await typeIn(place, input, 'hoped');
+    // A trailing skill opens the suggestion list, which takes Enter or Tab for insertion.
+    // End the token before pressing the submit key. Only the terminal needs this space.
+    const draft = /(?:^|\s)\$[a-z0-9_-]+(?::[a-z0-9_-]+)*$/i.test(input) ? input + ' ' : input;
+    const typed = await typeIn(place, draft, 'hoped');
     if (!typed.ok) return typed;
     const sent = await press(place, [['send-keys', key]]);
     if (!sent.ok) return sent;
     const taken = await settleOn(terminal, (ms) => delay(ms), (now) => !holdsTyped(codexInputBox(now), input));
     if (taken !== undefined) return sent;
-    await takeOut(terminal, codexInputBox((await terminal.read()) ?? ''), input);
+    await takeOut(terminal, codexInputBox((await terminal.read()) ?? ''), draft);
     return { ok: false, error: 'not-taken' };
   }
 

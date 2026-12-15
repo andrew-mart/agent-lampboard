@@ -1597,3 +1597,18 @@ test('A Codex tab keeps its feed when the thread moves into a worktree and the s
   assert.deepEqual(await view.codexPlace('orders'), { found: 'pane', pane: 'w2:p1', working: false });
   assert.deepEqual(await view.codexPlace('other'), { found: 'elsewhere' });
 });
+
+test('Codex working over its prompt lights the session, tab and workspace and queues messages despite an idle snapshot', async () => {
+  const herdr = tabsHerdr({
+    panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'codex', agent_status: 'idle' }],
+    screens: [[
+      'Working (1m 15s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close',
+      '  └ Tip: Use the keyboard', '', '────────────', '› Ask Codex to do anything', '────────────', '  shop · Context 36% used',
+    ].join('\n')],
+  });
+  const view = await viewWithHistory(herdr, {}, [{ id: running, cwd: 'D:/shop', name: undefined, activeAt: 1 }]);
+  const workspace = (await view.layout()).workspaces[0];
+  const tab = workspace?.tabs[0];
+  assert.deepEqual([tab?.panes[0]?.status, tab?.status, workspace?.status], ['working', 'working', 'working']);
+  assert.deepEqual(await view.codexPlace(running), { found: 'pane', pane: 'w2:p1', working: true });
+});

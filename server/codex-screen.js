@@ -51,7 +51,7 @@ export function showsSideConversation(screen) {
  */
 export function showsWorking(screen) {
   const { lines, top } = aroundBox(screen);
-  return top !== -1 && lines.slice(Math.max(0, top - overBox), top).some((line) => /\([^()]*•\s*esc to [^()]*\)\s*$/.test(line));
+  return top !== -1 && lines.slice(Math.max(0, top - overBox), top).some((line) => /\([^()]*•\s*esc to [^()]*\)(?:\s+·\s+.*)?\s*$/.test(line));
 }
 
 /** A line of the footer under Codex's prompt box: its status — how much of the context is used — or its shortcuts. */
@@ -180,7 +180,10 @@ export function codexInputBox(screen) {
   const lines = screen.split('\n');
   const top = lines.findLastIndex((line) => line.startsWith(promptMark));
   if (top === -1) return undefined;
-  const end = lines.findIndex((line, index) => index > top && line.trim() === '');
+  // Recent Codex draws rules around the box. Blank lines between them belong to a pasted draft.
+  const rule = /^─{3,}\s*$/;
+  const bottom = lines.findLastIndex((line, index) => index > top && rule.test(line));
+  const end = bottom === -1 ? lines.findIndex((line, index) => index > top && line.trim() === '') : bottom;
   const under = end === -1 ? [] : lines.slice(end);
   // a picker's chosen option is marked as the box is — "› 1. Update now" — a numbered list typed into the box too: the
   // box has Codex's footer under it; an open-ended question's line has its own footer under it

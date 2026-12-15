@@ -324,3 +324,33 @@ test('liveState_Should_OpenCodexsQueuedQuestionWithShiftLeft_ForThePageToAnswer'
     },
   );
 });
+
+test('Sending a bare Codex skill submits it once instead of letting the skill picker consume Enter', async () => {
+  /** @type {string[]} */
+  const sent = [];
+  let draft = '';
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: false }),
+    herdr: async ([, command, , ...keys]) => {
+      const picking = draft === '$review-notes';
+      if (command === 'read') {
+        const menu = picking ? ['› review-notes [Skill] Review notes', '  enter insert · esc close'] : [];
+        const text = [...menu, '─────────', '› ' + (draft.trimEnd() || 'Ask Codex to do anything'), '─────────', ...footer].join('\n');
+        return { ok: true, text, json: undefined };
+      }
+      if (command === 'send-text') draft += keys.join('');
+      if (command === 'send-keys' && (keys.includes('tab') || keys.includes('enter'))) {
+        if (picking) draft += ' ';
+        else {
+          sent.push(draft.trimEnd());
+          draft = '';
+        }
+      }
+      return { ok: true, json: { result: { type: 'ok' } }, text: '' };
+    },
+  });
+
+  const outcome = await composer.send(thread, '$review-notes');
+  assert.deepEqual({ outcome, sent }, { outcome: { ok: true, pane: 'w4:p1' }, sent: ['$review-notes'] });
+});

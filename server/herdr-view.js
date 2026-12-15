@@ -13,6 +13,7 @@ import { dirname, isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isRecord, text } from '../public/model/narrow.js';
 import { agyPanes, isAgyProgram } from './agy-live.js';
+import { showsWorking } from './codex-screen.js';
 import { codexPanes } from './codex-live.js';
 import { folderKey } from './folders.js';
 import { foregroundPids, foregroundPrograms, forkedFrom, overShell, shellAtPrompt, snapshotOf, succeeded } from './herdr.js';
@@ -220,11 +221,33 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     return agyPanes(panes, runs, await agyProcessesIn(panes, runs));
   };
 
+  /**
+   * Herdr can report idle while Codex still offers to interrupt a turn. Check the bottom of the terminal
+   * even when scrolled up. A question waiting for the user keeps priority over background work.
+   * @param {import('./herdr.js').HerdrSnapshot} snapshot
+   * @returns {Promise<import('./herdr.js').HerdrSnapshot>}
+   */
+  const withCodexActivity = async (snapshot) => {
+    const candidates = snapshot.panes.filter((pane) => pane.agent === 'codex' && pane.status !== 'working' && pane.status !== 'blocked');
+    const readings = await Promise.all(candidates.map(async (pane) => {
+      const result = await herdr(['pane', 'read', pane.paneId, '--source', 'detection', '--format', 'text']);
+      return result.ok && showsWorking(result.text) ? pane : undefined;
+    }));
+    const working = readings.filter((pane) => pane !== undefined);
+    if (working.length === 0) return snapshot;
+    return {
+      panes: snapshot.panes.map((pane) => working.includes(pane) ? { ...pane, status: 'working' } : pane),
+      tabs: snapshot.tabs.map((tab) => tab.status !== 'blocked' && working.some((pane) => pane.tabId === tab.id) ? { ...tab, status: 'working' } : tab),
+      workspaces: snapshot.workspaces.map((workspace) => workspace.status !== 'blocked' && working.some((pane) => pane.workspaceId === workspace.id) ? { ...workspace, status: 'working' } : workspace),
+    };
+  };
+
   /** @returns {Promise<HerdrView>} */
   const lookAtHerdr = async () => {
     const reply = await herdr(['api', 'snapshot']);
-    const snapshot = succeeded(reply) ? snapshotOf(reply.json) : undefined;
-    if (snapshot === undefined) return undefined;
+    const raw = succeeded(reply) ? snapshotOf(reply.json) : undefined;
+    if (raw === undefined) return undefined;
+    const snapshot = await withCodexActivity(raw);
     const claude = await runningSessions(snapshot.panes);
     // Codex's threads are looked at only while a pane runs Codex; agy's runs, while one runs agy
     // a pane gone forgets when Codex was started in it
