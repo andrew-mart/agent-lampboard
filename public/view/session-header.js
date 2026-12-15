@@ -457,3 +457,30 @@ function tablesRow(tables, rerender) {
 function folderName(path) {
   return path.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? path;
 }
+
+/** @param {Promise<import('../model/machine.js').Machine | undefined>} machine */
+export function hibernateButton(machine) {
+  const button = h('button', { className: 'icon-button head-hibernate', attrs: { type: 'button', hidden: '' } });
+  void machine.then((viewer) => {
+    const computer = viewer?.hibernate;
+    if (!viewer || !computer) return button.remove();
+    const title = `Hibernate ${computer}…`;
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.append(icon('hibernate'), h('span', { className: 'head-tool-label', text: title }));
+    button.addEventListener('click', () => {
+      if (!window.confirm(`Hibernate ${computer}?\n\nAll work on this PC will pause. The viewer will disconnect until the PC wakes up.`)) return;
+      button.disabled = true;
+      void fetch('/api/hibernate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
+        body: JSON.stringify({ instance: viewer.instance, confirm: true }),
+      }).catch(() => undefined).then((response) => {
+        button.disabled = false;
+        if (!response?.ok) window.alert(`Could not confirm hibernation of ${computer}. Check the PC before retrying.`);
+      });
+    });
+    button.hidden = false;
+  });
+  return button;
+}

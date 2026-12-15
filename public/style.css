@@ -2997,6 +2997,9 @@ input.herdr-row-name.failed {
     align-items: stretch;
     gap: 2px;
     width: 300px;
+    max-height: calc(100dvh - 144px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 6px;
     border: 1px solid var(--border);
     border-radius: 12px;
@@ -3028,6 +3031,23 @@ input.herdr-row-name.failed {
     text-align: left;
   }
 }
+
+/* Keep the computer action distinct from view preferences, including on short screens. */
+.head-tools.open .head-hibernate {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex: none;
+  margin-top: 5px;
+  box-shadow: 0 -1px var(--border);
+  background: var(--bg-elev);
+}
+
+.head-tools.open .head-hibernate:hover {
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
+}
+
+.head-hibernate .icon { color: var(--accent-strong); }
 
 /* The session's status: an icon the size of the header buttons, the words in its tooltip. */
 .status {
@@ -14448,6 +14468,13 @@ a.file-link:hover {
 
   .head-tools.open {
     display: flex;
+    max-height: calc(100dvh - 144px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .head-tools.open > * {
+    flex-shrink: 0;
   }
 
   /* as tall as its words: a label on two lines does not run over the next item */

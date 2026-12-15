@@ -66,9 +66,10 @@ the input box and the workspaces are not shown.`;
 
 /**
  * @param {readonly string[]} argv
+ * @param {{ entry: string, hibernate: import('../server/app.js').Hibernate }} [launcher] - the host's own entry point recreates the action in the background process
  * @returns {Promise<number>} — exit code; serve does not return while the server is running
  */
-export async function main(argv) {
+export async function main(argv, launcher) {
   const parsed = parseCommand(argv);
   if (!parsed.ok) {
     console.error(`${parsed.error}\nRun "agent-lampboard --help" for usage.`);
@@ -84,14 +85,14 @@ export async function main(argv) {
       console.log(about.version);
       return 0;
     case 'serve':
-      return serveHere(command, about);
+      return serveHere(command, about, launcher?.hibernate);
     case 'background':
-      return startInBackground(command);
+      return startInBackground(command, launcher?.entry);
     case 'stop':
       return stop(command.port);
     case 'restart': {
       const stopped = await stop(command.port);
-      return stopped === 0 ? startInBackground(command) : stopped;
+      return stopped === 0 ? startInBackground(command, launcher?.entry) : stopped;
     }
     case 'install-shortcut':
       return shortcut(command.startMenu);
@@ -103,9 +104,10 @@ export async function main(argv) {
 /**
  * @param {import('./args.js').Command} command
  * @param {import('../server/app.js').About} about
+ * @param {import('../server/app.js').Hibernate | undefined} hibernate
  * @returns {Promise<number>}
  */
-async function serveHere(command, about) {
+async function serveHere(command, about, hibernate) {
   const url = `http://127.0.0.1:${command.port}/`;
   const found = await probe(command.port);
   if (found.kind === 'viewer') {
@@ -114,7 +116,7 @@ async function serveHere(command, about) {
     return 0;
   }
   if (found.kind === 'other') return portTaken(command.port);
-  const server = await serve({ port: command.port, about, palette: command.palette, publicAddresses: command.publicAddresses, herdr: command.herdr, claudeCommand: command.claudeCommand, claudeGptCommand: command.claudeGptCommand, chatgptUsageFile: command.chatgptUsageFile, codexCommand: command.codexCommand, agyCommand: command.agyCommand, restartEnv: command.restartEnv, editor: command.editor?.command, vscode: command.vscode });
+  const server = await serve({ port: command.port, about, hibernate, palette: command.palette, publicAddresses: command.publicAddresses, herdr: command.herdr, claudeCommand: command.claudeCommand, claudeGptCommand: command.claudeGptCommand, chatgptUsageFile: command.chatgptUsageFile, codexCommand: command.codexCommand, agyCommand: command.agyCommand, restartEnv: command.restartEnv, editor: command.editor?.command, vscode: command.vscode });
   if (command.open) openBrowser(server.url);
   console.log('Press Ctrl+C to stop.');
   const shutdown = () => {
@@ -129,9 +131,10 @@ async function serveHere(command, about) {
 /**
  * The background server is this same command in a separate windowless process; its output goes to the log.
  * @param {import('./args.js').Command} command
+ * @param {string} [entry]
  * @returns {Promise<number>}
  */
-async function startInBackground(command) {
+async function startInBackground(command, entry = binPath) {
   const url = `http://127.0.0.1:${command.port}/`;
   const found = await probe(command.port);
   if (found.kind === 'other') return portTaken(command.port);
@@ -139,7 +142,7 @@ async function startInBackground(command) {
     await mkdir(stateDir, { recursive: true });
     const log = await open(logFile, 'a');
     const publicUrls = command.publicAddresses.flatMap((publicAddress) => ['--public-url', publicAddress.origin]);
-    const child = spawn(process.execPath, [binPath, '--port', String(command.port), '--palette', command.palette, ...publicUrls, ...(command.herdr === 'off' ? ['--no-herdr'] : []), '--claude-command', command.claudeCommand, ...(command.claudeGptCommand === undefined ? [] : ['--claude-gpt-command', command.claudeGptCommand]), '--codex-command', command.codexCommand, '--agy-command', command.agyCommand, ...command.restartEnv.flatMap(({ name, value }) => ['--restart-env', `${name}=${value}`]), ...(command.chatgptUsageFile === undefined ? [] : ['--chatgpt-usage-file', command.chatgptUsageFile]), ...(command.editor === undefined ? [] : ['--editor-command', command.editor.text]), ...(command.vscode === undefined ? [] : ['--vscode', command.vscode]), '--no-open'], {
+    const child = spawn(process.execPath, [entry, '--port', String(command.port), '--palette', command.palette, ...publicUrls, ...(command.herdr === 'off' ? ['--no-herdr'] : []), '--claude-command', command.claudeCommand, ...(command.claudeGptCommand === undefined ? [] : ['--claude-gpt-command', command.claudeGptCommand]), '--codex-command', command.codexCommand, '--agy-command', command.agyCommand, ...command.restartEnv.flatMap(({ name, value }) => ['--restart-env', `${name}=${value}`]), ...(command.chatgptUsageFile === undefined ? [] : ['--chatgpt-usage-file', command.chatgptUsageFile]), ...(command.editor === undefined ? [] : ['--editor-command', command.editor.text]), ...(command.vscode === undefined ? [] : ['--vscode', command.vscode]), '--no-open'], {
       cwd: homedir(),
       detached: true,
       windowsHide: true,

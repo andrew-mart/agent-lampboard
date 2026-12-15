@@ -443,3 +443,31 @@ test('sessionHeader_Should_MountInteractiveModelTriggerInFactsSlot_WithoutToggli
     },
   );
 });
+
+test('Hibernate is offered only on the configured host and requires confirmation before the single POST', async (t) => {
+  const { hibernateButton } = await import('../public/view/session-header.js');
+  const viewer = { instance: 'current', port: 7788, editor: false, vscode: false, separator: /** @type {const} */ ('/') };
+  const menu = window.document.createElement('div');
+  const button = hibernateButton(Promise.resolve({ ...viewer, hibernate: 'Desk' }));
+  menu.append(hibernateButton(Promise.resolve(viewer)), hibernateButton(Promise.resolve(undefined)), button);
+  await Promise.resolve();
+  assert.equal(menu.querySelectorAll('button:not([hidden])').length, 1);
+  assert.match(button.textContent, /Hibernate Desk/);
+
+  /** @type {unknown[]} */
+  const requests = [];
+  const original = globalThis.fetch;
+  const confirm = window.confirm;
+  t.after(() => { globalThis.fetch = original; window.confirm = confirm; });
+  globalThis.fetch = async (url, init) => {
+    requests.push([url, init?.method, new Headers(init?.headers).get('X-Viewer'), JSON.parse(String(init?.body))]);
+    return new Response('{"ok":true}');
+  };
+  window.confirm = () => false;
+  button.click();
+  assert.equal(requests.length, 0);
+  window.confirm = (text) => String(text).includes('Desk');
+  button.click();
+  button.click();
+  assert.deepEqual(requests, [['/api/hibernate', 'POST', '1', { instance: 'current', confirm: true }]]);
+});

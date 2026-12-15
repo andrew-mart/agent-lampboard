@@ -7,7 +7,7 @@ import { isRecord } from './narrow.js';
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
 /**
- * @typedef {{ instance: string, port: number, editor: boolean, vscode: boolean, separator: import('./folders.js').PathSeparator }} Machine
+ * @typedef {{ instance: string, port: number, editor: boolean, vscode: boolean, hibernate?: string, separator: import('./folders.js').PathSeparator }} Machine
  *   — the viewer's /api/machine reply: the run of the viewer, its port, whether it has an editor, whether it runs VS Code
  *   in the browser, how its computer parts a path
  * @typedef {'same' | 'elsewhere' | 'blocked' | 'unknown'} BrowserPlace — blocked: the browser did not let the page reach
@@ -25,7 +25,8 @@ export function parseMachine(json) {
   if (!isRecord(json) || typeof json.instance !== 'string' || typeof json.port !== 'number' || typeof json.editor !== 'boolean') return undefined;
   // a viewer from before VS Code in the browser says nothing of it: it runs none; one from before it told how its
   // computer parts a path is taken for one with forward slashes
-  return { instance: json.instance, port: json.port, editor: json.editor, vscode: json.vscode === true, separator: json.separator === '\\' ? '\\' : '/' };
+  const power = typeof json.hibernate === 'string' && json.hibernate.trim() !== '' ? { hibernate: json.hibernate.trim() } : {};
+  return { ...power, instance: json.instance, port: json.port, editor: json.editor, vscode: json.vscode === true, separator: json.separator === '\\' ? '\\' : '/' };
 }
 
 /**
