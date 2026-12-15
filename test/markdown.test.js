@@ -375,3 +375,19 @@ test('markdownOf_Should_CopyImageOfFileOnThisComputer_ByItsPath', () => {
 
   assert.equal(markdownOf(holder), '![Evening skyline](D:/dev/shop/icons/skyline-128.png)');
 });
+
+test('Codex Markdown links with Windows drive paths open in the panel under their original labels', () => {
+  const holder = html(renderMarkdown([
+    '- [Chart.png](<D:/My Notes/Техвопросы/Chart.png>)',
+    '- [**Model**](<D:/My Notes/Техвопросы/Model.html> "Interactive")',
+    '- [source](C:\\src\\file.js#L7)',
+  ].join('\n')));
+
+  assert.deepEqual(fileLinks(holder), [
+    { text: 'Chart.png', path: 'D:/My Notes/Техвопросы/Chart.png', line: null, inside: 'LI' },
+    { text: 'Model', path: 'D:/My Notes/Техвопросы/Model.html', line: null, inside: 'LI' },
+    { text: 'source', path: 'C:/src/file.js', line: '7', inside: 'LI' },
+  ]);
+  assert.equal(holder.querySelector('a[title="Interactive"] strong')?.textContent, 'Model');
+  assert.equal(holder.querySelector('a[target="_blank"]'), null);
+});

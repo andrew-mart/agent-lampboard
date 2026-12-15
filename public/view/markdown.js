@@ -2,7 +2,7 @@
 // Answer markdown → safe DOM with code highlighting.
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js';
-import { Marked } from 'marked';
+import { Marked, Renderer } from 'marked';
 import { splitLineNumbers } from '../model/code-gutter.js';
 import { localFileOf } from '../model/file-ref.js';
 import { h } from './dom.js';
@@ -82,6 +82,18 @@ markdown.use({
 
 markdown.use({
   renderer: {
+    /**
+     * A drive letter in a Markdown destination looks like a URI scheme to the sanitizer.
+     * Pass it through the same file:/// handling as an explicit file link.
+     * @this {import('marked').Renderer}
+     * @param {import('marked').Tokens.Link} token
+     * @returns {string | false}
+     */
+    link(token) {
+      if (!/^[a-z]:[\\/]/i.test(token.href)) return false;
+      const href = `file:///${token.href.replaceAll('\\', '/')}`;
+      return Renderer.prototype.link.call(this, { ...token, href });
+    },
     /**
      * An image of a file on this computer — a picture the agent made, as Codex draws it in its terminal — is read by the
      * viewer: the page cannot load the file's path. Marked by its path, to open in the panel (renderMarkdown); an image

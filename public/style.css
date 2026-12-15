@@ -7590,6 +7590,10 @@ a.file-link {
   cursor: pointer;
 }
 
+.md a.file-link {
+  color: var(--inline-code);
+}
+
 a.file-link:hover {
   color: var(--accent-strong);
   text-decoration-style: solid;
