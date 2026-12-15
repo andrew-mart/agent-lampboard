@@ -25,7 +25,7 @@ import { createDrawers } from './view/drawers.js';
 import { afterDrawing } from './view/after-drawing.js';
 import { pollWhileShown } from './view/polling.js';
 import { downloadAddress } from './model/download-address.js';
-import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown } from './view/edge-swipe.js';
+import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown, watchTableScroll } from './view/edge-swipe.js';
 import { createFeedPager } from './view/feed-pager.js';
 import { createSwipeAlong } from './view/swipe-along.js';
 import { createPageAddress } from './view/page-address.js';
@@ -207,6 +207,7 @@ const address = createPageAddress({ location, history: pages });
 address.followLinksIn(document);
 /** Whether a phone shows a session, nothing slid in over it: a swipe from an edge slides in what is there. */
 const swipeOpens = () => matchMedia('(max-width: 820px)').matches && document.documentElement.dataset.view === 'session' && !drawers.isOpen();
+watchTableScroll(window);
 watchEdgeSwipe(window, {
   fromLeft: () => {
     if (swipeOpens()) drawers.toggle('sessions');

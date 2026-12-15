@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown } from '../public/view/edge-swipe.js';
+import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown, watchTableScroll } from '../public/view/edge-swipe.js';
 
 /**
  * A phone's page, 400 CSS pixels wide, that counts the swipes from either edge.
@@ -319,4 +319,97 @@ test('feedSwipe_Should_LeaveTheFeed_When_TextIsSelectedOrTheFingerRestsFirst', (
   timedDragOn(window, said, [[200, 300, 0], [198, 301, 600], [150, 300, 616], [80, 300, 632]], 632);
 
   assert.deepEqual({ whileSelected, afterRest: followed }, { whileSelected: [], afterRest: [] });
+});
+
+/** @param {import('node:test').TestContext} t */
+function tablePage(t) {
+  const { window } = new JSDOM('<main style="overflow-y:auto"><div class="table-scroll" style="overflow-x:auto"><table><tr><td>Cell</td></tr></table></div></main>');
+  t.after(() => window.close());
+  Object.defineProperty(window, 'innerWidth', { value: 390 });
+  const feed = window.document.querySelector('main');
+  const table = window.document.querySelector('div');
+  const cell = window.document.querySelector('td');
+  assert.ok(feed && table && cell);
+  Object.defineProperties(table, { clientWidth: { value: 360 }, scrollWidth: { value: 960, configurable: true } });
+  Object.defineProperties(feed, { clientHeight: { value: 700 }, scrollHeight: { value: 2200 } });
+  const moves = { tabs: 0, drawers: 0 };
+  watchTableScroll(window);
+  watchFeedSwipe(window, feed, { holds: () => true, follow: () => moves.tabs++, settle: () => {} });
+  watchEdgeSwipe(window, { fromLeft: () => moves.drawers++, fromRight: () => moves.drawers++ });
+  /** @param {readonly (readonly [number, number, number])[]} path */
+  const drag = (path) => timedDragOn(window, cell, path, 500);
+  return { table, feed, cell, moves, drag, window };
+}
+
+test('A diagonal drag over a wide table scrolls the conversation even when its horizontal component is slightly larger', (t) => {
+  const { table, feed, moves, drag } = tablePage(t);
+  drag([[120, 400, 0], [141, 384, 20], [212, 324, 95]]);
+  assert.deepEqual({ top: feed.scrollTop, left: table.scrollLeft, ...moves }, { top: 76, left: 0, tabs: 0, drawers: 0 });
+});
+
+test('A deliberate sideways drag in the table stays horizontal through vertical drift and stops at the last column', (t) => {
+  const { table, feed, moves, drag } = tablePage(t);
+  table.scrollLeft = 480;
+  const prevented = drag([[250, 400, 0], [244, 398, 10], [221, 391, 25], [158, 299, 80], [50, 221, 150]]);
+  assert.deepEqual({ left: table.scrollLeft, top: feed.scrollTop, prevented, ...moves }, {
+    left: 600, top: 0, prevented: [false, true, true, true], tabs: 0, drawers: 0,
+  });
+});
+
+test('A 45-degree start fixes the direction vertically even if the thumb later bends to the side', (t) => {
+  const { table, feed, moves, drag } = tablePage(t);
+  table.scrollLeft = 90;
+  drag([[180, 400, 0], [163, 383, 20], [90, 358, 60]]);
+  assert.deepEqual({ top: feed.scrollTop, left: table.scrollLeft, ...moves }, { top: 42, left: 90, tabs: 0, drawers: 0 });
+});
+
+test('Touching a table to select text or resting before a drag does not move the columns', (t) => {
+  const { table, cell, window, moves, drag } = tablePage(t);
+  table.scrollLeft = 240;
+  const held = drag([[150, 300, 0], [220, 301, 520]]);
+  const range = window.document.createRange();
+  range.selectNodeContents(cell);
+  window.getSelection()?.addRange(range);
+  const selected = drag([[150, 300, 0], [205, 300, 20]]);
+  assert.deepEqual({ held, selected, left: table.scrollLeft, ...moves }, {
+    held: [false], selected: [false], left: 240, tabs: 0, drawers: 0,
+  });
+});
+
+test('A quick horizontal flick coasts briefly until the next touch and a gesture held before release stops immediately', (t) => {
+  const { table, cell, window, drag } = tablePage(t);
+  /** @type {Map<number, FrameRequestCallback>} */
+  const frames = new Map();
+  window.requestAnimationFrame = (step) => { frames.set(1, step); return 1; };
+  window.cancelAnimationFrame = (id) => { frames.delete(id); };
+  const path = /** @type {const} */ ([[220, 300, 0], [191, 296, 20], [151, 295, 50]]);
+  drag(path);
+  assert.equal(frames.size, 0);
+  table.scrollLeft = 0;
+  timedDragOn(window, cell, path, 55);
+  const released = table.scrollLeft;
+  frames.get(1)?.(70);
+  frames.get(1)?.(90);
+  assert.ok(table.scrollLeft > released && table.scrollLeft < 300);
+  drag([[190, 300, 100]]);
+  assert.equal(frames.size, 0);
+});
+
+test('Once a vertical drag starts on a wide table it cannot open a drawer or turn a tab at the edge', (t) => {
+  const { moves, drag, table } = tablePage(t);
+  const fromEdge = drag([[18, 410, 0], [20, 400, 16], [95, 393, 64]]);
+  const fromMiddle = drag([[135, 410, 0], [138, 400, 16], [203, 391, 64]]);
+  assert.deepEqual({ fromEdge, fromMiddle, left: table.scrollLeft, ...moves }, {
+    fromEdge: [false, false], fromMiddle: [false, false], left: 0, tabs: 0, drawers: 0,
+  });
+});
+
+test('A diagonal reaches the scrollable page through an auto-overflow wrapper that fits its contents', (t) => {
+  const { window, feed, table, drag } = tablePage(t);
+  const wrapper = window.document.createElement('div');
+  wrapper.style.overflowY = 'auto';
+  feed.append(wrapper);
+  wrapper.append(table);
+  drag([[200, 400, 0], [175, 380, 20], [80, 310, 135]]);
+  assert.equal(feed.scrollTop, 90);
 });

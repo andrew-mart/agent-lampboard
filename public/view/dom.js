@@ -21,3 +21,16 @@ export function h(tag, props = {}, children = []) {
   element.append(...children);
   return element;
 }
+
+/**
+ * The nearest element that scrolls what is inside it: the feed, or the panel of a subagent's transcript.
+ * @param {Element} element
+ * @returns {Element | undefined}
+ */
+export function scrollingAncestor(element) {
+  for (let parent = element.parentElement; parent !== null; parent = parent.parentElement) {
+    const overflow = element.ownerDocument.defaultView?.getComputedStyle(parent).overflowY;
+    if ((overflow === 'auto' || overflow === 'scroll') && parent.scrollHeight > parent.clientHeight) return parent;
+  }
+  return element.ownerDocument.scrollingElement ?? undefined;
+}

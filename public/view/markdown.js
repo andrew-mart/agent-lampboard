@@ -5,7 +5,7 @@ import hljs from 'highlight.js';
 import { Marked, Renderer } from 'marked';
 import { splitLineNumbers } from '../model/code-gutter.js';
 import { localFileOf } from '../model/file-ref.js';
-import { h } from './dom.js';
+import { h, scrollingAncestor } from './dom.js';
 import { fileLink, linkFileRefs, putCaptionInPlaceOf } from './file-links.js';
 import { icon } from './icons.js';
 import { htmlOf, plainTextOf } from './markdown-copy.js';
@@ -267,19 +267,6 @@ function quoteCopyButton(quote) {
 
 /** How long a quote's copy button tells it copied, or could not. */
 const copiedShownMs = 1500;
-
-/**
- * The nearest element that scrolls what is inside it: the feed, or the panel of a subagent's transcript.
- * @param {Element} element
- * @returns {Element | undefined}
- */
-function scrollingAncestor(element) {
-  for (let parent = element.parentElement; parent !== null; parent = parent.parentElement) {
-    const overflow = getComputedStyle(parent).overflowY;
-    if (overflow === 'auto' || overflow === 'scroll') return parent;
-  }
-  return document.scrollingElement ?? undefined;
-}
 
 /**
  * The tables' buttons name what a click does: after the session's or the viewer's table setting changed, they are

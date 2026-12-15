@@ -1,4 +1,5 @@
 // @ts-check
+import { scrollingAncestor } from './dom.js';
 // The swipes from the edges of a phone's screen, as the page's own: a finger put down at an edge and drawn inward — from
 // the left edge to the right, from the right edge to the left. Where the system takes that swipe for Back or Forward —
 // a browser's tab with pages to go back or on to, Android's gestures — the page never hears it.
@@ -193,6 +194,111 @@ export function watchPullDown(top, { follow, pulled }) {
   };
   top.addEventListener('touchend', letGo, { passive: true });
   top.addEventListener('touchcancel', letGo, { passive: true });
+}
+
+/** @typedef {{ scroller: Element, axis: 'scrollLeft' | 'scrollTop', from: number, limit: number }} TableMotion */
+
+/** A swipe within about 22 degrees of horizontal can move the table. */
+const horizontalBias = 2.5;
+
+/**
+ * @param {Element} table
+ * @param {number} dx
+ * @param {number} dy
+ * @returns {TableMotion | 'native' | undefined} — native scroll for reading, undefined for navigation beyond the table
+ */
+function tableDrag(table, dx, dy) {
+  if (Math.abs(dx) >= horizontalBias * Math.abs(dy)) {
+    if (!scrollsToward(table, dx)) return undefined;
+    return { scroller: table, axis: 'scrollLeft', from: table.scrollLeft, limit: table.scrollWidth - table.clientWidth };
+  }
+  // Chromium may decline native pan-y even at 12px across and 15px up. Carry those diagonals as well.
+  if (Math.abs(dx) < 0.75 * Math.abs(dy)) return 'native';
+  const scroller = scrollingAncestor(table);
+  if (!scroller) return 'native';
+  return { scroller, axis: 'scrollTop', from: scroller.scrollTop, limit: scroller.scrollHeight - scroller.clientHeight };
+}
+
+/**
+ * Keep vertical reading native. A diagonal that leans sideways can fall outside the browser's pan-y
+ * range, so carry its vertical component to the surrounding feed instead of leaving the gesture stuck.
+ * @param {Pick<Window, 'document' | 'getSelection' | 'requestAnimationFrame' | 'cancelAnimationFrame' | 'matchMedia'>} view
+ */
+export function watchTableScroll(view) {
+  /** @type {number | undefined} */
+  let frame;
+  /** @param {TableMotion} drag @param {number} speed */
+  const coast = (drag, speed) => {
+    if (Math.abs(speed) < flickSpeed || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const { scroller, axis, limit } = drag;
+    const from = scroller[axis];
+    const duration = 240;
+    const distance = Math.min(Math.abs(speed), 2) * duration / 2;
+    const to = Math.max(0, Math.min(limit, from + Math.sign(speed) * distance));
+    if (to === from) return;
+    /** @type {number | undefined} */
+    let started;
+    /** @param {number} now */
+    const step = (now) => {
+      started ??= now;
+      const portion = Math.min(1, (now - started) / duration);
+      scroller[axis] = from + (to - from) * (1 - (1 - portion) ** 2);
+      frame = portion < 1 ? view.requestAnimationFrame(step) : undefined;
+    };
+    frame = view.requestAnimationFrame(step);
+  };
+  view.document.addEventListener('touchstart', (event) => {
+    if (frame !== undefined) view.cancelAnimationFrame(frame);
+    frame = undefined;
+    const first = event.touches[0];
+    if (!first || event.touches.length !== 1 || !isElement(event.target)) return;
+    const table = event.target.closest('.table-scroll, .fv-markdown table, .cm-lp-table');
+    if (!table || table.scrollWidth <= table.clientWidth + 1 || view.getSelection()?.isCollapsed === false) return;
+    const target = touchedElement(table);
+    if (!target) return;
+    /** @type {ReturnType<typeof tableDrag>} */
+    let drag;
+    let at = event.timeStamp;
+    let previous = 0;
+    let speed = 0;
+    const forget = () => {
+      target.removeEventListener('touchmove', move, true);
+      target.removeEventListener('touchend', finish);
+      target.removeEventListener('touchcancel', forget);
+    };
+    /** @param {TouchEvent} lift */
+    const finish = (lift) => {
+      forget();
+      if (drag && drag !== 'native' && lift.timeStamp - at <= flickRestMs) coast(drag, speed);
+    };
+    /** @param {TouchEvent} next */
+    const move = (next) => {
+      const finger = next.touches[0];
+      if (!finger || next.touches.length !== 1) return forget();
+      const dx = finger.clientX - first.clientX;
+      const dy = finger.clientY - first.clientY;
+      if (!drag) {
+        if (next.timeStamp - event.timeStamp > swipeRestMs || view.getSelection()?.isCollapsed === false) return forget();
+        if (Math.abs(dx) < feedTakesAt && Math.abs(dy) < straying) return;
+        drag = tableDrag(table, dx, dy);
+        if (!drag) return forget();
+      }
+      // The surrounding feed and drawers no longer compete with a table gesture.
+      next.stopPropagation();
+      if (drag === 'native' || !next.cancelable) return;
+      next.preventDefault();
+      const distance = drag.axis === 'scrollLeft' ? dx : dy;
+      const position = Math.max(0, Math.min(drag.limit, drag.from - distance));
+      const elapsed = next.timeStamp - at;
+      speed = elapsed > 0 ? (previous - distance) / elapsed : 0;
+      previous = distance;
+      at = next.timeStamp;
+      drag.scroller[drag.axis] = position;
+    };
+    target.addEventListener('touchmove', move, { capture: true, passive: false });
+    target.addEventListener('touchend', finish, { passive: true });
+    target.addEventListener('touchcancel', forget, { passive: true });
+  }, { capture: true, passive: true });
 }
 
 /** How far sideways a finger on the feed goes before the feed follows it — not a scroll that wavered. */

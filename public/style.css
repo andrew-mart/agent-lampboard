@@ -3780,6 +3780,13 @@ input.herdr-row-name.failed {
   margin: 0 0 0.5em;
 }
 
+/* Let the browser scroll the page vertically. The table takes only deliberate sideways drags. */
+.table-scroll,
+.fv-markdown table,
+.cm-lp-table {
+  touch-action: pan-y pinch-zoom;
+}
+
 .table-scroll {
   overflow-x: auto;
 }
