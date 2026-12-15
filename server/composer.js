@@ -15,7 +15,7 @@ import { driveBtw, readBtw, withPanelClosed } from './btw.js';
 import { holdsQueued, inputBox, plainScreen, settleOn, settleWhileChanging, settleWithin, squash } from './claude-screen.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { driveCodexRewind } from './codex-rewind.js';
-import { codexDialog, codexInputBox, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent } from './codex-screen.js';
+import { codexDialog, codexInputBox, codexPlaceholder, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent } from './codex-screen.js';
 import { choiceDialog } from './dialog.js';
 import { claudePaneIds, foregroundPids, succeeded, toTerminalInput } from './herdr.js';
 import { latestRecords, processKey } from './registry.js';
@@ -57,6 +57,8 @@ const keptPrompts = 5;
 /** How many Enters a prompt is sent with at most, and the looks at the box after each for it to let the prompt go. */
 const enterTries = 3;
 const enterLooks = 8;
+/** Codex briefly treats Enter as a newline even after a pasted draft has appeared on screen. */
+const codexPasteRestMs = 220;
 /**
  * The looks at the box for a prompt typed to show there: while the box keeps changing the prompt is still coming — agy
  * takes a long one a few characters at a time, tens of seconds on Windows — and the wait goes on, at most some minutes;
@@ -221,7 +223,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    * @returns {Promise<SendOutcome>}
    */
   async function typeIn(place, input, landing) {
-    const typed = await press(place, [[textCommand(place.agent), input]]);
+    const typed = await press(place, [[textCommand(place.agent, input), input]]);
     if (!typed.ok) return typed;
     const landed = await settleWhileChanging(
       terminalOf(place),
@@ -262,20 +264,66 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     const terminal = terminalOf(place);
     // a screen Codex is drawing anew shows no box for a moment
     const screen = (await settleOn(terminal, (ms) => delay(ms), (now) => codexInputBox(now) !== undefined)) ?? (await terminal.read());
-    if (screen === undefined || codexInputBox(screen) === undefined) return { ok: false, error: 'asking' };
+    const box = screen === undefined ? undefined : codexInputBox(screen);
+    if (screen === undefined || box === undefined) return { ok: false, error: 'asking' };
     if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
     if (showsSideConversation(screen)) return { ok: false, error: 'side' };
     // A trailing skill opens the suggestion list, which takes Enter or Tab for insertion.
     // End the token before pressing the submit key. Only the terminal needs this space.
     const draft = /(?:^|\s)\$[a-z0-9_-]+(?::[a-z0-9_-]+)*$/i.test(input) ? input + ' ' : input;
-    const typed = await typeIn(place, draft, 'hoped');
+    // Older failed sends could leave the first letter in the terminal.
+    const reuse = /^\p{L}$/u.test(box) && input.startsWith(box) && input.length > box.length;
+    if (box !== '' && box !== codexPlaceholder && !reuse) return { ok: false, error: 'box-not-empty' };
+    const typed = await typeIn(place, reuse ? draft.slice(box.length) : draft, 'hoped');
     if (!typed.ok) return typed;
+    await delay(codexPasteRestMs);
+    const ready = await terminal.read();
+    const visible = ready === undefined ? undefined : codexInputBox(ready);
+    if (visible === undefined || visible === codexPlaceholder || visible === '') return { ok: false, error: 'not-typed' };
+    if (!matchesCodexDraft(visible, draft)) return { ok: false, error: 'box-not-empty' };
     const sent = await press(place, [['send-keys', key]]);
     if (!sent.ok) return sent;
-    const taken = await settleOn(terminal, (ms) => delay(ms), (now) => !holdsTyped(codexInputBox(now), input));
-    if (taken !== undefined) return sent;
+    if (await codexTook(terminal, input)) return sent;
+    return removeRefusedCodexDraft(terminal, draft);
+  }
+
+  /**
+   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {string} input
+   */
+  async function codexTook(terminal, input) {
+    // A redraw can briefly show only the first line of a draft that Codex still holds.
+    // Its empty prompt is conclusive. Otherwise require a second reading after the text disappears.
+    let absent = false;
+    const taken = await settleOn(terminal, (ms) => delay(ms), (now) => {
+      const left = codexInputBox(now);
+      if (left === codexPlaceholder) return true;
+      const before = absent;
+      absent = !holdsTyped(left, input);
+      return before && absent;
+    });
+    return taken !== undefined;
+  }
+
+  /**
+   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {string} draft
+   * @returns {Promise<SendOutcome>}
+   */
+  async function removeRefusedCodexDraft(terminal, draft) {
     await takeOut(terminal, codexInputBox((await terminal.read()) ?? ''), draft);
-    return { ok: false, error: 'not-taken' };
+    // Backspaces reach a busy terminal in batches. Keep waiting while the box is still changing.
+    const empty = await settleWhileChanging(
+      terminal,
+      (ms) => delay(ms),
+      (now) => {
+        const left = codexInputBox(now);
+        return left === codexPlaceholder || left === '';
+      },
+      codexInputBox,
+      { still: enterLooks, most: typedLooks.most },
+    );
+    return { ok: false, error: empty === undefined ? 'not-sent' : 'not-taken' };
   }
 
   /**
@@ -307,7 +355,12 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    * @param {string} input
    */
   async function takeOut(terminal, box, input) {
-    if (box === undefined) return;
+    if (box === undefined || !matchesCodexDraft(box, input)) return;
+    // Enter can become a newline during paste. Remove that extra character first, including after a paste marker.
+    if (box.endsWith('\n')) {
+      if (!(await terminal.keys('backspace'))) return;
+      box = box.slice(0, -1);
+    }
     const paste = /\[Pasted Content \d+ chars\]$/.exec(box);
     if (paste !== null) {
       await terminal.keys('backspace');
@@ -315,7 +368,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
       if (left !== undefined && /\[Pasted Content \d+ chars$/.test(left)) await erase(terminal, [...paste[0]].length - 1);
       return;
     }
-    if (squash(box).endsWith(squash(input).slice(-24))) await erase(terminal, [...input].length);
+    await erase(terminal, [...input].length);
   }
 
   /**
@@ -648,7 +701,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         const terminal = terminalOf(where.place);
         if (where.place.agent === 'agy') {
           /** @type {import('./claude-screen.js').Terminal} */
-          const agyTerminal = { ...terminal, text: async (text) => (await press(where.place, [[textCommand('agy'), text]])).ok };
+          const agyTerminal = { ...terminal, text: async (text) => (await press(where.place, [[textCommand('agy', text), text]])).ok };
           return driveAgyBtw(agyTerminal, { question, wait: (ms) => delay(ms), styled: () => styledScreenOf(where.place.pane) });
         }
         // Codex answers it in a side conversation of its own (codex-btw.js)
@@ -704,7 +757,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         if (screen === undefined || dialog === undefined || dialogPrint(dialog) !== shown) return { ok: false, error: 'no-dialog' };
         const putBackBy = where.place.agent === 'claude' ? messagePutBackBy(screen, steps) : undefined;
         for (const step of steps) {
-          const done = 'key' in step ? await terminal.keys(step.key) : (await press(where.place, [[textCommand(where.place.agent), step.text]])).ok;
+          const done = 'key' in step ? await terminal.keys(step.key) : (await press(where.place, [[textCommand(where.place.agent, step.text), step.text]])).ok;
           if (!done) return { ok: false, error: 'send-failed' };
           // a digit opens "Type something" for the words that follow: the dialog redraws first
           await delay(answerStepMs);
@@ -781,17 +834,18 @@ function showsTyped(box, text) {
 }
 
 /**
- * How a prompt's text goes into the agent's terminal: typed — Claude Code and Codex take a long one as a paste anyway —
- * or, for agy, pasted: agy takes typed text a few characters at a time, drawing its box anew for each (herdr pastes it
- * as the terminal would, if agy asked for pastes so; herdr-socket.js).
+ * Use a terminal paste for Codex multiline prompts so the embedded newlines arrive as text together.
+ * agy needs a paste even for single lines. Without a socket herdr falls back to typing (herdr.js).
  * @param {PaneAgent} agent
+ * @param {string} text
  * @returns {'send-text' | 'paste-text'}
  */
-function textCommand(agent) {
+function textCommand(agent, text) {
   switch (agent) {
     case 'claude':
-    case 'codex':
       return 'send-text';
+    case 'codex':
+      return text.includes('\n') ? 'paste-text' : 'send-text';
     case 'agy':
       return 'paste-text';
     default:
@@ -838,13 +892,26 @@ function boxOf(agent, screen) {
 }
 
 /**
+ * Before submitting or erasing, check the whole visible draft. Long drafts can scroll off the top
+ * or collapse to a paste marker. A short fragment alone cannot identify a longer prompt.
+ * @param {string} box
+ * @param {string} input
+ */
+function matchesCodexDraft(box, input) {
+  if (/^\[Pasted (?:text|Content) \d+ chars\]$/.test(box.trimEnd())) return true;
+  const seen = squash(box);
+  const wanted = squash(input);
+  return seen === wanted || (seen.length >= 24 && wanted.endsWith(seen));
+}
+
+/**
  * Whether Codex's box still holds the prompt typed into it: its end, or the mark Codex puts for a long paste. No box —
  * a dialog over it — it is not there to hold it.
  * @param {string | undefined} box
  * @param {string} text
  */
 function holdsTyped(box, text) {
-  return box !== undefined && (/\[Pasted (text|Content)/.test(box) || squash(box).includes(squash(text).slice(-24)));
+  return box !== undefined && box !== codexPlaceholder && (/\[Pasted (text|Content)/.test(box) || squash(box).includes(squash(text).slice(-24)));
 }
 
 /**

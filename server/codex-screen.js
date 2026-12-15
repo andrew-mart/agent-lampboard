@@ -4,6 +4,9 @@
 // picker — an update offer, a choice of model — marks its chosen option with › as well, numbered: no box then, unless
 // Codex's footer is under it — a numbered list typed into the box.
 
+/** The empty main prompt, distinct from a draft left in the terminal. */
+export const codexPlaceholder = 'Ask Codex to do anything';
+
 /** The mark of a prompt, in the box and in the conversation. */
 const promptMark = '› ';
 

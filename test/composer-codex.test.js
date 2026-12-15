@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
+import { parseOutcome } from '../public/model/composer.js';
 import { dialogPrint } from '../public/model/dialog.js';
 
 const thread = '01a13a06-5376-7481-9aa7-ec19297d2f7c';
@@ -13,17 +14,21 @@ const subagentBanner = ['■ This sub-agent is controlled by its parent. Direct 
 /**
  * A fake herdr whose pane shows Codex's screen: its box empty until text is typed, then with the text, until Enter or
  * Tab takes it — or a picker in its place. Records the calls that change something.
- * @param {{ picker?: string, stuck?: 'subagent' | 'silently', blank?: number, long?: 'pasted' | 'scrolled' }} [options] - picker:
+ * @param {{ initial?: string, picker?: string, stuck?: 'subagent' | 'silently' | 'newline' | 'burst' | 'pasting', blank?: number, long?: 'pasted' | 'scrolled' }} [options] - picker:
  *   what the screen shows instead of the box; stuck: Codex takes nothing typed — a sub-agent's thread shows, saying so
  *   once something was typed, or it says nothing; blank: how many reads find the screen blank first, Codex drawing it
  *   anew; long: how a long text shows in the box — as a paste's mark, taken out whole by one backspace, or its end only,
  *   the box scrolled
  */
-function fakeHerdr({ picker, stuck, blank = 0, long } = {}) {
+function fakeHerdr({ initial, picker, stuck, blank = 0, long } = {}) {
   let blanks = blank;
   const placeholder = 'Ask Codex to do anything';
-  let box = placeholder;
+  let box = initial ?? placeholder;
+  /** @type {string[]} */
+  const submitted = [];
   let refused = false;
+  let bursting = false;
+  let settling = false;
   /** @type {string[]} */
   const changes = [];
   /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
@@ -36,11 +41,22 @@ function fakeHerdr({ picker, stuck, blank = 0, long } = {}) {
       return { ok: true, json: undefined, text: '' };
     }
     const shown = long === 'scrolled' && box.length > 100 ? box.slice(-100) : box;
+    if (command === 'read' && stuck === 'pasting' && box !== placeholder && !settling) {
+      settling = true;
+      setTimeout(() => { bursting = false; }, 120);
+    }
+    if (command === 'read' && stuck === 'newline') return { ok: true, json: undefined, text: ['─────────', '› ' + shown, '─────────', ...footer].join('\n') };
     if (command === 'read') return { ok: true, json: undefined, text: picker ?? [...(refused && stuck === 'subagent' ? subagentBanner : []), codexScreen(shown)].join('\n') };
     const typed = long === 'pasted' && argument !== undefined && argument.length > 1000 ? `[Pasted Content ${argument.length} chars]` : argument;
-    if (command === 'send-text' && typed !== undefined) box = box === placeholder ? typed : box + typed;
+    if ((command === 'send-text' || command === 'paste-text') && typed !== undefined) {
+      bursting = stuck === 'pasting' || (command === 'send-text' && typed.includes('\n'));
+      box = box === placeholder ? typed : box + typed;
+    }
     if (command === 'send-keys' && (keys.includes('enter') || keys.includes('tab'))) {
-      if (stuck === undefined) box = placeholder;
+      if (stuck === undefined || ((stuck === 'burst' || stuck === 'pasting') && !bursting)) {
+        submitted.push(box);
+        box = placeholder;
+      } else if (stuck === 'newline') box += '\n';
       else refused = true;
     }
     const erased = keys.filter((key) => key === 'backspace').length;
@@ -50,7 +66,7 @@ function fakeHerdr({ picker, stuck, blank = 0, long } = {}) {
     changes.push(command === 'send-keys' && erased > 0 ? `send-keys ${pane} backspace ×${erased}` : `${command} ${pane} ${keys.join(' ')}`);
     return { ok: true, json: { result: { type: 'ok' } }, text: '' };
   };
-  return { run, changes, box: () => box };
+  return { run, changes, box: () => box, submitted };
 }
 
 /**
@@ -353,4 +369,118 @@ test('Sending a bare Codex skill submits it once instead of letting the skill pi
 
   const outcome = await composer.send(thread, '$review-notes');
   assert.deepEqual({ outcome, sent }, { outcome: { ok: true, pane: 'w4:p1' }, sent: ['$review-notes'] });
+});
+
+test('A failed Codex send that inserted a newline leaves no first letter for the next message', async () => {
+  const terminal = fakeHerdr({ stuck: 'newline' });
+  const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal);
+  const result = await composer.send(thread, 'agent reference\nОбсудим варианты?');
+  assert.deepEqual({ result, box: terminal.box() }, { result: { ok: false, error: 'not-taken' }, box: 'Ask Codex to do anything' });
+});
+
+test('A multiline Codex prompt arrives as one paste so Enter submits rather than extending the burst', async () => {
+  const terminal = fakeHerdr({ stuck: 'burst' });
+  const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal);
+  const result = await composer.send(thread, 'agent reference\nОбсудим варианты?');
+  assert.deepEqual(result, { ok: true, pane: 'w4:p1' });
+  assert.deepEqual(terminal.changes, ['paste-text w4:p1 agent reference\nОбсудим варианты?', 'send-keys w4:p1 enter']);
+});
+
+test('Codex gets a single submit key after the visible draft stops absorbing Enter as a line break', async () => {
+  const terminal = fakeHerdr({ stuck: 'pasting' });
+  const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal);
+  const sent = await composer.send(thread, 'a first line\nвторая строка');
+  assert.deepEqual(sent, { ok: true, pane: 'w4:p1' });
+  assert.equal(terminal.changes.filter((change) => change.endsWith(' enter')).length, 1);
+});
+
+test('Resending a Codex prompt over its leftover first letter does not repeat the letter', async () => {
+  const terminal = fakeHerdr({ initial: 'a' });
+  const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal);
+  const outcome = await composer.send(thread, 'agent reference\nТекст запроса');
+  assert.deepEqual(outcome, { ok: true, pane: 'w4:p1' });
+  assert.deepEqual(terminal.submitted, ['agent reference\nТекст запроса']);
+});
+
+test('WebView leaves a different terminal draft untouched instead of submitting a mixed Codex prompt', async () => {
+  const terminal = fakeHerdr({ initial: 'Draft from the terminal' });
+  const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal);
+  const result = await composer.sendNow(thread, 'From the browser');
+  assert.deepEqual({ result: parseOutcome(result), changes: terminal.changes, box: terminal.box() }, {
+    result: { ok: false, error: 'box-not-empty' }, changes: [], box: 'Draft from the terminal',
+  });
+});
+
+test('A short message contained in the empty Codex placeholder is still a successful send', async () => {
+  const terminal = fakeHerdr();
+  const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal);
+  const result = await composer.send(thread, 'a');
+  assert.deepEqual(result, { ok: true, pane: 'w4:p1' });
+});
+
+test('A failed cleanup is reported as still in the terminal and never retried with another Enter', async () => {
+  const terminal = fakeHerdr({ stuck: 'silently' });
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: false }),
+    herdr: (args) => args.includes('backspace') ? Promise.resolve({ ok: true, text: '', json: { result: { type: 'ok' } } }) : terminal.run(args),
+  });
+  const result = await composer.send(thread, 'A draft');
+  assert.deepEqual(result, { ok: false, error: 'not-sent' });
+  assert.equal(terminal.changes.filter((change) => change.endsWith(' enter')).length, 1);
+});
+
+test('Codex does not receive Enter if the draft acquires another letter while the paste settles', async () => {
+  const terminal = fakeHerdr();
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: false }),
+    herdr: async (args) => {
+      const reply = await terminal.run(args);
+      if (args[1] === 'send-text') await terminal.run(['pane', 'send-text', 'w4:p1', 'x']);
+      return reply;
+    },
+  });
+  const result = await composer.send(thread, 'Review the report');
+  assert.deepEqual({ result, box: terminal.box(), sent: terminal.submitted }, {
+    result: { ok: false, error: 'box-not-empty' }, box: 'Review the reportx', sent: [],
+  });
+});
+
+test('A partial Codex redraw after Enter is not a receipt for a multiline message', async () => {
+  const terminal = fakeHerdr({ stuck: 'newline' });
+  let drawing = false;
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: false }),
+    herdr: async (args) => {
+      const reply = await terminal.run(args);
+      if (args.includes('enter')) drawing = true;
+      if (drawing && args[1] === 'read') {
+        drawing = false;
+        return { ok: true, json: undefined, text: codexScreen('agent reference') };
+      }
+      return reply;
+    },
+  });
+  const result = await composer.send(thread, 'agent reference\nОбсудим ещё раз?');
+  assert.deepEqual({ result, box: terminal.box() }, { result: { ok: false, error: 'not-taken' }, box: 'Ask Codex to do anything' });
+});
+
+test('A slow terminal may still be removing the failed Codex draft when the next reads arrive', async () => {
+  const terminal = fakeHerdr({ stuck: 'silently' });
+  let removing = 0;
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: false }),
+    herdr: async (args) => {
+      const reply = await terminal.run(args);
+      if (args.includes('backspace')) removing = 10;
+      if (removing > 0 && args[1] === 'read') {
+        return { ok: true, json: undefined, text: codexScreen('abcdefghij'.slice(0, removing--)) };
+      }
+      return reply;
+    },
+  });
+  assert.deepEqual(await composer.send(thread, 'abcdefghij'), { ok: false, error: 'not-taken' });
 });

@@ -13,7 +13,7 @@ import { isRecord, text } from './narrow.js';
  *   shows in its feed
  * @typedef {'claude' | 'codex' | 'agy'} Agent — whose session: Claude Code's, Codex's or Antigravity CLI's
  * @typedef {{ id: string, agent: Agent }} ComposedSession — the session the box writes to
- * @typedef {'empty' | 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'asking' | 'subagent' | 'side' | 'not-taken' | 'not-typed' | 'not-sent' | 'send-failed'} SendRefusal
+ * @typedef {'empty' | 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'asking' | 'subagent' | 'side' | 'not-taken' | 'not-typed' | 'not-sent' | 'box-not-empty' | 'send-failed'} SendRefusal
  *   — asking: Codex asks something in its terminal, a picker in its box's place; subagent: Codex's terminal shows a
  *   sub-agent's thread, which takes no input; side: it shows a side conversation (its /btw); not-taken: Codex did not
  *   take the prompt, it was taken back out of its box
@@ -284,6 +284,8 @@ export function outcomeMessage(outcome) {
       return 'Codex’s terminal shows a sub-agent, which takes no input — switch it back to the main thread. The text stays in the box.';
     case 'side':
       return 'Codex’s terminal shows a side conversation — switch it back to the main thread with Ctrl+/. The text stays in the box.';
+    case 'box-not-empty':
+      return 'Codex already has a draft in the terminal. Finish or clear it there before sending. Your text is still here.';
     case 'not-taken':
       return 'Codex did not take the message — it was taken back out of its terminal’s box. The text stays in the box.';
     case 'not-sent':
@@ -382,6 +384,7 @@ export function parseOutcome(json) {
     case 'side':
     case 'not-taken':
     case 'not-typed':
+    case 'box-not-empty':
     case 'not-sent':
     case 'send-failed':
       return { ok: false, error: json.error };

@@ -3,10 +3,8 @@
 // the thread, which its terminal switches over to — so the answer is read off the screen, and the terminal is switched
 // back to the main thread: the page's next prompt goes there, not into the side conversation.
 import { settleOn, squash } from './claude-screen.js';
-import { codexInputBox, showsSideConversation, showsWorking } from './codex-screen.js';
+import { codexInputBox, codexPlaceholder, showsSideConversation, showsWorking } from './codex-screen.js';
 
-/** Codex's box, empty. */
-const placeholder = 'Ask Codex to do anything';
 /** A side answer takes as long as Codex thinks: up to a few minutes. */
 const answerStepMs = 500;
 const answerLooks = 360;
@@ -24,14 +22,14 @@ export async function driveCodexBtw(terminal, { question, wait, recent }) {
   const box = screen === undefined ? undefined : codexInputBox(screen);
   if (screen === undefined || box === undefined || showsSideConversation(screen)) return { ok: false, error: 'screen-unreadable' };
   // a draft typed in the terminal would run into the question
-  if (box !== placeholder) return { ok: false, error: 'box-not-empty' };
+  if (box !== codexPlaceholder) return { ok: false, error: 'box-not-empty' };
   await terminal.text(`/btw ${asked}`);
   await settleOn(terminal, wait, (next) => squash(codexInputBox(next) ?? '').includes(squash(asked).slice(-24)));
   await terminal.keys('enter');
   if ((await settleOn(terminal, wait, showsSideConversation)) === undefined) {
     // a thread with nothing said yet opens none: Codex leaves the question in its box, where it is taken out
     const left = codexInputBox((await terminal.read()) ?? '');
-    if (left !== undefined && left !== placeholder && squash(left).includes(squash(asked).slice(-24))) await terminal.keys(...Array.from({ length: [...left].length + 2 }, () => 'backspace'));
+    if (left !== undefined && left !== codexPlaceholder && squash(left).includes(squash(asked).slice(-24))) await terminal.keys(...Array.from({ length: [...left].length + 2 }, () => 'backspace'));
     return { ok: false, error: 'not-asked' };
   }
   /** @type {string | undefined} */
