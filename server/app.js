@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import http from 'node:http';
+import { createVoiceGateway } from './codex-voice.js';
 import net from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
@@ -189,7 +190,7 @@ const noPhrases = { top: async () => [], sent: async () => undefined };
 const keepsNoCompacting = { get: async () => undefined, set: async () => undefined };
 
 /**
- * @param {{ index: SessionIndex, host: string, port: number, pollMs: number, changesEveryMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, seen: Seen, kept: Kept, diagnostics: Diagnostics, uploads: Uploads, promptFiles: PromptFiles, about: About, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly PublicAddress[], herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, chatgptUsage?: ReadUsage, agyUsage?: ReadUsage, codexModels?: ReadCodexModels, agyModels?: ReadAgyModels, agyRewound?: AgyRewound, phrases?: Phrases, agyCompact?: import('./agy-compact.js').AgyCompact, sessionStatus?: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode?: import('./vscode.js').VsCode | undefined, codexInUse: () => Promise<boolean> }} options
+ * @param {{ index: SessionIndex, host: string, port: number, pollMs: number, changesEveryMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, seen: Seen, kept: Kept, diagnostics: Diagnostics, uploads: Uploads, promptFiles: PromptFiles, about: About, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly PublicAddress[], herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, chatgptUsage?: ReadUsage, agyUsage?: ReadUsage, connectVoice?: (() => import('ws').WebSocket) | undefined, codexModels?: ReadCodexModels, agyModels?: ReadAgyModels, agyRewound?: AgyRewound, phrases?: Phrases, agyCompact?: import('./agy-compact.js').AgyCompact, sessionStatus?: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode?: import('./vscode.js').VsCode | undefined, codexInUse: () => Promise<boolean> }} options
  *   about — package name and version for /api/health; palette — the page's colours (public/model/palettes.js);
  *   publicAddresses — where else the page is opened at, answered as the local address is; herdrView — what herdr
  *   shows (herdr-view.js); terminals — herdr panes' terminals (terminal.js); usage — the account's usage (usage.js);
@@ -200,7 +201,7 @@ const keepsNoCompacting = { get: async () => undefined, set: async () => undefin
  *   thread open (codex-live.js)
  * @returns {Promise<{ port: number, close: () => void }>}
  */
-export async function startServer({ index, host, port, pollMs, changesEveryMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, uploads, promptFiles, about, palette, publicAddresses, herdrView, terminals, usage, system, processes, chatgptUsage = async () => undefined, agyUsage = async () => undefined, codexModels = async () => [], agyModels = async () => [], agyRewound = async () => undefined, phrases = noPhrases, agyCompact = keepsNoCompacting, sessionStatus = async () => undefined, isRunning, editor, fileManager, commands, vscode, codexInUse }) {
+export async function startServer({ index, host, port, pollMs, changesEveryMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, uploads, promptFiles, about, palette, publicAddresses, herdrView, terminals, usage, system, processes, chatgptUsage = async () => undefined, agyUsage = async () => undefined, connectVoice, codexModels = async () => [], agyModels = async () => [], agyRewound = async () => undefined, phrases = noPhrases, agyCompact = keepsNoCompacting, sessionStatus = async () => undefined, isRunning, editor, fileManager, commands, vscode, codexInUse }) {
   const instance = randomUUID();
   const build = await pageBuild();
   const pageModules = await modulesAtStart();
@@ -283,9 +284,22 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
       else response.end();
     });
   });
-  // a WebSocket is VS Code's only: the viewer's own streams are server-sent events
+  const voice = connectVoice === undefined ? undefined : createVoiceGateway(connectVoice);
   server.on('upgrade', (request, socket, head) => {
-    upgradeToVsCode(deps, request, socket, head).catch(() => socket.destroy());
+    if (!request.url?.startsWith('/api/voice?')) {
+      upgradeToVsCode(deps, request, socket, head).catch(() => socket.destroy());
+      return;
+    }
+    const id = new URL(request.url, 'http://localhost').searchParams.get('session');
+    if (!voice || !id || !sessionIdPattern.test(id) || !allowedHosts.has(request.headers.host ?? '') || !fromViewerPages(deps, request, 'socket')) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    void herdrView.layout().then((layout) => {
+      const live = placeOf(layout, { kind: 'session', id })?.tab.panes.some((pane) => pane.agent === 'codex' && pane.session === id);
+      if (!live || closed) socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      else voice.upgrade(request, socket, head, id);
+    }).catch(() => socket.destroy());
   });
   await new Promise((done) => server.listen(port, host, () => done(undefined)));
   const address = server.address();
@@ -303,6 +317,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
     close: () => {
       closed = true;
       clearTimeout(looking);
+      voice?.close();
       server.closeAllConnections();
       server.close();
     },
@@ -662,7 +677,7 @@ async function passToVsCode(deps, request, response) {
 
 /**
  * A WebSocket to VS Code's server — its page's connection to it — passed through as it is, once asked for from a page
- * of the viewer; any other upgrade is refused.
+ * of the viewer. Voice calls have a separate endpoint.
  * @param {Deps} deps
  * @param {http.IncomingMessage} request
  * @param {import('node:stream').Duplex} socket

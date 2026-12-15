@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { WebSocket, WebSocketServer } from 'ws';
 import { execFile } from 'node:child_process';
 import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { basename, join, sep } from 'node:path';
@@ -155,14 +156,14 @@ const webWorkspace = {
 
 /**
  * @param {import('node:test').TestContext} t
- * @param {{ takenBack?: string, refused?: string | ((text: string) => boolean), palette?: import('../public/model/palettes.js').Palette, publicAddresses?: readonly import('../server/app.js').PublicAddress[], sessionRunning?: boolean, editor?: 'set' | 'none', vscode?: import('../server/vscode.js').VsCode | undefined, codexRoot?: string | undefined, codexInUse?: boolean, chatgptUsage?: import('../public/model/usage.js').Usage | undefined, agyUsage?: import('../public/model/usage.js').Usage | undefined, codexModels?: readonly import('../public/model/codex-models.js').CodexChoice[], agyModels?: readonly import('../public/model/agy-models.js').AgyModel[] | undefined, agy?: string | undefined, agyRewound?: { conversation: string, step: number, at: number } | undefined, sessionStatus?: import('../public/model/session-status.js').SessionStatus | undefined, statusRead?: Promise<unknown>, paneFolder?: string | undefined }} [options] - takenBack: see
+ * @param {{ takenBack?: string, refused?: string | ((text: string) => boolean), palette?: import('../public/model/palettes.js').Palette, publicAddresses?: readonly import('../server/app.js').PublicAddress[], sessionRunning?: boolean, editor?: 'set' | 'none', vscode?: import('../server/vscode.js').VsCode | undefined, codexRoot?: string | undefined, codexInUse?: boolean, chatgptUsage?: import('../public/model/usage.js').Usage | undefined, agyUsage?: import('../public/model/usage.js').Usage | undefined, codexModels?: readonly import('../public/model/codex-models.js').CodexChoice[], agyModels?: readonly import('../public/model/agy-models.js').AgyModel[] | undefined, agy?: string | undefined, agyRewound?: { conversation: string, step: number, at: number } | undefined, sessionStatus?: import('../public/model/session-status.js').SessionStatus | undefined, statusRead?: Promise<unknown>, connectVoice?: (() => WebSocket) | undefined, paneFolder?: string | undefined }} [options] - takenBack: see
  *   fakeComposer; refused: a prompt the terminal does not take; palette, publicAddresses: what the viewer is started with; sessionRunning: whether Claude Code has the
  *   session open; editor: whether the viewer opens files in an editor — the files it is asked to open are recorded;
  *   vscode: VS Code's web server behind /vscode/; codexRoot: Codex's sessions folder; codexInUse: whether Codex has a
  *   thread open; agyRewound: agy's latest rewind of a conversation, as its run's log tells; statusRead: the session's
  *   status is read once it settles — a slow read; paneFolder: the folder of w1:p1's tab in herdr
  */
-async function withServer(t, { takenBack, refused, palette = 'clay', publicAddresses = [], sessionRunning = true, editor = 'set', vscode = undefined, codexRoot = undefined, codexInUse = false, chatgptUsage = undefined, agyUsage = undefined, codexModels = [], agyModels = undefined, agy = undefined, agyRewound = undefined, sessionStatus = undefined, statusRead = Promise.resolve(), paneFolder = undefined } = {}) {
+async function withServer(t, { connectVoice, takenBack, refused, palette = 'clay', publicAddresses = [], sessionRunning = true, editor = 'set', vscode = undefined, codexRoot = undefined, codexInUse = false, chatgptUsage = undefined, agyUsage = undefined, codexModels = [], agyModels = undefined, agy = undefined, agyRewound = undefined, sessionStatus = undefined, statusRead = Promise.resolve(), paneFolder = undefined } = {}) {
   const root = tempDir('csv-');
   // the folders the sessions started in, for their desks: the session and one beside it in x, another in y
   const work = tempDir('server-desks-');
@@ -297,7 +298,7 @@ async function withServer(t, { takenBack, refused, palette = 'clay', publicAddre
   // the file manager opens what is asked
   /** @type {import('../server/file-manager.js').FileManagerTarget[]} */
   const shownInFileManager = [];
-  const server = await startServer({ index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: createBookmarkFile(join(root, 'bookmarks.json')), checks: createCheckFile(join(root, 'checks.json')), later: createLaterFile(join(root, 'later.json')), desks, pins: createPinsFile(join(root, 'pins.json')), seen: createSeenFile(join(root, 'seen.json'), { limit: 100 }), kept: createKeptFile(join(root, 'kept.json'), { limit: 100 }), diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, codexModels: async () => codexModels, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: createPhrasesFile(join(root, 'phrases.json')), agyCompact: createAgyCompactFile(join(root, 'agy-compact.json')), agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
+  const server = await startServer({ connectVoice, index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: createBookmarkFile(join(root, 'bookmarks.json')), checks: createCheckFile(join(root, 'checks.json')), later: createLaterFile(join(root, 'later.json')), desks, pins: createPinsFile(join(root, 'pins.json')), seen: createSeenFile(join(root, 'seen.json'), { limit: 100 }), kept: createKeptFile(join(root, 'kept.json'), { limit: 100 }), diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, codexModels: async () => codexModels, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: createPhrasesFile(join(root, 'phrases.json')), agyCompact: createAgyCompactFile(join(root, 'agy-compact.json')), agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
       await statusRead;
       return id === sessionId ? sessionStatus : undefined;
     } });
@@ -3094,4 +3095,103 @@ test('send_Should_NotCountPromptAsPhrase_WhenMarkedPhraseFalse', async (t) => {
       phrases: [{ text: 'Run tests', count: 1 }],
     },
   );
+});
+
+/**
+ * A fake Codex app-server talking to a second client for a thread that the terminal already owns.
+ * @param {import('node:test').TestContext} t
+ */
+async function voiceViewer(t) {
+  const daemon = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise((done) => daemon.once('listening', () => done(undefined)));
+  t.after(() => { for (const client of daemon.clients) client.terminate(); daemon.close(); });
+  const address = daemon.address();
+  assert.ok(address && typeof address === 'object');
+  /** @type {string[]} */
+  const methods = [];
+  /** @type {(value: undefined) => void} */
+  let stop;
+  const stopped = new Promise((resolve) => { stop = resolve; });
+  daemon.on('connection', (peer) => peer.on('message', (raw) => {
+    const { id, method, params } = JSON.parse(raw.toString());
+    methods.push(method);
+    if (method === 'initialized') return;
+    peer.send(JSON.stringify({ id, result: method === 'thread/loaded/list' ? { data: [emptyThread], nextCursor: null } : {} }));
+    if (method === 'thread/realtime/start') {
+      assert.equal(params.threadId, emptyThread);
+      assert.equal(params.version, 'v3');
+      assert.equal(params.outputModality, 'audio');
+      assert.deepEqual(params.transport, { type: 'webrtc', sdp: 'v=0\r\nm=audio 9 test' });
+      for (const threadId of [sessionId, emptyThread]) peer.send(JSON.stringify({ method: 'thread/realtime/sdp', params: { threadId, sdp: threadId === emptyThread ? 'answer' : 'unrelated' } }));
+    }
+    if (method === 'thread/realtime/stop') stop(undefined);
+    if (method === 'thread/realtime/start') {
+      for (const threadId of [sessionId, emptyThread]) peer.send(JSON.stringify({
+        method: 'thread/realtime/transcript/done',
+        params: { threadId, role: 'assistant', text: threadId === emptyThread ? 'Blue lantern' : 'Another chat' },
+      }));
+    }
+  }));
+  const { base } = await withServer(t, { paneFolder: 'D:/shop', connectVoice: () => new WebSocket(`ws://127.0.0.1:${address.port}`) });
+  /** @param {string} [session] @param {string} [origin] */
+  const call = (session = emptyThread, origin = base, { autoPong = true } = {}) => {
+    const socket = new WebSocket(`${base.replace('http:', 'ws:')}/api/voice?session=${session}`, { origin, autoPong });
+    t.after(() => socket.terminate());
+    /** @type {unknown[]} */
+    const messages = [];
+    return new Promise((done) => {
+      socket.on('open', () => socket.send(JSON.stringify({ sdp: 'v=0\r\nm=audio 9 test' })));
+      socket.on('error', () => done({ socket, message: 'refused', messages }));
+      socket.on('close', (code) => done({ socket, message: String(code), messages }));
+      socket.on('message', (raw) => {
+        const message = JSON.parse(raw.toString());
+        messages.push(message);
+        done({ socket, message, messages });
+      });
+    });
+  };
+  return { call, stopped, methods };
+}
+
+test('Voice negotiates WebRTC only for the selected live Codex thread and stops it on disconnect', { timeout: 5000 }, async (t) => {
+  const viewer = await voiceViewer(t);
+  const { socket, message } = await viewer.call();
+  assert.deepEqual(message, { sdp: 'answer' });
+  socket.close();
+  await viewer.stopped;
+  assert.deepEqual(viewer.methods, ['initialize', 'initialized', 'thread/loaded/list', 'thread/realtime/start', 'thread/realtime/stop']);
+});
+
+test('Voice refuses a second browser on a call, foreign origins and missing Codex sessions', { timeout: 5000 }, async (t) => {
+  const viewer = await voiceViewer(t);
+  const active = await viewer.call();
+  assert.deepEqual(active.message, { sdp: 'answer' });
+  assert.equal((await viewer.call()).message, '4009');
+  assert.equal((await viewer.call(emptyThread, 'https://other.example')).message, 'refused');
+  assert.equal((await viewer.call(sessionId)).message, 'refused');
+  assert.equal(viewer.methods.filter((method) => method === 'thread/realtime/start').length, 1);
+  active.socket.close();
+  await viewer.stopped;
+});
+
+test('Voice ends when the browser stops answering pings without a close frame', { timeout: 26000 }, async (t) => {
+  const viewer = await voiceViewer(t);
+  const active = await viewer.call(undefined, undefined, { autoPong: false });
+  assert.deepEqual(active.message, { sdp: 'answer' });
+  let timedOut = false;
+  const timeout = setTimeout(() => { timedOut = true; active.socket.terminate(); }, 23500);
+  t.after(() => clearTimeout(timeout));
+  let pinged = false;
+  active.socket.on('ping', () => { pinged = true; });
+  await viewer.stopped;
+  assert.ok(pinged && !timedOut);
+  assert.equal(viewer.methods.at(-1), 'thread/realtime/stop');
+});
+
+test('Only final voice captions from the selected thread reach the browser', { timeout: 5000 }, async (t) => {
+  const viewer = await voiceViewer(t);
+  const { socket, messages } = await viewer.call();
+  socket.close();
+  await viewer.stopped;
+  assert.deepEqual(messages, [{ sdp: 'answer' }, { speaker: 'assistant', caption: 'Blue lantern' }]);
 });

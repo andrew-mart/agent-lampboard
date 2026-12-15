@@ -65,3 +65,99 @@ test('composer_Should_OfferClear_OnlyWhileTheBoxHoldsText', async (t) => {
 
   assert.deepEqual({ empty, typed, cleared: clear.hidden }, { empty: true, typed: false, cleared: true });
 });
+
+test('Voice is offered beside the prompt only in Codex and never captures audio on page load', async (t) => {
+  let captures = 0;
+  Object.assign(globalThis, {
+    matchMedia: () => ({ matches: false }),
+    fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })),
+  });
+  Object.defineProperty(window.navigator, 'mediaDevices', { value: { getUserMedia: () => { captures++; } }, configurable: true });
+  const codex = createComposer(sessionId, { agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const claude = opened();
+  t.after(() => { codex.dispose(); claude.dispose(); });
+  await settled();
+  const button = '[aria-label="Start voice mode"]';
+  assert.ok(codex.element.querySelector(button));
+  assert.equal(claude.element.querySelector(button), null);
+  assert.equal(captures, 0);
+});
+
+test('Leaving the Codex session while the browser asks for permission stops a late microphone track', async () => {
+  let captures = 0;
+  let stopped = 0;
+  const local = { getTracks: () => [{ stop: () => { stopped++; } }] };
+  Object.assign(globalThis, {
+    matchMedia: () => ({ matches: false }),
+    fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })),
+  });
+  Object.defineProperty(window.navigator, 'mediaDevices', { value: { getUserMedia: async () => { captures++; await settled(); return local; } }, configurable: true });
+  const view = createComposer(sessionId, { agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  await settled();
+  const mic = view.element.querySelector('[aria-label="Start voice mode"]');
+  assert.ok(mic instanceof window.HTMLButtonElement);
+  mic.click();
+  view.dispose();
+  await settled();
+  assert.deepEqual({ captures, stopped }, { captures: 1, stopped: 1 });
+});
+
+test('A WebRTC answer connects voice to this chat, mute controls the browser microphone and End releases it', async (t) => {
+  const log = { socket: '', sent: '', answer: '', stopped: false, closed: false, disconnected: false };
+  const track = { enabled: true, stop: () => { log.stopped = true; }, addEventListener: () => {} };
+  const local = { getTracks: () => [track], getAudioTracks: () => [track] };
+  Object.defineProperty(window.navigator, 'mediaDevices', { value: { getUserMedia: async () => local }, configurable: true });
+  class Peer extends window.EventTarget {
+    connectionState = 'new';
+    localDescription = { sdp: 'offer' };
+    addTrack() {}
+    createDataChannel() { return new window.EventTarget(); }
+    async getStats() { return new Map([['microphone', { type: 'media-source', kind: 'audio', audioLevel: 0.3 }]]); }
+    async createOffer() { return this.localDescription; }
+    async setLocalDescription() {}
+    async setRemoteDescription(/** @type {{sdp:string}} */ answer) {
+      log.answer = answer.sdp;
+      this.connectionState = 'connected';
+      this.dispatchEvent(new window.Event('connectionstatechange'));
+    }
+    close() { log.disconnected = true; }
+  }
+  class Signal extends window.EventTarget {
+    constructor(/** @type {string} */ url) {
+      super();
+      log.socket = String(url);
+      queueMicrotask(() => this.dispatchEvent(new window.Event('open')));
+    }
+    send(/** @type {string} */ value) {
+      log.sent = JSON.parse(value).sdp;
+      this.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify({ sdp: 'reply' }) }));
+      this.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify({ speaker: 'assistant', caption: 'Blue lantern' }) }));
+    }
+    close() { log.closed = true; }
+  }
+  Object.assign(window, { RTCPeerConnection: Peer, WebSocket: Signal });
+  Object.assign(globalThis, { matchMedia: () => ({ matches: false }), fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })) });
+  const view = createComposer(sessionId, { agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  t.after(() => view.dispose());
+  const press = (/** @type {string} */ label) => {
+    const target = view.element.querySelector(`[aria-label="${label}"]`);
+    assert.ok(target instanceof window.HTMLButtonElement && !target.disabled, label);
+    target.click();
+  };
+  await settled();
+  press('Start voice mode');
+  await settled();
+  assert.equal(log.answer, 'reply');
+  assert.match(view.element.textContent, /Blue lantern/);
+  const meter = view.element.querySelector('[aria-label="Microphone level"]');
+  assert.ok(meter instanceof window.HTMLElement);
+  assert.ok(Number(meter.getAttribute('aria-valuenow')) > 0);
+  press('Mute microphone');
+  assert.equal(track.enabled, false);
+  assert.equal(meter.getAttribute('aria-valuenow'), '0');
+  press('Unmute microphone');
+  assert.equal(track.enabled, true);
+  press('End voice mode');
+  assert.doesNotMatch(view.element.textContent, /Blue lantern/);
+  assert.deepEqual(log, { socket: `ws://localhost/api/voice?session=${sessionId}`, sent: 'offer', answer: 'reply', stopped: true, closed: true, disconnected: true });
+});

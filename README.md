@@ -119,6 +119,15 @@ Opens `http://127.0.0.1:7788` in your browser (if already running, it simply ope
 
 ### 5. Remote work and mobile UI
 
+**Codex voice mode (experimental).** In a live Codex chat, click the microphone beside Paste and allow microphone access.
+The browser captures your voice and plays the reply over WebRTC. The page shows the last caption, microphone level
+when available, Mute and End. Leaving the chat ends the call. Your draft stays in the text box.
+
+Use HTTPS or localhost. The viewer needs access to the same Codex daemon that holds the open thread, with Realtime
+v3 enabled for the account. On Windows it uses the managed daemon's own proxy. On Unix the daemon socket and its
+symlink target must be reachable from the viewer. A reverse proxy must pass WebSocket upgrades for `/api/voice`.
+Only one viewer window can speak to a thread at a time. The viewer never falls back to the host microphone.
+
 - **Project tree, upload, and streaming `.zip` download** — browse folders, run project-wide regex searches, upload files with conflict handling (`Replace`, `Rename`, `Skip`), and download individual files (with HTTP resume) or entire folders as streaming `.zip` archives (up to 2 GB, `.git` excluded).
 - **Built for phone screens** — edge swipes switch between workspaces, the session, the Outline, and the last viewed document; files minimize into a compact card dock above the input box; mobile terminals include an extra key bar (`Esc`, `Tab`, arrows, `Enter`, `Ctrl+C`, paste).
 - **Fast on 100+ MB transcripts and offline-ready** — streams the latest turns first, lazy-loads large tool outputs, and caches the UI and recent sessions in a Service Worker so you can read and queue prompts offline.

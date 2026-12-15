@@ -85,12 +85,14 @@
     "marked": "18.1.0",
     "material-icon-theme": "5.38.1",
     "mermaid": "11.17.2",
-    "pdfjs-dist": "6.3.289"
+    "pdfjs-dist": "6.3.289",
+    "ws": "8.23.2"
   },
   "devDependencies": {
     "@milkdown/crepe": "7.22.3",
     "@types/jsdom": "30.0.0",
     "@types/node": "22.20.5",
+    "@types/ws": "8.18.2",
     "esbuild": "0.28.2",
     "highlight.js": "11.12.0",
     "jsdom": "30.1.2",

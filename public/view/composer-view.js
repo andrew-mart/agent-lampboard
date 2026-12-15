@@ -19,6 +19,7 @@ import { createPhraseBar } from './phrase-bar.js';
 import { createCommandMenu } from './command-menu.js';
 import { createDialogCard } from './dialog-card.js';
 import { h } from './dom.js';
+import { createVoice } from './voice.js';
 import { icon } from './icons.js';
 import { createLaterStore } from './later-store.js';
 import { createLaterList } from './later-view.js';
@@ -270,7 +271,8 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
   clear.addEventListener('click', () => setBox({ text: '', at: 0 }));
   // the text the whole width of the box, a row of its buttons under it: attach, paste and — on a phone — clear at its
   // start, setting aside, stop and send at its end, the phrases sent most between them
-  const tools = h('div', { className: 'composer-tools' }, [attachments.button, paste, clear]);
+  const voice = agent === 'codex' ? createVoice(sessionId) : undefined;
+  const tools = h('div', { className: 'composer-tools' }, [attachments.button, paste, ...(voice ? [voice.button] : []), clear]);
   const bar = h('div', { className: 'composer-bar' }, [tools, phraseBar.element, uploadBox, h('div', { className: 'composer-actions' }, [setAsideButton, interrupt, sendNowButton, send])]);
   const form = h('form', { className: 'composer-box' }, [commandMenu.element, fold, attachments.list, input, bar]);
   const aside = h('section', { className: 'side-answer', attrs: { hidden: '', 'aria-label': 'Side question', 'aria-live': 'polite' } });
@@ -431,7 +433,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     say(why, 'busy');
     refreshButtons();
   };
-  const element = h('div', { className: 'composer' }, [dialogCard.element, aside, queued, laterList.element, waitingBox, resume, form, h('div', { className: 'composer-footer' }, [hint, h('div', { className: 'composer-said' }, [status, throughFile])]), attachments.input]);
+  const element = h('div', { className: 'composer' }, [dialogCard.element, aside, queued, laterList.element, waitingBox, resume, ...(voice ? [voice.panel] : []), form, h('div', { className: 'composer-footer' }, [hint, h('div', { className: 'composer-said' }, [status, throughFile])]), attachments.input]);
 
   const fit = () => {
     input.style.height = 'auto';
@@ -537,6 +539,10 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     const live = parseLiveState(json);
     takeCut(parseHeldCut(json));
     const view = live === undefined ? outOfReach : composerState(live, { id: sessionId, agent });
+    if (voice) {
+      voice.button.disabled = live?.state !== 'live';
+      if (live && live.state !== 'live') voice.stop();
+    }
     reachable = live !== undefined;
     element.hidden = !view.shown;
     enabled = view.enabled;
@@ -1101,6 +1107,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
       document.removeEventListener('visibilitychange', onShown);
       clearTimeout(sentTimer);
       uploadController?.abort();
+      voice?.stop();
       attachments.dispose();
       live.stop();
       window.removeEventListener('online', onOnline);

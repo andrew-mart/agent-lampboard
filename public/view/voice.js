@@ -1,0 +1,239 @@
+// @ts-check
+// The microphone and playback device belong to the page, including when the terminal runs on another computer.
+import { isRecord } from '../model/narrow.js';
+import { h } from './dom.js';
+import { icon } from './icons.js';
+
+/** @param {string} label @param {string} glyph @param {string} className */
+function control(label, glyph, className) {
+  return h('button', { className, title: label, attrs: { type: 'button', 'aria-label': label } }, [icon(glyph)]);
+}
+
+/** @param {string} session */
+export function createVoice(session) {
+  const button = control('Start voice mode', 'mic', 'icon-button composer-voice');
+  const mute = control('Mute microphone', 'mic', 'voice-mute');
+  const end = control('End voice mode', 'stop', 'voice-end');
+  end.append('End');
+  const play = h('button', { className: 'voice-play', text: 'Play audio', attrs: { type: 'button', hidden: '' } });
+  const status = h('span', { className: 'voice-status', attrs: { role: 'status' } });
+  const time = h('span', { className: 'voice-time' });
+  const light = h('span', { className: 'voice-light' });
+  const meter = h('span', { className: 'voice-meter', attrs: { role: 'meter', 'aria-label': 'Microphone level', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0', hidden: '' } });
+  /** @param {number} sample */
+  function level(sample) {
+    const value = Math.round(100 * Math.sqrt(Math.max(0, Math.min(1, sample))));
+    meter.setAttribute('aria-valuenow', String(value));
+    meter.style.setProperty('--level', value + '%');
+  }
+  const audio = h('audio', { attrs: { autoplay: '', playsinline: '', hidden: '' } });
+  const caption = h('div', { className: 'voice-caption', attrs: { hidden: '' } });
+  const panel = h('div', { className: 'voice-panel', attrs: { hidden: '' } }, [light, status, meter, time, play, mute, end, audio, caption]);
+  /** @type {AbortController | undefined} */
+  let current;
+  /** @type {MediaStreamTrack | undefined} */
+  let mic;
+
+  function stop() {
+    current?.abort();
+    current = undefined;
+    mic = undefined;
+    meter.hidden = true;
+    level(0);
+    caption.hidden = true;
+    caption.replaceChildren();
+    panel.hidden = true;
+    button.hidden = false;
+    play.hidden = true;
+    audio.srcObject = null;
+    time.textContent = '';
+  }
+
+  function showMute() {
+    const muted = mic?.enabled === false;
+    if (muted) level(0);
+    const label = muted ? 'Unmute microphone' : 'Mute microphone';
+    mute.title = label;
+    mute.setAttribute('aria-label', label);
+    mute.replaceChildren(icon(muted ? 'micOff' : 'mic'));
+    status.textContent = muted ? 'Microphone muted' : 'Voice connected';
+    panel.dataset.state = muted ? 'muted' : 'live';
+  }
+
+  /** @param {AbortSignal} signal */
+  function connected(signal) {
+    if (signal.aborted || !mute.disabled) return;
+    mute.disabled = false;
+    showMute();
+    const since = Date.now();
+    const tick = () => {
+      const seconds = Math.floor((Date.now() - since) / 1000);
+      time.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    };
+    tick();
+    const clock = setInterval(tick, 1000);
+    signal.addEventListener('abort', () => clearInterval(clock), { once: true });
+  }
+
+  function start() {
+    const controller = new AbortController();
+    const signal = controller.signal;
+    current = controller;
+    panel.hidden = false;
+    button.hidden = true;
+    mute.hidden = false;
+    mute.disabled = true;
+    mute.replaceChildren(icon('mic'));
+    end.title = 'End voice mode';
+    end.setAttribute('aria-label', end.title);
+    end.replaceChildren(icon('stop'), 'End');
+    panel.dataset.state = 'starting';
+    status.textContent = 'Waiting for microphone…';
+    window.addEventListener('pagehide', stop);
+    signal.addEventListener('abort', () => window.removeEventListener('pagehide', stop), { once: true });
+    /** @param {string} message */
+    const fail = (message) => {
+      if (signal.aborted) return;
+      stop();
+      panel.hidden = false;
+      panel.dataset.state = 'error';
+      mute.hidden = true;
+      status.textContent = message;
+      end.title = 'Dismiss';
+      end.setAttribute('aria-label', end.title);
+      end.replaceChildren(icon('cross'));
+    };
+    void begin(signal, fail).catch(() => fail('Could not connect voice. Check the browser and network.'));
+  }
+
+  /** @param {AbortSignal} signal @param {(message: string) => void} fail */
+  async function begin(signal, fail) {
+    const devices = window.navigator.mediaDevices;
+    if (!devices?.getUserMedia) return fail('Voice needs HTTPS or localhost and a browser with WebRTC.');
+    const stream = await devices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).catch((error) => {
+      fail(error?.name === 'NotAllowedError' ? 'Allow microphone access in your browser to use voice.' : 'No microphone available. Check the input device.');
+    });
+    if (!stream) return;
+    const release = () => stream.getTracks().forEach((track) => track.stop());
+    if (signal.aborted) return release();
+    signal.addEventListener('abort', release, { once: true });
+    mic = stream.getAudioTracks()[0];
+    if (!mic) return fail('No microphone available.');
+    mic.addEventListener('ended', () => fail('Microphone disconnected.'));
+    status.textContent = 'Connecting to Codex…';
+    const timeout = setTimeout(() => fail('Voice connection timed out.'), 35_000);
+    signal.addEventListener('abort', () => clearTimeout(timeout), { once: true });
+    await connectVoice({
+      session, stream, signal, fail,
+      caption: (speaker, text) => {
+        caption.hidden = false;
+        caption.replaceChildren(h('strong', { text: speaker === 'user' ? 'You' : 'Codex' }), '  ', text);
+        caption.scrollTop = caption.scrollHeight;
+      },
+      reading: (sample) => {
+        if (signal.aborted || !mic?.enabled) return;
+        meter.hidden = false;
+        level(sample);
+      },
+      connected: () => { clearTimeout(timeout); connected(signal); },
+      remote: (track) => {
+        if (signal.aborted) return;
+        audio.srcObject = new MediaStream([track]);
+        void audio.play().catch(() => { if (!signal.aborted) play.hidden = false; });
+      },
+      ended: () => { if (!signal.aborted) stop(); },
+    });
+  }
+
+  button.addEventListener('click', start);
+  end.addEventListener('click', stop);
+  mute.addEventListener('click', () => {
+    if (!mic) return;
+    mic.enabled = !mic.enabled;
+    showMute();
+  });
+  play.addEventListener('click', () => {
+    void audio.play().then(() => { play.hidden = true; }, () => { status.textContent = 'Audio playback blocked'; });
+  });
+  return { button, panel, stop };
+}
+
+/**
+ * The voice socket carries the SDP handshake and owns the call lifetime. Audio goes over the peer connection.
+ * @param {{ session: string, signal: AbortSignal, stream: MediaStream, fail: (message: string) => void,
+ * caption: (speaker: string, text: string) => void, reading: (sample: number) => void, connected: () => void, ended: () => void, remote: (track: MediaStreamTrack) => void }} call
+ */
+async function connectVoice({ session, signal, stream, fail, caption, reading, connected, ended, remote }) {
+  const peer = new window.RTCPeerConnection();
+  signal.addEventListener('abort', () => peer.close(), { once: true });
+  peer.createDataChannel('oai-events');
+  for (const track of stream.getAudioTracks()) peer.addTrack(track, stream);
+  peer.addEventListener('track', ({ track }) => remote(track));
+  peer.addEventListener('connectionstatechange', () => {
+    if (peer.connectionState === 'connected' && !signal.aborted) {
+      connected();
+      watchMicrophone(peer, signal, reading);
+    }
+    if (peer.connectionState === 'failed' || peer.connectionState === 'disconnected') fail('Voice connection lost.');
+  });
+  await peer.setLocalDescription(await peer.createOffer());
+  if (signal.aborted) return;
+  const url = new URL('/api/voice', window.location.href);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.searchParams.set('session', session);
+  const socket = new window.WebSocket(url);
+  signal.addEventListener('abort', () => socket.close(), { once: true });
+  socket.addEventListener('open', () => {
+    if (!signal.aborted) socket.send(JSON.stringify({ sdp: peer.localDescription?.sdp }));
+  });
+  socket.addEventListener('close', (event) => {
+    if (event.code === 1000) ended();
+    else fail(event.reason || 'The viewer could not open voice for this Codex session.');
+  });
+  let answered = false;
+  socket.addEventListener('message', (event) => {
+    if (signal.aborted) return;
+    const message = voiceMessage(event.data);
+    if (!message) return fail('Invalid voice response.');
+    if (answered) {
+      if (typeof message.caption === 'string' && typeof message.speaker === 'string') caption(message.speaker, message.caption);
+      return;
+    }
+    const { sdp } = message;
+    if (typeof sdp !== 'string') return fail('Codex did not return a voice connection.');
+    answered = true;
+    void peer.setRemoteDescription({ type: 'answer', sdp }).catch(() => fail('Could not negotiate voice audio.'));
+  });
+}
+
+/** @param {unknown} data */
+function voiceMessage(data) {
+  if (typeof data !== 'string') return undefined;
+  try {
+    const message = JSON.parse(data);
+    return isRecord(message) ? message : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Some browsers omit input levels. Keep the timer and the controls usable there.
+ * @param {RTCPeerConnection} peer
+ * @param {AbortSignal} signal
+ * @param {(sample: number) => void} reading
+ */
+function watchMicrophone(peer, signal, reading) {
+  const sample = async () => {
+    const stats = await peer.getStats().catch(() => undefined);
+    if (!stats || signal.aborted) return;
+    stats.forEach((entry) => {
+      if (isRecord(entry) && entry.type === 'media-source' && entry.kind === 'audio' && typeof entry.audioLevel === 'number') reading(entry.audioLevel);
+    });
+    timer = setTimeout(() => void sample(), 160);
+  };
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
+  void sample();
+}
