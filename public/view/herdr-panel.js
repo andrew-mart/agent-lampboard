@@ -1423,13 +1423,11 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
   };
 
   /**
-   * "+" gives way to the new tab's name and the choice of what it runs; Enter starts Claude Code, Escape leaves it. It
-   * opens in the open tab's folder, unless another is typed in the box its folder button opens.
-   * @param {(form: HTMLElement) => void} put — the form put where it was asked: in place of the strip's "+", or in the
-   *   popup of the open tab's buttons
+   * The strip's "+", Alt+T and New tab beside all open the form below the selected tab.
    * @param {import('../model/herdr.js').HerdrTab} beside — the open tab
    */
-  const startAdding = (put, beside) => {
+  const startAdding = (beside) => {
+    if (busy || buttonsPopup === undefined) return;
     busy = true;
     const message = h('span', { className: 'herdr-tab-new-failed', attrs: { hidden: '' } });
     const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
@@ -1506,7 +1504,8 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     const cancel = iconButton('herdr-tab-new-cancel', 'cross', 'Cancel (Esc)');
     cancel.addEventListener('click', leave);
     const choices = h('span', { className: 'herdr-tab-confirm' }, [picker.element, name, folderButton, choice('shell', 'Terminal', 'herdr-tab-new-shell'), choice('claude', 'Claude Code (Enter)', 'herdr-tab-new-claude'), ...(given?.layout.claudeGpt === true ? [choice('claude-gpt', 'Claude GPT', 'herdr-tab-new-gpt')] : []), choice('codex', 'Codex', 'herdr-tab-new-codex'), ...(given?.layout.agy === true ? [choice('agy', 'Antigravity CLI', 'herdr-tab-new-agy')] : []), cancel, message]);
-    put(choices);
+    buttonsPopup.popup.replaceChildren(choices);
+    showButtons(beside.id);
     name.focus();
   };
 
@@ -1557,24 +1556,18 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
         // the open tab is open already: a click on it shows or hides its buttons
         chip.addEventListener('click', (event) => {
           event.preventDefault();
-          showButtons(buttonsOf === tab.id ? undefined : tab.id);
+          if (!busy) showButtons(buttonsOf === tab.id ? undefined : tab.id);
         });
         nameOpen = () => startNaming(actions, tab, givenName(place.workspace, tab));
         naming.addEventListener('click', nameOpen);
         picking.addEventListener('click', () => startPickingIcon(picking, actions, place.workspace, tab));
         duplicating.addEventListener('click', () => startDuplicating(duplicating, actions, tab));
-        // the new tab's form in the popup in place of the buttons, as the strip's "+" opens it
-        addingHere.addEventListener('click', () =>
-          startAdding((form) => {
-            actions.replaceChildren(form);
-            placeButtons();
-          }, tab),
-        );
+        addingHere.addEventListener('click', () => startAdding(tab));
         closing.addEventListener('click', () => startClosing(closing, tab, place.workspace.tabs));
         return [chip];
       });
       const adding = h('button', { className: 'icon-button herdr-tab-new', title: 'New tab beside this one (Alt+T)', attrs: { type: 'button', 'aria-label': 'New tab' } }, [icon('plus')]);
-      const besideOpen = () => startAdding((form) => adding.replaceWith(form), place.tab);
+      const besideOpen = () => startAdding(place.tab);
       addBeside = besideOpen;
       adding.addEventListener('click', besideOpen);
       strip.replaceChildren(h('span', { className: 'herdr-chip-workspace' }, [...workspaceIconButton(place.workspace), workspaceName(place.workspace)]), ...chips, adding);

@@ -1857,3 +1857,16 @@ test('herdrSidebar_Should_MoveWhatIsOpen_KeepingRowsAsTheyAre', () => {
     { same: true, open: ['#/s1', '#/s3'] },
   );
 });
+
+test('The strip plus and Alt+T use the same new-tab popup as the tab menu, outside the scrolling strip', () => {
+  const { bar, click } = barAboveSession('s3');
+  for (const open of [() => click('.herdr-tab-new'), () => bar.addTabBeside()]) {
+    open();
+    const field = bar.element.querySelector('input.herdr-tab-new-name');
+    assert.ok(field instanceof window.HTMLInputElement);
+    assert.ok(field.closest('.herdr-tab-actions:not([hidden])'));
+    assert.equal(field.closest('.herdr-tab-strip'), null);
+    click('.herdr-tab-new-cancel');
+    assert.equal(bar.element.querySelector('.herdr-tab-actions:not([hidden])'), null);
+  }
+});
