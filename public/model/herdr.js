@@ -7,9 +7,11 @@ import { isRecord, text } from './narrow.js';
 
 /**
  * @typedef {'idle' | 'working' | 'blocked' | 'done' | 'unknown'} AgentStatus
+ * @typedef {'live' | 'muted'} VoiceState
  * @typedef {{ cols: number, rows: number }} PaneSize
- * @typedef {{ id: string, agent: string | undefined, status: AgentStatus, title: string | undefined, session: string | undefined, folder?: string, size: PaneSize | undefined, activity: number | undefined, hidden?: true, kept?: true }} HerdrPane
+ * @typedef {{ id: string, agent: string | undefined, status: AgentStatus, title: string | undefined, session: string | undefined, folder?: string, size: PaneSize | undefined, activity: number | undefined, hidden?: true, kept?: true, voice?: VoiceState }} HerdrPane
  *   agent: the coding agent herdr recognized there (claude, codex, …); session: the Claude Code session it runs;
+ *   voice: this page's connected microphone state, independent of the agent status.
  *   folder: the pane's own folder in a split tab; the first pane's folder is on the tab.
  *   size: its terminal's, in columns and rows; activity: when its agent changed state last, in herdr's count — the
  *   larger, the more recent; hidden: its user hid it from the sidebar's list while idle, its agent not changed state

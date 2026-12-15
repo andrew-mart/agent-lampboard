@@ -54,6 +54,7 @@
   --lamp-work: #f25a1d;
   /* a lamp at work in lamps mode: lemon yellow, apart from the red of one waiting for the reader's answer */
   --lamp-busy: #d4b300;
+  --lamp-voice: #007b85;
   /* what a robot at work works on, behind it: the work's colour gone toward the page, as far things do */
   --lamp-work-far: color-mix(in srgb, var(--lamp-work) 72%, white);
   --lamp-wait: #e0322b;
@@ -114,6 +115,7 @@
     --hl-tag: #7ee787;
     --lamp-work: #ff7a3d;
     --lamp-busy: #ffe14a;
+    --lamp-voice: #45dce3;
     --lamp-work-far: color-mix(in srgb, var(--lamp-work) 72%, black);
     --lamp-wait: #ff4d45;
     --amber: #ffc21a;
@@ -166,6 +168,7 @@
   --hl-tag: #7ee787;
   --lamp-work: #ff7a3d;
   --lamp-busy: #ffe14a;
+  --lamp-voice: #45dce3;
   --lamp-work-far: color-mix(in srgb, var(--lamp-work) 72%, black);
   --lamp-wait: #ff4d45;
   --amber: #ffc21a;
@@ -1151,6 +1154,23 @@ button {
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
+}
+
+/* The voice lamp stays visible alongside the agent's work indicator in either display mode. */
+.voice-lamp {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--lamp-voice);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--lamp-voice) 70%, transparent);
+}
+
+.voice-lamp[data-voice="muted"] {
+  background: transparent;
+  border: 2px solid var(--lamp-voice);
+  box-shadow: none;
 }
 
 .herdr-chip:hover {

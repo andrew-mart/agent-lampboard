@@ -13,13 +13,40 @@ function control(label, glyph, className) {
 /**
  * Calls outlive the prompt boxes. The page keeps each connected panel and its audio element in place.
  * @param {(session: string) => string} [nameOf]
+ * @param {() => void} [onChange] - refresh the tab lamps when a call changes
  */
-export function createVoiceDock(nameOf = (id) => 'Codex · ' + id.slice(0, 8)) {
+export function createVoiceDock(nameOf = (id) => 'Codex · ' + id.slice(0, 8), onChange = () => {}) {
   const element = h('div', { className: 'voice-dock' });
   /** @type {Map<string, ReturnType<typeof createVoice>>} */
   const calls = new Map();
   /** @type {string | undefined} */
   let shown;
+  // Moving the microphone between two calls changes both lamps in the same frame.
+  let pending = false;
+  function changed() {
+    if (pending) return;
+    pending = true;
+    queueMicrotask(() => {
+      pending = false;
+      onChange();
+    });
+  }
+
+  /**
+   * @param {import('../model/herdr.js').HerdrLayout} layout
+   * @returns {import('../model/herdr.js').HerdrLayout}
+   */
+  function withLamps(layout) {
+    if (![...calls.values()].some((call) => call.connected())) return layout;
+    /** @param {import('../model/herdr.js').HerdrPane} pane */
+    const mark = (pane) => {
+      const voice = pane.session === undefined ? undefined : calls.get(pane.session)?.state();
+      return voice === undefined ? pane : { ...pane, voice };
+    };
+    return { ...layout, workspaces: layout.workspaces.map((workspace) => ({
+      ...workspace, tabs: workspace.tabs.map((tab) => ({ ...tab, panes: tab.panes.map(mark) })),
+    })) };
+  }
 
   /** @param {string} session */
   function release(session) {
@@ -46,7 +73,7 @@ export function createVoiceDock(nameOf = (id) => 'Codex · ' + id.slice(0, 8)) {
     shown = session;
     let voice = calls.get(session);
     if (!voice) {
-      voice = createVoice(session, { releaseCall: () => release(session), takeMic: () => silenceOthers(session), sharedInput });
+      voice = createVoice(session, { releaseCall: () => release(session), takeMic: () => silenceOthers(session), sharedInput, changed });
       calls.set(session, voice);
       element.append(voice.panel);
     }
@@ -74,14 +101,14 @@ export function createVoiceDock(nameOf = (id) => 'Codex · ' + id.slice(0, 8)) {
     }
   }
 
-  return { element, attach, update };
+  return { element, attach, update, withLamps };
 }
 
 /**
  * @param {string} session
- * @param {{ releaseCall: () => void, takeMic: () => void, sharedInput: () => MediaStream | undefined }} dock
+ * @param {{ releaseCall: () => void, takeMic: () => void, changed: () => void, sharedInput: () => MediaStream | undefined }} dock
  */
-function createVoice(session, { releaseCall, takeMic, sharedInput }) {
+function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
   const button = control('Start voice mode', 'mic', 'icon-button composer-voice');
   const mute = control('Mute microphone', 'mic', 'voice-mute');
   const end = control('End voice mode', 'stop', 'voice-end');
@@ -108,7 +135,14 @@ function createVoice(session, { releaseCall, takeMic, sharedInput }) {
   /** @type {MediaStream | undefined} */
   let input;
 
+  /** @returns {import('../model/herdr.js').VoiceState | undefined} */
+  function state() {
+    if (!current || !mic || mute.disabled) return undefined;
+    return mic.enabled ? 'live' : 'muted';
+  }
+
   function stop() {
+    if (state() !== undefined) changed();
     current?.abort();
     current = undefined;
     mic = undefined;
@@ -134,6 +168,7 @@ function createVoice(session, { releaseCall, takeMic, sharedInput }) {
     mute.replaceChildren(icon(muted ? 'micOff' : 'mic'));
     status.textContent = muted ? 'Microphone muted' : 'Voice connected';
     panel.dataset.state = muted ? 'muted' : 'live';
+    changed();
   }
 
   function silence() {
@@ -249,7 +284,7 @@ function createVoice(session, { releaseCall, takeMic, sharedInput }) {
   });
   return {
     button, panel, origin, stop, mute: silence,
-    connected: () => current !== undefined && !mute.disabled,
+    state, connected: () => state() !== undefined,
     copyInput: () => input?.clone(),
   };
 }

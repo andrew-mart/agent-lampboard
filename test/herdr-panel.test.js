@@ -1870,3 +1870,27 @@ test('The strip plus and Alt+T use the same new-tab popup as the tab menu, outsi
     assert.equal(bar.element.querySelector('.herdr-tab-actions:not([hidden])'), null);
   }
 });
+
+test('Tabs keep their agent lamp and show a separate voice lamp for each connected microphone, including muted calls', () => {
+  const { bar } = barAboveSession('s1');
+  const sidebar = document.createElement('div');
+  const list = createHerdrSidebar(sidebar, noActions);
+  const opened = { kind: /** @type {const} */ ('session'), id: 's1' };
+  const show = (/** @type {boolean} */ enabled) => {
+    const tabs = web.tabs.map((tab, index) => ({
+      ...tab, panes: tab.panes.map((pane) => ({ ...pane, agent: 'codex', session: 's' + (index + 1),
+        ...(enabled && index < 2 ? { voice: index === 0 ? /** @type {const} */ ('muted') : /** @type {const} */ ('live') } : {}) })),
+    }));
+    const layout = { herdr: true, workspaces: [{ ...web, tabs }] };
+    bar.render(layout, opened, new Map());
+    list.render(layout, opened, '', new Map());
+  };
+  show(true);
+  const chips = [...bar.element.querySelectorAll('.herdr-chip')];
+  assert.deepEqual(chips.map((chip) => chip.querySelector('.voice-lamp')?.getAttribute('data-voice')), ['muted', 'live', undefined]);
+  assert.equal(chips[1]?.querySelector('.herdr-status')?.getAttribute('data-status'), 'working');
+  assert.equal(sidebar.querySelector('.herdr-tab[href="#/s1"] .voice-lamp')?.getAttribute('data-voice'), 'muted');
+  show(false);
+  assert.equal(bar.element.querySelector('.voice-lamp'), null);
+  assert.equal(sidebar.querySelector('.voice-lamp'), null);
+});

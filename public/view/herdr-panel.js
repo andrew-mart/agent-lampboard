@@ -92,6 +92,18 @@ function lampOf(clock, key, workspace, lamp) {
 }
 
 /**
+ * A lit microphone takes priority when several calls share a tab or workspace.
+ * @param {readonly import('../model/herdr.js').HerdrPane[]} panes
+ * @returns {HTMLElement[]}
+ */
+function voiceLamp(panes) {
+  const state = panes.some((pane) => pane.voice === 'live') ? 'live' : panes.some((pane) => pane.voice === 'muted') ? 'muted' : undefined;
+  if (state === undefined) return [];
+  const title = state === 'live' ? 'Voice mode · microphone on' : 'Voice mode · microphone muted';
+  return [h('span', { className: 'voice-lamp', title, attrs: { role: 'img', 'aria-label': title, 'data-voice': state } })];
+}
+
+/**
  * What runs in a tab, under its name: the session's title for Claude Code, else the agent or the terminal's title.
  * @param {import('../model/herdr.js').HerdrTab} tab
  * @returns {string}
@@ -343,7 +355,7 @@ function paneRowParts({ workspace, tab, pane }, lamp) {
   const title = pane.title === '' ? undefined : pane.title;
   const named = tabName(workspace, tab);
   const where = [workspaceName(workspace), title === undefined ? undefined : named, what].filter((part) => part !== undefined).join(' · ');
-  return sessionRowParts({ icon: workspace.icon, title: title === undefined ? named : title, where }, [lamp]);
+  return sessionRowParts({ icon: workspace.icon, title: title === undefined ? named : title, where }, [...voiceLamp([pane]), lamp]);
 }
 
 /**
@@ -981,6 +993,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
           h('span', { className: 'herdr-number', text: String(workspace.number) }),
           ...workspaceIconOf(workspace.icon),
           h('span', { className: 'herdr-name', text: workspaceName(workspace) }),
+          ...voiceLamp(workspace.tabs.flatMap((tab) => tab.panes)),
           lampOf(clock, workspace.id, workspace.number, groupLamp(workspace.status, workspace.tabs.flatMap((tab) => tab.panes), seen)),
         ]);
         workspaceRows.push({ row, workspaceId: workspace.id });
@@ -1535,7 +1548,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
       /** The popup of the open tab's buttons, out of the strip. @type {HTMLElement[]} */
       const popups = [];
       const chips = place.workspace.tabs.flatMap((tab) => {
-        const chip = link(tabTarget(tab), 'herdr-chip', [lampOf(clock, tab.id, place.workspace.number, groupLamp(tab.status, tab.panes, seen)), h('span', { text: tabName(place.workspace, tab) })]);
+        const chip = link(tabTarget(tab), 'herdr-chip', [lampOf(clock, tab.id, place.workspace.number, groupLamp(tab.status, tab.panes, seen)), h('span', { text: tabName(place.workspace, tab) }), ...voiceLamp(tab.panes)]);
         chip.title = tabContent(tab);
         chip.dataset.tab = tab.id;
         chip.draggable = false;

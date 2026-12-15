@@ -525,7 +525,7 @@ function createPage() {
   let recentTabs = recentOpened();
   const tabSwitcher = createTabSwitcher({
     // the agents kept lit show their lamps lit, as in the session list
-    entries: () => switcherEntries(recentTabs, keptLit(herdrLayout, keptPanes)),
+    entries: () => switcherEntries(recentTabs, voices.withLamps(keptLit(herdrLayout, keptPanes))),
     open: (place) => {
       // as the page goes anywhere: in the iPhone's home-screen app adding nothing to go back to (page-address.js)
       address.go(place.kind === 'session' ? `#/${place.id}` : `#/pane/${place.id}`);
@@ -962,7 +962,7 @@ function createPage() {
   const voices = createVoiceDock((session) => {
     const place = placeOf(herdrLayout, { kind: 'session', id: session });
     return place === undefined ? 'Codex · ' + session.slice(0, 8) : place.workspace.label + ' · ' + tabName(place.workspace, place.tab);
-  });
+  }, () => page.renderHerdr());
   feedColumn.append(voices.element);
   mainBody.append(feedColumn);
   /**
@@ -1793,7 +1793,7 @@ function createPage() {
         seenAnswers.set(seen);
       }
       // the agents kept lit to come back to show their lamps lit, though their answers were seen
-      const lit = keptLit(herdrLayout, keptPanes);
+      const lit = voices.withLamps(keptLit(herdrLayout, keptPanes));
       if (mode === 'herdr') herdrSidebar.render(lit, opened, search.value, seenAnswers.get());
       current?.showHerdr();
       tabBar.render(lit, opened, seenAnswers.get());

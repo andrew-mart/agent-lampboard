@@ -13,8 +13,8 @@ const { createAsideStore } = await import('../public/view/aside-store.js');
 
 const settled = () => new Promise((done) => setTimeout(done, 20));
 
-/** @param {import('node:test').TestContext} t */
-function browser(t) {
+/** @param {import('node:test').TestContext} t @param {() => void} [onChange] */
+function browser(t, onChange) {
   /** @type {Map<string, {enabled: boolean, stopped: boolean}>} */
   const tracks = new Map();
   let captures = 0;
@@ -56,7 +56,7 @@ function browser(t) {
     close() { closed.push(this.session); }
   }
   Object.assign(window, { WebSocket: Signal, RTCPeerConnection: Peer });
-  const voices = createVoiceDock();
+  const voices = createVoiceDock(undefined, onChange);
   const asides = createAsideStore();
   window.document.body.append(voices.element);
   /** @type {ReturnType<typeof createComposer> | undefined} */
@@ -141,4 +141,36 @@ test('Closing the originating terminal releases a background voice call while an
   voices.update({ herdr: true, workspaces: [] });
   assert.deepEqual(closed, ['first']);
   assert.equal(voices.element.querySelector('.voice-panel:not([hidden])'), null);
+});
+
+test('Voice lamps update immediately on connecting, switching the microphone, muting and ending each call', async (t) => {
+  /** @type {import('../public/model/herdr.js').HerdrLayout} */
+  const layout = { herdr: true, workspaces: [{ id: 'w1', number: 1, label: 'Web', status: 'idle', activeTab: 'first',
+    tabs: ['first', 'second'].map((id, index) => ({ id, number: index + 1, label: id, status: 'idle', panes: [
+      { id, agent: 'codex', session: id, title: id, status: 'idle', size: undefined, activity: undefined },
+    ] })),
+  }] };
+  /** @type {(string | undefined)[]} */
+  let seen = [];
+  const { voices, visit, press } = browser(t, () => {
+    seen = voices.withLamps(layout).workspaces.flatMap((workspace) => workspace.tabs.flatMap((tab) => tab.panes.map((pane) => pane.voice)));
+  });
+  await visit('first');
+  await press('Start voice mode');
+  assert.deepEqual(seen, ['live', undefined]);
+  await visit('second');
+  assert.deepEqual(seen, ['live', undefined]);
+  await press('Start voice mode');
+  assert.deepEqual(seen, ['muted', 'live']);
+  await press('Mute microphone');
+  assert.deepEqual(seen, ['muted', 'muted']);
+  const first = voices.element.querySelector('.voice-panel:not(.here)');
+  assert.ok(first);
+  await press('Unmute microphone', first);
+  assert.deepEqual(seen, ['live', 'muted']);
+  await press('End voice mode', first);
+  assert.deepEqual(seen, [undefined, 'muted']);
+  window.dispatchEvent(new window.Event('pagehide'));
+  await settled();
+  assert.deepEqual(seen, [undefined, undefined]);
 });
