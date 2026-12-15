@@ -153,3 +153,26 @@ test('codexReading_Should_TellQuestionReplyAsReQuestionAndAnswer', () => {
 
   assert.deepEqual(record?.message, { role: 'user', content: '↪ Re: 👉 Оставить исходные файлы на ПК?\n\nОставить исходники на ПК' });
 });
+
+test('Codex voice transcripts stay in the same feed as the turns they hand to the agent', () => {
+  const segment = (/** @type {number} */ ordinal, /** @type {string} */ role, /** @type {string} */ text) =>
+    ({ ordinal, type: 'realtime_item', timestamp: at(ordinal), payload: { id: 's' + ordinal, type: 'transcript_segment', role, text } });
+  const records = read([
+    meta,
+    segment(1, 'user', 'Read the latest report.'),
+    segment(2, 'assistant', 'Let me check.'),
+    segment(3, 'system', 'Internal event'),
+    message(4, 'assistant', 'It is ready.'),
+  ]);
+  assert.deepEqual(records.map((record) => [record.type, record.parentUuid, record.message?.content]), [
+    ['user', null, 'Read the latest report.'],
+    ['assistant', 'codex-1', [{ type: 'text', text: 'Let me check.' }]],
+    ['assistant', 'codex-2', [{ type: 'text', text: 'It is ready.' }]],
+  ]);
+});
+
+test('A realtime handoff does not repeat a spoken prompt as raw XML in the feed', () => {
+  const handoff = '<realtime_delegation>\n<input>Look it up</input>\n<transcript_delta>user: Look it up</transcript_delta>\n</realtime_delegation>';
+  const [delegation, ordinary] = read([meta, message(1, 'user', handoff), message(2, 'user', 'Explain <realtime_delegation>')]);
+  assert.deepEqual([delegation?.isMeta, ordinary?.isMeta], [true, undefined]);
+});

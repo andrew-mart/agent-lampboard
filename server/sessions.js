@@ -265,7 +265,9 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
  */
 function codexLines(lines) {
   const reading = createCodexReading();
-  return lines.flatMap((line) => reading.translate(parse(line)).map((record) => JSON.stringify(record)));
+  const records = lines.flatMap((line) => reading.translate(parse(line)).map((record) => JSON.stringify(record)));
+  // Starting a voice call creates a rollout before it has messages. Its session metadata already names the folder.
+  return records.length === 0 ? [JSON.stringify(reading.metadata())] : records;
 }
 
 /**

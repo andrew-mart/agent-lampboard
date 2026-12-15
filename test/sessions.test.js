@@ -383,3 +383,18 @@ test('find_Should_LookForUnknownIdAmongTheFilesOnceInAWhile', async () => {
 
   assert.deepEqual([before, meanwhile, after], [undefined, undefined, path]);
 });
+
+test('Starting voice before the first prompt keeps the Codex folder and thread identity for live tab matching', async () => {
+  const codexRoot = tempDir('csv-codex-voice-');
+  const id = '01a0d69a-fc7e-7fe1-9d40-9392029cb8a5';
+  const day = join(codexRoot, '2026', '10', '13');
+  await mkdir(day, { recursive: true });
+  const records = [
+    { type: 'session_meta', payload: { id, cwd: 'D:/shop', source: 'vscode' } },
+    { type: 'realtime_item', payload: { id: 'voice1', type: 'realtime_session_started' } },
+  ];
+  await writeFile(join(day, `rollout-2026-10-13T21-59-41-${id}.jsonl`), records.map(line).join('\n') + '\n');
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
+  const summary = await index.summaryOf(id);
+  assert.deepEqual([summary?.kind, summary?.cwd], ['interactive', 'D:/shop']);
+});

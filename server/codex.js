@@ -22,12 +22,13 @@ const contextMarks = ['# AGENTS.md instructions', '<environment_context>', '<use
 /**
  * A reading of one Codex session, record by record in the file's order: the session's folder, branch and the turn's
  * model carry over from the records that say them.
- * @returns {{ translate: (raw: unknown) => ClaudeRecord[] }}
+ * @returns {{ translate: (raw: unknown) => ClaudeRecord[], metadata: () => { cwd: string | undefined, gitBranch: string | undefined, entrypoint: string | undefined } }}
  */
 export function createCodexReading() {
   /** @type {{ cwd: string | undefined, branch: string | undefined, sessionId: string | undefined, entrypoint: string | undefined, model: string | undefined, parent: string | null }} */
   const state = { cwd: undefined, branch: undefined, sessionId: undefined, entrypoint: undefined, model: undefined, parent: null };
   return {
+    metadata: () => ({ cwd: state.cwd, gitBranch: state.branch, entrypoint: state.entrypoint }),
     translate(raw) {
       if (!isRecord(raw)) return [];
       const payload = isRecord(raw.payload) ? raw.payload : {};
@@ -69,6 +70,13 @@ function madeOf(raw, payload, model) {
   if (raw.type === 'event_msg') {
     if (payload.type === 'task_complete' && typeof payload.duration_ms === 'number') return [{ type: 'system', subtype: 'turn_duration', uuid, durationMs: payload.duration_ms }];
     if (payload.type === 'turn_aborted') return [{ type: 'user', uuid, message: { role: 'user', content: '[Request interrupted by user]' } }];
+    return [];
+  }
+  if (raw.type === 'realtime_item' && payload.type === 'transcript_segment') {
+    const words = text(payload.text);
+    if (!words || !words.trim()) return [];
+    if (payload.role === 'user') return [{ type: 'user', uuid, message: { role: 'user', content: words } }];
+    if (payload.role === 'assistant') return [{ type: 'assistant', uuid, message: { ...idOf(payload), role: 'assistant', content: [{ type: 'text', text: words }] } }];
     return [];
   }
   if (raw.type !== 'response_item') return [];
@@ -139,7 +147,8 @@ function messageOf(payload, uuid, model) {
   if (payload.role === 'user') {
     const said = questionReply(partsOf(payload.content, 'input_text').join('\n'));
     if (said === '') return [];
-    const context = contextMarks.some((mark) => said.startsWith(mark));
+    const handoff = said.startsWith('<realtime_delegation>') && said.includes('<transcript_delta>') && said.trimEnd().endsWith('</realtime_delegation>');
+    const context = handoff || contextMarks.some((mark) => said.startsWith(mark));
     return [{ type: 'user', uuid, ...(context ? { isMeta: /** @type {const} */ (true) } : {}), message: { role: 'user', content: said } }];
   }
   if (payload.role === 'assistant') {
