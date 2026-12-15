@@ -14473,8 +14473,21 @@ a.file-link:hover {
     overscroll-behavior: contain;
   }
 
-  .head-tools.open > * {
+  /* Anchor the computer action to the full menu even when the last group starts below the fold. */
+  .head-tools.open > .head-rare:has(.head-hibernate) {
+    display: contents;
+  }
+
+  .head-tools.open > *,
+  .head-tools.open > .head-rare:has(.head-hibernate) > * {
     flex-shrink: 0;
+  }
+
+  .head-tools.open .head-hibernate {
+    bottom: -6px;
+    border-radius: 0;
+    min-height: 48px;
+    box-shadow: 0 -1px var(--border), 0 0 0 6px var(--bg-elev);
   }
 
   /* as tall as its words: a label on two lines does not run over the next item */
