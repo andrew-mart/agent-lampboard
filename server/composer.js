@@ -512,9 +512,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   }
 
   /**
-   * Codex's screen with a queued question opened — shift+← while its box is empty and no queued message stands ahead
-   * of the question — so the page sees the question and its choices as a dialog. Left as it is while another turn types
-   * in the terminal.
+   * Open a queued question with Shift+Left only when Codex offers it and no other operation drives the pane.
    * @param {string} sessionId
    * @param {Place} place
    * @param {string | undefined} screen

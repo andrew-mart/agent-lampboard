@@ -83,6 +83,29 @@ export function codexFooterModel(screen, models) {
 /** A line of the footer under a question Codex asks without choices: its own-words line is marked › as the box is. */
 const noOptionsFooter = /\bNo options · enter (?:submit|accept|queue) · esc skip\b/;
 
+/**
+ * Codex's async question occupies the bottom of the screen. Ignore similar text in the conversation above a prompt.
+ * @param {string} screen
+ */
+function questionFooter(screen) {
+  const tail = screen.trimEnd().split('\n').slice(-5);
+  const start = tail.findLastIndex((line) => line.trimStart().startsWith('enter submit'));
+  if (start === -1) return undefined;
+  const footer = tail.slice(start).map((line) => line.trim()).join(' ');
+  if (!/^enter submit\s+ctrl\+\] skip\s+.*shift\+→ (?:main prompt|prev question)(?:\s+shift\+← (?:next question|queued messages))?$/.test(footer)) return undefined;
+  return { previous: footer.includes('prev question'), next: footer.includes('next question') };
+}
+
+/**
+ * @param {readonly string[]} lines
+ * @param {import('../public/model/dialog.js').AsyncQuestion | undefined} question
+ */
+function answerLine(lines, question) {
+  if (question !== undefined) return lines.findLastIndex((line) => line === 'Type your answer');
+  if (!lines.some((line) => noOptionsFooter.test(line))) return -1;
+  return lines.findLastIndex((line) => line.startsWith(promptMark));
+}
+
 /** An option of a picker: the chosen one marked ›, the others indented as far. */
 const optionLine = /^(›| ) (\d)\. (.+)$/;
 /** A line under an option, indented past its number: its description. */
@@ -96,10 +119,11 @@ const detailLine = /^ {5}(\S.*)$/;
  * @returns {import('../public/model/dialog.js').Dialog | undefined}
  */
 export function codexDialog(screen) {
-  if (codexInputBox(screen) !== undefined) return undefined;
-  const lines = screen.split('\n');
-  const chosen = lines.findLastIndex((line) => line.startsWith(`${promptMark}`) && optionLine.test(line));
-  const openEnded = chosen === -1 && lines.some((line) => noOptionsFooter.test(line)) ? lines.findLastIndex((line) => line.startsWith(promptMark)) : -1;
+  const asyncQuestion = questionFooter(screen);
+  if (asyncQuestion === undefined && codexInputBox(screen) !== undefined) return undefined;
+  const lines = screen.split('\n').map((line) => asyncQuestion === undefined ? line : line.replace(/^  /, ''));
+  const openEnded = answerLine(lines, asyncQuestion);
+  const chosen = openEnded === -1 ? lines.findLastIndex((line) => line.startsWith(promptMark) && optionLine.test(line)) : -1;
   if (chosen === -1 && openEnded === -1) return undefined;
   // the options around the chosen one, with any indented description lines under each
   let first = chosen === -1 ? openEnded : chosen;
@@ -116,7 +140,7 @@ export function codexDialog(screen) {
   while (chosen !== -1 && last < lines.length - 1 && (optionLine.test(lines[last + 1] ?? '') || detailLine.test(lines[last + 1] ?? ''))) last++;
   const options =
     chosen === -1
-      ? [{ key: '1', label: (lines[openEnded] ?? '').slice(promptMark.length).trim(), detail: undefined, checked: undefined, current: true }]
+      ? [{ key: '1', label: (lines[openEnded] ?? '').replace(/^› /, '').trim(), detail: undefined, checked: undefined, current: true }]
       : optionsOf(lines.slice(first, last + 1));
   // the question: the block of lines over the options, a blank line or two between them
   let end = first;
@@ -125,7 +149,7 @@ export function codexDialog(screen) {
   while (top > 0 && (lines[top - 1] ?? '').trim() !== '') top--;
   const asked = lines.slice(top, end).map((line, index) => (index === 0 ? line.trim().replace(/\s{2,}\d+ of \d+$/, '') : line.trim()));
   const tabs = lines.slice(last + 1).some((line) => /←\/→ to navigate questions/.test(line));
-  return { lines: asked, options, tabs, previews: true };
+  return { lines: asked, options, tabs, previews: true, ...(asyncQuestion === undefined ? {} : { asyncQuestion }) };
 }
 
 /**
@@ -152,6 +176,7 @@ function optionsOf(lines) {
  * @returns {string | undefined}
  */
 export function codexInputBox(screen) {
+  if (questionFooter(screen) !== undefined) return undefined;
   const lines = screen.split('\n');
   const top = lines.findLastIndex((line) => line.startsWith(promptMark));
   if (top === -1) return undefined;
@@ -199,18 +224,16 @@ export function codexQueued(screen) {
   return queued;
 }
 
-/** The placeholder in Codex's prompt box while nothing is typed there. */
-const boxPlaceholder = 'Ask Codex to do anything';
-
 /**
- * Whether Codex holds a question in its queued follow-up inputs, ready to open with shift+←: its box is empty, and no
- * queued message stands ahead of the question to take the key first.
+ * A pending question owns Shift+Left only when Codex explicitly offers it above the main prompt.
  * @param {string} screen
  */
 export function showsQueuedQuestion(screen) {
   const { lines, top } = aroundBox(screen);
-  if (top === -1 || codexInputBox(screen) !== boxPlaceholder) return false;
+  if (top === -1 || codexInputBox(screen) === undefined) return false;
   const over = lines.slice(Math.max(0, top - overBox), top);
   const header = over.findLastIndex((line) => line.startsWith('• Queued follow-up inputs'));
-  return header !== -1 && over.slice(header + 1).some((line) => /\bshift\+← to answer\s*$/.test(line));
+  if (header === -1) return false;
+  const [count, hint] = over.slice(header + 1);
+  return /^\s*\? [1-9]\d* questions?\b/.test(count ?? '') && /\bshift\+← to answer\s*$/.test(hint ?? '');
 }

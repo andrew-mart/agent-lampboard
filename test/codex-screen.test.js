@@ -165,15 +165,14 @@ test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDia
   );
 });
 
-// A question waiting in Codex's queued follow-up inputs — "? 1 question / shift+← to answer" over an empty prompt box —
-// is ready for shift+← to open; not while a queued message stands ahead of it or text is typed in the box
-test('showsQueuedQuestion_Should_TellWhenQueuedQuestionWaitsForShiftLeftOverEmptyBox', () => {
+// The explicit question shortcut can open the queue even with a draft. A queued message can own that key instead.
+test('showsQueuedQuestion_Should_FollowTheQuestionHintWithOrWithoutADraft', () => {
   const ready = ['• Working (12s • esc to interrupt)', '', '• Queued follow-up inputs', '  ? 1 question', '  shift+← to answer', '', '› Ask Codex to do anything', ...footer].join('\n');
   const countdown = ['• Queued follow-up inputs', '  ? 2 questions', '  18s · shift+← to answer', '', '› Ask Codex to do anything', ...footer].join('\n');
   const behindMessage = ['• Queued follow-up inputs', '  ↳ Then update the docs.', '    shift+← edit last queued message', '  ? 1 question', '', '› Ask Codex to do anything', ...footer].join('\n');
-  const draftInBox = ['• Queued follow-up inputs', '  ? 1 question', '  shift+← to answer', '', '› Wait a second', ...footer].join('\n');
+  const draftInBox = ['• Queued follow-up inputs', '  ? 2 questions', '    shift+← to answer', '', '──────', '› D', '──────', '  Context 9% used', '  tab to queue message'].join('\n');
 
-  assert.deepEqual([ready, countdown, behindMessage, draftInBox].map(showsQueuedQuestion), [true, true, false, false]);
+  assert.deepEqual([ready, countdown, behindMessage, draftInBox].map(showsQueuedQuestion), [true, true, false, true]);
 });
 
 // Before its first message a Codex session has no file to name its model: its footer does — the model, by the name
@@ -194,4 +193,36 @@ test('codexFooterModel_Should_ReadModelAndEffortFromCodexsFooter_ByTheIdCodexWri
     [withEffort, spaced, noEffort, unlisted, quoted].map((screen) => codexFooterModel(screen, models)),
     [{ model: 'gpt-6-astra', effort: 'xhigh' }, { model: 'gpt-6.1-terra', effort: 'low' }, { model: 'gpt-6-astra' }, undefined, undefined],
   );
+});
+
+test('A pending Codex text question replaces the prompt even when an earlier prompt is still visible', () => {
+  const screen = [
+    '› Try the shortcut', '', 'Working (3m 17s • esc to interrupt)', '', '• Queued follow-up inputs', '', '',
+    '  👉 Which application do you use?', '  Include a sample path.', '', '  Type your answer', '',
+    '  enter submit   ctrl+] skip   shift+→ main prompt', '',
+  ].join('\n');
+  const dialog = codexDialog(screen);
+  assert.deepEqual({
+    box: codexInputBox(screen), lines: dialog?.lines, answers: dialog?.options.map((option) => option.label),
+  }, {
+    box: undefined, lines: ['👉 Which application do you use?', 'Include a sample path.'], answers: ['Type your answer'],
+  });
+});
+
+test('Codex reads the choices of an indented async question above the navigation shortcuts', () => {
+  const screen = ['› Old prompt', '', '• Queued follow-up inputs', '', '  1 of 2', '',
+    '  👉 Where did you copy the path?', '', '    1. Editor', '  › 2. Browser', '    3. Other', '',
+    '  enter submit   ctrl+] skip   shift+→ main prompt   shift+← next question',
+  ].join('\n');
+  const dialog = codexDialog(screen);
+  assert.deepEqual(dialog?.lines, ['👉 Where did you copy the path?']);
+  assert.deepEqual(dialog?.options.map(({ label, current }) => [label, current]), [['Editor', false], ['Browser', true], ['Other', false]]);
+  assert.deepEqual(dialog?.asyncQuestion, { previous: false, next: true });
+});
+
+test('A numbered earlier prompt cannot turn a pending text question into a list of choices', () => {
+  const screen = ['› 1. Check the file', '', 'Working (8s • esc to interrupt)', '', '  Which file?', '', '  Type your answer', '',
+    '  enter submit   ctrl+] skip', '  shift+→ prev question'].join('\n');
+  const dialog = codexDialog(screen);
+  assert.deepEqual(dialog?.options.map((option) => option.label), ['Type your answer']);
 });

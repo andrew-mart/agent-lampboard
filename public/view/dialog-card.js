@@ -90,6 +90,13 @@ export function createDialogCard({ asker, answer }) {
     return made;
   };
 
+  /** @param {import('../model/dialog.js').AsyncQuestion} question */
+  const questionButtons = (question) => [
+    ...(question.previous ? [button('← Previous', [{ key: 'shift+right' }], 'dialog-nav-button')] : []),
+    ...(question.next ? [button('Next →', [{ key: 'shift+left' }], 'dialog-nav-button')] : []),
+    button('Skip', [{ key: 'ctrl+]' }], 'dialog-nav-button dialog-cancel'),
+  ];
+
   /**
    * A picker's levels for the choice under the cursor — agy's /model, a model's effort — right under it: a click goes
    * to one with ← and → and picks the choice at it with Enter.
@@ -165,7 +172,7 @@ export function createDialogCard({ asker, answer }) {
           { className: 'dialog-options' },
           dialog.options.flatMap((option) => [ownWords.test(option.label) ? ownAnswer(option, dialog) : choice(option, dialog), ...(option.current ? levelsOf(dialog.picker) : [])]),
         ),
-        h('div', { className: 'dialog-nav' }, [
+        h('div', { className: 'dialog-nav' }, dialog.asyncQuestion !== undefined ? questionButtons(dialog.asyncQuestion) : [
           ...(dialog.tabs ? [button('← Previous', [{ key: 'left' }], 'dialog-nav-button'), button('Next →', [{ key: 'right' }], 'dialog-nav-button')] : []),
           // the answers ticked sent, as Enter does there
           ...(dialog.toggles === undefined ? [] : [button(`${dialog.toggles.enter} (Enter)`, [{ key: 'enter' }], 'dialog-nav-button dialog-use')]),

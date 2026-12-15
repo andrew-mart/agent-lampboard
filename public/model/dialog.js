@@ -9,7 +9,8 @@
  * @typedef {{ levels: readonly string[], chosen: number | undefined, about: string | undefined }} DialogPicker — a
  *   picker's levels for the choice under the cursor, gone along with ← and →, the one set and what it does; none for a
  *   choice with one level
- * @typedef {{ lines: readonly string[], options: readonly DialogOption[], tabs: boolean, previews: boolean, sessionOnly?: true, goesBack?: true, sideways?: true, picker?: DialogPicker, toggles?: { enter: string } }} Dialog — toggles: its answers are ticked with
+ * @typedef {Readonly<{ previous: boolean, next: boolean }>} AsyncQuestion — which neighbouring questions Codex offers
+ * @typedef {{ lines: readonly string[], options: readonly DialogOption[], tabs: boolean, previews: boolean, asyncQuestion?: AsyncQuestion, sessionOnly?: true, goesBack?: true, sideways?: true, picker?: DialogPicker, toggles?: { enter: string } }} Dialog — toggles: its answers are ticked with
  *   Space, Enter doing what it names — agy's question of several answers, "Submit All"; sideways: its answers stand in a row, gone along with ← and → — agy's /mcp's actions; picker: the
  *   choice under the cursor has levels, gone along with ← and →, to be picked at one — agy's /model, its models and
  *   their effort; lines:
@@ -17,7 +18,7 @@
  *   has several questions, ← and → go between them; previews: its answers are drawn beside previews — or it is Codex's —
  *   where a digit picks nothing: the arrows go to an answer and Enter picks it; goesBack: Esc goes back to the screen
  *   before — /mcp's, under its first — not out of the dialog; such a screen may have nothing to choose, only to read
- * @typedef {'1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'left' | 'right' | 'up' | 'down' | 'enter' | 'esc' | 's' | 'space'} DialogKey — the keys a
+ * @typedef {'1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'left' | 'right' | 'up' | 'down' | 'enter' | 'esc' | 's' | 'space' | 'shift+left' | 'shift+right' | 'ctrl+]'} DialogKey — the keys a
  *   dialog is answered with: a choice's digit, the next or the previous question, the answer above or below, Enter, Esc
  *   to cancel it
  * @typedef {{ key: DialogKey } | { text: string }} DialogStep — a key, or words typed for "Type something"
@@ -41,20 +42,25 @@ export function parseDialog(json) {
     return parsed === undefined ? [] : [parsed];
   });
   const goesBack = json.goesBack === true;
+  const nav = json.asyncQuestion;
+  const question = isRecord(nav) && typeof nav.previous === 'boolean' && typeof nav.next === 'boolean'
+    ? { asyncQuestion: { previous: nav.previous, next: nav.next } } : {};
   return lines.length === json.lines.length && options.length === json.options.length && (options.length > 0 || goesBack)
-    ? { lines, options, tabs: json.tabs, previews: json.previews, ...(json.sessionOnly === true ? { sessionOnly: /** @type {const} */ (true) } : {}), ...(goesBack ? { goesBack: /** @type {const} */ (true) } : {}), ...(json.sideways === true ? { sideways: /** @type {const} */ (true) } : {}), ...pickerOf(json.picker), ...togglesOf(json.toggles) }
+    ? { lines, options, tabs: json.tabs, previews: json.previews, ...(json.sessionOnly === true ? { sessionOnly: /** @type {const} */ (true) } : {}), ...(goesBack ? { goesBack: /** @type {const} */ (true) } : {}), ...(json.sideways === true ? { sideways: /** @type {const} */ (true) } : {}), ...question, ...pickerOf(json.picker), ...togglesOf(json.toggles) }
     : undefined;
 }
 
 /**
  * The options a dialog shows and where the cursor is, as the page sends them with its answer: the viewer sends its keys
  * only while the terminal shows the same — the arrows are counted from the cursor, and a card clicked again once its
- * keys opened the next screen would answer that one. Its lines are left out: the age a confirmation tells goes on.
+ * keys opened the next screen would answer that one. Only async questions use the question text too. Their answers can all be the same text box.
  * @param {Dialog} dialog
  * @returns {string}
  */
 export function dialogPrint(dialog) {
-  return JSON.stringify([dialog.options.map((option) => [option.key, option.label, option.detail, option.checked, option.current]), dialog.picker === undefined ? null : dialog.picker.chosen]);
+  const choices = dialog.options.map((option) => [option.key, option.label, option.detail, option.checked, option.current]);
+  const level = dialog.picker === undefined ? null : dialog.picker.chosen;
+  return JSON.stringify(dialog.asyncQuestion === undefined ? [choices, level] : [choices, level, dialog.lines, dialog.asyncQuestion]);
 }
 
 /**
@@ -82,7 +88,7 @@ function togglesOf(json) {
 }
 
 /** @type {ReadonlySet<string>} */
-const dialogKeys = new Set(['1', '2', '3', '4', '5', '6', '7', '8', '9', 'left', 'right', 'up', 'down', 'enter', 'esc', 's', 'space']);
+const dialogKeys = new Set(['1', '2', '3', '4', '5', '6', '7', '8', '9', 'left', 'right', 'up', 'down', 'enter', 'esc', 's', 'space', 'shift+left', 'shift+right', 'ctrl+]']);
 /**
  * An answer takes a few keys — a digit, the words, Enter — or, in a list with no digits (/mcp's), the arrows down to a
  * row one by one: as many as the terminal shows rows.

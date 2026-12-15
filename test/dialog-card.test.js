@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { choiceDialog } from '../server/dialog.js';
+import { codexDialog } from '../server/codex-screen.js';
 import { agyDialog } from '../server/agy-screen.js';
 import { dialogPrint, parseDialog, parseSteps } from '../public/model/dialog.js';
 
@@ -369,4 +370,29 @@ test('agyModel_Should_GoToAModelClicked_PickingTheOneUnderTheCursor_AtAnEffortUn
       answers: [[{ key: 'down' }], [{ key: 'right' }, { key: 'enter' }], [{ key: 'enter' }], [{ key: 'esc' }]],
     },
   );
+});
+
+test('A Codex question card follows the terminal shortcuts to navigate and skip without interrupting work', async () => {
+  const { card, answers, press } = cardAboveBox();
+  const question = (/** @type {string} */ footer) => parseDialog(codexDialog([
+    '  Which file?', '', '  Type your answer', '', `  enter submit   ctrl+] skip   ${footer}`,
+  ].join('\n')));
+  card.show(question('shift+→ main prompt   shift+← next question'));
+  assert.ok(card.element.querySelector('.dialog-own'));
+  press('Next');
+  await settled();
+  card.show(question('shift+→ prev question'));
+  press('Previous');
+  await settled();
+  press('Skip');
+  assert.deepEqual(answers.map(parseSteps), [[{ key: 'shift+left' }], [{ key: 'shift+right' }], [{ key: 'ctrl+]' }]]);
+});
+
+test('A free-text answer belongs only to the async question shown, even when the next has the same placeholder', () => {
+  const print = (/** @type {string} */ title) => {
+    const dialog = parseDialog(codexDialog([`  ${title}`, '', '  Type your answer', '', '  enter submit   ctrl+] skip   shift+→ main prompt'].join('\n')));
+    assert.ok(dialog);
+    return dialogPrint(dialog);
+  };
+  assert.notEqual(print('Which browser?'), print('Which path?'));
 });
