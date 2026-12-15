@@ -5477,7 +5477,39 @@ table.diff tr.gap td {
   height: 12px;
 }
 
-/* A call belongs to the open chat. Keep End visible while the browser is still asking for permission. */
+/* Keep active calls above the current composer, including calls from other tabs. */
+.voice-dock {
+  width: 100%;
+  min-width: 0;
+  max-width: 800px;
+  max-height: min(36dvh, 340px);
+  overflow: auto;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.voice-dock:not(:has(> .voice-panel:not([hidden]))) { display: none; }
+:root[data-width="full"] .voice-dock { max-width: none; }
+.voice-info { display: grid; flex: 1; min-width: 0; }
+.voice-origin {
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.voice-origin:hover { text-decoration: underline; text-underline-offset: 3px; }
+.voice-panel:not(.here) .voice-origin { color: var(--inline-code); }
+.voice-panel:not(.here)[data-state="muted"] :is(.voice-caption, .voice-meter) { display: none; }
+.voice-panel[data-state="muted"] .voice-light { background: var(--text-3); }
+@media (max-width: 820px) {
+  .voice-dock { padding: 0 10px; }
+  .voice-panel { column-gap: 6px; }
+}
+@media (max-width: 430px) {
+  .voice-panel .voice-time { display: none; }
+}
 .composer-voice[hidden],
 .voice-panel[hidden],
 .voice-panel [hidden] {
@@ -5504,7 +5536,8 @@ table.diff tr.gap td {
 }
 
 .voice-status {
-  flex: 1;
+  font-size: 12px;
+  color: var(--text-2);
   min-width: 0;
   overflow-wrap: anywhere;
 }

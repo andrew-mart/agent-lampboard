@@ -10,6 +10,7 @@ import { groupedSessions, listedSessions, mergeSessions, rowsToDraw } from './mo
 import { actionLabel, choices, nextChoice } from './model/view-settings.js';
 import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
+import { createVoiceDock } from './view/voice.js';
 import { createComposer } from './view/composer-view.js';
 import { createAsideStore } from './view/aside-store.js';
 import { foldUsageMeters } from './view/usage-folds.js';
@@ -958,6 +959,11 @@ function createPage() {
    */
   const mainBody = h('div', { className: 'main-body' });
   const feedColumn = h('div', { className: 'feed-column' });
+  const voices = createVoiceDock((session) => {
+    const place = placeOf(herdrLayout, { kind: 'session', id: session });
+    return place === undefined ? 'Codex · ' + session.slice(0, 8) : place.workspace.label + ' · ' + tabName(place.workspace, place.tab);
+  });
+  feedColumn.append(voices.element);
   mainBody.append(feedColumn);
   /**
    * @param {HTMLElement} headerElement
@@ -968,7 +974,7 @@ function createPage() {
   const showSessionParts = (headerElement, scroller, under, beside) => {
     if (main.children[0] === tabBar.element && main.children[2] === mainBody) main.children[1]?.replaceWith(headerElement);
     else main.replaceChildren(tabBar.element, headerElement, mainBody);
-    for (const child of [...feedColumn.children]) if (!child.classList.contains('scroller')) child.remove();
+    for (const child of [...feedColumn.children]) if (child !== voices.element && !child.classList.contains('scroller')) child.remove();
     // on a phone the feed left stays laid out though unseen — its tab is beside the one shown, a swipe back brings it out
     // at once; on a computer it is parked as every other
     const besides = matchMedia('(max-width: 820px)').matches;
@@ -993,7 +999,7 @@ function createPage() {
   const showPaneParts = (headerElement, terminalElement) => {
     if (main.children[0] === tabBar.element && main.children[2] === mainBody) main.children[1]?.replaceWith(headerElement);
     else main.replaceChildren(tabBar.element, headerElement, mainBody);
-    for (const child of [...feedColumn.children]) if (!child.classList.contains('scroller')) child.remove();
+    for (const child of [...feedColumn.children]) if (child !== voices.element && !child.classList.contains('scroller')) child.remove();
     // on a phone the feed left stays laid out though unseen, as when a feed takes its place
     const besides = matchMedia('(max-width: 820px)').matches;
     for (const other of feedColumn.querySelectorAll(':scope > .scroller')) {
@@ -1452,7 +1458,7 @@ function createPage() {
     // the outline learns it once the feed is loaded.
     let loaded = false;
     const composer = createComposer(id, {
-      agent,
+      agent, voices,
       focusBox: followedTo === id ? 'no' : 'when-ready',
       asides,
       attached,
@@ -1807,6 +1813,7 @@ function createPage() {
       herdrKnown = known;
       const before = herdrLayout;
       herdrLayout = parseHerdrLayout(reply);
+      voices.update(herdrLayout);
       // A direct link can open before the first layout. An empty Codex session has no transcript to correct the agent.
       if (current?.agent === 'claude' && agentOfSession(herdrLayout, current.id) === 'codex' && !sessions.some((one) => one.id === current?.id)) openAgain();
       // an agent finished a turn since the last look: a chime, unless it is muted on this device

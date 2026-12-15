@@ -19,7 +19,7 @@ import { createPhraseBar } from './phrase-bar.js';
 import { createCommandMenu } from './command-menu.js';
 import { createDialogCard } from './dialog-card.js';
 import { h } from './dom.js';
-import { createVoice } from './voice.js';
+import { createVoiceDock } from './voice.js';
 import { icon } from './icons.js';
 import { createLaterStore } from './later-store.js';
 import { createLaterList } from './later-view.js';
@@ -114,7 +114,7 @@ const sentMs = 1600;
 
 /**
  * @param {string} sessionId
- * @param {{ agent: import('../model/composer.js').Agent, focusBox: 'when-ready' | 'no', placeOf: () => Ran | undefined, asides: import('./aside-store.js').AsideStore, attached?: import('./attachment-store.js').AttachmentStore, onTheWay?: import('./sending-store.js').SendingStore, onSent: (text: string) => void, phrases?: { count: import('../model/phrases.js').PhraseCount, shown: () => boolean, watch: (listener: () => void) => () => void }, onDialog: () => void, onAtPrompt?: (at: boolean) => void }} options —
+ * @param {{ agent: import('../model/composer.js').Agent, focusBox: 'when-ready' | 'no', voices?: ReturnType<typeof createVoiceDock>, placeOf: () => Ran | undefined, asides: import('./aside-store.js').AsideStore, attached?: import('./attachment-store.js').AttachmentStore, onTheWay?: import('./sending-store.js').SendingStore, onSent: (text: string) => void, phrases?: { count: import('../model/phrases.js').PhraseCount, shown: () => boolean, watch: (listener: () => void) => () => void }, onDialog: () => void, onAtPrompt?: (at: boolean) => void }} options —
  *   agent: whose session; focusBox when-ready: the user opened the session, so the box takes the focus once the session can be written to; no:
  *   following the active session switched to it. placeOf: where the session ran in herdr, if known. asides:
  *   the side questions and answers of the page's sessions — one outlives the box it was asked in. attached: the images
@@ -128,7 +128,7 @@ const sentMs = 1600;
  * @returns {{ element: HTMLElement, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, takeBackQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working;
  *   takeBackQueue: what waits in the agent's queue back into the box
  */
-export function createComposer(sessionId, { agent, focusBox, placeOf, asides, attached = createAttachmentStore(), onTheWay = createSendingStore(), onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined }) {
+export function createComposer(sessionId, { agent, focusBox, voices, placeOf, asides, attached = createAttachmentStore(), onTheWay = createSendingStore(), onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined }) {
   /** @type {import('../model/composer.js').Keyboard} */
   const keyboard = matchMedia('(pointer: coarse)').matches ? 'touch' : 'physical';
   const draftKey = `viewer.draft.${sessionId}`;
@@ -271,7 +271,8 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
   clear.addEventListener('click', () => setBox({ text: '', at: 0 }));
   // the text the whole width of the box, a row of its buttons under it: attach, paste and — on a phone — clear at its
   // start, setting aside, stop and send at its end, the phrases sent most between them
-  const voice = agent === 'codex' ? createVoice(sessionId) : undefined;
+  const dock = agent === 'codex' ? voices ?? createVoiceDock() : undefined;
+  const voice = dock?.attach(sessionId);
   const tools = h('div', { className: 'composer-tools' }, [attachments.button, paste, ...(voice ? [voice.button] : []), clear]);
   const bar = h('div', { className: 'composer-bar' }, [tools, phraseBar.element, uploadBox, h('div', { className: 'composer-actions' }, [setAsideButton, interrupt, sendNowButton, send])]);
   const form = h('form', { className: 'composer-box' }, [commandMenu.element, fold, attachments.list, input, bar]);
@@ -433,7 +434,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     say(why, 'busy');
     refreshButtons();
   };
-  const element = h('div', { className: 'composer' }, [dialogCard.element, aside, queued, laterList.element, waitingBox, resume, ...(voice ? [voice.panel] : []), form, h('div', { className: 'composer-footer' }, [hint, h('div', { className: 'composer-said' }, [status, throughFile])]), attachments.input]);
+  const element = h('div', { className: 'composer' }, [dialogCard.element, aside, queued, laterList.element, waitingBox, resume, ...(dock && !voices ? [dock.element] : []), form, h('div', { className: 'composer-footer' }, [hint, h('div', { className: 'composer-said' }, [status, throughFile])]), attachments.input]);
 
   const fit = () => {
     input.style.height = 'auto';
@@ -535,7 +536,7 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
     const response = await fetch(`/api/live?session=${encodeURIComponent(sessionId)}`, { signal: givingUp.signal }).catch(() => undefined);
     const json = response?.ok ? await response.json().catch(() => undefined) : undefined;
     clearTimeout(giveUp);
-    if (request !== liveSeq) return;
+    if (disposed || request !== liveSeq) return;
     const live = parseLiveState(json);
     takeCut(parseHeldCut(json));
     const view = live === undefined ? outOfReach : composerState(live, { id: sessionId, agent });
@@ -1107,7 +1108,8 @@ export function createComposer(sessionId, { agent, focusBox, placeOf, asides, at
       document.removeEventListener('visibilitychange', onShown);
       clearTimeout(sentTimer);
       uploadController?.abort();
-      voice?.stop();
+      if (voices) voice?.detach();
+      else voice?.stop();
       attachments.dispose();
       live.stop();
       window.removeEventListener('online', onOnline);

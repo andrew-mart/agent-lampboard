@@ -1,5 +1,6 @@
 // @ts-check
 // The microphone and playback device belong to the page, including when the terminal runs on another computer.
+import { agentOfSession } from '../model/herdr.js';
 import { isRecord } from '../model/narrow.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -9,13 +10,84 @@ function control(label, glyph, className) {
   return h('button', { className, title: label, attrs: { type: 'button', 'aria-label': label } }, [icon(glyph)]);
 }
 
-/** @param {string} session */
-export function createVoice(session) {
+/**
+ * Calls outlive the prompt boxes. The page keeps each connected panel and its audio element in place.
+ * @param {(session: string) => string} [nameOf]
+ */
+export function createVoiceDock(nameOf = (id) => 'Codex · ' + id.slice(0, 8)) {
+  const element = h('div', { className: 'voice-dock' });
+  /** @type {Map<string, ReturnType<typeof createVoice>>} */
+  const calls = new Map();
+  /** @type {string | undefined} */
+  let shown;
+
+  /** @param {string} session */
+  function release(session) {
+    if (session === shown) return;
+    calls.get(session)?.panel.remove();
+    calls.delete(session);
+  }
+
+  function sharedInput() {
+    for (const voice of calls.values()) {
+      const copy = voice.copyInput();
+      if (copy) return copy;
+    }
+    return undefined;
+  }
+
+  /** @param {string} owner */
+  function silenceOthers(owner) {
+    for (const [id, voice] of calls) if (id !== owner) voice.mute();
+  }
+
+  /** @param {string} session */
+  function attach(session) {
+    shown = session;
+    let voice = calls.get(session);
+    if (!voice) {
+      voice = createVoice(session, { releaseCall: () => release(session), takeMic: () => silenceOthers(session), sharedInput });
+      calls.set(session, voice);
+      element.append(voice.panel);
+    }
+    voice.origin.textContent = nameOf(session);
+    voice.panel.classList.add('here');
+    const call = voice;
+    return {
+      button: call.button,
+      stop: call.stop,
+      detach() {
+        shown = undefined;
+        call.panel.classList.remove('here');
+        // A permission prompt may resolve after navigation. Only an established call may stay live.
+        if (!call.connected()) call.stop();
+      },
+    };
+  }
+
+  /** @param {import('../model/herdr.js').HerdrLayout} layout */
+  function update(layout) {
+    if (!layout.herdr) return;
+    for (const [id, call] of calls) {
+      if (agentOfSession(layout, id) !== 'codex') call.stop();
+      else call.origin.textContent = nameOf(id);
+    }
+  }
+
+  return { element, attach, update };
+}
+
+/**
+ * @param {string} session
+ * @param {{ releaseCall: () => void, takeMic: () => void, sharedInput: () => MediaStream | undefined }} dock
+ */
+function createVoice(session, { releaseCall, takeMic, sharedInput }) {
   const button = control('Start voice mode', 'mic', 'icon-button composer-voice');
   const mute = control('Mute microphone', 'mic', 'voice-mute');
   const end = control('End voice mode', 'stop', 'voice-end');
   end.append('End');
   const play = h('button', { className: 'voice-play', text: 'Play audio', attrs: { type: 'button', hidden: '' } });
+  const origin = h('a', { className: 'voice-origin', title: 'Return to the voice session', attrs: { href: '#/' + session } });
   const status = h('span', { className: 'voice-status', attrs: { role: 'status' } });
   const time = h('span', { className: 'voice-time' });
   const light = h('span', { className: 'voice-light' });
@@ -28,16 +100,19 @@ export function createVoice(session) {
   }
   const audio = h('audio', { attrs: { autoplay: '', playsinline: '', hidden: '' } });
   const caption = h('div', { className: 'voice-caption', attrs: { hidden: '' } });
-  const panel = h('div', { className: 'voice-panel', attrs: { hidden: '' } }, [light, status, meter, time, play, mute, end, audio, caption]);
+  const panel = h('div', { className: 'voice-panel', attrs: { hidden: '' } }, [light, h('span', { className: 'voice-info' }, [origin, status]), meter, time, play, mute, end, audio, caption]);
   /** @type {AbortController | undefined} */
   let current;
   /** @type {MediaStreamTrack | undefined} */
   let mic;
+  /** @type {MediaStream | undefined} */
+  let input;
 
   function stop() {
     current?.abort();
     current = undefined;
     mic = undefined;
+    input = undefined;
     meter.hidden = true;
     level(0);
     caption.hidden = true;
@@ -47,6 +122,7 @@ export function createVoice(session) {
     play.hidden = true;
     audio.srcObject = null;
     time.textContent = '';
+    releaseCall();
   }
 
   function showMute() {
@@ -60,11 +136,24 @@ export function createVoice(session) {
     panel.dataset.state = muted ? 'muted' : 'live';
   }
 
+  function silence() {
+    if (!mic?.enabled) return;
+    mic.enabled = false;
+    showMute();
+  }
+
+  function speak() {
+    if (!mic) return;
+    takeMic();
+    mic.enabled = true;
+    showMute();
+  }
+
   /** @param {AbortSignal} signal */
   function connected(signal) {
     if (signal.aborted || !mute.disabled) return;
     mute.disabled = false;
-    showMute();
+    speak();
     const since = Date.now();
     const tick = () => {
       const seconds = Math.floor((Date.now() - since) / 1000);
@@ -110,15 +199,18 @@ export function createVoice(session) {
   async function begin(signal, fail) {
     const devices = window.navigator.mediaDevices;
     if (!devices?.getUserMedia) return fail('Voice needs HTTPS or localhost and a browser with WebRTC.');
-    const stream = await devices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).catch((error) => {
+    const stream = sharedInput() ?? await devices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).catch((error) => {
       fail(error?.name === 'NotAllowedError' ? 'Allow microphone access in your browser to use voice.' : 'No microphone available. Check the input device.');
     });
     if (!stream) return;
     const release = () => stream.getTracks().forEach((track) => track.stop());
     if (signal.aborted) return release();
     signal.addEventListener('abort', release, { once: true });
+    input = stream;
     mic = stream.getAudioTracks()[0];
     if (!mic) return fail('No microphone available.');
+    // Never send audio until this connection has exclusive use of the microphone.
+    mic.enabled = false;
     mic.addEventListener('ended', () => fail('Microphone disconnected.'));
     status.textContent = 'Connecting to Codex…';
     const timeout = setTimeout(() => fail('Voice connection timed out.'), 35_000);
@@ -149,13 +241,17 @@ export function createVoice(session) {
   end.addEventListener('click', stop);
   mute.addEventListener('click', () => {
     if (!mic) return;
-    mic.enabled = !mic.enabled;
-    showMute();
+    if (mic.enabled) silence();
+    else speak();
   });
   play.addEventListener('click', () => {
     void audio.play().then(() => { play.hidden = true; }, () => { status.textContent = 'Audio playback blocked'; });
   });
-  return { button, panel, stop };
+  return {
+    button, panel, origin, stop, mute: silence,
+    connected: () => current !== undefined && !mute.disabled,
+    copyInput: () => input?.clone(),
+  };
 }
 
 /**

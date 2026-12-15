@@ -121,7 +121,10 @@ Opens `http://127.0.0.1:7788` in your browser (if already running, it simply ope
 
 **Codex voice mode (experimental).** In a live Codex chat, click the microphone beside Paste and allow microphone access.
 The browser captures your voice and plays the reply over WebRTC. The page shows the last caption, microphone level
-when available, Mute and End. Leaving the chat ends the call. Your draft stays in the text box.
+when available, Mute and End. A connected call stays with its original chat while you browse other tabs in the viewer.
+Click the call's title to return to that chat. Mute it and start voice in another Codex tab to keep both calls open.
+Only one call on the page can use the microphone at a time. Unmuting one mutes the others. End closes only that
+call. Reloading or closing the browser page ends all its calls. Your text drafts stay with their chats.
 
 Use HTTPS or localhost. The viewer needs access to the same Codex daemon that holds the open thread, with Realtime
 v3 enabled for the account. On Windows it uses the managed daemon's own proxy. On Unix the daemon socket and its
