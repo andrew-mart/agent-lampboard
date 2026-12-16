@@ -38,11 +38,12 @@ import { createPinButton } from './pin-button.js';
  *   showDoc: one of them shown again; forgetDoc: one closed for good — the
  *   panel put away, if it shows it: a note removed is left at once; top: its
  *   grip and head — on a phone, what the sheet is pulled down by
- * @typedef {{ key: string, kind: 'file', name: string, path: string, line?: number, endLine?: number } | { key: string, kind: 'note', name: string, id: string, session: string }} KeptDoc
+ * @typedef {{ view: 'document' | 'source', scrollTop: number }} ReadingPlace
+ * @typedef {{ key: string, kind: 'file', name: string, path: string, line?: number, endLine?: number, place?: ReadingPlace } | { key: string, kind: 'note', name: string, id: string, session: string, place?: ReadingPlace }} KeptDoc
  *   — a document put away as this browser keeps it over a reload: a file by its path and line, a note by its id and the
  *   session it was opened from — and the name its card shows
  * @typedef {{ read: () => unknown, write: (docs: readonly KeptDoc[]) => void }} KeptDocs — where this browser keeps them
- * @typedef {{ key: string, kind: 'file', target: FileTarget } | { key: string, kind: 'note', id: string, session: string, name: string, listing: Listing | undefined }} PanelDoc
+ * @typedef {{ key: string, kind: 'file', target: FileTarget, place?: ReadingPlace } | { key: string, kind: 'note', id: string, session: string, name: string, listing: Listing | undefined, place?: ReadingPlace }} PanelDoc
  *   — a document the panel holds; a note's listing is there once it is shown in this page: a note kept from before a
  *   reload has its name alone, and is opened again by the page
  * @typedef {{ key: string, kind: 'file' | 'note', name: string }} DocShown — a document the panel holds: a file, by its
@@ -387,8 +388,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     keptDocs.write(
       docs.map((doc) =>
         doc.kind === 'file'
-          ? { key: doc.key, kind: 'file', name: fileNameOf(doc.target.path), path: doc.target.path, ...(doc.target.line === undefined ? {} : { line: doc.target.line }), ...(doc.target.endLine === undefined ? {} : { endLine: doc.target.endLine }) }
-          : { key: doc.key, kind: 'note', name: doc.listing?.name() ?? doc.name, id: doc.id, session: doc.session },
+          ? { key: doc.key, kind: 'file', name: fileNameOf(doc.target.path), path: doc.target.path, ...(doc.place && { place: doc.place }), ...(doc.target.line === undefined ? {} : { line: doc.target.line }), ...(doc.target.endLine === undefined ? {} : { endLine: doc.target.endLine }) }
+          : { key: doc.key, kind: 'note', name: doc.listing?.name() ?? doc.name, id: doc.id, session: doc.session, ...(doc.place && { place: doc.place }) },
       ),
     );
   /** @type {string | undefined} */
@@ -400,9 +401,27 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     docShown = doc.key;
     putAway.hidden = false;
   };
+  const rememberPlace = () => {
+    if (docShown === undefined || (!fileReady && !showingList)) return;
+    /** @type {ReadingPlace} */
+    const place = { view: showingList ? 'document' : mode, scrollTop: readingTop() };
+    docs = docs.map((doc) => doc.key === docShown ? { ...doc, place } : doc);
+    keepDocsOver();
+  };
   /** The file drawn: let go of before the panel shows something else. */
   /** @type {import('file-views').FileView | undefined} */
   let shown;
+  /** @type {import('file-views').PageScroll | undefined} */
+  let pageScroll;
+  let fileReady = false;
+  const readingTop = () => pageScroll?.get() ?? body.scrollTop;
+  const releaseFile = () => {
+    asked++;
+    shown?.dispose();
+    shown = undefined;
+    pageScroll = undefined;
+    fileReady = false;
+  };
   /**
    * file-views, which draws the files — 300 KB that runs a start of its own as it loads, and most pages never show a
    * file here — asked for the first time one is shown; out of the viewer's reach, asked for again the next time.
@@ -475,27 +494,18 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     scripts.title = pageScripts === 'on' ? "Stop the page's scripts" : "Run the page's scripts — in a sandbox, out of reach of this page";
   };
 
-  /**
-   * Host wrapper that restores the body's scroll right after a text/markdown view renders for this load.
-   * @param {number} turn
-   * @param {number | undefined} restoreScroll
-   * @returns {import('file-views').Host}
-   */
-  const hostForLoad = (turn, restoreScroll) => {
-    if (restoreScroll === undefined || restoreScroll <= 0) return host;
-    return {
-      ...host,
-      text: (file) => {
-        const pending = host.text(file);
-        void pending.then(() =>
-          queueMicrotask(() => {
-            if (turn === asked) body.scrollTop = restoreScroll;
-          }),
-        );
-        return pending;
-      },
-    };
-  };
+  // Text views replace the loading message in the next handler of the same promise.
+  /** @param {() => void} ready @returns {import('file-views').Host} */
+  const hostForLoad = (ready) => ({
+    ...host,
+    text(file) {
+      const pending = host.text(file);
+      void pending.then((reply) => {
+        if (reply.ok) queueMicrotask(ready);
+      });
+      return pending;
+    },
+  });
 
   /**
    * @param {FileTarget} target
@@ -503,10 +513,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
    */
   const load = (target, restoreScroll) => {
     loads++;
-    asked++;
+    releaseFile();
     const now = asked;
-    shown?.dispose();
-    shown = undefined;
     stopEditing();
     void fileViews().then(
       ({ hasSource, kindOfPath, renderFile }) => {
@@ -516,17 +524,22 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
         // on a touch screen a page's frame grows as tall as the page and the panel scrolls it: an iPhone scrolls no
         // frame in the sheet, the swipe going to the session behind it
         const frames = window.matchMedia('(pointer: coarse)').matches ? 'grow' : 'scroll';
-        shown = renderFile(body, target, { view: mode, scripts: pageScripts, frames }, hostForLoad(now, restoreScroll));
-        if (restoreScroll === undefined) {
-          body.scrollTop = 0;
-        } else if (restoreScroll > 0) {
-          if (kind === 'image') body.scrollTop = restoreScroll;
-          void shown.document.then((docView) => {
-            if (now !== asked) return;
-            if (docView?.scroll !== undefined) docView.scroll.set(restoreScroll);
-            else body.scrollTop = restoreScroll;
-          });
-        }
+        // Keep the previous place until the content actually replaces the loading message.
+        /** @param {import('file-views').PageScroll} [scroll] */
+        const ready = (scroll) => {
+          if (now !== asked) return;
+          fileReady = true;
+          pageScroll = scroll;
+          if (restoreScroll === undefined) return;
+          if (scroll) scroll.set(restoreScroll);
+          else body.scrollTop = restoreScroll;
+        };
+        body.scrollTop = 0;
+        shown = renderFile(body, target, { view: mode, scripts: pageScripts, frames }, hostForLoad(ready));
+        if (kind === 'image') body.querySelector('img')?.addEventListener('load', () => ready(), { once: true });
+        void shown.document.then((docView) => {
+          if (docView) ready(docView.scroll);
+        });
       },
       () => {
         if (now === asked) body.replaceChildren(h('div', { className: 'panel-message', text: 'The file cannot be shown: the viewer is out of reach.' }));
@@ -535,10 +548,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   };
   /** The file's text in the editor, at the line shown. */
   const startEditing = (/** @type {FileTarget} */ target) => {
-    asked++;
+    releaseFile();
     const now = asked;
-    shown?.dispose();
-    shown = undefined;
     editing = true;
     body.classList.add('editing');
     body.replaceChildren(editorHere.element);
@@ -627,8 +638,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     current = undefined;
     showingList = true;
     note.hidden = true;
-    shown?.dispose();
-    shown = undefined;
+    releaseFile();
     stopEditing();
     name.textContent = listing.name();
     headIcon.replaceChildren(icon(listing.icon));
@@ -656,13 +666,15 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     name.textContent = listing.name();
     showPath(listing.summary() ?? '');
   };
-  /** @param {Listing} shownList */
-  const showListing = (shownList) => {
+  /** @param {Listing} shownList @param {number} [scrollTop] */
+  const showListing = (shownList, scrollTop = 0) => {
+    rememberPlace();
     listing = shownList;
     backToList = false;
     docShown = undefined;
     putAway.hidden = true;
     showList();
+    body.scrollTop = scrollTop;
     void readList();
     onDocs();
   };
@@ -710,8 +722,11 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
       openFolder(target.path);
       return;
     }
+    rememberPlace();
     current = target;
-    keepDoc({ key: `file:${target.path}`, kind: 'file', target });
+    fileReady = false;
+    const place = restored && restored.view !== 'edit' ? { view: restored.view, scrollTop: restored.scrollTop } : undefined;
+    keepDoc({ key: `file:${target.path}`, kind: 'file', target, ...(place && { place }) });
     onDocs();
     showingList = false;
     // the project's files beside the file keep their buttons in the head: they go by the file now, chosen in the tree
@@ -774,7 +789,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     /** @param {FileTarget} target */
     follow(target) {
       if (current !== undefined) {
-        if (!sameTarget(current, target)) pushTrail({ kind: 'file', target: current, view: editing ? 'edit' : mode, scrollTop: body.scrollTop });
+        if (!sameTarget(current, target)) pushTrail({ kind: 'file', target: current, view: editing ? 'edit' : mode, scrollTop: readingTop() });
       } else if (showingList && listing !== undefined && docShown !== undefined) {
         const noteDoc = docs.find((one) => one.key === docShown && one.kind === 'note');
         if (noteDoc !== undefined) pushTrail({ kind: 'note', key: noteDoc.key, listing, scrollTop: body.scrollTop });
@@ -797,8 +812,10 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     showNote(note) {
       clearTrail();
       const noteListing = { ...note, icon: 'note', back: '← Note', backTitle: 'Back to the note', beside: false };
-      showListing(noteListing);
-      keepDoc({ key: `note:${note.id}`, kind: 'note', id: note.id, session: note.session, name: note.name(), listing: noteListing });
+      const key = `note:${note.id}`;
+      const previous = docs.find((doc) => doc.key === key);
+      showListing(noteListing, previous?.place?.scrollTop);
+      keepDoc({ key, kind: 'note', id: note.id, session: note.session, name: note.name(), listing: noteListing });
       onDocs();
     },
     /** @param {ShownList} history — the changes of the session's notes (notes-history-view.js) */
@@ -850,6 +867,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
       }
     },
     close() {
+      rememberPlace();
       clearTrail();
       stopBeside();
       current = undefined;
@@ -858,8 +876,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
       backToList = false;
       dropListActions();
       updateBack();
-      shown?.dispose();
-      shown = undefined;
+      releaseFile();
       stopEditing();
       panel.hidden = true;
       layout.classList.remove('with-panel');
@@ -887,7 +904,9 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
       const doc = docs.find((one) => one.key === key);
       if (doc === undefined) return;
       if (doc.kind === 'file') {
-        api.open(doc.target);
+        clearTrail();
+        backToList = panel.classList.contains('split');
+        showFile(doc.target, doc.place);
         return;
       }
       // kept from before a reload: the page opens it, in the session it was opened from, and shows it here
@@ -896,7 +915,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
         return;
       }
       clearTrail();
-      showListing(doc.listing);
+      showListing(doc.listing, doc.place?.scrollTop);
       keepDoc(doc);
       onDocs();
     },
@@ -1077,8 +1096,15 @@ function keptDoc(doc) {
   if (doc.kind === 'file' && typeof doc.path === 'string') {
     const line = typeof doc.line === 'number' ? doc.line : undefined;
     const endLine = typeof doc.endLine === 'number' ? doc.endLine : undefined;
-    return { key: doc.key, kind: 'file', target: { path: doc.path, line, endLine } };
+    return { key: doc.key, kind: 'file', target: { path: doc.path, line, endLine }, ...readingPlace(doc.place) };
   }
-  if (doc.kind === 'note' && typeof doc.id === 'string' && typeof doc.session === 'string') return { key: doc.key, kind: 'note', id: doc.id, session: doc.session, name: doc.name, listing: undefined };
+  if (doc.kind === 'note' && typeof doc.id === 'string' && typeof doc.session === 'string') return { key: doc.key, kind: 'note', id: doc.id, session: doc.session, name: doc.name, listing: undefined, ...readingPlace(doc.place) };
   return undefined;
+}
+
+/** @param {unknown} value @returns {{ place?: ReadingPlace }} */
+function readingPlace(value) {
+  if (!isRecord(value) || (value.view !== 'document' && value.view !== 'source')) return {};
+  if (typeof value.scrollTop !== 'number' || !Number.isFinite(value.scrollTop) || value.scrollTop < 0) return {};
+  return { place: { view: value.view, scrollTop: value.scrollTop } };
 }

@@ -1345,3 +1345,102 @@ test('filePanel_Should_RestoreViewModeAndScroll_When_GoingBackToDocument', async
     },
   );
 });
+
+test('Putting a file away keeps its reading position and source view in the dock across a reload', async () => {
+  const path = 'D:/dev/x/notes.md';
+  serveTexts({ [path]: '# Notes\n\nA long document\n' });
+  const keeping = { kept: keptInMemory(), openKeptNote: () => undefined };
+  const before = filePanel(undefined, [], undefined, undefined, undefined, keeping);
+  before.open(path);
+  await settled();
+  before.panel.querySelector('.panel-view-toggle')?.dispatchEvent(new window.MouseEvent('click'));
+  await settled();
+  const body = before.panel.querySelector('.panel-body');
+  assert.ok(body instanceof window.HTMLElement && body.querySelector('.fv-code'));
+  body.scrollTop = 640;
+  before.panel.querySelector('.panel-put-away')?.dispatchEvent(new window.MouseEvent('click'));
+  assert.equal(before.panel.hidden, true);
+
+  const after = filePanel(undefined, [], undefined, undefined, undefined, keeping);
+  assert.ok(after.files.reopen());
+  await settled();
+  const restored = after.panel.querySelector('.panel-body');
+  assert.ok(restored instanceof window.HTMLElement);
+  assert.deepEqual([restored.scrollTop, !!restored.querySelector('.fv-code')], [640, true]);
+});
+
+test('Each docked file keeps its own reading position and a fresh link still opens at its requested line', async () => {
+  const first = 'D:/dev/x/first.md';
+  const second = 'D:/dev/x/second.md';
+  serveTexts({ [first]: '# First\n\nText', [second]: '# Second\n\nMore' });
+  const { open, files, panel } = filePanel();
+  const body = panel.querySelector('.panel-body');
+  assert.ok(body instanceof window.HTMLElement);
+  open(first);
+  await settled();
+  body.scrollTop = 320;
+  open(second);
+  await settled();
+  body.scrollTop = 710;
+  files.showDoc('file:' + first);
+  await settled();
+  assert.equal(body.scrollTop, 320);
+  files.showDoc('file:' + second);
+  await settled();
+  assert.equal(body.scrollTop, 710);
+  files.close();
+  files.open({ path: second, line: 2, endLine: undefined });
+  await settled();
+  assert.equal(body.scrollTop, 0);
+  assert.match(panel.querySelector('.panel-path')?.textContent ?? '', /second.md/);
+});
+
+test('A minimized note restores its reading position separately from the file shown in between', async () => {
+  const { panel, files, open } = filePanel();
+  const body = panel.querySelector('.panel-body');
+  assert.ok(body instanceof window.HTMLElement);
+  const note = { id: 'n5', session: 's', element: window.document.createElement('div'), actions: window.document.createElement('span'), name: () => 'Trip', reload: async () => undefined, summary: () => undefined };
+  files.showNote(note);
+  body.scrollTop = 515;
+  files.close();
+  serveTexts({ 'D:/dev/x/notes.md': '# Other' });
+  open('D:/dev/x/notes.md');
+  await settled();
+  body.scrollTop = 212;
+  files.showDoc('note:n5');
+  await settled();
+  assert.equal(body.scrollTop, 515);
+  files.forgetDoc('note:n5');
+  files.showNote(note);
+  assert.equal(body.scrollTop, 0);
+});
+
+test('Putting a file away again before it loads preserves the last reading position', async () => {
+  const path = 'D:/dev/x/slow.md';
+  serveTexts({ [path]: '# Slow' });
+  const { files, panel, open } = filePanel();
+  const body = panel.querySelector('.panel-body');
+  assert.ok(body instanceof window.HTMLElement);
+  open(path);
+  await settled();
+  body.scrollTop = 810;
+  files.close();
+
+  const fetchText = globalThis.fetch;
+  /** @type {() => void} */
+  let finish = () => {};
+  const waiting = new Promise((done) => { finish = () => done(undefined); });
+  globalThis.fetch = async (...args) => {
+    await waiting;
+    return fetchText(...args);
+  };
+  files.reopen();
+  await settled();
+  body.scrollTop = 0; // The loading message is shorter than the viewport.
+  files.close();
+  finish();
+  globalThis.fetch = fetchText;
+  files.reopen();
+  await settled();
+  assert.equal(body.scrollTop, 810);
+});
