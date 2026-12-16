@@ -35,11 +35,13 @@ function browser(t, onChange) {
       assert.ok(track);
       tracks.set(String(tracks.size), track);
     }
-    createDataChannel() {}
+    events = new window.EventTarget();
+    createDataChannel() { return this.events; }
     async createOffer() { return this.localDescription; }
     async getStats() { return new Map(); }
     async setLocalDescription() {}
     async setRemoteDescription() {
+      this.events.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify({ type: 'session.started' }) }));
       this.connectionState = 'connected';
       this.dispatchEvent(new window.Event('connectionstatechange'));
     }

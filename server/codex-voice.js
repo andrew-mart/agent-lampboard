@@ -14,6 +14,30 @@ function decode(raw) {
   }
 }
 
+/** @param {WebSocket} browser */
+function voiceCaptions(browser) {
+  const partial = { user: '', assistant: '' };
+  let latest = '';
+  /** @param {unknown} method @param {Record<string, unknown>} params */
+  return (method, { role, delta, text }) => {
+    if (role !== 'user' && role !== 'assistant') return;
+    const previous = partial[role];
+    let caption;
+    if (method === 'thread/realtime/transcript/delta' && typeof delta === 'string') {
+      caption = (previous + delta).slice(-1200);
+      partial[role] = caption;
+    } else if (method === 'thread/realtime/transcript/done' && typeof text === 'string') {
+      partial[role] = '';
+      // Codex can finish the user's transcript after the reply has already started.
+      if (previous && latest !== role) return;
+      caption = text.slice(-1200);
+    } else return;
+    if (!caption.trim() || caption === previous) return;
+    latest = role;
+    browser.send(JSON.stringify({ speaker: role, caption }));
+  };
+}
+
 /**
  * @param {WebSocket} browser
  * @param {string} threadId
@@ -23,6 +47,7 @@ function decode(raw) {
 function call(browser, threadId, connect, release) {
   /** @type {WebSocket | undefined} */
   let daemon;
+  const caption = voiceCaptions(browser);
   let offer = '';
   let answered = false;
   let ended = false;
@@ -85,6 +110,8 @@ function call(browser, threadId, connect, release) {
     state = 'starting';
     request(3, 'thread/realtime/start', {
       threadId, voiceSessionId: randomUUID(), outputModality: 'audio', version: 'v3',
+      // Match the CLI's conversational start. The backing thread still has its full history.
+      includeStartupContext: false, delegationAckFiller: true,
       transport: { type: 'webrtc', sdp: offer },
     });
     offer = '';
@@ -119,12 +146,7 @@ function call(browser, threadId, connect, release) {
       return finish();
     }
     if (event.method === 'thread/realtime/error') return finish('Codex voice failed. Check your connection and try again.');
-    if (answered && event.method === 'thread/realtime/transcript/done' && browser.readyState === WebSocket.OPEN) {
-      const { text, role } = event.params;
-      if ((role === 'user' || role === 'assistant') && typeof text === 'string' && text.trim() !== '') {
-        browser.send(JSON.stringify({ speaker: role, caption: text.slice(-1200) }));
-      }
-    }
+    if (answered && browser.readyState === WebSocket.OPEN) caption(event.method, event.params);
     if (event.method === 'thread/realtime/sdp' && !answered && typeof event.params.sdp === 'string') {
       answered = true;
       clearTimeout(timeout);

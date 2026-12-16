@@ -297,14 +297,25 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
 async function connectVoice({ session, signal, stream, fail, caption, reading, connected, ended, remote }) {
   const peer = new window.RTCPeerConnection();
   signal.addEventListener('abort', () => peer.close(), { once: true });
-  peer.createDataChannel('oai-events');
+  // The peer can connect before Codex is listening. Keep the mic off until both are ready.
+  const events = peer.createDataChannel('oai-events');
+  let listening = false;
+  let active = false;
+  function activate() {
+    if (signal.aborted || active || !listening || peer.connectionState !== 'connected') return;
+    active = true;
+    connected();
+    watchMicrophone(peer, signal, reading);
+  }
+  events.addEventListener('message', (event) => {
+    if (voiceMessage(event.data)?.type !== 'session.started') return;
+    listening = true;
+    activate();
+  });
   for (const track of stream.getAudioTracks()) peer.addTrack(track, stream);
   peer.addEventListener('track', ({ track }) => remote(track));
   peer.addEventListener('connectionstatechange', () => {
-    if (peer.connectionState === 'connected' && !signal.aborted) {
-      connected();
-      watchMicrophone(peer, signal, reading);
-    }
+    activate();
     if (peer.connectionState === 'failed' || peer.connectionState === 'disconnected') fail('Voice connection lost.');
   });
   await peer.setLocalDescription(await peer.createOffer());

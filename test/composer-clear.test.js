@@ -102,7 +102,8 @@ test('Leaving the Codex session while the browser asks for permission stops a la
   assert.deepEqual({ captures, stopped }, { captures: 1, stopped: 1 });
 });
 
-test('A WebRTC answer connects voice to this chat, mute controls the browser microphone and End releases it', async (t) => {
+test('Voice waits for Codex readiness before enabling the microphone, supports mute and releases it on End', async (t) => {
+  const events = new window.EventTarget();
   const log = { socket: '', sent: '', answer: '', stopped: false, closed: false, disconnected: false };
   const track = { enabled: true, stop: () => { log.stopped = true; }, addEventListener: () => {} };
   const local = { getTracks: () => [track], getAudioTracks: () => [track] };
@@ -111,7 +112,7 @@ test('A WebRTC answer connects voice to this chat, mute controls the browser mic
     connectionState = 'new';
     localDescription = { sdp: 'offer' };
     addTrack() {}
-    createDataChannel() { return new window.EventTarget(); }
+    createDataChannel() { return events; }
     async getStats() { return new Map([['microphone', { type: 'media-source', kind: 'audio', audioLevel: 0.3 }]]); }
     async createOffer() { return this.localDescription; }
     async setLocalDescription() {}
@@ -148,6 +149,10 @@ test('A WebRTC answer connects voice to this chat, mute controls the browser mic
   press('Start voice mode');
   await settled();
   assert.equal(log.answer, 'reply');
+  assert.equal(track.enabled, false);
+  events.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify({ type: 'session.started' }) }));
+  await settled();
+  assert.equal(track.enabled, true);
   assert.match(view.element.textContent, /Blue lantern/);
   const meter = view.element.querySelector('[aria-label="Microphone level"]');
   assert.ok(meter instanceof window.HTMLElement);

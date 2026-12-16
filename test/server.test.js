@@ -3119,6 +3119,8 @@ async function voiceViewer(t) {
     peer.send(JSON.stringify({ id, result: method === 'thread/loaded/list' ? { data: [emptyThread], nextCursor: null } : {} }));
     if (method === 'thread/realtime/start') {
       assert.equal(params.threadId, emptyThread);
+      assert.equal(params.includeStartupContext, false);
+      assert.equal(params.delegationAckFiller, true);
       assert.equal(params.version, 'v3');
       assert.equal(params.outputModality, 'audio');
       assert.deepEqual(params.transport, { type: 'webrtc', sdp: 'v=0\r\nm=audio 9 test' });
@@ -3126,6 +3128,12 @@ async function voiceViewer(t) {
     }
     if (method === 'thread/realtime/stop') stop(undefined);
     if (method === 'thread/realtime/start') {
+      for (const threadId of [sessionId, emptyThread]) {
+        for (const [role, delta] of [['user', 'Which color?'], ['assistant', 'Blue'], ['assistant', ' light']]) {
+          peer.send(JSON.stringify({ method: 'thread/realtime/transcript/delta', params: { threadId, role, delta } }));
+        }
+        peer.send(JSON.stringify({ method: 'thread/realtime/transcript/done', params: { threadId, role: 'user', text: 'Which color?' } }));
+      }
       for (const threadId of [sessionId, emptyThread]) peer.send(JSON.stringify({
         method: 'thread/realtime/transcript/done',
         params: { threadId, role: 'assistant', text: threadId === emptyThread ? 'Blue lantern' : 'Another chat' },
@@ -3188,12 +3196,18 @@ test('Voice ends when the browser stops answering pings without a close frame', 
   assert.equal(viewer.methods.at(-1), 'thread/realtime/stop');
 });
 
-test('Only final voice captions from the selected thread reach the browser', { timeout: 5000 }, async (t) => {
+test('Live voice captions follow the selected thread without a late user final covering the reply', { timeout: 5000 }, async (t) => {
   const viewer = await voiceViewer(t);
   const { socket, messages } = await viewer.call();
   socket.close();
   await viewer.stopped;
-  assert.deepEqual(messages, [{ sdp: 'answer' }, { speaker: 'assistant', caption: 'Blue lantern' }]);
+  assert.deepEqual(messages, [
+    { sdp: 'answer' },
+    { speaker: 'user', caption: 'Which color?' },
+    { speaker: 'assistant', caption: 'Blue' },
+    { speaker: 'assistant', caption: 'Blue light' },
+    { speaker: 'assistant', caption: 'Blue lantern' },
+  ]);
 });
 
 test('Only a viewer with a hibernation action accepts a confirmed request for its own instance', async (t) => {

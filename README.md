@@ -120,7 +120,10 @@ Opens `http://127.0.0.1:7788` in your browser (if already running, it simply ope
 ### 5. Remote work and mobile UI
 
 **Codex voice mode (experimental).** In a live Codex chat, click the microphone beside Paste and allow microphone access.
-The browser captures your voice and plays the reply over WebRTC. The page shows the last caption, microphone level
+The microphone goes live when Codex is listening. The browser captures your voice and plays replies over WebRTC.
+Captions update as you speak and as Codex answers. You can continue the conversation without pressing End.
+Like the CLI, voice starts without preloading the chat history. Delegated tasks still run in the original thread.
+The page shows the microphone level
 when available, Mute and End. A connected call stays with its original chat while you browse other tabs in the viewer.
 Click the call's title to return to that chat. Mute it and start voice in another Codex tab to keep both calls open.
 Only one call on the page can use the microphone at a time. Unmuting one mutes the others. End closes only that
