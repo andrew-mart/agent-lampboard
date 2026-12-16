@@ -2,7 +2,7 @@
 // Codex's usage of the account — its 5-hour window and its week, how much of each is used and when it resets — as
 // Codex itself tells it: every token count it writes into a transcript carries its rate limits. The latest one, in the
 // session Codex worked in last, is the freshest reading.
-import { open } from 'node:fs/promises';
+import { readTail } from './tail.js';
 import { isRecord } from '../public/model/narrow.js';
 
 /** A token count is written after every turn: the tail of a transcript holds the latest one. */
@@ -20,7 +20,7 @@ export async function readCodexUsage(index) {
   const path = latest === undefined ? undefined : await index.find(latest.id);
   // a session that went on in another file goes on in its last one
   const last = path === undefined ? undefined : (await index.partsOf(path)).at(-1)?.path;
-  return last === undefined ? undefined : usageOfRollout(await readTail(last));
+  return last === undefined ? undefined : usageOfRollout(await readTail(last, tailBytes));
 }
 
 /**
@@ -53,23 +53,6 @@ export function usageOfRollout(text) {
 function windowOf(json) {
   if (!isRecord(json) || typeof json.used_percent !== 'number' || typeof json.window_minutes !== 'number') return undefined;
   return { minutes: json.window_minutes, usage: { percent: json.used_percent, resetsAt: typeof json.resets_at === 'number' ? json.resets_at * 1000 : undefined } };
-}
-
-/**
- * @param {string} path
- * @returns {Promise<string>}
- */
-async function readTail(path) {
-  const handle = await open(path, 'r');
-  try {
-    const { size } = await handle.stat();
-    const length = Math.min(size, tailBytes);
-    const buffer = Buffer.alloc(length);
-    await handle.read(buffer, 0, length, size - length);
-    return buffer.toString('utf8');
-  } finally {
-    await handle.close();
-  }
 }
 
 /**

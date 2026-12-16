@@ -1,19 +1,24 @@
 // @ts-check
 // The lamp beside an agent in herdr's list: working, waiting for its user, ready — it finished, and its answer is not
 // seen yet — or out. An answer is seen once its session, or its terminal, is opened in the page while the agent is
-// done — on any device: the viewer keeps what each page saw; the agent finishing again — herdr counts its changes of
-// state — lights the lamp again. An agent its user keeps lit to come back to stays ready though seen, until the mark is
+// done — on any device: the viewer keeps what each page saw. The next answer lights the lamp again. An agent its user keeps lit to come back to stays ready though seen, until the mark is
 // taken off or the agent changes state (keptLit).
 
 /**
  * @typedef {'working' | 'blocked' | 'ready' | 'kept' | 'idle' | 'unknown'} Lamp — kept: kept lit to come back to, its
  *   answer seen (keptLit)
- * @typedef {ReadonlyMap<string, number>} SeenPanes — the panes whose finished agent's answer was seen: herdr's count of
- *   its changes of state when it was, by the pane's id
+ * @typedef {ReadonlyMap<string, number>} SeenPanes — last seen answer per pane, by Codex completion time or Herdr state counter.
  */
 
 /** A pane herdr tells no count of: seen while it stays done. */
 const uncounted = -1;
+
+// Codex can complete consecutive turns without changing Herdr's state counter.
+// Keep the counter for sorting and use the recorded finish time for unread replies.
+/** @param {import('./herdr.js').HerdrPane} pane */
+function answerId(pane) {
+  return pane.completedAt ?? pane.activity ?? uncounted;
+}
 
 /**
  * @param {import('./herdr.js').HerdrPane} pane
@@ -21,7 +26,7 @@ const uncounted = -1;
  * @returns {Lamp}
  */
 export function paneLamp(pane, seen) {
-  if (pane.status === 'done' && seen.get(pane.id) !== (pane.activity ?? uncounted)) return 'ready';
+  if (pane.status === 'done' && seen.get(pane.id) !== answerId(pane)) return 'ready';
   if (pane.status !== 'done' && pane.status !== 'idle') return pane.status;
   return pane.kept === true ? 'kept' : 'idle';
 }
@@ -57,7 +62,7 @@ export function finishedAgents(before, after) {
     if (earlier === undefined || pane.agent === undefined) return [];
     const resting = pane.status === 'done' || pane.status === 'idle';
     const atWork = earlier.status === 'working' || earlier.status === 'blocked';
-    const doneAgain = earlier.status === 'done' && pane.status === 'done' && earlier.activity !== pane.activity;
+    const doneAgain = earlier.status === 'done' && pane.status === 'done' && answerId(earlier) !== answerId(pane);
     return resting && (atWork || doneAgain) ? [pane.id] : [];
   });
 }
@@ -75,7 +80,7 @@ export function seeOpened(layout, opened, seen) {
   const next = new Map(seen);
   for (const pane of panes) {
     const isOpen = opened !== undefined && (opened.kind === 'session' ? pane.session === opened.id : pane.id === opened.id);
-    if (pane.status === 'done' && isOpen) next.set(pane.id, pane.activity ?? uncounted);
+    if (pane.status === 'done' && isOpen) next.set(pane.id, answerId(pane));
   }
   return next;
 }

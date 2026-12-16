@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
 import { parseHerdrLayout, runningSessionFolder } from '../public/model/herdr.js';
+import { groupLamp, paneLamp, seeOpened } from '../public/model/lamps.js';
+import { createCodexThreads } from '../server/codex-live.js';
+import { createSessionIndex } from '../server/sessions.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { createHerdrView } from '../server/herdr-view.js';
 import { createHiddenPanes } from '../server/hidden-panes.js';
@@ -1648,4 +1651,54 @@ test('Restart resumes only the selected Codex thread in its own pane after the p
   assert.deepEqual(await view.restart(thread, 'none', 'as-it-ran'), { ok: true });
   assert.deepEqual(ended, [201, 201, 201]);
   assert.deepEqual(herdr.changes, [`pane send-text w2:p2 my-codex resume ${thread}`, 'pane send-keys w2:p2 enter']);
+});
+
+test('A finished Codex answer lights its pane, tab and workspace even when Herdr reports idle', async () => {
+  const home = tempDir('ccw-codex-lamp-');
+  const locks = join(home, 'thread-writer-locks');
+  const codexRoot = join(home, 'sessions');
+  const day = join(codexRoot, '2026', '12', '16');
+  await mkdir(locks);
+  await mkdir(day, { recursive: true });
+  await writeFile(join(locks, running + '.lock'), '');
+  const path = join(day, 'rollout-2026-12-16T12-00-00-' + running + '.jsonl');
+  await writeFile(path, JSON.stringify({ type: 'session_meta', payload: { id: running, source: 'cli', cwd: 'D:/shop' } }) + '\n');
+  /** @param {string} type @param {number} second */
+  const event = (type, second) => appendFile(path, JSON.stringify({ type: 'event_msg', timestamp: `2026-12-16T12:00:0${second}Z`, payload: { type } }) + '\n');
+  const index = createSessionIndex(tempDir('ccw-projects-'), { codexRoot, summaryBudgetMs: 1000, missRetryMs: 0 });
+  const threads = createCodexThreads({ home, summaryOf: index.summaryOf, held: async () => true });
+  const pane = { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'codex', agent_status: 'idle', state_change_seq: 42 };
+  const herdr = tabsHerdr({ panes: [pane] });
+  const view = createHerdrView({
+    herdr: herdr.run, readRecords: async () => [], codexThreads: threads.open,
+    icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces,
+    file: join(home, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 },
+    claudeCommand: 'claude', codexCommand: 'codex',
+  });
+  /** @type {import('../public/model/lamps.js').SeenPanes} */
+  let seen = new Map();
+  const layout = async () => parseHerdrLayout(await view.layout());
+  const lamps = async () => {
+    const workspace = (await layout()).workspaces[0];
+    const tab = workspace?.tabs[0];
+    const session = tab?.panes[0];
+    assert.ok(workspace && tab && session && session.session === running);
+    return [paneLamp(session, seen), groupLamp(tab.status, tab.panes, seen), groupLamp(workspace.status, tab.panes, seen)];
+  };
+
+  await event('task_started', 1);
+  await event('task_complete', 2);
+  assert.deepEqual(await lamps(), ['ready', 'ready', 'ready']);
+  seen = seeOpened(await layout(), { kind: 'session', id: running }, seen);
+  assert.deepEqual(await lamps(), ['idle', 'idle', 'idle']);
+
+  await event('task_started', 3);
+  await event('task_complete', 4);
+  assert.deepEqual(await lamps(), ['ready', 'ready', 'ready']);
+
+  await event('task_started', 5);
+  await event('turn_aborted', 6);
+  assert.equal((await lamps())[0], 'idle');
+  await appendFile(path, JSON.stringify({ type: 'event_msg', timestamp: '2026-12-16T12:00:07Z', payload: { type: 'task_complete', last_agent_message: null } }) + '\n');
+  assert.equal((await lamps())[0], 'idle');
 });

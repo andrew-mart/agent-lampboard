@@ -10,7 +10,7 @@ import { createAgyReading } from './agy.js';
 import { createCodexReading } from './codex.js';
 import { openJoined } from './joined.js';
 import { isRecord, text } from '../public/model/narrow.js';
-import { readLineAt } from './tail.js';
+import { readLineAt, readTail } from './tail.js';
 
 /**
  * interactive — someone works in it (a terminal, an IDE); sdk — a program drives it through the Agent SDK or claude -p.
@@ -52,6 +52,8 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   /** summarizedAt — when the summary was made: a page that asked before learns it with the next changes */
   /** @type {Map<string, { size: number, modifiedAt: number, summary: SessionSummary, summarizedAt: number }>} */
   const summaries = new Map();
+  /** @type {Map<string, { size: number, modifiedAt: number, completedAt: number | undefined }>} */
+  const lastTurns = new Map();
   /** @type {Map<string, string>} */
   const pathsById = new Map();
   /** Ids found in no file, and when: not looked for again for a while. */
@@ -236,10 +238,26 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     return end;
   }
 
+  // A live pane needs a fresh answer even when nobody has requested the session list.
+  // Only the last rollout part can grow. Leave the full summary on its normal refresh cycle.
+  /** @param {string} path */
+  async function latestCompletion(path) {
+    const last = codexParts.get(path)?.at(-1) ?? path;
+    const info = await stat(last).catch(() => undefined);
+    if (!info) return undefined;
+    const previous = lastTurns.get(last);
+    if (previous && previous.size === info.size && previous.modifiedAt === info.mtimeMs) return previous.completedAt;
+    const tail = await readTail(last, tailBytes).catch(() => undefined);
+    if (tail === undefined) return undefined;
+    const completedAt = codexCompletion(tail.split('\n'));
+    lastTurns.set(last, { size: info.size, modifiedAt: info.mtimeMs, completedAt });
+    return completedAt;
+  }
+
   /**
    * A session's folder, who runs it and when it was last active, by its id: none for a session not found.
    * @param {string} id
-   * @returns {Promise<{ cwd: string | undefined, kind: SessionKind, activeAt: number } | undefined>}
+   * @returns {Promise<{ cwd: string | undefined, kind: SessionKind, activeAt: number, completedAt?: number } | undefined>}
    */
   async function summaryOf(id) {
     const path = await find(id);
@@ -252,10 +270,29 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     const known = summaries.get(path);
     if (known === undefined) return undefined;
     const { cwd, kind, lastActivity } = known.summary;
-    return { cwd, kind, activeAt: lastActivity === undefined ? known.modifiedAt : lastActivity };
+    const completedAt = codexPaths.has(path) && kind === 'interactive' ? await latestCompletion(path) : undefined;
+    return { cwd, kind, activeAt: lastActivity === undefined ? known.modifiedAt : lastActivity, ...(completedAt === undefined ? {} : { completedAt }) };
   }
 
   return { list, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf };
+}
+
+/** @param {readonly string[]} lines */
+function codexCompletion(lines) {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    if (!line || !line.includes('event_msg')) continue;
+    const entry = parse(line);
+    if (!isRecord(entry) || entry.type !== 'event_msg' || !isRecord(entry.payload)) continue;
+    if (entry.payload.type === 'task_started' || entry.payload.type === 'turn_aborted') return undefined;
+    if (entry.payload.type === 'task_complete') {
+      if (entry.payload.last_agent_message === null || entry.payload.last_agent_message === '') return undefined;
+      if (typeof entry.timestamp !== 'string') return undefined;
+      const at = Date.parse(entry.timestamp);
+      return Number.isFinite(at) ? at : undefined;
+    }
+  }
+  return undefined;
 }
 
 /**

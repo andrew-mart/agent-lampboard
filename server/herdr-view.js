@@ -225,20 +225,32 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
    * Herdr can report idle while Codex still offers to interrupt a turn. Check the bottom of the terminal
    * even when scrolled up. A question waiting for the user keeps priority over background work.
    * @param {import('./herdr.js').HerdrSnapshot} snapshot
+   * @param {ReadonlyMap<string, number>} completed — Codex answer timestamps by pane
    * @returns {Promise<import('./herdr.js').HerdrSnapshot>}
    */
-  const withCodexActivity = async (snapshot) => {
+  const withCodexActivity = async (snapshot, completed) => {
     const candidates = snapshot.panes.filter((pane) => pane.agent === 'codex' && pane.status !== 'working' && pane.status !== 'blocked');
     const readings = await Promise.all(candidates.map(async (pane) => {
       const result = await herdr(['pane', 'read', pane.paneId, '--source', 'detection', '--format', 'text']);
       return result.ok && showsWorking(result.text) ? pane : undefined;
     }));
     const working = readings.filter((pane) => pane !== undefined);
-    if (working.length === 0) return snapshot;
+    const done = candidates.filter((pane) => completed.has(pane.paneId));
+    if (working.length === 0 && done.length === 0) return snapshot;
+    /** @param {import('./herdr.js').AgentStatus} status @param {(pane: Pane) => boolean} contains @returns {import('./herdr.js').AgentStatus} */
+    const statusOf = (status, contains) => {
+      if (status === 'blocked' || status === 'working') return status;
+      if (working.some(contains)) return 'working';
+      return done.some(contains) ? 'done' : status;
+    };
     return {
-      panes: snapshot.panes.map((pane) => working.includes(pane) ? { ...pane, status: 'working' } : pane),
-      tabs: snapshot.tabs.map((tab) => tab.status !== 'blocked' && working.some((pane) => pane.tabId === tab.id) ? { ...tab, status: 'working' } : tab),
-      workspaces: snapshot.workspaces.map((workspace) => workspace.status !== 'blocked' && working.some((pane) => pane.workspaceId === workspace.id) ? { ...workspace, status: 'working' } : workspace),
+      panes: snapshot.panes.map((pane) => {
+        const status = statusOf(pane.status, (one) => one === pane);
+        const completedAt = completed.get(pane.paneId);
+        return status === 'done' && completedAt !== undefined ? { ...pane, status, completedAt } : { ...pane, status };
+      }),
+      tabs: snapshot.tabs.map((tab) => ({ ...tab, status: statusOf(tab.status, (pane) => pane.tabId === tab.id) })),
+      workspaces: snapshot.workspaces.map((workspace) => ({ ...workspace, status: statusOf(workspace.status, (pane) => pane.workspaceId === workspace.id) })),
     };
   };
 
@@ -247,12 +259,20 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     const reply = await herdr(['api', 'snapshot']);
     const raw = succeeded(reply) ? snapshotOf(reply.json) : undefined;
     if (raw === undefined) return undefined;
-    const snapshot = await withCodexActivity(raw);
-    const claude = await runningSessions(snapshot.panes);
+    const claude = await runningSessions(raw.panes);
     // Codex's threads are looked at only while a pane runs Codex; agy's runs, while one runs agy
     // a pane gone forgets when Codex was started in it
-    for (const pane of codexStarts.keys()) if (!snapshot.panes.some((one) => one.paneId === pane)) codexStarts.delete(pane);
-    const codex = snapshot.panes.some((pane) => pane.agent === 'codex') ? codexPanes(snapshot.panes, await codexThreads(), codexStarts, (await keptHistory()).history) : new Map();
+    for (const pane of codexStarts.keys()) if (!raw.panes.some((one) => one.paneId === pane)) codexStarts.delete(pane);
+    const threads = raw.panes.some((pane) => pane.agent === 'codex') ? await codexThreads() : [];
+    const codex = threads.length ? codexPanes(raw.panes, threads, codexStarts, (await keptHistory()).history) : new Map();
+    const finished = new Map(threads.map((thread) => [thread.id, thread.completedAt]));
+    /** @type {Map<string, number>} */
+    const completed = new Map();
+    for (const [pane, id] of codex) {
+      const at = finished.get(id);
+      if (at !== undefined) completed.set(pane, at);
+    }
+    const snapshot = await withCodexActivity(raw, completed);
     const agy = snapshot.panes.some((pane) => pane.agent === 'agy') ? await agyPanesNow(snapshot.panes) : { conversations: new Map(), started: new Map() };
     const sessions = new Map([...claude, ...codex, ...agy.conversations]);
     // an agy run before its first message shows by its own id, which no tab goes on with: agy makes the conversation
@@ -844,7 +864,7 @@ function layoutOf(snapshot, { sessionByPane, icons, hidden, hiddenWorkspaces, ti
           label: tab.label,
           status: tab.status,
           ...(folder === undefined ? {} : { folder }),
-          panes: panes.map((pane, index) => ({ id: pane.paneId, ...(index > 0 && pane.cwd !== undefined ? { folder: pane.cwd } : {}), agent: pane.agent, status: pane.status, title: paneTitle(pane, sessionByPane.get(pane.paneId), titles), session: sessionByPane.get(pane.paneId), size: pane.size, activity: pane.activity, ...(hidden.has(pane.paneId) ? { hidden: true } : {}) })),
+          panes: panes.map((pane, index) => ({ id: pane.paneId, ...(index > 0 && pane.cwd !== undefined ? { folder: pane.cwd } : {}), agent: pane.agent, status: pane.status, title: paneTitle(pane, sessionByPane.get(pane.paneId), titles), session: sessionByPane.get(pane.paneId), size: pane.size, activity: pane.activity, ...(pane.completedAt === undefined ? {} : { completedAt: pane.completedAt }), ...(hidden.has(pane.paneId) ? { hidden: true } : {}) })),
         };
       }),
   }));

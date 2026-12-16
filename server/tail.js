@@ -1,5 +1,6 @@
 // @ts-check
 // Reading the rest of a JSONL file that Claude Code keeps appending lines to, and one line of it again.
+import { open } from 'node:fs/promises';
 import { openJoined } from './joined.js';
 
 const readBytes = 1024 * 1024;
@@ -56,5 +57,23 @@ export async function readLineAt(parts, lineStart) {
     return undefined;
   } finally {
     await joined.close();
+  }
+}
+
+/**
+ * @param {string} path
+ * @param {number} tailBytes
+ * @returns {Promise<string>}
+ */
+export async function readTail(path, tailBytes) {
+  const handle = await open(path, 'r');
+  try {
+    const { size } = await handle.stat();
+    const length = Math.min(size, tailBytes);
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, size - length);
+    return buffer.toString('utf8');
+  } finally {
+    await handle.close();
   }
 }

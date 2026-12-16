@@ -213,7 +213,7 @@ function foregroundProcesses(json) {
  * @typedef {{ id: string, number: number, label: string, status: AgentStatus, activeTab: string | undefined }} HerdrWorkspace
  * @typedef {{ id: string, workspaceId: string, number: number, label: string, status: AgentStatus }} HerdrTab
  * @typedef {{ cols: number, rows: number }} PaneSize
- * @typedef {{ paneId: string, workspaceId: string, tabId: string | undefined, terminal: string | undefined, cwd: string | undefined, agent: string | undefined, status: AgentStatus, title: string | undefined, size: PaneSize | undefined, activity: number | undefined }} Pane
+ * @typedef {{ paneId: string, workspaceId: string, tabId: string | undefined, terminal: string | undefined, cwd: string | undefined, agent: string | undefined, status: AgentStatus, title: string | undefined, size: PaneSize | undefined, activity: number | undefined, completedAt?: number }} Pane
  *   terminal: herdr's id of its terminal, one of its own for every terminal herdr opens — a pane's id is used again by
  *   others; cwd: the folder of its shell or program; agent: the coding agent herdr recognized there (claude, codex, …);
  *   title: the terminal's title; size: its terminal's, from the tab's layout; activity: herdr's count of agents' state

@@ -8,7 +8,7 @@ import { isRecord, text } from '../public/model/narrow.js';
 import { folderKey } from './folders.js';
 
 /**
- * @typedef {{ id: string, cwd: string | undefined, name: string | undefined, activeAt: number | undefined }} LiveThread — a
+ * @typedef {{ id: string, cwd: string | undefined, name: string | undefined, activeAt: number | undefined, completedAt?: number }} LiveThread — a
  *   Codex thread open now, a person's (not a subagent's): its folder, the name Codex gave it, when it was last active —
  *   no folder, and no time, for a thread whose session file Codex has not written yet: it writes it with the thread's
  *   first message
@@ -121,7 +121,7 @@ export function codexPanes(panes, threads, started, history = {}) {
  * Codex's threads open now, from its home: the lock it holds on each (thread-writer-locks/<id>.lock) — the file stays
  * once the thread is closed, held by no one — the name it gave each (session_index.jsonl, the last one written), each
  * one's folder and who runs it from the session list.
- * @param {{ home: string, summaryOf: (id: string) => Promise<{ cwd: string | undefined, kind: 'interactive' | 'sdk', activeAt: number } | undefined>, held: (lock: string) => Promise<boolean> }} deps
+ * @param {{ home: string, summaryOf: (id: string) => Promise<{ cwd: string | undefined, kind: 'interactive' | 'sdk', activeAt: number, completedAt?: number } | undefined>, held: (lock: string) => Promise<boolean> }} deps
  *   home — CODEX_HOME; summaryOf — a Codex session's, from the session list: none for one not found; held — whether a
  *   lock file is held now (lockHeld)
  */
@@ -140,7 +140,7 @@ export function createCodexThreads({ home, summaryOf, held }) {
           const summary = await summaryOf(id);
           // no session file yet: the thread opened, its first message not sent
           if (summary === undefined) return [{ id, cwd: undefined, name: names.get(id), activeAt: undefined }];
-          return summary.kind === 'interactive' && summary.cwd !== undefined ? [{ id, cwd: summary.cwd, name: names.get(id), activeAt: summary.activeAt }] : [];
+          return summary.kind === 'interactive' && summary.cwd !== undefined ? [{ id, cwd: summary.cwd, name: names.get(id), activeAt: summary.activeAt, ...(summary.completedAt === undefined ? {} : { completedAt: summary.completedAt }) }] : [];
         }),
       );
       return found.flat();
