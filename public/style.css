@@ -5591,12 +5591,14 @@ table.diff tr.gap td {
 
 .voice-caption {
   flex-basis: 100%;
-  max-height: 4.4em;
+  /* Fit whole lines below the controls when the caption scrolls to the latest words. */
+  max-height: min(5.6em, 36dvh - 74px);
+  max-height: clamp(1lh, round(down, 36dvh - 74px, 1lh), 4lh);
   overflow: auto;
   overflow-wrap: anywhere;
-  padding: 4px 6px 2px 0;
-  font-size: 14px;
-  color: var(--text-2);
+  padding-right: 6px;
+  font-size: max(18px, 20px * var(--text-size));
+  line-height: 1.4;
 }
 
 .voice-caption strong { color: var(--text); margin-right: 5px; }
@@ -5640,6 +5642,7 @@ table.diff tr.gap td {
 .voice-panel[data-state="error"] .voice-end { color: var(--text); background: var(--bg-selected); padding: 0; }
 @media (max-width: 540px) {
   .voice-panel { gap: 7px; font-size: 13px; padding-left: 10px; }
+  .voice-caption { font-size: max(17px, 18px * var(--text-size)); }
   .voice-panel .voice-end { padding: 0 8px; }
   .voice-panel button { min-height: 40px; min-width: 40px; }
   .composer-tools .composer-voice { width: 32px; }
