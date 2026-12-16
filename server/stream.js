@@ -68,17 +68,19 @@ export async function streamTranscript({ locate, running, scope, imageUrl, rewou
   };
   try {
     while (!signal.aborted) {
-      const status = scope === 'main' ? await sessionStatus().catch(() => undefined) : undefined;
-      if (status !== undefined && JSON.stringify(status) !== statusTold) {
-        statusTold = JSON.stringify(status);
-        send('session-status', status);
-      }
       const path = await locate();
       if (path !== kept?.path) {
         kept?.letGo();
         kept = path === undefined ? undefined : { path, letGo: transcripts.keep(path, scope) };
       }
       const read = path === undefined ? undefined : await transcripts.read(path, { scope, imageUrl }).catch(() => undefined);
+      const live = scope === 'main' ? await sessionStatus().catch(() => undefined) : undefined;
+      const recorded = scope === 'main' ? read?.status : undefined;
+      const status = live === undefined ? recorded : recorded?.model === live.model ? { ...recorded, ...live } : live;
+      if (status !== undefined && JSON.stringify(status) !== statusTold) {
+        statusTold = JSON.stringify(status);
+        send('session-status', status);
+      }
       if (read === undefined) {
         if (await running()) {
           if (!readySaid) send('ready', null);

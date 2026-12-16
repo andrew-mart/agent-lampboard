@@ -1,11 +1,6 @@
 // @ts-check
-// A button in a session's details that restarts it: Claude Code or Antigravity CLI quits in the session's herdr tab —
-// its turn and its background commands end — and starts again there resuming the session: plainly (Claude Code or agy),
-// or — for Claude Code — with the variables the viewer was given (--restart-env), which that button names; or in the
-// other launcher than it runs in — through GPT, or in ordinary Claude Code. A first press asks — the button says to
-// press again — a second, within a few seconds, restarts; there while the session runs in Claude Code or agy (when the
-// viewer has agy) in a herdr tab — the one with variables only for Claude Code while there are some, the one in the
-// other launcher only for Claude Code while the viewer has Claude Code through GPT — none otherwise.
+// A second press confirms restarting the session in its own tab. Codex and agy
+// resume plainly. Only Claude Code offers extra variables or a different launcher.
 import { compactAtOf } from '../model/agy-compact.js';
 import { askerNames } from '../model/composer.js';
 import { placeOf } from '../model/herdr.js';
@@ -117,7 +112,8 @@ export function restartButton(button, sessionId, { variables: set, launcher, thr
   });
   return (layout) => {
     const pane = placeOf(layout, { kind: 'session', id: sessionId })?.tab.panes.find((one) => one.session === sessionId);
-    const restarting = pane?.agent === 'claude' || (pane?.agent === 'agy' && layout.agy === true && set === 'none' && launcher === 'as-it-ran') ? pane.agent : undefined;
+    const plain = set === 'none' && launcher === 'as-it-ran';
+    const restarting = pane?.agent === 'claude' || (plain && (pane?.agent === 'codex' || (pane?.agent === 'agy' && layout.agy === true))) ? pane.agent : undefined;
     variables = set === 'given' ? (layout.restartEnv ?? []) : [];
     button.hidden = restarting === undefined || (set === 'given' && variables.length === 0) || (launcher === 'other' && layout.claudeGpt !== true);
     if (restarting !== undefined) agent = askerNames[restarting];

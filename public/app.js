@@ -2591,7 +2591,7 @@ function herdrTabButtonFor(opened) {
 }
 
 /**
- * The row of a session's details that restarts it — Claude Code or Antigravity CLI quits in its herdr tab and resumes
+ * The row of a session's details that restarts it — Claude Code, Codex or Antigravity CLI quits in its herdr tab and resumes
  * it there (for Claude Code, also with the variables the viewer was given, or in the other launcher: through GPT, or in
  * ordinary Claude Code) — or quits it to the tab's shell, Claude Code, Codex or agy, once a second press confirms it;
  * there while it runs in one of them in herdr, its buttons hidden — and the row with them — otherwise.
@@ -2629,7 +2629,6 @@ function restartButtonFor(sessionId, throughGpt) {
       compact.show(layout);
       for (const { show } of buttons) show(layout);
       showExit(layout);
-      // a Codex session has no restart, only the way out
       named.textContent = buttons.some(({ button }) => !button.hidden) ? 'Restart' : 'Exit';
     },
   };

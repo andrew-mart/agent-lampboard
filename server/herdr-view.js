@@ -37,7 +37,7 @@ import { observed } from './session-history.js';
  *   open outside herdr, or in a pane not told apart; none — closed
  * @typedef {{ name: string, value: string }} ShellVariable — set for a command typed into a shell: a name and value
  *   no shell reads otherwise than as written
- * @typedef {{ env: readonly ShellVariable[], shell: 'powershell' | 'posix', endProcess: (pid: number) => Promise<boolean> }} Restarting
+ * @typedef {{ env: readonly ShellVariable[], shell: 'powershell' | 'posix', endProcess: (pid: number, client?: 'codex') => Promise<boolean> }} Restarting
  *   — how a session is restarted: env — the variables its agent starts again with; shell — the panes' shell, which
  *   sets them its way; endProcess — a process ended, true once it is gone
  * @typedef {{ launcher: 'claude' | 'claude-gpt', at: number }} Launch — a Claude Code session started by the viewer: in
@@ -341,15 +341,16 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
    * Ends what runs in a pane over its shell — leaving the shell there; false if herdr does not tell the shell, nothing
    * runs over it, or a process did not end.
    * @param {string} paneId
+   * @param {'codex'} [client]
    * @returns {Promise<boolean>}
    */
-  const endOverShell = async (paneId) => {
+  const endOverShell = async (paneId, client) => {
     const info = await herdr(['pane', 'process-info', '--pane', paneId]);
     const running = succeeded(info) ? overShell(info.json) : [];
-    if (running.length === 0) return false;
+    if (running.length === 0 || (client === 'codex' && running.length !== 1)) return false;
     latest = undefined;
     agyProcessesTold.delete(paneId);
-    for (const pid of running) if (!(await restart.endProcess(pid))) return false;
+    for (const pid of running) if (!(await restart.endProcess(pid, client))) return false;
     return true;
   };
 
@@ -629,7 +630,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       return changed(await herdr(['tab', 'focus', tabId]));
     },
     /**
-     * A Claude Code or Antigravity CLI session restarted where it runs: its process ended — its turn and its background
+     * A Claude Code, Codex or Antigravity CLI session restarted where it runs: its process ended — its turn and its background
      * commands with it — and the agent started again in its tab resuming it; for Claude Code, the variables given
      * (--restart-env) set ahead of it, or none, and in the launcher it ran in, or in the one asked — ordinary Claude
      * Code, or Claude Code through GPT; for agy before its first message, started anew with no conversation id yet. A
@@ -640,14 +641,27 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
      * @returns {Promise<import('../public/model/herdr.js').TabChange>}
      */
     async restart(sessionId, variables, launcher) {
-      const view = await currentView();
-      const pane = view?.snapshot.panes.find((one) => (one.agent === 'claude' || one.agent === 'agy') && view.sessionByPane.get(one.paneId) === sessionId);
+      const view = await lookAtHerdr();
+      const pane = view?.snapshot.panes.find((one) => (one.agent === 'claude' || one.agent === 'codex' || one.agent === 'agy') && view.sessionByPane.get(one.paneId) === sessionId);
       // a session's id is typed into a shell: one that is no id is not
       if (view === undefined || pane === undefined || !sessionIdPattern.test(sessionId)) return { ok: false, error: 'failed' };
+      if (pane.agent === 'codex') {
+        if (launcher !== 'as-it-ran' || !(await endOverShell(pane.paneId, 'codex'))) return { ok: false, error: 'failed' };
+        // A launcher may still own the terminal while its Codex client is exiting.
+        for (let look = 0; look < shellLooks; look++) {
+          await delay(shellStepMs);
+          const info = await herdr(['pane', 'process-info', '--pane', pane.paneId]);
+          if (!succeeded(info)) break;
+          if (!shellAtPrompt(info.json)) continue;
+          if (await startAgent(pane.paneId, 'codex', { session: sessionId, as: 'resume' })) return { ok: true };
+          break;
+        }
+        return { ok: false, error: 'failed' };
+      }
       if (pane.agent === 'agy') {
         if (agyCommand === undefined || launcher !== 'as-it-ran') return { ok: false, error: 'failed' };
         if (!(await endOverShell(pane.paneId))) return { ok: false, error: 'failed' };
-        // the shell is back once agy is gone: what is typed meanwhile waits for it
+        // Give the pane's shell a moment to take input again.
         await delay(shellStepMs);
         const started = await startAgent(pane.paneId, 'agy', view.agyStarted.has(pane.paneId) ? undefined : { session: sessionId, as: 'resume' });
         return started ? { ok: true } : { ok: false, error: 'failed' };

@@ -1612,3 +1612,40 @@ test('Codex working over its prompt lights the session, tab and workspace and qu
   assert.deepEqual([tab?.panes[0]?.status, tab?.status, workspace?.status], ['working', 'working', 'working']);
   assert.deepEqual(await view.codexPlace(running), { found: 'pane', pane: 'w2:p1', working: true });
 });
+
+test('Restart resumes only the selected Codex thread in its own pane after the previous client exits', async () => {
+  const thread = '01a13a06-5376-7481-9aa7-ec19297d2f7c';
+  const pane = { pane_id: 'w2:p2', workspace_id: 'w2', tab_id: 'w2:t2', cwd: 'D:/maps', agent: 'codex', terminal_title_stripped: 'Draw the old map | maps', pid: 201, shell_pid: 200 };
+  const herdr = tabsHerdr({ panes: [
+    { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'claude', pid: 101, shell_pid: 100 },
+    pane,
+  ] });
+  /** @type {number[]} */
+  const ended = [];
+  let ends = false;
+  let foreground = 201;
+  const view = createHerdrView({
+    herdr: herdr.run, readRecords: async () => [runningRecord],
+    codexThreads: async () => [{ id: thread, cwd: 'D:/maps', name: 'Draw the old map', activeAt: 2 }],
+    icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces,
+    file: join(tempDir('ccw-restart-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 },
+    claudeCommand: 'claude', codexCommand: 'my-codex',
+    restart: { env: [{ name: 'CLAUDE_ONLY', value: '1' }], shell: 'powershell', endProcess: async (pid) => {
+      ended.push(pid);
+      pane.pid = foreground;
+      return ends;
+    } },
+  });
+  assert.equal((await view.restart(thread, 'none', 'claude-gpt')).ok, false);
+  assert.equal((await view.restart(thread, 'none', 'as-it-ran')).ok, false);
+  assert.deepEqual(herdr.changes, []);
+  ends = true;
+  foreground = 302;
+  assert.equal((await view.restart(thread, 'none', 'as-it-ran')).ok, false);
+  assert.deepEqual(herdr.changes, []);
+  pane.pid = 201;
+  foreground = pane.shell_pid;
+  assert.deepEqual(await view.restart(thread, 'none', 'as-it-ran'), { ok: true });
+  assert.deepEqual(ended, [201, 201, 201]);
+  assert.deepEqual(herdr.changes, [`pane send-text w2:p2 my-codex resume ${thread}`, 'pane send-keys w2:p2 enter']);
+});

@@ -23,7 +23,9 @@ const seenBytes = 64;
  *   conversation, for every record; at: where its line starts in the transcript
  * @typedef {{ scope: 'main' | 'subagent', imageUrl: (lineStart: number, n: number) => string }} Reading
  * @typedef {ReturnType<typeof createTaskTracker>} TaskTracker
- * @typedef {{ translate: (raw: unknown) => readonly unknown[] }} Translation — another agent's records read as Claude Code's, in
+ * @typedef {import('../public/model/session-status.js').SessionStatus} SessionStatus
+ * @typedef {{ entries: readonly CachedEntry[], generation: number, tasks: TaskTracker, status: SessionStatus | undefined }} Transcript
+ * @typedef {{ translate: (raw: unknown) => readonly unknown[], status?: () => SessionStatus | undefined }} Translation — another agent's records read as Claude Code's, in
  *   turn
  * @typedef {{ generation: number, offset: number, carry: Buffer, seen: Buffer, entries: CachedEntry[], calls: Map<string, import('./lite.js').Call>, tasks: TaskTracker, translation: Translation | undefined, layout: string | undefined, queue: Promise<unknown> }} FileState — calls: tool calls read whose results have not come yet;
  *   tasks: the work the session started in the background, followed as its entries are read; seen: the last bytes
@@ -81,7 +83,7 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
      * that shrank was rewritten, and is read again under a new generation.
      * @param {string} path
      * @param {Reading} reading
-     * @returns {Promise<{ entries: readonly CachedEntry[], generation: number, tasks: TaskTracker }>}
+     * @returns {Promise<Transcript>}
      */
     read(path, reading) {
       const state = stateOf(`${reading.scope}:${path}`, path);
@@ -114,7 +116,7 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
  * @param {Reading} reading
  * @param {() => number} renew — a generation no file had before
  * @param {() => FileState['translation']} reread — another agent's file's reading from its start, none for Claude Code's
- * @returns {Promise<{ entries: readonly CachedEntry[], generation: number, tasks: TaskTracker }>}
+ * @returns {Promise<Transcript>}
  */
 async function catchUp(parts, state, reading, renew, reread) {
   const joined = await openJoined(parts);
@@ -132,7 +134,7 @@ async function catchUp(parts, state, reading, renew, reread) {
  * @param {Reading} reading
  * @param {() => number} renew
  * @param {() => FileState['translation']} reread
- * @returns {Promise<{ entries: readonly CachedEntry[], generation: number, tasks: TaskTracker }>}
+ * @returns {Promise<Transcript>}
  */
 async function readOn(joined, layout, state, reading, renew, reread) {
   const size = joined.size;
@@ -157,7 +159,7 @@ async function readOn(joined, layout, state, reading, renew, reread) {
     state.seen = await endOf(joined, read.offset);
     state.entries.push(...read.entries);
   }
-  return { entries: state.entries, generation: state.generation, tasks: state.tasks };
+  return { entries: state.entries, generation: state.generation, tasks: state.tasks, status: state.translation?.status?.() };
 }
 
 /**

@@ -6,6 +6,7 @@
 // their outputs as results, a turn's end with its duration, a turn stopped. Codex's instructions and context come as
 // a user's message: kept, marked as not the user's. What a record of the session or the turn says — the folder, the
 // branch, the model — goes onto the records after it.
+import { parseSessionStatus } from '../public/model/session-status.js';
 import { isRecord, text } from '../public/model/narrow.js';
 
 /**
@@ -22,12 +23,15 @@ const contextMarks = ['# AGENTS.md instructions', '<environment_context>', '<use
 /**
  * A reading of one Codex session, record by record in the file's order: the session's folder, branch and the turn's
  * model carry over from the records that say them.
- * @returns {{ translate: (raw: unknown) => ClaudeRecord[], metadata: () => { cwd: string | undefined, gitBranch: string | undefined, entrypoint: string | undefined } }}
+ * @returns {{ translate: (raw: unknown) => ClaudeRecord[], status: () => import('../public/model/session-status.js').SessionStatus | undefined, metadata: () => { cwd: string | undefined, gitBranch: string | undefined, entrypoint: string | undefined } }}
  */
 export function createCodexReading() {
   /** @type {{ cwd: string | undefined, branch: string | undefined, sessionId: string | undefined, entrypoint: string | undefined, model: string | undefined, parent: string | null }} */
   const state = { cwd: undefined, branch: undefined, sessionId: undefined, entrypoint: undefined, model: undefined, parent: null };
+  /** @type {import('../public/model/session-status.js').SessionStatus | undefined} */
+  let status;
   return {
+    status: () => status,
     metadata: () => ({ cwd: state.cwd, gitBranch: state.branch, entrypoint: state.entrypoint }),
     translate(raw) {
       if (!isRecord(raw)) return [];
@@ -46,6 +50,18 @@ export function createCodexReading() {
       if (raw.type === 'turn_context') {
         state.cwd = text(payload.cwd) ?? state.cwd;
         state.model = text(payload.model) ?? state.model;
+        return [];
+      }
+      if (raw.type === 'event_msg' && payload.type === 'token_count') {
+        // The cumulative usage counts the same context again on every request.
+        const info = payload.info;
+        if (isRecord(info) && isRecord(info.last_token_usage) && typeof raw.timestamp === 'string') {
+          const measured = parseSessionStatus({
+            at: Date.parse(raw.timestamp), model: state.model,
+            contextTokens: info.last_token_usage.total_tokens, contextWindow: info.model_context_window,
+          });
+          if (measured?.contextTokens !== undefined && measured.contextWindow !== undefined) status = measured;
+        }
         return [];
       }
       return madeOf(raw, payload, state.model).map((made) => {

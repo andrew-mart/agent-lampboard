@@ -224,8 +224,8 @@ test('exitButton_Should_GoToTheTabsTerminal_OnceTheAgentQuit', async () => {
 });
 
 // For an agy session in a herdr tab, only the plain restart is shown — while the viewer has agy — naming Antigravity
-// CLI in its title; Claude Code's restart variables and other launcher stay hidden, and Codex still gets none
-test('restartButton_Should_OfferPlainRestartForAgyOnlyWhenViewerHasAgy_NamingAntigravityCli', async () => {
+// CLI in its title; Claude Code's restart variables and other launcher stay hidden, and Codex has only a plain restart too
+test('restartButton_Should_OfferOnlyPlainRestartForCodexAndAvailableAgy', async () => {
   /** @type {import('../public/model/herdr.js').RestartLauncher[]} */
   const asked = [];
   /** @param {'given' | 'none'} variables @param {'as-it-ran' | 'other'} launcher */
@@ -244,6 +244,11 @@ test('restartButton_Should_OfferPlainRestartForAgyOnlyWhenViewerHasAgy_NamingAnt
 
   const withoutAgyCommand = showAll({ ...runningIn('agy'), claudeGpt: true });
   const inCodex = showAll({ ...runningIn('codex'), agy: true, claudeGpt: true });
+  const codexTitle = plain.button.title;
+  plain.button.click();
+  assert.deepEqual(asked, []);
+  plain.button.click();
+  await settled();
   const inAgy = showAll(withAgy);
   const agyTitle = plain.button.title;
   plain.button.click();
@@ -254,14 +259,15 @@ test('restartButton_Should_OfferPlainRestartForAgyOnlyWhenViewerHasAgy_NamingAnt
   const backToClaude = plain.button.title;
 
   assert.deepEqual(
-    { withoutAgyCommand, inCodex, inAgy, agyTitle, askingTitle, asked, backToClaude },
+    { withoutAgyCommand, inCodex, codexTitle, inAgy, agyTitle, askingTitle, asked, backToClaude },
     {
       withoutAgyCommand: ['hidden', 'hidden', 'hidden'],
-      inCodex: ['hidden', 'hidden', 'hidden'],
+      inCodex: ['Restart the session', 'hidden', 'hidden'],
+      codexTitle: 'Restart the session: Codex quits in its tab — its turn and background commands end — and resumes the session there',
       inAgy: ['Restart the session', 'hidden', 'hidden'],
       agyTitle: 'Restart the session: Antigravity CLI quits in its tab — its turn and background commands end — and resumes the session there',
       askingTitle: 'Press again to restart: Antigravity CLI quits in its tab — its turn and background commands end — and resumes the session there',
-      asked: ['as-it-ran'],
+      asked: ['as-it-ran', 'as-it-ran'],
       backToClaude: 'Restart the session: Claude Code quits in its tab — its turn and background commands end — and resumes the session there',
     },
   );

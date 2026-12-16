@@ -1,15 +1,34 @@
 // @ts-check
 // A process ended as its user would end it: asked to stop — SIGTERM, on which Claude Code ends itself; Windows ends it
 // outright — then waited for until it is gone.
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isRecord } from '../public/model/narrow.js';
 
+const execute = promisify(execFile);
+
+// On Windows the npm launcher can be the foreground process. Closing just that
+// process leaves its native Codex client reading from the same terminal.
+/** @param {number} pid */
+async function windowsCodexClient(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return undefined;
+  const query = `(Get-CimInstance Win32_Process -Filter "Name='codex.exe' AND (ProcessId=${pid} OR ParentProcessId=${pid})" -ErrorAction Stop).ProcessId`;
+  const result = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], { windowsHide: true, timeout: 10000 }).catch(() => undefined);
+  const clients = result?.stdout.trim().split(/\s+/).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0) ?? [];
+  if (clients.includes(pid)) return pid;
+  return clients.length === 1 ? clients[0] : undefined;
+}
+
 /**
- * @param {number} pid
+ * @param {number} foreground
  * @param {{ waitMs: number, stepMs: number }} pace — how long it is waited for at most, and how often it is looked at
+ * @param {'codex'} [client]
  * @returns {Promise<boolean>} — true once it is gone, one gone already too; false for one still there, or not ours
  */
-export async function endProcess(pid, { waitMs, stepMs }) {
+export async function endProcess(foreground, { waitMs, stepMs }, client) {
+  const pid = client === 'codex' && process.platform === 'win32' ? await windowsCodexClient(foreground) : foreground;
+  if (pid === undefined) return false;
   try {
     process.kill(pid);
   } catch (error) {

@@ -92,3 +92,35 @@ test('streamTranscript_Should_LetFileGo_When_PageCloses', async () => {
 
   assert.notEqual(after.generation, before.generation);
 });
+
+test('Codex reports the latest context window and token count alongside the live model without adding a chat entry', async () => {
+  const path = join(tempDir('ccw-codex-status-'), 'rollout.jsonl');
+  const live = { at: Date.parse(at) + 100, model: 'gpt-6-astra', effort: 'high' };
+  /** @param {number} tokens */
+  const usage = (tokens) => JSON.stringify({ type: 'event_msg', timestamp: at, payload: { type: 'token_count', info: {
+    total_token_usage: { total_tokens: 4400000 }, last_token_usage: { total_tokens: tokens, cached_input_tokens: 12000 }, model_context_window: 828400,
+  } } }) + '\n';
+  await writeFile(path, JSON.stringify({ type: 'turn_context', payload: { model: live.model } }) + '\n' + usage(136158));
+  const transcripts = createTranscriptCache({ maxFiles: 1, agentOf: () => 'codex' });
+  const controller = new AbortController();
+  /** @type {unknown[]} */
+  const statuses = [];
+  let polls = 0;
+  await streamTranscript({
+    locate: async () => path, running: async () => true, scope: 'main', imageUrl,
+    rewoundAt: async () => undefined, signal: controller.signal, pollMs: 1, transcripts, tail: 1, version: 'v1', from: undefined,
+    sessionStatus: async () => {
+      if (++polls === 2) await appendFile(path, usage(48000) + JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: null } }) + '\n');
+      if (polls === 3) controller.abort();
+      return live;
+    },
+    send(event, data) {
+      assert.notEqual(event, 'entries');
+      if (event === 'session-status') statuses.push(data);
+    },
+  });
+  assert.deepEqual(statuses, [
+    { ...live, contextTokens: 136158, contextWindow: 828400 },
+    { ...live, contextTokens: 48000, contextWindow: 828400 },
+  ]);
+});
