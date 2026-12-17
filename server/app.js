@@ -37,7 +37,7 @@ import { readCodexUsage } from './codex-usage.js';
 import { openJoined } from './joined.js';
 import { parseSteps } from '../public/model/dialog.js';
 import { vscodeFileAddress } from '../public/model/vscode.js';
-import { assetFile, folderFileAt, sandboxPolicy } from 'file-views/server';
+import { assetFile, folderFileAt, sandboxPolicy, scrollBridge } from 'file-views/server';
 import { editorImports, editorModuleFile, editorModuleFiles, editorModulesPrefix } from './editor-modules.js';
 import { createFileIcons, fileIconAnswer, fileIconsManifest, fileIconsPrefix } from './file-icons.js';
 import { createTextFile, fileAt, pinnableAt, readImageFile, readTextFile, saveTextFile, wholePath } from './files.js';
@@ -2450,7 +2450,8 @@ async function sendFileImage(url, response) {
  * A document drawn in the panel — a page, a PDF — and what it loads beside it: /api/folder/<folder>/<path from it>,
  * the folder's absolute path in base64url, so the page's relative addresses resolve inside it. A page comes in a
  * sandbox — also when opened by its address in a tab of its own — that runs no script; with ?scripts=1 it runs them,
- * in an origin of its own: then it cannot reach the viewer's page or read what the viewer sends.
+ * in an origin of its own: then it cannot reach the viewer's page or read what the viewer sends — nor can the viewer's
+ * page read it, so a script at its end tells the panel its height and its scroll.
  * @param {URL} url
  * @param {http.ServerResponse} response
  */
@@ -2467,16 +2468,19 @@ async function sendFolderFile(url, response) {
   }
   const outcome = await folderFileAt(folder, relative, { maxBytes: maxFolderFileBytes });
   if (!outcome.ok) return sendJson(response, outcome, folderFileRefusalStatus[outcome.error]);
+  const scripts = url.searchParams.get('scripts') === '1' ? 'on' : 'off';
+  const ending = Buffer.from(scripts === 'on' && outcome.mediaType === 'text/html' ? scrollBridge : '');
   response.writeHead(200, {
     'Content-Type': outcome.mediaType,
-    'Content-Length': outcome.size,
-    'Content-Security-Policy': sandboxPolicy(url.searchParams.get('scripts') === '1' ? 'on' : 'off'),
+    'Content-Length': outcome.size + ending.length,
+    'Content-Security-Policy': sandboxPolicy(scripts),
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   });
   createReadStream(outcome.path)
     .on('error', () => response.destroy())
-    .pipe(response);
+    .on('end', () => response.end(ending))
+    .pipe(response, { end: false });
 }
 
 const folderPrefix = '/api/folder/';

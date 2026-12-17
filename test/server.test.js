@@ -2399,6 +2399,26 @@ test('page_Should_GetEmojiPickerAndItsData_FromTheViewer', async (t) => {
   );
 });
 
+// A page with its scripts on is out of the panel's reach, so it is sent with a script of the viewer's at its end that
+// tells the panel its height and its scroll: the sheet on a phone grows the page's frame by it and scrolls it. A page
+// with its scripts off, and what a page loads beside it, come as they are
+test('folderFile_Should_SendPageWithScriptsOn_WithWhatTellsThePanelItsHeight', async (t) => {
+  const { root, base } = await withServer(t);
+  const site = join(root, 'site');
+  await mkdir(site);
+  await writeFile(join(site, 'page.html'), '<p>Привет</p>');
+  await writeFile(join(site, 'style.css'), 'p { color: red }');
+  const folder = Buffer.from(site).toString('base64url');
+  const sent = async (/** @type {string} */ file) => (await fetch(`${base}/api/folder/${folder}/${file}`)).text();
+
+  const scripted = await sent('page.html?scripts=1');
+
+  assert.deepEqual(
+    { page: scripted.slice(0, 13), tellsHeight: /<script>[^]*fileViews: 'height'[^]*<\/script>\s*$/.test(scripted), plain: await sent('page.html'), beside: await sent('style.css?scripts=1') },
+    { page: '<p>Привет</p>', tellsHeight: true, plain: '<p>Привет</p>', beside: 'p { color: red }' },
+  );
+});
+
 // A page drawn in the panel comes from its folder by the folder's name in the address, so what it loads beside it —
 // styles, pictures — comes from there too; it comes in a sandbox that runs no script unless asked, and then in an
 // origin of its own; nothing outside the folder is given
