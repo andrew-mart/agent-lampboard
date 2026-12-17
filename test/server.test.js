@@ -184,7 +184,7 @@ async function withServer(t, { hibernate, connectVoice, takenBack, refused, pale
   // tabs renamed and closed are recorded
   /** @type {string[][]} */
   const tabChanges = [];
-  /** @type {Pick<ReturnType<typeof import('../server/herdr-view.js').createHerdrView>, 'workspacesOf' | 'forkedFrom' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} */
+  /** @type {Pick<ReturnType<typeof import('../server/herdr-view.js').createHerdrView>, 'workspacesOf' | 'forkedFrom' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} */
   const herdrView = {
     forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
     workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
@@ -253,6 +253,10 @@ async function withServer(t, { hibernate, connectVoice, takenBack, refused, pale
     },
     showWorkspace: async (workspace) => {
       tabChanges.push(['show workspace', workspace]);
+      return { ok: true };
+    },
+    setTabLamps: async (tab, lamps) => {
+      tabChanges.push(['lamps', tab, lamps]);
       return { ok: true };
     },
     createTab: async (beside, start, label, folder) => {
@@ -503,6 +507,21 @@ test('workspaces_Should_PassHideAndShowFromViewerPage_And_RefuseWhatIsNoWorkspac
   assert.deepEqual(
     { replies: replies.map((reply) => [reply.status, reply.status === 200 ? JSON.parse(reply.body) : reply.body]), refused: strange.status, tabChanges },
     { replies: [[200, { ok: true }], [200, { ok: true }]], refused: 400, tabChanges: [['hide workspace', 'w1'], ['show workspace', 'w1']] },
+  );
+});
+
+// A tab's lamps are turned off from the page and on again; what is no tab, and what is neither on nor off, is refused
+test('tabs_Should_PassLampsTurnedOffAndOnFromViewerPage_And_RefuseWhatIsNeither', async (t) => {
+  const { port, tabChanges } = await withServer(t);
+  /** @param {unknown} change */
+  const asking = (change) => post(port, '/api/tab/lamps', pageHeaders(port), JSON.stringify(change));
+
+  const replies = [await asking({ tab: 'w1:t1', lamps: 'off' }), await asking({ tab: 'w1:t1', lamps: 'on' })];
+  const strange = [await asking({ tab: '../w1 x', lamps: 'off' }), await asking({ tab: 'w1:t1', lamps: 'dim' }), await asking({ tab: 'w1:t1' })];
+
+  assert.deepEqual(
+    { replies: replies.map((reply) => [reply.status, reply.status === 200 ? JSON.parse(reply.body) : reply.body]), refused: strange.map((reply) => reply.status), tabChanges },
+    { replies: [[200, { ok: true }], [200, { ok: true }]], refused: [400, 400, 400], tabChanges: [['lamps', 'w1:t1', 'off'], ['lamps', 'w1:t1', 'on']] },
   );
 });
 

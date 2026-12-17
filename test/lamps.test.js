@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { finishedAgents, groupLamp, keptLit, keepToggled, mergeSeen, paneLamp, parseSeen, seeOpened } from '../public/model/lamps.js';
+import { finishedAgents, groupLamp, keptLit, keepToggled, mergeSeen, paneLamp, parseSeen, seeOpened, withTabLampsOff } from '../public/model/lamps.js';
 
 /**
  * @param {import('../public/model/herdr.js').AgentStatus} status
@@ -66,6 +66,41 @@ test('keptLit_Should_KeepSeenAgentLitSteadily_UntilItChangesState', () => {
       seenInHerdr: ['kept', 'kept', 'kept'],
       workingAgain: ['working', 'working', 'working'],
       nextAnswerSeen: ['idle', 'idle', 'idle'],
+    },
+  );
+});
+
+// A tab whose user turned its lamps off shows none — working, asking, done, kept lit, on a call — and lights none of its
+// workspace's: that one's lamp is what its other tabs tell, the most urgent first, as herdr has it
+test('withTabLampsOff_Should_PutTabsLampsOut_AndLeaveWorkspacesToItsOtherTabs', () => {
+  const off = { lamps: /** @type {const} */ ('off') };
+  /** @param {string} id @param {import('../public/model/herdr.js').HerdrPane} one @param {{ lamps?: 'off' }} [lamps] */
+  const tabOf = (id, one, lamps = {}) => ({ id, number: 1, label: id, status: one.status, ...lamps, panes: [{ ...one, id: `${id}:p` }] });
+  /** @param {import('../public/model/herdr.js').AgentStatus} status — herdr's, for the workspace @param {readonly import('../public/model/herdr.js').HerdrTab[]} tabs */
+  const lampsOf = (status, tabs) => {
+    const [workspace] = withTabLampsOff({ herdr: true, workspaces: [{ id: 'w1', number: 1, label: 'web', status, activeTab: 'a', tabs }] }).workspaces;
+    assert.ok(workspace !== undefined);
+    const panes = workspace.tabs.flatMap((tab) => tab.panes);
+    return {
+      panes: panes.map((one) => paneLamp(one, new Map())),
+      tabs: workspace.tabs.map((tab) => groupLamp(tab.status, tab.panes, new Map())),
+      workspace: groupLamp(workspace.status, panes, new Map()),
+      voices: panes.map((one) => one.voice),
+    };
+  };
+
+  assert.deepEqual(
+    {
+      askingBesideWorking: lampsOf('blocked', [tabOf('a', pane('blocked', 1), off), tabOf('b', pane('idle', 2)), tabOf('c', pane('working', 3))]),
+      askingBesideDone: lampsOf('blocked', [tabOf('a', pane('blocked', 1), off), tabOf('b', pane('working', 2)), tabOf('c', pane('done', 3))]),
+      keptOnCallAlone: lampsOf('idle', [tabOf('a', { ...pane('idle', 1), kept: true, voice: 'live' }, off)]),
+      noneOff: lampsOf('blocked', [tabOf('a', { ...pane('blocked', 1), voice: 'muted' })]),
+    },
+    {
+      askingBesideWorking: { panes: ['idle', 'idle', 'working'], tabs: ['idle', 'idle', 'working'], workspace: 'working', voices: [undefined, undefined, undefined] },
+      askingBesideDone: { panes: ['idle', 'working', 'ready'], tabs: ['idle', 'working', 'ready'], workspace: 'ready', voices: [undefined, undefined, undefined] },
+      keptOnCallAlone: { panes: ['idle'], tabs: ['idle'], workspace: 'idle', voices: [undefined] },
+      noneOff: { panes: ['blocked'], tabs: ['blocked'], workspace: 'blocked', voices: ['muted'] },
     },
   );
 });

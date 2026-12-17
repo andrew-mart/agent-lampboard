@@ -1035,8 +1035,9 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
           idPrefix: idPrefixOf(tab),
           rename: (label) => renameTab(tab.id, label),
           close: () => closeTab(tab.id),
-          hiding: paneLamp(pane, seen) === 'idle' ? { way: 'hide', change: () => hidePane(pane.id), title: 'Hide until its agent changes state' } : undefined,
-          keep: { lit: () => keptLit(pane), toggle: () => keepLit(pane) },
+          // a lamp out may be one turned off, its agent at work: only an agent at rest is hidden
+          hiding: paneLamp(pane, seen) === 'idle' && (pane.status === 'idle' || pane.status === 'done') ? { way: 'hide', change: () => hidePane(pane.id), title: 'Hide until its agent changes state' } : undefined,
+          keep: pane.lamps === 'off' ? undefined : { lit: () => keptLit(pane), toggle: () => keepLit(pane) },
           names: 'Name its tab',
           closes: 'Close its tab: what runs in it stops',
         });
@@ -1052,10 +1053,10 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
 }
 
 /**
- * @typedef {{ keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, rename: (tabId: string, label: string) => Promise<import('../model/herdr.js').TabChange>, close: (tabId: string) => Promise<import('../model/herdr.js').TabChange>, move: (tabId: string, place: number) => Promise<import('../model/herdr.js').TabChange>, open: (target: string) => void, create: (besideTab: string, start: import('../model/herdr.js').TabStart, label: string | undefined, folder: string | undefined) => Promise<import('../model/herdr.js').NewTab>, duplicate: (tabId: string) => Promise<import('../model/herdr.js').NewTab>, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, corner: HTMLElement, recentIcons: () => readonly string[], moveToWorkspace: (tabId: string, workspaceId: string) => Promise<TabChange>, elementAt: (x: number, y: number) => Element | undefined, folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator }} TabActions
+ * @typedef {{ keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, rename: (tabId: string, label: string) => Promise<import('../model/herdr.js').TabChange>, close: (tabId: string) => Promise<import('../model/herdr.js').TabChange>, setLamps: (tabId: string, lamps: 'on' | 'off') => Promise<import('../model/herdr.js').TabChange>, move: (tabId: string, place: number) => Promise<import('../model/herdr.js').TabChange>, open: (target: string) => void, create: (besideTab: string, start: import('../model/herdr.js').TabStart, label: string | undefined, folder: string | undefined) => Promise<import('../model/herdr.js').NewTab>, duplicate: (tabId: string) => Promise<import('../model/herdr.js').NewTab>, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, corner: HTMLElement, recentIcons: () => readonly string[], moveToWorkspace: (tabId: string, workspaceId: string) => Promise<TabChange>, elementAt: (x: number, y: number) => Element | undefined, folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator }} TabActions
  *   — keptLit: whether an agent is kept lit to come back to now; keepLit: it marked so, or its mark taken off
- *   (model/lamps.js); rename, close, move, create and duplicate resolve once the page shows the change; move: to a
- *   place between the tabs as they stand, 0 before the first; duplicate: a copy of the tab, the session in it forked;
+ *   (model/lamps.js); rename, close, setLamps, move, create and duplicate resolve once the page shows the change;
+ *   setLamps: all the tab's lamps turned off, or on again; move: to a place between the tabs as they stand, 0 before the first; duplicate: a copy of the tab, the session in it forked;
  *   open goes to a page address; renameWorkspace, setWorkspaceIcon and iconTags: the workspace's icon picked from the
  *   bar's head; corner: what stands at the bar's right end, after the tabs — how busy the computer is; moveToWorkspace: a
  *   tab dragged off the bar onto another workspace's row in the sidebar goes there, resolved once the page shows it;
@@ -1066,14 +1067,14 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
 
 /**
  * The tabs of the open session's or terminal's herdr workspace, above it. A second click on the open tab shows its
- * buttons: its agent's lamp can be kept lit to come back to, its icon picked at once, it can be named — a tab nobody
- * named goes by its number — duplicated, a new tab opened beside it, as "+" opens one, and it can be closed, which
+ * buttons: its agent's lamp can be kept lit to come back to, all its lamps turned off, its icon picked at once, it can
+ * be named — a tab nobody named goes by its number — duplicated, a new tab opened beside it, as "+" opens one, and it can be closed, which
  * stops what runs in it, so closing asks first; the page then stays in the
  * workspace, on the tab after the closed one, or before it when it was the last. "+" opens a tab beside the open one —
  * a terminal, or Claude Code — and the page goes to it.
  * @param {TabActions} actions
  */
-export function createTabBar({ keptLit, keepLit, rename, close, move, open, create, duplicate, renameWorkspace, setWorkspaceIcon, iconTags, corner, recentIcons, moveToWorkspace, elementAt, folders, foldersThere, foldersOnDisk, separator }) {
+export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, open, create, duplicate, renameWorkspace, setWorkspaceIcon, iconTags, corner, recentIcons, moveToWorkspace, elementAt, folders, foldersThere, foldersOnDisk, separator }) {
   /** How long each tab has been at work: its robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   const element = h('nav', { className: 'herdr-tab-bar', attrs: { 'aria-label': 'herdr tabs', hidden: '' } });
@@ -1226,6 +1227,22 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
       show();
     });
     return button;
+  };
+
+  /**
+   * All the tab's lamps turned off, or on again: the bar, drawn anew with them so, names its button by what it does then;
+   * not done, it is told beside the tab's buttons.
+   * @param {HTMLButtonElement} button
+   * @param {HTMLElement} actions
+   * @param {import('../model/herdr.js').HerdrTab} tab
+   */
+  const turnLamps = (button, actions, tab) => {
+    button.disabled = true;
+    void setLamps(tab.id, tab.lamps === 'off' ? 'on' : 'off').then((outcome) => {
+      button.disabled = false;
+      actions.querySelector('.herdr-tab-lamps-failed')?.remove();
+      if (!outcome.ok) actions.append(h('span', { className: 'herdr-tab-lamps-failed', text: 'Its lamps stayed as they were.' }));
+    });
   };
 
   /**
@@ -1568,9 +1585,12 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
         const duplicating = tabMenuItem({ className: 'herdr-tab-duplicate', glyph: icon('duplicate'), name: 'Duplicate', label: 'Duplicate this tab', title: 'Duplicate this tab: its session forked into a new one', key: undefined });
         const addingHere = tabMenuItem({ className: 'herdr-tab-add', glyph: icon('plus'), name: 'New tab beside', label: 'New tab beside this one', title: 'New tab beside this one (Alt+T)', key: 'Alt+T' });
         const closing = tabMenuItem({ className: 'herdr-tab-close', glyph: icon('cross'), name: 'Close', label: 'Close this tab', title: 'Close this tab: what runs in it stops, once confirmed', key: undefined });
-        // its agent kept lit to come back to — none for a tab with no agent in it
-        const agent = agentPaneOf(tab);
-        const actions = h('div', { className: 'herdr-tab-actions', attrs: { role: 'menu', 'aria-label': 'This tab' } }, [...(agent === undefined ? [] : [keepButton(agent)]), picking, naming, duplicating, addingHere, closing]);
+        const lampsOff = tab.lamps === 'off';
+        const lampsTitle = lampsOff ? 'Turn its lamps on again' : 'Turn all its lamps off, whatever its agent does: out here, in the lists and for its workspace, until turned on again';
+        const turningLamps = tabMenuItem({ className: 'herdr-tab-lamps', glyph: icon(lampsOff ? 'lamp' : 'lamp-off'), name: lampsOff ? 'Turn its lamps on' : 'Turn its lamps off', label: lampsTitle, title: lampsTitle, key: undefined });
+        // its agent kept lit to come back to — none for a tab with no agent in it, or with its lamps off
+        const agent = lampsOff ? undefined : agentPaneOf(tab);
+        const actions = h('div', { className: 'herdr-tab-actions', attrs: { role: 'menu', 'aria-label': 'This tab' } }, [...(agent === undefined ? [] : [keepButton(agent)]), turningLamps, picking, naming, duplicating, addingHere, closing]);
         actions.hidden = buttonsOf !== tab.id;
         buttonsPopup = { tabId: tab.id, chip, popup: actions };
         popups.push(actions);
@@ -1580,6 +1600,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
           if (!busy) showButtons(buttonsOf === tab.id ? undefined : tab.id);
         });
         nameOpen = () => startNaming(actions, tab, givenName(place.workspace, tab));
+        turningLamps.addEventListener('click', () => turnLamps(turningLamps, actions, tab));
         naming.addEventListener('click', nameOpen);
         picking.addEventListener('click', () => startPickingIcon(picking, actions, place.workspace, tab));
         duplicating.addEventListener('click', () => startDuplicating(duplicating, actions, tab));

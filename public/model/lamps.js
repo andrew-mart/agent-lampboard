@@ -2,7 +2,7 @@
 // The lamp beside an agent in herdr's list: working, waiting for its user, ready — it finished, and its answer is not
 // seen yet — or out. An answer is seen once its session, or its terminal, is opened in the page while the agent is
 // done — on any device: the viewer keeps what each page saw. The next answer lights the lamp again. An agent its user keeps lit to come back to stays ready though seen, until the mark is
-// taken off or the agent changes state (keptLit).
+// taken off or the agent changes state (keptLit). A tab's lamps are all out while its user has them off (withTabLampsOff).
 
 /**
  * @typedef {'working' | 'blocked' | 'ready' | 'kept' | 'idle' | 'unknown'} Lamp — kept: kept lit to come back to, its
@@ -26,6 +26,7 @@ function answerId(pane) {
  * @returns {Lamp}
  */
 export function paneLamp(pane, seen) {
+  if (pane.lamps === 'off') return 'idle';
   if (pane.status === 'done' && seen.get(pane.id) !== answerId(pane)) return 'ready';
   if (pane.status !== 'done' && pane.status !== 'idle') return pane.status;
   return pane.kept === true ? 'kept' : 'idle';
@@ -124,6 +125,30 @@ export function keptLit(layout, kept) {
   /** @param {import('./herdr.js').HerdrTab} tab */
   const litTab = (tab) => (tab.panes.some((pane) => lit.has(pane.id)) ? { ...tab, panes: tab.panes.map((pane) => (lit.has(pane.id) ? { ...pane, kept: /** @type {const} */ (true) } : pane)) } : tab);
   return { ...layout, workspaces: layout.workspaces.map((workspace) => ({ ...workspace, tabs: workspace.tabs.map(litTab) })) };
+}
+
+/** herdr's statuses, the most urgent first: a workspace has that of its most urgent agent. */
+/** @type {readonly import('./herdr.js').AgentStatus[]} */
+const byUrgency = ['blocked', 'done', 'working', 'idle', 'unknown'];
+
+/**
+ * herdr's layout as the lamps show it: a tab whose user turned its lamps off shows none, a call's neither, and its
+ * workspace's lamp tells of the other tabs alone. The agents' own statuses stay as they are. Given last, after what is
+ * kept lit and the calls are marked.
+ * @param {import('./herdr.js').HerdrLayout} layout
+ * @returns {import('./herdr.js').HerdrLayout}
+ */
+export function withTabLampsOff(layout) {
+  /** @param {import('./herdr.js').HerdrTab} tab @returns {import('./herdr.js').HerdrTab} */
+  const unlit = (tab) => ({ ...tab, status: 'idle', panes: tab.panes.map(({ voice, ...pane }) => ({ ...pane, lamps: 'off' })) });
+  return {
+    ...layout,
+    workspaces: layout.workspaces.map((workspace) => {
+      if (!workspace.tabs.some((tab) => tab.lamps === 'off')) return workspace;
+      const tabs = workspace.tabs.map((tab) => (tab.lamps === 'off' ? unlit(tab) : tab));
+      return { ...workspace, status: byUrgency.find((status) => tabs.some((tab) => tab.status === status)) ?? workspace.status, tabs };
+    }),
+  };
 }
 
 /**

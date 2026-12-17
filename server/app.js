@@ -330,7 +330,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
  * @typedef {{ index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, chatgptUsage: ReadUsage, agyUsage: ReadUsage, hibernate: Hibernate | undefined, codexModels: ReadCodexModels, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, agyCompact: import('./agy-compact.js').AgyCompact, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, seen: Seen, kept: Kept, diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
  *   instance: this run of the viewer, told apart from any other — see /api/machine; vscode: VS Code's web server
  *   behind /vscode/, none when the viewer runs none
- * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
+ * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
  * @typedef {Pick<ReturnType<typeof import('./terminal.js').createTerminals>, 'stream' | 'type'>} Terminals
  * @typedef {ReturnType<typeof import('./uploads.js').createUploads>} Uploads
  * @typedef {ReturnType<typeof import('./prompt-files.js').createPromptFiles>} PromptFiles
@@ -747,6 +747,7 @@ async function handleWrite(deps, url, request, response) {
   if (url.pathname === '/api/tab/focus') return focusTab(deps, body, response);
   if (url.pathname === '/api/tab/move') return moveTab(deps, body, response);
   if (url.pathname === '/api/tab/to-workspace') return moveTabToWorkspace(deps, body, response);
+  if (url.pathname === '/api/tab/lamps') return setTabLamps(deps, body, response);
   if (url.pathname === '/api/tab/new') return newTab(deps, body, response);
   if (url.pathname === '/api/tab/duplicate') return duplicateTab(deps, body, response);
   if (url.pathname === '/api/tab/continue') return continueTab(deps, body, response);
@@ -1070,6 +1071,22 @@ async function closeTab(deps, body, response) {
     return;
   }
   return sendJson(response, await deps.herdrView.closeTab(tab));
+}
+
+/**
+ * A herdr tab's lamps turned off in the page, or on again, from its tab bar.
+ * @param {Deps} deps
+ * @param {unknown} body — { tab, lamps }: lamps — 'on' or 'off'
+ * @param {http.ServerResponse} response
+ */
+async function setTabLamps(deps, body, response) {
+  const tab = tabOf(body);
+  const lamps = isRecord(body) && (body.lamps === 'on' || body.lamps === 'off') ? body.lamps : undefined;
+  if (tab === undefined || lamps === undefined) {
+    response.writeHead(400).end('Bad tab lamps');
+    return;
+  }
+  return sendJson(response, await deps.herdrView.setTabLamps(tab, lamps));
 }
 
 /**

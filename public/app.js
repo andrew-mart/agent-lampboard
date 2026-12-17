@@ -37,7 +37,7 @@ import { createPhraseCount, parsePhrases } from './model/phrases.js';
 import { createHerdrSidebar, createTabBar } from './view/herdr-panel.js';
 import { createSystemMeters } from './view/system-meters.js';
 import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js';
-import { finishedAgents, keepToggled, keptLit, keptNow, mergeSeen, parseSeen, seeOpened } from './model/lamps.js';
+import { finishedAgents, keepToggled, keptLit, keptNow, mergeSeen, parseSeen, seeOpened, withTabLampsOff } from './model/lamps.js';
 import { createChime } from './view/chime.js';
 import { noteFilePath, parseFileCreated } from './model/notes.js';
 import { createSeenStore, tellSeen } from './view/seen-store.js';
@@ -522,11 +522,16 @@ function createPage() {
   /** What herdr shows (server/herdr-view.js): the sidebar's herdr mode and the tabs above the open session. */
   /** @type {import('./model/herdr.js').HerdrLayout} */
   let herdrLayout = { herdr: false, workspaces: [] };
+  /**
+   * What herdr shows with its lamps as the page lights them: the agents kept lit and the calls marked, all out in a tab
+   * whose lamps are off.
+   */
+  const litLayout = () => withTabLampsOff(voices.withLamps(keptLit(herdrLayout, keptPanes)));
   /** The sessions and terminals opened, the latest first, kept by the browser: Ctrl+Tab switches among their tabs. */
   let recentTabs = recentOpened();
   const tabSwitcher = createTabSwitcher({
-    // the agents kept lit show their lamps lit, as in the session list
-    entries: () => switcherEntries(recentTabs, voices.withLamps(keptLit(herdrLayout, keptPanes))),
+    // the lamps as in the session list
+    entries: () => switcherEntries(recentTabs, litLayout()),
     open: (place) => {
       // as the page goes anywhere: in the iPhone's home-screen app adding nothing to go back to (page-address.js)
       address.go(place.kind === 'session' ? `#/${place.id}` : `#/pane/${place.id}`);
@@ -641,6 +646,12 @@ function createPage() {
     keepLit: (pane) => page.toggleKept(pane),
     rename: (tab, label) => changeTab('/api/tab/rename', { tab, label }),
     close: (tab) => changeTab('/api/tab/close', { tab }),
+    setLamps: async (tab, lamps) => {
+      const outcome = await changeTab('/api/tab/lamps', { tab, lamps });
+      // the robots of the sessions' own list go out with them, or come back
+      if (outcome.ok) renderList();
+      return outcome;
+    },
     move: (tab, place) => changeTab('/api/tab/move', { tab, place }),
     open: (target) => {
       address.go(target);
@@ -754,7 +765,8 @@ function createPage() {
     const title = session.title ?? 'Untitled';
     const folder = folderName(session.cwd ?? session.project);
     const ago = formatAgo(session.activeAt, now);
-    const active = now - session.activeAt < activeMs;
+    // its robot is a lamp too: out while its tab's lamps are off
+    const active = now - session.activeAt < activeMs && placeOf(herdrLayout, { kind: 'session', id: session.id })?.tab.lamps !== 'off';
     // Offline, a session with no saved copy cannot be read.
     const unavailable = !connection.online() && !savedMarks.has(session.id);
     const selected = session.id === current?.id;
@@ -1795,7 +1807,7 @@ function createPage() {
         seenAnswers.set(seen);
       }
       // the agents kept lit to come back to show their lamps lit, though their answers were seen
-      const lit = voices.withLamps(keptLit(herdrLayout, keptPanes));
+      const lit = litLayout();
       if (mode === 'herdr') herdrSidebar.render(lit, opened, search.value, seenAnswers.get());
       current?.showHerdr();
       tabBar.render(lit, opened, seenAnswers.get());
@@ -1863,7 +1875,8 @@ function createPage() {
       const opened = openedAt(location.hash);
       const place = opened === undefined ? undefined : placeOf(herdrLayout, opened);
       const pane = place?.tab.panes.find((one) => (opened?.kind === 'session' ? one.session === opened.id : one.id === opened?.id));
-      if (pane !== undefined) this.toggleKept(pane);
+      // a tab whose lamps are off has none to keep lit
+      if (pane !== undefined && place?.tab.lamps !== 'off') this.toggleKept(pane);
     },
     /**
      * A note kept in the dock from before a reload, opened again: in the session open now if its desk holds it, else in
@@ -2901,11 +2914,11 @@ function typedFolders() {
 }
 
 /**
- * A herdr tab or workspace named or closed — or a workspace's icon picked, an idle session hidden, the hidden shown again,
- * herdr taken to a tab — from the tab bar, the sidebar or over a session; once done the page looks at herdr again, so the
- * change shows at once.
- * @param {'/api/tab/rename' | '/api/tab/close' | '/api/tab/focus' | '/api/tab/move' | '/api/tab/continue' | '/api/workspace/rename' | '/api/workspace/close' | '/api/workspace/hide' | '/api/workspace/show' | '/api/workspace/icon' | '/api/herdr/hide' | '/api/herdr/show' | '/api/session/restart' | '/api/session/exit'} path
- * @param {{ tab: string, label?: string } | { tab: string, place: number } | { workspace: string, label?: string } | { workspace: string, icon: string | null } | { pane: string } | { session: string, variables: 'none' | 'given', launcher: import('./model/herdr.js').RestartLauncher, compactAt?: string | null } | { session: string } | Record<string, never>} change
+ * A herdr tab or workspace named or closed — or a tab's lamps turned off, a workspace's icon picked, an idle session
+ * hidden, the hidden shown again, herdr taken to a tab — from the tab bar, the sidebar or over a session; once done the
+ * page looks at herdr again, so the change shows at once.
+ * @param {'/api/tab/rename' | '/api/tab/close' | '/api/tab/focus' | '/api/tab/move' | '/api/tab/lamps' | '/api/tab/continue' | '/api/workspace/rename' | '/api/workspace/close' | '/api/workspace/hide' | '/api/workspace/show' | '/api/workspace/icon' | '/api/herdr/hide' | '/api/herdr/show' | '/api/session/restart' | '/api/session/exit'} path
+ * @param {{ tab: string, label?: string } | { tab: string, place: number } | { tab: string, lamps: 'on' | 'off' } | { workspace: string, label?: string } | { workspace: string, icon: string | null } | { pane: string } | { session: string, variables: 'none' | 'given', launcher: import('./model/herdr.js').RestartLauncher, compactAt?: string | null } | { session: string } | Record<string, never>} change
  *   — an icon: one of Lucide's, kept for the workspace; null: none
  * @returns {Promise<import('./model/herdr.js').TabChange>}
  */

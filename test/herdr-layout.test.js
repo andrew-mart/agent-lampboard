@@ -186,7 +186,7 @@ test('workspacesShown_Should_LeaveHiddenWorkspacesOut_UnlessOneOfTheirAgentsWait
 // The page reads /api/herdr at its boundary: what does not fit the contract is left out, not guessed
 test('parseHerdrLayout_Should_KeepWhatFitsContract_AndDropTheRest', () => {
   /** @type {import('../public/model/herdr.js').HerdrWorkspace} */
-  const hiddenNotebook = { ...notebook, hidden: true };
+  const hiddenNotebook = { ...notebook, hidden: true, tabs: notebook.tabs.map((tab) => ({ ...tab, lamps: 'off' })) };
   const reply = JSON.parse(JSON.stringify({ herdr: true, workspaces: [tripPlans, hiddenNotebook, { id: 'broken' }] }));
 
   assert.deepEqual(parseHerdrLayout(reply), { herdr: true, workspaces: [tripPlans, hiddenNotebook] });

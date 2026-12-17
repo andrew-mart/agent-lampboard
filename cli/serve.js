@@ -33,6 +33,7 @@ import { connectCodex } from '../server/codex-connection.js';
 import { createCodexModels, createCodexScreenStatus } from '../server/codex-status.js';
 import { createHiddenPanes } from '../server/hidden-panes.js';
 import { createHiddenWorkspaces } from '../server/hidden-workspaces.js';
+import { createUnlitTabs } from '../server/unlit-tabs.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { agyProcessesAmong, agyStartedSessions, createAgyCheck, createAgyProcesses, processAlive, readAgyQueuedMode } from '../server/agy-live.js';
 import { createAgyModels, readAgyModelsOutput } from '../server/agy-models.js';
@@ -53,8 +54,8 @@ import { endProcess } from '../server/end-process.js';
 /**
  * The viewer's settings and log folder: the remembered herdr (herdr.json), bookmarks of all sessions (bookmarks.json),
  * the herdr workspaces of sessions seen running (workspaces.json), the herdr panes hidden from the page's list until
- * their agents change state (hidden-panes.json), images attached to prompts (uploads/), the background
- * server log (server.log), the account's usage a statusline drops in (rate-limits.json, see the README), what
+ * their agents change state (hidden-panes.json), the herdr tabs whose lamps are off (unlit-tabs.json), images attached to
+ * prompts (uploads/), the background server log (server.log), the account's usage a statusline drops in (rate-limits.json, see the README), what
  * Antigravity CLI gave its status line last, which that drops in (agy-statusline.json, likewise).
  */
 /**
@@ -137,7 +138,7 @@ export async function serve({ port, about, hibernate, palette, publicAddresses, 
   const icons = createWorkspaceIcons({ file: join(stateDir, 'workspace-icons.json'), random: Math.random });
   // where each agy session compacts, set in the page: herdr's view starts agy so, the page sets it through the server
   const agyCompact = createAgyCompactFile(join(stateDir, 'agy-compact.json'));
-  const herdrView = createHerdrView({ herdr: run, readRecords, codexThreads: codexThreads.open, icons, hidden: createHiddenPanes(join(stateDir, 'hidden-panes.json')), hiddenWorkspaces: createHiddenWorkspaces(join(stateDir, 'hidden-workspaces.json')), file: join(stateDir, 'workspaces.json'), refreshMs: herdrRefreshMs, trust: claudeTrustPace, claudeCommand, claudeGptCommand, claudeModelOf: createClaudeModels(index.find), codexCommand, agyCommand: agyHere ? agyCommand : undefined, agyRuns: agyProcesses.open, listed: () => index.list(), agySeen: agyCheck.vouch, restart: { env: restartEnv, shell: process.platform === 'win32' ? 'powershell' : 'posix', endProcess: (pid, client) => endProcess(pid, claudeEndPace, client) }, recentIcons: createRecentIconsFile(join(stateDir, 'recent-icons.json')), agyCompact });
+  const herdrView = createHerdrView({ herdr: run, readRecords, codexThreads: codexThreads.open, icons, hidden: createHiddenPanes(join(stateDir, 'hidden-panes.json')), hiddenWorkspaces: createHiddenWorkspaces(join(stateDir, 'hidden-workspaces.json')), unlitTabs: createUnlitTabs(join(stateDir, 'unlit-tabs.json')), file: join(stateDir, 'workspaces.json'), refreshMs: herdrRefreshMs, trust: claudeTrustPace, claudeCommand, claudeGptCommand, claudeModelOf: createClaudeModels(index.find), codexCommand, agyCommand: agyHere ? agyCommand : undefined, agyRuns: agyProcesses.open, listed: () => index.list(), agySeen: agyCheck.vouch, restart: { env: restartEnv, shell: process.platform === 'win32' ? 'powershell' : 'posix', endProcess: (pid, client) => endProcess(pid, claudeEndPace, client) }, recentIcons: createRecentIconsFile(join(stateDir, 'recent-icons.json')), agyCompact });
   // the notes and files pinned for a piece of work, on desks in the folders worked in (desks.js): a session's is its herdr
   // workspace's, else the one of the folder it started in — Codex's, the folder it runs in
   const deskFiles = createDeskFiles();

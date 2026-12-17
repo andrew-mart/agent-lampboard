@@ -1390,6 +1390,7 @@ button {
 }
 
 .herdr-tab-actions .herdr-tab-duplicate-failed,
+.herdr-tab-actions .herdr-tab-lamps-failed,
 .herdr-tab-actions .herdr-tab-icon-failed {
   align-self: stretch;
   margin: 4px 10px;

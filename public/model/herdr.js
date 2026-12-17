@@ -9,16 +9,17 @@ import { isRecord, text } from './narrow.js';
  * @typedef {'idle' | 'working' | 'blocked' | 'done' | 'unknown'} AgentStatus
  * @typedef {'live' | 'muted'} VoiceState
  * @typedef {{ cols: number, rows: number }} PaneSize
- * @typedef {{ id: string, agent: string | undefined, status: AgentStatus, title: string | undefined, session: string | undefined, folder?: string, size: PaneSize | undefined, activity: number | undefined, completedAt?: number, hidden?: true, kept?: true, voice?: VoiceState }} HerdrPane
+ * @typedef {{ id: string, agent: string | undefined, status: AgentStatus, title: string | undefined, session: string | undefined, folder?: string, size: PaneSize | undefined, activity: number | undefined, completedAt?: number, hidden?: true, kept?: true, voice?: VoiceState, lamps?: 'off' }} HerdrPane
  *   agent: the coding agent herdr recognized there (claude, codex, …); session: the Claude Code session it runs;
  *   completedAt: the time of Codex's finished reply, independent of the pane's sort order.
  *   voice: this page's connected microphone state, independent of the agent status.
  *   folder: the pane's own folder in a split tab; the first pane's folder is on the tab.
  *   size: its terminal's, in columns and rows; activity: when its agent changed state last, in herdr's count — the
  *   larger, the more recent; hidden: its user hid it from the sidebar's list while idle, its agent not changed state
- *   since; kept: kept lit to come back to (lamps.js: keptLit), the page's own mark — herdr has none
- * @typedef {{ id: string, number: number, label: string, status: AgentStatus, folder?: string, panes: readonly HerdrPane[] }} HerdrTab
- *   folder: the one its first pane is in, as herdr tells it
+ *   since; kept: kept lit to come back to (lamps.js: keptLit), the page's own mark — herdr has none; lamps: those of its
+ *   tab turned off, as the page marks it to draw (lamps.js: withTabLampsOff)
+ * @typedef {{ id: string, number: number, label: string, status: AgentStatus, folder?: string, lamps?: 'off', panes: readonly HerdrPane[] }} HerdrTab
+ *   folder: the one its first pane is in, as herdr tells it; lamps: its user turned its lamps off (server/unlit-tabs.js)
  * @typedef {{ id: string, number: number, label: string, icon?: string | undefined, status: AgentStatus, activeTab: string | undefined, hidden?: true, tabs: readonly HerdrTab[] }} HerdrWorkspace
  *   icon: the emoji it is marked with (server/workspace-icons.js); hidden: its user hid it from the sidebar's list, to
  *   keep it open out of the way (server/hidden-workspaces.js)
@@ -258,7 +259,7 @@ function parseTab(raw) {
   const status = statuses.find((known) => known === raw.status);
   if (id === undefined || label === undefined || typeof raw.number !== 'number' || status === undefined || !Array.isArray(raw.panes)) return [];
   const folder = text(raw.folder);
-  return [{ id, number: raw.number, label, status, ...(folder === undefined ? {} : { folder }), panes: raw.panes.filter(isRecord).flatMap(parsePane) }];
+  return [{ id, number: raw.number, label, status, ...(folder === undefined ? {} : { folder }), ...(raw.lamps === 'off' ? { lamps: /** @type {const} */ ('off') } : {}), panes: raw.panes.filter(isRecord).flatMap(parsePane) }];
 }
 
 /**

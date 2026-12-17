@@ -7,6 +7,7 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
 const { createHerdrSidebar, createTabBar } = await import('../public/view/herdr-panel.js');
 const { workspaceIcons } = await import('../public/model/tab-icon.js');
+const { withTabLampsOff } = await import('../public/model/lamps.js');
 // jsdom lays nothing out, so it has no scrolling; the tab bar scrolls the open tab into view
 window.HTMLElement.prototype.scrollIntoView = () => undefined;
 // nor media queries; the icon picker paints every emoji in the page's theme as it opens
@@ -153,13 +154,13 @@ test('tabNaming_Should_StartFromEmptyBox_ForUnnamedTabMovedElsewhere', () => {
  * opens as w2:p9.
  * @param {string} [session]
  * @param {import('../public/model/herdr.js').HerdrWorkspace} [workspace]
- * @param {{ copies: boolean, corner?: HTMLElement, recent?: readonly string[], elementAt?: (x: number, y: number) => Element | undefined, folders?: readonly string[], foldersThere?: boolean }} [herdr]
+ * @param {{ copies: boolean, corner?: HTMLElement, recent?: readonly string[], elementAt?: (x: number, y: number) => Element | undefined, folders?: readonly string[], foldersThere?: boolean, lampsTurn?: boolean }} [herdr]
  *   - copies: herdr opens a tab's copy, as w2:p8; it does unless told; corner: what stands at the bar's end; recent: the
  *   icons put on tabs and workspaces last — none, unless told; elementAt: what the page shows at a point — nothing, unless
  *   told; folders: the folders worked in — none, unless told; foldersThere: whether a folder asked of a new tab is there
- *   — it is, unless told
+ *   — it is, unless told; lampsTurn: whether a tab's lamps turn off and on as asked — they do, unless told
  */
-function barAboveSession(session = 's1', workspace = web, { copies, corner = document.createElement('div'), recent = [], elementAt = () => undefined, folders = [], foldersThere = true } = { copies: true }) {
+function barAboveSession(session = 's1', workspace = web, { copies, corner = document.createElement('div'), recent = [], elementAt = () => undefined, folders = [], foldersThere = true, lampsTurn = true } = { copies: true }) {
   /** @type {(string | undefined)[][]} */
   const asked = [];
   /** The panes whose agents are kept lit. */
@@ -193,6 +194,10 @@ function barAboveSession(session = 's1', workspace = web, { copies, corner = doc
     close: async (tab) => {
       asked.push(['close', tab]);
       return { ok: true };
+    },
+    setLamps: async (tab, lamps) => {
+      asked.push(['lamps', tab, lamps]);
+      return lampsTurn ? { ok: true } : { ok: false, error: 'failed' };
     },
     move: async (tab, place) => {
       asked.push(['move', tab, String(place)]);
@@ -426,7 +431,7 @@ test('tabBar_Should_AskClosing_InTheCloseItemsPlace_TheOtherItemsStaying', () =>
       shown: popup instanceof window.HTMLElement && !popup.hidden,
       items: [...(popup?.children ?? [])].map((child) => (child.querySelector('.herdr-tab-confirm-close') !== null ? 'question' : child.classList[1])),
     },
-    { shown: true, items: ['herdr-tab-keep', 'herdr-tab-icon-pick', 'herdr-tab-rename', 'herdr-tab-duplicate', 'herdr-tab-add', 'question'] },
+    { shown: true, items: ['herdr-tab-keep', 'herdr-tab-lamps', 'herdr-tab-icon-pick', 'herdr-tab-rename', 'herdr-tab-duplicate', 'herdr-tab-add', 'question'] },
   );
 });
 
@@ -525,6 +530,7 @@ test('tabBar_Should_ShowOpenTabsButtons_InPopupUnderIt_WhenItIsClickedAgain', ()
         inStrip: false,
         named: [
           ['Keep its lamp lit', 'Ctrl+Q'],
+          ['Turn its lamps off', undefined],
           ['Icon', undefined],
           ['Rename', 'F2'],
           ['Duplicate', undefined],
@@ -556,6 +562,47 @@ test('tabBar_Should_KeepOpenTabsAgentLit_FromItsButtons', () => {
   click('.herdr-chip.selected');
 
   assert.deepEqual({ asked, lit, out, inShell: keep() }, { asked: [['keep', 'w2:p3'], ['keep', 'w2:p3']], lit: 'true', out: 'false', inShell: null });
+});
+
+/** web with the lamps of its tab notes off, as the page draws it, and its agent at work. */
+const webNotesUnlit = withTabLampsOff({
+  herdr: true,
+  workspaces: [{ ...web, tabs: web.tabs.map((tab) => (tab.id === 'w2:t3' ? { ...tab, lamps: 'off', status: 'working', panes: [paneOf({ id: 'w2:p3', session: 's3', status: 'working', activity: 1 })] } : tab)) }],
+});
+
+// The open tab's buttons turn all its lamps off, and, off, on again; off, they offer no lamp to keep lit. A terminal's
+// tab has them too: an agent may start in it
+test('tabBar_Should_TurnOpenTabsLampsOffAndOn_FromItsButtons', async () => {
+  const { bar, asked, click } = barAboveSession('s3');
+  const named = () => bar.element.querySelector('.herdr-tab-lamps .herdr-tab-item-name')?.textContent;
+
+  click('.herdr-chip.selected');
+  const lit = named();
+  click('.herdr-tab-lamps');
+  await settled();
+  bar.render(webNotesUnlit, { kind: 'session', id: 's3' }, new Map());
+  const off = { named: named(), keep: bar.element.querySelector('.herdr-tab-keep'), lamp: bar.element.querySelector('.herdr-chip.selected .herdr-status')?.getAttribute('data-status') };
+  click('.herdr-tab-lamps');
+  await settled();
+  const shell = { ...web, id: 'w5', activeTab: 'w5:t1', tabs: [{ id: 'w5:t1', number: 1, label: 'shell', status: /** @type {const} */ ('unknown'), panes: [paneOf({ id: 'w5:p1', agent: undefined, status: 'unknown' })] }] };
+  bar.render({ herdr: true, workspaces: [shell] }, { kind: 'pane', id: 'w5:p1' }, new Map());
+
+  assert.deepEqual({ lit, off, inShell: named(), asked }, { lit: 'Turn its lamps off', off: { named: 'Turn its lamps on', keep: null, lamp: 'idle' }, inShell: 'Turn its lamps off', asked: [['lamps', 'w2:t3', 'off'], ['lamps', 'w2:t3', 'on']] });
+});
+
+// Lamps the viewer did not turn off — out of reach — are told of beside the tab's buttons, to be asked for again
+test('tabBar_Should_TellLampsNotTurnedOff', async () => {
+  const { bar, asked, click } = barAboveSession('s3', web, { copies: true, lampsTurn: false });
+  const told = () => [...bar.element.querySelectorAll('.herdr-tab-lamps-failed')].map((one) => one.textContent);
+
+  click('.herdr-chip.selected');
+  const before = told();
+  click('.herdr-tab-lamps');
+  await settled();
+  click('.herdr-tab-lamps');
+  await settled();
+
+  assert.deepEqual({ before, after: told(), asked: asked.length }, { before: [], after: ['Its lamps stayed as they were.'], asked: 2 });
 });
 
 // "+" opens a tab beside the open one, under the name typed for it — a terminal, or Claude Code — and the page goes to
@@ -1125,6 +1172,19 @@ test('herdrSidebar_Should_KeepSessionsAgentLit_FromItsButtons', () => {
   pressIn(element, '.herdr-row-keep');
 
   assert.deepEqual({ workspace, notKept, keptNow, toggled }, { workspace: undefined, notKept: 'false', keptNow: 'true', toggled: ['w2:p1', 'w2:p1'] });
+});
+
+// The session of a tab whose lamps are off is listed with its lamp out, and its buttons offer none to keep lit; at work,
+// it is not offered to be hidden either: only an idle one is
+test('herdrSidebar_Should_ShowSessionOfUnlitTabWithLampOut_And_OfferNeitherToKeepItLitNorToHideItAtWork', () => {
+  const element = window.document.createElement('div');
+
+  createHerdrSidebar(element, noActions).render(webNotesUnlit, { kind: 'session', id: 's3' }, '', new Map());
+  const lamp = element.querySelector('.herdr-tab.selected .herdr-status')?.getAttribute('data-status');
+  clickOn(element, '.herdr-tab.selected');
+  const buttons = [...element.querySelectorAll('.herdr-row-actions button')].map((button) => button.className.replace('icon-button ', ''));
+
+  assert.deepEqual({ lamp, buttons }, { lamp: 'idle', buttons: ['herdr-row-rename', 'herdr-row-close'] });
 });
 
 // The buttons go on another click on the row; while a name is being typed, a fresh look at herdr leaves the box as it

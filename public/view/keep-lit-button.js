@@ -1,7 +1,7 @@
 // @ts-check
 // The button over a session or terminal that keeps its agent lit to come back to (model/lamps.js: keptLit): a press
 // marks it, the next takes the mark off; pressed while the mark holds — the agent changing state ends it. There while
-// an agent runs the session or pane in herdr, none otherwise.
+// an agent runs the session or pane in herdr, none otherwise — nor in a tab whose lamps its user turned off.
 import { keptNow } from '../model/lamps.js';
 
 /**
@@ -22,7 +22,7 @@ export function keepLitButton(button, target, toggle) {
   });
   return (layout, kept) => {
     pane = layout.workspaces
-      .flatMap((workspace) => workspace.tabs.flatMap((tab) => tab.panes))
+      .flatMap((workspace) => workspace.tabs.flatMap((tab) => (tab.lamps === 'off' ? [] : tab.panes)))
       .find((one) => (opened.kind === 'session' ? one.session === opened.id : one.id === opened.id && one.agent !== undefined));
     button.hidden = pane === undefined;
     button.setAttribute('aria-pressed', String(pane !== undefined && keptNow(pane, kept)));

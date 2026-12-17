@@ -13,6 +13,7 @@ import { createHerdrView } from '../server/herdr-view.js';
 import { createHiddenPanes } from '../server/hidden-panes.js';
 import { createHiddenWorkspaces } from '../server/hidden-workspaces.js';
 import { createRecentIconsFile } from '../server/recent-icons.js';
+import { createUnlitTabs } from '../server/unlit-tabs.js';
 
 const running = '7d4e1b20-2222-4333-8444-955566667777';
 
@@ -1289,6 +1290,66 @@ test('hideWorkspace_Should_HideThatWorkspaceAlone_UntilShownAgain', async () => 
   const shown = hiddenWorkspaces(await again.layout());
 
   assert.deepEqual({ outcomes, hidden, afterRestart, showing, shown }, { outcomes: [{ ok: true }, { ok: false, error: 'failed' }], hidden: ['web'], afterRestart: ['web'], showing: { ok: true }, shown: [] });
+});
+
+/**
+ * herdr with garden — its tabs seeds and pruning — and recipes; a tab moved to recipes is there under a new id, w3:t2,
+ * as herdr gives it one. A view of it keeps the tabs whose lamps are off in a folder; started again, the next one reads
+ * them there.
+ */
+function gardenWithLamps() {
+  const folder = tempDir('ccw-unlit-tabs-');
+  const tabs = [
+    { tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'seeds', agent_status: 'working' },
+    { tab_id: 'w2:t2', workspace_id: 'w2', number: 2, label: 'pruning', agent_status: 'idle' },
+  ];
+  const panes = [
+    { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/dev/garden' },
+    { pane_id: 'w2:p2', workspace_id: 'w2', tab_id: 'w2:t2', cwd: 'D:/dev/garden' },
+  ];
+  const shown = fakeHerdr({ workspaces: [{ workspace_id: 'w2', label: 'garden' }, { workspace_id: 'w3', label: 'recipes' }], tabs, panes });
+  /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
+  const herdr = async (args) => {
+    if (args[0] !== 'pane' || args[1] !== 'move') return shown(args);
+    tabs.splice(0, 1, { tab_id: 'w3:t2', workspace_id: 'w3', number: 2, label: 'seeds', agent_status: 'working' });
+    panes.splice(0, 1, { pane_id: 'w3:p2', workspace_id: 'w3', tab_id: 'w3:t2', cwd: 'D:/dev/garden' });
+    return { ok: true, json: { result: { type: 'pane_moved', move_result: { changed: true, created_tab: { tab_id: 'w3:t2' }, pane: { pane_id: 'w3:p2' } } } }, text: '' };
+  };
+  return () => createHerdrView({ herdr, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, unlitTabs: createUnlitTabs(join(folder, 'unlit-tabs.json')), file: join(folder, 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+}
+
+/** @param {import('../public/model/herdr.js').HerdrLayout} layout */
+const unlitTabs = (layout) => layout.workspaces.flatMap((workspace) => workspace.tabs.filter((tab) => tab.lamps === 'off').map((tab) => `${workspace.label}/${tab.label}`));
+
+// A tab's lamps turned off are off for that tab alone, at once and for the viewer started again — kept by the tab's id,
+// which herdr keeps over its restarts and gives no other tab — until turned on again; a tab herdr does not have is refused
+test('setTabLamps_Should_TurnThatTabsLampsOff_UntilTurnedOnAgain', async () => {
+  const startViewer = gardenWithLamps();
+  const view = startViewer();
+  await view.layout();
+
+  const outcomes = [await view.setTabLamps('w2:t1', 'off'), await view.setTabLamps('w2:t9', 'off')];
+  const off = unlitTabs(await view.layout());
+  const again = startViewer();
+  const afterRestart = unlitTabs(await again.layout());
+  const turningOn = await again.setTabLamps('w2:t1', 'on');
+  const on = unlitTabs(await again.layout());
+
+  assert.deepEqual({ outcomes, off, afterRestart, turningOn, on }, { outcomes: [{ ok: true }, { ok: false, error: 'failed' }], off: ['garden/seeds'], afterRestart: ['garden/seeds'], turningOn: { ok: true }, on: [] });
+});
+
+// A tab whose lamps are off keeps them off in the workspace it is dragged to, where herdr gives it a new id; one with
+// them on keeps them on
+test('moveTabToWorkspace_Should_KeepTabsLampsAsTheyWere', async () => {
+  /** @param {'on' | 'off'} lamps */
+  const movedWith = async (lamps) => {
+    const view = gardenWithLamps()();
+    await view.setTabLamps('w2:t1', lamps);
+    const moved = await view.moveTabToWorkspace('w2:t1', 'w3');
+    return { moved: moved.ok, unlit: unlitTabs(await view.layout()) };
+  };
+
+  assert.deepEqual([await movedWith('off'), await movedWith('on')], [{ moved: true, unlit: ['recipes/seeds'] }, { moved: true, unlit: [] }]);
 });
 
 /** @param {import('../public/model/herdr.js').HerdrLayout} layout */

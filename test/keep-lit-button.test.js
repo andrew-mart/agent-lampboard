@@ -51,6 +51,19 @@ test('keepLitButton_Should_ToggleSessionsAgent_PressedWhileMarkHolds_ShownOnlyIn
   );
 });
 
+// A tab whose lamps its user turned off has none to keep lit: no button over its session
+test('keepLitButton_Should_BeGone_WhileTabsLampsAreOff', () => {
+  const button = window.document.createElement('button');
+  const show = keepLitButton(button, session, () => undefined);
+  const lit = runningAs('idle', 5);
+
+  show(lit, new Map());
+  const before = button.hidden;
+  show({ ...lit, workspaces: lit.workspaces.map((workspace) => ({ ...workspace, tabs: workspace.tabs.map((tab) => ({ ...tab, lamps: 'off' })) })) }, new Map());
+
+  assert.deepEqual({ before, off: button.hidden }, { before: false, off: true });
+});
+
 // Over a pane's terminal the button is shown only while an agent runs in that pane — a plain shell has no lamp to keep
 test('keepLitButton_Should_TogglePanesAgent_ShownOnlyWhilePaneHasAnAgent', () => {
   const button = window.document.createElement('button');
