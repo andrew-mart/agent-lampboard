@@ -1586,7 +1586,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
         const addingHere = tabMenuItem({ className: 'herdr-tab-add', glyph: icon('plus'), name: 'New tab beside', label: 'New tab beside this one', title: 'New tab beside this one (Alt+T)', key: 'Alt+T' });
         const closing = tabMenuItem({ className: 'herdr-tab-close', glyph: icon('cross'), name: 'Close', label: 'Close this tab', title: 'Close this tab: what runs in it stops, once confirmed', key: undefined });
         const lampsOff = tab.lamps === 'off';
-        const lampsTitle = lampsOff ? 'Turn its lamps on again' : 'Turn all its lamps off, whatever its agent does: out here, in the lists and for its workspace, until turned on again';
+        const lampsTitle = lampsOff ? 'Turn its lamps and its chime on again' : 'Turn all its lamps off, whatever its agent does: out here, in the lists and for its workspace, and no chime as it finishes, until turned on again';
         const turningLamps = tabMenuItem({ className: 'herdr-tab-lamps', glyph: icon(lampsOff ? 'lamp' : 'lamp-off'), name: lampsOff ? 'Turn its lamps on' : 'Turn its lamps off', label: lampsTitle, title: lampsTitle, key: undefined });
         // its agent kept lit to come back to — none for a tab with no agent in it, or with its lamps off
         const agent = lampsOff ? undefined : agentPaneOf(tab);

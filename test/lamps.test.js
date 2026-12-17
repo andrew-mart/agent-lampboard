@@ -161,3 +161,15 @@ test('finishedAgents_Should_TellAgentsThatFinishedATurnBetweenTwoLooks', () => {
 
   assert.deepEqual(finishedAgents(before, after), ['w1:p1', 'w1:p2', 'w1:p3', 'w1:p5']);
 });
+
+// An agent of a tab whose lamps its user turned off finishes silently; turned on again by the time it finishes, it chimes
+test('finishedAgents_Should_LeaveOutAgentsOfTabsWithLampsOff', () => {
+  /** @param {import('../public/model/herdr.js').AgentStatus} status @param {{ lamps?: 'off' }} lamps */
+  const look = (status, lamps) => {
+    const layout = layoutOf(pane(status, 1));
+    return { ...layout, workspaces: layout.workspaces.map((workspace) => ({ ...workspace, tabs: workspace.tabs.map((tab) => ({ ...tab, ...lamps })) })) };
+  };
+  const off = { lamps: /** @type {const} */ ('off') };
+
+  assert.deepEqual([finishedAgents(look('working', off), look('done', off)), finishedAgents(look('working', off), look('done', {}))], [[], ['w1:p1']]);
+});

@@ -1830,7 +1830,7 @@ function createPage() {
       voices.update(herdrLayout);
       // A direct link can open before the first layout. An empty Codex session has no transcript to correct the agent.
       if (current?.agent === 'claude' && agentOfSession(herdrLayout, current.id) === 'codex' && !sessions.some((one) => one.id === current?.id)) openAgain();
-      // an agent finished a turn since the last look: a chime, unless it is muted on this device
+      // an agent finished a turn since the last look: a chime, unless it is muted on this device or its tab's lamps are off
       if (settings.get('sound') === 'on' && finishedAgents(before, herdrLayout).length > 0) chime.play();
       // Claude Code started in the terminal shown — a tab opened with Claude, or claude typed there: its feed instead
       const started = currentPane === undefined ? undefined : paneSession(herdrLayout, currentPane.id, currentPane.sessionWhenOpened);
