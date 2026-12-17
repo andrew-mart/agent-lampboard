@@ -1894,3 +1894,36 @@ test('Tabs keep their agent lamp and show a separate voice lamp for each connect
   assert.equal(bar.element.querySelector('.voice-lamp'), null);
   assert.equal(sidebar.querySelector('.voice-lamp'), null);
 });
+
+test('Clicking outside the new tab form dismisses it without creating a tab or closing it during folder and icon selection', () => {
+  const { bar, asked, click } = barAboveSession('s3');
+  const outside = window.document.createElement('main');
+  window.document.body.replaceChildren(bar.element, outside);
+  const openFromMenu = () => {
+    click('.herdr-chip.selected');
+    click('.herdr-tab-add');
+  };
+  const form = () => bar.element.querySelector('.herdr-tab-new-name');
+  for (const open of [() => click('.herdr-tab-new'), () => bar.addTabBeside(), openFromMenu]) {
+    open();
+    const field = form();
+    assert.ok(field instanceof window.HTMLInputElement);
+    field.value = 'Review';
+    field.click();
+    click('.herdr-tab-icon');
+    click('.herdr-icon-palette button');
+    click('.herdr-tab-new-folder');
+    const folder = tabFolderBox();
+    assert.ok(folder instanceof window.HTMLInputElement);
+    folder.click();
+    assert.equal(form(), field);
+    assert.equal(field.value, 'Review');
+
+    outside.click();
+    assert.equal(form(), null);
+    assert.equal(tabFolderBox(), null);
+    assert.equal(bar.element.querySelector('.herdr-tab-actions:not([hidden])'), null);
+  }
+  assert.deepEqual(asked, []);
+  window.document.body.replaceChildren();
+});

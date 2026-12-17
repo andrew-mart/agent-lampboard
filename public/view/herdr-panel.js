@@ -1391,7 +1391,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
    * @param {HTMLElement} from — its button
    * @param {string} shown — the folder in the box as it opens
    * @param {{ onKept: (typed: string) => void, onDropped: () => void, onEnter: () => void }} told
-   * @returns {{ keep: () => void, drop: () => void }} — put away, what is in it kept or not
+   * @returns {{ holder: HTMLElement, keep: () => void, drop: () => void }} — put away, what is in it kept or not
    */
   const openTabFolder = (from, shown, { onKept, onDropped, onEnter }) => {
     const box = h('input', { className: 'herdr-tab-folder-box', attrs: { type: 'text', placeholder: folderExample(separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new tab' } });
@@ -1432,7 +1432,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     window.document.addEventListener('pointerdown', onPress, true);
     box.focus();
     box.select();
-    return { keep, drop };
+    return { holder, keep, drop };
   };
 
   /**
@@ -1444,7 +1444,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     busy = true;
     const message = h('span', { className: 'herdr-tab-new-failed', attrs: { hidden: '' } });
     const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
-    // the new tab's choices stay while the focus is elsewhere
+    // Focus can move to the folder box or icon picker without cancelling the form.
     const picker = createIconPicker(undefined, name, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', onLeave: () => undefined, lucide: undefined });
     // the folder it opens in, as typed: none — the open tab's, the box left as it opened or emptied
     /** @type {string | undefined} */
@@ -1458,7 +1458,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     };
     showFolder();
     /** The folder's box while it is open. */
-    /** @type {{ keep: () => void, drop: () => void } | undefined} */
+    /** @type {{ holder: HTMLElement, keep: () => void, drop: () => void } | undefined} */
     let folderBox;
     folderButton.addEventListener('click', () => {
       if (folderBox !== undefined) return folderBox.keep();
@@ -1476,8 +1476,15 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
         onEnter: () => add('claude'),
       });
     });
-    /** The form left: its folder's box put away with it. */
+    // The folder popup is mounted under the document body, outside the tab menu.
+    const popup = buttonsPopup.popup;
+    const onClickAway = (/** @type {MouseEvent} */ event) => {
+      if (cancel.disabled || !(event.target instanceof window.Node)) return;
+      if (popup.contains(event.target) || folderBox?.holder.contains(event.target)) return;
+      leave();
+    };
     const leave = () => {
+      window.document.removeEventListener('click', onClickAway, true);
       folderBox?.drop();
       finish();
     };
@@ -1517,8 +1524,9 @@ export function createTabBar({ keptLit, keepLit, rename, close, move, open, crea
     const cancel = iconButton('herdr-tab-new-cancel', 'cross', 'Cancel (Esc)');
     cancel.addEventListener('click', leave);
     const choices = h('span', { className: 'herdr-tab-confirm' }, [picker.element, name, folderButton, choice('shell', 'Terminal', 'herdr-tab-new-shell'), choice('claude', 'Claude Code (Enter)', 'herdr-tab-new-claude'), ...(given?.layout.claudeGpt === true ? [choice('claude-gpt', 'Claude GPT', 'herdr-tab-new-gpt')] : []), choice('codex', 'Codex', 'herdr-tab-new-codex'), ...(given?.layout.agy === true ? [choice('agy', 'Antigravity CLI', 'herdr-tab-new-agy')] : []), cancel, message]);
-    buttonsPopup.popup.replaceChildren(choices);
+    popup.replaceChildren(choices);
     showButtons(beside.id);
+    window.document.addEventListener('click', onClickAway, true);
     name.focus();
   };
 
