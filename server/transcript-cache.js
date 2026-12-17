@@ -157,7 +157,8 @@ async function readOn(joined, layout, state, reading, renew, reread) {
     state.offset = read.offset;
     state.carry = read.carry;
     state.seen = await endOf(joined, read.offset);
-    state.entries.push(...read.entries);
+    // one by one: spread into one call, the entries of a very long transcript overflow the stack
+    for (const entry of read.entries) state.entries.push(entry);
   }
   return { entries: state.entries, generation: state.generation, tasks: state.tasks, status: state.translation?.status?.() };
 }

@@ -33,6 +33,20 @@ test('read_Should_KeepEntriesReadBeforeAndReadOnlyLinesAppendedSince', async () 
   assert.equal(second.generation, first.generation);
 });
 
+// A transcript of hundreds of thousands of lines is read whole, in one go, and goes on from there
+test('read_Should_ReadTranscriptOfHundredsOfThousandsOfLines', async () => {
+  const lines = 200_000;
+  const path = join(tempDir('ccw-cache-'), 'session.jsonl');
+  await writeFile(path, '{"type":"progress"}\n'.repeat(lines));
+  const cache = createTranscriptCache({ maxFiles: 4 });
+
+  const first = (await cache.read(path, { scope: 'main', imageUrl })).entries.length;
+  await appendFile(path, promptLine('u1', 'One more question'));
+  const second = (await cache.read(path, { scope: 'main', imageUrl })).entries;
+
+  assert.deepEqual({ first, second: second.length, last: second.at(-1)?.link.uuid }, { first: lines, second: lines + 1, last: 'u1' });
+});
+
 test('read_Should_ReadRewrittenFileAgainUnderNewGeneration', async () => {
   const path = await transcript();
   const cache = createTranscriptCache({ maxFiles: 4 });
