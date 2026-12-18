@@ -147,6 +147,18 @@ test('codexReading_Should_KeepSubagentsSession_ThroughParentsCopiedIn', () => {
 
 // An answer to a question Codex asked while working is written to its rollout as <send_user_message_question_reply>
 // JSON: it reads as Codex shows it in its terminal — "↪ Re: <question>" and the answer under it
+// Codex ends an answer that drew on its memory with a block for programs to read, citing what it used: the feed shows the
+// answer alone; the block's words quoted within an answer stay
+test('codexReading_Should_LeaveOutMemoryCitationsEndingAnAnswer', () => {
+  const citations = '<oai-mem-citation>\n<citation_entries>\nMEMORY.md:12-14|note=[release checklist]\n</citation_entries>\n<rollout_ids>\n01a273d2-8cfd-79e1-ba3b-9ad4979817a8\n</rollout_ids>\n</oai-mem-citation>';
+  const records = read([meta, message(2, 'assistant', `Tagged v2.4.\n\n👉 Publish the release?\n${citations}\n`), message(3, 'assistant', `It ends its answers with \`<oai-mem-citation>\` blocks.\n${citations}`)]);
+
+  assert.deepEqual(
+    records.map((record) => record.message?.content),
+    [[{ type: 'text', text: 'Tagged v2.4.\n\n👉 Publish the release?' }], [{ type: 'text', text: 'It ends its answers with `<oai-mem-citation>` blocks.' }]],
+  );
+});
+
 test('codexReading_Should_TellQuestionReplyAsReQuestionAndAnswer', () => {
   const reply = '<send_user_message_question_reply>\n[{"answer":"Оставить исходники на ПК","question":"👉 Оставить исходные файлы на ПК?","questionItemId":"[\\"request_user_input_async\\",\\"call_1\\",0]"}]\n</send_user_message_question_reply>';
   const [record] = read([meta, message(2, 'user', reply)]);

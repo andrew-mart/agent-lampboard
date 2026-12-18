@@ -3,7 +3,8 @@
 // put into the records Claude Code writes, so the feed, the list and the stream show a Codex session as they show
 // Claude Code's, and nothing past this file knows Codex's own format. A record of Codex becomes none, or one record:
 // prompts and answers, reasoning summaries as thinking, its exec scripts as the commands they run, other calls by name,
-// their outputs as results, a turn's end with its duration, a turn stopped. Codex's instructions and context come as
+// their outputs as results, a turn's end with its duration, a turn stopped; the memory an answer cites at its end left
+// out. Codex's instructions and context come as
 // a user's message: kept, marked as not the user's. What a record of the session or the turn says — the folder, the
 // branch, the model — goes onto the records after it.
 import { parseSessionStatus } from '../public/model/session-status.js';
@@ -19,6 +20,8 @@ import { isRecord, text } from '../public/model/narrow.js';
 
 /** How Codex's own instructions and context to the model begin: a user's message of them is not the user's. */
 const contextMarks = ['# AGENTS.md instructions', '<environment_context>', '<user_instructions>', '<INSTRUCTIONS>'];
+/** What Codex ends an answer drawn from its memory with, for programs to read: the memory it cited. */
+const memoryCitations = /\s*<oai-mem-citation>(?:(?!<oai-mem-citation>)[\s\S])*<\/oai-mem-citation>\s*$/;
 
 /**
  * A reading of one Codex session, record by record in the file's order: the session's folder, branch and the turn's
@@ -168,7 +171,7 @@ function messageOf(payload, uuid, model) {
     return [{ type: 'user', uuid, ...(context ? { isMeta: /** @type {const} */ (true) } : {}), message: { role: 'user', content: said } }];
   }
   if (payload.role === 'assistant') {
-    const said = partsOf(payload.content, 'output_text').join('\n');
+    const said = partsOf(payload.content, 'output_text').join('\n').replace(memoryCitations, '');
     return said === '' ? [] : [{ type: 'assistant', uuid, message: { ...idOf(payload), role: 'assistant', ...modelOf(model), content: [{ type: 'text', text: said }] } }];
   }
   return [];
