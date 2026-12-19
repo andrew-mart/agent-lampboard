@@ -273,10 +273,14 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     const draft = /(?:^|\s)\$[a-z0-9_-]+(?::[a-z0-9_-]+)*$/i.test(input) ? input + ' ' : input;
     // Older failed sends could leave the first letter in the terminal.
     const reuse = /^\p{L}$/u.test(box) && input.startsWith(box) && input.length > box.length;
-    if (box !== '' && box !== codexPlaceholder && !reuse) return { ok: false, error: 'box-not-empty' };
-    const typed = await typeIn(place, reuse ? draft.slice(box.length) : draft, 'hoped');
-    if (!typed.ok) return typed;
-    await delay(codexPasteRestMs);
+    // a send that failed after typing may have left the very prompt there: it goes as it is
+    const typedBefore = box !== codexPlaceholder && squash(box) !== '' && squash(box) === squash(draft);
+    if (box !== '' && box !== codexPlaceholder && !reuse && !typedBefore) return { ok: false, error: 'box-not-empty' };
+    if (!typedBefore) {
+      const typed = await typeIn(place, reuse ? draft.slice(box.length) : draft, 'hoped');
+      if (!typed.ok) return typed;
+      await delay(codexPasteRestMs);
+    }
     const ready = await terminal.read();
     const visible = ready === undefined ? undefined : codexInputBox(ready);
     if (visible === undefined || visible === codexPlaceholder || visible === '') return { ok: false, error: 'not-typed' };

@@ -227,6 +227,14 @@ test('A numbered earlier prompt cannot turn a pending text question into a list 
   assert.deepEqual(dialog?.options.map((option) => option.label), ['Type your answer']);
 });
 
+// Codex that draws no rules around its box shows a draft of paragraphs — an image attached under its words — with its
+// blank lines: the box is all of it, down to the blank line over its footer
+test('codexInputBox_Should_ReadDraftOfParagraphs_DownToItsFooter_When_NoRulesAreDrawn', () => {
+  const screen = ['• Done.', '', '', '› The details open from a button, not from', '  the list item', '', '  Attached images:', '  /home/me/.agent-lampboard/uploads/20261219_165320-6094c509.jpg', '', '  main · 124K used · weekly 73% left', '                                       ⚠ 4 warnings · f2 to view', ''].join('\n');
+
+  assert.equal(codexInputBox(screen), 'The details open from a button, not from\nthe list item\n\nAttached images:\n/home/me/.agent-lampboard/uploads/20261219_165320-6094c509.jpg');
+});
+
 test('Codex reads only the draft between the rules, keeping a blank line inside it', () => {
   const box = (/** @type {string} */ text) => ['─────────', '› ' + text, '─────────', '  shop · GPT-6 high · Context 0% used', '  ⚠ 2 warnings · f2 to view'].join('\n');
   assert.equal(codexInputBox(box('$review-notes')), '$review-notes');

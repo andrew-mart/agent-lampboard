@@ -1,6 +1,7 @@
 // @ts-check
 // What Codex's terminal shows, read from its screen: its prompt box — the last line marked › (the earlier ones are the
-// prompts of the conversation) and the lines it wraps onto, indented under it, up to the blank line over the footer. A
+// prompts of the conversation) and the lines it wraps onto, indented under it, blank lines between its paragraphs, up to
+// the blank line over the footer. A
 // picker — an update offer, a choice of model — marks its chosen option with › as well, numbered: no box then, unless
 // Codex's footer is under it — a numbered list typed into the box.
 
@@ -186,13 +187,31 @@ export function codexInputBox(screen) {
   // Recent Codex draws rules around the box. Blank lines between them belong to a pasted draft.
   const rule = /^─{3,}\s*$/;
   const bottom = lines.findLastIndex((line, index) => index > top && rule.test(line));
-  const end = bottom === -1 ? lines.findIndex((line, index) => index > top && line.trim() === '') : bottom;
+  const end = bottom === -1 ? overFooter(lines, top) : bottom;
   const under = end === -1 ? [] : lines.slice(end);
   // a picker's chosen option is marked as the box is — "› 1. Update now" — a numbered list typed into the box too: the
   // box has Codex's footer under it; an open-ended question's line has its own footer under it
   if ((/^\d+\. /.test(lines[top]?.slice(promptMark.length) ?? '') && !under.some((line) => boxFooter.test(line))) || under.some((line) => noOptionsFooter.test(line))) return undefined;
   const box = lines.slice(top, end === -1 ? undefined : end);
   return box.map((line, index) => (index === 0 ? line.slice(promptMark.length) : line.replace(/^ {2}/, '')).trimEnd()).join('\n');
+}
+
+/**
+ * Where the box ends in a Codex that draws no rules around it: at the blank line over its footer — the last lines of the
+ * screen, under a blank line — the blank lines of a draft of paragraphs within it; none under the box — a picker in its
+ * place — the screen's end.
+ * @param {readonly string[]} lines
+ * @param {number} top — the box's first line
+ * @returns {number} — the index of the line under the box; -1, none
+ */
+function overFooter(lines, top) {
+  const last = lines.findLastIndex((line) => line.trim() !== '');
+  let footer = last;
+  while (footer > top && (lines[footer - 1] ?? '').trim() !== '') footer--;
+  if (footer <= top) return -1;
+  let end = footer - 1;
+  while (end > top && (lines[end - 1] ?? '').trim() === '') end--;
+  return end;
 }
 
 /** Text in reverse video, up to where the style is reset. */

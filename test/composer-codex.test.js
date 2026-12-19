@@ -402,6 +402,18 @@ test('Resending a Codex prompt over its leftover first letter does not repeat th
   assert.deepEqual(terminal.submitted, ['agent reference\nТекст запроса']);
 });
 
+// A prompt the page typed into Codex's box before, left there by a send that failed, is sent as it is when the page
+// sends it again — not typed a second time, nor refused as a draft of the terminal's own
+test('send_Should_SendPromptLeftInCodexsBoxByAFailedSend_AsItIs', async () => {
+  const prompt = 'The details open from a button\n\nAttached images:\n/home/me/.agent-lampboard/uploads/20261219_165320-6094c509.jpg';
+  const terminal = fakeHerdr({ initial: prompt });
+  const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal);
+
+  const result = await composer.send(thread, prompt);
+
+  assert.deepEqual({ result, changes: terminal.changes, submitted: terminal.submitted }, { result: { ok: true, pane: 'w4:p1' }, changes: ['send-keys w4:p1 enter'], submitted: [prompt] });
+});
+
 test('WebView leaves a different terminal draft untouched instead of submitting a mixed Codex prompt', async () => {
   const terminal = fakeHerdr({ initial: 'Draft from the terminal' });
   const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal);
