@@ -77,6 +77,23 @@ test('choiceDialog_Should_ReadQuestionAndItsChoices_AsClaudeCodeDrawsThem', () =
 // Answers with a preview are drawn beside it: the question set off by a bar, each answer's line running on into the
 // preview's frame, the frame and a note on notes under them, and "Chat about this" alone under a rule, unnumbered. The
 // page gets the question and the answers — not the frame
+// Claude Code of later versions draws the question under its header — "Ask · …" — with a bar beside its lines, and
+// writes its footer in lower case: the page reads it as it read the earlier one
+test('choiceDialog_Should_ReadQuestion_DrawnUnderItsHeader_WithFooterInLowerCase', () => {
+  const asked = [...above, rule, '  Ask · Font', '', '  │ The comment field is 16 px and the comments are 14 px. Smaller than', '  │ 16 px zooms the page on an iPhone. How to make them equal?', '  ❯ 1. Comments at 16 px too (Recommended)', '       The comments grow to 16 px, as the field.', '    2. Field at 14 px by scale', '       Looks like 14 px, the iPhone sees 16 px.', '    3. Type something else', '', '  ↑/↓ to navigate · enter to select · esc to cancel', ''].join('\n');
+
+  assert.deepEqual(choiceDialog(asked), {
+    lines: ['Ask · Font', 'The comment field is 16 px and the comments are 14 px. Smaller than', '16 px zooms the page on an iPhone. How to make them equal?'],
+    options: [
+      { key: '1', label: 'Comments at 16 px too (Recommended)', detail: 'The comments grow to 16 px, as the field.', checked: undefined, current: true },
+      { key: '2', label: 'Field at 14 px by scale', detail: 'Looks like 14 px, the iPhone sees 16 px.', checked: undefined, current: false },
+      { key: '3', label: 'Type something else', detail: undefined, checked: undefined, current: false },
+    ],
+    tabs: false,
+    previews: false,
+  });
+});
+
 test('choiceDialog_Should_ReadQuestionAndChoices_DrawnBesidePreviews', () => {
   const pad = ' '.repeat(34);
   const withPreviews = [

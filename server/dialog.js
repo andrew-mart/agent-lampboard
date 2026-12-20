@@ -10,9 +10,10 @@ import { inputBox } from './claude-screen.js';
 import { rewindDialog } from './rewind.js';
 
 const rule = /^\s*[─▔]{4,}\s*$/;
-const footerLine = /Enter to select|Esc to cancel/;
+// later versions write it in lower case
+const footerLine = /Enter to select|Esc to cancel/i;
 /** A footer where Esc goes back to the screen before — /mcp's, under its first — not out of the dialog. */
-const escBack = /Esc to (?:go )?back/;
+const escBack = /Esc to (?:go )?back/i;
 /** Where a preview's frame starts on an answer's line, after a gap. */
 const previewFrame = /(?<=\s{3})[┌│└]/;
 const optionLine = /^\s*(❯)?\s*(\d+)\.\s+(?:\[([ ✔])\]\s+)?(.*\S)\s*$/;
