@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, utimes, writeFile } from 'node:fs/promises';
+import fs, { appendFile, mkdir, unlink, utimes, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { agyHome } from '../test-support/agy-home.js';
 import { tempDir } from '../test-support/temp-dir.js';
@@ -91,6 +92,141 @@ test('list_Should_ListEverySessionAndSummarizeRestOnLaterCalls', async () => {
   assert.equal(first.length, 20);
   assert.equal(first.filter((session) => session.title !== undefined).length, 16);
   assert.equal(second.filter((session) => session.title !== undefined).length, 20);
+});
+
+test('changes_Should_RecheckAnIdleTranscriptWithinAMinuteEvenAfterAnInterveningDelta', async (t) => {
+  const root = tempDir('csv-');
+  await mkdir(join(root, 'shop'));
+  const path = join(root, 'shop', '3f2c9a50-1111-4222-8333-000000000001.jsonl');
+  await writeFile(path, 'a');
+  await utimes(path, 1, 1);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0 });
+  const first = await index.changes(undefined);
+  await appendFile(path, 'b');
+  t.mock.timers.tick(30_000);
+  const midway = await index.changes(first.version);
+  assert.deepEqual(midway.sessions, []);
+  t.mock.timers.tick(30_000);
+  const refreshed = await index.changes(midway.version);
+  assert.deepEqual(refreshed.sessions.map((session) => session.size), [2]);
+});
+
+test('list_Should_RefreshAnOldFileAsSoonAsItsSessionIsOpen', async () => {
+  const root = tempDir('csv-');
+  const id = '3f2c9a50-1111-4222-8333-000000000001';
+  const path = join(root, 'shop', `${id}.jsonl`);
+  await mkdir(join(root, 'shop'));
+  await writeFile(path, 'a');
+  await utimes(path, 1, 1);
+  /** @type {import('../server/sessions.js').StartedSession[]} */
+  const open = [];
+  const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0, started: async () => open });
+  await index.list();
+  open.push({ id, cwd: '/shop', startedAt: Date.now(), agent: 'claude' });
+  await appendFile(path, 'b');
+  assert.deepEqual((await index.list()).map((session) => session.size), [2]);
+});
+
+test('list_Should_NoticeAddedAndRemovedPartsOfAnIdleCodexSessionImmediately', async () => {
+  const codexRoot = tempDir('csv-codex-');
+  const dir = join(codexRoot, '2026', '01', '01');
+  await mkdir(dir, { recursive: true });
+  const id = '01a0d69a-fc7e-7fe1-9d40-9392029cb8a5';
+  const first = join(dir, `rollout-01-${id}.jsonl`);
+  const next = join(dir, `rollout-02-${id}_01a0d6a1-6035-7851-ac0d-fba569172c88.jsonl`);
+  await writeFile(first, 'a');
+  await utimes(first, 1, 1);
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
+  const sizes = async () => (await index.list()).map((session) => session.size);
+  assert.deepEqual(await sizes(), [1]);
+  await writeFile(next, 'bb');
+  await utimes(next, 2, 2);
+  assert.deepEqual(await sizes(), [3]);
+  assert.deepEqual(await sizes(), [3]);
+  await unlink(next);
+  assert.deepEqual(await sizes(), [1]);
+  assert.deepEqual(await index.partsOf(first), [{ path: first, end: undefined }]);
+  await unlink(first);
+  assert.deepEqual(await sizes(), []);
+});
+
+test('list_Should_ReuseUnchangedSessionsWhenAnotherFileIsAdded', async () => {
+  const root = tempDir('csv-');
+  await mkdir(join(root, 'shop'));
+  const id = '3f2c9a50-1111-4222-8333-000000000001';
+  await writeFile(join(root, 'shop', `${id}.jsonl`), 'a');
+  const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0 });
+  const [first] = await index.list();
+  await writeFile(join(root, 'shop', '3f2c9a50-1111-4222-8333-000000000002.jsonl'), 'b');
+  const next = await index.list();
+  assert.equal(next.length, 2);
+  assert.equal(next.find((session) => session.id === id), first);
+});
+
+test('list_Should_KeepTheSameListUntilAnOpenSessionChanges', async () => {
+  const started = { id: 'waiting', cwd: '/shop', startedAt: 1, agent: /** @type {const} */ ('claude') };
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, started: async () => [{ ...started }] });
+  const first = await index.list();
+  assert.equal(await index.list(), first);
+  started.cwd = '/library';
+  assert.equal((await index.list())[0]?.cwd, '/library');
+});
+
+test('changes_Should_ScanAgainForRequestsArrivingDuringAReadAndDateEachResultAtItsStart', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  let reads = 0;
+  /** @type {import('../server/sessions.js').StartedSession[]} */
+  const open = [];
+  const started = async () => {
+    reads++;
+    const current = [...open];
+    await Promise.resolve();
+    t.mock.timers.tick(100);
+    return current;
+  };
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, started });
+  const first = index.changes(undefined);
+  await Promise.resolve();
+  open.push({ id: 'new', cwd: '/shop', startedAt: 1001, agent: 'claude' });
+  const [before, after, list] = await Promise.all([first, index.changes(1000), index.list()]);
+  assert.equal(before.version, 1000);
+  assert.deepEqual(before.sessions, []);
+  assert.equal(after.version, 1100);
+  assert.deepEqual(after.sessions.map(({ id }) => id), ['new']);
+  assert.deepEqual(list, after.sessions);
+  assert.equal(reads, 2);
+});
+
+test('snapshot_Should_NoticeAConversationTitleChangeWithoutATranscriptWrite', async () => {
+  const root = tempDir('csv-');
+  const path = join(root, 'transcript.jsonl');
+  await writeFile(path, '');
+  const facts = { title: 'First', cwd: '/shop', kind: /** @type {const} */ ('interactive') };
+  const agy = { list: async () => [{ id: 'one', path, size: 0, modifiedAt: 1, facts: { ...facts } }] };
+  const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0, agy });
+  const first = await index.snapshot();
+  assert.equal((await index.snapshot()).revision, first.revision);
+  facts.title = 'Revised';
+  const next = await index.snapshot();
+  assert.ok(next.revision > first.revision);
+  assert.equal(next.sessions[0]?.title, 'Revised');
+});
+
+test('changes_Should_NotResendUntitledRowsStillWaitingForTheirSummary', async (t) => {
+  const root = tempDir('csv-');
+  await mkdir(join(root, 'shop'));
+  for (let n = 0; n < 40; n++) {
+    const id = `3f2c9a50-1111-4222-8333-${String(n).padStart(12, '0')}`;
+    await writeFile(join(root, 'shop', `${id}.jsonl`), prompt('Question', '/shop'));
+  }
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 1000 });
+  const index = createSessionIndex(root, { summaryBudgetMs: 0, missRetryMs: 0 });
+  const first = await index.changes(undefined);
+  t.mock.timers.tick(100);
+  const next = await index.changes(first.version);
+  assert.equal(next.sessions.length, 16);
+  assert.ok(next.sessions.every((session) => session.title === 'Question'));
 });
 
 test('changes_Should_GiveOnlySessionsWrittenSinceVersionCallerHas', async () => {
@@ -414,6 +550,22 @@ test('list_And_find_Should_TakeFileWrittenLast_When_SessionHasCopyElsewhere', as
 // An id with no transcript — a session opened before its first message, a Codex thread not written yet — is looked for
 // among all the files at most once in a while, not on every ask, which polls it often: a transcript written meanwhile is
 // found once the while is over
+test('find_Should_SkipMetadataForUnrelatedTranscriptsOnACacheMiss', async (t) => {
+  const root = tempDir('csv-');
+  await mkdir(join(root, 'shop'));
+  const other = join(root, 'shop', '3f2c9a50-1111-4222-8333-000000000001.jsonl');
+  await writeFile(other, 'a');
+  const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0 });
+  const stats = t.mock.method(fs, 'stat');
+  syncBuiltinESMExports();
+  t.after(() => {
+    stats.mock.restore();
+    syncBuiltinESMExports();
+  });
+  assert.equal(await index.find('3f2c9a50-1111-4222-8333-000000000002'), undefined);
+  assert.equal(stats.mock.calls.some(({ arguments: [path] }) => path === other), false);
+});
+
 test('find_Should_LookForUnknownIdAmongTheFilesOnceInAWhile', async () => {
   const root = tempDir('csv-');
   await mkdir(join(root, 'D--dev-a'));

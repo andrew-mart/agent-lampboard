@@ -76,6 +76,16 @@ async function workspacesOf(t, { herdr, records, dir, codex = [], agy = [], agyC
   return createHerdrView({ herdr, readRecords: async () => records, codexThreads: async () => codex, agyRuns: async () => agy, listed: async () => listed, agySeen, icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex', agyCommand });
 }
 
+test('layout_Should_SkipSessionTitlesWhenOnlyTerminalTitlesAreUsed', async (t) => {
+  const view = await workspacesOf(t, { herdr: fakeHerdr(tripPlans), records: [runningRecord] });
+  let reads = 0;
+  await view.layout(async () => {
+    reads++;
+    return [];
+  });
+  assert.equal(reads, 0);
+});
+
 test('workspaces_Should_PutRunningSessionIntoWorkspaceOfItsPane', async (t) => {
   const workspaces = await workspacesOf(t, { herdr: fakeHerdr(tripPlans), records: [runningRecord] });
 

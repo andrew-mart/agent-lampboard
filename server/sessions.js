@@ -24,8 +24,8 @@ import { readLineAt, readTail } from './tail.js';
  * @typedef {{ id: string, project: string, agent: Agent, title: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, kind: SessionKind, modifiedAt: number, size: number, activeAt: number, side?: string }} SessionInfo
  * @typedef {{ agentId: string, toolUseId: string | undefined, agentType: string | undefined, description: string | undefined }} SubagentInfo
  * @typedef {{ path: string, project: string, agent: Agent, id: string, modifiedAt: number, size: number }} SessionFile
- * @typedef {{ id: string, cwd: string, startedAt: number, agent: 'claude' | 'agy' }} StartedSession — a session open with
- *   no transcript yet: its folder, when it started, and whose — Claude Code's, or agy's before its first message
+ * @typedef {{ id: string, cwd: string, startedAt: number, agent: 'claude' | 'agy' }} StartedSession — an open Claude Code
+ *   session, or an agy session before its first message
  */
 
 const sessionFileName = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
@@ -35,6 +35,10 @@ const headBytes = 256 * 1024;
 const tailBytes = 64 * 1024;
 const maxTailBytes = 4 * 1024 * 1024;
 const summaryBatch = 16;
+const recentMs = 24 * 60 * 60 * 1000;
+const recheckMs = 60_000;
+/** @typedef {{ stamp: bigint | undefined, names: readonly string[], files: ReadonlyMap<string, SessionFile> }} Directory */
+/** @typedef {ReadonlyMap<string, Directory>} Directories */
 /** @type {SessionSummary} */
 const unknownSummary = { title: undefined, cwd: undefined, startedIn: undefined, branch: undefined, kind: 'interactive', lastActivity: undefined };
 
@@ -50,8 +54,7 @@ const unknownSummary = { title: undefined, cwd: undefined, startedIn: undefined,
  *   transcript yet, before its first message, is listed by its folder — none: only transcripts
  */
 export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRoot, agy, started }) {
-  /** summarizedAt — when the summary was made: a page that asked before learns it with the next changes */
-  /** @type {Map<string, { size: number, modifiedAt: number, summary: SessionSummary, summarizedAt: number }>} */
+  /** @type {Map<string, { size: number, modifiedAt: number, summary: SessionSummary, info: SessionInfo }>} */
   const summaries = new Map();
   /** @type {Map<string, { size: number, modifiedAt: number, completedAt: number | undefined }>} */
   const lastTurns = new Map();
@@ -71,29 +74,52 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   /** What agy says of each of its conversations, by its transcript: its title, folder and who runs it. */
   /** @type {Map<string, import('./agy-conversations.js').AgyFacts>} */
   const agyFacts = new Map();
-  /** When each session open with no transcript was first listed: a page that asked before learns of it with the next changes. */
-  /** @type {ReadonlyMap<string, number>} */
-  let startedListedAt = new Map();
+  /** @typedef {{ info: SessionInfo, changedAt: number, path: string | undefined }} Row */
+  /** @type {ReadonlyMap<string, Row>} */
+  let rows = new Map();
+  /** @type {readonly SessionInfo[]} */
+  let sessions = [];
+  let revision = 0;
+  /** @type {Directories} */
+  let directories = new Map();
+  let recheckAt = 0;
+  let tail = Promise.resolve();
+  /** @type {ReturnType<typeof scanListing> | undefined} */
+  let queued;
 
   /**
    * Every session file, Claude Code's and Codex's, newest first — a Codex session's files as one, and a session with a
    * copy under another project's folder (its project moved while it ran) by the file written last: the copy stays as it
    * was made, the session goes on in the other.
+   * @param {ReturnType<typeof fileScan>} scan
    */
-  async function allFiles() {
-    const codex = codexRoot === undefined ? [] : codexSessions(await codexFiles(codexRoot));
+  async function allFiles(scan) {
+    const codex = codexRoot === undefined ? [] : codexSessions(await codexFiles(codexRoot, scan.read));
     const agyConversations = agy === undefined ? [] : await agy.list();
-    for (const conversation of agyConversations) agyFacts.set(conversation.path, conversation.facts);
+    for (const { path, facts } of agyConversations) {
+      const before = agyFacts.get(path);
+      if (before?.title !== facts.title || before?.cwd !== facts.cwd || before?.kind !== facts.kind) {
+        agyFacts.set(path, facts);
+        summaries.delete(path);
+      }
+    }
     for (const session of codex) {
       codexPaths.add(session.file.path);
       if (session.paths.length > 1) codexParts.set(session.file.path, session.paths);
+      else codexParts.delete(session.file.path);
     }
-    return newestById([...(await sessionFiles(root)), ...codex.map((session) => session.file), ...agyConversations.map(agyFile)].sort((a, b) => b.modifiedAt - a.modifiedAt));
+    return newestById([...(await sessionFiles(root, scan.read)), ...codex.map((session) => session.file), ...agyConversations.map(agyFile)].sort((a, b) => b.modifiedAt - a.modifiedAt));
   }
 
   /** @returns {Promise<readonly SessionInfo[]>} */
   async function list() {
-    return (await listed(Date.now())).map(({ info }) => info);
+    return (await snapshot()).sessions;
+  }
+
+  // The revision tracks visible changes. The HTTP delta timestamp advances on every scan.
+  async function snapshot() {
+    const listing = await listed();
+    return { sessions: listing.sessions, revision: listing.revision };
   }
 
   /**
@@ -104,43 +130,89 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    * @returns {Promise<{ version: number, total: number, sessions: readonly SessionInfo[] }>}
    */
   async function changes(since) {
-    // Taken before the files are looked at: whatever changes while they are, comes with the next changes.
-    const version = Date.now();
-    const all = await listed(version);
-    return { version, total: all.length, sessions: all.filter(({ changedAt }) => since === undefined || changedAt > since).map(({ info }) => info) };
+    const all = await listed();
+    const changed = since === undefined ? all.sessions : all.sessions.filter(({ id }) => {
+      const row = all.rows.get(id);
+      return row !== undefined && row.changedAt > since;
+    });
+    return { version: all.version, total: all.sessions.length, sessions: changed };
   }
 
-  /**
-   * @param {number} version — when this listing began: a summary made now goes out with it, so it counts as of then
-   * @returns {Promise<{ info: SessionInfo, changedAt: number }[]>}
-   */
-  async function listed(version) {
-    const files = await allFiles();
+  // Requests may share a scan only until it starts. Keep later scans from publishing out of order.
+  function listed() {
+    if (queued !== undefined) return queued;
+    queued = tail.then(() => {
+      queued = undefined;
+      return scanListing();
+    });
+    tail = queued.then(() => undefined, () => undefined);
+    return queued;
+  }
+
+  async function scanListing() {
+    const version = Date.now();
+    const full = version >= recheckAt;
+    const open = started === undefined ? [] : await started();
+    const scan = fileScan(full ? new Map() : directories, version, new Set(open.map(({ id }) => id)));
+    const files = await allFiles(scan);
+    directories = scan.directories;
+    if (full) recheckAt = version + recheckMs;
     for (const file of files) pathsById.set(file.id, file.path);
     const deadline = Date.now() + summaryBudgetMs;
     const stale = files.filter((file) => cachedSummary(file) === undefined);
     for (let start = 0; start < stale.length && (start === 0 || Date.now() < deadline); start += summaryBatch) {
-      await Promise.all(stale.slice(start, start + summaryBatch).map((file) => summarize(file, version)));
+      await Promise.all(stale.slice(start, start + summaryBatch).map(summarize));
     }
-    const all = files.map((file) => {
-      const cached = cachedSummary(file);
-      const { lastActivity, ...summary } = cached === undefined ? unknownSummary : cached.summary;
-      const info = { ...omitPath(file), ...summary, activeAt: lastActivity === undefined ? file.modifiedAt : lastActivity };
-      return { info, changedAt: cached === undefined ? file.modifiedAt : Math.max(file.modifiedAt, cached.summarizedAt) };
-    });
-    const transcribed = new Set(files.map((file) => file.id));
-    const untranscribed = (started === undefined ? [] : await started()).filter((session) => !transcribed.has(session.id));
-    // Claude Code tells it has the session open a while after it started: it counts as changed once it is listed
-    const fresh = untranscribed.map((session) => ({ info: startedInfo(session), changedAt: startedListedAt.get(session.id) ?? version }));
-    startedListedAt = new Map(fresh.map(({ info, changedAt }) => [info.id, changedAt]));
-    // Latest activity first: a session Claude Code merely touched does not jump above the ones being worked in.
-    return [...all, ...fresh].sort((a, b) => b.info.activeAt - a.info.activeAt);
+    return updateListing(files, open, version);
   }
 
-  /**
-   * @param {SessionFile} file
-   * @returns {{ summary: SessionSummary, summarizedAt: number } | undefined}
-   */
+  /** @param {readonly SessionFile[]} files @param {readonly StartedSession[]} open @param {number} version */
+  function updateListing(files, open, version) {
+    /** @type {Map<string, Row>} */
+    const next = new Map();
+    let changed = false;
+    for (const file of files) {
+      const previous = rows.get(file.id);
+      const row = transcriptRow(file, previous, version);
+      if (row !== previous) changed = true;
+      next.set(file.id, row);
+    }
+    for (const session of open) {
+      if (next.has(session.id)) continue;
+      const previous = rows.get(session.id);
+      const row = startedRow(session, previous, version);
+      if (row !== previous) changed = true;
+      next.set(session.id, row);
+    }
+    if (changed || next.size !== rows.size) {
+      revision++;
+      rows = next;
+      // Latest activity first: a session merely touched does not jump above the ones being worked in.
+      sessions = [...rows.values()].map(({ info }) => info).sort((a, b) => b.activeAt - a.activeAt);
+    }
+    return { sessions, rows, revision, version };
+  }
+
+  /** @param {SessionFile} file @param {Row | undefined} previous @param {number} version @returns {Row} */
+  function transcriptRow(file, previous, version) {
+    const cached = cachedSummary(file);
+    if (cached === undefined) {
+      // The summary budget may run out several times before this file gets its turn.
+      if (previous?.path === file.path && previous.info.modifiedAt === file.modifiedAt && previous.info.size === file.size) return previous;
+    } else if (previous?.info === cached.info) return previous;
+    const info = cached === undefined ? sessionInfo(file, unknownSummary) : cached.info;
+    // A resumed file may have changed before a page's last delta, but only been noticed now.
+    return { info, changedAt: Math.max(version, file.modifiedAt), path: file.path };
+  }
+
+  /** @param {StartedSession} session @param {Row | undefined} previous @param {number} version @returns {Row} */
+  function startedRow(session, previous, version) {
+    if (previous !== undefined && previous.path === undefined && previous.info.cwd === session.cwd &&
+        previous.info.agent === session.agent && previous.info.activeAt === session.startedAt) return previous;
+    return { info: startedInfo(session), changedAt: version, path: undefined };
+  }
+
+  /** @param {SessionFile} file */
   function cachedSummary(file) {
     const cached = summaries.get(file.path);
     return cached !== undefined && cached.size === file.size && cached.modifiedAt === file.modifiedAt ? cached : undefined;
@@ -148,12 +220,11 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
 
   /**
    * @param {SessionFile} file
-   * @param {number} version
    */
-  async function summarize(file, version) {
+  async function summarize(file) {
     const lines = await edgeLines(await partsOf(file.path));
     const summary = file.agent === 'agy' ? agySummary(summarizeSession(agyLines(lines)), agyFacts.get(file.path)) : summarizeSession(file.agent === 'codex' ? codexLines(lines) : lines);
-    summaries.set(file.path, { size: file.size, modifiedAt: file.modifiedAt, summary, summarizedAt: version });
+    summaries.set(file.path, { size: file.size, modifiedAt: file.modifiedAt, summary, info: sessionInfo(file, summary) });
   }
 
   /**
@@ -166,7 +237,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     if (known !== undefined && (await exists(known))) return known;
     const missed = missedAt.get(id);
     if (missed !== undefined && Date.now() - missed < missRetryMs) return undefined;
-    const found = (await allFiles()).find((file) => file.id === id);
+    const found = (await filesFor(id)).find((file) => file.id === id);
     if (found === undefined) {
       missedAt.set(id, Date.now());
       return undefined;
@@ -267,8 +338,8 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     // made before the file held a record of it tells nothing yet: Codex holds a thread open before it writes to it
     const made = summaries.get(path);
     if (made === undefined || made.summary.cwd === undefined) {
-      const file = (await allFiles()).find((one) => one.path === path);
-      if (file !== undefined && (made === undefined || file.size !== made.size)) await summarize(file, Date.now());
+      const file = (await filesFor(id)).find((one) => one.path === path);
+      if (file !== undefined && (made === undefined || file.size !== made.size)) await summarize(file);
     }
     const known = summaries.get(path);
     if (known === undefined) return undefined;
@@ -277,7 +348,13 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     return { cwd, kind, activeAt: lastActivity === undefined ? known.modifiedAt : lastActivity, ...(completedAt === undefined ? {} : { completedAt }), ...(side === undefined ? {} : { side }) };
   }
 
-  return { list, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf };
+  // An open thread can be reported before it has a file. Look for its parts without probing every other thread.
+  /** @param {string} id */
+  function filesFor(id) {
+    return allFiles(fileScan(directories, Date.now(), new Set([id]), id));
+  }
+
+  return { list, snapshot, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf };
 }
 
 /** @param {readonly string[]} lines */
@@ -364,29 +441,17 @@ function codexSessions(files) {
 /**
  * Codex's session files, by its folders of years, months and days.
  * @param {string} codexRoot
+ * @param {ReturnType<typeof fileScan>['read']} read
  * @returns {Promise<SessionFile[]>}
  */
-async function codexFiles(codexRoot) {
+async function codexFiles(codexRoot, read) {
   const days = [];
   for (const year of await readdirOrEmpty(codexRoot)) {
     for (const month of await readdirOrEmpty(join(codexRoot, year))) {
       for (const day of await readdirOrEmpty(join(codexRoot, year, month))) days.push(join(codexRoot, year, month, day));
     }
   }
-  const nested = await Promise.all(
-    days.map(async (dir) => {
-      const files = await Promise.all(
-        (await readdirOrEmpty(dir)).map(async (name) => {
-          const id = codexFileName.exec(name)?.[1];
-          if (id === undefined) return undefined;
-          const path = join(dir, name);
-          const info = await stat(path).catch(() => undefined);
-          return info === undefined || !info.isFile() ? undefined : { path, project: 'codex', agent: /** @type {const} */ ('codex'), id, modifiedAt: info.mtimeMs, size: info.size };
-        }),
-      );
-      return files.filter((file) => file !== undefined);
-    }),
-  );
+  const nested = await Promise.all(days.map((dir) => read(dir, 'codex', 'codex')));
   return nested.flat();
 }
 
@@ -403,28 +468,61 @@ function newestById(files) {
 }
 
 /**
- * All session files, newest first.
  * @param {string} root
- * @returns {Promise<SessionFile[]>}
+ * @param {ReturnType<typeof fileScan>['read']} read
  */
-async function sessionFiles(root) {
+async function sessionFiles(root, read) {
   const projects = await readdirOrEmpty(root);
-  const nested = await Promise.all(
-    projects.map(async (project) => {
-      const names = await readdirOrEmpty(join(root, project));
-      const files = await Promise.all(
-        names.map(async (name) => {
-          const match = sessionFileName.exec(name);
-          if (match === null || match[1] === undefined) return undefined;
-          const path = join(root, project, name);
-          const info = await stat(path).catch(() => undefined);
-          return info === undefined ? undefined : { path, project, agent: /** @type {const} */ ('claude'), id: match[1], modifiedAt: info.mtimeMs, size: info.size };
-        }),
-      );
-      return files.filter((file) => file !== undefined);
-    }),
-  );
-  return nested.flat().sort((a, b) => b.modifiedAt - a.modifiedAt);
+  const nested = await Promise.all(projects.map((project) => read(join(root, project), project, 'claude')));
+  return nested.flat();
+}
+
+/**
+ * A directory's timestamp covers names, not writes. Recheck recent and open files even when the names are reused.
+ * @param {Directories} previous
+ * @param {number} version
+ * @param {ReadonlySet<string>} open
+ * @param {string} [onlyId]
+ */
+function fileScan(previous, version, open, onlyId) {
+  /** @type {Map<string, Directory>} */
+  const directories = new Map();
+
+  /** @param {string} dir @param {string} project @param {'claude' | 'codex'} agent */
+  async function read(dir, project, agent) {
+    const pattern = agent === 'codex' ? codexFileName : sessionFileName;
+    const before = previous.get(dir);
+    const stamp = await stat(dir, { bigint: true }).then((info) => info.mtimeNs, () => undefined);
+    // Two edits can fall in the same filesystem clock tick. Always read recently touched directories.
+    const stable = stamp !== undefined && stamp === before?.stamp && stamp / 1_000_000n < version - 2000;
+    const entries = stable ? before.names : await readdirOrEmpty(dir);
+    const names = onlyId === undefined ? entries : entries.filter((name) => name.includes(onlyId) && pattern.exec(name)?.[1] === onlyId);
+    /** @type {Map<string, SessionFile>} */
+    const files = new Map();
+    directories.set(dir, { stamp, names, files });
+    const pending = [];
+    for (const name of names) {
+      const known = before?.files.get(name);
+      if (known !== undefined && known.modifiedAt < version - recentMs && !open.has(known.id)) {
+        files.set(name, known);
+        continue;
+      }
+      const id = pattern.exec(name)?.[1];
+      if (id === undefined) continue;
+      const path = join(dir, name);
+      pending.push(stat(path).then((info) => {
+        if (info.isFile()) files.set(name, { path, project, agent, id, modifiedAt: info.mtimeMs, size: info.size });
+      }, () => undefined));
+    }
+    await Promise.all(pending);
+    const ordered = [];
+    for (const name of names) {
+      const file = files.get(name);
+      if (file !== undefined) ordered.push(file);
+    }
+    return ordered;
+  }
+  return { directories, read };
 }
 
 /**
@@ -469,10 +567,11 @@ function subagentInfo(name, json) {
 
 /**
  * @param {SessionFile} file
- * @returns {Omit<SessionFile, 'path'>}
+ * @param {SessionSummary} summary
+ * @returns {SessionInfo}
  */
-function omitPath({ path, ...rest }) {
-  return rest;
+function sessionInfo({ path, ...file }, { lastActivity, ...summary }) {
+  return { ...file, ...summary, activeAt: lastActivity === undefined ? file.modifiedAt : lastActivity };
 }
 
 /**

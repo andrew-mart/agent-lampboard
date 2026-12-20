@@ -5,21 +5,26 @@
 import { createHash } from 'node:crypto';
 
 /**
- * @param {{ topics: Readonly<Record<string, () => Promise<unknown>>>, tell: (topics: readonly string[]) => void }} parts
+ * @template T
+ * @param {{ snapshot: () => Promise<T>, topics: Readonly<Record<string, (read: () => Promise<T>) => Promise<unknown>>>, tell: (topics: readonly string[]) => void }} parts
  *   — topics: what each is now, by its name; tell: the names of those changed since the look before
  * @returns {{ look: () => Promise<void> }} — a look; the first only notes what each is. One that cannot be read now — herdr
  *   not running — is taken for unchanged
  */
-export function createChanges({ topics, tell }) {
+export function createChanges({ snapshot, topics, tell }) {
   /** What each was at the look before, by its name: a hash of it. */
   /** @type {Map<string, string>} */
   const tags = new Map();
   return {
     async look() {
+      // Share this read only within one look. Independent topics still run if it fails.
+      /** @type {Promise<T> | undefined} */
+      let pending;
+      const readSnapshot = () => (pending ??= snapshot());
       /** @type {string[]} */
       const changed = [];
       for (const [name, read] of Object.entries(topics)) {
-        const now = await read().then(
+        const now = await read(readSnapshot).then(
           // wrapped: a topic that is nothing now is a tag too
           (value) => createHash('sha256').update(JSON.stringify({ value })).digest('base64url'),
           () => undefined,

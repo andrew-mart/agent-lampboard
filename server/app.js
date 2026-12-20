@@ -210,13 +210,14 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   // What every page asked about every few seconds is looked at here, once for all of them, while one is open: each is
   // told what changed (changes.js), and asks for it then.
   const changes = createChanges({
+    snapshot: index.snapshot,
     topics: {
-      herdr: () => herdrView.layout(),
+      herdr: (read) => herdrView.layout(async () => (await read()).sessions),
       seen: () => seen.all(),
       kept: () => kept.all(),
-      workspaces: async () => herdrView.workspacesOf(await index.list()),
+      workspaces: async (read) => herdrView.workspacesOf((await read()).sessions),
       history: () => herdrView.history(),
-      sessions: () => index.list(),
+      sessions: async (read) => (await read()).revision,
     },
     tell: (topics) => feeds.tellAll('changed', { topics }),
   });

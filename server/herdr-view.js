@@ -845,12 +845,20 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       return (await agyRuns()).some((run) => run.conversation === sessionId) ? { found: 'elsewhere' } : { found: 'none' };
     },
     /** @returns {Promise<import('../public/model/herdr.js').HerdrLayout>} */
-    async layout() {
+    async layout(readSessions = listed) {
       const view = await currentView();
       /** @type {{ agy?: true }} */
       const agy = agyCommand === undefined ? {} : { agy: true };
       if (view === undefined) return { herdr: false, workspaces: [] };
-      const titles = new Map((await listed()).flatMap(({ id, title }) => (title === undefined ? [] : [/** @type {const} */ ([id, title])])));
+      const conversations = new Set(view.snapshot.panes.filter((pane) => pane.agent === 'agy')
+        .map((pane) => view.sessionByPane.get(pane.paneId)).filter((id) => id !== undefined));
+      /** @type {Map<string, string>} */
+      const titles = new Map();
+      if (conversations.size > 0) {
+        for (const { id, title } of await readSessions()) {
+          if (title !== undefined && conversations.has(id)) titles.set(id, title);
+        }
+      }
       const recent = await recentIcons.all();
       return { herdr: true, ...(claudeGptCommand === undefined ? {} : { claudeGpt: /** @type {const} */ (true) }), ...agy, ...(restart.env.length === 0 ? {} : { restartEnv: restart.env.map(({ name, value }) => `${name}=${value}`) }), ...(recent.length === 0 ? {} : { recentIcons: recent }), workspaces: layoutOf(view.snapshot, { sessionByPane: view.sessionByPane, sideByPane: view.sideByPane, icons: view.icons, hidden: view.hidden, hiddenWorkspaces: view.hiddenWorkspaces, unlitTabs: view.unlitTabs, titles }) };
     },
