@@ -8,10 +8,10 @@ import { isRecord, text } from '../public/model/narrow.js';
 import { folderKey } from './folders.js';
 
 /**
- * @typedef {{ id: string, cwd: string | undefined, name: string | undefined, activeAt: number | undefined, completedAt?: number }} LiveThread — a
+ * @typedef {{ id: string, cwd: string | undefined, name: string | undefined, activeAt: number | undefined, completedAt?: number, side?: string }} LiveThread — a
  *   Codex thread open now, a person's (not a subagent's): its folder, the name Codex gave it, when it was last active —
  *   no folder, and no time, for a thread whose session file Codex has not written yet: it writes it with the thread's
- *   first message
+ *   first message; side — of a side conversation (/btw), the thread it forks, beside which it runs in the same pane
  */
 
 /** How much earlier than its start a thread of Codex started from the page may be made: the clocks are the same. */
@@ -34,14 +34,16 @@ function madeAt(id) {
  * thread with no name left in its folder; then a pane Codex was started in from the page runs the
  * first thread not written yet — Codex opened, nothing sent in it, its folder unknown — made after it started, the
  * panes taken in the order they were started; last, the one pane left with none runs the one thread not written yet.
- * Panes that cannot be told apart are left out — a terminal, not a feed.
+ * Panes that cannot be told apart are left out — a terminal, not a feed. A side conversation runs in the pane of the
+ * thread it forks: no pane is its own.
  * @param {readonly import('./herdr.js').Pane[]} panes
- * @param {readonly LiveThread[]} threads
+ * @param {readonly LiveThread[]} open — the threads open now
  * @param {ReadonlyMap<string, number>} started — when the page started Codex in a pane, ms, by pane id
  * @param {import('../public/model/history.js').History} [history]
  * @returns {Map<string, string>} — thread ids by pane id
  */
-export function codexPanes(panes, threads, started, history = {}) {
+export function codexPanes(panes, open, started, history = {}) {
+  const threads = open.filter((thread) => thread.side === undefined);
   /** @type {Map<string, string>} */
   const found = new Map();
   const taken = new Set();
@@ -53,13 +55,15 @@ export function codexPanes(panes, threads, started, history = {}) {
   );
   for (const [folder, there] of byFolder) {
     for (const { pane } of there) {
-      // the longest name the title holds: a name may be part of another
-      const [named] = left(folder)
+      // the longest name the title holds: a name may be part of another. Codex titles its terminal by the thread its
+      // keys go to: a side conversation's name tells the thread it forks
+      const [named] = [...left(folder), ...open.filter((thread) => thread.side !== undefined)]
         .filter((thread) => thread.name !== undefined && pane.title?.includes(thread.name) === true)
         .sort((a, b) => (b.name?.length ?? 0) - (a.name?.length ?? 0));
-      if (named === undefined) continue;
-      found.set(pane.paneId, named.id);
-      taken.add(named.id);
+      const runs = named?.side === undefined ? named : left(folder).find((thread) => thread.id === named.side);
+      if (runs === undefined) continue;
+      found.set(pane.paneId, runs.id);
+      taken.add(runs.id);
     }
   }
   // Codex can enter a worktree while herdr still reports the shell's original directory.
@@ -121,7 +125,7 @@ export function codexPanes(panes, threads, started, history = {}) {
  * Codex's threads open now, from its home: the lock it holds on each (thread-writer-locks/<id>.lock) — the file stays
  * once the thread is closed, held by no one — the name it gave each (session_index.jsonl, the last one written), each
  * one's folder and who runs it from the session list.
- * @param {{ home: string, summaryOf: (id: string) => Promise<{ cwd: string | undefined, kind: 'interactive' | 'sdk', activeAt: number, completedAt?: number } | undefined>, held: (lock: string) => Promise<boolean> }} deps
+ * @param {{ home: string, summaryOf: (id: string) => Promise<{ cwd: string | undefined, kind: 'interactive' | 'sdk', activeAt: number, completedAt?: number, side?: string } | undefined>, held: (lock: string) => Promise<boolean> }} deps
  *   home — CODEX_HOME; summaryOf — a Codex session's, from the session list: none for one not found; held — whether a
  *   lock file is held now (lockHeld)
  */
@@ -140,7 +144,7 @@ export function createCodexThreads({ home, summaryOf, held }) {
           const summary = await summaryOf(id);
           // no session file yet: the thread opened, its first message not sent
           if (summary === undefined) return [{ id, cwd: undefined, name: names.get(id), activeAt: undefined }];
-          return summary.kind === 'interactive' && summary.cwd !== undefined ? [{ id, cwd: summary.cwd, name: names.get(id), activeAt: summary.activeAt, ...(summary.completedAt === undefined ? {} : { completedAt: summary.completedAt }) }] : [];
+          return summary.kind === 'interactive' && summary.cwd !== undefined ? [{ id, cwd: summary.cwd, name: names.get(id), activeAt: summary.activeAt, ...(summary.completedAt === undefined ? {} : { completedAt: summary.completedAt }), ...(summary.side === undefined ? {} : { side: summary.side }) }] : [];
         }),
       );
       return found.flat();

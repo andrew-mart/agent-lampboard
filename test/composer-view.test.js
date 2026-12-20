@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { composerState, outcomeMessage, parseBtwReply, parseLiveState, parseOutcome, parseStopOutcome, promptCut, promptCutMessage, promptForBox, sideQuestionOf, withCommand, withPoint } from '../public/model/composer.js';
+import { composerState, outcomeMessage, parseArchiveReply, parseBtwReply, parseLiveState, parseOutcome, parseStopOutcome, promptCut, promptCutMessage, promptForBox, sideQuestionOf, withCommand, withPoint } from '../public/model/composer.js';
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 /** @type {{ id: string, agent: 'claude' }} */
@@ -171,6 +171,19 @@ test('sideQuestionOf_Should_TakeQuestionAfterBtw_OnlyAtStartOfBox_ForAgentsThatA
     },
     { claude: ['where is the retry limit?', 'which file\nand which line?', '', undefined, undefined], codex: 'where is the retry limit?', agy: 'where is the retry limit?' },
   );
+});
+
+// The archive of a side conversation done, or refused for a known reason; anything else is no reply
+test('parseArchiveReply_Should_TakeDoneOrKnownRefusal_And_NothingElse', () => {
+  assert.deepEqual(
+    [{ ok: true }, { ok: false, error: 'not-taken' }, { ok: false, error: 'exploded' }, 'a proxy error page'].map(parseArchiveReply),
+    [{ ok: true }, { ok: false, error: 'not-taken' }, undefined, undefined],
+  );
+});
+
+// Codex opened a side conversation for the question: the page is told which, to go to it
+test('parseBtwReply_Should_TakeSideConversationCodexOpened', () => {
+  assert.deepEqual(parseBtwReply({ ok: true, side: '01a292ae-3e02-7252-9e03-e31e82094a06' }), { ok: true, side: '01a292ae-3e02-7252-9e03-e31e82094a06' });
 });
 
 test('parseBtwReply_Should_TakeAnswerOrKnownRefusal_And_NothingElse', () => {

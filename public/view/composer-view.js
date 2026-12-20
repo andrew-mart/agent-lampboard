@@ -114,7 +114,7 @@ const sentMs = 1600;
 
 /**
  * @param {string} sessionId
- * @param {{ agent: import('../model/composer.js').Agent, focusBox: 'when-ready' | 'no', voices?: ReturnType<typeof createVoiceDock>, placeOf: () => Ran | undefined, asides: import('./aside-store.js').AsideStore, attached?: import('./attachment-store.js').AttachmentStore, onTheWay?: import('./sending-store.js').SendingStore, onSent: (text: string) => void, phrases?: { count: import('../model/phrases.js').PhraseCount, shown: () => boolean, watch: (listener: () => void) => () => void }, onDialog: () => void, onAtPrompt?: (at: boolean) => void }} options —
+ * @param {{ agent: import('../model/composer.js').Agent, focusBox: 'when-ready' | 'no', voices?: ReturnType<typeof createVoiceDock>, placeOf: () => Ran | undefined, asides: import('./aside-store.js').AsideStore, attached?: import('./attachment-store.js').AttachmentStore, onTheWay?: import('./sending-store.js').SendingStore, onSent: (text: string) => void, phrases?: { count: import('../model/phrases.js').PhraseCount, shown: () => boolean, watch: (listener: () => void) => () => void }, onDialog: () => void, onAtPrompt?: (at: boolean) => void, onSideOpened?: (side: string) => void }} options —
  *   agent: whose session; focusBox when-ready: the user opened the session, so the box takes the focus once the session can be written to; no:
  *   following the active session switched to it. placeOf: where the session ran in herdr, if known. asides:
  *   the side questions and answers of the page's sessions — one outlives the box it was asked in. attached: the images
@@ -128,7 +128,7 @@ const sentMs = 1600;
  * @returns {{ element: HTMLElement, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, takeBackQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working;
  *   takeBackQueue: what waits in the agent's queue back into the box
  */
-export function createComposer(sessionId, { agent, focusBox, voices, placeOf, asides, attached = createAttachmentStore(), onTheWay = createSendingStore(), onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined }) {
+export function createComposer(sessionId, { agent, focusBox, voices, placeOf, asides, attached = createAttachmentStore(), onTheWay = createSendingStore(), onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined, onSideOpened = () => undefined }) {
   /** @type {import('../model/composer.js').Keyboard} */
   const keyboard = matchMedia('(pointer: coarse)').matches ? 'touch' : 'physical';
   const draftKey = `viewer.draft.${sessionId}`;
@@ -764,6 +764,12 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
    * @param {import('../model/composer.js').BtwReply | undefined} reply
    */
   const answered = (question, asked, reply) => {
+    // Codex opened a side conversation for it: a session of its own, where its answer comes and follow-ups go
+    if (reply?.ok === true && 'side' in reply) {
+      asides.set(sessionId, undefined);
+      onSideOpened(reply.side);
+      return;
+    }
     if (reply?.ok === true) {
       asides.set(sessionId, { question, answer: reply.answer });
       return;

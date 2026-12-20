@@ -1,21 +1,25 @@
 // @ts-check
-// A side question from the page, as Codex's own /btw: Codex answers it in a side conversation — an ephemeral fork of
-// the thread, which its terminal switches over to — so the answer is read off the screen, and the terminal is switched
-// back to the main thread: the page's next prompt goes there, not into the side conversation.
+// A side question from the page, as Codex's own /btw: Codex answers it in a side conversation — a fork of the thread. A
+// Codex that draws it beside the thread keeps it, a session of its own, which the page goes to. One that switched its
+// whole terminal over to it had the answer read off the screen, and the terminal switched back to the main thread: the
+// page's next prompt goes there, not into the side conversation.
 import { settleOn, squash } from './claude-screen.js';
 import { codexInputBox, codexPlaceholder, showsSideConversation, showsWorking } from './codex-screen.js';
 
 /** A side answer takes as long as Codex thinks: up to a few minutes. */
 const answerStepMs = 500;
 const answerLooks = 360;
+/** How long a side conversation drawn beside the thread takes to be written: Codex writes it with its question. */
+const openLooks = 60;
 
 /**
  * @param {import('./claude-screen.js').Terminal} terminal
- * @param {{ question: string, wait: (ms: number) => Promise<void>, recent: () => Promise<string | undefined> }} options
- *   recent — what the terminal showed lately, lines scrolled off its screen included: an answer taller than it
+ * @param {{ question: string, wait: (ms: number) => Promise<void>, recent: () => Promise<string | undefined>, beside: () => Promise<string | undefined> }} options
+ *   recent — what the terminal showed lately, lines scrolled off its screen included: an answer taller than it;
+ *   beside — the side conversation Codex drew beside the thread for it — a session of its own — once Codex wrote it
  * @returns {Promise<import('./btw.js').BtwOutcome>}
  */
-export async function driveCodexBtw(terminal, { question, wait, recent }) {
+export async function driveCodexBtw(terminal, { question, wait, recent, beside }) {
   // the box takes one line: Enter in it would ask too early
   const asked = question.replace(/\s+/g, ' ').trim();
   const screen = await terminal.read();
@@ -26,6 +30,14 @@ export async function driveCodexBtw(terminal, { question, wait, recent }) {
   await terminal.text(`/btw ${asked}`);
   await settleOn(terminal, wait, (next) => squash(codexInputBox(next) ?? '').includes(squash(asked).slice(-24)));
   await terminal.keys('enter');
+  // Codex draws the side conversation beside the thread and keeps it: it is a session to go to, once Codex wrote it
+  for (let look = 0; look < openLooks; look++) {
+    const side = await beside();
+    if (side !== undefined) return { ok: true, side };
+    const now = await terminal.read();
+    if (now !== undefined && showsSideConversation(now)) break;
+    await wait(answerStepMs);
+  }
   if ((await settleOn(terminal, wait, showsSideConversation)) === undefined) {
     // a thread with nothing said yet opens none: Codex leaves the question in its box, where it is taken out
     const left = codexInputBox((await terminal.read()) ?? '');

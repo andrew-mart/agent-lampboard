@@ -7,9 +7,28 @@
 
 /** The empty main prompt, distinct from a draft left in the terminal. */
 export const codexPlaceholder = 'Ask Codex to do anything';
+/** The empty box of a side conversation (/btw), drawn beside the thread. */
+const sidePlaceholder = 'Ask a follow-up question';
+
+/**
+ * Whether a box shows the hint Codex draws in it while it is empty — the thread's, or a side conversation's.
+ * @param {string | undefined} box
+ */
+export function isCodexPlaceholder(box) {
+  return box === codexPlaceholder || box === sidePlaceholder;
+}
 
 /** The mark of a prompt, in the box and in the conversation. */
 const promptMark = '› ';
+
+/**
+ * Whether a line is where a box starts: its prompt's mark — alone, the box empty and not taking the keys, Codex drawing
+ * a side conversation beside the thread.
+ * @param {string} line
+ */
+function isBoxLine(line) {
+  return line.startsWith(promptMark) || line.trimEnd() === '›';
+}
 
 /** How far over its box Codex draws what it says of itself: its working line, a banner, its queued inputs. */
 const overBox = 8;
@@ -21,7 +40,7 @@ const overBox = 8;
  */
 function aroundBox(screen) {
   const lines = screen.split('\n');
-  return { lines, top: lines.findLastIndex((line) => line.startsWith(promptMark)) };
+  return { lines, top: lines.findLastIndex(isBoxLine) };
 }
 
 /**
@@ -182,7 +201,7 @@ function optionsOf(lines) {
 export function codexInputBox(screen) {
   if (questionFooter(screen) !== undefined) return undefined;
   const lines = screen.split('\n');
-  const top = lines.findLastIndex((line) => line.startsWith(promptMark));
+  const top = lines.findLastIndex(isBoxLine);
   if (top === -1) return undefined;
   // Recent Codex draws rules around the box. Blank lines between them belong to a pasted draft.
   const rule = /^─{3,}\s*$/;
@@ -261,4 +280,69 @@ export function showsQueuedQuestion(screen) {
   if (header === -1) return false;
   const [count, hint] = over.slice(header + 1);
   return /^\s*\? [1-9]\d* questions?\b/.test(count ?? '') && /\bshift\+← to answer\s*$/.test(hint ?? '');
+}
+
+/** How many of a screen's lines hold a bar in one column for it to be the divider Codex draws a side conversation by. */
+const dividerShare = 0.8;
+/** How far from the left a divider is at least: a bar nearer the edge is a quote's or a table's. */
+const dividerLeast = 20;
+/** How far a line's divider may stand from the screen's: a wide character before it takes two columns, one place. */
+const dividerDrift = 2;
+
+/**
+ * Codex's screen as two, where it draws a side conversation — its /btw — beside the thread it forks: the thread's lines
+ * left of the divider, the side conversation's right of it, and which of them takes the keys — the one Codex draws its
+ * box between rules in. A screen with no divider is the thread's alone.
+ * @param {string} screen
+ * @returns {{ main: string, side: string | undefined, focus: 'main' | 'side' }}
+ */
+export function codexColumns(screen) {
+  const lines = screen.split('\n');
+  const column = dividerColumn(lines);
+  if (column === undefined) return { main: screen, side: undefined, focus: 'main' };
+  const parts = lines.map((line) => {
+    const at = barNear(line, column);
+    return at === -1 ? { main: line.trimEnd(), side: '' } : { main: line.slice(0, at).trimEnd(), side: line.slice(at + 1).trimEnd() };
+  });
+  const side = parts.map((part) => part.side).join('\n');
+  return { main: parts.map((part) => part.main).join('\n'), side, focus: boxBetweenRules(side) ? 'side' : 'main' };
+}
+
+/**
+ * The column most of the screen's lines hold a bar in, far enough from the left; none when no column is.
+ * @param {readonly string[]} lines
+ * @returns {number | undefined}
+ */
+function dividerColumn(lines) {
+  const filled = lines.filter((line) => line.trim() !== '');
+  /** @type {Map<number, number>} */
+  const counts = new Map();
+  for (const line of filled) {
+    for (let at = line.indexOf('│'); at !== -1; at = line.indexOf('│', at + 1)) if (at >= dividerLeast) counts.set(at, (counts.get(at) ?? 0) + 1);
+  }
+  const [best] = [...counts].sort((one, other) => other[1] - one[1]);
+  return best !== undefined && best[1] >= filled.length * dividerShare ? best[0] : undefined;
+}
+
+/**
+ * Where a line's divider is: the bar at the screen's divider, or the nearest one a few places from it; -1, none.
+ * @param {string} line
+ * @param {number} column
+ */
+function barNear(line, column) {
+  for (let drift = 0; drift <= dividerDrift; drift++) {
+    if (line[column - drift] === '│') return column - drift;
+    if (line[column + drift] === '│') return column + drift;
+  }
+  return -1;
+}
+
+/**
+ * Whether a column's box is drawn between rules: Codex draws them about the box the keys go to.
+ * @param {string} column
+ */
+function boxBetweenRules(column) {
+  const lines = column.split('\n');
+  const top = lines.findLastIndex(isBoxLine);
+  return top > 0 && /^─{3,}/.test(lines[top - 1] ?? '');
 }

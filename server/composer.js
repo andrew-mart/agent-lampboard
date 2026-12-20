@@ -12,10 +12,10 @@ import { agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
 import { driveAgyBtw, readAgyBtw, withAgyBtwClosed } from './agy-btw.js';
 import { driveAgyRewind } from './agy-rewind.js';
 import { driveBtw, readBtw, withPanelClosed } from './btw.js';
-import { holdsQueued, inputBox, plainScreen, settleOn, settleWhileChanging, settleWithin, squash } from './claude-screen.js';
+import { holdsQueued, inputBox, plainScreen, settleOn, settleWhileChanging, settleWithin, squash, stepMs } from './claude-screen.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { driveCodexRewind } from './codex-rewind.js';
-import { codexDialog, codexInputBox, codexPlaceholder, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent } from './codex-screen.js';
+import { codexColumns, codexDialog, codexInputBox, codexQueued, isCodexPlaceholder, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
 import { choiceDialog } from './dialog.js';
 import { claudePaneIds, foregroundPids, succeeded, toTerminalInput } from './herdr.js';
 import { latestRecords, processKey } from './registry.js';
@@ -36,8 +36,9 @@ import { driveStop } from './stop.js';
  * @typedef {import('../public/model/composer.js').StopOutcome} StopReply
  * @typedef {import('../public/model/composer.js').BtwReply} BtwReply
  * @typedef {'claude' | 'codex' | 'agy'} PaneAgent — whose session runs in the pane: Claude Code's, Codex's, agy's
- * @typedef {{ pane: string, agent: PaneAgent, status: string, forget: () => void }} Place — the pane a session
- *   runs in, whose agent, busy or not; forget: the pane may have closed — look for it again next time
+ * @typedef {{ pane: string, agent: PaneAgent, status: string, forget: () => void, column?: 'side' }} Place — the pane a session
+ *   runs in, whose agent, busy or not; forget: the pane may have closed — look for it again next time; column — side:
+ *   a Codex side conversation (/btw), drawn right of its thread in the thread's pane
  * @typedef {{ kind: 'herdr-missing' | 'offline' } | { kind: 'no-herdr' | 'outside-herdr', status: string } | { kind: 'live', place: Place }} Location
  */
 
@@ -57,6 +58,8 @@ const keptPrompts = 5;
 /** How many Enters a prompt is sent with at most, and the looks at the box after each for it to let the prompt go. */
 const enterTries = 3;
 const enterLooks = 8;
+/** Ctrl+/ — down, then up — as Windows Terminal hands it to ConPTY: win32-input-mode records of the / key with Ctrl. */
+const win32CtrlSlash = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
 /** Codex briefly treats Enter as a newline even after a pasted draft has appeared on screen. */
 const codexPasteRestMs = 220;
 /**
@@ -68,12 +71,15 @@ const codexPasteRestMs = 220;
 const typedLooks = { still: 60, most: 1200 };
 
 /**
- * @param {{ readRecords: () => Promise<readonly unknown[]>, herdr: RunHerdr, codexPlace: (sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>, agyPlace?: (sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>, agyQueuedMode?: () => Promise<'queue' | 'send-immediately'> }} deps
+ * @param {{ readRecords: () => Promise<readonly unknown[]>, herdr: RunHerdr, codexPlace: (sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>, agyPlace?: (sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>, agyQueuedMode?: () => Promise<'queue' | 'send-immediately'>, codexSideToggle?: 'keys' | 'win32', codexSideOf?: (sessionId: string) => Promise<string | undefined> }} deps
  *   readRecords — contents of ~/.claude/sessions/*.json; herdr — runs the herdr CLI with arguments; codexPlace, agyPlace
  *   — where a Codex session runs, an agy conversation; none told — no agy here; agyQueuedMode — agy's `queuedMessages`
- *   setting ("queue" by default, or "send-immediately" where Enter sends immediately and alt+m queues)
+ *   setting ("queue" by default, or "send-immediately" where Enter sends immediately and alt+m queues); codexSideToggle
+ *   — how Codex's Ctrl+/ reaches it, moving its keys between the thread and a side conversation: a key herdr names, or —
+ *   on Windows, where the key herdr sends does not come through — as Windows Terminal hands it on, win32-input-mode;
+ *   codexSideOf — the side conversation open beside a Codex thread (herdr-view.js), none told: none
  */
-export function createComposer({ readRecords, herdr, codexPlace, agyPlace = async () => ({ found: 'none' }), agyQueuedMode = async () => 'queue' }) {
+export function createComposer({ readRecords, herdr, codexPlace, agyPlace = async () => ({ found: 'none' }), agyQueuedMode = async () => 'queue', codexSideToggle = process.platform === 'win32' ? 'win32' : 'keys', codexSideOf = async () => undefined }) {
   /**
    * A process's pane does not change while the process is alive: the search across all panes runs only the first time.
    * By its process's key (registry.js): the number goes to another process once it is gone.
@@ -176,7 +182,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   function locatedAt(place, agent, presence) {
     switch (place.found) {
       case 'pane':
-        return { kind: 'live', place: { pane: place.pane, agent, status: place.working ? 'busy' : 'idle', forget: () => undefined } };
+        return { kind: 'live', place: { pane: place.pane, agent, status: place.working ? 'busy' : 'idle', forget: () => undefined, ...(place.column === undefined ? {} : { column: place.column }) } };
       case 'elsewhere':
         return { kind: presence === 'unreachable' ? 'no-herdr' : 'outside-herdr', status: 'idle' };
       case 'none':
@@ -261,21 +267,22 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    * @returns {Promise<SendOutcome>}
    */
   async function sendToCodex(place, input, key) {
+    if (!(await focusColumn(place))) return { ok: false, error: 'asking' };
     const terminal = terminalOf(place);
     // a screen Codex is drawing anew shows no box for a moment
     const screen = (await settleOn(terminal, (ms) => delay(ms), (now) => codexInputBox(now) !== undefined)) ?? (await terminal.read());
     const box = screen === undefined ? undefined : codexInputBox(screen);
     if (screen === undefined || box === undefined) return { ok: false, error: 'asking' };
     if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
-    if (showsSideConversation(screen)) return { ok: false, error: 'side' };
+    if (place.column !== 'side' && showsSideConversation(screen)) return { ok: false, error: 'side' };
     // A trailing skill opens the suggestion list, which takes Enter or Tab for insertion.
     // End the token before pressing the submit key. Only the terminal needs this space.
     const draft = /(?:^|\s)\$[a-z0-9_-]+(?::[a-z0-9_-]+)*$/i.test(input) ? input + ' ' : input;
     // Older failed sends could leave the first letter in the terminal.
     const reuse = /^\p{L}$/u.test(box) && input.startsWith(box) && input.length > box.length;
     // a send that failed after typing may have left the very prompt there: it goes as it is
-    const typedBefore = box !== codexPlaceholder && squash(box) !== '' && squash(box) === squash(draft);
-    if (box !== '' && box !== codexPlaceholder && !reuse && !typedBefore) return { ok: false, error: 'box-not-empty' };
+    const typedBefore = !isCodexPlaceholder(box) && squash(box) !== '' && squash(box) === squash(draft);
+    if (box !== '' && !isCodexPlaceholder(box) && !reuse && !typedBefore) return { ok: false, error: 'box-not-empty' };
     if (!typedBefore) {
       const typed = await typeIn(place, reuse ? draft.slice(box.length) : draft, 'hoped');
       if (!typed.ok) return typed;
@@ -283,12 +290,46 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     }
     const ready = await terminal.read();
     const visible = ready === undefined ? undefined : codexInputBox(ready);
-    if (visible === undefined || visible === codexPlaceholder || visible === '') return { ok: false, error: 'not-typed' };
+    if (visible === undefined || isCodexPlaceholder(visible) || visible === '') return { ok: false, error: 'not-typed' };
     if (!matchesCodexDraft(visible, draft)) return { ok: false, error: 'box-not-empty' };
     const sent = await press(place, [['send-keys', key]]);
     if (!sent.ok) return sent;
     if (await codexTook(terminal, input)) return sent;
     return removeRefusedCodexDraft(terminal, draft);
+  }
+
+  /**
+   * A Codex pane's screen as the thread and the side conversation drawn beside it (codex-screen.js); none unread.
+   * @param {string} pane
+   */
+  async function columnsOf(pane) {
+    const reply = await herdr(['pane', 'read', pane, '--source', 'visible', '--format', 'ansi']);
+    return reply.ok ? codexColumns(plainScreen(reply.text)) : undefined;
+  }
+
+  /**
+   * Codex's keys moved to the box of the place's thread — or of its side conversation — where Codex draws a side
+   * conversation beside the thread and the keys go to the other: Ctrl+/ — or the key Codex names for it — and a wait for
+   * Codex to draw its rules about that box. A screen with no side conversation takes the thread's keys as it is.
+   * @param {Place} place
+   * @returns {Promise<boolean>} — whether the keys go to the place's box
+   */
+  async function focusColumn(place) {
+    const read = () => columnsOf(place.pane);
+    const wanted = place.column ?? 'main';
+    const now = await read();
+    if (now === undefined) return false;
+    if (now.side === undefined) return wanted === 'main';
+    if (now.focus === wanted) return true;
+    const key = /(\S+) to switch|(\S+) for side/.exec(`${now.side}\n${now.main}`)?.slice(1).find((name) => name !== undefined) ?? 'ctrl+/';
+    const pressed = key === 'ctrl+/' && codexSideToggle === 'win32' ? await herdr(['pane', 'send-text', place.pane, win32CtrlSlash]) : await herdr(['pane', 'send-keys', place.pane, key]);
+    if (!succeeded(pressed)) return false;
+    for (let look = 0; look < enterLooks; look++) {
+      const after = await read();
+      if (after?.focus === wanted) return true;
+      await delay(stepMs);
+    }
+    return false;
   }
 
   /**
@@ -301,7 +342,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     let absent = false;
     const taken = await settleOn(terminal, (ms) => delay(ms), (now) => {
       const left = codexInputBox(now);
-      if (left === codexPlaceholder) return true;
+      if (isCodexPlaceholder(left)) return true;
       const before = absent;
       absent = !holdsTyped(left, input);
       return before && absent;
@@ -322,7 +363,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
       (ms) => delay(ms),
       (now) => {
         const left = codexInputBox(now);
-        return left === codexPlaceholder || left === '';
+        return isCodexPlaceholder(left) || left === '';
       },
       codexInputBox,
       { still: enterLooks, most: typedLooks.most },
@@ -337,6 +378,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    * @returns {Promise<SendOutcome>}
    */
   async function sendQueuedToCodexNow(place) {
+    if (!(await focusColumn(place))) return { ok: false, error: 'asking' };
     const terminal = terminalOf(place);
     const screen = await terminal.read();
     const last = screen === undefined ? undefined : codexQueued(screen).at(-1);
@@ -553,17 +595,22 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   /**
    * The session's terminal: what its screen shows, keys and text typed into it. The screen is read with its styles: a
    * reply Claude Code suggests in its empty prompt box is drawn as typed text is, only dim.
-   * @param {{ pane: string, agent: PaneAgent }} place — its pane, and whose terminal it is
+   * @param {{ pane: string, agent: PaneAgent, column?: 'side' }} place — its pane, whose terminal it is, and in Codex's the column read
    * @returns {import('./claude-screen.js').Terminal}
    */
-  function terminalOf({ pane, agent }) {
+  function terminalOf({ pane, agent, column }) {
     // agy's screen read as its last lines, as herdr reads them to tell agents apart: with its pane scrolled up in herdr
     // what is in view leaves its box out. Claude Code's and Codex's as in view, in colour: their placeholders are dim.
     const reading = agent === 'agy' ? ['--source', 'detection', '--format', 'text'] : ['--source', 'visible', '--format', 'ansi'];
     return {
       read: async () => {
         const reply = await herdr(['pane', 'read', pane, ...reading]);
-        return reply.ok ? plainScreen(reply.text) : undefined;
+        if (!reply.ok) return undefined;
+        const screen = plainScreen(reply.text);
+        // Codex's side conversation is drawn right of its thread: each reads its own column
+        if (agent !== 'codex') return screen;
+        const columns = codexColumns(screen);
+        return column === 'side' ? columns.side : columns.main;
       },
       keys: async (...keys) => succeeded(await herdr(['pane', 'send-keys', pane, ...keys])),
       text: async (text) => succeeded(await herdr(['pane', 'send-text', pane, text])),
@@ -608,7 +655,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
           const screen = driving ? rawScreen : await withCodexQuestionOpen(sessionId, place, rawScreen);
           // Codex's terminal showing a sub-agent's thread, or a side conversation, is not where a prompt goes: the page
           // waits for the main thread
-          const status = place.agent !== 'codex' || screen === undefined ? place.status : showsSubagent(screen) ? 'subagent' : showsSideConversation(screen) ? 'side' : place.status;
+          const status = place.agent !== 'codex' || screen === undefined ? place.status : codexStatus(place, screen);
           // Claude Code's queue is in its transcript; Codex's and agy's are on their screens alone
           const queued = place.agent === 'codex' && screen !== undefined ? codexQueued(screen) : place.agent === 'agy' && screen !== undefined ? agyQueued(screen) : [];
           return { state: 'live', status, pane: place.pane, dialog: driving || screen === undefined ? undefined : dialogOf(place.agent, screen), queued };
@@ -708,9 +755,11 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
           const agyTerminal = { ...terminal, text: async (text) => (await press(where.place, [[textCommand('agy', text), text]])).ok };
           return driveAgyBtw(agyTerminal, { question, wait: (ms) => delay(ms), styled: () => styledScreenOf(where.place.pane) });
         }
-        // Codex answers it in a side conversation of its own (codex-btw.js)
-        const recent = () => recentOf(where.place.pane);
-        return where.place.agent === 'codex' ? driveCodexBtw(terminal, { question, wait: (ms) => delay(ms), recent }) : driveBtw(terminal, { question, wait: (ms) => delay(ms) });
+        if (where.place.agent !== 'codex') return driveBtw(terminal, { question, wait: (ms) => delay(ms) });
+        // Codex answers it in a side conversation of its own (codex-btw.js) — one at a time, none in another
+        if (where.place.column === 'side' || (await columnsOf(where.place.pane))?.side !== undefined) return { ok: false, error: 'side-open' };
+        if (!(await focusColumn(where.place))) return { ok: false, error: 'screen-unreadable' };
+        return driveCodexBtw(terminal, { question, wait: (ms) => delay(ms), recent: () => recentOf(where.place.pane), beside: () => codexSideOf(sessionId) });
       });
       asidesAnswered.set(sessionId, { question, reply });
       try {
@@ -754,6 +803,8 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
       return inTurn(sessionId, async () => {
         const where = await locate(sessionId);
         if (where.kind !== 'live') return { ok: false, error: where.kind };
+        // Codex's keys to the box of the thread — or the side conversation — that asks
+        if (where.place.agent === 'codex' && !(await focusColumn(where.place))) return { ok: false, error: 'no-dialog' };
         const terminal = terminalOf(where.place);
         const screen = await terminal.read();
         const dialog = screen === undefined ? undefined : dialogOf(where.place.agent, screen);
@@ -772,6 +823,32 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
       });
     },
     /**
+     * A Codex side conversation archived, as Codex archives it: Ctrl+C in it — its keys moved there — and Archive answered
+     * to what Codex asks then; its pane shows the thread alone once it is done.
+     * @param {string} sessionId — the side conversation's
+     * @returns {Promise<import('../public/model/composer.js').ArchiveReply>}
+     */
+    async archiveSide(sessionId) {
+      return inTurn(sessionId, async () => {
+        const found = await target(sessionId);
+        if (!found.ok) return found;
+        const { place } = found;
+        if (place.agent !== 'codex' || place.column !== 'side') return { ok: false, error: 'offline' };
+        if (!(await focusColumn(place))) return { ok: false, error: 'asking' };
+        const asked = await press(place, [['send-keys', 'ctrl+c']]);
+        if (!asked.ok) return asked;
+        const asking = await settleOn(terminalOf(place), (ms) => delay(ms), (side) => /Archive “.*”\?/.test(side));
+        if (asking === undefined) return { ok: false, error: 'not-taken' };
+        const archived = await press(place, [['send-keys', 'right'], ['send-keys', 'enter']]);
+        if (!archived.ok) return archived;
+        for (let look = 0; look < enterLooks; look++) {
+          if ((await columnsOf(place.pane))?.side === undefined) return { ok: true };
+          await delay(stepMs);
+        }
+        return { ok: false, error: 'not-taken' };
+      });
+    },
+    /**
      * Interrupt the current turn — Esc in the session's terminal. A prompt Claude had not started on comes back, as
      * the page sent it, and leaves the terminal's box; Codex's Esc — and agy's — stops its turn, and that is all.
      * @param {string} sessionId
@@ -783,6 +860,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         if (!found.ok) return found;
         const { place } = found;
         if (place.agent !== 'claude') {
+          if (place.agent === 'codex' && !(await focusColumn(place))) return { ok: false, error: 'send-failed' };
           const stopped = await press(place, [['send-keys', 'esc']]);
           return stopped.ok ? { ok: true, pane: place.pane, prompt: undefined } : stopped;
         }
@@ -816,8 +894,10 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
           if (place.status === 'busy') return { ok: false, error: 'busy' };
           return driveAgyRewind(terminalOf(place), { stepsUp: request.stepsUp, prompt: request.prompt, wait: (ms) => delay(ms) });
         }
-        if (request.action !== 'conversation') return { ok: false, error: 'option-not-found' };
+        // a side conversation keeps no earlier prompts to go back to: Codex rewinds the thread alone
+        if (request.action !== 'conversation' || place.column === 'side') return { ok: false, error: 'option-not-found' };
         if (place.status === 'busy') return { ok: false, error: 'busy' };
+        if (!(await focusColumn(place))) return { ok: false, error: 'busy' };
         const terminal = terminalOf(place);
         const screen = await terminal.read();
         if (screen !== undefined && showsSubagent(screen)) return { ok: false, error: 'subagent' };
@@ -896,6 +976,20 @@ function boxOf(agent, screen) {
 }
 
 /**
+ * What a Codex session does, as its column of the screen tells: a sub-agent's thread shown, no prompt goes there; the
+ * whole screen a side conversation — Codex before it drew one beside the thread — the thread's box waits; a side
+ * conversation drawn beside the thread at work while Codex works on its answer there; the thread as herdr tells it.
+ * @param {Place} place
+ * @param {string} screen — its column
+ * @returns {string}
+ */
+function codexStatus(place, screen) {
+  if (showsSubagent(screen)) return 'subagent';
+  if (place.column === 'side') return showsWorking(screen) ? 'busy' : 'idle';
+  return showsSideConversation(screen) ? 'side' : place.status;
+}
+
+/**
  * Before submitting or erasing, check the whole visible draft. Long drafts can scroll off the top
  * or collapse to a paste marker. A short fragment alone cannot identify a longer prompt.
  * @param {string} box
@@ -915,7 +1009,7 @@ function matchesCodexDraft(box, input) {
  * @param {string} text
  */
 function holdsTyped(box, text) {
-  return box !== undefined && box !== codexPlaceholder && (/\[Pasted (text|Content)/.test(box) || squash(box).includes(squash(text).slice(-24)));
+  return box !== undefined && !isCodexPlaceholder(box) && (/\[Pasted (text|Content)/.test(box) || squash(box).includes(squash(text).slice(-24)));
 }
 
 /**

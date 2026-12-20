@@ -2472,6 +2472,19 @@ input.herdr-row-name.failed {
   cursor: pointer;
 }
 
+/* a chip that goes somewhere — a Codex thread's side conversation, a side conversation's thread (side-buttons.js) */
+.fact-going {
+  border: 1px solid var(--border);
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.fact-going:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-selected);
+}
+
 .fact-model-pick:hover,
 .fact-model-pick[aria-expanded="true"] {
   border-color: var(--border-strong);

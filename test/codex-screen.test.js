@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codexDialog, codexFooterModel, codexInputBox, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from '../server/codex-screen.js';
+import { codexColumns, codexDialog, codexFooterModel, codexInputBox, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from '../server/codex-screen.js';
 
 const footer = ['', '  D:\\gits\\shop · main · No changes · GPT-6-Astra xhigh · 411K used · Context 42% used', '  ← for agents · ? for shortcuts'];
 
@@ -233,6 +233,43 @@ test('codexInputBox_Should_ReadDraftOfParagraphs_DownToItsFooter_When_NoRulesAre
   const screen = ['• Done.', '', '', '› The details open from a button, not from', '  the list item', '', '  Attached images:', '  /home/me/.agent-lampboard/uploads/20261219_165320-6094c509.jpg', '', '  main · 124K used · weekly 73% left', '                                       ⚠ 4 warnings · f2 to view', ''].join('\n');
 
   assert.equal(codexInputBox(screen), 'The details open from a button, not from\nthe list item\n\nAttached images:\n/home/me/.agent-lampboard/uploads/20261219_165320-6094c509.jpg');
+});
+
+/**
+ * Codex's screen split in two, as it draws a side conversation beside the thread: each line the thread's, padded to
+ * the divider, then the side conversation's.
+ * @param {readonly string[]} main @param {readonly string[]} side
+ */
+const split = (main, side) => main.map((line, at) => `${line.padEnd(40)}│${side[at] ?? ''}`).join('\n');
+const rule40 = '─'.repeat(40);
+const sideRule = '─'.repeat(30);
+const thread = ['  >_ OpenAI Codex (v0.178.0)', '', '› Name the vegetable in notes.md', '', '• Tomatoes │ they need sun', '  Worked for 4s'];
+const sideTalk = [' Answer tomato colour ×        +  ›', '', '› What colour is a ripe tomato?', '', '• Red', '  Worked for 5s'];
+
+// Codex draws a side conversation — its /btw — beside the thread it forks: each line of its screen holds both, a
+// divider between them. Each is read on its own — a bar in either is no divider — and the one the keys go to is told by
+// the rules Codex draws around its box alone, its hint shown in that box while it is empty
+test('codexColumns_Should_ReadThreadAndSideConversationApart_AndWhichTakesTheKeys', () => {
+  const sideFocused = split(
+    [...thread, '', '›', '', '  D:\\dev\\garden · GPT-6-Luna low', '  Context 1% used'],
+    [...sideTalk, sideRule, '› Ask a follow-up question', sideRule, '  D:\\dev\\garden · GPT-6-Luna low · Agent', '  Side from main thread · ctrl+/ to switch · ctrl+c to archive'],
+  );
+  const mainFocused = split(
+    [...thread, rule40, '› Ask Codex to do anything', rule40, '  D:\\dev\\garden · Main [default]', '  ← for agents · ctrl+/ for side'],
+    [...sideTalk, '', '›', '', '  D:\\dev\\garden · GPT-6-Luna low', ''],
+  );
+  const alone = [...thread, rule40, '› Ask Codex to do anything', rule40, '  ? for shortcuts'].join('\n');
+  /** @param {string} screen */
+  const read = (screen) => {
+    const columns = codexColumns(screen);
+    return { focus: columns.focus, main: codexInputBox(columns.main), side: columns.side === undefined ? undefined : codexInputBox(columns.side), bar: columns.main.split('\n')[4] };
+  };
+
+  assert.deepEqual([read(sideFocused), read(mainFocused), read(alone)], [
+    { focus: 'side', main: '', side: 'Ask a follow-up question', bar: '• Tomatoes │ they need sun' },
+    { focus: 'main', main: 'Ask Codex to do anything', side: '', bar: '• Tomatoes │ they need sun' },
+    { focus: 'main', main: 'Ask Codex to do anything', side: undefined, bar: '• Tomatoes │ they need sun' },
+  ]);
 });
 
 test('Codex reads only the draft between the rules, keeping a blank line inside it', () => {

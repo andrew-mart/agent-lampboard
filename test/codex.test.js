@@ -136,6 +136,23 @@ test('codexReading_Should_TellSessionRunByProgramFromOneWorkedIn', () => {
   assert.deepEqual([entrypointOf('cli'), entrypointOf('vscode'), entrypointOf('exec'), entrypointOf({ subagent: 'review' })], ['codex-cli', 'codex-cli', 'sdk-codex', 'sdk-codex']);
 });
 
+// A side conversation — Codex's /btw — is a session of its own, a fork of the thread it was asked in: its records tell
+// that thread, and Codex's word to the model where the fork begins is no prompt of the user's
+test('codexReading_Should_TellSideConversationsThread_AndHideItsBoundary', () => {
+  const side = { ...meta, payload: { ...meta.payload, id: '01a292ae-3e02-7252-9e03-e31e82094a06', forked_from_id: meta.payload.id, attached_thread: true, thread_source: 'tui_side_chat' } };
+  const records = read([side, message(2, 'user', 'Side conversation boundary.\n\nEverything before this boundary is inherited history from the parent thread.'), message(3, 'user', 'What colour is a ripe tomato?'), message(4, 'assistant', 'Red')]);
+
+  assert.deepEqual(
+    records.map((record) => ({ type: record.type, isMeta: record.isMeta, sideOf: record.sideOf, entrypoint: record.entrypoint })),
+    [
+      { type: 'user', isMeta: true, sideOf: meta.payload.id, entrypoint: 'codex-cli' },
+      { type: 'user', isMeta: undefined, sideOf: meta.payload.id, entrypoint: 'codex-cli' },
+      { type: 'assistant', isMeta: undefined, sideOf: meta.payload.id, entrypoint: 'codex-cli' },
+    ],
+  );
+  assert.equal(read([meta, message(3, 'user', 'go')])[0]?.sideOf, undefined);
+});
+
 // A subagent's session begins with its parent's, copied whole — the parent's own session_meta among it: the session
 // stays the subagent's, run by a program
 test('codexReading_Should_KeepSubagentsSession_ThroughParentsCopiedIn', () => {

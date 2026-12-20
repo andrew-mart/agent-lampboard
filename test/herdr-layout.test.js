@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressAfterMove, agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, searchLayout, sessionsByActivity, splitIdPrefix, successorIn, tabBeside, tabName, tabTarget, withIdPrefix, workspacesShown } from '../public/model/herdr.js';
+import { addressAfterMove, agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, searchLayout, sessionsByActivity, sideLinks, splitIdPrefix, successorIn, tabBeside, tabName, tabTarget, withIdPrefix, workspacesShown } from '../public/model/herdr.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 
@@ -181,6 +181,25 @@ test('workspacesShown_Should_LeaveHiddenWorkspacesOut_UnlessOneOfTheirAgentsWait
   const { listed, hidden } = workspacesShown(workspaces, seen);
 
   assert.deepEqual({ listed: listed.map((one) => one.label), hidden: hidden.map((one) => one.label) }, { listed: ['shop', 'answered', 'asking', 'later'], hidden: ['drafts', 'busy', 'read'] });
+});
+
+// Over a Codex thread, its side conversation open beside it; over a side conversation, the thread it forks — the
+// session list tells it of one closed too — and whether it is open in its pane now, to be archived from there
+test('sideLinks_Should_TellThreadsSideConversation_AndSideConversationsThread', () => {
+  /** @param {{ side?: string }} beside @returns {import('../public/model/herdr.js').HerdrLayout} */
+  const garden = (beside) => ({ herdr: true, workspaces: [{ id: 'w4', number: 1, label: 'garden', status: 'idle', activeTab: 'w4:t1', tabs: [{ id: 'w4:t1', number: 1, label: '1', status: 'idle', panes: [{ id: 'w4:p1', agent: 'codex', status: 'idle', title: undefined, session: 'garden', size: undefined, activity: 1, ...beside }] }] }] });
+  const layout = garden({ side: 'tomato' });
+  const closed = garden({});
+
+  assert.deepEqual(
+    [sideLinks(layout, 'garden', undefined), sideLinks(layout, 'tomato', undefined), sideLinks(closed, 'tomato', 'garden'), sideLinks(closed, 'garden', undefined)],
+    [
+      { beside: 'tomato', thread: undefined, open: false },
+      { beside: undefined, thread: 'garden', open: true },
+      { beside: undefined, thread: 'garden', open: false },
+      { beside: undefined, thread: undefined, open: false },
+    ],
+  );
 });
 
 // The page reads /api/herdr at its boundary: what does not fit the contract is left out, not guessed

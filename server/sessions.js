@@ -17,10 +17,11 @@ import { readLineAt, readTail } from './tail.js';
  * @typedef {'interactive' | 'sdk'} SessionKind
  * lastActivity — when the last prompt or answer was written; the file's own time moves also when Claude Code adds
  * service records to an old session (a summary on restart, a bridge note)
- * @typedef {{ title: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, kind: SessionKind, lastActivity: number | undefined }} SessionSummary
+ * @typedef {{ title: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, kind: SessionKind, lastActivity: number | undefined, side?: string }} SessionSummary
+ *   side — of a side conversation (Codex's /btw): the thread it forks
  * activeAt — the last prompt or answer; the file's time while that is not known yet
  * @typedef {'claude' | 'codex' | 'agy'} Agent — whose session it is: Claude Code's, Codex's, or Antigravity CLI's
- * @typedef {{ id: string, project: string, agent: Agent, title: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, kind: SessionKind, modifiedAt: number, size: number, activeAt: number }} SessionInfo
+ * @typedef {{ id: string, project: string, agent: Agent, title: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, kind: SessionKind, modifiedAt: number, size: number, activeAt: number, side?: string }} SessionInfo
  * @typedef {{ agentId: string, toolUseId: string | undefined, agentType: string | undefined, description: string | undefined }} SubagentInfo
  * @typedef {{ path: string, project: string, agent: Agent, id: string, modifiedAt: number, size: number }} SessionFile
  * @typedef {{ id: string, cwd: string, startedAt: number, agent: 'claude' | 'agy' }} StartedSession — a session open with
@@ -257,21 +258,23 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   /**
    * A session's folder, who runs it and when it was last active, by its id: none for a session not found.
    * @param {string} id
-   * @returns {Promise<{ cwd: string | undefined, kind: SessionKind, activeAt: number, completedAt?: number } | undefined>}
+   * @returns {Promise<{ cwd: string | undefined, kind: SessionKind, activeAt: number, completedAt?: number, side?: string } | undefined>}
    */
   async function summaryOf(id) {
     const path = await find(id);
     if (path === undefined) return undefined;
-    // a session's folder and who runs it do not change: a summary made before tells them, a later file or not
-    if (!summaries.has(path)) {
+    // a session's folder and who runs it do not change: a summary made before tells them, a later file or not — but one
+    // made before the file held a record of it tells nothing yet: Codex holds a thread open before it writes to it
+    const made = summaries.get(path);
+    if (made === undefined || made.summary.cwd === undefined) {
       const file = (await allFiles()).find((one) => one.path === path);
-      if (file !== undefined) await summarize(file, Date.now());
+      if (file !== undefined && (made === undefined || file.size !== made.size)) await summarize(file, Date.now());
     }
     const known = summaries.get(path);
     if (known === undefined) return undefined;
-    const { cwd, kind, lastActivity } = known.summary;
+    const { cwd, kind, lastActivity, side } = known.summary;
     const completedAt = codexPaths.has(path) && kind === 'interactive' ? await latestCompletion(path) : undefined;
-    return { cwd, kind, activeAt: lastActivity === undefined ? known.modifiedAt : lastActivity, ...(completedAt === undefined ? {} : { completedAt }) };
+    return { cwd, kind, activeAt: lastActivity === undefined ? known.modifiedAt : lastActivity, ...(completedAt === undefined ? {} : { completedAt }), ...(side === undefined ? {} : { side }) };
   }
 
   return { list, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf };
@@ -507,14 +510,15 @@ async function exists(path) {
  * @returns {SessionSummary}
  */
 export function summarizeSession(lines) {
-  /** @type {{ custom: string | undefined, ai: string | undefined, prompt: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, sdk: boolean, interactive: boolean, lastActivity: number | undefined }} */
-  const seen = { custom: undefined, ai: undefined, prompt: undefined, cwd: undefined, startedIn: undefined, branch: undefined, sdk: false, interactive: false, lastActivity: undefined };
+  /** @type {{ custom: string | undefined, ai: string | undefined, prompt: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, sdk: boolean, interactive: boolean, lastActivity: number | undefined, side: string | undefined }} */
+  const seen = { custom: undefined, ai: undefined, prompt: undefined, cwd: undefined, startedIn: undefined, branch: undefined, sdk: false, interactive: false, lastActivity: undefined, side: undefined };
   for (const line of lines) {
     const raw = parse(line);
     if (!isRecord(raw)) continue;
     seen.cwd = text(raw.cwd) ?? seen.cwd;
     if (seen.startedIn === undefined) seen.startedIn = seen.cwd;
     seen.branch = text(raw.gitBranch) ?? seen.branch;
+    seen.side = text(raw.sideOf) ?? seen.side;
     const stamp = raw.type === 'user' || raw.type === 'assistant' ? text(raw.timestamp) : undefined;
     const written = stamp === undefined ? Number.NaN : Date.parse(stamp);
     if (!Number.isNaN(written) && (seen.lastActivity === undefined || written > seen.lastActivity)) seen.lastActivity = written;
@@ -527,7 +531,7 @@ export function summarizeSession(lines) {
       if (event.kind === 'prompt' && seen.prompt === undefined && event.text !== '') seen.prompt = event.text.split('\n', 1)[0];
     }
   }
-  return { title: seen.custom ?? seen.ai ?? seen.prompt, cwd: seen.cwd, startedIn: seen.startedIn, branch: seen.branch, kind: seen.sdk && !seen.interactive ? 'sdk' : 'interactive', lastActivity: seen.lastActivity };
+  return { title: seen.custom ?? seen.ai ?? seen.prompt, cwd: seen.cwd, startedIn: seen.startedIn, branch: seen.branch, kind: seen.sdk && !seen.interactive ? 'sdk' : 'interactive', lastActivity: seen.lastActivity, ...(seen.side === undefined ? {} : { side: seen.side }) };
 }
 
 /**

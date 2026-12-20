@@ -29,7 +29,7 @@ import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown, watchTa
 import { createFeedPager } from './view/feed-pager.js';
 import { createSwipeAlong } from './view/swipe-along.js';
 import { createPageAddress } from './view/page-address.js';
-import { addressAfterMove, agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, runningSessionFolder, successorIn, tabBeside, tabName } from './model/herdr.js';
+import { addressAfterMove, sideLinks, agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, runningSessionFolder, successorIn, tabBeside, tabName } from './model/herdr.js';
 import { folderChoices, folderSearch, foundFolders, rememberFolder, systemFolder } from './model/folders.js';
 import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
@@ -60,7 +60,8 @@ import { pathOffers, pathTyped, scopesOf } from './model/pins.js';
 import { createNotesView } from './view/notes-view.js';
 import { createDeskView } from './view/desk-view.js';
 import { browserLocks, browserStorage, createOutbox, waitingSessions } from './view/outbox.js';
-import { askerNames, parseOutcome } from './model/composer.js';
+import { askerNames, parseArchiveReply, parseOutcome } from './model/composer.js';
+import { sideButtons } from './view/side-buttons.js';
 import { parseDeskChanged, parseDeskState } from './model/desks.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
@@ -105,7 +106,8 @@ import { lockPageZoom } from './view/zoom-lock.js';
 
 /**
  * activeAt — the session's last prompt or answer; agent — whose session it is: Claude Code's, or Codex's
- * @typedef {{ id: string, project: string, agent: import('./model/composer.js').Agent, title: string | undefined, cwd: string | undefined, branch: string | undefined, kind: 'interactive' | 'sdk', modifiedAt: number, size: number, activeAt: number }} SessionInfo
+ * @typedef {{ id: string, project: string, agent: import('./model/composer.js').Agent, title: string | undefined, cwd: string | undefined, branch: string | undefined, kind: 'interactive' | 'sdk', modifiedAt: number, size: number, activeAt: number, side?: string }} SessionInfo
+ *   side — of a Codex side conversation (/btw): the thread it forks
  * @typedef {import('./model/view-settings.js').SettingKey} SettingKey
  */
 
@@ -1282,8 +1284,10 @@ function createPage() {
     // those used less on a phone fold into the view menu there, with the words of what they do, for the title to have room
     const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
-    const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, fileManager])];
-    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [...sidebarHead.menuItems(), labelled(vscode)], details: [restart.row, effort.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
+    // a Codex thread's side conversation open beside it, a side conversation's thread — and Archive (side-buttons.js)
+    const sides = sideButtons(id, { go: (target) => address.go(`#/${target}`), archive: () => archiveSide(id), titleOf: (session) => sessions.find((one) => one.id === session)?.title });
+    const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, sides.archive, fileManager])];
+    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [...sidebarHead.menuItems(), labelled(vscode)], chips: sides.chips, details: [restart.row, effort.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
     headerRef = header;
     const outlineElement = h('aside', { className: 'outline', attrs: { 'aria-label': 'Outline' } });
     const outline = createOutline({
@@ -1473,6 +1477,10 @@ function createPage() {
     let loaded = false;
     const composer = createComposer(id, {
       agent, voices,
+      // /btw in Codex opens a side conversation: the page goes to it
+      onSideOpened: (side) => {
+        address.go(`#/${side}`);
+      },
       focusBox: followedTo === id ? 'no' : 'when-ready',
       asides,
       attached,
@@ -1614,6 +1622,7 @@ function createPage() {
         effort.show(herdrLayout);
         modelPicker.show(herdrLayout);
         keepLit.show(herdrLayout, keptPanes);
+        sides.show(herdrLayout, sessions.find((session) => session.id === id)?.side);
       },
       // Like the terminal, the rewound message comes back into the box to be edited and sent again.
       rewound(reply) {
@@ -1810,7 +1819,9 @@ function createPage() {
       const lit = litLayout();
       if (mode === 'herdr') herdrSidebar.render(lit, opened, search.value, seenAnswers.get());
       current?.showHerdr();
-      tabBar.render(lit, opened, seenAnswers.get());
+      // a Codex side conversation open in its thread's tab shows that tab's row, as the thread does
+      const beside = opened?.kind === 'session' ? sideLinks(herdrLayout, opened.id, undefined) : undefined;
+      tabBar.render(lit, beside?.open === true && beside.thread !== undefined ? { kind: 'session', id: beside.thread } : opened, seenAnswers.get());
       // A terminal opened before the page heard from herdr takes its pane's size, name, folder and buttons now.
       if (currentPane === undefined) return;
       const size = paneSize(currentPane.id);
@@ -2775,7 +2786,8 @@ function parseSessions(json) {
     const kind = item.kind === 'sdk' ? 'sdk' : 'interactive';
     // a viewer from before Codex's sessions names no agent: its sessions are Claude Code's
     const agent = sessionAgentOf(item.agent);
-    return [{ id, project, agent, title: text(item.title), cwd: text(item.cwd), branch: text(item.branch), kind, modifiedAt: item.modifiedAt, size: item.size, activeAt: item.activeAt }];
+    const side = text(item.side);
+    return [{ id, project, agent, title: text(item.title), cwd: text(item.cwd), branch: text(item.branch), kind, modifiedAt: item.modifiedAt, size: item.size, activeAt: item.activeAt, ...(side === undefined ? {} : { side }) }];
   });
 }
 
@@ -2931,6 +2943,18 @@ async function changeTab(path, change) {
   const outcome = parseTabChange(response?.ok ? await response.json().catch(() => undefined) : undefined);
   if (outcome.ok) await page.refreshHerdr();
   return outcome;
+}
+
+/**
+ * A Codex side conversation archived, as Codex archives it in its terminal; none told — the viewer out of reach — not done.
+ * @param {string} session
+ * @returns {Promise<import('./model/composer.js').ArchiveReply>}
+ */
+async function archiveSide(session) {
+  const response = await fetch('/api/side/archive', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ session }) }).catch(() => undefined);
+  const reply = parseArchiveReply(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  if (reply?.ok) await page.refreshHerdr();
+  return reply ?? { ok: false, error: 'send-failed' };
 }
 
 /**

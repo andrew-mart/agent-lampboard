@@ -328,6 +328,52 @@ test('list_Should_ListCodexSessionGoingOnInAnotherFileOnce_ReadAsItsFilesInTurn'
   );
 });
 
+// A side conversation of Codex's — /btw — is listed as a session of its own, the thread it forks told with it; told by
+// its id too
+test('list_And_summaryOf_Should_TellCodexSideConversationsThread', async () => {
+  const codexRoot = tempDir('csv-codex-');
+  const day = join(codexRoot, '2026', '12', '20');
+  await mkdir(day, { recursive: true });
+  const main = '01a292aa-45b0-73c3-a69b-ba3e41adc40a';
+  const side = '01a292ae-3e02-7252-9e03-e31e82094a06';
+  /** @param {string} id @param {Record<string, unknown>} forked @param {string} said */
+  const rollout = (id, forked, said) =>
+    [
+      line({ timestamp: at, ordinal: 0, type: 'session_meta', payload: { id, cwd: 'D:/dev/garden', source: 'cli', ...forked } }),
+      line({ timestamp: at, ordinal: 1, type: 'response_item', payload: { type: 'message', id: 'msg_1', role: 'user', content: [{ type: 'input_text', text: said }] } }),
+    ].join('\n');
+  await writeFile(join(day, `rollout-2026-12-20T13-56-02-${main}.jsonl`), `${rollout(main, {}, 'Name the vegetable')}\n`);
+  await writeFile(join(day, `rollout-2026-12-20T14-00-22-${side}.jsonl`), `${rollout(side, { forked_from_id: main, thread_source: 'tui_side_chat' }, 'What colour is a ripe tomato?')}\n`);
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
+
+  const listed = (await index.list()).map(({ id, title, side }) => ({ id, title, side })).sort((a, b) => a.id.localeCompare(b.id));
+
+  assert.deepEqual({ listed, summary: (await index.summaryOf(side))?.side, mainSummary: (await index.summaryOf(main))?.side }, {
+    listed: [{ id: main, title: 'Name the vegetable', side: undefined }, { id: side, title: 'What colour is a ripe tomato?', side: main }],
+    summary: main,
+    mainSummary: undefined,
+  });
+});
+
+// Codex holds a session open before it writes to its file: a summary asked for then tells nothing; asked again once
+// the file holds its session_meta — nothing said yet — it tells its folder and the thread it forks
+test('summaryOf_Should_TellCodexSessionAnew_When_ItWasSummarizedBeforeItsFirstRecords', async () => {
+  const codexRoot = tempDir('csv-codex-');
+  const day = join(codexRoot, '2026', '12', '20');
+  await mkdir(day, { recursive: true });
+  const main = '01a292f3-525c-75f2-8cfe-2ad0a1285c40';
+  const side = '01a292f3-91b1-75f0-b2c7-c1cebd9c2fd6';
+  const file = join(day, `rollout-2026-12-20T15-16-05-${side}.jsonl`);
+  await writeFile(file, '');
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
+  const before = await index.summaryOf(side);
+  await appendFile(file, `${line({ timestamp: at, ordinal: 0, type: 'session_meta', payload: { id: side, cwd: 'D:/dev/garden', source: 'cli', forked_from_id: main, thread_source: 'tui_side_chat' } })}\n`);
+
+  const after = await index.summaryOf(side);
+
+  assert.deepEqual({ before: { cwd: before?.cwd, side: before?.side }, after: { cwd: after?.cwd, side: after?.side } }, { before: { cwd: undefined, side: undefined }, after: { cwd: 'D:/dev/garden', side: main } });
+});
+
 // A session's folder, who runs it and when it was last active, told by its id — the list not asked for first; none for
 // a session not found
 test('summaryOf_Should_TellSessionsFolderKindAndActivity_ById', async () => {

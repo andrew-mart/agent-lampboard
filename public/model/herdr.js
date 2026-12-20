@@ -9,7 +9,8 @@ import { isRecord, text } from './narrow.js';
  * @typedef {'idle' | 'working' | 'blocked' | 'done' | 'unknown'} AgentStatus
  * @typedef {'live' | 'muted'} VoiceState
  * @typedef {{ cols: number, rows: number }} PaneSize
- * @typedef {{ id: string, agent: string | undefined, status: AgentStatus, title: string | undefined, session: string | undefined, folder?: string, size: PaneSize | undefined, activity: number | undefined, completedAt?: number, hidden?: true, kept?: true, voice?: VoiceState, lamps?: 'off' }} HerdrPane
+ * @typedef {{ id: string, agent: string | undefined, status: AgentStatus, title: string | undefined, session: string | undefined, folder?: string, size: PaneSize | undefined, activity: number | undefined, completedAt?: number, hidden?: true, kept?: true, voice?: VoiceState, lamps?: 'off', side?: string }} HerdrPane
+ *   side: Codex's side conversation open beside its thread (/btw), a session of its own
  *   agent: the coding agent herdr recognized there (claude, codex, …); session: the Claude Code session it runs;
  *   completedAt: the time of Codex's finished reply, independent of the pane's sort order.
  *   voice: this page's connected microphone state, independent of the agent status.
@@ -273,7 +274,17 @@ function parsePane(raw) {
   const size = isRecord(raw.size) && Number.isInteger(raw.size.cols) && Number.isInteger(raw.size.rows) ? { cols: Number(raw.size.cols), rows: Number(raw.size.rows) } : undefined;
   const folder = text(raw.folder);
   const activity = typeof raw.activity === 'number' ? raw.activity : undefined;
-  return [{ id, agent: text(raw.agent), status, title: text(raw.title), session: text(raw.session), ...(folder === undefined ? {} : { folder }), size, activity, ...(typeof raw.completedAt === 'number' ? { completedAt: raw.completedAt } : {}), ...(raw.hidden === true ? { hidden: /** @type {const} */ (true) } : {}) }];
+  return [{ id, agent: text(raw.agent), status, title: text(raw.title), session: text(raw.session), ...(folder === undefined ? {} : { folder }), size, activity, ...(typeof raw.completedAt === 'number' ? { completedAt: raw.completedAt } : {}), ...(raw.hidden === true ? { hidden: /** @type {const} */ (true) } : {}), ...sideOf(raw) }];
+}
+
+/**
+ * Codex's side conversation open beside a pane's thread, as the reply tells it.
+ * @param {Record<string, unknown>} raw
+ * @returns {{ side?: string }}
+ */
+function sideOf(raw) {
+  const side = text(raw.side);
+  return side === undefined ? {} : { side };
 }
 
 /** The lamps that bring a hidden workspace back into the list: an answer not seen, a question, one kept to come back to. */
@@ -419,4 +430,19 @@ export function tabBeside(layout, opened, direction) {
   const at = tabs.indexOf(place.tab);
   const beside = tabs[direction === 'next' ? at + 1 : at - 1];
   return beside === undefined ? undefined : tabTarget(beside);
+}
+
+/**
+ * A Codex session's side conversations (/btw): over a thread, the one open beside it in its pane; over a side
+ * conversation, the thread it forks — as its pane shows it while it is open, else as the session list tells it — and
+ * whether it is open in its pane now.
+ * @param {HerdrLayout} layout
+ * @param {string} sessionId
+ * @param {string | undefined} listedThread — the thread the session list tells the session forks, none for a thread
+ * @returns {{ beside: string | undefined, thread: string | undefined, open: boolean }}
+ */
+export function sideLinks(layout, sessionId, listedThread) {
+  const panes = panesOf(layout);
+  const holding = panes.find((pane) => pane.side === sessionId);
+  return { beside: panes.find((pane) => pane.session === sessionId)?.side, thread: holding?.session ?? listedThread, open: holding !== undefined };
 }

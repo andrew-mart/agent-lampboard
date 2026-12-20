@@ -154,7 +154,7 @@ export async function serve({ port, about, hibernate, palette, publicAddresses, 
     },
   });
   await moveNotesOntoDesks({ index, herdrView, files: deskFiles, desks });
-  const composer = createComposer({ readRecords, herdr: run, codexPlace: herdrView.codexPlace, agyPlace: herdrView.agyPlace, agyQueuedMode: () => readAgyQueuedMode(agyHome) });
+  const composer = createComposer({ readRecords, herdr: run, codexPlace: herdrView.codexPlace, codexSideOf: herdrView.codexSideOf, agyPlace: herdrView.agyPlace, agyQueuedMode: () => readAgyQueuedMode(agyHome) });
   // Read the current model even before a new turn records the change.
   const codexModels = createCodexModels(join(codexHome, 'models_cache.json'));
   const codexScreenStatus = createCodexScreenStatus({

@@ -39,7 +39,7 @@ Opens `http://127.0.0.1:7788` in your browser (if already running, it simply ope
 ### 1. Claude Code, Codex, Antigravity CLI, and shell terminals in one place
 
 - **Three coding agents side by side** — renders prompts, Markdown replies, thinking times, and expandable tool calls (`Bash`, `Read`, `Edit`, `Write`, subagents). Long runs of tool calls fold into a compact summary line (`4 commands, 1 read, 6 edits`) by default.
-- **Drive sessions from the browser** — send prompts, click any `👉` question in an answer to quote it into the input box, attach or paste screenshots, use `/` command autocomplete, ask side questions (`/btw`), rewind turns (`/rewind`), switch models (`/model`), and inspect `/mcp` servers.
+- **Drive sessions from the browser** — send prompts, click any `👉` question in an answer to quote it into the input box, attach or paste screenshots, use `/` command autocomplete, ask side questions (`/btw`), rewind turns (`/rewind`), switch models (`/model`), and inspect `/mcp` servers. In Codex, `/btw` opens a side conversation that the page shows as a session of its own: follow-ups go there, a button goes back to the thread, and another archives it.
 - **Interactive terminal prompts as buttons** — when an agent waits for a choice or confirmation in the terminal (`AskUserQuestion`, folder trust, command permission), the options appear as clickable buttons right above the input box.
 - **Claude GPT (`ccproxy`) and live `xterm.js` terminals** — switch tabs between standard Claude Code and a GPT-gateway launcher (`--claude-gpt-command`) in place without losing history, or open any `herdr` shell, `nvim`, test runner, or `htop` tab as a live browser terminal.
 

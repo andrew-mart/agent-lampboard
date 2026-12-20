@@ -13,29 +13,30 @@ import { isRecord, text } from '../public/model/narrow.js';
 /**
  * @typedef {{ type: 'text', text: string } | { type: 'thinking', thinking: string } | { type: 'tool_use', id: string, name: string, input: Record<string, unknown> } | { type: 'tool_result', tool_use_id: string, content: string }} Block
  * @typedef {{ id?: string, role: 'user' | 'assistant', model?: string, content: string | Block[] }} Message
- * @typedef {{ type: 'user' | 'assistant' | 'system', uuid: string, parentUuid: string | null, timestamp: string | undefined, cwd: string | undefined, gitBranch: string | undefined, sessionId: string | undefined, entrypoint: string | undefined, isMeta?: true, subtype?: string, durationMs?: number, message?: Message, toolUseResult?: { stdout: string, stderr: string } }} ClaudeRecord
+ * @typedef {{ type: 'user' | 'assistant' | 'system', uuid: string, parentUuid: string | null, timestamp: string | undefined, cwd: string | undefined, gitBranch: string | undefined, sessionId: string | undefined, entrypoint: string | undefined, isMeta?: true, subtype?: string, durationMs?: number, message?: Message, toolUseResult?: { stdout: string, stderr: string }, sideOf?: string }} ClaudeRecord
+ *   sideOf — of a side conversation (/btw): the thread it forks
  * @typedef {Omit<ClaudeRecord, 'parentUuid' | 'timestamp' | 'cwd' | 'gitBranch' | 'sessionId' | 'entrypoint'>} Made — a record before
  *   the session's folder, branch and chain are put on it
  */
 
 /** How Codex's own instructions and context to the model begin: a user's message of them is not the user's. */
-const contextMarks = ['# AGENTS.md instructions', '<environment_context>', '<user_instructions>', '<INSTRUCTIONS>'];
+const contextMarks = ['# AGENTS.md instructions', '<environment_context>', '<user_instructions>', '<INSTRUCTIONS>', 'Side conversation boundary.'];
 /** What Codex ends an answer drawn from its memory with, for programs to read: the memory it cited. */
 const memoryCitations = /\s*<oai-mem-citation>(?:(?!<oai-mem-citation>)[\s\S])*<\/oai-mem-citation>\s*$/;
 
 /**
  * A reading of one Codex session, record by record in the file's order: the session's folder, branch and the turn's
  * model carry over from the records that say them.
- * @returns {{ translate: (raw: unknown) => ClaudeRecord[], status: () => import('../public/model/session-status.js').SessionStatus | undefined, metadata: () => { cwd: string | undefined, gitBranch: string | undefined, entrypoint: string | undefined } }}
+ * @returns {{ translate: (raw: unknown) => ClaudeRecord[], status: () => import('../public/model/session-status.js').SessionStatus | undefined, metadata: () => { cwd: string | undefined, gitBranch: string | undefined, entrypoint: string | undefined, sideOf?: string } }}
  */
 export function createCodexReading() {
-  /** @type {{ cwd: string | undefined, branch: string | undefined, sessionId: string | undefined, entrypoint: string | undefined, model: string | undefined, parent: string | null }} */
-  const state = { cwd: undefined, branch: undefined, sessionId: undefined, entrypoint: undefined, model: undefined, parent: null };
+  /** @type {{ cwd: string | undefined, branch: string | undefined, sessionId: string | undefined, entrypoint: string | undefined, model: string | undefined, parent: string | null, sideOf: string | undefined }} */
+  const state = { cwd: undefined, branch: undefined, sessionId: undefined, entrypoint: undefined, model: undefined, parent: null, sideOf: undefined };
   /** @type {import('../public/model/session-status.js').SessionStatus | undefined} */
   let status;
   return {
     status: () => status,
-    metadata: () => ({ cwd: state.cwd, gitBranch: state.branch, entrypoint: state.entrypoint }),
+    metadata: () => ({ cwd: state.cwd, gitBranch: state.branch, entrypoint: state.entrypoint, ...(state.sideOf === undefined ? {} : { sideOf: state.sideOf }) }),
     translate(raw) {
       if (!isRecord(raw)) return [];
       const payload = isRecord(raw.payload) ? raw.payload : {};
@@ -48,6 +49,8 @@ export function createCodexReading() {
         state.sessionId = text(payload.id);
         // run by a program — codex exec, or a subagent of another session — as Claude Code names its SDK's runs
         state.entrypoint = payload.source === 'exec' || isRecord(payload.source) || payload.thread_source === 'subagent' ? 'sdk-codex' : 'codex-cli';
+        // a side conversation — /btw — forks the thread it was asked in
+        state.sideOf = payload.thread_source === 'tui_side_chat' ? text(payload.forked_from_id) : undefined;
         return [];
       }
       if (raw.type === 'turn_context') {
@@ -68,7 +71,7 @@ export function createCodexReading() {
         return [];
       }
       return madeOf(raw, payload, state.model).map((made) => {
-        const record = { ...made, parentUuid: state.parent, timestamp: text(raw.timestamp), cwd: state.cwd, gitBranch: state.branch, sessionId: state.sessionId, entrypoint: state.entrypoint };
+        const record = { ...made, parentUuid: state.parent, timestamp: text(raw.timestamp), cwd: state.cwd, gitBranch: state.branch, sessionId: state.sessionId, entrypoint: state.entrypoint, ...(state.sideOf === undefined ? {} : { sideOf: state.sideOf }) };
         state.parent = made.uuid;
         return record;
       });

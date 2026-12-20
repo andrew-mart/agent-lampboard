@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { driveCodexBtw } from '../server/codex-btw.js';
 
+/** A Codex that switches its whole terminal to a side conversation draws none beside the thread. */
+const beside = async () => undefined;
+
 const placeholder = 'Ask Codex to do anything';
 const mainFooter = '  ? for shortcuts';
 /** @param {string} key */
@@ -66,7 +69,7 @@ test('driveCodexBtw_Should_ReadSideAnswer_AndSwitchBackWithKeyCodexNames', async
   const f12 = fakeCodex({ answer: ['• The word was one,', '  as asked.'] });
   const ctrlSlash = fakeCodex({ answer: ['• one'], switchKey: 'ctrl+/' });
 
-  const outcomes = [await driveCodexBtw(f12.terminal, { question: 'which word did\nyou reply with?', wait, recent: f12.recent }), await driveCodexBtw(ctrlSlash.terminal, { question: 'which word?', wait, recent: ctrlSlash.recent })];
+  const outcomes = [await driveCodexBtw(f12.terminal, { question: 'which word did\nyou reply with?', wait, recent: f12.recent, beside }), await driveCodexBtw(ctrlSlash.terminal, { question: 'which word?', wait, recent: ctrlSlash.recent, beside })];
 
   assert.deepEqual(
     { outcomes, keys: [f12.keys, ctrlSlash.keys], views: [f12.view(), ctrlSlash.view()] },
@@ -90,21 +93,21 @@ test('driveCodexBtw_Should_ReadTallAnswerWhole_ItsStartFromWhatScrolledOff', asy
   const answer = ['• one', ...['two', 'three', 'four', 'five', 'six', 'seven', 'eight'].map((word) => `  ${word}`)];
   const codex = fakeCodex({ answer, rows: 8 });
 
-  assert.deepEqual(await driveCodexBtw(codex.terminal, { question: 'count to eight', wait, recent: codex.recent }), { ok: true, answer: 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight' });
+  assert.deepEqual(await driveCodexBtw(codex.terminal, { question: 'count to eight', wait, recent: codex.recent, beside }), { ok: true, answer: 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight' });
 });
 
 // A draft in Codex's box would run into the question: it is not asked
 test('driveCodexBtw_Should_NotAsk_OverDraftInCodexsBox', async () => {
   const codex = fakeCodex({ answer: ['• one'], draft: 'half-typed' });
 
-  assert.deepEqual(await driveCodexBtw(codex.terminal, { question: 'which word?', wait, recent: codex.recent }), { ok: false, error: 'box-not-empty' });
+  assert.deepEqual(await driveCodexBtw(codex.terminal, { question: 'which word?', wait, recent: codex.recent, beside }), { ok: false, error: 'box-not-empty' });
 });
 
 // A thread with nothing said yet opens no side conversation: the question Codex leaves in its box is taken out
 test('driveCodexBtw_Should_TakeQuestionOutOfBox_When_CodexOpensNoSideConversation', async () => {
   const codex = fakeCodex({ answer: ['• one'], fresh: true });
 
-  const outcome = await driveCodexBtw(codex.terminal, { question: 'which word?', wait, recent: codex.recent });
+  const outcome = await driveCodexBtw(codex.terminal, { question: 'which word?', wait, recent: codex.recent, beside });
 
   assert.deepEqual({ outcome, box: codex.box(), view: codex.view() }, { outcome: { ok: false, error: 'not-asked' }, box: '', view: 'main' });
 });

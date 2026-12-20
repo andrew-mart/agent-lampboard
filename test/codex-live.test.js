@@ -130,6 +130,43 @@ test('codexThreads_Should_ListThreadsCodexHoldsOpen_ThatAPersonRuns_WithTheirLat
   );
 });
 
+// A side conversation Codex holds open — its /btw, beside the thread it forks — is listed with that thread; no pane is
+// given it, though its pane's title names it: the pane runs the thread it forks
+test('codexThreads_And_codexPanes_Should_ListSideConversationWithItsThread_AndGiveItNoPane', async () => {
+  const home = tempDir('ccw-codex-home-');
+  await mkdir(join(home, 'thread-writer-locks'));
+  for (const name of ['garden.lock', 'tomato.lock']) await writeFile(join(home, 'thread-writer-locks', name), '');
+  await writeFile(join(home, 'session_index.jsonl'), `${JSON.stringify({ id: 'tomato', thread_name: 'Answer tomato colour', updated_at: '2026-12-20T09:00:00Z' })}\n`);
+  /** @type {Record<string, { cwd: string, kind: 'interactive', activeAt: number, side?: string }>} */
+  const sessions = { garden: { cwd: 'D:\\dev\\garden', kind: 'interactive', activeAt: 7 }, tomato: { cwd: 'D:\\dev\\garden', kind: 'interactive', activeAt: 9, side: 'garden' } };
+  const threads = await createCodexThreads({ home, summaryOf: async (id) => sessions[id], held: async () => true }).open();
+
+  assert.deepEqual(
+    {
+      threads: [...threads].sort((one, other) => one.id.localeCompare(other.id)),
+      panes: [...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', 'Answer tomato colour | garden')], threads, new Map())],
+    },
+    {
+      threads: [
+        { id: 'garden', cwd: 'D:\\dev\\garden', name: undefined, activeAt: 7 },
+        { id: 'tomato', cwd: 'D:\\dev\\garden', name: 'Answer tomato colour', activeAt: 9, side: 'garden' },
+      ],
+      panes: [['w1:p1', 'garden']],
+    },
+  );
+});
+
+// Codex titles its terminal by the thread its keys go to: with them in a side conversation, the title names it — the
+// pane runs the thread it forks, named otherwise
+test('codexPanes_Should_GivePaneTheThread_When_ItsTitleNamesTheSideConversationBesideIt', () => {
+  const threads = [
+    { id: 'garden', cwd: 'D:\\dev\\garden', name: 'Identify vegetable in notes.md', activeAt: 2 },
+    { id: 'spider', cwd: 'D:\\dev\\garden', name: 'Count spider legs', activeAt: 3, side: 'garden' },
+  ];
+
+  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', 'Count spider legs | garden')], threads, new Map())], [['w1:p1', 'garden']]);
+});
+
 // A thread Codex holds open now — its lock held, its session's file written yet or not — is one Codex runs; one whose
 // lock is left, held by no one, and one with no lock at all are not
 test('codexThreads_Should_TellWhetherCodexHoldsThreadOpen', async () => {

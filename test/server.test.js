@@ -97,6 +97,11 @@ function fakeComposer(takenBack, refused) {
         calls.push(['takeBackQueue', id]);
         return { ok: true, text: 'Check the limits' };
       },
+      /** @param {string} id @returns {Promise<import('../public/model/composer.js').ArchiveReply>} */
+      archiveSide: async (id) => {
+        calls.push(['archiveSide', id]);
+        return { ok: true };
+      },
       /** @param {string} id @returns {Promise<import('../server/composer.js').StopReply>} */
       interrupt: async (id) => {
         calls.push(['interrupt', id]);
@@ -2010,6 +2015,15 @@ test('queueBack_Should_TakeSessionsQueueBackForThePagesBox', async (t) => {
   const response = await post(port, '/api/queue/back', pageHeaders(port), JSON.stringify({ session: sessionId }));
 
   assert.deepEqual({ reply: JSON.parse(response.body), asked: calls.filter(([name]) => name === 'takeBackQueue') }, { reply: { ok: true, text: 'Check the limits' }, asked: [['takeBackQueue', sessionId]] });
+});
+
+// A Codex side conversation is archived from the page, as Codex archives it in its terminal
+test('sideArchive_Should_ArchiveSideConversationFromThePage', async (t) => {
+  const { port, calls } = await withServer(t);
+
+  const response = await post(port, '/api/side/archive', pageHeaders(port), JSON.stringify({ session: sessionId }));
+
+  assert.deepEqual({ reply: JSON.parse(response.body), asked: calls.filter(([name]) => name === 'archiveSide') }, { reply: { ok: true }, asked: [['archiveSide', sessionId]] });
 });
 
 test('interrupt_Should_HideStoppedPromptClaudeGaveBackFromFeedAtOnce', { timeout: 5000 }, async (t) => {

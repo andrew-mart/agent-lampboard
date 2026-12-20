@@ -28,9 +28,11 @@ import { isRecord, text } from './narrow.js';
  * @typedef {{ shown: boolean, enabled: boolean, canInterrupt: boolean, canReopen: boolean, placeholder: string, hint: string }} ComposerView
  *   canReopen: the session is not running — it can be opened again in herdr, where it ran
  * @typedef {'physical' | 'touch'} Keyboard
- * @typedef {Exclude<SendRefusal, 'send-failed'> | 'screen-unreadable' | 'box-not-empty' | 'not-asked' | 'no-answer' | 'answer-unreadable' | 'panel-closed'} BtwRefusal
+ * @typedef {Exclude<SendRefusal, 'send-failed'> | 'side-open' | 'screen-unreadable' | 'box-not-empty' | 'not-asked' | 'no-answer' | 'answer-unreadable' | 'panel-closed'} BtwRefusal
  *   — why a side question got no answer
- * @typedef {{ ok: true, answer: string } | { ok: false, error: BtwRefusal }} BtwReply — the /api/btw contract
+ * @typedef {{ ok: true, answer: string } | { ok: true, side: string } | { ok: false, error: BtwRefusal }} BtwReply — the /api/btw
+ *   contract; side: Codex opened a side conversation for the question, a session of its own, to go to
+ * @typedef {{ ok: true } | { ok: false, error: SendRefusal }} ArchiveReply — the /api/side/archive contract
  */
 
 /** @type {Readonly<Record<Agent, string>>} */
@@ -108,6 +110,18 @@ export function parseTakeBack(json) {
     return words === undefined ? undefined : { ok: true, text: words };
   }
   if (json.error === 'box-not-empty' || json.error === 'box-not-cleared') return { ok: false, error: json.error };
+  const outcome = parseOutcome(json);
+  return outcome === undefined || outcome.ok ? undefined : outcome;
+}
+
+/**
+ * Reply of /api/side/archive: the side conversation archived, or a known refusal; none for anything else.
+ * @param {unknown} json
+ * @returns {ArchiveReply | undefined}
+ */
+export function parseArchiveReply(json) {
+  if (!isRecord(json)) return undefined;
+  if (json.ok === true) return { ok: true };
   const outcome = parseOutcome(json);
   return outcome === undefined || outcome.ok ? undefined : outcome;
 }
@@ -320,6 +334,8 @@ export function btwMessage(error) {
       return 'The answer could not be read off the terminal.';
     case 'panel-closed':
       return 'The connection to the viewer was lost, and the side panel is no longer open in the terminal — its answer, if it came, is there.';
+    case 'side-open':
+      return 'Codex has a side conversation open already — ask in it, or archive it to open another. The question stays in the box.';
     default:
       return outcomeMessage({ ok: false, error });
   }
@@ -477,7 +493,7 @@ export function sideQuestionOf(text, _agent) {
 }
 
 /** @type {ReadonlySet<string>} */
-const btwRefusals = new Set(['empty', 'herdr-missing', 'offline', 'no-herdr', 'outside-herdr', 'screen-unreadable', 'box-not-empty', 'not-asked', 'no-answer', 'answer-unreadable', 'panel-closed']);
+const btwRefusals = new Set(['empty', 'herdr-missing', 'offline', 'no-herdr', 'outside-herdr', 'side-open', 'screen-unreadable', 'box-not-empty', 'not-asked', 'no-answer', 'answer-unreadable', 'panel-closed']);
 
 /**
  * Reply of /api/btw.
@@ -487,6 +503,8 @@ const btwRefusals = new Set(['empty', 'herdr-missing', 'offline', 'no-herdr', 'o
 export function parseBtwReply(json) {
   if (!isRecord(json)) return undefined;
   const answer = text(json.answer);
+  const side = text(json.side);
+  if (json.ok === true && side !== undefined) return { ok: true, side };
   if (json.ok === true) return answer === undefined ? undefined : { ok: true, answer };
   return json.ok === false && isBtwRefusal(json.error) ? { ok: false, error: json.error } : undefined;
 }

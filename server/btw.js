@@ -10,7 +10,8 @@ import { inputBox, settleOn, squash } from './claude-screen.js';
 /**
  * @typedef {'screen-unreadable' | 'box-not-empty' | 'not-asked' | 'no-answer' | 'answer-unreadable' | 'panel-closed'} BtwRefusal
  *   — panel-closed: no side panel is open for the question to read its answer off
- * @typedef {{ ok: true, answer: string } | { ok: false, error: BtwRefusal }} BtwOutcome
+ * @typedef {{ ok: true, answer: string } | { ok: true, side: string } | { ok: false, error: BtwRefusal }} BtwOutcome — side: a
+ *   side conversation Codex opened for the question, a session of its own
  * @typedef {{ state: 'answering' } | { state: 'answered', lines: readonly string[], width: number }} SidePanel — width: the
  *   columns the panel wraps the answer at
  */

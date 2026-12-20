@@ -1103,6 +1103,29 @@ test('herdrView_Should_ShowCodexPaneAsItsThread_AndTellWhereCodexSessionRuns', a
   );
 });
 
+// A side conversation Codex holds open — its /btw — runs in the pane of the thread it forks: the pane shows that thread,
+// telling the side conversation beside it, and the side conversation is written to in that pane's right column
+test('herdrView_Should_ShowSideConversationBesideItsThread_InThePanesRightColumn', async (t) => {
+  const garden = '01a292aa-45b0-73c3-a69b-ba3e41adc40a';
+  const tomato = '01a292ae-3e02-7252-9e03-e31e82094a06';
+  const herdr = fakeHerdr({
+    workspaces: [{ workspace_id: 'w4', label: 'garden', active_tab_id: 'w4:t1' }],
+    tabs: [{ tab_id: 'w4:t1', workspace_id: 'w4', number: 1, label: '1', agent_status: 'idle' }],
+    panes: [{ pane_id: 'w4:p1', workspace_id: 'w4', tab_id: 'w4:t1', cwd: 'D:/dev/garden', agent: 'codex', agent_status: 'idle', terminal_title_stripped: 'Answer tomato colour | garden', state_change_seq: 9 }],
+  });
+  const codex = [
+    { id: garden, cwd: 'D:/dev/garden', name: undefined, activeAt: 2 },
+    { id: tomato, cwd: 'D:/dev/garden', name: 'Answer tomato colour', activeAt: 3, side: garden },
+  ];
+  const view = await workspacesOf(t, { herdr, records: [], codex });
+
+  const pane = (await view.layout()).workspaces[0]?.tabs[0]?.panes[0];
+  assert.deepEqual(
+    { session: pane?.session, side: pane?.side, places: [await view.codexPlace(garden), await view.codexPlace(tomato)], sides: [await view.codexSideOf(garden), await view.codexSideOf(tomato)] },
+    { session: garden, side: tomato, places: [{ found: 'pane', pane: 'w4:p1', working: false }, { found: 'pane', pane: 'w4:p1', working: false, column: 'side' }], sides: [tomato, undefined] },
+  );
+});
+
 // An agy pane shows the conversation agy streams there — its run in the pane's folder — remembered in its workspace;
 // before its first message, its run by the run's own id, which no tab's history keeps: agy makes the conversation the
 // tab goes on with. agy tells where it runs a conversation: in that pane, elsewhere — a program's run — or nowhere. A

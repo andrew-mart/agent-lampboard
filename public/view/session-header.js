@@ -145,7 +145,7 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
 }
 
 /**
- * @param {{ sessionId: string, agent: import('../model/composer.js').Agent, place: SessionPlace | undefined, currentBranch: () => Promise<string | undefined>, tables: SessionTables, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], details: readonly HTMLElement[], modelControl?: { trigger: HTMLButtonElement, panel: HTMLElement } }} parts
+ * @param {{ sessionId: string, agent: import('../model/composer.js').Agent, place: SessionPlace | undefined, currentBranch: () => Promise<string | undefined>, tables: SessionTables, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], chips?: readonly HTMLElement[], details: readonly HTMLElement[], modelControl?: { trigger: HTMLButtonElement, panel: HTMLElement } }} parts
  *   sessionId — the agent's id of the session, as its transcript is named; agent — whose session it is;
  *   currentBranch — the branch checked out in the session's folder now (the transcript keeps the one it saw first);
  *   tables — how this session shows its tables, chosen in the details;
@@ -154,11 +154,11 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
  *   group, for the title to have room, and come back to their places on a wide one; tools — the view settings, folded
  *   into a menu on a narrow screen; rare — view settings used rarely: in the menu, its last group, even on a wide
  *   screen; rareOpeners — buttons used rarely that open something elsewhere, VS Code: first in that group, the menu put
- *   away once one is pressed; details — rows of the page's own at the end of the details, each a dt and its dd in one element, the same
+ *   away once one is pressed; chips — the page's own among the facts, first: in view on a phone too; details — rows of the page's own at the end of the details, each a dt and its dd in one element, the same
  *   ones as the details are drawn anew; modelControl — interactive model & effort trigger and popover (agy or Codex), replacing
  *   the read-only model chip while active
  */
-export function createSessionHeader({ sessionId, agent, place, currentBranch, tables, leading, navigation, folds, tools, rare, rareOpeners, details: ownRows, modelControl }) {
+export function createSessionHeader({ sessionId, agent, place, currentBranch, tables, leading, navigation, folds, tools, rare, rareOpeners, chips = [], details: ownRows, modelControl }) {
   /** @type {SessionMeta} */
   let meta = {};
   let where = place;
@@ -169,7 +169,7 @@ export function createSessionHeader({ sessionId, agent, place, currentBranch, ta
     frame.title.textContent = meta.customTitle ?? meta.title ?? where?.title ?? 'Session';
     document.title = `${frame.title.textContent} — Agent Lampboard`;
     const gauge = meta.model === undefined || meta.contextTokens === undefined ? undefined : contextGauge({ model: meta.model, tokens: meta.contextTokens, extended: meta.extendedContext === true, window: meta.contextWindow });
-    frame.facts.replaceChildren(...factChips({ sessionId, cwd: where?.cwd, branch, meta, gauge, modelTrigger: modelControl?.trigger }), frame.detailsToggle);
+    frame.facts.replaceChildren(...chips, ...factChips({ sessionId, cwd: where?.cwd, branch, meta, gauge, modelTrigger: modelControl?.trigger }), frame.detailsToggle);
     frame.details.replaceChildren(...detailRows({ sessionId, agent, cwd: where?.cwd, branch, meta, gauge }), ...tablesRow(tables, render), ...ownRows);
   };
 

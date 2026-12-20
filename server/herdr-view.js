@@ -27,13 +27,13 @@ import { observed } from './session-history.js';
  * @typedef {{ herdr: boolean, sessions: Record<string, string>, icons: Record<string, string> }} SessionWorkspaces — the
  *   /api/workspaces reply.
  *   herdr: whether herdr answers; without it the page shows no workspaces. sessions: the workspace's name, by session id
- * @typedef {{ snapshot: import('./herdr.js').HerdrSnapshot, sessionByPane: ReadonlyMap<string, string>, agyStarted: ReadonlySet<string>, byFolder: ReadonlyMap<string, string>, icons: ReadonlyMap<string, string>, hidden: ReadonlySet<string>, hiddenWorkspaces: ReadonlySet<string>, unlitTabs: ReadonlySet<string> } | undefined} HerdrView
+ * @typedef {{ snapshot: import('./herdr.js').HerdrSnapshot, sessionByPane: ReadonlyMap<string, string>, sideByPane: ReadonlyMap<string, string>, agyStarted: ReadonlySet<string>, byFolder: ReadonlyMap<string, string>, icons: ReadonlyMap<string, string>, hidden: ReadonlySet<string>, hiddenWorkspaces: ReadonlySet<string>, unlitTabs: ReadonlySet<string> } | undefined} HerdrView
  *   what herdr showed, the sessions running in its panes, the agy panes before their first message (whose session id is
  *   made up until agy creates a conversation), the workspace of each folder, and each workspace's icon by its id; the
  *   panes hidden from the page's list, and the workspaces, by their ids; the tabs whose lamps are off, by theirs;
  *   undefined: no herdr
  * @typedef {import('./herdr.js').Pane} Pane
- * @typedef {{ found: 'pane', pane: string, working: boolean } | { found: 'elsewhere' | 'none' }} AgentPlace — where a
+ * @typedef {{ found: 'pane', pane: string, working: boolean, column?: 'side' } | { found: 'elsewhere' | 'none' }} AgentPlace — where a
  *   Codex session runs, an agy conversation: in a herdr pane, its agent at work or not; elsewhere — the agent has it
  *   open outside herdr, or in a pane not told apart; none — closed
  * @typedef {{ name: string, value: string }} ShellVariable — set for a command typed into a shell: a name and value
@@ -269,6 +269,11 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     for (const pane of codexStarts.keys()) if (!raw.panes.some((one) => one.paneId === pane)) codexStarts.delete(pane);
     const threads = raw.panes.some((pane) => pane.agent === 'codex') ? await codexThreads() : [];
     const codex = threads.length ? codexPanes(raw.panes, threads, codexStarts, (await keptHistory()).history) : new Map();
+    // a side conversation open — /btw — runs in the pane of the thread it forks
+    const sideByPane = new Map(threads.flatMap((thread) => {
+      const pane = thread.side === undefined ? undefined : [...codex].find(([, id]) => id === thread.side)?.[0];
+      return pane === undefined ? [] : [/** @type {const} */ ([pane, thread.id])];
+    }));
     const finished = new Map(threads.map((thread) => [thread.id, thread.completedAt]));
     /** @type {Map<string, number>} */
     const completed = new Map();
@@ -284,7 +289,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     const sessionByPane = new Map([...sessions, ...agy.started]);
     const iconed = await icons.iconsOf(snapshot.workspaces.map((workspace) => ({ id: workspace.id, label: workspace.label, folder: workspaceFolder(snapshot, workspace.id) })));
     const hiddenIds = await hiddenWorkspaces.hiddenAmong(snapshot.workspaces.map((workspace) => workspace.id));
-    return { snapshot, sessionByPane, agyStarted: new Set(agy.started.keys()), byFolder: workspaceByFolder(snapshot.panes, workspaceLabels(snapshot)), icons: iconed, hidden: await hidden.hiddenAmong(snapshot.panes), hiddenWorkspaces: hiddenIds, unlitTabs: await unlitTabs.among(snapshot.tabs.map((tab) => tab.id)) };
+    return { snapshot, sessionByPane, sideByPane, agyStarted: new Set(agy.started.keys()), byFolder: workspaceByFolder(snapshot.panes, workspaceLabels(snapshot)), icons: iconed, hidden: await hidden.hiddenAmong(snapshot.panes), hiddenWorkspaces: hiddenIds, unlitTabs: await unlitTabs.among(snapshot.tabs.map((tab) => tab.id)) };
   };
 
   /**
@@ -812,7 +817,20 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       const view = await currentView();
       const pane = view?.snapshot.panes.find((one) => one.agent === 'codex' && view.sessionByPane.get(one.paneId) === sessionId);
       if (pane !== undefined) return { found: 'pane', pane: pane.paneId, working: pane.status === 'working' };
+      // a side conversation: in its thread's pane, the right column
+      const beside = view?.snapshot.panes.find((one) => view.sideByPane.get(one.paneId) === sessionId);
+      if (beside !== undefined) return { found: 'pane', pane: beside.paneId, working: beside.status === 'working', column: 'side' };
       return (await codexThreads()).some((thread) => thread.id === sessionId) ? { found: 'elsewhere' } : { found: 'none' };
+    },
+    /**
+     * The side conversation open beside a Codex thread — its /btw, a session of its own — none while none is.
+     * @param {string} sessionId — the thread's
+     * @returns {Promise<string | undefined>}
+     */
+    async codexSideOf(sessionId) {
+      const view = await currentView();
+      const pane = view?.snapshot.panes.find((one) => view.sessionByPane.get(one.paneId) === sessionId);
+      return pane === undefined ? undefined : view?.sideByPane.get(pane.paneId);
     },
     /**
      * Where agy runs a conversation, for the composer to type into it: in its pane; elsewhere — a program's run, a pane
@@ -834,7 +852,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       if (view === undefined) return { herdr: false, workspaces: [] };
       const titles = new Map((await listed()).flatMap(({ id, title }) => (title === undefined ? [] : [/** @type {const} */ ([id, title])])));
       const recent = await recentIcons.all();
-      return { herdr: true, ...(claudeGptCommand === undefined ? {} : { claudeGpt: /** @type {const} */ (true) }), ...agy, ...(restart.env.length === 0 ? {} : { restartEnv: restart.env.map(({ name, value }) => `${name}=${value}`) }), ...(recent.length === 0 ? {} : { recentIcons: recent }), workspaces: layoutOf(view.snapshot, { sessionByPane: view.sessionByPane, icons: view.icons, hidden: view.hidden, hiddenWorkspaces: view.hiddenWorkspaces, unlitTabs: view.unlitTabs, titles }) };
+      return { herdr: true, ...(claudeGptCommand === undefined ? {} : { claudeGpt: /** @type {const} */ (true) }), ...agy, ...(restart.env.length === 0 ? {} : { restartEnv: restart.env.map(({ name, value }) => `${name}=${value}`) }), ...(recent.length === 0 ? {} : { recentIcons: recent }), workspaces: layoutOf(view.snapshot, { sessionByPane: view.sessionByPane, sideByPane: view.sideByPane, icons: view.icons, hidden: view.hidden, hiddenWorkspaces: view.hiddenWorkspaces, unlitTabs: view.unlitTabs, titles }) };
     },
   };
 }
@@ -860,12 +878,13 @@ function throughGptNow(answer, launch) {
  * herdr's workspaces and tabs in its own order — the workspaces by their numbers, the tabs as herdr lists them: a tab
  * keeps the number it was opened with when it is moved — with the panes in each tab.
  * @param {import('./herdr.js').HerdrSnapshot} snapshot
- * @param {{ sessionByPane: ReadonlyMap<string, string>, icons: ReadonlyMap<string, string>, hidden: ReadonlySet<string>, hiddenWorkspaces: ReadonlySet<string>, unlitTabs: ReadonlySet<string>, titles: ReadonlyMap<string, string> }} shown
+ * @param {{ sessionByPane: ReadonlyMap<string, string>, sideByPane: ReadonlyMap<string, string>, icons: ReadonlyMap<string, string>, hidden: ReadonlySet<string>, hiddenWorkspaces: ReadonlySet<string>, unlitTabs: ReadonlySet<string>, titles: ReadonlyMap<string, string> }} shown
+ *   sideByPane — the side conversation open beside a Codex pane's thread, by the pane's id;
  *   icons — by workspace id; hidden — the panes hidden from the page's list; hiddenWorkspaces — the workspaces hidden
  *   from it, by id; unlitTabs — the tabs whose lamps are off, by id; titles — the sessions' titles, by their ids
  * @returns {import('../public/model/herdr.js').HerdrWorkspace[]}
  */
-function layoutOf(snapshot, { sessionByPane, icons, hidden, hiddenWorkspaces, unlitTabs, titles }) {
+function layoutOf(snapshot, { sessionByPane, sideByPane, icons, hidden, hiddenWorkspaces, unlitTabs, titles }) {
   const byNumber = (/** @type {{ number: number }} */ a, /** @type {{ number: number }} */ b) => a.number - b.number;
   return [...snapshot.workspaces].sort(byNumber).map((workspace) => ({
     id: workspace.id,
@@ -887,10 +906,21 @@ function layoutOf(snapshot, { sessionByPane, icons, hidden, hiddenWorkspaces, un
           status: tab.status,
           ...(folder === undefined ? {} : { folder }),
           ...(unlitTabs.has(tab.id) ? { lamps: 'off' } : {}),
-          panes: panes.map((pane, index) => ({ id: pane.paneId, ...(index > 0 && pane.cwd !== undefined ? { folder: pane.cwd } : {}), agent: pane.agent, status: pane.status, title: paneTitle(pane, sessionByPane.get(pane.paneId), titles), session: sessionByPane.get(pane.paneId), size: pane.size, activity: pane.activity, ...(pane.completedAt === undefined ? {} : { completedAt: pane.completedAt }), ...(hidden.has(pane.paneId) ? { hidden: true } : {}) })),
+          panes: panes.map((pane, index) => ({ id: pane.paneId, ...(index > 0 && pane.cwd !== undefined ? { folder: pane.cwd } : {}), agent: pane.agent, status: pane.status, title: paneTitle(pane, sessionByPane.get(pane.paneId), titles), session: sessionByPane.get(pane.paneId), size: pane.size, activity: pane.activity, ...(pane.completedAt === undefined ? {} : { completedAt: pane.completedAt }), ...(hidden.has(pane.paneId) ? { hidden: true } : {}), ...sideBeside(sideByPane, pane.paneId) })),
         };
       }),
   }));
+}
+
+/**
+ * The side conversation open beside a pane's thread, for its pane on the page.
+ * @param {ReadonlyMap<string, string>} sideByPane
+ * @param {string} pane
+ * @returns {{ side?: string }}
+ */
+function sideBeside(sideByPane, pane) {
+  const side = sideByPane.get(pane);
+  return side === undefined ? {} : { side };
 }
 
 /**
