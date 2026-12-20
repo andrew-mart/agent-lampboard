@@ -24,7 +24,8 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
 import { observed } from './session-history.js';
 
 /**
- * @typedef {{ herdr: boolean, sessions: Record<string, string>, icons: Record<string, string> }} SessionWorkspaces — the
+ * @typedef {{ id: string, cwd: string | undefined }} ListedSession
+ * @typedef {{ herdr: boolean, sessions: Readonly<Record<string, string>>, icons: Readonly<Record<string, string>> }} SessionWorkspaces — the
  *   /api/workspaces reply.
  *   herdr: whether herdr answers; without it the page shows no workspaces. sessions: the workspace's name, by session id
  * @typedef {{ snapshot: import('./herdr.js').HerdrSnapshot, sessionByPane: ReadonlyMap<string, string>, sideByPane: ReadonlyMap<string, string>, agyStarted: ReadonlySet<string>, byFolder: ReadonlyMap<string, string>, icons: ReadonlyMap<string, string>, hidden: ReadonlySet<string>, hiddenWorkspaces: ReadonlySet<string>, unlitTabs: ReadonlySet<string> } | undefined} HerdrView
@@ -78,6 +79,8 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
    * @type {Map<string, string>}
    */
   const paneByProcess = new Map();
+  /** @type {{ count: number, reply: SessionWorkspaces } | undefined} */
+  let lastWorkspaces;
   /**
    * The session a Claude process goes on from as a fork — a tab duplicated from the page — read off its command line as
    * its pane is found, by the process's key.
@@ -401,27 +404,24 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       return record === undefined ? undefined : forkedByProcess.get(processKey(record));
     },
     /**
-     * @param {readonly { id: string, cwd: string | undefined }[]} sessions — the session list
+     * @param {readonly ListedSession[]} sessions — the session list
      * @returns {Promise<SessionWorkspaces>}
      */
     async workspacesOf(sessions) {
       const view = await currentView();
       if (view === undefined) return { herdr: false, sessions: {}, icons: {} };
       const { history } = await keptHistory();
-      const found = sessions.flatMap(({ id, cwd }) => {
-        const label = history[id]?.workspace ?? (cwd === undefined ? undefined : view.byFolder.get(folderKey(cwd)));
-        return label === undefined ? [] : [/** @type {const} */ ([id, label])];
-      });
+      /** @param {ListedSession} session */
+      const labelOf = ({ id, cwd }) => history[id]?.workspace ?? (cwd === undefined ? undefined : view.byFolder.get(folderKey(cwd)));
       // a session's icon is its workspace's, while the workspace is open
       const iconByLabel = new Map(view.snapshot.workspaces.flatMap((workspace) => {
         const icon = view.icons.get(workspace.id);
         return icon === undefined ? [] : [/** @type {const} */ ([workspace.label, icon])];
       }));
-      const iconed = found.flatMap(([id, label]) => {
-        const icon = iconByLabel.get(label);
-        return icon === undefined ? [] : [/** @type {const} */ ([id, icon])];
-      });
-      return { herdr: true, sessions: Object.fromEntries(found), icons: Object.fromEntries(iconed) };
+      // Session activity changes insertion order. Keep the same JSON (and tag) while the mappings agree.
+      if (lastWorkspaces && sameWorkspaces(lastWorkspaces, sessions, labelOf, iconByLabel)) return lastWorkspaces.reply;
+      lastWorkspaces = workspaceListing(sessions, labelOf, iconByLabel);
+      return lastWorkspaces.reply;
     },
     /**
      * A new tab beside one — in its workspace, in the folder asked for or else in that of its pane — named, or numbered by
@@ -863,6 +863,44 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       return { herdr: true, ...(claudeGptCommand === undefined ? {} : { claudeGpt: /** @type {const} */ (true) }), ...agy, ...(restart.env.length === 0 ? {} : { restartEnv: restart.env.map(({ name, value }) => `${name}=${value}`) }), ...(recent.length === 0 ? {} : { recentIcons: recent }), workspaces: layoutOf(view.snapshot, { sessionByPane: view.sessionByPane, sideByPane: view.sideByPane, icons: view.icons, hidden: view.hidden, hiddenWorkspaces: view.hiddenWorkspaces, unlitTabs: view.unlitTabs, titles }) };
     },
   };
+}
+
+/**
+ * Sort only when rebuilding, and only the sessions with a workspace. A lookup for a single session can
+ * replace the last listing between polls, so a rebuilt mapping must also have deterministic key order.
+ * @param {readonly ListedSession[]} sessions
+ * @param {(session: ListedSession) => string | undefined} labelOf
+ * @param {ReadonlyMap<string, string>} iconByLabel
+ * @returns {{ count: number, reply: SessionWorkspaces }}
+ */
+function workspaceListing(sessions, labelOf, iconByLabel) {
+  const found = sessions.flatMap((session) => {
+    const label = labelOf(session);
+    return label === undefined ? [] : [/** @type {const} */ ([session.id, label])];
+  });
+  found.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  const iconed = found.flatMap(([id, label]) => {
+    const icon = iconByLabel.get(label);
+    return icon === undefined ? [] : [/** @type {const} */ ([id, icon])];
+  });
+  return { count: found.length, reply: { herdr: true, sessions: Object.fromEntries(found), icons: Object.fromEntries(iconed) } };
+}
+
+/**
+ * @param {ReturnType<typeof workspaceListing>} previous
+ * @param {readonly ListedSession[]} sessions
+ * @param {(session: ListedSession) => string | undefined} labelOf
+ * @param {ReadonlyMap<string, string>} iconByLabel
+ */
+function sameWorkspaces(previous, sessions, labelOf, iconByLabel) {
+  let count = 0;
+  for (const session of sessions) {
+    const label = labelOf(session);
+    if (label === undefined) continue;
+    if (previous.reply.sessions[session.id] !== label || previous.reply.icons[session.id] !== iconByLabel.get(label)) return false;
+    count++;
+  }
+  return count === previous.count;
 }
 
 /** @param {string | undefined} model @returns {boolean} */

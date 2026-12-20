@@ -147,7 +147,7 @@ export async function serve({ port, about, hibernate, palette, publicAddresses, 
     files: deskFiles,
     limit: 200,
     place: async (id) => {
-      const session = (await index.list()).find((one) => one.id === id);
+      const session = await index.info(id);
       if (session === undefined) return undefined;
       const { sessions: workspaces } = await herdrView.workspacesOf([session]);
       return { startedIn: session.agent === 'codex' ? session.cwd : session.startedIn, workspace: workspaces[id] };

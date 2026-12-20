@@ -229,6 +229,52 @@ test('changes_Should_NotResendUntitledRowsStillWaitingForTheirSummary', async (t
   assert.ok(next.sessions.every((session) => session.title === 'Question'));
 });
 
+test('changes serves the requested snapshot with its scan time and keeps ordinary reads fresh', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  let scans = 0;
+  /** @type {import('../server/sessions.js').StartedSession[]} */
+  const open = [];
+  const index = createSessionIndex(tempDir('csv-'), {
+    summaryBudgetMs: 1000, missRetryMs: 0,
+    started: async () => { scans++; return open; },
+  });
+  const first = await index.changes(undefined);
+  t.mock.timers.tick(100);
+  open.push({ id: 'one', agent: 'claude', cwd: '/shop', startedAt: 1100 });
+  const snapshot = await index.snapshot();
+  t.mock.timers.tick(100);
+  open.push({ id: 'two', agent: 'claude', cwd: '/shop', startedAt: 1200 });
+
+  const reply = await index.changes(first.version, snapshot.observed);
+  const another = await index.changes(first.version, snapshot.observed);
+  assert.equal(scans, 2);
+  assert.equal(reply.version, 1100);
+  assert.deepEqual(reply.sessions.map(({ id }) => id), ['one']);
+  assert.deepEqual(another, reply);
+
+  const direct = await index.changes(reply.version);
+  assert.equal(direct.version, 1200);
+  assert.deepEqual(direct.sessions.map(({ id }) => id), ['two']);
+});
+
+test('changes scans afresh for a full list, an obsolete snapshot or a page already ahead', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  /** @type {import('../server/sessions.js').StartedSession[]} */
+  const open = [];
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, started: async () => open });
+  const first = await index.snapshot();
+  t.mock.timers.tick(100);
+  const latest = await index.snapshot();
+  t.mock.timers.tick(100);
+  const ahead = await index.changes(1150, latest.observed);
+  const missing = await index.changes(900, first.observed);
+  open.push({ id: 'new', agent: 'claude', cwd: '/shop', startedAt: 1200 });
+  const full = await index.changes(undefined, latest.observed);
+  const stale = await index.changes(900, latest.observed);
+
+  assert.deepEqual([ahead.version, missing.version, full.total, stale.total], [1200, 1200, 1, 1]);
+});
+
 test('changes_Should_GiveOnlySessionsWrittenSinceVersionCallerHas', async () => {
   const root = tempDir('csv-');
   await mkdir(join(root, 'D--dev-a'));
@@ -523,6 +569,32 @@ test('summaryOf_Should_TellSessionsFolderKindAndActivity_ById', async () => {
   const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
 
   assert.deepEqual([await index.summaryOf(id), await index.summaryOf('01a13a06-0000-7481-9aa7-000000000000')], [{ cwd: 'D:/dev/shop', kind: 'interactive', activeAt: Date.parse(at) }, undefined]);
+});
+
+test('one session lookup follows its startup, first transcript and folder changes without probing other files', async (t) => {
+  const root = tempDir('csv-');
+  await mkdir(join(root, 'shop'));
+  const id = '3f2c9a50-1111-4222-8333-000000000002';
+  const path = join(root, 'shop', `${id}.jsonl`);
+  const other = join(root, 'shop', '3f2c9a50-1111-4222-8333-000000000001.jsonl');
+  await writeFile(other, 'quiet');
+  const index = createSessionIndex(root, {
+    summaryBudgetMs: 1000, missRetryMs: 5000,
+    started: async () => [{ id, agent: 'claude', cwd: '/shop', startedAt: 1 }],
+  });
+  const stats = t.mock.method(fs, 'stat');
+  syncBuiltinESMExports();
+  t.after(() => {
+    stats.mock.restore();
+    syncBuiltinESMExports();
+  });
+  assert.equal((await index.info(id))?.startedIn, '/shop');
+  await writeFile(path, prompt('One', '/shop') + '\n');
+  assert.equal((await index.info(id))?.title, 'One');
+  await appendFile(path, prompt('Two', '/shop/tools') + '\n');
+  const moved = await index.info(id);
+  assert.deepEqual([moved?.startedIn, moved?.cwd], ['/shop', '/shop/tools']);
+  assert.equal(stats.mock.calls.some(({ arguments: [target] }) => target === other), false);
 });
 
 // A session copied under another project's folder — its project being moved, the copy made while it ran — has two files

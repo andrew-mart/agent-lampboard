@@ -13,7 +13,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promptAnchor } from '../public/model/bookmarks.js';
 import { interpretEntry } from '../public/model/entry.js';
 import { checkedEntries, chainOn, chainStart, tailCheck } from '../public/model/feed-check.js';
-import { rewoundEntries } from './branch.js';
+import { createPageRewind, rewoundEntries } from './branch.js';
+import { agyRewoundFrom } from './agy.js';
 
 const batchSize = 1000;
 
@@ -23,15 +24,42 @@ const batchSize = 1000;
  *   the transcript stands: how many of its entries were read for it, chained, under which rewind, read which way
  * @typedef {(lineStart: number, n: number) => string} ImageUrl — the link to the n-th image of the entry on the line that starts at lineStart
  * @typedef {import('./transcript-cache.js').CachedEntry} CachedEntry
+ * @typedef {{ hidden: ReadonlySet<string>, shown: number, latest: readonly unknown[] }} BranchState
  * @typedef {ReturnType<typeof import('./transcript-cache.js').createTranscriptCache>} TranscriptCache
  */
 
 /**
+ * Where to hide a branch before the transcript shows the fork: first the page's rewind, then agy's log.
+ * @param {() => import('./branch.js').RewindMark | undefined} pageMark
+ * @param {() => Promise<import('./agy-live.js').AgyRewind | undefined>} agyMark
+ */
+export function createRewindReader(pageMark, agyMark) {
+  const standingRewind = createPageRewind();
+  /** @type {WeakMap<readonly CachedEntry[], { step: number, at: number, count: number, point: string | undefined }>} */
+  const logged = new WeakMap();
+  /** @param {readonly CachedEntry[]} entries */
+  return async (entries) => {
+    const mark = pageMark();
+    if (mark !== undefined) {
+      const taken = standingRewind(entries, mark);
+      if (taken !== undefined) return taken;
+    }
+    const rewind = await agyMark();
+    if (rewind === undefined) return undefined;
+    const known = logged.get(entries);
+    if (known && known.step === rewind.step && known.at === rewind.at && known.count === entries.length) return known.point;
+    const point = agyRewoundFrom(entries.map(({ link }) => link), rewind);
+    logged.set(entries, { step: rewind.step, at: rewind.at, count: entries.length, point });
+    return point;
+  };
+}
+
+/**
  * Runs until the signal is aborted. The file is looked up again on every round: after /cd it moves.
- * @param {{ locate: () => Promise<string | undefined>, running: () => Promise<boolean>, scope: 'main' | 'subagent', imageUrl: ImageUrl, rewoundAt: (links: readonly import('./branch.js').Link[]) => Promise<string | undefined>, send: Send, signal: AbortSignal, pollMs: number, transcripts: TranscriptCache, tail: number | undefined, version: string, from: string | undefined, sessionStatus?: (() => Promise<import('../public/model/session-status.js').SessionStatus | undefined>) | undefined }} options
+ * @param {{ locate: () => Promise<string | undefined>, running: () => Promise<boolean>, scope: 'main' | 'subagent', imageUrl: ImageUrl, rewoundAt: (entries: readonly CachedEntry[]) => Promise<string | undefined>, send: Send, signal: AbortSignal, pollMs: number, transcripts: TranscriptCache, tail: number | undefined, version: string, from: string | undefined, sessionStatus?: (() => Promise<import('../public/model/session-status.js').SessionStatus | undefined>) | undefined }} options
  *   running — whether Claude Code has the session open; rewoundAt — where a branch rewound before the transcript shows
  *   it is hidden from, by its entries' links — none before it is read: the prompt this page rewound the session to,
- *   while the transcript shows no prompt since (branch.js: standingRewind), or the steps agy took back (agy.js:
+ *   while the transcript shows no prompt since (branch.js: createPageRewind), or the steps agy took back (agy.js:
  *   agyRewoundFrom); tail — how many of the latest entries to send at first ("earlier" tells how many were left out); undefined —
  *   all of them; version: of what entries are (feed-version.js) — a token of another is not gone on from; from — the
  *   token of the copy the page holds: what came since is sent alone, or — the token not to be gone on from, or more
@@ -56,6 +84,8 @@ export async function streamTranscript({ locate, running, scope, imageUrl, rewou
   /** Entries that already have a prompt sent from them: another prompt from there means the conversation was rewound. */
   /** @type {Set<string>} */
   let promptParents = new Set();
+  /** @type {BranchState | undefined} */
+  let branch;
   let point = await rewoundAt([]);
   /** The file followed, kept read while the page follows it: reading other sessions does not push it out. */
   /** @type {{ path: string, letGo: () => void } | undefined} */
@@ -63,7 +93,9 @@ export async function streamTranscript({ locate, running, scope, imageUrl, rewou
   const restart = () => {
     sent = 0;
     chain = chainStart;
+    told = undefined;
     promptParents = new Set();
+    branch = undefined;
     send('reset', null);
   };
   try {
@@ -94,7 +126,7 @@ export async function streamTranscript({ locate, running, scope, imageUrl, rewou
           // the page's copy: gone on from where its token says, if the file still holds what was read for it then
           const place = placeOf(goOnFrom);
           goOnFrom = undefined;
-          if (place !== undefined && place.version === version && place.sent <= read.entries.length && chainOver(read.entries, 0, place.sent, chainStart) === place.chain && (tail === undefined || shownSince(read.entries, place) <= tail)) {
+          if (place !== undefined && place.version === version && place.sent <= read.entries.length && chainOver(read.entries, 0, place.sent, chainStart) === place.chain && fitsTail(read.entries, place, tail)) {
             sent = place.sent;
             chain = place.chain;
             point = place.point;
@@ -102,13 +134,14 @@ export async function streamTranscript({ locate, running, scope, imageUrl, rewou
             generation = read.generation;
           } else send('reset', null);
         }
-        const nextPoint = await rewoundAt(read.entries.map(({ link }) => link));
+        const nextPoint = await rewoundAt(read.entries);
         // The file was rewritten, or the page rewound the session: the feed starts over.
         if ((generation !== undefined && read.generation !== generation) || (nextPoint !== point && sent > 0)) restart();
+        else if (nextPoint !== point) branch = undefined;
         generation = read.generation;
         point = nextPoint;
-        if (read.entries.length > sent) {
-          const fresh = read.entries.slice(sent);
+        if (branch === undefined || read.entries.length > sent) {
+          const fresh = sent === 0 ? read.entries : read.entries.slice(sent);
           // A prompt from an entry that already had one, whose branch the page has already shown: rebuild the feed.
           if (fresh.some(({ link }) => link.turn && link.parent !== undefined && promptParents.has(link.parent))) {
             restart();
@@ -116,7 +149,9 @@ export async function streamTranscript({ locate, running, scope, imageUrl, rewou
           }
           for (const { link } of fresh) if (link.turn && link.parent !== undefined) promptParents.add(link.parent);
           // A long session opens with its latest entries; the page asks for the rest when the reader wants it.
-          const part = sent === 0 ? openingPart(read.entries, point, tail) : { earlier: 0, entries: shownEntries(fresh, rewoundEntries(read.entries.map(({ link }) => link), point)) };
+          const next = readBranch(read.entries, fresh, point, branch);
+          branch = next.state;
+          const part = latestPart(next.visible, sent === 0 ? tail : undefined);
           if (part.earlier > 0) send('earlier', { count: part.earlier });
           sendBatches(part.entries, send);
           chain = chainOver(read.entries, sent, read.entries.length, chain);
@@ -124,7 +159,7 @@ export async function streamTranscript({ locate, running, scope, imageUrl, rewou
         }
         const token = tokenOf({ version, sent, chain, point });
         if (token !== told) {
-          send('cursor', { token, ...heldBy(read.entries.slice(0, sent), point) });
+          send('cursor', { token, shown: branch.shown, check: tailCheck(branch.latest) });
           told = token;
         }
         if (!readySaid) send('ready', null);
@@ -168,13 +203,14 @@ function placeOf(token) {
 }
 
 /**
- * How many entries a page whose copy stands at this place is yet to be sent.
+ * The visible part of a short gap always fits, even without walking the branch.
  * @param {readonly CachedEntry[]} entries — the whole transcript
  * @param {Place} place
- * @returns {number}
+ * @param {number | undefined} tail
  */
-function shownSince(entries, place) {
-  return shownEntries(entries.slice(place.sent), rewoundEntries(entries.map(({ link }) => link), place.point)).length;
+function fitsTail(entries, place, tail) {
+  if (tail === undefined || entries.length - place.sent <= tail) return true;
+  return shownEntries(entries.slice(place.sent), rewoundEntries(entries.map(({ link }) => link), place.point)).length <= tail;
 }
 
 /**
@@ -205,14 +241,43 @@ function parentsOfPrompts(entries) {
 }
 
 /**
- * What a page given these entries holds, for it to check its copy by: how many it shows, and the hash of the latest.
- * @param {readonly CachedEntry[]} entries — those read for it
- * @param {string | undefined} point — the rewind it was read under
- * @returns {{ shown: number, check: string }}
+ * On an ordinary append the old branch still stands. Keep only the count and the tail needed for the next cursor.
+ * A page that reconnects needs a new count over the whole branch, even when it needs no new entries.
+ * @param {readonly CachedEntry[]} entries
+ * @param {readonly CachedEntry[]} fresh
+ * @param {string | undefined} point
+ * @param {BranchState | undefined} previous
+ * @returns {{ state: BranchState, visible: readonly Record<string, unknown>[] }}
  */
-function heldBy(entries, point) {
-  const shown = shownEntries(entries, rewoundEntries(entries.map(({ link }) => link), point));
-  return { shown: shown.length, check: tailCheck(shown.slice(Math.max(0, shown.length - checkedEntries))) };
+function readBranch(entries, fresh, point, previous) {
+  if (previous !== undefined && extendsBranch(fresh, previous.hidden)) {
+    const visible = shownEntries(fresh, previous.hidden);
+    const latest = previous.latest.concat(visible.slice(-checkedEntries)).slice(-checkedEntries);
+    return { state: { hidden: previous.hidden, shown: previous.shown + visible.length, latest }, visible };
+  }
+  const hidden = rewoundEntries(entries.map(({ link }) => link), point);
+  const shown = shownEntries(entries, hidden);
+  const visible = fresh.length === entries.length ? shown : shownEntries(fresh, hidden);
+  return { state: { hidden, shown: shown.length, latest: shown.slice(-checkedEntries) }, visible };
+}
+
+/**
+ * An old prompt getting a sibling already restarts the stream. Two siblings in the same batch, or a child
+ * of a hidden entry, can change what must stay hidden without restarting it.
+ * @param {readonly CachedEntry[]} fresh
+ * @param {ReadonlySet<string>} hidden
+ */
+function extendsBranch(fresh, hidden) {
+  /** @type {Set<string>} */
+  const parents = new Set();
+  for (const { link } of fresh) {
+    if (link.parent === undefined) continue;
+    if (hidden.has(link.parent)) return false;
+    if (!link.turn) continue;
+    if (parents.has(link.parent)) return false;
+    parents.add(link.parent);
+  }
+  return true;
 }
 
 /**
@@ -225,6 +290,11 @@ function heldBy(entries, point) {
  */
 export function openingPart(entries, rewoundAt, tail) {
   const shown = shownEntries(entries, rewoundEntries(entries.map(({ link }) => link), rewoundAt));
+  return latestPart(shown, tail);
+}
+
+/** @param {readonly Record<string, unknown>[]} shown @param {number | undefined} tail */
+function latestPart(shown, tail) {
   const earlier = tail === undefined ? 0 : Math.max(shown.length - tail, 0);
   return { earlier, entries: shown.slice(earlier) };
 }

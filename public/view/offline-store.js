@@ -1,6 +1,7 @@
 // @ts-check
 // What the page keeps to read with the viewer out of reach: the session list and copies of sessions' feeds, in the
 // browser's IndexedDB. Without IndexedDB (a private window) nothing is kept and nothing is found.
+import { listUpdates, listWrite, restoredList } from '../model/offline.js';
 
 /**
  * @typedef {{ entries: unknown[], earlier: number, token?: string | undefined, lastActivity: number | undefined, savedAt: number }} SavedFeed
@@ -8,11 +9,12 @@
  *   when it sent them, to go on from (model/feed-copy.js): none in a copy from before tokens; lastActivity — the last
  *   prompt or answer
  * @typedef {{ lastActivity: number | undefined, savedAt: number }} SavedMark — that a session's feed is kept, and how fresh
- * @typedef {{ sessions: unknown, savedAt: number, version: number | undefined }} SavedList — the session list as the
- *   server sent it; version: the viewer's for it, while it was whole — the page asks for what changed since then
+ * @typedef {ReturnType<typeof restoredList>} SavedList
+ * @typedef {import('../model/offline.js').ListDelta} ListDelta
+ * @typedef {import('../model/offline.js').ListRow} ListRow
  * @typedef {{
- *   readList: () => Promise<SavedList | undefined>,
- *   saveList: (sessions: unknown, version: number | undefined) => Promise<void>,
+ *   readList: () => Promise<SavedList>,
+ *   saveList: (sessions: readonly ListRow[], version: number, delta?: ListDelta) => Promise<void>,
  *   readFeed: (sessionId: string) => Promise<SavedFeed | undefined>,
  *   saveFeed: (sessionId: string, feed: SavedFeed) => Promise<void>,
  *   marks: () => Promise<Map<string, SavedMark>>,
@@ -48,13 +50,21 @@ export function openOfflineStore() {
   return {
     readList: () =>
       using(['list'], 'readonly', async (transaction) => {
-        const value = await result(transaction.objectStore('list').get('sessions'));
-        // one saved before lists kept their version has none
-        return isSavedList(value) ? { sessions: value.sessions, savedAt: value.savedAt, version: 'version' in value && typeof value.version === 'number' ? value.version : undefined } : undefined;
+        const store = transaction.objectStore('list');
+        // Pages from older builds still replace 'sessions'. Use it only until the first new base is saved.
+        const [base, updates] = await Promise.all([result(store.get('base')), result(store.get('updates'))]);
+        if (base === undefined) return restoredList(await result(store.get('sessions')), undefined);
+        return restoredList(base, listUpdates(updates));
       }, undefined),
-    saveList: (sessions, version) =>
+    saveList: (sessions, version, delta) =>
       using(['list'], 'readwrite', async (transaction) => {
-        await result(transaction.objectStore('list').put({ sessions, savedAt: Date.now(), ...(version === undefined ? {} : { version }) }, 'sessions'));
+        // Check the previous writer's version and save both records in the same transaction across tabs.
+        const store = transaction.objectStore('list');
+        const previous = listUpdates(await result(store.get('updates')));
+        const write = listWrite({ sessions, version, savedAt: Date.now() }, delta, previous);
+        if (write === undefined) return;
+        if (write.full) await result(store.put(write.full, 'base'));
+        await result(store.put(write.updates, 'updates'));
       }, undefined),
     readFeed: (sessionId) =>
       using(['feeds'], 'readonly', async (transaction) => {
@@ -110,14 +120,6 @@ function result(request) {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error('An IndexedDB request failed'));
   });
-}
-
-/**
- * @param {unknown} value
- * @returns {value is SavedList}
- */
-function isSavedList(value) {
-  return typeof value === 'object' && value !== null && 'savedAt' in value && typeof value.savedAt === 'number' && 'sessions' in value;
 }
 
 /**

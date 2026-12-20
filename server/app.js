@@ -26,9 +26,9 @@ import { compactAtOf } from '../public/model/agy-compact.js';
 import { iconValue, parseIcon } from '../public/model/icon-choice.js';
 import { placeOf, runningSessionFolder } from '../public/model/herdr.js';
 import { isRecord, text } from '../public/model/narrow.js';
-import { latestPrompt, standingRewind, takenBackPrompt, unansweredPrompt } from './branch.js';
+import { latestPrompt, takenBackPrompt, unansweredPrompt } from './branch.js';
 import { branchChanges, branchFileDiff } from './branch-changes.js';
-import { agyRecordAt, agyRewoundFrom, createAgyReading } from './agy.js';
+import { agyRecordAt, createAgyReading } from './agy.js';
 import { createSubagentWatch, withSubagentsAtWork } from './subagent-turns.js';
 import { createCutWatch } from './prompt-cuts.js';
 import { agyRequestOf } from './agy.js';
@@ -51,7 +51,7 @@ import { menuPrompts, rewindTarget } from './rewind.js';
 import { createSessionIndex } from './sessions.js';
 import { slimEntry } from './slim.js';
 import { createFeedPages } from './feeds.js';
-import { earlierPrompts, openingPart, streamTranscript } from './stream.js';
+import { createRewindReader, earlierPrompts, openingPart, streamTranscript } from './stream.js';
 import { readLineAt } from './tail.js';
 import { feedVersion } from './feed-version.js';
 import { createChanges } from './changes.js';
@@ -219,7 +219,10 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
       history: () => herdrView.history(),
       sessions: async (read) => (await read()).revision,
     },
-    tell: (topics) => feeds.tellAll('changed', { topics }),
+    tell: async (topics, read) => {
+      const observed = topics.includes('sessions') ? (await read()).observed : undefined;
+      feeds.tellAll('changed', { topics, observed });
+    },
   });
   let closed = false;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -237,7 +240,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   const feedEntries = await feedVersion([fileURLToPath(new URL('./transcript-cache.js', import.meta.url)), fileURLToPath(new URL('./stream.js', import.meta.url))]);
   /**
    * Sessions this page rewound, or stopped before Claude started on their prompt: session id → the prompt taken back;
-   * its branch is hidden until the next prompt shows the fork (branch.js: standingRewind).
+   * its branch is hidden until the next prompt shows the fork (branch.js: createPageRewind).
    * @type {Map<string, import('./branch.js').RewindMark>}
    */
   const rewinds = new Map();
@@ -370,13 +373,14 @@ async function handle(deps, request, response) {
       const since = url.searchParams.get('since');
       if (since === null) return sendJson(response, await deps.index.list());
       const version = Number(since);
-      return sendJson(response, await deps.index.changes(since === '' || !Number.isFinite(version) ? undefined : version));
+      const observed = url.searchParams.get('observed');
+      return sendJson(response, await deps.index.changes(since === '' || !Number.isFinite(version) ? undefined : version, observed === null ? undefined : observed));
     }
     // what the session's "/" offers: its agent's commands, the skills of the folder it started in — its project's, where
     // Claude Code finds them, though the session moved on with cd
     case '/api/commands':
       return withSession(url, response, async (id) => {
-        const session = (await deps.index.list()).find((one) => one.id === id);
+        const session = await deps.index.info(id);
         return sendJson(response, await deps.commands({ agent: session?.agent ?? 'claude', cwd: session?.startedIn }));
       });
     case '/api/branch':
@@ -844,7 +848,7 @@ async function handleWrite(deps, url, request, response) {
     // A session closed in herdr, opened there again: in its folder, which the transcript names, by its agent — one the
     // list has no transcript of is known from herdr's history alone, which is Claude Code's.
     case '/api/history/reopen': {
-      const session = (await deps.index.list()).find((listed) => listed.id === sessionId);
+      const session = await deps.index.info(sessionId);
       return sendJson(response, await deps.herdrView.reopen(sessionId, session?.cwd, session === undefined ? 'claude' : session.agent));
     }
     // a file pinned beside the session, or unpinned: to its project folder, or to it alone
@@ -1386,7 +1390,7 @@ async function readJsonBody(request, limit) {
  * @returns {Promise<string | undefined>}
  */
 async function sessionFolder(deps, id) {
-  const cwd = (await deps.index.list()).find((session) => session.id === id)?.cwd;
+  const cwd = (await deps.index.info(id))?.cwd;
   return cwd === undefined ? runningSessionFolder(await deps.herdrView.layout(), id) : cwd;
 }
 
@@ -1433,7 +1437,8 @@ async function sessionPins(deps, sessionId) {
  * @param {string} sessionId
  */
 async function deskOf(deps, sessionId) {
-  return { current: (await deps.desks.current(sessionId)) ?? null, offered: await deps.desks.offered(sessionId) };
+  const { current, offered } = await deps.desks.state(sessionId);
+  return { current: current === undefined ? null : current, offered };
 }
 
 /**
@@ -1609,7 +1614,7 @@ function feedOf(deps, { id, agentId, tail, from }) {
     running: agentId === null ? () => deps.isRunning(id) : async () => false,
     sessionStatus: agentId === null ? () => deps.sessionStatus(id) : async () => undefined,
     scope: agentId === null ? /** @type {const} */ ('main') : /** @type {const} */ ('subagent'),
-    rewoundAt: async (/** @type {readonly import('./branch.js').Link[]} */ links) => (agentId === null ? rewoundPrompt(deps, id, links) : undefined),
+    rewoundAt: agentId === null ? rewindReader(deps, id) : async () => undefined,
     imageUrl: (/** @type {number} */ lineStart, /** @type {number} */ n) => imageLink(id, agentId, lineStart, n),
     pollMs: deps.pollMs,
     transcripts: deps.transcripts,
@@ -1812,7 +1817,7 @@ async function sendSnapshot(deps, url, id, response) {
     return;
   }
   const read = await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
-  return sendJson(response, openingPart(read.entries, await rewoundPrompt(deps, id, read.entries.map(({ link }) => link)), tailOf(url)));
+  return sendJson(response, openingPart(read.entries, await rewindReader(deps, id)(read.entries), tailOf(url)));
 }
 
 /**
@@ -1835,7 +1840,7 @@ async function sendEarlierPrompts(deps, url, id, response) {
     return;
   }
   const read = await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
-  return sendJson(response, { prompts: earlierPrompts(read.entries, await rewoundPrompt(deps, id, read.entries.map(({ link }) => link)), first) });
+  return sendJson(response, { prompts: earlierPrompts(read.entries, await rewindReader(deps, id)(read.entries), first) });
 }
 
 /**
@@ -1844,14 +1849,9 @@ async function sendEarlierPrompts(deps, url, id, response) {
  * log tells — rewound in its terminal, or from the page.
  * @param {Deps} deps
  * @param {string} id
- * @param {readonly import('./branch.js').Link[]} links — the transcript's, in file order
- * @returns {Promise<string | undefined>}
  */
-async function rewoundPrompt(deps, id, links) {
-  const taken = standingRewind(links, deps.rewinds.get(id));
-  if (taken !== undefined) return taken;
-  const rewind = await deps.agyRewound(id);
-  return rewind === undefined ? undefined : agyRewoundFrom(links, rewind);
+function rewindReader(deps, id) {
+  return createRewindReader(() => deps.rewinds.get(id), () => deps.agyRewound(id));
 }
 
 /**

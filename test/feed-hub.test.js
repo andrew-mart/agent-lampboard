@@ -195,6 +195,21 @@ test('feedHub_Should_OpenStreamAnew_WhenBackInSight_AfterHearingNothingAWhile', 
   );
 });
 
+test('feedHub passes the observed session snapshot only with the notice that carried it', () => {
+  const page = hubOf();
+  /** @type {(string | undefined)[]} */
+  const snapshots = [];
+  page.hub.onChanged((topics, observed) => snapshots.push(observed));
+  const [source] = page.sources;
+  assert.ok(source);
+  source.emit('open');
+  source.emit('changed', { topics: ['sessions'], observed: 'scan-1' });
+  source.emit('changed', { topics: ['sessions'] });
+  source.emit('changed', { topics: ['sessions'], observed: 123 });
+  source.emit('open');
+  assert.deepEqual(snapshots, ['scan-1', undefined, undefined, undefined]);
+});
+
 // The viewer tells the page what changed of what it shows — herdr's tabs, the answers seen, the sessions — over the
 // page's stream, open for that with no feed followed: a listener hears the names; once the stream is opened again it
 // hears all may have, the page having heard nothing meanwhile. One that stopped listening — its session put away —

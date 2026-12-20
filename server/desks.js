@@ -63,10 +63,10 @@ export function createDesks({ registry, files, limit, place }) {
   /**
    * The desk a session is at: its workspace's, else its folder's or one above it — chosen, else found there.
    * @param {SessionPlace} where
+   * @param {Chosen} chosen
    * @returns {Promise<string | undefined>}
    */
-  const deskAt = async ({ startedIn, workspace }) => {
-    const chosen = await readChosen(registry);
+  const deskAt = async ({ startedIn, workspace }, chosen) => {
     const forWorkspace = workspace === undefined ? undefined : chosen.workspaces[workspace];
     if (forWorkspace !== undefined && (await files.read(forWorkspace)) !== undefined) return forWorkspace;
     if (startedIn === undefined) return undefined;
@@ -81,7 +81,23 @@ export function createDesks({ registry, files, limit, place }) {
   /** @param {string} sessionId @returns {Promise<string | undefined>} */
   const currentPath = async (sessionId) => {
     const where = await place(sessionId);
-    return where === undefined ? undefined : deskAt(where);
+    return where === undefined ? undefined : deskAt(where, await readChosen(registry));
+  };
+  /**
+   * Current and offered desks as of one lookup, including an explicit choice outside the folder.
+   * @param {string} sessionId
+   * @returns {Promise<import('../public/model/desks.js').DeskState>}
+   */
+  const state = async (sessionId) => {
+    const where = await place(sessionId);
+    if (where === undefined) return { current: undefined, offered: [] };
+    const chosen = await readChosen(registry);
+    const current = await deskAt(where, chosen);
+    const around = where.startedIn === undefined ? [] : (await Promise.all(upward(where.startedIn).map((folder) => files.inFolder(folder)))).flat();
+    const forWorkspace = where.workspace === undefined ? undefined : chosen.workspaces[where.workspace];
+    const paths = [...new Set([current, forWorkspace, ...around, ...chosen.recent].filter((path) => path !== undefined))];
+    const offered = (await Promise.all(paths.map(refOf))).filter((ref) => ref !== undefined);
+    return { current: offered.find((desk) => desk.path === current), offered };
   };
   /**
    * The desk is the session's — its workspace's, else its folder's — and among those taken up lately, the latest.
@@ -103,7 +119,7 @@ export function createDesks({ registry, files, limit, place }) {
   const deskToChange = async (sessionId) => {
     const where = await place(sessionId);
     if (where === undefined) return undefined;
-    const at = await deskAt(where);
+    const at = await deskAt(where, await readChosen(registry));
     if (at !== undefined) return { path: at, name: basename(at, '.json') };
     if (where.startedIn === undefined || !(await isFolder(where.startedIn))) return undefined;
     const name = where.workspace ?? basename(where.startedIn);
@@ -150,22 +166,9 @@ export function createDesks({ registry, files, limit, place }) {
       const path = await currentPath(sessionId);
       return path === undefined ? undefined : refOf(path);
     },
-    /**
-     * The desks a session can take up: its own first, then its workspace's, those in the folder it started in and the
-     * folders above, and those taken up lately.
-     * @param {string} sessionId
-     * @returns {Promise<readonly DeskRef[]>}
-     */
-    async offered(sessionId) {
-      const where = await place(sessionId);
-      if (where === undefined) return [];
-      const chosen = await readChosen(registry);
-      const current = await deskAt(where);
-      const around = where.startedIn === undefined ? [] : (await Promise.all(upward(where.startedIn).map((folder) => files.inFolder(folder)))).flat();
-      const forWorkspace = where.workspace === undefined ? undefined : chosen.workspaces[where.workspace];
-      const paths = [...new Set([current, forWorkspace, ...around, ...chosen.recent].filter((path) => path !== undefined))];
-      return (await Promise.all(paths.map(refOf))).filter((ref) => ref !== undefined);
-    },
+    state,
+    /** @param {string} sessionId */
+    offered: async (sessionId) => (await state(sessionId)).offered,
     /** @param {string} sessionId @returns {Promise<readonly Note[]>} */
     notes: async (sessionId) => (await deskOf(sessionId))?.notes ?? [],
     /** @param {string} sessionId @returns {Promise<readonly NoteStep[]>} */

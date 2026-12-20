@@ -7,6 +7,16 @@ const { createPinsStore } = await import('../public/view/pins-store.js');
 
 const spec = 'D:\\dev\\shop\\docs\\spec.md';
 
+test('only a confirmed folder pin calls for a desk refresh', async () => {
+  let writes = 0;
+  globalThis.fetch = async () => new Response(JSON.stringify({ folder: [], session: [] }));
+  const store = createPinsStore('s1', () => {}, () => { writes++; });
+  await store.pin('session', spec);
+  assert.equal(writes, 0);
+  await store.pin('folder', spec);
+  assert.equal(writes, 1);
+});
+
 // A file pinned shows at once where it was pinned to — the server told so — and unpinned it goes from everywhere it is
 // pinned, the server told each; the pins as the server keeps them then replace what shows
 test('pinsStore_Should_PinFileWhereAsked_AndUnpinItFromEverywhere', async () => {

@@ -179,7 +179,15 @@ async function withServer(t, { hibernate, connectVoice, takenBack, refused, pale
     '3f2c9a50-1111-4222-8333-944455557777': { startedIn: join(work, 'x'), workspace: undefined },
     '3f2c9a50-1111-4222-8333-944455558888': { startedIn: join(work, 'y'), workspace: undefined },
   };
-  const desks = createDesks({ registry: join(work, 'desks.json'), files: createDeskFiles(), limit: 200, place: async (id) => places[id] });
+  /** @type {string[]} */
+  const deskLookups = [];
+  const desks = createDesks({
+    registry: join(work, 'desks.json'), files: createDeskFiles(), limit: 200,
+    place: async (id) => {
+      deskLookups.push(id);
+      return places[id];
+    },
+  });
   const project = join(root, 'D--dev-x');
   await mkdir(project);
   const file = join(project, `${sessionId}.jsonl`);
@@ -312,7 +320,7 @@ async function withServer(t, { hibernate, connectVoice, takenBack, refused, pale
       return id === sessionId ? sessionStatus : undefined;
     } });
   t.after(() => server.close());
-  return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, tabChanges, opened, shownInFileManager };
+  return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, tabChanges, opened, shownInFileManager, deskLookups };
 }
 
 /**
@@ -1009,6 +1017,26 @@ test('feeds_Should_FollowSessionsOverOneStream_EachMarked_UntilLetGo', async (t)
   );
 });
 
+test('feeds identify the session snapshot that pages can request after a change', async (t) => {
+  const { base, file } = await withServer(t);
+  const first = await (await fetch(base + '/api/sessions?since=')).json();
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const response = await fetch(base + '/api/feeds?page=reader', { signal: controller.signal });
+  assert.ok(response.body);
+  const next = sseEvents(response.body, 'skipped', 'read');
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await appendFile(file, promptLine('u2', 'Another question'));
+  const notice = await nextWithin(next, 3000);
+  assert.ok(isRecord(notice) && notice.event === 'changed' && isRecord(notice.data));
+  assert.ok(typeof notice.data.observed === 'string' && notice.data.observed.length > 0);
+  const query = new URLSearchParams({ since: String(first.version), observed: notice.data.observed });
+  const delta = await (await fetch(base + '/api/sessions?' + query)).json();
+  assert.equal(delta.sessions.length, 1);
+  assert.equal(delta.sessions[0].id, sessionId);
+  assert.ok(delta.version > first.version);
+});
+
 // What every page asked about every few seconds — herdr's tabs, the answers seen and kept, the sessions — the viewer
 // looks at itself and tells each page over its stream what changed: an answer seen on another device, and the page
 // hears the answers seen changed, to ask for them then
@@ -1378,6 +1406,13 @@ test('notesHistory_Should_TellFolderChanges_LatestFirst', async (t) => {
 // A session's desk: none before its first note, then the one made in the folder it started in, named after the folder;
 // a desk made anew is the session's, and one chosen again; the desk moved to another folder is still the session's; a
 // note moved to another desk is there, gone from this one; an action of no known kind is refused
+test('one desk response resolves a session only once for both the current and offered desks', async (t) => {
+  const { base, deskLookups } = await withServer(t);
+  const response = await fetch(`${base}/api/desk?session=${sessionId}`);
+  assert.deepEqual(await response.json(), { current: null, offered: [] });
+  assert.deepEqual(deskLookups, [sessionId]);
+});
+
 test('desk_Should_TellSessionsDesk_TakeUpOneMadeOrChosen_AndMoveItOrANote', async (t) => {
   const { base, port, work } = await withServer(t);
   const desk = async () => (await fetch(`${base}/api/desk?session=${sessionId}`)).json();

@@ -3,6 +3,7 @@
 // Layout: <root>/<project folder>/<session id>.jsonl, subagents — <root>/<project folder>/<session id>/subagents/agent-<id>.jsonl;
 // Codex's: <codexRoot>/<year>/<month>/<day>/rollout-<time>-<session id>.jsonl, read as Claude Code's (codex.js); one
 // its user edited a prompt of and sent again goes on in rollout-<time>-<session id>_<its own id>.jsonl (joined.js).
+import { randomUUID } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { interpretEntry } from '../public/model/entry.js';
@@ -86,6 +87,8 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   let tail = Promise.resolve();
   /** @type {ReturnType<typeof scanListing> | undefined} */
   let queued;
+  /** @type {{ observed: string, listing: Awaited<ReturnType<typeof scanListing>> } | undefined} */
+  let published;
 
   /**
    * Every session file, Claude Code's and Codex's, newest first — a Codex session's files as one, and a session with a
@@ -113,13 +116,29 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
 
   /** @returns {Promise<readonly SessionInfo[]>} */
   async function list() {
-    return (await snapshot()).sessions;
+    return (await listed()).sessions;
+  }
+
+  /** @param {string} id @returns {Promise<SessionInfo | undefined>} */
+  async function info(id) {
+    // Include all copies and rollout parts of this id. A move can leave the old path readable.
+    const file = (await filesFor(id)).find((candidate) => candidate.id === id);
+    if (file !== undefined) {
+      pathsById.set(id, file.path);
+      missedAt.delete(id);
+      const cached = cachedSummary(file);
+      return cached === undefined ? summarize(file) : cached.info;
+    }
+    const open = started === undefined ? undefined : (await started()).find((session) => session.id === id);
+    return open === undefined ? undefined : startedInfo(open);
   }
 
   // The revision tracks visible changes. The HTTP delta timestamp advances on every scan.
   async function snapshot() {
     const listing = await listed();
-    return { sessions: listing.sessions, revision: listing.revision };
+    const observed = randomUUID();
+    published = { observed, listing };
+    return { sessions: listing.sessions, revision: listing.revision, observed };
   }
 
   /**
@@ -127,10 +146,12 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    * page that polls the list gets a couple of sessions, not all of them. Without a version, all of them.
    * total — how many there are: fewer than the caller has means some were deleted.
    * @param {number | undefined} since
+   * @param {string} [observed] - the specific poll that told the page something changed
    * @returns {Promise<{ version: number, total: number, sessions: readonly SessionInfo[] }>}
    */
-  async function changes(since) {
-    const all = await listed();
+  async function changes(since, observed) {
+    const snapshot = published !== undefined && published.observed === observed ? published.listing : undefined;
+    const all = snapshot && since !== undefined && since < snapshot.version ? snapshot : await listed();
     const changed = since === undefined ? all.sessions : all.sessions.filter(({ id }) => {
       const row = all.rows.get(id);
       return row !== undefined && row.changedAt > since;
@@ -185,6 +206,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
       next.set(session.id, row);
     }
     if (changed || next.size !== rows.size) {
+      published = undefined;
       revision++;
       rows = next;
       // Latest activity first: a session merely touched does not jump above the ones being worked in.
@@ -224,7 +246,9 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   async function summarize(file) {
     const lines = await edgeLines(await partsOf(file.path));
     const summary = file.agent === 'agy' ? agySummary(summarizeSession(agyLines(lines)), agyFacts.get(file.path)) : summarizeSession(file.agent === 'codex' ? codexLines(lines) : lines);
-    summaries.set(file.path, { size: file.size, modifiedAt: file.modifiedAt, summary, info: sessionInfo(file, summary) });
+    const info = sessionInfo(file, summary);
+    summaries.set(file.path, { size: file.size, modifiedAt: file.modifiedAt, summary, info });
+    return info;
   }
 
   /**
@@ -354,7 +378,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     return allFiles(fileScan(directories, Date.now(), new Set([id]), id));
   }
 
-  return { list, snapshot, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf };
+  return { list, info, snapshot, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf };
 }
 
 /** @param {readonly string[]} lines */

@@ -16,8 +16,9 @@ import { parseSteps, undoStep } from '../model/notes-history.js';
 /**
  * @param {string} sessionId — one of the folder's sessions: the server knows its folder
  * @param {(notes: readonly Note[]) => void} onChange — the notes as they stand, each time they change
+ * @param {() => void} [onDeskWrite]
  */
-export function createNotesStore(sessionId, onChange) {
+export function createNotesStore(sessionId, onChange, onDeskWrite = () => undefined) {
   /** @type {readonly Note[]} */
   let notes = [];
   /** @param {readonly Note[]} next */
@@ -39,7 +40,10 @@ export function createNotesStore(sessionId, onChange) {
     void sendChange(sessionId, change).then((saved) => {
       if (made !== changes) return;
       if (saved === undefined) void load();
-      else show(saved);
+      else {
+        show(saved);
+        onDeskWrite();
+      }
     });
   };
   const reload = () => void load();

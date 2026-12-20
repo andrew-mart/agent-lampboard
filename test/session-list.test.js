@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupedSessions, listedSessions, mergeSessions, rowsToDraw } from '../public/model/session-list.js';
+import { groupedSessions, latestSession, listedSessions, mergeSessions, rowsToDraw } from '../public/model/session-list.js';
 
 /** @type {readonly { id: string, title: string | undefined, cwd: string | undefined, kind: 'interactive' | 'sdk' }[]} */
 const sessions = [
@@ -11,6 +11,31 @@ const sessions = [
 
 /** @param {readonly { id: string }[]} listed */
 const ids = (listed) => listed.map((session) => session.id);
+
+test('listing skips search fields for hidden sessions and empty queries', () => {
+  let reads = 0;
+  const rows = sessions.map((session) => ({
+    ...session,
+    get title() { reads++; return session.title; },
+  }));
+  const options = { sdk: /** @type {const} */ ('hidden'), workspaces: new Map(), history: {}, closed: /** @type {const} */ ('all') };
+  assert.deepEqual(ids(listedSessions(rows, { ...options, search: '  ' })), ['viewer', 'blank']);
+  assert.equal(reads, 0);
+  assert.deepEqual(ids(listedSessions(rows, { ...options, search: 'build' })), ['viewer']);
+  assert.equal(reads, 2);
+});
+
+test('following stops at the first visible session', () => {
+  let visits = 0;
+  const rows = sessions.map((session) => ({
+    ...session,
+    get kind() { visits++; return session.kind; },
+  }));
+  assert.equal(latestSession(rows, { sdk: 'hidden', closed: 'all', history })?.id, 'viewer');
+  assert.equal(visits, 2);
+  assert.equal(latestSession(rows, { sdk: 'hidden', closed: 'only', history }), undefined);
+  assert.equal(latestSession(rows, { sdk: 'shown', closed: 'only', history })?.id, 'naming');
+});
 
 test('listedSessions_Should_HideSdkSessionsUnlessShown', () => {
   assert.deepEqual(ids(listedSessions(sessions, { sdk: 'hidden', search: '', workspaces: new Map(), history: {}, closed: 'all' })), ['viewer', 'blank']);

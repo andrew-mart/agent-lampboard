@@ -25,8 +25,9 @@ export const pinRefusals = {
 /**
  * @param {string} sessionId — the server knows its folder
  * @param {(pins: SessionPins) => void} onChange — the pins as they stand, each time they change
+ * @param {() => void} [onDeskWrite]
  */
-export function createPinsStore(sessionId, onChange) {
+export function createPinsStore(sessionId, onChange, onDeskWrite = () => undefined) {
   /** @type {SessionPins} */
   let pins = { folder: [], session: [] };
   /** @param {SessionPins} next */
@@ -47,8 +48,10 @@ export function createPinsStore(sessionId, onChange) {
     show({ ...pins, [scope]: changePins(pins[scope], change) });
     const saved = await sendChange(sessionId, scope, change);
     if (made === changes) {
-      if (saved.ok) show(saved.pins);
-      else void load();
+      if (saved.ok) {
+        show(saved.pins);
+        if (scope === 'folder') onDeskWrite();
+      } else void load();
     }
     return saved.ok ? 'pinned' : saved.error;
   };

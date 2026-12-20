@@ -8,7 +8,7 @@ const { createNotesStore } = await import('../public/view/notes-store.js');
 /**
  * A store whose requests wait until answered by hand, and the notes it shows each time, by their texts.
  */
-function storeAnsweredByHand() {
+function storeAnsweredByHand(onDeskWrite = () => {}) {
   /** @type {{ what: string, change: Record<string, unknown> | undefined, answer: (json: unknown) => Promise<void> }[]} */
   const asked = [];
   globalThis.fetch = async (url, init) =>
@@ -25,7 +25,7 @@ function storeAnsweredByHand() {
     });
   /** @type {string[][]} */
   const shown = [];
-  const store = createNotesStore('s1', (notes) => shown.push(notes.map((note) => note.text)));
+  const store = createNotesStore('s1', (notes) => shown.push(notes.map((note) => note.text)), onDeskWrite);
   /** @param {string} what — a change's action, or list, or history */
   const request = (what) => {
     const found = asked.find((one) => one.what === what);
@@ -38,6 +38,16 @@ function storeAnsweredByHand() {
 
 /** @param {string} text @param {string} at */
 const note = (text, at) => ({ id: at, text, at, shown: /** @type {const} */ ('inline') });
+
+test('only a confirmed note change calls for a desk refresh', async () => {
+  let writes = 0;
+  const { store, request } = storeAnsweredByHand(() => { writes++; });
+  await request('list').answer([]);
+  store.add('Plan', 'inline', '');
+  assert.equal(writes, 0);
+  await request('add').answer([note('Plan', '1')]);
+  assert.equal(writes, 1);
+});
 
 // A reply older than the latest change — the list asked for before it, an earlier change's — does not take the change
 // away from what shows: the latest change's own reply brings the notes as the server keeps them

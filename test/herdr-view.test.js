@@ -86,6 +86,27 @@ test('layout_Should_SkipSessionTitlesWhenOnlyTerminalTitlesAreUsed', async (t) =
   assert.equal(reads, 0);
 });
 
+test('workspaces keep the same response when only session activity changes their order', async (t) => {
+  const view = await workspacesOf(t, { herdr: fakeHerdr(tripPlans), records: [runningRecord] });
+  const first = { id: running, cwd: undefined };
+  const second = { id: 'later', cwd: 'D:/trip_plans' };
+  const before = await view.workspacesOf([first, second]);
+  const reordered = await view.workspacesOf([second, first]);
+  assert.equal(reordered, before);
+  assert.deepEqual((await view.workspacesOf([second])).sessions, { later: 'trip_plans' });
+  assert.deepEqual((await view.workspacesOf([first])).sessions, { [running]: 'trip_plans' });
+});
+
+test('a desk lookup for one session cannot change the tag of the whole workspace list', async (t) => {
+  const view = await workspacesOf(t, { herdr: fakeHerdr(tripPlans), records: [runningRecord] });
+  const first = { id: running, cwd: undefined };
+  const second = { id: 'later', cwd: 'D:/trip_plans' };
+  const before = await view.workspacesOf([first, second]);
+  await view.workspacesOf([first]);
+  const after = await view.workspacesOf([second, first]);
+  assert.equal(JSON.stringify(after), JSON.stringify(before));
+});
+
 test('workspaces_Should_PutRunningSessionIntoWorkspaceOfItsPane', async (t) => {
   const workspaces = await workspacesOf(t, { herdr: fakeHerdr(tripPlans), records: [runningRecord] });
 
@@ -282,6 +303,20 @@ test('herdrView_Should_GiveEachWorkspaceItsIcon_InTheLayoutAndBySessionsOfIt', a
       listed: { [running]: '🦊' },
     },
   );
+});
+
+test('workspaces notice an icon change or removal with no change of session or label', async () => {
+  const current = new Map([['w2', '🌳']]);
+  const icons = { iconsOf: async () => current, setIcon: async () => undefined };
+  const file = join(tempDir('ccw-workspaces-'), 'workspaces.json');
+  const view = createHerdrView({ herdr: fakeHerdr(tripPlans), readRecords: async () => [runningRecord], codexThreads: async () => [], icons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file, refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const sessions = [{ id: running, cwd: undefined }];
+  const first = await view.workspacesOf(sessions);
+  current.set('w2', '🌻');
+  const changed = await view.workspacesOf(sessions);
+  current.clear();
+  const cleared = await view.workspacesOf(sessions);
+  assert.deepEqual([first.icons, changed.icons, cleared.icons], [{ [running]: '🌳' }, { [running]: '🌻' }, {}]);
 });
 
 // A workspace's folder, which its icon is remembered for, is the one most of its panes are in — not its first tab's,

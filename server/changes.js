@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 
 /**
  * @template T
- * @param {{ snapshot: () => Promise<T>, topics: Readonly<Record<string, (read: () => Promise<T>) => Promise<unknown>>>, tell: (topics: readonly string[]) => void }} parts
+ * @param {{ snapshot: () => Promise<T>, topics: Readonly<Record<string, (read: () => Promise<T>) => Promise<unknown>>>, tell: (topics: readonly string[], read: () => Promise<T>) => void | Promise<void> }} parts
  *   — topics: what each is now, by its name; tell: the names of those changed since the look before
  * @returns {{ look: () => Promise<void> }} — a look; the first only notes what each is. One that cannot be read now — herdr
  *   not running — is taken for unchanged
@@ -34,7 +34,7 @@ export function createChanges({ snapshot, topics, tell }) {
         tags.set(name, now);
         if (before !== undefined && before !== now) changed.push(name);
       }
-      if (changed.length > 0) tell(changed);
+      if (changed.length > 0) await tell(changed, readSnapshot);
     },
   };
 }

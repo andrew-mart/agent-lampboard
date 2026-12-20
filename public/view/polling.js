@@ -13,35 +13,40 @@
  * @param {{ ask: () => Promise<void>, everyMs: number, first: 'now' | 'after-a-while' }} poll — ask: one that fails is
  *   told on the console, and the poll goes on; first: the first ask at once, or everyMs after the poll starts — its
  *   first answer asked for by the page itself
- * @returns {{ poke: () => void, stop: () => void }} — poke: something changed, the viewer says — asked at once; told so
- *   while it asks, once more as that answer comes, read perhaps before the change
+ * @returns {{ poke: (once?: () => Promise<void>) => void, stop: () => void }} — poke: ask now, or once after the
+ *   outstanding request. A request specific to this notice replaces earlier notices and never runs on a timer.
  */
 export function pollWhileShown(page, { ask, everyMs, first }) {
   let asking = false;
   let stopped = false;
-  /** Told something changed while it asked. */
-  let pokedMeanwhile = false;
+  /** @type {(() => Promise<void>) | undefined} */
+  let pending;
   /** @type {number | undefined} */
   let timer;
   const answered = () => {
     asking = false;
     if (stopped) return;
-    if (pokedMeanwhile) {
-      pokedMeanwhile = false;
-      run();
+    if (pending) {
+      const next = pending;
+      pending = undefined;
+      run(next);
     } else timer = page.setTimeout(run, everyMs);
   };
-  function run() {
+  function run(request = ask) {
     timer = undefined;
     if (stopped || asking || page.document.visibilityState === 'hidden') return;
     asking = true;
-    ask().then(answered, (error) => {
+    request().then(answered, (error) => {
       console.error(error);
       answered();
     });
   }
   const onVisibility = () => {
-    if (page.document.visibilityState !== 'visible' || asking) return;
+    if (page.document.visibilityState !== 'visible') return;
+    if (asking) {
+      if (pending) pending = ask;
+      return;
+    }
     if (timer !== undefined) page.clearTimeout(timer);
     run();
   };
@@ -49,13 +54,13 @@ export function pollWhileShown(page, { ask, everyMs, first }) {
   if (first === 'now') run();
   else timer = page.setTimeout(run, everyMs);
   return {
-    poke() {
+    poke(once = ask) {
       if (asking) {
-        pokedMeanwhile = true;
+        pending = once;
         return;
       }
       if (timer !== undefined) page.clearTimeout(timer);
-      run();
+      run(once);
     },
     stop() {
       stopped = true;

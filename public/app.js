@@ -6,7 +6,7 @@ import { compactAtOf } from './model/agy-compact.js';
 import { parseSkills } from './model/command-suggest.js';
 import { currentIndex, stepTarget } from './model/outline.js';
 import { keepingDue, keptEntries, sessionsToSave } from './model/offline.js';
-import { groupedSessions, listedSessions, mergeSessions, rowsToDraw } from './model/session-list.js';
+import { groupedSessions, latestSession, listedSessions, mergeSessions, rowsToDraw } from './model/session-list.js';
 import { actionLabel, choices, nextChoice } from './model/view-settings.js';
 import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
@@ -419,8 +419,9 @@ void moveLocalBookmarksToServer()
   .then(() => {
     page.openFromHash();
     const sessionsPoll = pollWhileShown(window, { ask: () => page.refresh(), everyMs: toldEveryMs, first: 'after-a-while' });
-    feedHub.onChanged((topics) => {
-      if (topics === 'all' || topics.includes('sessions')) sessionsPoll.poke();
+    feedHub.onChanged((topics, observed) => {
+      if (topics === 'all') sessionsPoll.poke();
+      else if (topics.includes('sessions')) sessionsPoll.poke(() => page.refresh(observed));
     });
   });
 const workspacesPoll = pollWhileShown(window, { ask: () => page.refreshWorkspaces(), everyMs: toldEveryMs, first: 'now' });
@@ -462,6 +463,8 @@ function createPage() {
   /** The version of the list the page has: the next poll asks only for what changed since. */
   /** @type {number | undefined} */
   let listVersion;
+  /** Last version submitted for offline storage. Empty polls only advance the network cursor. @type {number | undefined} */
+  let savedThrough;
   let listMinute = 0;
   /** A note kept in the dock from before a reload, to open once its session's notes are read. */
   /** @type {{ noteId: string, sessionId: string } | undefined} */
@@ -739,8 +742,8 @@ function createPage() {
     hibernateButton(machine),
   ];
 
-  /** @param {string} text — the search box text; following ignores it */
-  const listed = (text) => listedSessions(sessions, { sdk: showSdk.checked ? 'shown' : 'hidden', search: text, workspaces: workspaces.of, history, closed: closedOnly.checked && workspaces.herdr ? 'only' : 'all' });
+  /** @returns {import('./model/session-list.js').Visibility} */
+  const visibility = () => ({ sdk: showSdk.checked ? 'shown' : 'hidden', history, closed: closedOnly.checked && workspaces.herdr ? 'only' : 'all' });
 
   // The list is drawn again every time a session changes — every few seconds while Claude works. A session that shows
   // the same as before keeps its element, and the list is touched only when something in it changed.
@@ -851,7 +854,7 @@ function createPage() {
       rowsSearched = search.value;
       rowsLimit = firstRows;
     }
-    const shown = listed(search.value);
+    const shown = listedSessions(sessions, { ...visibility(), search: search.value, workspaces: workspaces.of });
     const grouped = workspaces.herdr && groupWorkspaces.checked;
     const { rows, left } = rowsToDraw(grouped ? groupedSessions(shown, workspaces.of) : [{ workspace: undefined, sessions: shown }], { limit: rowsLimit, heads: grouped ? 'shown' : 'none' });
     const elements = rows.map((row) => (row.kind === 'head' ? headOf(row.workspace, row.count) : itemOf(row.session, now, grouped ? undefined : workspaces.of.get(row.session.id))));
@@ -1390,11 +1393,13 @@ function createPage() {
     // none, as a note or a file pinned makes one.
     /** @type {import('./model/desks.js').DeskState} */
     let deskNow = { current: undefined, offered: [] };
+    let deskRequest = 0;
     const deskView = createDeskView({
       change: async (what) => {
         const response = await fetch('/api/desk', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ session: id, ...what }) }).catch(() => undefined);
         const changed = parseDeskChanged(response?.ok === true, await response?.json().catch(() => undefined));
         if (changed.ok) {
+          deskRequest++;
           deskNow = changed.desk;
           notes.reload();
           pins.reload();
@@ -1404,10 +1409,16 @@ function createPage() {
       foldersOnDisk: pathsOnDisk,
     });
     const readDesk = async () => {
+      const request = ++deskRequest;
       const response = await fetch(`/api/desk?session=${id}`).catch(() => undefined);
       if (response?.ok !== true) return;
-      deskNow = parseDeskState(await response.json().catch(() => undefined));
+      const state = parseDeskState(await response.json().catch(() => undefined));
+      if (request !== deskRequest) return;
+      deskNow = state;
       deskView.show(deskNow);
+    };
+    const afterDeskWrite = () => {
+      if (deskNow.current === undefined) void readDesk();
     };
     window.addEventListener('focus', readDesk);
     void readDesk();
@@ -1437,10 +1448,9 @@ function createPage() {
         openNote(waiting.noteId);
       }
       notesView.show(list);
-      if (deskNow.current === undefined) void readDesk();
       // the note, or the history, drawn again — and the side panel's title, a note renamed
       if (noteShown !== undefined) void filePanel.listChanged(noteShown);
-    });
+    }, afterDeskWrite);
     outlineElement.prepend(notesView.element);
     // the files pinned beside the session, under its notes: its own and its desk's, opened in the side panel
     const pinsView = createPinsView({
@@ -1468,8 +1478,7 @@ function createPage() {
     const pins = createPinsStore(id, (now) => {
       pinsView.show(now);
       filePanel.pinsChanged();
-      if (deskNow.current === undefined) void readDesk();
-    });
+    }, afterDeskWrite);
     notesView.element.after(pinsView.element);
     const spy = createScrollSpy(scroller, () => view.promptElements(), outline.setCurrent);
     // While the history loads, finding the prompt on screen would lay out the growing feed on every frame:
@@ -1713,11 +1722,16 @@ function createPage() {
       if (saved?.version === undefined || sessions.length > 0) return;
       sessions = parseSessions(saved.sessions);
       listVersion = saved.version;
+      savedThrough = saved.version;
       renderList();
       this.openFromHash();
     },
-    async refresh() {
-      const response = await fetch(`/api/sessions?since=${listVersion ?? ''}`).catch(() => undefined);
+    /** @param {string} [observed] - the snapshot named by a session change notice, never used for a full list
+     * @returns {Promise<void>} */
+    async refresh(observed) {
+      const query = new URLSearchParams({ since: listVersion === undefined ? '' : String(listVersion) });
+      if (listVersion !== undefined && observed !== undefined) query.set('observed', observed);
+      const response = await fetch(`/api/sessions?${query}`).catch(() => undefined);
       // No answer, or a proxy's error page for the viewer: out of reach.
       const reply = response?.ok ? await response.json().catch(() => undefined) : undefined;
       if (response === undefined || !isRecord(reply) || typeof reply.version !== 'number' || typeof reply.total !== 'number') {
@@ -1727,12 +1741,18 @@ function createPage() {
       connection.set(true);
       updateNotice.check(response.headers.get('x-viewer-build'));
       const changed = parseSessions(reply.sessions);
-      const merged = listVersion === undefined ? changed : mergeSessions(sessions, changed);
-      // Fewer sessions on the server than here: some were deleted — the next poll takes the whole list again.
-      listVersion = merged.length === reply.total ? reply.version : undefined;
+      const full = listVersion === undefined;
+      const merged = full ? changed : changed.length === 0 ? sessions : mergeSessions(sessions, changed);
+      // Deltas do not name deleted sessions. Replace the whole copy before saving another version.
+      if (merged.length !== reply.total) {
+        listVersion = undefined;
+        if (!full) await this.refresh();
+        return;
+      }
+      listVersion = reply.version;
       // Re-render only when the list changed or the minute in the "5m"-style labels rolled over.
       const minute = Math.floor(Date.now() / 60_000);
-      if (changed.length === 0 && minute === listMinute) return;
+      if (!full && changed.length === 0 && minute === listMinute) return;
       listMinute = minute;
       sessions = merged;
       renderList();
@@ -1741,7 +1761,11 @@ function createPage() {
       currentPane?.showHerdr();
       redrawHistory();
       tabBar.refresh();
-      void offline.saveList(sessions, listVersion);
+      if (full || changed.length > 0) {
+        const delta = full || savedThrough === undefined ? undefined : { since: savedThrough, changed };
+        void offline.saveList(sessions, listVersion, delta);
+        savedThrough = listVersion;
+      }
       void keepRecent();
       const info = sessions.find((session) => session.id === current?.id);
       // a session opened before the list had it was taken for Claude Code's: once the list tells it is Codex's, it is
@@ -1780,8 +1804,9 @@ function createPage() {
       tabBar.refresh();
     },
     followLatest() {
-      const [latest] = listed('');
-      if (!follow.checked || latest === undefined || latest.id === current?.id) return;
+      if (!follow.checked) return;
+      const latest = latestSession(sessions, visibility());
+      if (latest === undefined || latest.id === current?.id) return;
       followedTo = latest.id;
       address.go(`#/${latest.id}`);
     },

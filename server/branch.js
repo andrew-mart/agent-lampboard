@@ -73,16 +73,28 @@ export function rewoundEntries(links, rewoundAt) {
  * The prompt the page took back, while the page alone is to hide it with all that grew from it: until a prompt comes
  * after the latest one there was then. One sent from beside it shows the fork in the transcript, which hides the branch
  * itself; one sent from within its branch means the terminal did not take it back — the conversation went on there.
- * @param {readonly Link[]} links — the transcript's, in file order
- * @param {RewindMark | undefined} mark
- * @returns {string | undefined} — the prompt to hide from
+ * The transcript cache appends to one array per generation. A different array starts a new search, even
+ * if it has exactly as many entries. Keep no reference to a file after the cache lets it go.
  */
-export function standingRewind(links, mark) {
-  if (mark === undefined) return undefined;
-  const at = links.findIndex((link) => link.uuid === mark.lastPrompt);
-  // the transcript not read yet: the mark stands
-  if (at < 0) return mark.prompt;
-  return links.slice(at + 1).some((link) => link.turn) ? undefined : mark.prompt;
+export function createPageRewind() {
+  /** @typedef {readonly { link: Link }[]} Entries */
+  /** @type {WeakMap<Entries, { lastPrompt: string, count: number, phase: 'waiting' | 'standing' | 'past' }>} */
+  const positions = new WeakMap();
+  /** @param {Entries} entries @param {RewindMark} mark */
+  return (entries, mark) => {
+    let position = positions.get(entries);
+    if (!position || position.lastPrompt !== mark.lastPrompt || position.count > entries.length) {
+      position = { lastPrompt: mark.lastPrompt, count: 0, phase: 'waiting' };
+      positions.set(entries, position);
+    }
+    while (position.count < entries.length && position.phase !== 'past') {
+      const link = entries[position.count++]?.link;
+      if (position.phase === 'waiting') {
+        if (link?.uuid === mark.lastPrompt) position.phase = 'standing';
+      } else if (link?.turn) position.phase = 'past';
+    }
+    return position.phase === 'past' ? undefined : mark.prompt;
+  };
 }
 
 /**

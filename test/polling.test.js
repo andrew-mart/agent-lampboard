@@ -124,6 +124,39 @@ test('pollWhileShown_Should_AskFirstAWhileAfterStarting_WhenAskedSo', async () =
   assert.deepEqual(asked, [4000, 8000]);
 });
 
+test('pollWhileShown uses only the last pending request once and asks afresh on a timer or return', async () => {
+  const shown = pageAt('visible');
+  /** @type {string[]} */
+  const asked = [];
+  /** @param {string} name */
+  const request = (name) => async () => { asked.push(name); };
+  const poll = pollWhileShown(shown.page, { ask: request('fresh'), everyMs: 1000, first: 'now' });
+  poll.poke(request('first'));
+  poll.poke(request('second'));
+  await settled();
+  shown.pass(1000);
+  await settled();
+  shown.show('hidden');
+  poll.poke(request('hidden'));
+  shown.show('visible');
+  await settled();
+  poll.stop();
+  assert.deepEqual(asked, ['fresh', 'second', 'fresh', 'fresh']);
+});
+
+test('pollWhileShown drops a queued snapshot when the tab returns during a slow request', async () => {
+  const shown = pageAt('visible');
+  /** @type {string[]} */
+  const asked = [];
+  const poll = pollWhileShown(shown.page, { ask: async () => { asked.push('fresh'); }, everyMs: 1000, first: 'now' });
+  poll.poke(async () => { asked.push('snapshot'); });
+  shown.show('hidden');
+  shown.show('visible');
+  await settled();
+  poll.stop();
+  assert.deepEqual(asked, ['fresh', 'fresh']);
+});
+
 // Told something changed — the viewer says so over the page's stream — a poll asks at once, not at its time. Told so
 // again while it asks, it asks once more as that answer comes, which may have been read before the change; its next
 // time comes a while after the last answer

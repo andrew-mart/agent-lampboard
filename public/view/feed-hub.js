@@ -46,7 +46,7 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
   /** When the stream last told anything, a ping too. */
   let heardAt = now();
   /** Those told what changed of what the page shows (server/changes.js). */
-  /** @type {((topics: readonly string[] | 'all') => void)[]} */
+  /** @type {((topics: readonly string[] | 'all', observed?: string) => void)[]} */
   const changeListeners = [];
   /** Whether the page's stream has opened before: opened again, what changed meanwhile went unheard. */
   let openedBefore = false;
@@ -102,7 +102,8 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
       /** @type {unknown} */
       const told = JSON.parse(message.data);
       const topics = told !== null && typeof told === 'object' && 'topics' in told && Array.isArray(told.topics) ? told.topics.filter((topic) => typeof topic === 'string') : [];
-      for (const listener of changeListeners) listener(topics);
+      const observed = told !== null && typeof told === 'object' && 'observed' in told && typeof told.observed === 'string' ? told.observed : undefined;
+      for (const listener of changeListeners) listener(topics, observed);
     });
     opened.addEventListener(pingEvent, () => {
       heardAt = now();
@@ -151,7 +152,7 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     /**
      * What changed of what the page shows — herdr's tabs, the answers seen, the sessions — as the viewer tells it over
      * the page's stream, opened for it with no feed followed: their names; or, the stream opened again, that all may have.
-     * @param {(topics: readonly string[] | 'all') => void} listener
+     * @param {(topics: readonly string[] | 'all', observed?: string) => void} listener
      * @returns {() => void} — stops it hearing: its session put away
      */
     onChanged(listener) {

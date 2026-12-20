@@ -2,22 +2,42 @@
 // Which sessions the sidebar lists.
 
 /**
+ * @typedef {{ sdk: 'hidden' | 'shown', history: import('./history.js').History, closed: 'all' | 'only' }} Visibility
+ * @typedef {{ id: string, kind: 'interactive' | 'sdk', title: string | undefined, cwd: string | undefined }} ListItem
+ */
+
+/** @param {ListItem} session @param {Visibility} visibility */
+function visible(session, { sdk, closed, history }) {
+  if (sdk === 'hidden' && session.kind === 'sdk') return false;
+  if (closed === 'all') return true;
+  const place = history[session.id];
+  return place?.tab !== undefined && !place.open;
+}
+
+/** @template {ListItem} T @param {readonly T[]} sessions @param {Visibility} visibility */
+export function latestSession(sessions, visibility) {
+  return sessions.find((session) => visible(session, visibility));
+}
+
+/**
  * SDK sessions (a program drives Claude Code: claude -p, the Agent SDK) are hidden unless shown; the search matches the
  * title, the folder, the herdr workspace, and the tab the session ran in — its name now or before — and its note,
  * ignoring case; or the start of the session's id.
- * @template {{ id: string, title: string | undefined, cwd: string | undefined, kind: 'interactive' | 'sdk' }} T
+ * @template {ListItem} T
  * @param {readonly T[]} sessions
- * @param {{ sdk: 'hidden' | 'shown', search: string, workspaces: ReadonlyMap<string, string>, history: import('./history.js').History, closed: 'all' | 'only' }} options
+ * @param {Visibility & { search: string, workspaces: ReadonlyMap<string, string> }} options
  *   — workspaces: the herdr workspace of each session, by its id; empty without herdr; history: where sessions ran in
  *   herdr; closed: only — just the sessions that ran in a herdr tab and do not any more
  * @returns {T[]}
  */
-export function listedSessions(sessions, { sdk, search, workspaces, history, closed }) {
-  const wanted = search.trim().toLowerCase();
+export function listedSessions(sessions, options) {
+  const wanted = options.search.trim().toLowerCase();
   return sessions.filter((session) => {
-    const place = history[session.id];
-    const found = [session.title, session.cwd, workspaces.get(session.id), place?.tab, ...(place?.earlierTabs ?? []), place?.note].join(' ').toLowerCase();
-    return (sdk === 'shown' || session.kind !== 'sdk') && (closed === 'all' || (place?.tab !== undefined && !place.open)) && (wanted === '' || found.includes(wanted) || session.id.toLowerCase().startsWith(wanted));
+    if (!visible(session, options)) return false;
+    if (wanted === '' || session.id.toLowerCase().startsWith(wanted)) return true;
+    const place = options.history[session.id];
+    const found = [session.title, session.cwd, options.workspaces.get(session.id), place?.tab, ...(place?.earlierTabs ?? []), place?.note].join(' ').toLowerCase();
+    return found.includes(wanted);
   });
 }
 

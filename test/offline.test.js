@@ -1,9 +1,59 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { keepingDue, lastActivityOf, sessionsToSave } from '../public/model/offline.js';
+import { keepingDue, lastActivityOf, listUpdates, listWrite, restoredList, sessionsToSave } from '../public/model/offline.js';
 
 const hour = 3600_000;
 const now = Date.parse('2026-10-11T12:00:00Z');
+
+test('a session update only writes changed rows and keeps the latest copy of each', () => {
+  const quiet = { id: 'quiet', activeAt: 1 };
+  const first = { id: 'first', activeAt: 2 };
+  const next = { id: 'first', activeAt: 3 };
+  const added = { id: 'added', activeAt: 4 };
+  const base = listWrite({ sessions: [quiet], savedAt: 10, version: 1 }, undefined, undefined);
+  const change = listWrite({ sessions: [first, quiet], savedAt: 20, version: 2 }, { since: 1, changed: [first] }, base?.updates);
+  const last = listWrite({ sessions: [added, next, quiet], savedAt: 30, version: 3 }, { since: 2, changed: [added, next] }, change?.updates);
+  assert.deepEqual(change, { full: undefined, updates: { base: 1, version: 2, savedAt: 20, sessions: [first] } });
+  assert.deepEqual(last, { full: undefined, updates: { base: 1, version: 3, savedAt: 30, sessions: [added, next] } });
+});
+
+test('a late tab cannot overwrite a newer copy and a missed save starts a new base', () => {
+  const first = { id: 'one', activeAt: 1 };
+  const newer = { id: 'two', activeAt: 2 };
+  const updates = { base: 1, version: 3, savedAt: 10, sessions: [newer] };
+  assert.equal(listWrite({ sessions: [first], version: 2, savedAt: 20 }, undefined, updates), undefined);
+  const current = { sessions: [newer, first], version: 6, savedAt: 30 };
+  const gap = listWrite(current, { since: 5, changed: [newer] }, updates);
+  assert.deepEqual(gap, { full: current, updates: { base: 6, version: 6, savedAt: 30, sessions: [] } });
+});
+
+test('two tabs seeing the same notice save the delta only once', () => {
+  const row = { id: 'one', activeAt: 1 };
+  const previous = { base: 1, version: 2, savedAt: 10, sessions: [row] };
+  assert.equal(listWrite({ sessions: [row], version: 2, savedAt: 11 }, { since: 1, changed: [row] }, previous), undefined);
+});
+
+test('a large backlog of updates folds into a new full copy', () => {
+  const rows = Array.from({ length: 1000 }, (_, activeAt) => ({ id: String(activeAt), activeAt }));
+  const copy = { sessions: rows, version: 3, savedAt: 20 };
+  const previous = { base: 1, version: 2, savedAt: 10, sessions: rows.slice(0, 100) };
+  const saved = listWrite(copy, { since: 2, changed: rows.slice(100) }, previous);
+  assert.equal(saved?.full === copy, true);
+  assert.equal(saved?.updates.sessions.length, 0);
+});
+
+test('offline reload merges only changes belonging to the saved list and still reads legacy lists', () => {
+  const old = { id: 'existing', activeAt: 1 };
+  const recent = { id: 'existing', activeAt: 3 };
+  const added = { id: 'added', activeAt: 2 };
+  const base = { sessions: [old], version: 1, savedAt: 10 };
+  const changes = listUpdates({ sessions: [added, recent], base: 1, version: 3, savedAt: 30 });
+  assert.deepEqual(restoredList(base, changes), { sessions: [recent, added], version: 3, savedAt: 30 });
+  const replaced = { sessions: [added], version: 4, savedAt: 40 };
+  assert.deepEqual(restoredList(replaced, changes), replaced);
+  assert.deepEqual(restoredList(base, undefined), base);
+  assert.deepEqual(restoredList({ sessions: [old], savedAt: 10 }, changes), { sessions: [old], savedAt: 10, version: undefined });
+});
 
 test('sessionsToSave_Should_PickLatestWorkedOnSessionsWhoseSavedCopyIsBehind', () => {
   /** @type {{ id: string, kind: 'interactive' | 'sdk', activeAt: number }[]} */

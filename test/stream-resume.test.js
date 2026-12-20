@@ -222,6 +222,26 @@ test('streamTranscript_Should_KeepEveryCopyTheSameAsTheWholeFeed_ThroughRandomSe
   }
 });
 
+test('streamTranscript hides siblings in a single append and later replies to the discarded prompt', async () => {
+  const path = join(tempDir('ccw-resume-'), 'session.jsonl');
+  /** @param {string} uuid @param {string} parentUuid */
+  const line = (uuid, parentUuid) => JSON.stringify({ type: 'user', uuid, parentUuid, timestamp: stamp(1), message: { role: 'user', content: uuid } }) + '\n';
+  await writeFile(path, line('first', 'root'));
+  const viewer = { transcripts: createTranscriptCache({ maxFiles: 1 }), locate: async () => path, rewoundAt: async () => undefined, tail: 1, version: 'v1' };
+  const page = follow(viewer, undefined);
+  try {
+    for (const batch of ['', line('old', 'first') + line('new', 'first'), line('hidden', 'old') + line('last', 'new')]) {
+      if (batch) await appendFile(path, batch);
+      assert.ok(await caughtUp(page.copy, await wholeFeed(path, undefined)));
+    }
+    assert.deepEqual(page.copy.entries().map((entry) => entry && typeof entry === 'object' && 'uuid' in entry && entry.uuid), ['first', 'new', 'last']);
+    assert.deepEqual(page.outOfStep, []);
+    assert.ok(!page.events.includes('reset'));
+  } finally {
+    await page.stop();
+  }
+});
+
 // A page coming back with its copy is sent what came since alone — with nothing new, no entry at all; a copy made by
 // another build of the viewer — whose feed may be cut otherwise — or with a token that is none is not gone on from: the
 // viewer resets it and sends the session whole
