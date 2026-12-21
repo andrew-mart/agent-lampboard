@@ -15,7 +15,7 @@ import { driveBtw, readBtw, withPanelClosed } from './btw.js';
 import { holdsQueued, inputBox, plainScreen, settleOn, settleWhileChanging, settleWithin, squash, stepMs } from './claude-screen.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { driveCodexRewind } from './codex-rewind.js';
-import { codexColumns, codexDialog, codexInputBox, codexQueued, isCodexPlaceholder, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
+import { codexColumns, codexDialog, codexInputBox, codexQueued, isCodexPlaceholder, showsCodexStartup, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
 import { choiceDialog } from './dialog.js';
 import { claudePaneIds, foregroundPids, succeeded, toTerminalInput } from './herdr.js';
 import { latestRecords, processKey } from './registry.js';
@@ -62,6 +62,8 @@ const enterLooks = 8;
 const win32CtrlSlash = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
 /** Codex briefly treats Enter as a newline even after a pasted draft has appeared on screen. */
 const codexPasteRestMs = 220;
+/** How long the page can resume a paste that stopped before the submit key. */
+const codexRetryMs = 120_000;
 /**
  * The looks at the box for a prompt typed to show there: while the box keeps changing the prompt is still coming — agy
  * takes a long one a few characters at a time, tens of seconds on Windows — and the wait goes on, at most some minutes;
@@ -89,6 +91,8 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   /** Prompts the page typed into each session, newest last. */
   /** @type {Map<string, readonly string[]>} */
   const sentPrompts = new Map();
+  /** @type {Map<string, { pane: string, column: 'side' | undefined, draft: string, prefix: string }>} */
+  const interruptedPastes = new Map();
   /** The side questions being answered, by session: the page asking again — its request lost — joins the one asked. */
   /** @type {Map<string, { question: string, reply: Promise<BtwReply> }>} */
   const asidesAnswered = new Map();
@@ -234,7 +238,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     const landed = await settleWhileChanging(
       terminalOf(place),
       (ms) => delay(ms),
-      (screen) => showsTyped(boxOf(place.agent, screen), input),
+      (screen) => place.agent === 'codex' ? holdsTyped(codexInputBox(screen), input) : showsTyped(boxOf(place.agent, screen), input),
       (screen) => boxOf(place.agent, screen),
       typedLooks,
     );
@@ -261,16 +265,17 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    * something — a picker's chosen option would take the Enter — nor while its terminal shows a sub-agent's thread, whose
    * input its parent controls, or a side conversation, which would take the prompt for a follow-up question. The prompt is looked for in the box after: one Codex did not take is taken back out, not
    * left there to be joined by the next one.
+   * @param {string} sessionId
    * @param {Place} place
    * @param {string} input
    * @param {'enter' | 'tab'} key
    * @returns {Promise<SendOutcome>}
    */
-  async function sendToCodex(place, input, key) {
+  async function sendToCodex(sessionId, place, input, key) {
     if (!(await focusColumn(place))) return { ok: false, error: 'asking' };
     const terminal = terminalOf(place);
     // a screen Codex is drawing anew shows no box for a moment
-    const screen = (await settleOn(terminal, (ms) => delay(ms), (now) => codexInputBox(now) !== undefined)) ?? (await terminal.read());
+    const screen = (await settleOn(terminal, (ms) => delay(ms), (now) => codexInputBox(now) !== undefined && !showsCodexStartup(now))) ?? (await terminal.read());
     const box = screen === undefined ? undefined : codexInputBox(screen);
     if (screen === undefined || box === undefined) return { ok: false, error: 'asking' };
     if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
@@ -278,24 +283,74 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     // A trailing skill opens the suggestion list, which takes Enter or Tab for insertion.
     // End the token before pressing the submit key. Only the terminal needs this space.
     const draft = /(?:^|\s)\$[a-z0-9_-]+(?::[a-z0-9_-]+)*$/i.test(input) ? input + ' ' : input;
-    // Older failed sends could leave the first letter in the terminal.
-    const reuse = /^\p{L}$/u.test(box) && input.startsWith(box) && input.length > box.length;
-    // a send that failed after typing may have left the very prompt there: it goes as it is
-    const typedBefore = !isCodexPlaceholder(box) && squash(box) !== '' && squash(box) === squash(draft);
-    if (box !== '' && !isCodexPlaceholder(box) && !reuse && !typedBefore) return { ok: false, error: 'box-not-empty' };
-    if (!typedBefore) {
-      const typed = await typeIn(place, reuse ? draft.slice(box.length) : draft, 'hoped');
+    const rest = takeCodexRemainder(sessionId, place, box, draft);
+    if (rest === undefined) return { ok: false, error: 'box-not-empty' };
+    if (rest !== '') {
+      const typed = await typeIn(place, rest, 'hoped');
       if (!typed.ok) return typed;
       await delay(codexPasteRestMs);
     }
-    const ready = await terminal.read();
-    const visible = ready === undefined ? undefined : codexInputBox(ready);
+    const visible = await readCodexDraft(terminal, draft);
     if (visible === undefined || isCodexPlaceholder(visible) || visible === '') return { ok: false, error: 'not-typed' };
+    if (rest !== '' && input.startsWith(visible) && visible.length < input.length) {
+      rememberInterruptedPaste(sessionId, place, draft, visible);
+      return { ok: false, error: 'partial-draft' };
+    }
     if (!matchesCodexDraft(visible, draft)) return { ok: false, error: 'box-not-empty' };
     const sent = await press(place, [['send-keys', key]]);
     if (!sent.ok) return sent;
     if (await codexTook(terminal, input)) return sent;
     return removeRefusedCodexDraft(terminal, draft);
+  }
+
+  /**
+   * Consume the previous attempt once. A matching prefix alone might be someone typing in
+   * the terminal. Resume only a paste we saw stop here, before we pressed a submit key.
+   * @param {string} sessionId
+   * @param {Place} place
+   * @param {string} box
+   * @param {string} draft
+   * @returns {string | undefined} Empty for a complete draft, undefined for a conflict.
+   */
+  function takeCodexRemainder(sessionId, place, box, draft) {
+    const previous = interruptedPastes.get(sessionId);
+    interruptedPastes.delete(sessionId);
+    if (box === '' || isCodexPlaceholder(box)) return draft;
+    if (squash(box) !== '' && squash(box) === squash(draft)) return '';
+    if (previous?.pane === place.pane && previous.column === place.column && previous.draft === draft && previous.prefix === box) return draft.slice(box.length);
+    // Older failed sends could leave the first letter in the terminal.
+    if (/^\p{L}$/u.test(box) && draft.startsWith(box)) return draft.slice(box.length);
+    return undefined;
+  }
+
+  /**
+   * @param {string} sessionId
+   * @param {Place} place
+   * @param {string} draft
+   * @param {string} prefix
+   */
+  function rememberInterruptedPaste(sessionId, place, draft, prefix) {
+    const partial = { pane: place.pane, column: place.column, draft, prefix };
+    interruptedPastes.set(sessionId, partial);
+    setTimeout(() => {
+      if (interruptedPastes.get(sessionId) === partial) interruptedPastes.delete(sessionId);
+    }, codexRetryMs).unref();
+  }
+
+  /**
+   * Codex can redraw just the beginning even after showing the whole paste. Give it time to
+   * finish drawing. Stop at once if the box shows text outside the draft.
+   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {string} draft
+   */
+  async function readCodexDraft(terminal, draft) {
+    const screen = await settleOn(terminal, (ms) => delay(ms), (now) => {
+      const current = codexInputBox(now);
+      if (current === undefined || isCodexPlaceholder(current) || current === '') return false;
+      return matchesCodexDraft(current, draft) || !squash(draft).startsWith(squash(current));
+    });
+    const ready = screen ?? (await terminal.read());
+    return ready === undefined ? undefined : codexInputBox(ready);
   }
 
   /**
@@ -678,7 +733,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         const found = await target(sessionId);
         if (!found.ok) return found;
         const { place } = found;
-        const outcome = place.agent === 'codex' ? await sendToCodex(place, input, place.status === 'busy' ? 'tab' : 'enter') : place.agent === 'agy' ? await sendToAgy(place, input, await agySubmitKey(place, 'queued')) : await sendToClaude(place, input);
+        const outcome = place.agent === 'codex' ? await sendToCodex(sessionId, place, input, place.status === 'busy' ? 'tab' : 'enter') : place.agent === 'agy' ? await sendToAgy(place, input, await agySubmitKey(place, 'queued')) : await sendToClaude(place, input);
         if (outcome.ok) sentPrompts.set(sessionId, [...(sentPrompts.get(sessionId) ?? []), input].slice(-keptPrompts));
         return outcome;
       });
@@ -733,7 +788,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         const { place } = found;
         if (place.agent === 'codex' && input === '') return sendQueuedToCodexNow(place);
         if (place.agent === 'agy' && input === '') return sendQueuedToAgyNow(place);
-        const outcome = place.agent === 'codex' ? await sendToCodex(place, input, 'enter') : place.agent === 'agy' ? await sendToAgy(place, input, await agySubmitKey(place, 'now')) : await sendNowToClaude(place, input);
+        const outcome = place.agent === 'codex' ? await sendToCodex(sessionId, place, input, 'enter') : place.agent === 'agy' ? await sendToAgy(place, input, await agySubmitKey(place, 'now')) : await sendNowToClaude(place, input);
         if (outcome.ok && input !== '') sentPrompts.set(sessionId, [...(sentPrompts.get(sessionId) ?? []), input].slice(-keptPrompts));
         return outcome;
       });

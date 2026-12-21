@@ -371,6 +371,87 @@ test('Sending a bare Codex skill submits it once instead of letting the skill pi
   assert.deepEqual({ outcome, sent }, { outcome: { ok: true, pane: 'w4:p1' }, sent: ['$review-notes'] });
 });
 
+test('A new Codex receives the whole first prompt after its startup box becomes interactive', async () => {
+  const terminal = fakeHerdr();
+  const opening = ['>_ OpenAI Codex (v0.178.0)', '', '─────────', '› Ask Codex to do anything', '─────────', '  ? for shortcuts'].join('\n');
+  const prompt = 'Can you check this?\nhttps://example.org/item';
+  let starting = true;
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: false }),
+    herdr: async (args) => {
+      if (starting && args[1] === 'read') {
+        setTimeout(() => { starting = false; }, 90);
+        return { ok: true, text: opening, json: undefined };
+      }
+      if (starting && args[1] === 'paste-text') return terminal.run(['pane', 'paste-text', 'w4:p1', 'Can you check thishttps://example.org/item']);
+      return terminal.run(args);
+    },
+  });
+
+  const result = await composer.send(thread, prompt);
+
+  assert.deepEqual({ result, submitted: terminal.submitted }, { result: { ok: true, pane: 'w4:p1' }, submitted: [prompt] });
+});
+
+for (const stage of ['during paste', 'before submit']) {
+  test(`A partial Codex redraw ${stage} is not a conflicting terminal draft`, async () => {
+    const terminal = fakeHerdr();
+    const prompt = 'Can you check this?\nhttps://example.org/item';
+    const redraw = [stage === 'during paste' ? '' : codexScreen(prompt), codexScreen('Can you'), codexScreen('Can you check')];
+    let pasting = false;
+    const composer = createComposer({
+      readRecords: async () => [],
+      codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: false }),
+      herdr: async (args) => {
+        if (args[1] === 'paste-text') pasting = true;
+        if (pasting && args[1] === 'read') {
+          const text = redraw.shift();
+          if (text !== undefined) return { ok: true, text, json: undefined };
+        }
+        return terminal.run(args);
+      },
+    });
+
+    const result = await composer.send(thread, prompt);
+
+    assert.deepEqual({ result, submitted: terminal.submitted }, { result: { ok: true, pane: 'w4:p1' }, submitted: [prompt] });
+  });
+}
+
+test('A matching first line typed independently in Codex is left untouched', async () => {
+  const terminal = fakeHerdr({ initial: 'Can you check this?' });
+  const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal);
+  const result = await composer.send(thread, 'Can you check this?\nhttps://example.org/item');
+  assert.deepEqual({ result, changes: terminal.changes }, { result: { ok: false, error: 'box-not-empty' }, changes: [] });
+});
+
+test('Retrying the same interrupted Codex paste completes its own prefix exactly once', async () => {
+  const prompt = 'Can you check this?\nhttps://example.org/item';
+  const terminal = fakeHerdr();
+  let interrupted = false;
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: false }),
+    herdr: async (args) => {
+      if (!interrupted && args[1] === 'paste-text') {
+        interrupted = true;
+        return terminal.run(['pane', 'paste-text', 'w4:p1', 'Can you']);
+      }
+      return terminal.run(args);
+    },
+  });
+
+  const first = parseOutcome(await composer.send(thread, prompt));
+  const retry = await composer.send(thread, prompt);
+
+  assert.deepEqual({ first, retry, submitted: terminal.submitted }, {
+    first: { ok: false, error: 'partial-draft' },
+    retry: { ok: true, pane: 'w4:p1' },
+    submitted: [prompt],
+  });
+});
+
 test('A failed Codex send that inserted a newline leaves no first letter for the next message', async () => {
   const terminal = fakeHerdr({ stuck: 'newline' });
   const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal);

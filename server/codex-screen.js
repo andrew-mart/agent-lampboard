@@ -18,6 +18,17 @@ export function isCodexPlaceholder(box) {
   return box === codexPlaceholder || box === sidePlaceholder;
 }
 
+/**
+ * During startup Codex already draws its empty box, with just the shortcut hint below it.
+ * Pasting then can drop punctuation and line breaks before the status line appears.
+ * @param {string} screen
+ */
+export function showsCodexStartup(screen) {
+  const { lines, top } = aroundBox(screen);
+  if (top < 0 || lines[top]?.trimEnd() !== promptMark + codexPlaceholder) return false;
+  return /^─{3,}\s+\? for shortcuts$/.test(lines.slice(top + 1).join('\n').trim());
+}
+
 /** The mark of a prompt, in the box and in the conversation. */
 const promptMark = '› ';
 
