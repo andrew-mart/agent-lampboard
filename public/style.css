@@ -1156,21 +1156,11 @@ button {
   -webkit-touch-callout: none;
 }
 
-/* The voice lamp stays visible alongside the agent's work indicator in either display mode. */
+/* Keep the microphone separate from the agent's work indicator in either display mode. */
 .voice-lamp {
+  display: inline-flex;
   flex: none;
-  width: 9px;
-  height: 9px;
-  box-sizing: border-box;
-  border-radius: 50%;
-  background: var(--lamp-voice);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--lamp-voice) 70%, transparent);
-}
-
-.voice-lamp[data-voice="muted"] {
-  background: transparent;
-  border: 2px solid var(--lamp-voice);
-  box-shadow: none;
+  color: var(--lamp-voice);
 }
 
 .herdr-chip:hover {

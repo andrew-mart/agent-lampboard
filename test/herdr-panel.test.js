@@ -6,6 +6,7 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 // The icons are drawn when their module loads: the DOM is set up before it.
 Object.assign(globalThis, { window, document: window.document });
 const { createHerdrSidebar, createTabBar } = await import('../public/view/herdr-panel.js');
+const { icon } = await import('../public/view/icons.js');
 const { workspaceIcons } = await import('../public/model/tab-icon.js');
 const { withTabLampsOff } = await import('../public/model/lamps.js');
 // jsdom lays nothing out, so it has no scrolling; the tab bar scrolls the open tab into view
@@ -1928,6 +1929,30 @@ test('The strip plus and Alt+T use the same new-tab popup as the tab menu, outsi
     assert.equal(field.closest('.herdr-tab-strip'), null);
     click('.herdr-tab-new-cancel');
     assert.equal(bar.element.querySelector('.herdr-tab-actions:not([hidden])'), null);
+  }
+});
+
+test('Session rows show the active or muted microphone alongside the agent status', () => {
+  const sidebar = document.createElement('div');
+  const list = createHerdrSidebar(sidebar, noActions);
+  const { bar } = barAboveSession('s1');
+  for (const voice of /** @type {const} */ (['live', 'muted'])) {
+    const pane = paneOf({ id: 'w2:p1', session: 's1', agent: 'codex', status: 'working', voice });
+    const tab = { id: 'w2:t1', number: 1, label: 'Review', status: pane.status, panes: [pane] };
+    const workspace = { ...web, tabs: [tab] };
+    const layout = { herdr: true, workspaces: [workspace] };
+    const opened = { kind: /** @type {const} */ ('session'), id: 's1' };
+    list.render(layout, opened, '', new Map());
+    bar.render(layout, opened, new Map());
+    const switcher = list.rowOf({ workspace, tab, pane }, new Map());
+    const glyph = icon(voice === 'live' ? 'mic' : 'micOff');
+    for (const row of [sidebar.querySelector('.herdr-tab'), switcher, bar.element.querySelector('.herdr-chip'), sidebar.querySelector('.herdr-workspace')]) {
+      const indicator = row?.querySelector('.voice-lamp');
+      assert.ok(indicator);
+      assert.ok(indicator.querySelector('.icon')?.isEqualNode(glyph), 'Expected the microphone icon for ' + voice);
+      assert.equal(indicator.getAttribute('aria-label'), voice === 'live' ? 'Voice mode · microphone on' : 'Voice mode · microphone muted');
+    }
+    assert.equal(sidebar.querySelector('.herdr-tab .herdr-status')?.getAttribute('data-status'), 'working');
   }
 });
 

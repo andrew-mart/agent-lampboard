@@ -100,7 +100,7 @@ function voiceLamp(panes) {
   const state = panes.some((pane) => pane.voice === 'live') ? 'live' : panes.some((pane) => pane.voice === 'muted') ? 'muted' : undefined;
   if (state === undefined) return [];
   const title = state === 'live' ? 'Voice mode · microphone on' : 'Voice mode · microphone muted';
-  return [h('span', { className: 'voice-lamp', title, attrs: { role: 'img', 'aria-label': title, 'data-voice': state } })];
+  return [h('span', { className: 'voice-lamp', title, attrs: { role: 'img', 'aria-label': title, 'data-voice': state } }, [icon(state === 'live' ? 'mic' : 'micOff')])];
 }
 
 /**
