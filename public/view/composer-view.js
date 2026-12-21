@@ -302,8 +302,8 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   // what Codex or agy queued to send next — Claude Code's queue shows in the feed
   const queuedAgent = agent === 'agy' ? 'agy' : 'Codex';
   const queuedList = h('ul', { className: 'composer-queued-items' });
-  /** @type {string | undefined} */
-  let lastQueued;
+  /** @type {readonly string[]} */
+  let shownQueue = [];
   const queued = h('section', { className: 'composer-queued', attrs: { hidden: '', 'aria-label': 'Queued' } }, [h('div', { className: 'composer-queued-note', text: `${queuedAgent} sends these next, once its turn is over.` }), queuedList]);
   /**
    * Queued messages sent now into the turn under way: the session's queue sent with nothing in the box — Codex takes
@@ -327,6 +327,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
    * there, or dropped (server/composer.js: takeBackQueue); not taken — why, under the box.
    */
   const takeBackQueue = () => {
+    const lastQueued = shownQueue.at(-1);
     if (!enabled || sending || asking || !reachable || disposed || (agent === 'codex' && lastQueued === undefined)) return;
     sending = true;
     refreshButtons();
@@ -345,7 +346,9 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   };
   /** @param {readonly string[]} items */
   const showQueued = (items) => {
-    lastQueued = items.at(-1);
+    // Keep the focused button and any text selection through unrelated live updates.
+    if (items.length === shownQueue.length && items.every((item, index) => item === shownQueue[index])) return;
+    shownQueue = items;
     queued.hidden = items.length === 0;
     queuedList.replaceChildren(
       ...items.map((item, at) => {
@@ -950,7 +953,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     // the commands offered take ↑, ↓, Enter, Tab and Esc while they show
     if (commandMenu.key(event)) return;
     // In a nonempty box Shift+Left still selects text.
-    if (agent === 'codex' && lastQueued !== undefined && input.value === '' && event.key === 'ArrowLeft' && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing) {
+    if (agent === 'codex' && shownQueue.length > 0 && input.value === '' && event.key === 'ArrowLeft' && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing) {
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) takeBackQueue();

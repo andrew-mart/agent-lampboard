@@ -25,6 +25,7 @@ import { readLineAt, readTail } from './tail.js';
  * @typedef {{ id: string, project: string, agent: Agent, title: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, kind: SessionKind, modifiedAt: number, size: number, activeAt: number, side?: string }} SessionInfo
  * @typedef {{ agentId: string, toolUseId: string | undefined, agentType: string | undefined, description: string | undefined }} SubagentInfo
  * @typedef {{ path: string, project: string, agent: Agent, id: string, modifiedAt: number, size: number }} SessionFile
+ * @typedef {readonly SessionFile[]} FileGroup
  * @typedef {{ id: string, cwd: string, startedAt: number, agent: 'claude' | 'agy' }} StartedSession — an open Claude Code
  *   session, or an agy session before its first message
  */
@@ -38,7 +39,7 @@ const maxTailBytes = 4 * 1024 * 1024;
 const summaryBatch = 16;
 const recentMs = 24 * 60 * 60 * 1000;
 const recheckMs = 60_000;
-/** @typedef {{ stamp: bigint | undefined, names: readonly string[], files: ReadonlyMap<string, SessionFile> }} Directory */
+/** @typedef {{ stamp: bigint | undefined, names: readonly string[], files: ReadonlyMap<string, SessionFile>, ordered: FileGroup }} Directory */
 /** @typedef {ReadonlyMap<string, Directory>} Directories */
 /** @type {SessionSummary} */
 const unknownSummary = { title: undefined, cwd: undefined, startedIn: undefined, branch: undefined, kind: 'interactive', lastActivity: undefined };
@@ -83,6 +84,10 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   let revision = 0;
   /** @type {Directories} */
   let directories = new Map();
+  /** @type {{ claude: FileGroup[], rollouts: FileGroup[], agyFiles: SessionFile[], sorted: SessionFile[] } | undefined} */
+  let prepared;
+  /** Rows are reusable only after a scan with no unfinished summaries. @type {{ files: FileGroup, open: readonly StartedSession[] } | undefined} */
+  let ready;
   let recheckAt = 0;
   let tail = Promise.resolve();
   /** @type {ReturnType<typeof scanListing> | undefined} */
@@ -97,21 +102,30 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    * @param {ReturnType<typeof fileScan>} scan
    */
   async function allFiles(scan) {
-    const codex = codexRoot === undefined ? [] : codexSessions(await codexFiles(codexRoot, scan.read));
+    const rollouts = codexRoot === undefined ? [] : await codexDirectories(codexRoot, scan.read);
     const agyConversations = agy === undefined ? [] : await agy.list();
     for (const { path, facts } of agyConversations) {
       const before = agyFacts.get(path);
       if (before?.title !== facts.title || before?.cwd !== facts.cwd || before?.kind !== facts.kind) {
         agyFacts.set(path, facts);
         summaries.delete(path);
+        ready = undefined;
       }
     }
+    const claude = await claudeDirectories(root, scan.read);
+    const agyFiles = agyConversations.map(agyFile);
+    // Only the file order and rollout groups are reusable. Open sessions, pending summaries
+    // and agy titles can change without any write to a transcript.
+    if (scan.complete && prepared && sameGroups(prepared.claude, claude) && sameGroups(prepared.rollouts, rollouts) && sameFiles(prepared.agyFiles, agyFiles)) return prepared.sorted;
+    const codex = codexSessions(rollouts.flat());
     for (const session of codex) {
       codexPaths.add(session.file.path);
       if (session.paths.length > 1) codexParts.set(session.file.path, session.paths);
       else codexParts.delete(session.file.path);
     }
-    return newestById([...(await sessionFiles(root, scan.read)), ...codex.map((session) => session.file), ...agyConversations.map(agyFile)].sort((a, b) => b.modifiedAt - a.modifiedAt));
+    const sorted = newestById([...claude.flat(), ...codex.map((session) => session.file), ...agyFiles].sort((a, b) => b.modifiedAt - a.modifiedAt));
+    if (scan.complete) prepared = { claude, rollouts, agyFiles, sorted };
+    return sorted;
   }
 
   /** @returns {Promise<readonly SessionInfo[]>} */
@@ -178,13 +192,16 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     const files = await allFiles(scan);
     directories = scan.directories;
     if (full) recheckAt = version + recheckMs;
+    if (ready?.files === files && sameStarted(ready.open, open)) return { sessions, rows, revision, version };
     for (const file of files) pathsById.set(file.id, file.path);
     const deadline = Date.now() + summaryBudgetMs;
     const stale = files.filter((file) => cachedSummary(file) === undefined);
     for (let start = 0; start < stale.length && (start === 0 || Date.now() < deadline); start += summaryBatch) {
       await Promise.all(stale.slice(start, start + summaryBatch).map(summarize));
     }
-    return updateListing(files, open, version);
+    const listing = updateListing(files, open, version);
+    ready = stale.length === 0 ? { files, open: open.map((session) => ({ ...session })) } : undefined;
+    return listing;
   }
 
   /** @param {readonly SessionFile[]} files @param {readonly StartedSession[]} open @param {number} version */
@@ -248,6 +265,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     const summary = file.agent === 'agy' ? agySummary(summarizeSession(agyLines(lines)), agyFacts.get(file.path)) : summarizeSession(file.agent === 'codex' ? codexLines(lines) : lines);
     const info = sessionInfo(file, summary);
     summaries.set(file.path, { size: file.size, modifiedAt: file.modifiedAt, summary, info });
+    ready = undefined;
     return info;
   }
 
@@ -466,17 +484,41 @@ function codexSessions(files) {
  * Codex's session files, by its folders of years, months and days.
  * @param {string} codexRoot
  * @param {ReturnType<typeof fileScan>['read']} read
- * @returns {Promise<SessionFile[]>}
+ * @returns {Promise<FileGroup[]>}
  */
-async function codexFiles(codexRoot, read) {
+async function codexDirectories(codexRoot, read) {
   const days = [];
   for (const year of await readdirOrEmpty(codexRoot)) {
     for (const month of await readdirOrEmpty(join(codexRoot, year))) {
       for (const day of await readdirOrEmpty(join(codexRoot, year, month))) days.push(join(codexRoot, year, month, day));
     }
   }
-  const nested = await Promise.all(days.map((dir) => read(dir, 'codex', 'codex')));
-  return nested.flat();
+  return Promise.all(days.map((dir) => read(dir, 'codex', 'codex')));
+}
+
+/** @param {readonly StartedSession[]} before @param {readonly StartedSession[]} now */
+function sameStarted(before, now) {
+  return before.length === now.length && before.every((session, index) => {
+    const next = now[index];
+    return next !== undefined && session.id === next.id && session.agent === next.agent && session.cwd === next.cwd && session.startedAt === next.startedAt;
+  });
+}
+
+/** @param {readonly FileGroup[]} before @param {readonly FileGroup[]} now */
+function sameGroups(before, now) {
+  return before.length === now.length && before.every((files, index) => files === now[index]);
+}
+
+/**
+ * Compare the input order too, since equal timestamps leave duplicate ids in directory order.
+ * @param {readonly SessionFile[]} before
+ * @param {readonly SessionFile[]} now
+ */
+function sameFiles(before, now) {
+  return before.length === now.length && before.every((file, index) => {
+    const next = now[index];
+    return file === next || (next !== undefined && file.path === next.path && file.id === next.id && file.modifiedAt === next.modifiedAt && file.size === next.size);
+  });
 }
 
 /**
@@ -495,10 +537,9 @@ function newestById(files) {
  * @param {string} root
  * @param {ReturnType<typeof fileScan>['read']} read
  */
-async function sessionFiles(root, read) {
+async function claudeDirectories(root, read) {
   const projects = await readdirOrEmpty(root);
-  const nested = await Promise.all(projects.map((project) => read(join(root, project), project, 'claude')));
-  return nested.flat();
+  return Promise.all(projects.map((project) => read(join(root, project), project, 'claude')));
 }
 
 /**
@@ -521,32 +562,42 @@ function fileScan(previous, version, open, onlyId) {
     const stable = stamp !== undefined && stamp === before?.stamp && stamp / 1_000_000n < version - 2000;
     const entries = stable ? before.names : await readdirOrEmpty(dir);
     const names = onlyId === undefined ? entries : entries.filter((name) => name.includes(onlyId) && pattern.exec(name)?.[1] === onlyId);
-    /** @type {Map<string, SessionFile>} */
-    const files = new Map();
-    directories.set(dir, { stamp, names, files });
+    // Keep only differences until every stat has finished. A failed stat drops the old file.
+    // Cold files keep their previous metadata until the next full scan.
+    /** @type {Map<string, SessionFile | undefined>} */
+    const updates = new Map();
     const pending = [];
     for (const name of names) {
       const known = before?.files.get(name);
-      if (known !== undefined && known.modifiedAt < version - recentMs && !open.has(known.id)) {
-        files.set(name, known);
-        continue;
-      }
+      if (known !== undefined && known.modifiedAt < version - recentMs && !open.has(known.id)) continue;
       const id = pattern.exec(name)?.[1];
       if (id === undefined) continue;
       const path = join(dir, name);
       pending.push(stat(path).then((info) => {
-        if (info.isFile()) files.set(name, { path, project, agent, id, modifiedAt: info.mtimeMs, size: info.size });
-      }, () => undefined));
+        if (!info.isFile()) updates.set(name, undefined);
+        else if (known?.modifiedAt !== info.mtimeMs || known.size !== info.size) {
+          updates.set(name, { path, project, agent, id, modifiedAt: info.mtimeMs, size: info.size });
+        }
+      }, () => { updates.set(name, undefined); }));
     }
     await Promise.all(pending);
+    if (stable && onlyId === undefined && updates.size === 0) {
+      directories.set(dir, before);
+      return before.ordered;
+    }
+    /** @type {Map<string, SessionFile>} */
+    const files = new Map();
     const ordered = [];
     for (const name of names) {
-      const file = files.get(name);
-      if (file !== undefined) ordered.push(file);
+      const file = updates.has(name) ? updates.get(name) : before?.files.get(name);
+      if (file === undefined) continue;
+      files.set(name, file);
+      ordered.push(file);
     }
+    directories.set(dir, { stamp, names, files, ordered });
     return ordered;
   }
-  return { directories, read };
+  return { directories, read, complete: onlyId === undefined };
 }
 
 /**

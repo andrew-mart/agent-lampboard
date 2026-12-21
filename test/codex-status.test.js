@@ -38,6 +38,40 @@ test('codexScreenStatus_Should_TellModelAndEffortFromFooter_WhileSessionIsNotWri
   assert.deepEqual(await statusOf('a1b2c3d4-0000-7000-8000-000000000001'), { at: 1000, model: 'gpt-6-astra', effort: 'xhigh' });
 });
 
+test('Concurrent pages share one Codex footer read per session and see a new model setting after expiry', async () => {
+  const screen = { text: fresh('GPT-6-Astra xhigh') };
+  const clock = { ms: 1000 };
+  const { statusOf, reads } = screenStatus({ screen, clock });
+  const first = await Promise.all(['one', 'one', 'two', 'one'].map(statusOf));
+  assert.deepEqual(first.map((value) => value?.effort), ['xhigh', 'xhigh', 'xhigh', 'xhigh']);
+  assert.equal(reads.screens, 2);
+
+  screen.text = fresh('GPT-6-Astra low');
+  clock.ms = 3100;
+  const next = await Promise.all([statusOf('one'), statusOf('one')]);
+  assert.deepEqual(next.map((value) => value?.effort), ['low', 'low']);
+  assert.equal(reads.screens, 3);
+});
+
+test('A failed shared footer read is retried on the next request', async () => {
+  let attempts = 0;
+  const statusOf = createCodexScreenStatus({
+    place: async () => ({ found: 'pane', pane: 'w1:p1', working: false }),
+    screenOf: async () => {
+      if (++attempts === 1) throw new Error('Test pane unavailable');
+      return fresh('GPT-6-Astra high');
+    },
+    models: async () => models,
+    now: () => 1000,
+    rereadMs: 2000,
+  });
+
+  const first = await Promise.allSettled([statusOf('one'), statusOf('one')]);
+  assert.deepEqual(first.map((reply) => reply.status), ['rejected', 'rejected']);
+  assert.equal((await statusOf('one'))?.effort, 'high');
+  assert.equal(attempts, 2);
+});
+
 test('codexScreenStatus_Should_NeverReadOutsideAPane', async () => {
   const outside = screenStatus({ inPane: false });
   assert.equal(await outside.statusOf('a1b2c3d4-0000-7000-8000-000000000002'), undefined);

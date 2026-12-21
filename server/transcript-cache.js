@@ -27,7 +27,7 @@ const seenBytes = 64;
  * @typedef {{ entries: readonly CachedEntry[], generation: number, tasks: TaskTracker, status: SessionStatus | undefined }} Transcript
  * @typedef {{ translate: (raw: unknown) => readonly unknown[], status?: () => SessionStatus | undefined }} Translation — another agent's records read as Claude Code's, in
  *   turn
- * @typedef {{ generation: number, offset: number, carry: Buffer, seen: Buffer, entries: CachedEntry[], calls: Map<string, import('./lite.js').Call>, tasks: TaskTracker, translation: Translation | undefined, layout: string | undefined, queue: Promise<unknown> }} FileState — calls: tool calls read whose results have not come yet;
+ * @typedef {{ generation: number, offset: number, carry: Buffer, seen: Buffer, entries: CachedEntry[], calls: Map<string, import('./lite.js').Call>, tasks: TaskTracker, translation: Translation | undefined, layout: string | undefined, queue: Promise<unknown>, pending: Promise<Transcript> | undefined }} FileState — calls: tool calls read whose results have not come yet;
  *   tasks: the work the session started in the background, followed as its entries are read; seen: the last bytes
  *   read, up to offset — a file that no longer holds them there was rewritten; translation: the reading of a
  *   Codex session's file, or an Antigravity CLI conversation's, as Claude Code's — none for Claude Code's; layout: the files the transcript was read from, each to where — none
@@ -45,10 +45,18 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
   /** Insertion order is the order of use: the first key is the one used longest ago. */
   /** @type {Map<string, FileState>} */
   const files = new Map();
-  /** One for every page keeping a file read: the file's key. */
-  /** @type {Set<{ key: string }>} */
-  const keepers = new Set();
+  /** One subscription per page, grouped by the transcript it keeps. @type {Map<string, Set<symbol>>} */
+  const keepers = new Map();
   let generations = 0;
+
+  // Only a new file or the last subscriber leaving can change which entries need eviction.
+  function trim() {
+    if (files.size <= maxFiles) return;
+    for (const oldest of files.keys()) {
+      if (!keepers.has(oldest)) files.delete(oldest);
+      if (files.size <= maxFiles) break;
+    }
+  }
 
   /**
    * @param {string} key
@@ -57,13 +65,10 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
    */
   const stateOf = (key, path) => {
     const known = files.get(key);
-    const state = known ?? { generation: ++generations, offset: 0, carry: Buffer.alloc(0), seen: Buffer.alloc(0), entries: [], calls: new Map(), tasks: createTaskTracker(), translation: translationOf(path), layout: undefined, queue: Promise.resolve() };
+    const state = known ?? { generation: ++generations, offset: 0, carry: Buffer.alloc(0), seen: Buffer.alloc(0), entries: [], calls: new Map(), tasks: createTaskTracker(), translation: translationOf(path), layout: undefined, queue: Promise.resolve(), pending: undefined };
     files.delete(key);
     files.set(key, state);
-    for (const oldest of files.keys()) {
-      if (files.size <= maxFiles) break;
-      if (![...keepers].some(({ key }) => key === oldest)) files.delete(oldest);
-    }
+    if (known === undefined) trim();
     return state;
   };
 
@@ -87,8 +92,14 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
      */
     read(path, reading) {
       const state = stateOf(`${reading.scope}:${path}`, path);
-      // Two pages reading the same file at once take turns, so no line is read twice.
-      const update = state.queue.then(async () => catchUp(await partsOf(path), state, reading, () => ++generations, () => translationOf(path)));
+      // Share a check only until it starts. A page arriving after the parts were sampled needs
+      // the next check, since the transcript may already have grown or switched rollouts.
+      if (state.pending !== undefined) return state.pending;
+      const update = state.queue.then(async () => {
+        state.pending = undefined;
+        return catchUp(await partsOf(path), state, reading, () => ++generations, () => translationOf(path));
+      });
+      state.pending = update;
       state.queue = update.catch(() => undefined);
       return update;
     },
@@ -101,10 +112,16 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
      * @returns {() => void} lets the file go
      */
     keep(path, scope) {
-      const keeper = { key: `${scope}:${path}` };
-      keepers.add(keeper);
+      const key = `${scope}:${path}`;
+      /** @type {Set<symbol>} */
+      const group = keepers.get(key) ?? new Set();
+      const keeper = Symbol();
+      group.add(keeper);
+      keepers.set(key, group);
       return () => {
-        keepers.delete(keeper);
+        if (!group.delete(keeper) || group.size !== 0) return;
+        keepers.delete(key);
+        trim();
       };
     },
   };

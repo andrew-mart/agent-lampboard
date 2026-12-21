@@ -4,6 +4,7 @@ import { agentOfSession } from '../model/herdr.js';
 import { isRecord } from '../model/narrow.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { pollWhileShown } from './polling.js';
 
 /** @param {string} label @param {string} glyph @param {string} className */
 function control(label, glyph, className) {
@@ -193,6 +194,8 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
   let mic;
   /** @type {MediaStream | undefined} */
   let input;
+  /** @type {ReturnType<typeof microphoneMeter> | undefined} */
+  let samples;
 
   /** @returns {import('../model/herdr.js').VoiceState | undefined} */
   function state() {
@@ -206,6 +209,7 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
     current = undefined;
     mic = undefined;
     input = undefined;
+    samples = undefined;
     meter.hidden = true;
     level(0);
     caption.hidden = true;
@@ -233,6 +237,7 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
   function silence() {
     if (!mic?.enabled) return;
     mic.enabled = false;
+    samples?.pause();
     showMute();
   }
 
@@ -240,6 +245,7 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
     if (!mic) return;
     takeMic();
     mic.enabled = true;
+    samples?.resume();
     showMute();
   }
 
@@ -322,7 +328,7 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
         meter.hidden = false;
         level(sample);
       },
-      connected: () => { clearTimeout(timeout); connected(signal); },
+      connected: (meter) => { clearTimeout(timeout); samples = meter; connected(signal); },
       remote: (track) => {
         if (signal.aborted) return;
         audio.srcObject = new MediaStream([track]);
@@ -352,7 +358,7 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
 /**
  * The voice socket carries the SDP handshake and owns the call lifetime. Audio goes over the peer connection.
  * @param {{ session: string, signal: AbortSignal, stream: MediaStream, fail: (message: string) => void,
- * caption: (speaker: string, text: string) => void, reading: (sample: number) => void, connected: () => void, ended: () => void, remote: (track: MediaStreamTrack) => void }} call
+ * caption: (speaker: string, text: string) => void, reading: (sample: number) => void, connected: (meter: ReturnType<typeof microphoneMeter>) => void, ended: () => void, remote: (track: MediaStreamTrack) => void }} call
  */
 async function connectVoice({ session, signal, stream, fail, caption, reading, connected, ended, remote }) {
   const peer = new window.RTCPeerConnection();
@@ -364,8 +370,7 @@ async function connectVoice({ session, signal, stream, fail, caption, reading, c
   function activate() {
     if (signal.aborted || active || !listening || peer.connectionState !== 'connected') return;
     active = true;
-    connected();
-    watchMicrophone(peer, signal, reading);
+    connected(microphoneMeter(peer, signal, reading));
   }
   events.addEventListener('message', (event) => {
     if (voiceMessage(event.data)?.type !== 'session.started') return;
@@ -420,22 +425,31 @@ function voiceMessage(data) {
 }
 
 /**
- * Some browsers omit input levels. Keep the timer and the controls usable there.
+ * The level meter is visual only. Keep the call itself running while its page is hidden or the mic is muted.
  * @param {RTCPeerConnection} peer
  * @param {AbortSignal} signal
  * @param {(sample: number) => void} reading
  */
-function watchMicrophone(peer, signal, reading) {
-  const sample = async () => {
-    const stats = await peer.getStats().catch(() => undefined);
-    if (!stats || signal.aborted) return;
-    stats.forEach((entry) => {
-      if (isRecord(entry) && entry.type === 'media-source' && entry.kind === 'audio' && typeof entry.audioLevel === 'number') reading(entry.audioLevel);
-    });
-    timer = setTimeout(() => void sample(), 160);
-  };
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let timer;
-  signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
-  void sample();
+function microphoneMeter(peer, signal, reading) {
+  /** @type {ReturnType<typeof pollWhileShown> | undefined} */
+  let poll;
+  function pause() {
+    poll?.stop();
+    poll = undefined;
+  }
+  function resume() {
+    if (signal.aborted || poll) return;
+    const active = pollWhileShown(window, { first: 'now', everyMs: 160, ask: sample });
+    poll = active;
+    async function sample() {
+      const stats = await peer.getStats().catch(() => undefined);
+      if (poll !== active) return;
+      if (!stats) return pause();
+      stats.forEach((entry) => {
+        if (isRecord(entry) && entry.type === 'media-source' && entry.kind === 'audio' && typeof entry.audioLevel === 'number') reading(entry.audioLevel);
+      });
+    }
+  }
+  signal.addEventListener('abort', pause, { once: true });
+  return { pause, resume };
 }

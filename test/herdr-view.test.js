@@ -7,6 +7,7 @@ import { tempDir } from '../test-support/temp-dir.js';
 import { parseHerdrLayout, runningSessionFolder } from '../public/model/herdr.js';
 import { groupLamp, paneLamp, seeOpened } from '../public/model/lamps.js';
 import { createCodexThreads } from '../server/codex-live.js';
+import { createCodexScreenStatus } from '../server/codex-status.js';
 import { createSessionIndex } from '../server/sessions.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { createHerdrView } from '../server/herdr-view.js';
@@ -1114,6 +1115,25 @@ test('createWorkspace_Should_MakeFolderThatIsNotThere_WhenAsked', async () => {
     { outcomes, made: await stat(fresh).then((found) => found.isDirectory(), () => false), changes: herdr.changes },
     { outcomes: [{ ok: true, target: '#/pane/w5:p1' }, { ok: false, error: 'not-created' }], made: true, changes: [`workspace create --label max --cwd ${fresh}`] },
   );
+});
+
+test('Checking a model outside a pane skips the Codex inventory while the composer still detects an external thread', async () => {
+  let scans = 0;
+  const view = createHerdrView({
+    herdr: fakeHerdr(), readRecords: async () => [], listed: async () => [],
+    codexThreads: async () => {
+      scans++;
+      return [{ id: 'outside', cwd: '/shop', name: 'Orders', activeAt: 100 }];
+    },
+    icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces,
+    file: join(tempDir('ccw-workspaces-'), 'workspaces.json'), refreshMs: 3000,
+    trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex',
+  });
+  const statusOf = createCodexScreenStatus({ place: view.codexPlace, screenOf: async () => undefined, models: async () => [], now: Date.now, rereadMs: 2000 });
+
+  assert.equal(await statusOf('outside'), undefined);
+  assert.equal(scans, 0);
+  assert.deepEqual(await view.codexPlace('outside'), { found: 'elsewhere' });
 });
 
 // A pane with Codex runs the Codex thread open in its folder: herdr shows it as that session — its feed, not a

@@ -61,6 +61,39 @@ async function takeBack(answer, agent = 'agy', action = 'click') {
   }
 }
 
+test('Checking an unchanged queue keeps keyboard focus on Edit and a changed queue still updates', async (t) => {
+  let queued = ['First', 'Second'];
+  let replies = 0;
+  Object.assign(globalThis, {
+    matchMedia: () => ({ matches: false }),
+    fetch: async () => {
+      replies++;
+      return new Response(JSON.stringify({ state: 'live', status: 'busy', pane: 'w2:p1', queued }));
+    },
+  });
+  const composer = createComposer(sessionId, { agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  window.document.body.append(composer.element);
+  t.after(() => { composer.dispose(); composer.element.remove(); });
+  await settle();
+  const edit = composer.element.querySelector('.composer-queued-edit');
+  assert.ok(edit instanceof window.HTMLButtonElement);
+  edit.focus();
+  const before = replies;
+  composer.pokeLive();
+  await settle();
+  assert.ok(replies > before);
+  assert.equal(document.activeElement === edit, true, 'the focused Edit button was replaced');
+
+  queued = ['Updated', 'Second'];
+  composer.pokeLive();
+  await settle();
+  assert.equal(composer.element.querySelector('.composer-queued-text')?.textContent, 'Updated');
+  queued = [];
+  composer.pokeLive();
+  await settle();
+  assert.equal(composer.element.querySelector('.composer-queued-edit'), null);
+});
+
 test('Edit beside the last queued Codex message puts it before the current browser draft', async () => {
   const result = await takeBack({ ok: true, text: 'Also save JSON' }, 'codex');
   assert.deepEqual(result, { asked: [{ session: sessionId, shown: 'Also save JSON' }], box: 'Also save JSON\n\nKeep it short', said: '' });

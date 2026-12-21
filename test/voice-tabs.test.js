@@ -18,6 +18,7 @@ function browser(t, onChange) {
   /** @type {Map<string, {enabled: boolean, stopped: boolean}>} */
   const tracks = new Map();
   let captures = 0;
+  let statsReads = 0;
   /** @type {string[]} */
   const opened = [];
   /** @type {string[]} */
@@ -39,7 +40,7 @@ function browser(t, onChange) {
     events = new window.EventTarget();
     createDataChannel() { return this.events; }
     async createOffer() { return this.localDescription; }
-    async getStats() { return new Map(); }
+    async getStats() { statsReads++; return new Map(); }
     async setLocalDescription() {}
     async setRemoteDescription() {
       this.events.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify({ type: 'session.started' }) }));
@@ -80,8 +81,42 @@ function browser(t, onChange) {
     await settled();
   };
   t.after(() => { view?.dispose(); window.dispatchEvent(new window.Event('pagehide')); window.document.body.replaceChildren(); });
-  return { voices, opened, closed, visit, press, tracks, devices, captures: () => captures };
+  return { voices, opened, closed, visit, press, tracks, devices, captures: () => captures, statsReads: () => statsReads };
 }
+
+test('A muted voice call stops sampling and resumes without another microphone request', async (t) => {
+  const { visit, press, statsReads, captures, closed } = browser(t);
+  await visit('first');
+  await press('Start voice mode');
+  await press('Mute microphone');
+  const paused = statsReads();
+  assert.ok(paused > 0);
+  await new Promise((done) => setTimeout(done, 350));
+  assert.equal(statsReads(), paused);
+  await press('Unmute microphone');
+  assert.ok(statsReads() > paused);
+  assert.equal(captures(), 1);
+  assert.deepEqual(closed, []);
+});
+
+test('A hidden call keeps audio live and resumes the meter once when the page returns', async (t) => {
+  const { visit, press, statsReads, tracks, closed } = browser(t);
+  let visible = true;
+  Object.defineProperty(window.document, 'visibilityState', { configurable: true, get: () => visible ? 'visible' : 'hidden' });
+  t.after(() => { Reflect.deleteProperty(window.document, 'visibilityState'); });
+  await visit('first');
+  await press('Start voice mode');
+  visible = false;
+  window.document.dispatchEvent(new window.Event('visibilitychange'));
+  const hidden = statsReads();
+  await new Promise((done) => setTimeout(done, 350));
+  assert.equal(statsReads(), hidden);
+  assert.equal(tracks.get('0')?.enabled, true);
+  assert.deepEqual(closed, []);
+  visible = true;
+  window.document.dispatchEvent(new window.Event('visibilitychange'));
+  assert.equal(statsReads(), hidden + 1);
+});
 
 test('Desktop voice shows the captured microphone and default output even while muted', async (t) => {
   const { voices, devices, visit, press, captures } = browser(t);

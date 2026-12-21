@@ -19,6 +19,40 @@ async function transcript() {
   return path;
 }
 
+test('Simultaneous readers share a transcript check but a later reader sees a new rollout', async () => {
+  const first = await transcript();
+  const next = join(first, '..', 'next.jsonl');
+  await writeFile(next, promptLine('u3', 'Replacement'));
+  let head = first;
+  let checks = 0;
+  let started = () => {};
+  const checking = new Promise((resolve) => { started = () => resolve(undefined); });
+  let release = () => {};
+  const gate = new Promise((resolve) => { release = () => resolve(undefined); });
+  const cache = createTranscriptCache({
+    maxFiles: 4,
+    partsOf: async () => {
+      const path = head;
+      if (++checks === 1) {
+        started();
+        await gate;
+      }
+      return [{ path, end: undefined }];
+    },
+  });
+  const read = () => cache.read(first, { scope: 'main', imageUrl });
+  const earlier = [read(), read(), read()];
+  await checking;
+  head = next;
+  const later = [read(), read()];
+  release();
+  const results = await Promise.all([...earlier, ...later]);
+  assert.equal(checks, 2);
+  assert.deepEqual(results.map((result) => result.entries.map((entry) => entry.link.uuid)), [
+    ['u1', 'u2'], ['u1', 'u2'], ['u1', 'u2'], ['u3'], ['u3'],
+  ]);
+});
+
 test('read_Should_KeepEntriesReadBeforeAndReadOnlyLinesAppendedSince', async () => {
   const path = await transcript();
   const cache = createTranscriptCache({ maxFiles: 4 });
@@ -162,6 +196,27 @@ test('keep_Should_KeepFileRead_WhileAnyPageKeepingItHasNotLetItGo', async () => 
     { keptBySecond: keptBySecond.generation === first.generation, letGoByBoth: letGoByBoth.generation === first.generation },
     { keptBySecond: true, letGoByBoth: false },
   );
+});
+
+test('An over-budget transcript is released with its last subscriber even if there is no intervening read', async () => {
+  const first = await transcript();
+  const other = await transcript();
+  const cache = createTranscriptCache({ maxFiles: 1 });
+  const leaveFirst = cache.keep(first, 'main');
+  const leaveSecond = cache.keep(first, 'main');
+  const leaveOther = cache.keep(other, 'main');
+  const read = () => cache.read(first, { scope: 'main', imageUrl });
+  const before = await read();
+  const retained = await cache.read(other, { scope: 'main', imageUrl });
+  leaveFirst();
+  leaveFirst();
+  assert.equal((await read()).generation, before.generation);
+  leaveSecond();
+  const returnToFirst = cache.keep(first, 'main');
+  assert.notEqual((await read()).generation, before.generation);
+  assert.equal((await cache.read(other, { scope: 'main', imageUrl })).generation, retained.generation);
+  returnToFirst();
+  leaveOther();
 });
 
 // A file rewritten no shorter than it was — its last lines changed for longer ones — is read again under a new

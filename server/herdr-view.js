@@ -811,15 +811,17 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     /**
      * Where a Codex session runs, for the composer to type into it.
      * @param {string} sessionId
+     * @param {'pane' | 'all'} [scope] A screen reader has no use for a thread outside herdr.
      * @returns {Promise<AgentPlace>}
      */
-    async codexPlace(sessionId) {
+    async codexPlace(sessionId, scope = 'all') {
       const view = await currentView();
       const pane = view?.snapshot.panes.find((one) => one.agent === 'codex' && view.sessionByPane.get(one.paneId) === sessionId);
       if (pane !== undefined) return { found: 'pane', pane: pane.paneId, working: pane.status === 'working' };
       // a side conversation: in its thread's pane, the right column
       const beside = view?.snapshot.panes.find((one) => view.sideByPane.get(one.paneId) === sessionId);
       if (beside !== undefined) return { found: 'pane', pane: beside.paneId, working: beside.status === 'working', column: 'side' };
+      if (scope === 'pane') return { found: 'none' };
       return (await codexThreads()).some((thread) => thread.id === sessionId) ? { found: 'elsewhere' } : { found: 'none' };
     },
     /**

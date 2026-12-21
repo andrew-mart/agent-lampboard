@@ -112,6 +112,33 @@ test('changes_Should_RecheckAnIdleTranscriptWithinAMinuteEvenAfterAnInterveningD
   assert.deepEqual(refreshed.sessions.map((session) => session.size), [2]);
 });
 
+test('A stable directory still reports edits, failed stats and recovery without losing its other rows', async () => {
+  const root = tempDir('csv-');
+  const dir = join(root, 'shop');
+  const first = '3f2c9a50-1111-4222-8333-000000000001';
+  const second = '3f2c9a50-1111-4222-8333-000000000002';
+  const path = join(dir, first + '.jsonl');
+  await mkdir(dir);
+  await writeFile(path, 'a');
+  await writeFile(join(dir, second + '.jsonl'), 'keep');
+  const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0 });
+  const sizes = async () => {
+    // The directory timestamp can remain unchanged even when a file temporarily disappears.
+    await utimes(dir, 1, 1);
+    const { sessions } = await index.snapshot();
+    return sessions.map((session) => session.size).sort();
+  };
+  assert.deepEqual(await sizes(), [1, 4]);
+  assert.deepEqual(await sizes(), [1, 4]);
+  assert.equal((await index.info(first))?.size, 1);
+  await appendFile(path, 'b');
+  assert.deepEqual(await sizes(), [2, 4]);
+  await unlink(path);
+  assert.deepEqual(await sizes(), [4]);
+  await writeFile(path, 'new');
+  assert.deepEqual(await sizes(), [3, 4]);
+});
+
 test('list_Should_RefreshAnOldFileAsSoonAsItsSessionIsOpen', async () => {
   const root = tempDir('csv-');
   const id = '3f2c9a50-1111-4222-8333-000000000001';

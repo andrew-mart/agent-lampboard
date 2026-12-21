@@ -13,7 +13,7 @@ import { codexFooterModel } from './codex-screen.js';
  * The status of a running Codex session — the model and effort its footer names — as of when that was first
  * read: the session's feed asks for it every few hundred ms, and the page is told a status once, anew as another model
  * or effort is chosen. The screen read again only once in rereadMs; none outside a pane.
- * @param {{ place: (id: string) => Promise<import('./herdr-view.js').AgentPlace>, screenOf: (pane: string) => Promise<string | undefined>, models: () => Promise<readonly { slug: string, name: string }[]>, now: () => number, rereadMs: number }} deps
+ * @param {{ place: (id: string, scope: 'pane') => Promise<import('./herdr-view.js').AgentPlace>, screenOf: (pane: string) => Promise<string | undefined>, models: () => Promise<readonly { slug: string, name: string }[]>, now: () => number, rereadMs: number }} deps
  *   place — the pane it runs in (herdr-view.js codexPlace);
  *   screenOf — what a pane shows, as text; models — Codex's models, the id and the name shown (createCodexModels)
  * @returns {(id: string) => Promise<SessionStatus | undefined>}
@@ -21,12 +21,21 @@ import { codexFooterModel } from './codex-screen.js';
 export function createCodexScreenStatus({ place, screenOf, models, now, rereadMs }) {
   /** @type {Map<string, { readAt: number, status: SessionStatus | undefined }>} */
   const read = new Map();
+  /** @type {Map<string, Promise<SessionStatus | undefined>>} */
+  const pending = new Map();
   return async (id) => {
     const before = read.get(id);
     if (before !== undefined && now() - before.readAt < rereadMs) return before.status;
-    const status = statusRead(before?.status, await footerModel(id), now());
-    read.set(id, { readAt: now(), status });
-    return status;
+    const active = pending.get(id);
+    if (active !== undefined) return active;
+    const update = footerModel(id).then((model) => {
+      const readAt = now();
+      const status = statusRead(before?.status, model, readAt);
+      read.set(id, { readAt, status });
+      return status;
+    }).finally(() => pending.delete(id));
+    pending.set(id, update);
+    return update;
   };
 
   /**
@@ -34,7 +43,7 @@ export function createCodexScreenStatus({ place, screenOf, models, now, rereadMs
    * @returns {Promise<{ model: string, effort?: string } | undefined>}
    */
   async function footerModel(id) {
-    const where = await place(id);
+    const where = await place(id, 'pane');
     if (where.found !== 'pane') return undefined;
     const screen = await screenOf(where.pane);
     return screen === undefined ? undefined : codexFooterModel(screen, await models());
