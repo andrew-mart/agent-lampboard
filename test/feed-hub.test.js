@@ -28,18 +28,21 @@ class FakeSource {
 
 /**
  * A hub over fake streams, the requests it makes recorded; asks for a feed answered as told.
- * @param {{ watched?: boolean, now?: () => number }} [viewer] watched — whether the viewer agrees to the feeds asked
+ * @param {{ watched?: boolean, now?: () => number, current?: () => string | undefined }} [viewer] watched — whether the viewer agrees to the feeds asked
  *   for: false, its stream is gone; now — the page's clock
  */
-function hubOf({ watched = true, now = () => 0 } = {}) {
+function hubOf({ watched = true, now = () => 0, current } = {}) {
   /** The page brought back into sight, as the test tells. @type {(() => void)[]} */
   const backs = [];
+  /** @type {(() => void)[]} */
+  const hides = [];
   /** @type {FakeSource[]} */
   const sources = [];
   /** @type {{ path: string, body: Record<string, unknown> }[]} */
   const asked = [];
   const hub = createFeedHub({
     page: 'p1',
+    ...(current ? { foreground: { session: current, timeoutMs: 1500 } } : {}),
     connect: (url) => {
       const source = new FakeSource(url);
       sources.push(source);
@@ -50,7 +53,10 @@ function hubOf({ watched = true, now = () => 0 } = {}) {
       return path !== '/api/feeds/watch' || watched;
     },
     retryMs: 0,
-    onBackInSight: (listener) => void backs.push(listener),
+    onBackInSight: (listener, hide) => {
+      backs.push(listener);
+      hides.push(hide);
+    },
     now,
     silentMs: 25_000,
   });
@@ -69,7 +75,7 @@ function hubOf({ watched = true, now = () => 0 } = {}) {
   const backInSight = () => {
     for (const listener of backs) listener();
   };
-  return { hub, sources, asked, heard, feed, settle, backInSight };
+  return { hub, sources, asked, heard, feed, settle, backInSight, hide: () => hides.forEach((hide) => hide()) };
 }
 
 // Two sessions followed over one stream: each feed asked for with its own name and what it wants — the session, how
@@ -164,6 +170,140 @@ test('feedHub_Should_OpenStreamAgain_ForFeedOpenedAfterItClosed', () => {
   page.feed('b', { session: 's2' });
 
   assert.deepEqual({ closedSeen, sources: page.sources.length }, { closedSeen: true, sources: 2 });
+});
+
+test('a foreground resume asks for the visible conversation before warm feeds and list refreshes', () => {
+  let current = 's1';
+  const page = hubOf({ current: () => current });
+  page.feed('old', { session: 's1' });
+  page.feed('visible', { session: 's2' }, () => 'saved');
+  const [first] = page.sources;
+  assert.ok(first);
+  first.emit('open');
+  current = 's2';
+  first.close();
+  page.hub.onChanged(() => page.asked.push({ path: 'refresh', body: {} }));
+  page.backInSight();
+  page.sources[1]?.emit('open');
+  assert.deepEqual(page.asked.slice(2).map(({ path, body }) => body.session ?? path), ['s2', 'refresh', 's1']);
+  assert.equal(page.asked[2]?.body.from, 'saved');
+});
+
+test('a foreground check keeps a healthy feed but reopens a silent one even after a recent ping', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = hubOf({ current: () => 's1' });
+  page.feed('a', { session: 's1' }, () => 'last');
+  const [first] = page.sources;
+  assert.ok(first);
+  first.emit('open');
+  first.emit('ping');
+  page.backInSight();
+  const probe = page.asked[1];
+  assert.equal(probe?.path, '/api/feeds/probe');
+  assert.equal(probe.body.feed, 'f1');
+  assert.equal(probe.body.page, 'p1');
+  assert.equal(typeof probe.body.check, 'string');
+  first.emit('ping', probe.body.check);
+  t.mock.timers.tick(2000);
+  assert.equal(page.sources.length, 1);
+  page.backInSight();
+  first.emit('ping', probe.body.check);
+  first.emit('ping');
+  t.mock.timers.tick(1500);
+  assert.equal(page.sources.length, 2);
+  page.sources[1]?.emit('open');
+  assert.equal(page.asked.at(-1)?.body.from, 'last');
+});
+
+test('a phone returning during browser retries replaces the broken stream only once and ignores its late events', () => {
+  const page = hubOf({ current: () => 's1' });
+  page.feed('a', { session: 's1' }, () => 'latest');
+  const [first] = page.sources;
+  assert.ok(first);
+  first.emit('open');
+  first.readyState = 0;
+  first.emit('error');
+  page.backInSight();
+  page.backInSight();
+  assert.equal(page.sources.length, 2);
+  page.sources[1]?.emit('open');
+  first.emit('entries', { feed: 'f1', data: [{ uuid: 'late' }] });
+  first.emit('open');
+  assert.equal(page.asked.length, 2);
+  assert.equal(page.heard.some((event) => event.includes('late')), false);
+});
+
+test('a connection still opening when the phone was put away gets one fresh attempt on return', () => {
+  const page = hubOf({ current: () => 's1' });
+  page.feed('a', { session: 's1' });
+  page.hide();
+  page.backInSight();
+  page.backInSight();
+  assert.equal(page.sources.length, 2);
+  page.sources[1]?.emit('open');
+  assert.equal(page.asked.length, 1);
+});
+
+test('putting the app away cancels the outstanding check and a late echo cannot confirm a later return', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = hubOf({ current: () => 's1' });
+  page.feed('a', { session: 's1' });
+  const [first] = page.sources;
+  assert.ok(first);
+  first.emit('open');
+  page.backInSight();
+  page.backInSight();
+  assert.equal(page.asked.length, 2);
+  page.hide();
+  t.mock.timers.tick(5000);
+  assert.equal(page.sources.length, 1);
+  page.backInSight();
+  first.emit('ping', page.asked[1]?.body.check);
+  t.mock.timers.tick(1500);
+  assert.equal(page.sources.length, 2);
+});
+
+test('closing the checked feed does not restart another conversation when its check expires', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = hubOf({ current: () => 's1' });
+  const a = page.feed('a', { session: 's1' });
+  page.feed('b', { session: 's2' });
+  page.sources[0]?.emit('open');
+  page.backInSight();
+  a.close();
+  t.mock.timers.tick(2000);
+  assert.equal(page.sources.length, 1);
+});
+
+test('a late watch refusal from the old stream cannot reopen the replacement', async () => {
+  const page = hubOf({ watched: false, current: () => 's1' });
+  page.feed('a', { session: 's1' });
+  const [first] = page.sources;
+  assert.ok(first);
+  first.emit('open');
+  first.close();
+  page.backInSight();
+  await page.settle();
+  assert.equal(page.sources.length, 2);
+  assert.equal(page.sources[1]?.readyState, 0);
+});
+
+test('returning to a closed stream resumes immediately even after a short absence', async () => {
+  let now = 0;
+  const page = hubOf({ now: () => now });
+  let token = 'first';
+  page.feed('a', { session: 's1' }, () => token);
+  const [first] = page.sources;
+  assert.ok(first);
+  first.emit('open');
+  token = 'latest';
+  first.close();
+  first.emit('error');
+  now = 5000;
+  page.backInSight();
+  page.sources[1]?.emit('open');
+  await page.settle();
+  assert.deepEqual(page.asked.map((item) => item.body.from), ['first', 'latest']);
 });
 
 // A page brought back into sight — a phone's app put away a while — whose stream has heard nothing for longer than the

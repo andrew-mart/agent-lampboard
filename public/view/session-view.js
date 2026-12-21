@@ -272,6 +272,9 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       refreshStatus();
     };
     next.on('open', (data) => {
+      // The page can recover the shared stream before this feed's fallback retry fires.
+      stopWaiting?.();
+      stopWaiting = undefined;
       // a reconnect with no copy to go on from: the viewer sends the session from its start
       if (opened && !(isRecord(data) && data.resumed === true)) startOver('updating');
       else if (opened) fallBehind('Updating…');

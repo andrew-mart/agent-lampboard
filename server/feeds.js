@@ -64,6 +64,16 @@ export function createFeedPages() {
       opened?.feeds.get(feed)?.abort();
       opened?.feeds.delete(feed);
     },
+    /**
+     * Echo on the stream itself. An HTTP answer alone says nothing about delivery on the old connection.
+     * @param {string} page @param {string} feed @param {string} check
+     */
+    probe(page, feed, check) {
+      const opened = pages.get(page);
+      if (!opened?.feeds.has(feed)) return false;
+      opened.send('ping', check);
+      return true;
+    },
     /** Whether any page's stream is open. */
     anyOpen: () => pages.size > 0,
     /**

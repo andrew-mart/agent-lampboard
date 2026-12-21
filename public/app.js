@@ -163,6 +163,8 @@ const updateNotice = createUpdateNotice();
 // Out of the viewer's reach — the computer is off — the page shows what it saved: the session list and the sessions'
 // feeds (view/offline-store.js); it reconnects by itself.
 const offline = openOfflineStore();
+const homeScreenApp = 'standalone' in navigator && navigator.standalone === true;
+const standalone = homeScreenApp || matchMedia('(display-mode: standalone)').matches;
 // The sessions' feeds over one stream of the page's own: a stream each would use up the few connections a browser opens
 // to the viewer once the page follows a few sessions at once (view/feed-hub.js).
 const feedHub = createFeedHub({
@@ -173,10 +175,21 @@ const feedHub = createFeedHub({
     return response?.ok === true;
   },
   retryMs: 2000,
-  onBackInSight: (listener) =>
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') listener();
-    }),
+  ...(standalone ? { foreground: { session: () => page.openId(), timeoutMs: 1500 } } : {}),
+  onBackInSight: (resume, hide) => {
+    const visibility = () => {
+      if (document.visibilityState === 'visible') resume();
+      else hide();
+    };
+    document.addEventListener('visibilitychange', visibility);
+    if (standalone) {
+      window.addEventListener('pagehide', hide);
+      window.addEventListener('pageshow', (event) => {
+        if (event.persisted) visibility();
+      });
+      window.addEventListener('online', visibility);
+    }
+  },
   now: () => Date.now(),
   // the viewer pings every 15 s
   silentMs: 25_000,
@@ -200,7 +213,6 @@ const connection = createConnection((online) => {
 // In the iPhone's home-screen app another session takes the place of the one shown, with no page to go back to: the
 // swipe from the left edge — Back there, which at times leaves the page frozen under a picture of the one before — is
 // the page's own, and opens the session list.
-const homeScreenApp = 'standalone' in navigator && navigator.standalone === true;
 const pages = homeScreenApp ? 'replaced' : 'kept';
 const drawers = createDrawers({ root: document.documentElement, backdrop: byId('drawer-backdrop', HTMLElement), history, pages });
 // a session or a herdr row chosen in the list makes way for it, the one shown too
@@ -483,6 +495,26 @@ function createPage() {
   /** Where the reader left each session opened in this tab: coming back returns there. */
   /** @type {Map<string, import('./view/session-view.js').ReadingPlace>} */
   const places = new Map();
+  if (standalone) {
+    // The phone may discard the entire page while it is away. Restore only the conversation in the URL.
+    const key = 'viewer.readingPlace';
+    const opened = openedAt(location.hash);
+    const saved = keptJson(readStorage(key));
+    if (opened?.kind === 'session' && isRecord(saved) && saved.session === opened.id &&
+        typeof saved.id === 'string' && typeof saved.offset === 'number' && Number.isFinite(saved.offset)) {
+      places.set(opened.id, { kind: 'message', id: saved.id, offset: saved.offset });
+    }
+    const remember = () => {
+      if (current === undefined) return;
+      writeStorage(key, JSON.stringify({ session: current.id, ...current.place() }));
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') remember();
+    });
+    window.addEventListener('pagehide', () => {
+      if (document.visibilityState === 'visible') remember();
+    });
+  }
   const rewindDialog = createRewindDialog({ onDone: (reply) => current?.rewound(reply) });
   /** The phrases sent most, the same for every tab's box: kept here, the viewer asked again when a prompt is sent. */
   const phraseCount = createPhraseCount(readPhrases);

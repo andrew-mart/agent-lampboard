@@ -764,6 +764,7 @@ async function handleWrite(deps, url, request, response) {
   if (url.pathname === '/api/workspace/show') return hideWorkspace(deps, body, 'show', response);
   if (url.pathname === '/api/herdr/hide') return hidePane(deps, body, response);
   if (url.pathname === '/api/feeds/watch') return watchFeed(deps, body, response);
+  if (url.pathname === '/api/feeds/probe') return probeFeed(deps, body, response);
   if (url.pathname === '/api/feeds/unwatch') return unwatchFeed(deps, body, response);
   if (url.pathname === '/api/herdr/show') return sendJson(response, await deps.herdrView.showHidden());
   if (url.pathname === '/api/open-in-editor') return openFile(deps, body, response);
@@ -1583,6 +1584,19 @@ async function watchFeed(deps, body, response) {
     .catch((error) => console.error(`The feed of session ${id} for page ${page} failed`, error))
     .finally(following.done);
   return sendJson(response, { ok: true });
+}
+
+/** @param {Deps} deps @param {unknown} body @param {http.ServerResponse} response */
+function probeFeed(deps, body, response) {
+  const page = isRecord(body) ? feedNameOf(body.page) : undefined;
+  const feed = isRecord(body) ? feedNameOf(body.feed) : undefined;
+  const check = isRecord(body) ? feedNameOf(body.check) : undefined;
+  if (page === undefined || feed === undefined || check === undefined) {
+    response.writeHead(400).end('Bad feed check');
+    return;
+  }
+  const ok = deps.feeds.probe(page, feed, check);
+  return sendJson(response, { ok }, ok ? 200 : 404);
 }
 
 /**

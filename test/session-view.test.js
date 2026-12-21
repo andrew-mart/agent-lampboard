@@ -823,6 +823,25 @@ test('mountSession_Should_ReadSessionAnew_When_ItsCopyIsOutOfStepWithViewer', as
   assert.deepEqual({ firstLetGo: source.letGo, from: anew.from, after: seen().prompts }, { firstLetGo: true, from: undefined, after: ['Question', 'Next question'] });
 });
 
+test('a session that has resumed cancels the fallback retry for the old connection', async (t) => {
+  const { source, feeds, seen } = await mounted(t, undefined);
+  const first = [prompt('u1', 'First')];
+  source.emit('open');
+  source.emit('entries', first);
+  source.emit('cursor', cursor('t1', first));
+  source.emit('ready');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  source.closed = () => true;
+  source.emit('error');
+  source.closed = () => false;
+  source.emit('open', { resumed: true });
+  source.emit('entries', [prompt('u2', 'Second')]);
+  source.emit('ready');
+  t.mock.timers.tick(30_000);
+  assert.equal(feeds.length, 1);
+  assert.deepEqual(seen().prompts, ['First', 'Second']);
+});
+
 // The stream reconnected: the feed goes on from its copy, nothing sent again; reconnected while entries past the last
 // token are held — they would come twice — it starts over and the session comes whole, no entry twice either
 test('mountSession_Should_GoOnAfterReconnect_FromItsCopy_OrStartOverWithEntriesPastToken', async (t) => {

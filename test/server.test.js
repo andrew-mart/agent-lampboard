@@ -984,6 +984,25 @@ test('stream_Should_SendExistingEntriesThenLinesAppendedLater', async (t) => {
  */
 const nextWithin = (next, ms) => Promise.race([next(), new Promise((resolve) => setTimeout(() => resolve('none'), ms))]);
 
+test('a foreground check echoes on the subscribed stream and rejects a missing feed', async (t) => {
+  const { base, port } = await withServer(t);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const response = await fetch(base + '/api/feeds?page=phone', { signal: controller.signal });
+  assert.ok(response.body);
+  const next = sseEvents(response.body);
+  const target = { page: 'phone', feed: 'f1' };
+  const probe = JSON.stringify({ ...target, check: 'back1' });
+  await post(port, '/api/feeds/watch', pageHeaders(port), JSON.stringify({ ...target, session: sessionId }));
+  assert.equal((await next()).event, 'entries');
+  assert.equal((await next()).event, 'ready');
+  assert.equal((await post(port, '/api/feeds/probe', pageHeaders(port), probe)).status, 200);
+  assert.deepEqual(await nextWithin(next, 1500), { event: 'ping', data: 'back1' });
+  await post(port, '/api/feeds/unwatch', pageHeaders(port), JSON.stringify(target));
+  assert.equal((await post(port, '/api/feeds/probe', pageHeaders(port), probe)).status, 404);
+  assert.equal((await post(port, '/api/feeds/probe', pageHeaders(port), JSON.stringify(target))).status, 400);
+});
+
 // A page follows several sessions over one stream — one connection, where a stream each would use up the few a browser
 // opens to the viewer: each feed's events come marked with the page's name for it; a feed let go of hears no more; a feed
 // of a page whose stream is not open is refused

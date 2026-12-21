@@ -28,13 +28,13 @@ const open = 1;
 const closed = 2;
 
 /**
- * @param {{ page: string, connect: (url: string) => SourceLike, post: (path: string, body: Record<string, unknown>) => Promise<boolean>, retryMs: number, onBackInSight: (listener: () => void) => void, now: () => number, silentMs: number }} parts
+ * @param {{ page: string, connect: (url: string) => SourceLike, post: (path: string, body: Record<string, unknown>) => Promise<boolean>, retryMs: number, onBackInSight: (resume: () => void, hide: () => void) => void, now: () => number, silentMs: number, foreground?: { session: () => string | undefined, timeoutMs: number } }} parts
  *   — page: the page's name for itself; connect: opens an EventSource; post: asks the viewer, whether it agreed;
  *   retryMs: how long after a refused feed the stream is opened anew; onBackInSight: tells when the page comes back
  *   into sight; now: the page's clock; silentMs: how long a stream that hears nothing is taken for gone — longer than
- *   the viewer's pings come apart
+ *   the viewer's pings come apart. A home-screen app also checks delivery to its foreground conversation.
  */
-export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now, silentMs }) {
+export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now, silentMs, foreground }) {
   /** The feeds followed, by their names. */
   /** @type {Map<string, { wanted: Wanted, listeners: Map<string, ((data: unknown) => void)[]> }>} */
   const feeds = new Map();
@@ -43,6 +43,14 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
   let source;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let reopening;
+  let checks = 0;
+  /** @type {{ feed: string, check: string, timer: ReturnType<typeof setTimeout> } | undefined} */
+  let pending;
+  const cancelCheck = () => {
+    if (pending === undefined) return;
+    clearTimeout(pending.timer);
+    pending = undefined;
+  };
   /** When the stream last told anything, a ping too. */
   let heardAt = now();
   /** Those told what changed of what the page shows (server/changes.js). */
@@ -50,8 +58,19 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
   const changeListeners = [];
   /** Whether the page's stream has opened before: opened again, what changed meanwhile went unheard. */
   let openedBefore = false;
+  // A watch reply can arrive after a replacement or a native reconnect of the same EventSource.
+  let generation = 0;
+  let interrupted = false;
   /** Whether the page needs its stream: a feed followed, or what changed listened for. */
   const needed = () => feeds.size > 0 || changeListeners.length > 0;
+  const activeFeed = () => {
+    const id = foreground?.session();
+    if (id === undefined) return undefined;
+    for (const [name, { wanted }] of feeds) {
+      if (wanted.session === id && wanted.agent === undefined) return name;
+    }
+    return undefined;
+  };
 
   /** How many hold what the feeds are told now (hold); what they are told meanwhile, in order. */
   let holding = 0;
@@ -72,32 +91,46 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     if (feed === undefined) return;
     const { from, ...wanted } = feed.wanted;
     const token = from();
+    const requestedOn = generation;
     tell(name, 'open', { resumed: token !== undefined });
     void post('/api/feeds/watch', { page, feed: name, ...wanted, ...(token === undefined ? {} : { from: token }) }).then((agreed) => {
-      if (!agreed && feeds.has(name)) reopenSoon();
+      if (!agreed && requestedOn === generation && feeds.has(name)) reopenSoon();
     });
   };
   const reopenSoon = () => {
     if (reopening !== undefined) return;
-    reopening = setTimeout(() => {
-      reopening = undefined;
-      source?.close();
-      source = undefined;
-      if (needed()) stream();
-    }, retryMs);
+    reopening = setTimeout(replaceStream, retryMs);
+  };
+  const cancelRecovery = () => {
+    cancelCheck();
+    clearTimeout(reopening);
+    reopening = undefined;
   };
   /** The page's stream, opened if it is not. */
   const stream = () => {
     if (source !== undefined && source.readyState !== closed) return source;
+    cancelRecovery();
     const opened = connect(`/api/feeds?${new URLSearchParams({ page })}`);
+    generation++;
+    source = opened;
+    interrupted = false;
     heardAt = now();
-    opened.addEventListener('open', () => {
+    /** @param {string} type @param {(message: { data: string }) => void} receive */
+    const listen = (type, receive) => opened.addEventListener(type, (message) => {
+      if (source === opened) receive(message);
+    });
+    listen('open', () => {
+      generation++;
+      cancelRecovery();
+      interrupted = false;
       heardAt = now();
+      const active = activeFeed();
+      if (active !== undefined) ask(active);
       if (openedBefore) for (const listener of changeListeners) listener('all');
       openedBefore = true;
-      for (const name of feeds.keys()) ask(name);
+      for (const name of feeds.keys()) if (name !== active) ask(name);
     });
-    opened.addEventListener('changed', (message) => {
+    listen('changed', (message) => {
       heardAt = now();
       /** @type {unknown} */
       const told = JSON.parse(message.data);
@@ -105,29 +138,50 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
       const observed = told !== null && typeof told === 'object' && 'observed' in told && typeof told.observed === 'string' ? told.observed : undefined;
       for (const listener of changeListeners) listener(topics, observed);
     });
-    opened.addEventListener(pingEvent, () => {
+    listen(pingEvent, (message) => {
       heardAt = now();
+      if (pending && message.data === JSON.stringify(pending.check)) cancelCheck();
     });
-    opened.addEventListener('error', () => {
+    listen('error', () => {
+      interrupted = true;
       for (const name of feeds.keys()) tell(name, 'error', null);
     });
     for (const event of feedEvents) {
-      opened.addEventListener(event, (message) => {
+      listen(event, (message) => {
         heardAt = now();
         /** @type {unknown} */
         const told = JSON.parse(message.data);
         if (told !== null && typeof told === 'object' && 'feed' in told && typeof told.feed === 'string' && 'data' in told) tell(told.feed, event, told.data);
       });
     }
-    source = opened;
     return opened;
   };
-  onBackInSight(() => {
-    if (source === undefined || now() - heardAt <= silentMs) return;
-    source.close();
+  function replaceStream() {
+    cancelRecovery();
+    source?.close();
     source = undefined;
-    for (const name of feeds.keys()) tell(name, 'error', null);
     if (needed()) stream();
+  }
+  const reconnect = () => {
+    replaceStream();
+    for (const name of feeds.keys()) tell(name, 'error', null);
+  };
+  const resume = () => {
+    if (source === undefined || !needed()) return;
+    const stalled = foreground !== undefined && interrupted && source.readyState !== open;
+    if (source.readyState === closed || now() - heardAt > silentMs || stalled) return reconnect();
+    const feed = activeFeed();
+    if (foreground === undefined || feed === undefined || pending || source.readyState !== open) return;
+    // Queued heartbeats can arrive after the phone wakes. Only a new echo confirms delivery.
+    const check = String(++checks);
+    pending = { feed, check, timer: setTimeout(reconnect, foreground.timeoutMs) };
+    void post('/api/feeds/probe', { page, feed, check }).then((ok) => {
+      if (!ok && pending?.check === check) reconnect();
+    });
+  };
+  onBackInSight(resume, () => {
+    interrupted = true;
+    cancelCheck();
   });
 
   return {
@@ -180,6 +234,7 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
         },
         close() {
           if (!feeds.delete(name)) return;
+          if (pending?.feed === name) cancelCheck();
           void post('/api/feeds/unwatch', { page, feed: name });
         },
         closed: () => source === undefined || source.readyState === closed,
