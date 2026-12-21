@@ -24,7 +24,7 @@ import { isRecord, text } from './narrow.js';
  * The /api/queue/back reply: the messages waiting in the agent's queue, taken out of its terminal for the page's box.
  * empty — nothing waits in the queue; box-not-empty — the terminal's box holds a draft; box-not-cleared — they came out
  * of the queue into the terminal's box and stay there.
- * @typedef {{ ok: true, text: string } | { ok: false, error: SendRefusal | 'box-not-empty' | 'box-not-cleared' }} TakeBackOutcome
+ * @typedef {{ ok: true, text: string } | { ok: false, error: SendRefusal | 'queue-changed' | 'box-not-cleared' }} TakeBackOutcome
  * @typedef {{ shown: boolean, enabled: boolean, canInterrupt: boolean, canReopen: boolean, placeholder: string, hint: string }} ComposerView
  *   canReopen: the session is not running — it can be opened again in herdr, where it ran
  * @typedef {'physical' | 'touch'} Keyboard
@@ -109,7 +109,7 @@ export function parseTakeBack(json) {
     const words = text(json.text);
     return words === undefined ? undefined : { ok: true, text: words };
   }
-  if (json.error === 'box-not-empty' || json.error === 'box-not-cleared') return { ok: false, error: json.error };
+  if (json.error === 'queue-changed' || json.error === 'box-not-cleared') return { ok: false, error: json.error };
   const outcome = parseOutcome(json);
   return outcome === undefined || outcome.ok ? undefined : outcome;
 }
@@ -135,6 +135,10 @@ export function parseArchiveReply(json) {
 export function takeBackMessage(refused, agent) {
   const name = agentNames[agent];
   switch (refused.error) {
+    case 'queue-changed':
+      return 'The Codex queue changed. Check the last message before editing it.';
+    case 'not-taken':
+      return `Could not verify the queued message. Check ${name}’s terminal before trying again.`;
     case 'empty':
       return `Nothing waits in ${name}’s queue now.`;
     case 'box-not-empty':

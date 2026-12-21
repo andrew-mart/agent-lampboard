@@ -427,6 +427,77 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   }
 
   /**
+   * Shift+Left returns only the last follow-up. Wait for it to leave the queue and appear in the
+   * empty prompt before moving it to the page. No submit key belongs to this operation.
+   * @param {Place} place
+   * @param {string | undefined} shown
+   * @param {readonly string[]} sent
+   * @returns {Promise<TakeBackOutcome>}
+   */
+  async function takeBackCodexQueue(place, shown, sent) {
+    if (!(await focusColumn(place))) return { ok: false, error: 'asking' };
+    const terminal = terminalOf(place);
+    const screen = await terminal.read();
+    const box = screen === undefined ? undefined : codexInputBox(screen);
+    if (screen === undefined || box === undefined || showsQueuedQuestion(screen)) return { ok: false, error: 'asking' };
+    if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
+    if (place.column !== 'side' && showsSideConversation(screen)) return { ok: false, error: 'side' };
+    if (box !== '' && !isCodexPlaceholder(box)) return { ok: false, error: 'box-not-empty' };
+    const queue = codexQueued(screen);
+    const last = queue.at(-1);
+    if (last === undefined) return { ok: false, error: 'empty' };
+    if (shown !== undefined && last !== shown) return { ok: false, error: 'queue-changed' };
+    if (/\[Pasted (?:text|Content) \d+ chars\]/.test(last)) return { ok: false, error: 'not-taken' };
+    const taken = await press(place, [['send-keys', 'shift+left']]);
+    if (!taken.ok) return taken;
+    const recalled = await readRecalledCodexPrompt(terminal, last, queue.length - 1);
+    if (recalled === undefined) return { ok: false, error: 'not-taken' };
+    // Undo soft wraps only when the whole recalled prompt agrees with one the page actually sent.
+    const words = codexQueueWords(recalled);
+    const text = sent.findLast((prompt) => codexQueueWords(prompt) === words) ?? recalled;
+    const cleared = await clearRecalledCodexPrompt(terminal, recalled, text);
+    return cleared ? { ok: true, text } : { ok: false, error: 'box-not-cleared' };
+  }
+
+  /**
+   * Reading the same prompt twice keeps a partial redraw or a terminal edit out of the page's box.
+   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {string} preview
+   * @param {number} remaining
+   */
+  async function readRecalledCodexPrompt(terminal, preview, remaining) {
+    /** @type {string | undefined} */
+    let previous;
+    const back = await settleOn(terminal, (ms) => delay(ms), (now) => {
+      const current = codexInputBox(now);
+      const stable = current === previous;
+      previous = current;
+      return stable && current !== undefined && matchesCodexPreview(current, preview) && codexQueued(now).length === remaining;
+    });
+    return back === undefined ? undefined : codexInputBox(back);
+  }
+
+  /**
+   * Backspacing a long prompt can take several seconds. Ctrl+U removes the preceding text on
+   * this line or the line break at its start. Soft wraps can only overestimate the key count.
+   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {string} recalled
+   * @param {string} text
+   */
+  async function clearRecalledCodexPrompt(terminal, recalled, text) {
+    if (recalled.length > eraseChunk) {
+      const lines = recalled.split('\n');
+      const strokes = lines.length - 1 + lines.filter((line) => line.length > 0).length;
+      await terminal.keys(...Array.from({ length: strokes }, () => 'ctrl+u'));
+    } else await takeOut(terminal, recalled, text);
+    const empty = await settleOn(terminal, (ms) => delay(ms), (now) => {
+      const left = codexInputBox(now);
+      return isCodexPlaceholder(left) || left === '';
+    });
+    return empty !== undefined;
+  }
+
+  /**
    * The message Codex queued last put into its turn under way, not left for the turn's end: Codex takes it back into its
    * box — shift+← — and Enter puts it in. Nothing queued — nothing to send.
    * @param {Place} place
@@ -743,16 +814,17 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
      * Claude Code's and agy's ↑ on an empty box puts every queued message into it, a line each — the turn under way goes
      * on — and backspaces clear it. The messages as the page sent them when the box holds the last it sent — the box
      * wraps a long line — else as the box shows them. Nothing queued, or a draft in the box: nothing is pressed — ↑ would
-     * bring back an old prompt, or move in the draft. Codex takes back its last alone (shift+←): its page offers no such.
+     * bring back an old prompt, or move in the draft. Codex takes back only its last follow-up with Shift+Left.
      * @param {string} sessionId
+     * @param {string} [preview] The Codex follow-up the page offered to edit.
      * @returns {Promise<TakeBackOutcome>}
      */
-    async takeBackQueue(sessionId) {
+    async takeBackQueue(sessionId, preview) {
       return inTurn(sessionId, async () => {
         const found = await target(sessionId);
         if (!found.ok) return found;
         const { place } = found;
-        if (place.agent === 'codex') return { ok: false, error: 'not-taken' };
+        if (place.agent === 'codex') return takeBackCodexQueue(place, preview, sentPrompts.get(sessionId) ?? []);
         const terminal = terminalOf(place);
         const screen = await terminal.read();
         const box = screen === undefined ? undefined : boxOf(place.agent, screen);
@@ -1042,6 +1114,24 @@ function codexStatus(place, screen) {
   if (showsSubagent(screen)) return 'subagent';
   if (place.column === 'side') return showsWorking(screen) ? 'busy' : 'idle';
   return showsSideConversation(screen) ? 'side' : place.status;
+}
+
+/** Keep literal punctuation, including ellipses, across soft wraps. @param {string} text */
+function codexQueueWords(text) {
+  return text.replace(/\s/g, '');
+}
+
+/**
+ * Codex shortens long follow-ups in the queue, then restores the full text in the prompt.
+ * @param {string} box
+ * @param {string} preview
+ */
+function matchesCodexPreview(box, preview) {
+  const expected = codexQueueWords(preview);
+  if (expected === '' || isCodexPlaceholder(box)) return false;
+  const actual = codexQueueWords(box);
+  if (actual === expected) return true;
+  return expected.endsWith('…') && expected.length > 1 && actual.length >= expected.length && actual.startsWith(expected.slice(0, -1));
 }
 
 /**

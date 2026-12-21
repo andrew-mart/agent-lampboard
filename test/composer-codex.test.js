@@ -254,28 +254,134 @@ test('send_Should_WaitForCodexsBox_WhileItDrawsItsScreenAnew', async () => {
   assert.deepEqual({ sent, keys: herdr.changes }, { sent: { ok: true, pane: 'w4:p1' }, keys: ['send-text w4:p1 Now the levels', 'send-keys w4:p1 enter'] });
 });
 
+/** @param {string[]} queue */
+const queuedHerdr = (queue) => {
+  const state = { queue, box: '' };
+  /** @type {string[]} */
+  const changes = [];
+  /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
+  const run = async (args) => {
+    const [, command, pane] = args;
+    const keys = args.slice(3);
+    if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'codex', pane_id: 'w4:p1' }] } }, text: '' };
+    const queued = state.queue.length === 0 ? [] : ['• Queued follow-up inputs', ...state.queue.map((input) => `  ↳ ${input.replaceAll('\n', '\n    ')}`), '    shift+← edit last queued message'];
+    if (command === 'read') return { ok: true, json: undefined, text: ['Working (7s • esc to interrupt)', ...queued, `› ${state.box === '' ? 'Ask Codex to do anything' : state.box}`, ...footer].join('\n') };
+    if (keys.includes('shift+left')) state.box = state.queue.pop() ?? state.box;
+    if (command === 'send-text' || command === 'paste-text') state.box += keys.join('');
+    if (keys.includes('tab')) {
+      state.queue.push(state.box);
+      state.box = '';
+    }
+    if (keys.includes('enter')) state.box = '';
+    for (const key of keys) {
+      if (key === 'ctrl+u') state.box = state.box.endsWith('\n') ? state.box.slice(0, -1) : state.box.slice(0, state.box.lastIndexOf('\n') + 1);
+    }
+    if (keys.includes('backspace')) state.box = state.box.slice(0, -keys.length);
+    changes.push(`${command} ${pane} ${keys.join(' ')}`);
+    return { ok: true, json: { result: { type: 'ok' } }, text: '' };
+  };
+  return { run, changes, state };
+};
+
+test('takeBackQueue_Should_ReturnOnlyTheLastCodexFollowUpForEditing', async () => {
+  const terminal = queuedHerdr(['Earlier follow-up', 'Check this?\nhttps://example.org/item']);
+  const composer = createComposer({ readRecords: async () => [], herdr: terminal.run, codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: true }) });
+
+  const result = await composer.takeBackQueue(thread);
+
+  assert.deepEqual(result, { ok: true, text: 'Check this?\nhttps://example.org/item' });
+  assert.deepEqual(terminal.state, { queue: ['Earlier follow-up'], box: '' });
+  assert.deepEqual(terminal.changes.filter((change) => !change.includes('backspace')), ['send-keys w4:p1 shift+left']);
+});
+
+test('takeBackQueue_Should_RestoreTheExactPromptBehindAShortCodexPreviewAndSoftWraps', async () => {
+  const prompt = 'Check this?\n\nMore detail on the first change.\nAnd cover it.';
+  const terminal = queuedHerdr(['Earlier']);
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: true }),
+    herdr: async (args) => {
+      const reply = await terminal.run(args);
+      if (args.includes('shift+left')) terminal.state.box = 'Check this?\n\nMore detail on the\nfirst change.\nAnd cover it.';
+      return reply;
+    },
+  });
+  assert.equal((await composer.send(thread, prompt)).ok, true);
+  terminal.state.queue[1] = 'Check this?\n\nMore detail\n…';
+
+  const result = await composer.takeBackQueue(thread, 'Check this? More detail …');
+
+  assert.deepEqual(result, { ok: true, text: prompt });
+  assert.deepEqual(terminal.state, { queue: ['Earlier'], box: '' });
+});
+
+test('takeBackQueue_Should_HandleLongCodexMessagesOnASlowTerminal', async () => {
+  const prompt = 'Instructions\n\n' + 'Long follow-up with more detail. '.repeat(22) + 'End';
+  const terminal = queuedHerdr([prompt]);
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: true }),
+    // Hundreds of individual backspaces take longer to reach this terminal than the request lasts.
+    herdr: async (args) => args.includes('backspace') ? { ok: true, text: '', json: { result: { type: 'ok' } } } : terminal.run(args),
+  });
+
+  const result = await composer.takeBackQueue(thread);
+
+  assert.deepEqual(result, { ok: true, text: prompt });
+  assert.deepEqual(terminal.state, { queue: [], box: '' });
+});
+
+test('takeBackQueue_Should_LeaveAChangedCodexDraftInTheTerminal', async () => {
+  const terminal = queuedHerdr(['The original']);
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: true }),
+    herdr: async (args) => {
+      const reply = await terminal.run(args);
+      if (args[1] === 'read' && terminal.state.box === 'The original') terminal.state.box = 'Edited in the terminal';
+      return reply;
+    },
+  });
+
+  const result = await composer.takeBackQueue(thread);
+
+  assert.equal(result.ok, false);
+  assert.deepEqual(terminal.changes, ['send-keys w4:p1 shift+left']);
+  assert.equal(terminal.state.box, 'Edited in the terminal');
+});
+
+test('takeBackQueue_Should_KeepAnEllipsisTypedAtTheEndOfACodexMessage', async () => {
+  const terminal = queuedHerdr(['Continue…']);
+  const composer = createComposer({ readRecords: async () => [], herdr: terminal.run, codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: true }) });
+  assert.deepEqual(await composer.takeBackQueue(thread), { ok: true, text: 'Continue…' });
+});
+
+test('takeBackQueue_Should_NotRemoveAPasteWhenCodexOnlyShowsAMarker', async () => {
+  const terminal = queuedHerdr(['[Pasted Content 3000 chars]']);
+  const composer = createComposer({ readRecords: async () => [], herdr: terminal.run, codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: true }) });
+
+  assert.equal((await composer.takeBackQueue(thread)).ok, false);
+  assert.deepEqual(terminal.changes, []);
+});
+
+test('takeBackQueue_Should_NotTouchADraftOrAnotherCodexFollowUpIfTheQueueChanged', async () => {
+  const place = /** @type {const} */ ({ found: 'pane', pane: 'w4:p1', working: true });
+  const changed = queuedHerdr(['Another message']);
+  const drafting = queuedHerdr(['Original']);
+  drafting.state.box = 'My terminal draft';
+  const empty = queuedHerdr([]);
+  const edit = (/** @type {ReturnType<typeof queuedHerdr>} */ terminal) =>
+    createComposer({ readRecords: async () => [], herdr: terminal.run, codexPlace: async () => place }).takeBackQueue(thread, 'Original');
+
+  assert.deepEqual(await edit(changed), { ok: false, error: 'queue-changed' });
+  assert.deepEqual(await edit(drafting), { ok: false, error: 'box-not-empty' });
+  assert.deepEqual(await edit(empty), { ok: false, error: 'empty' });
+  assert.deepEqual([...changed.changes, ...drafting.changes, ...empty.changes], []);
+});
+
 // Sent now with nothing in the box, the message Codex queued last goes into its turn under way, not waiting for the turn
 // to end: Codex takes it back into its box — shift+← — and Enter puts it in. Nothing queued, nothing is pressed
 test('sendNow_Should_PutCodexsLastQueuedMessageIntoItsTurn_WhenBoxIsEmpty', async () => {
-  /** @param {string[]} queue */
-  const queuedHerdr = (queue) => {
-    const state = { queue, box: '' };
-    /** @type {string[]} */
-    const changes = [];
-    /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
-    const run = async (args) => {
-      const [, command, pane] = args;
-      const keys = args.slice(3);
-      if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'codex', pane_id: 'w4:p1' }] } }, text: '' };
-      const queued = state.queue.length === 0 ? [] : ['• Queued follow-up inputs', ...state.queue.map((input) => `  ↳ ${input}`), '    shift+← edit last queued message'];
-      if (command === 'read') return { ok: true, json: undefined, text: ['Working (7s • esc to interrupt)', ...queued, `› ${state.box === '' ? 'Ask Codex to do anything' : state.box}`, ...footer].join('\n') };
-      if (keys.includes('shift+left')) state.box = state.queue.pop() ?? state.box;
-      if (keys.includes('enter')) state.box = '';
-      changes.push(`${command} ${pane} ${keys.join(' ')}`);
-      return { ok: true, json: { result: { type: 'ok' } }, text: '' };
-    };
-    return { run, changes, state };
-  };
   const one = queuedHerdr(['Then update the docs.', 'And the changelog.']);
   const none = queuedHerdr([]);
   const place = /** @type {const} */ ({ found: 'pane', pane: 'w4:p1', working: true });

@@ -302,6 +302,8 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   // what Codex or agy queued to send next — Claude Code's queue shows in the feed
   const queuedAgent = agent === 'agy' ? 'agy' : 'Codex';
   const queuedList = h('ul', { className: 'composer-queued-items' });
+  /** @type {string | undefined} */
+  let lastQueued;
   const queued = h('section', { className: 'composer-queued', attrs: { hidden: '', 'aria-label': 'Queued' } }, [h('div', { className: 'composer-queued-note', text: `${queuedAgent} sends these next, once its turn is over.` }), queuedList]);
   /**
    * Queued messages sent now into the turn under way: the session's queue sent with nothing in the box — Codex takes
@@ -325,17 +327,25 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
    * there, or dropped (server/composer.js: takeBackQueue); not taken — why, under the box.
    */
   const takeBackQueue = () => {
-    void post('/api/queue/back', {}).then((json) => {
+    if (!enabled || sending || asking || !reachable || disposed || (agent === 'codex' && lastQueued === undefined)) return;
+    sending = true;
+    refreshButtons();
+    const request = agent === 'codex' && lastQueued !== undefined ? { shown: lastQueued } : {};
+    void post('/api/queue/back', request).then((json) => {
+      sending = false;
       const outcome = parseTakeBack(json);
       if (outcome?.ok === true) {
+        if (agent === 'codex') showQueued([]);
         say('', 'ok');
         fill(outcome.text);
       } else say(outcome === undefined ? 'The viewer server did not answer.' : takeBackMessage(outcome, agent), 'error');
+      refreshButtons();
       void refreshLive();
     });
   };
   /** @param {readonly string[]} items */
   const showQueued = (items) => {
+    lastQueued = items.at(-1);
     queued.hidden = items.length === 0;
     queuedList.replaceChildren(
       ...items.map((item, at) => {
@@ -344,9 +354,8 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
         const title = agent === 'agy' ? 'Send immediately into agy’s current turn' : 'Into Codex’s turn under way, not waiting for it to end';
         const now = h('button', { className: 'composer-queued-now', text: 'Send now', attrs: { type: 'button', title } });
         now.addEventListener('click', sendQueuedNow);
-        if (agent !== 'agy') return h('li', {}, [words, now]);
-        // ↑ on agy's empty box takes its whole queue back: the button stands on its last row, beside Send now
-        const back = h('button', { className: 'composer-queued-edit', text: 'Edit', attrs: { type: 'button', title: 'Back into this box, to change or drop: agy takes its queue back from its terminal (↑ there)' } });
+        const editTitle = agent === 'codex' ? 'Edit the last queued message (Shift+← in an empty box)' : 'Back into this box, to change or drop: agy takes its queue back from its terminal (↑ there)';
+        const back = h('button', { className: 'composer-queued-edit', text: 'Edit', attrs: { type: 'button', title: editTitle } });
         back.addEventListener('click', takeBackQueue);
         return h('li', {}, [words, back, now]);
       }),
@@ -453,6 +462,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   };
   const refreshButtons = () => {
     const busySending = sending || attachments.preparing();
+    for (const button of queuedList.querySelectorAll('button')) button.disabled = !enabled || sending || asking || !reachable;
     send.disabled = !enabled || busySending || asking || (input.value.trim() === '' && attachments.images().length === 0);
     sendNowButton.disabled = send.disabled || !reachable;
     throughFile.disabled = send.disabled;
@@ -939,6 +949,13 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     if (event.key === 'Escape') event.stopPropagation();
     // the commands offered take ↑, ↓, Enter, Tab and Esc while they show
     if (commandMenu.key(event)) return;
+    // In a nonempty box Shift+Left still selects text.
+    if (agent === 'codex' && lastQueued !== undefined && input.value === '' && event.key === 'ArrowLeft' && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) takeBackQueue();
+      return;
+    }
     // Esc stops Claude — cancels what it asks — as it does in the terminal
     if (event.key === 'Escape' && stop()) {
       event.preventDefault();

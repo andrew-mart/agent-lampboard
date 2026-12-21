@@ -271,9 +271,10 @@ export function codexQueued(screen) {
   /** @type {string[]} */
   const queued = [];
   for (const line of lines.slice(top + 1)) {
+    if (line.trim() === '') continue;
     const input = /^\s*↳ (.*)$/.exec(line);
     if (input !== null) queued.push((input[1] ?? '').trim());
-    else if (/^ {4}\S/.test(line) && !/edit last queued message/.test(line) && queued.length > 0) queued[queued.length - 1] = `${queued.at(-1)} ${line.trim()}`;
+    else if (/^ {4,}\S/.test(line) && !/edit last queued message/.test(line) && queued.length > 0) queued[queued.length - 1] = `${queued.at(-1)} ${line.trim()}`;
     else break;
   }
   return queued;

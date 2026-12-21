@@ -92,6 +92,11 @@ test('codexQueued_Should_ReadFollowUpInputsCodexQueued', () => {
   assert.deepEqual([codexQueued(queued), codexQueued(queued.replace('• Queued follow-up inputs', '• Ran ls'))], [['Then reply with the single word queued.', 'And cover it with a test that sends a hundred requests'], []]);
 });
 
+test('A blank paragraph inside a Codex queue preview does not hide the last editable follow-up', () => {
+  const screen = ['• Queued follow-up inputs', '  ↳ Check this?', '', '    More detail', '    …', '  ↳ Last request', '    shift+← edit last queued message', '', '› Ask Codex to do anything', ...footer].join('\n');
+  assert.deepEqual(codexQueued(screen), ['Check this? More detail …', 'Last request']);
+});
+
 // A question Codex asks while it works — or with descriptions under its options, or with no options at all — is read as
 // a dialog: the counter at the top right of the question's first line left off, each option's indented description kept
 // with it, and ←/→ between several questions told from its footer; its free-text line is no prompt box

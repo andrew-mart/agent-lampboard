@@ -92,9 +92,9 @@ function fakeComposer(takenBack, refused) {
         calls.push(['sendNow', id, text]);
         return { ok: true, pane: 'w3D:p1' };
       },
-      /** @param {string} id @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>} */
-      takeBackQueue: async (id) => {
-        calls.push(['takeBackQueue', id]);
+      /** @param {string} id @param {string} [shown] @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>} */
+      takeBackQueue: async (id, shown) => {
+        calls.push(shown === undefined ? ['takeBackQueue', id] : ['takeBackQueue', id, shown]);
         return { ok: true, text: 'Check the limits' };
       },
       /** @param {string} id @returns {Promise<import('../public/model/composer.js').ArchiveReply>} */
@@ -2069,6 +2069,12 @@ test('queueBack_Should_TakeSessionsQueueBackForThePagesBox', async (t) => {
   const response = await post(port, '/api/queue/back', pageHeaders(port), JSON.stringify({ session: sessionId }));
 
   assert.deepEqual({ reply: JSON.parse(response.body), asked: calls.filter(([name]) => name === 'takeBackQueue') }, { reply: { ok: true, text: 'Check the limits' }, asked: [['takeBackQueue', sessionId]] });
+});
+
+test('queueBack_Should_PassTheCodexPreviewTheUserChoseToEdit', async (t) => {
+  const { port, calls } = await withServer(t);
+  await post(port, '/api/queue/back', pageHeaders(port), JSON.stringify({ session: sessionId, shown: 'Check the limits' }));
+  assert.deepEqual(calls.filter(([name]) => name === 'takeBackQueue'), [['takeBackQueue', sessionId, 'Check the limits']]);
 });
 
 // A Codex side conversation is archived from the page, as Codex archives it in its terminal
