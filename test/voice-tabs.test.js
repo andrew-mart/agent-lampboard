@@ -23,10 +23,11 @@ function browser(t, onChange) {
   /** @type {string[]} */
   const closed = [];
   function capture() {
-    const track = { enabled: true, stopped: false, addEventListener() {}, stop() { this.stopped = true; } };
+    const track = { label: 'Desk microphone', getSettings: () => ({ deviceId: 'desk' }), enabled: true, stopped: false, addEventListener() {}, stop() { this.stopped = true; } };
     return { getTracks: () => [track], getAudioTracks: () => [track], clone: capture };
   }
-  Object.defineProperty(window.navigator, 'mediaDevices', { value: { getUserMedia: async () => { captures++; return capture(); } }, configurable: true });
+  const devices = Object.assign(new window.EventTarget(), { getUserMedia: async () => { captures++; return capture(); } });
+  Object.defineProperty(window.navigator, 'mediaDevices', { value: devices, configurable: true });
   class Peer extends window.EventTarget {
     connectionState = 'new';
     localDescription = { sdp: 'offer' };
@@ -79,8 +80,90 @@ function browser(t, onChange) {
     await settled();
   };
   t.after(() => { view?.dispose(); window.dispatchEvent(new window.Event('pagehide')); window.document.body.replaceChildren(); });
-  return { voices, opened, closed, visit, press, tracks, captures: () => captures };
+  return { voices, opened, closed, visit, press, tracks, devices, captures: () => captures };
 }
+
+test('Desktop voice shows the captured microphone and default output even while muted', async (t) => {
+  const { voices, devices, visit, press, captures } = browser(t);
+  Object.assign(devices, { enumerateDevices: async () => [
+    { kind: 'audioinput', deviceId: 'default', label: 'Laptop microphone' },
+    { kind: 'audiooutput', deviceId: 'other', label: 'Monitor' },
+    { kind: 'audiooutput', deviceId: 'default', label: 'USB headphones' },
+  ] });
+  await visit('first');
+  await press('Start voice mode');
+  const names = () => [...voices.element.querySelectorAll('.voice-device')].map((node) => node.textContent);
+  assert.deepEqual(names(), ['Desk microphone', 'USB headphones']);
+  await press('Mute microphone');
+  assert.deepEqual(names(), ['Desk microphone', 'USB headphones']);
+  assert.equal(voices.element.querySelector('.voice-status')?.textContent, 'Microphone muted');
+  assert.equal(captures(), 1);
+});
+
+test('A phone call lists no devices until the viewport switches to desktop', async (t) => {
+  const { voices, devices, visit, press } = browser(t);
+  const mobile = Object.assign(new window.EventTarget(), { matches: true });
+  const original = globalThis.matchMedia;
+  Object.assign(globalThis, { matchMedia: () => mobile });
+  t.after(() => { globalThis.matchMedia = original; });
+  let queries = 0;
+  Object.assign(devices, { enumerateDevices: async () => { queries++; return []; } });
+  const visible = () => voices.element.querySelectorAll('.voice-devices:not([hidden]) .voice-device').length;
+  await visit('first');
+  await press('Start voice mode');
+  assert.deepEqual({ queries, labels: visible() }, { queries: 0, labels: 0 });
+  mobile.matches = false;
+  mobile.dispatchEvent(new window.Event('change'));
+  await settled();
+  assert.deepEqual({ queries, labels: visible() }, { queries: 1, labels: 2 });
+  mobile.matches = true;
+  mobile.dispatchEvent(new window.Event('change'));
+  assert.equal(visible(), 0);
+});
+
+test('Desktop voice follows the playback device and ignores an older device list and changes after End', async (t) => {
+  const { voices, devices, visit, press, captures } = browser(t);
+  let queries = 0;
+  let finish = () => {};
+  const previous = new Promise((resolve) => {
+    finish = () => resolve([{ kind: 'audiooutput', deviceId: 'usb', label: 'Old name' }]);
+  });
+  Object.assign(devices, { enumerateDevices: async () => ++queries === 1 ? previous : [
+    { kind: 'audiooutput', deviceId: 'default', label: 'Laptop speakers' },
+    { kind: 'audiooutput', deviceId: 'usb', label: 'Studio speakers' },
+  ] });
+  await visit('first');
+  await press('Start voice mode');
+  const playback = voices.element.querySelector('audio');
+  assert.ok(playback);
+  Object.defineProperty(playback, 'sinkId', { value: 'usb' });
+  devices.dispatchEvent(new window.Event('devicechange'));
+  await settled();
+  finish();
+  await settled();
+  assert.equal(voices.element.querySelector('.voice-device:last-child')?.textContent, 'Studio speakers');
+  assert.equal(captures(), 1);
+  await press('End voice mode');
+  devices.dispatchEvent(new window.Event('devicechange'));
+  assert.equal(queries, 2);
+  assert.equal(voices.element.querySelector('.voice-device'), null);
+});
+
+test('Returning to the call updates the default microphone and leaves an undisclosed output unnamed', async (t) => {
+  const { voices, devices, visit, press, tracks } = browser(t);
+  Object.assign(devices, { enumerateDevices: async () => [
+    { kind: 'audioinput', deviceId: 'default', label: 'Headset microphone' },
+    { kind: 'audiooutput', deviceId: 'unrelated', label: 'External monitor' },
+  ] });
+  await visit('first');
+  await press('Start voice mode');
+  const track = tracks.get('0');
+  assert.ok(track);
+  Object.assign(track, { getSettings: () => ({ deviceId: 'default' }) });
+  window.dispatchEvent(new window.Event('focus'));
+  await settled();
+  assert.deepEqual([...voices.element.querySelectorAll('.voice-device')].map((node) => node.textContent), ['Headset microphone', 'System default']);
+});
 
 test('A connected voice call survives visiting another Codex tab and coming back to its original chat', async (t) => {
   const { voices, visit, press, opened, closed, tracks } = browser(t);

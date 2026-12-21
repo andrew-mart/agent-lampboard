@@ -10,6 +10,64 @@ function control(label, glyph, className) {
   return h('button', { className, title: label, attrs: { type: 'button', 'aria-label': label } }, [icon(glyph)]);
 }
 
+/** @param {'Input' | 'Output'} kind @param {string} name */
+function deviceLabel(kind, name) {
+  const label = kind + ' · ' + name;
+  return h('span', { className: 'voice-device', title: label, attrs: { role: 'group', 'aria-label': label } }, [
+    icon(kind === 'Input' ? 'mic' : 'speaker'), h('span', { className: 'voice-device-name', text: name }),
+  ]);
+}
+
+/**
+ * An empty sinkId routes audio to the browser default. Other outputs can be visible even when
+ * the default is hidden, so only identify a speaker by its own id or the explicit default entry.
+ * @param {MediaStreamTrack} mic
+ * @param {HTMLAudioElement} audio
+ * @param {readonly MediaDeviceInfo[]} list
+ */
+function voiceDeviceNames(mic, audio, list) {
+  const source = mic.getSettings?.().deviceId;
+  const input = list.find((device) => device.kind === 'audioinput' && device.deviceId === source);
+  const sink = audio.sinkId || 'default';
+  const output = list.find((device) => device.kind === 'audiooutput' && device.deviceId === sink);
+  return {
+    input: input?.label || mic.label || 'Microphone',
+    output: output?.label || (sink === 'default' ? 'System default' : 'Selected output'),
+  };
+}
+
+/**
+ * @param {HTMLElement} element
+ * @param {MediaStreamTrack} mic
+ * @param {HTMLAudioElement} audio
+ * @param {AbortSignal} signal
+ */
+function watchVoiceDevices(element, mic, audio, signal) {
+  const mobile = matchMedia('(max-width: 820px), (pointer: coarse)');
+  const devices = window.navigator.mediaDevices;
+  let revision = 0;
+  const refresh = async () => {
+    const request = ++revision;
+    element.hidden = mobile.matches;
+    if (mobile.matches) return;
+    const list = devices.enumerateDevices ? await devices.enumerateDevices().catch(() => []) : [];
+    if (signal.aborted || request !== revision) return;
+    const names = voiceDeviceNames(mic, audio, list);
+    element.replaceChildren(deviceLabel('Input', names.input), deviceLabel('Output', names.output));
+  };
+  mobile.addEventListener?.('change', refresh);
+  devices.addEventListener?.('devicechange', refresh);
+  window.addEventListener('focus', refresh);
+  signal.addEventListener('abort', () => {
+    mobile.removeEventListener?.('change', refresh);
+    devices.removeEventListener?.('devicechange', refresh);
+    window.removeEventListener('focus', refresh);
+    element.replaceChildren();
+    element.hidden = true;
+  }, { once: true });
+  void refresh();
+}
+
 /**
  * Calls outlive the prompt boxes. The page keeps each connected panel and its audio element in place.
  * @param {(session: string) => string} [nameOf]
@@ -116,6 +174,7 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
   const play = h('button', { className: 'voice-play', text: 'Play audio', attrs: { type: 'button', hidden: '' } });
   const origin = h('a', { className: 'voice-origin', title: 'Return to the voice session', attrs: { href: '#/' + session } });
   const status = h('span', { className: 'voice-status', attrs: { role: 'status' } });
+  const deviceNames = h('span', { className: 'voice-devices', attrs: { hidden: '' } });
   const time = h('span', { className: 'voice-time' });
   const light = h('span', { className: 'voice-light' });
   const meter = h('span', { className: 'voice-meter', attrs: { role: 'meter', 'aria-label': 'Microphone level', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0', hidden: '' } });
@@ -127,7 +186,7 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
   }
   const audio = h('audio', { attrs: { autoplay: '', playsinline: '', hidden: '' } });
   const caption = h('div', { className: 'voice-caption', attrs: { hidden: '' } });
-  const panel = h('div', { className: 'voice-panel', attrs: { hidden: '' } }, [light, h('span', { className: 'voice-info' }, [origin, status]), meter, time, play, mute, end, audio, caption]);
+  const panel = h('div', { className: 'voice-panel', attrs: { hidden: '' } }, [light, h('span', { className: 'voice-info' }, [origin, status, deviceNames]), meter, time, play, mute, end, audio, caption]);
   /** @type {AbortController | undefined} */
   let current;
   /** @type {MediaStreamTrack | undefined} */
@@ -186,9 +245,10 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
 
   /** @param {AbortSignal} signal */
   function connected(signal) {
-    if (signal.aborted || !mute.disabled) return;
+    if (signal.aborted || !mute.disabled || !mic) return;
     mute.disabled = false;
     speak();
+    watchVoiceDevices(deviceNames, mic, audio, signal);
     const since = Date.now();
     const tick = () => {
       const seconds = Math.floor((Date.now() - since) / 1000);
