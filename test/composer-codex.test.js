@@ -283,6 +283,94 @@ const queuedHerdr = (queue) => {
   return { run, changes, state };
 };
 
+test('Clearing a busy Codex prompt removes only its multiline draft and leaves the queue alone', async () => {
+  const terminal = queuedHerdr(['Follow up later']);
+  terminal.state.box = 'Unsent first line\n\nFourth word\nLast part';
+  const composer = createComposer({ readRecords: async () => [], herdr: terminal.run, codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: true }) });
+  assert.deepEqual(await composer.clearInput(thread), { ok: true, cleared: true });
+  assert.deepEqual(terminal.state, { queue: ['Follow up later'], box: '' });
+  assert.ok(terminal.changes.every((change) => !/enter|esc|ctrl\+c|shift\+left|tab/.test(change)));
+  const pressed = terminal.changes.length;
+  assert.deepEqual(await composer.clearInput(thread), { ok: true, cleared: false });
+  assert.equal(terminal.changes.length, pressed);
+});
+
+test('Clearing a Codex draft also removes the text after a cursor in the middle', async () => {
+  const terminal = queuedHerdr([]);
+  terminal.state.box = 'Before cursor';
+  let suffix = ' after cursor\nOne more line';
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: false }),
+    herdr: async (args) => {
+      if (args[1] === 'read' && suffix) return { ok: true, json: undefined, text: codexScreen(terminal.state.box + suffix) };
+      if (args[1] === 'send-keys') {
+        for (const key of args.slice(3)) {
+          if (key === 'delete') suffix = suffix.slice(1);
+          if (key === 'ctrl+k') suffix = suffix.replace(/^[^\n]+|^\n/, '');
+        }
+      }
+      return terminal.run(args);
+    },
+  });
+  assert.deepEqual(await composer.clearInput(thread), { ok: true, cleared: true });
+  assert.equal(terminal.state.box + suffix, '');
+});
+
+test('Clearing a scrolled Codex draft also removes lines above the visible prompt', async () => {
+  const terminal = queuedHerdr(['Keep queued']);
+  terminal.state.box = 'Hidden one\nHidden two\nVisible three\nVisible four';
+  const composer = createComposer({
+    readRecords: async () => [], codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: true }),
+    herdr: async (args) => {
+      if (args[1] === 'read' && terminal.state.box.split('\n').length > 2) {
+        return { ok: true, json: undefined, text: codexScreen('Visible three                 ↑\n  Visible four') };
+      }
+      return terminal.run(args);
+    },
+  });
+  assert.deepEqual(await composer.clearInput(thread), { ok: true, cleared: true });
+  assert.deepEqual(terminal.state, { queue: ['Keep queued'], box: '' });
+});
+
+test('A changing draft, a question or a subagent never receives clear keys', async () => {
+  const place = /** @type {const} */ ({ found: 'pane', pane: 'w4:p1', working: true });
+  const changing = queuedHerdr([]);
+  changing.state.box = 'Old draft';
+  const composer = createComposer({
+    readRecords: async () => [], codexPlace: async () => place,
+    herdr: async (args) => {
+      const reply = await changing.run(args);
+      if (args[1] === 'read') changing.state.box = 'Changed from the keyboard';
+      return reply;
+    },
+  });
+  assert.deepEqual(await composer.clearInput(thread), { ok: false, error: 'input-changed' });
+  assert.deepEqual(changing.changes, []);
+  const question = fakeHerdr({ picker: ['• Queued follow-up inputs', '  ? 1 question', '  shift+← to answer', '', '› Draft', ...footer].join('\n') });
+  const subagent = fakeHerdr({ picker: [...subagentBanner, '› Draft', ...footer].join('\n') });
+  assert.deepEqual(await composerOf(place, question).clearInput(thread), { ok: false, error: 'asking' });
+  assert.deepEqual(await composerOf(place, subagent).clearInput(thread), { ok: false, error: 'subagent' });
+  assert.deepEqual([...question.changes, ...subagent.changes], []);
+});
+
+test('Clearing a failed paste revokes permission to resume over the same words later typed in the CLI', async () => {
+  const terminal = queuedHerdr([]);
+  const prompt = 'Can you check this?';
+  const composer = createComposer({
+    readRecords: async () => [], codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: false }),
+    herdr: async (args) => args[1] === 'send-text' && args[3] === prompt
+      ? terminal.run(['pane', 'send-text', 'w4:p1', 'Can you'])
+      : terminal.run(args),
+  });
+  assert.deepEqual(await composer.send(thread, prompt), { ok: false, error: 'partial-draft' });
+  assert.deepEqual(await composer.clearInput(thread), { ok: true, cleared: true });
+  terminal.state.box = 'Can you';
+  const before = terminal.changes.length;
+  assert.deepEqual(await composer.send(thread, prompt), { ok: false, error: 'box-not-empty' });
+  assert.equal(terminal.changes.length, before);
+});
+
 test('takeBackQueue_Should_ReturnOnlyTheLastCodexFollowUpForEditing', async () => {
   const terminal = queuedHerdr(['Earlier follow-up', 'Check this?\nhttps://example.org/item']);
   const composer = createComposer({ readRecords: async () => [], herdr: terminal.run, codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: true }) });

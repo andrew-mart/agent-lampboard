@@ -147,6 +147,11 @@ function isAsked(line) {
   return line !== undefined && line.trimStart().startsWith('/btw');
 }
 
+/** @param {string} screen */
+export function hasBtwPanel(screen) {
+  return panelOf(screen.split('\n')) !== undefined;
+}
+
 /**
  * The screen once a side panel left open over the prompt box — an answer read in the terminal, a side question the page
  * gave up on — is closed with Esc; with none open, Esc is not pressed: in the prompt box it would stop Claude's turn. A
@@ -157,7 +162,7 @@ function isAsked(line) {
  */
 export async function withPanelClosed(terminal, wait) {
   const screen = await terminal.read();
-  if (screen === undefined || panelOf(screen.split('\n')) === undefined) return screen;
+  if (screen === undefined || !hasBtwPanel(screen)) return screen;
   await terminal.keys('esc');
   return settleOn(terminal, wait, (next) => inputBox(next) !== undefined);
 }

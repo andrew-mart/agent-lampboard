@@ -161,7 +161,7 @@ const agentIdPattern = /^[0-9a-z]{1,64}$/i;
 const paneIdPattern = /^[\w:-]{1,40}$/;
 
 /**
- * @typedef {{ liveState: (sessionId: string) => Promise<import('./composer.js').LiveState>, send: (sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>, sendNow: (sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>, interrupt: (sessionId: string) => Promise<import('./composer.js').StopReply>, archiveSide: (sessionId: string) => Promise<import('../public/model/composer.js').ArchiveReply>, takeBackQueue: (sessionId: string, shown?: string) => Promise<import('../public/model/composer.js').TakeBackOutcome>, rewind: (sessionId: string, request: import('./composer.js').RewindRequest) => Promise<import('./composer.js').RewindReply>, btw: (sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>, resumeBtw: (sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>, answer: (sessionId: string, steps: readonly import('../public/model/dialog.js').DialogStep[], shown: string, sentPrompts: () => Promise<readonly string[]>) => Promise<import('../public/model/dialog.js').DialogReply> }} Composer
+ * @typedef {{ liveState: (sessionId: string) => Promise<import('./composer.js').LiveState>, send: (sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>, sendNow: (sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>, interrupt: (sessionId: string) => Promise<import('./composer.js').StopReply>, archiveSide: (sessionId: string) => Promise<import('../public/model/composer.js').ArchiveReply>, clearInput: (sessionId: string) => Promise<import('../public/model/composer.js').ClearInputOutcome>, takeBackQueue: (sessionId: string, shown?: string) => Promise<import('../public/model/composer.js').TakeBackOutcome>, rewind: (sessionId: string, request: import('./composer.js').RewindRequest) => Promise<import('./composer.js').RewindReply>, btw: (sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>, resumeBtw: (sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>, answer: (sessionId: string, steps: readonly import('../public/model/dialog.js').DialogStep[], shown: string, sentPrompts: () => Promise<readonly string[]>) => Promise<import('../public/model/dialog.js').DialogReply> }} Composer
  * @typedef {{ name: string, version: string }} About
  * @typedef {() => Promise<import('../public/model/usage.js').Usage | undefined>} ReadUsage — none until Claude Code has read it
  * @typedef {(sessionId: string) => Promise<import('../public/model/session-status.js').SessionStatus | undefined>} ReadSessionStatus
@@ -823,6 +823,8 @@ async function handleWrite(deps, url, request, response) {
     }
     case '/api/interrupt':
       return stop(deps, sessionId, response);
+    case '/api/input/clear':
+      return sendJson(response, await deps.composer.clearInput(sessionId));
     // a Codex side conversation archived, as Codex archives it (composer.js: archiveSide)
     case '/api/side/archive':
       return sendJson(response, await deps.composer.archiveSide(sessionId));

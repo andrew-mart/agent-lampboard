@@ -312,10 +312,33 @@ function queueingAgy({ typedThere = [], draft = '' } = {}) {
   return { run, pressed, left: () => ({ box, queue }) };
 }
 
+test('Clearing CLI input refuses an agy side answer above a draft', async () => {
+  const overlay = [' ┃ /btw Question', ' ┃', ' ┃   Answer', ' ┃ Tab to expand · Enter/Esc to dismiss'];
+  const terminal = fakeHerdr();
+  const read = terminal.run;
+  terminal.run = async (args) => args[1] === 'read'
+    ? { ok: true, json: undefined, text: [...overlay, rule, '> Keep this', rule, '? for shortcuts'].join('\n') }
+    : read(args);
+  const result = await composerOf({ found: 'pane', pane: 'w2:p1', working: false }, terminal).clearInput(conversation);
+  assert.deepEqual(result, { ok: false, error: 'asking' });
+  assert.deepEqual(terminal.changes, []);
+});
+
+test('Clearing the agy input removes the draft without taking back queued messages', async () => {
+  const agy = queueingAgy({ typedThere: ['Next'], draft: 'Partial message' });
+  const composer = createComposer({
+    readRecords: async () => [], herdr: agy.run, codexPlace: async () => ({ found: 'none' }),
+    agyPlace: async () => ({ found: 'pane', pane: 'w2:p1', working: true }),
+  });
+  assert.deepEqual(await composer.clearInput(conversation), { ok: true, cleared: true });
+  assert.deepEqual(agy.left(), { box: '', queue: ['Next'] });
+});
+
 // What waits in agy's queue comes back out of its terminal for the page's box, to be changed or dropped there: ↑ on its
 // empty box puts the queued messages into it and backspaces clear it, the turn under way going on. They come back as the
 // page sent them — a long one whole, though the box wraps it — and one queued in the terminal as its box shows it.
 // Nothing queued, or a draft in its box: nothing is pressed — ↑ would bring back an old prompt, or move in the draft
+
 test('takeBackQueue_Should_TakeAgyQueuedMessagesOutOfItsTerminal_AsThePageSentThem', async () => {
   const busy = /** @type {const} */ ({ found: 'pane', pane: 'w2:p1', working: true });
   /** @param {ReturnType<typeof queueingAgy>} agy */

@@ -1322,8 +1322,6 @@ function createPage() {
     // a Codex thread's side conversation open beside it, a side conversation's thread — and Archive (side-buttons.js)
     const sides = sideButtons(id, { go: (target) => address.go(`#/${target}`), archive: () => archiveSide(id), titleOf: (session) => sessions.find((one) => one.id === session)?.title });
     const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, sides.archive, fileManager])];
-    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [...sidebarHead.menuItems(), labelled(vscode)], chips: sides.chips, details: [restart.row, effort.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
-    headerRef = header;
     const outlineElement = h('aside', { className: 'outline', attrs: { 'aria-label': 'Outline' } });
     const outline = createOutline({
       element: outlineElement,
@@ -1554,6 +1552,8 @@ function createPage() {
         return { workspace: place.workspace, tab: place.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined, runningNow: runningNow === undefined ? undefined : { id: runningNow.id, title: info?.title ?? 'a new conversation', agent: info?.agent ?? 'claude' } };
       },
     });
+    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [...sidebarHead.menuItems(), labelled(vscode), labelled(composer.clearCli)], chips: sides.chips, details: [restart.row, effort.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
+    headerRef = header;
     const tasks = createTasksView({
       sessionId: id,
       // the list asked with the tag of its last reply: the same list again comes back as 304, nothing in it

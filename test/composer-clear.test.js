@@ -66,6 +66,38 @@ test('composer_Should_OfferClear_OnlyWhileTheBoxHoldsText', async (t) => {
   assert.deepEqual({ empty, typed, cleared: clear.hidden }, { empty: true, typed: false, cleared: true });
 });
 
+test('The Clear CLI input menu action targets the open session once and preserves the browser draft', async (t) => {
+  /** @type {unknown[]} */
+  const posts = [];
+  Object.assign(globalThis, {
+    matchMedia: () => ({ matches: false }),
+    requestAnimationFrame: (/** @type {() => void} */ callback) => setTimeout(callback, 0),
+    fetch: async (/** @type {string} */ path, /** @type {RequestInit} */ init) => {
+      if (init?.method === 'POST') {
+        posts.push([path, JSON.parse(String(init.body))]);
+        return new Response(JSON.stringify({ ok: true, cleared: true }));
+      }
+      return new Response(JSON.stringify({ state: 'live', status: 'busy', pane: 'w1:p1' }));
+    },
+  });
+  const composer = opened();
+  t.after(() => { composer.dispose(); window.localStorage.clear(); });
+  await settled();
+  const input = composer.element.querySelector('.composer-input');
+  assert.ok(input instanceof window.HTMLTextAreaElement);
+  input.value = 'Keep this draft';
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const button = composer.clearCli;
+  assert.ok(button instanceof window.HTMLButtonElement);
+  button.click();
+  button.click();
+  await settled();
+  assert.deepEqual(posts, [['/api/input/clear', { session: sessionId }]]);
+  assert.equal(input.value, 'Keep this draft');
+  assert.equal(window.localStorage.getItem('viewer.draft.' + sessionId), 'Keep this draft');
+  assert.match(composer.element.querySelector('.composer-status')?.textContent ?? '', /CLI input cleared/);
+});
+
 test('Voice is offered beside the prompt only in Codex and never captures audio on page load', async (t) => {
   let captures = 0;
   Object.assign(globalThis, {

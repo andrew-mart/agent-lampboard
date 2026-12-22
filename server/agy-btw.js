@@ -327,7 +327,7 @@ function parsePanelBlock(block, question) {
  * Whether any agy /btw overlay is currently drawn above the prompt box.
  * @param {string} screen
  */
-function hasAgyBtwPanel(screen) {
+export function hasAgyBtwPanel(screen) {
   const block = panelBlock(screen.split('\n'));
   return block !== undefined && (block.content[0] ?? '').trimStart().startsWith('/btw');
 }

@@ -58,6 +58,7 @@ function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst
       focus = focus === 'main' ? 'side' : 'main';
     }
     if (command === 'send-keys' && keys.includes('esc')) stops.push(`esc@${focus}`);
+    if (command === 'send-keys' && keys.includes('ctrl+u')) boxes[focus] = '';
     if (command === 'send-keys' && keys.includes('ctrl+c') && open && focus === 'side') archiving = 'asked';
     if (command === 'send-keys' && keys.includes('right') && archiving === 'asked') archiving = 'archive';
     if (command === 'send-keys' && keys.includes('enter') && archiving !== 'none') {
@@ -95,9 +96,20 @@ const composerOf = (herdr, toggle) =>
     codexPlace: async (id) => (id === thread ? { found: 'pane', pane: 'w4:p1', working: false } : id === side ? { found: 'pane', pane: 'w4:p1', working: false, column: 'side' } : { found: 'none' }),
   });
 
+test('Clearing a Codex side conversation leaves the main prompt and the current turn untouched', async () => {
+  const herdr = splitCodex({ focus: 'main', toggle: 'keys', sideWorking: true });
+  herdr.boxes.main = 'Keep this';
+  herdr.boxes.side = 'Clear this';
+  const result = await composerOf(herdr, 'keys').clearInput(side);
+  assert.deepEqual({ result, boxes: herdr.boxes, stops: herdr.stops, sent: herdr.sent }, {
+    result: { ok: true, cleared: true }, boxes: { main: 'Keep this', side: '' }, stops: [], sent: { main: [], side: [] },
+  });
+});
+
 // With a side conversation open beside the thread, a prompt for the thread goes into the thread's box — the keys moved
 // there first when they went to the side conversation's — and one for the side conversation into its box: each sent
 // where it is meant, the other box left alone
+
 test('send_Should_SendIntoThreadOrSideConversation_MovingTheKeysToItsBoxFirst', async () => {
   const fromSide = splitCodex({ focus: 'side', toggle: 'keys' });
   const toMain = await composerOf(fromSide, 'keys').send(thread, 'Which month do tomatoes ripen?');

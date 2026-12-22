@@ -9,9 +9,9 @@
 //   herdr pane send-text / send-keys → the text and Enter, as if the user typed them
 import { setTimeout as delay } from 'node:timers/promises';
 import { agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
-import { driveAgyBtw, readAgyBtw, withAgyBtwClosed } from './agy-btw.js';
+import { driveAgyBtw, hasAgyBtwPanel, readAgyBtw, withAgyBtwClosed } from './agy-btw.js';
 import { driveAgyRewind } from './agy-rewind.js';
-import { driveBtw, readBtw, withPanelClosed } from './btw.js';
+import { driveBtw, hasBtwPanel, readBtw, withPanelClosed } from './btw.js';
 import { holdsQueued, inputBox, plainScreen, settleOn, settleWhileChanging, settleWithin, squash, stepMs } from './claude-screen.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { driveCodexRewind } from './codex-rewind.js';
@@ -367,24 +367,29 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    * conversation beside the thread and the keys go to the other: Ctrl+/ — or the key Codex names for it — and a wait for
    * Codex to draw its rules about that box. A screen with no side conversation takes the thread's keys as it is.
    * @param {Place} place
-   * @returns {Promise<boolean>} — whether the keys go to the place's box
+   * @returns {Promise<string | undefined>} — the column that will receive the keys
    */
-  async function focusColumn(place) {
+  async function focusCodexScreen(place) {
     const read = () => columnsOf(place.pane);
     const wanted = place.column ?? 'main';
     const now = await read();
-    if (now === undefined) return false;
-    if (now.side === undefined) return wanted === 'main';
-    if (now.focus === wanted) return true;
+    if (now === undefined) return undefined;
+    if (now.side === undefined) return wanted === 'main' ? now.main : undefined;
+    if (now.focus === wanted) return now[wanted];
     const key = /(\S+) to switch|(\S+) for side/.exec(`${now.side}\n${now.main}`)?.slice(1).find((name) => name !== undefined) ?? 'ctrl+/';
     const pressed = key === 'ctrl+/' && codexSideToggle === 'win32' ? await herdr(['pane', 'send-text', place.pane, win32CtrlSlash]) : await herdr(['pane', 'send-keys', place.pane, key]);
-    if (!succeeded(pressed)) return false;
+    if (!succeeded(pressed)) return undefined;
     for (let look = 0; look < enterLooks; look++) {
       const after = await read();
-      if (after?.focus === wanted) return true;
+      if (after?.focus === wanted) return after[wanted];
       await delay(stepMs);
     }
-    return false;
+    return undefined;
+  }
+
+  /** @param {Place} place */
+  async function focusColumn(place) {
+    return (await focusCodexScreen(place)) !== undefined;
   }
 
   /**
@@ -486,9 +491,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    */
   async function clearRecalledCodexPrompt(terminal, recalled, text) {
     if (recalled.length > eraseChunk) {
-      const lines = recalled.split('\n');
-      const strokes = lines.length - 1 + lines.filter((line) => line.length > 0).length;
-      await terminal.keys(...Array.from({ length: strokes }, () => 'ctrl+u'));
+      await terminal.keys(...lineEraseKeys(recalled, 'ctrl+u'));
     } else await takeOut(terminal, recalled, text);
     const empty = await settleOn(terminal, (ms) => delay(ms), (now) => {
       const left = codexInputBox(now);
@@ -544,13 +547,59 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   }
 
   /**
-   * Backspaces, a chunk at a time.
+   * Erase characters in bounded batches.
    * @param {import('./claude-screen.js').Terminal} terminal
    * @param {number} count
+   * @param {'backspace' | 'delete'} [key]
    */
-  async function erase(terminal, count) {
-    const keys = Array.from({ length: count }, () => 'backspace');
-    for (let at = 0; at < keys.length; at += eraseChunk) await terminal.keys(...keys.slice(at, at + eraseChunk));
+  async function erase(terminal, count, key = 'backspace') {
+    const keys = Array.from({ length: count }, () => key);
+    for (let at = 0; at < keys.length; at += eraseChunk) {
+      if (!(await terminal.keys(...keys.slice(at, at + eraseChunk)))) return false;
+    }
+    return true;
+  }
+
+  /**
+   * The terminal cursor may be in the middle of the draft. Never press a submit or cancel key.
+   * @param {PaneAgent} agent
+   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {string} box
+   */
+  async function eraseInput(agent, terminal, box) {
+    if (agent === 'codex') return terminal.keys(...lineEraseKeys(box, 'ctrl+u'), ...lineEraseKeys(box, 'ctrl+k'));
+    const length = [...box].length;
+    return (await erase(terminal, length)) && erase(terminal, length, 'delete');
+  }
+
+  /**
+   * Only a scroll marker permits another pass over newly exposed lines. On each pass check
+   * the focused prompt twice, and stop if a dialog or a new edit takes its place.
+   * @param {Place} place
+   * @returns {Promise<import('../public/model/composer.js').ClearInputOutcome>}
+   */
+  async function clearTerminalInput(place) {
+    const terminal = terminalOf(place);
+    const screen = place.agent === 'claude' ? { ...terminal, read: () => styledScreenOf(place.pane) } : terminal;
+    const read = () => place.agent === 'codex' ? focusCodexScreen(place) : screen.read();
+    for (let pass = 0; pass < clearTries; pass++) {
+      const draft = editableInput(place, await read());
+      if (!draft.ok) return draft;
+      if (draft.box === '') return { ok: true, cleared: pass > 0 };
+      await delay(stepMs);
+      const check = editableInput(place, await read());
+      if (!check.ok) return check;
+      if (check.box !== draft.box) return { ok: false, error: 'input-changed' };
+      if (!(await eraseInput(place.agent, terminal, draft.box))) return { ok: false, error: 'send-failed' };
+      const scrolled = place.agent === 'codex' && / {2,}[↑↓]$/m.test(draft.box);
+      const empty = await settleWhileChanging(screen, (ms) => delay(ms), (now) => {
+        const left = editableInput(place, now);
+        return left.ok && left.box === '';
+      }, (now) => boxOf(place.agent, now), { still: scrolled ? 4 : enterLooks, most: 40 });
+      if (empty !== undefined) return { ok: true, cleared: true };
+      if (!scrolled) break;
+    }
+    return { ok: false, error: 'box-not-cleared' };
   }
 
   /**
@@ -810,6 +859,19 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
       });
     },
     /**
+     * Clear the unsent draft in the session's terminal without submitting or interrupting a turn.
+     * @param {string} sessionId
+     * @returns {Promise<import('../public/model/composer.js').ClearInputOutcome>}
+     */
+    async clearInput(sessionId) {
+      return inTurn(sessionId, async () => {
+        interruptedPastes.delete(sessionId);
+        const found = await target(sessionId);
+        if (!found.ok) return found;
+        return clearTerminalInput(found.place);
+      });
+    },
+    /**
      * What waits in the agent's queue taken back out of its terminal for the page's box — to be changed there, or dropped:
      * Claude Code's and agy's ↑ on an empty box puts every queued message into it, a line each — the turn under way goes
      * on — and backspaces clear it. The messages as the page sent them when the box holds the last it sent — the box
@@ -1062,6 +1124,39 @@ function textCommand(agent, text) {
     default:
       throw new Error(`No such agent in a pane: ${JSON.stringify(agent)}`);
   }
+}
+
+/**
+ * @param {Place} place
+ * @param {string | undefined} screen
+ * @returns {{ ok: true, box: string } | { ok: false, error: 'asking' | 'subagent' | 'side' }}
+ */
+function editableInput(place, screen) {
+  if (screen === undefined) return { ok: false, error: 'asking' };
+  const visible = place.agent === 'claude' ? plainScreen(screen) : screen;
+  if (dialogOf(place.agent, visible) !== undefined) return { ok: false, error: 'asking' };
+  if (place.agent === 'claude' && hasBtwPanel(visible)) return { ok: false, error: 'asking' };
+  if (place.agent === 'agy' && hasAgyBtwPanel(visible)) return { ok: false, error: 'asking' };
+  if (place.agent === 'claude' && holdsQueued(screen)) return { ok: true, box: '' };
+  if (place.agent === 'codex') {
+    if (showsQueuedQuestion(screen)) return { ok: false, error: 'asking' };
+    if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
+    if (place.column !== 'side' && showsSideConversation(screen)) return { ok: false, error: 'side' };
+  }
+  const box = boxOf(place.agent, visible);
+  if (box === undefined) return { ok: false, error: 'asking' };
+  return { ok: true, box: place.agent === 'codex' && isCodexPlaceholder(box) ? '' : box };
+}
+
+/**
+ * One stroke per nonempty line and one per line break.
+ * @param {string} box
+ * @param {'ctrl+u' | 'ctrl+k'} key
+ */
+function lineEraseKeys(box, key) {
+  const lines = box.split('\n');
+  const strokes = lines.length - 1 + lines.filter((line) => line.length > 0).length;
+  return Array.from({ length: strokes }, () => key);
 }
 
 /**

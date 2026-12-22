@@ -4,7 +4,7 @@
 // Claude Code waits for — its AskUserQuestion dialog — shows above the box too, and is answered from there (/api/dialog).
 // A command typed — a slash first — has the session's commands and skills offered over the box (command-menu.js).
 import { pollWhileShown } from './polling.js';
-import { askerNames, btwMessage, composerState, messagePlaceholder, outcomeMessage, parseBtwReply, parseTakeBack, takeBackMessage, parseHeldCut, parseLiveState, parseOutcome, parseStopOutcome, promptCutMessage, promptForBox, sideQuestionOf, stopMessage, withCommand, withPasted, withPoint } from '../model/composer.js';
+import { askerNames, btwMessage, clearInputMessage, parseClearInput, composerState, messagePlaceholder, outcomeMessage, parseBtwReply, parseTakeBack, takeBackMessage, parseHeldCut, parseLiveState, parseOutcome, parseStopOutcome, promptCutMessage, promptForBox, sideQuestionOf, stopMessage, withCommand, withPasted, withPoint } from '../model/composer.js';
 import { parseDialogReply } from '../model/dialog.js';
 import { parseNewTab } from '../model/herdr.js';
 import { defaultStallTimeoutMs, parseUploadReply, uploadImages, uploadProgressText } from '../model/image-upload.js';
@@ -125,7 +125,7 @@ const sentMs = 1600;
  *   row over the box (phrase-bar.js). onDialog: the terminal shows a dialog —
  *   a slash command sent may have opened it, /mcp, and it is written down only once the dialog does something, if ever;
  *   onAtPrompt: whether the agent is at its prompt now — idle and asking nothing, or closed — told as its state comes
- * @returns {{ element: HTMLElement, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, takeBackQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working;
+ * @returns {{ element: HTMLElement, clearCli: HTMLButtonElement, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, takeBackQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working;
  *   takeBackQueue: what waits in the agent's queue back into the box
  */
 export function createComposer(sessionId, { agent, focusBox, voices, placeOf, asides, attached = createAttachmentStore(), onTheWay = createSendingStore(), onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined, onSideOpened = () => undefined }) {
@@ -269,6 +269,21 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   // the box emptied at a press, its draft with it — where a phone has no Ctrl+A; the images attached stay
   const clear = h('button', { className: 'composer-clear', title: 'Clear the box', attrs: { type: 'button', 'aria-label': 'Clear the box' } }, [icon('cross')]);
   clear.addEventListener('click', () => setBox({ text: '', at: 0 }));
+  // The session menu acts on the terminal only. Keep the page's draft and attachments intact.
+  const clearCli = h('button', { className: 'icon-button head-clear-cli', title: 'Clear CLI input', attrs: { type: 'button', 'aria-label': 'Clear CLI input', disabled: '' } }, [icon('eraser')]);
+  clearCli.addEventListener('click', () => {
+    if (disposed || clearCli.disabled) return;
+    sending = true;
+    refreshButtons();
+    say('Clearing CLI input…', 'busy');
+    void post('/api/input/clear', {}).then((json) => {
+      sending = false;
+      if (disposed) return;
+      const result = parseClearInput(json);
+      say(result === undefined ? 'Could not confirm the result. Check the terminal.' : clearInputMessage(result), result?.ok ? 'ok' : 'error');
+      refreshButtons();
+    });
+  });
   // the text the whole width of the box, a row of its buttons under it: attach, paste and — on a phone — clear at its
   // start, setting aside, stop and send at its end, the phrases sent most between them
   const dock = agent === 'codex' ? voices ?? createVoiceDock() : undefined;
@@ -465,6 +480,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   };
   const refreshButtons = () => {
     const busySending = sending || attachments.preparing();
+    clearCli.disabled = !enabled || !reachable || sending || asking;
     for (const button of queuedList.querySelectorAll('button')) button.disabled = !enabled || sending || asking || !reachable;
     send.disabled = !enabled || busySending || asking || (input.value.trim() === '' && attachments.images().length === 0);
     sendNowButton.disabled = send.disabled || !reachable;
@@ -606,7 +622,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     reopen.title = runningNow === undefined ? 'A tab of the workspace it ran in, named as before; Claude Code resumes the session there' : 'A copy of its tab in the workspace; Claude Code resumes the session there';
   };
   /**
-   * @param {'/api/send' | '/api/interrupt' | '/api/btw' | '/api/dialog' | '/api/history/reopen' | '/api/cut-taken' | '/api/queue/back'} path
+   * @param {'/api/send' | '/api/interrupt' | '/api/input/clear' | '/api/btw' | '/api/dialog' | '/api/history/reopen' | '/api/cut-taken' | '/api/queue/back'} path
    * @param {{ text?: string, images?: readonly never[], uploads?: readonly string[], now?: true, id?: string, question?: string, resume?: true, steps?: readonly import('../model/dialog.js').DialogStep[], shown?: string }} payload — now: past
    *   Claude Code's queue; id: a prompt's, typed once however often it is sent; shown: the options of the dialog answered; resume: a side question's answer asked
    *   for again, the question not asked anew
@@ -1095,6 +1111,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   return {
     element,
     say,
+    clearCli,
     fill,
     stop,
     /**

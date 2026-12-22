@@ -92,6 +92,11 @@ function fakeComposer(takenBack, refused) {
         calls.push(['sendNow', id, text]);
         return { ok: true, pane: 'w3D:p1' };
       },
+      /** @param {string} id @returns {Promise<import('../public/model/composer.js').ClearInputOutcome>} */
+      clearInput: async (id) => {
+        calls.push(['clearInput', id]);
+        return { ok: true, cleared: true };
+      },
       /** @param {string} id @param {string} [shown] @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>} */
       takeBackQueue: async (id, shown) => {
         calls.push(shown === undefined ? ['takeBackQueue', id] : ['takeBackQueue', id, shown]);
@@ -2060,6 +2065,18 @@ test('rewind_Should_RefuseUnknownMessageOrActionWithoutTouchingTerminal', async 
 
   assert.deepEqual(replies.map((reply) => reply.status), [404, 400]);
   assert.deepEqual(calls, []);
+});
+
+test('Clearing CLI input requires a viewer request for a valid session and never sends a prompt', async (t) => {
+  const { port, calls } = await withServer(t);
+  const path = '/api/input/clear';
+  const body = JSON.stringify({ session: sessionId });
+  assert.equal((await post(port, path, {}, body)).status, 403);
+  assert.equal((await post(port, path, pageHeaders(port), '{}')).status, 400);
+  const reply = await post(port, path, pageHeaders(port), body);
+  assert.equal(reply.status, 200);
+  assert.deepEqual(JSON.parse(reply.body), { ok: true, cleared: true });
+  assert.deepEqual(calls.filter(([name]) => name !== undefined && ['send', 'sendNow', 'interrupt', 'clearInput'].includes(name)), [['clearInput', sessionId]]);
 });
 
 // What waits in the session's queue is taken back for the page's box: the terminal's words come back to the page

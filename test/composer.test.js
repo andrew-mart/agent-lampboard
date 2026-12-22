@@ -79,9 +79,31 @@ function queueingClaude({ said = '● Working on it', hint = 'dim' } = {}) {
   return { run, pressed, left: () => ({ box, queue }) };
 }
 
+test('Clearing CLI input never sends keys to a Claude side answer over the draft', async () => {
+  const screen = ['────────', '❯ Keep this', '────────', '▔▔▔▔▔▔▔▔', '', '/btw Question', 'Answer', 'Esc to close'].join('\n');
+  const terminal = fakeHerdr({ screens: [screen] });
+  const result = await composerOf([record], terminal).clearInput(sessionId);
+  assert.deepEqual(result, { ok: false, error: 'asking' });
+  assert.equal(terminal.calls.some((args) => args[1] === 'send-keys'), false);
+});
+
+test('Clearing a Claude CLI draft does not treat the queued-message hint under the cursor as input', async () => {
+  const terminal = queueingClaude({ hint: 'under-cursor' });
+  const composer = composerOf([record], { run: terminal.run, calls: [] });
+  await terminal.run(['pane', 'send-text', 'w3D:p1', 'Keep queued']);
+  await terminal.run(['pane', 'send-keys', 'w3D:p1', 'enter']);
+  const before = terminal.pressed.length;
+  assert.deepEqual(await composer.clearInput(sessionId), { ok: true, cleared: false });
+  assert.equal(terminal.pressed.length, before);
+  await terminal.run(['pane', 'send-text', 'w3D:p1', 'Local draft\nSecond line']);
+  assert.deepEqual(await composer.clearInput(sessionId), { ok: true, cleared: true });
+  assert.deepEqual(terminal.left(), { box: '', queue: ['Keep queued'] });
+});
+
 // What waits in Claude Code's queue comes back out of its terminal for the page's box, as in agy's: ↑ on its empty box,
 // then backspaces — the messages as the page sent them. Its queue is told by its empty box alone: the same words in the
 // conversation over it mean nothing waits, and nothing is pressed
+
 test('takeBackQueue_Should_TakeClaudeCodesQueuedMessagesOutOfItsTerminal', async () => {
   const sentFromPage = queueingClaude();
   const claude = composerOf([record], { run: sentFromPage.run, calls: [] });

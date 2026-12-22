@@ -18,6 +18,7 @@ import { isRecord, text } from './narrow.js';
  *   sub-agent's thread, which takes no input; side: it shows a side conversation (its /btw); not-taken: Codex did not
  *   take the prompt, it was taken back out of its box
  * @typedef {{ ok: true, pane: string } | { ok: false, error: SendRefusal }} SendOutcome
+ * @typedef {{ ok: true, cleared: boolean } | { ok: false, error: SendRefusal | 'box-not-cleared' | 'input-changed' }} ClearInputOutcome
  * The /api/interrupt reply. prompt — a prompt Claude had not started on, taken out of the terminal's box for the page's
  * box; box-not-cleared — it came back into the terminal's box but could not be taken out of it.
  * @typedef {{ ok: true, pane: string, prompt: string | undefined } | { ok: false, error: SendRefusal | 'box-not-cleared' }} StopOutcome
@@ -96,6 +97,24 @@ export function composerState(live, session) {
     default:
       return exhaustive(live);
   }
+}
+
+/** @param {unknown} json @returns {ClearInputOutcome | undefined} */
+export function parseClearInput(json) {
+  if (!isRecord(json)) return undefined;
+  if (json.ok === true) return typeof json.cleared === 'boolean' ? { ok: true, cleared: json.cleared } : undefined;
+  if (json.ok !== false) return undefined;
+  if (json.error === 'box-not-cleared' || json.error === 'input-changed') return { ok: false, error: json.error };
+  const outcome = parseOutcome(json);
+  return outcome === undefined || outcome.ok ? undefined : outcome;
+}
+
+/** @param {ClearInputOutcome} outcome */
+export function clearInputMessage(outcome) {
+  if (outcome.ok) return outcome.cleared ? 'CLI input cleared.' : 'The CLI input is already empty.';
+  if (outcome.error === 'input-changed') return 'The CLI input changed. Nothing was cleared.';
+  if (outcome.error === 'box-not-cleared') return 'Could not verify that the CLI input is empty. Check the terminal.';
+  return outcomeMessage({ ok: false, error: outcome.error });
 }
 
 /**
