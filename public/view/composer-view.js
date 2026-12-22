@@ -125,7 +125,7 @@ const sentMs = 1600;
  *   row over the box (phrase-bar.js). onDialog: the terminal shows a dialog —
  *   a slash command sent may have opened it, /mcp, and it is written down only once the dialog does something, if ever;
  *   onAtPrompt: whether the agent is at its prompt now — idle and asking nothing, or closed — told as its state comes
- * @returns {{ element: HTMLElement, clearCli: HTMLButtonElement, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, takeBackQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working;
+ * @returns {{ element: HTMLElement, clearCli: HTMLButtonElement, openClaudeModels: () => Promise<boolean>, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, takeBackQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working;
  *   takeBackQueue: what waits in the agent's queue back into the box
  */
 export function createComposer(sessionId, { agent, focusBox, voices, placeOf, asides, attached = createAttachmentStore(), onTheWay = createSendingStore(), onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined, onSideOpened = () => undefined }) {
@@ -623,7 +623,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   };
   /**
    * @param {'/api/send' | '/api/interrupt' | '/api/input/clear' | '/api/btw' | '/api/dialog' | '/api/history/reopen' | '/api/cut-taken' | '/api/queue/back'} path
-   * @param {{ text?: string, images?: readonly never[], uploads?: readonly string[], now?: true, id?: string, question?: string, resume?: true, steps?: readonly import('../model/dialog.js').DialogStep[], shown?: string }} payload — now: past
+   * @param {{ text?: string, phrase?: false, images?: readonly never[], uploads?: readonly string[], now?: true, id?: string, question?: string, resume?: true, steps?: readonly import('../model/dialog.js').DialogStep[], shown?: string }} payload — now: past
    *   Claude Code's queue; id: a prompt's, typed once however often it is sent; shown: the options of the dialog answered; resume: a side question's answer asked
    *   for again, the question not asked anew
    * @param {string} [session] - whose: the box's session unless another
@@ -1112,6 +1112,22 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     element,
     say,
     clearCli,
+    async openClaudeModels() {
+      if (agent !== 'claude' || disposed || sending || asking || !reachable) return false;
+      sending = true;
+      refreshButtons();
+      const result = parseOutcome(await post('/api/send', { text: '/model', phrase: false, id: newPromptId() }));
+      sending = false;
+      if (disposed) return false;
+      refreshButtons();
+      if (!result?.ok) {
+        say(result === undefined ? 'The viewer server did not answer.' : outcomeMessage(result), 'error');
+        return false;
+      }
+      say('', 'ok');
+      await refreshLive();
+      return true;
+    },
     fill,
     stop,
     /**

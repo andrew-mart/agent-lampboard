@@ -306,7 +306,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       if (ready) scheduleKeep();
       const update = feed.apply(entries);
       if (Object.keys(update).length > 0) {
-        meta = { ...meta, ...update };
+        meta = mergeMeta(meta, update);
         listener.onMeta(metaWithStatus(meta, sessionStatus));
       }
       if (!ready) {
@@ -444,7 +444,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     copy = createFeedCopy({ entries, earlier: saved.earlier + dropped, token: saved.token });
     const update = feed.apply(entries);
     if (Object.keys(update).length > 0) {
-      meta = { ...meta, ...update };
+      meta = mergeMeta(meta, update);
       listener.onMeta(metaWithStatus(meta, sessionStatus));
     }
     learnEarlier(copy.earlier());
@@ -646,6 +646,22 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     },
     place: currentPlace,
   };
+}
+
+/**
+ * A confirmed /model switch precedes usage for the new model. The old context gauge
+ * belongs to the previous model until another answer or a fresh status line arrives.
+ * @param {SessionMeta} previous
+ * @param {SessionMeta} update
+ */
+function mergeMeta(previous, update) {
+  const next = { ...previous, ...update };
+  if (update.model !== undefined && update.contextTokens === undefined) {
+    delete next.contextTokens;
+    delete next.contextWindow;
+    delete next.extendedContext;
+  }
+  return next;
 }
 
 /**
@@ -889,6 +905,11 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
         written(event.text, event.id);
         break;
       case 'command-output':
+        if (event.selectedModel !== undefined) {
+          meta.model = event.selectedModel;
+          meta.contextAt = Date.parse(event.at);
+          delete meta.contextTokens;
+        }
         top(h('pre', { className: event.isError ? 'command-output error' : 'command-output', text: event.text }));
         break;
       case 'text': {

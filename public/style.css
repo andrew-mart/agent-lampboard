@@ -5141,6 +5141,50 @@ table.diff tr.gap td {
   font-size: 12.5px;
 }
 
+.claude-model-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.claude-model-heading .icon {
+  color: var(--accent);
+}
+
+.claude-model-heading strong {
+  color: var(--text);
+}
+
+.claude-model-heading .dialog-cancel {
+  margin-left: auto;
+}
+
+.claude-model-heading > span:not(.icon) {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.claude-model-dialog .dialog-options {
+  overflow: auto;
+  overscroll-behavior: contain;
+  gap: 4px;
+}
+
+.claude-model-dialog .dialog-option {
+  align-items: center;
+  padding: 6px 9px;
+  overflow-wrap: anywhere;
+}
+
+.claude-model-dialog .dialog-option-label {
+  font-weight: 600;
+}
+
+.claude-model-dialog .dialog-option-detail {
+  font-size: 12px;
+}
+
 .dialog-own-row {
   display: flex;
   gap: 6px;

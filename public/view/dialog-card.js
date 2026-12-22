@@ -151,6 +151,23 @@ export function createDialogCard({ asker, answer }) {
     return h('div', { className: 'dialog-own-row' }, [words, go]);
   };
 
+  /** @param {import('../model/dialog.js').Dialog} dialog */
+  const showModels = (dialog) => {
+    const navigation = dialog.modelScroll ? [
+      button('↑ Previous', [{ key: 'up' }], 'dialog-nav-button'),
+      button('↓ Next', [{ key: 'down' }], 'dialog-nav-button'),
+    ] : [];
+    element.replaceChildren(
+      h('header', { className: 'claude-model-heading' }, [
+        icon('model'), h('strong', { text: 'Choose model' }), h('span', { text: 'This session only' }),
+        button('Cancel', [{ key: 'esc' }], 'dialog-nav-button dialog-cancel'),
+      ]),
+      h('div', { className: 'dialog-options' }, dialog.options.map((option) => choice(option, dialog))),
+      ...(navigation.length ? [h('div', { className: 'dialog-nav' }, navigation)] : []),
+      status,
+    );
+  };
+
   return {
     element,
     /** @param {import('../model/dialog.js').Dialog | undefined} dialog — none: nothing is asked */
@@ -159,11 +176,17 @@ export function createDialogCard({ asker, answer }) {
       if (look === shown) return;
       shown = look;
       element.hidden = dialog === undefined;
+      element.classList.toggle('claude-model-dialog', dialog?.sessionOnly === true);
       if (dialog === undefined) {
         folded = false;
         return element.replaceChildren();
       }
       asked = dialogPrint(dialog);
+      if (dialog.sessionOnly) {
+        folded = false;
+        element.classList.remove('folded');
+        return showModels(dialog);
+      }
       element.replaceChildren(
         head(dialog),
         ...dialog.lines.map((line) => h('p', { className: 'dialog-line', text: line })),

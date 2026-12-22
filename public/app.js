@@ -1306,7 +1306,7 @@ function createPage() {
         const response = await fetch('/api/codex/models');
         return response.ok ? response.json() : undefined;
       },
-      send: (command) => typeIntoSession(id, command),
+      send: (command) => agent === 'claude' ? composer.openClaudeModels() : typeIntoSession(id, command),
       onActiveChange: () => headerRef?.refresh(),
       onOpen: () => headerRef?.closeDetails(),
     });

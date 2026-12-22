@@ -73,16 +73,25 @@ export function choiceDialog(screen) {
  */
 function modelDialog(screen) {
   const lines = screen.split('\n');
-  const footer = lines.findLastIndex((line) => /Enter to set as default/.test(line));
-  if (footer < 0 || !/s to use this session only.*Esc to cancel/.test(lines.slice(footer).join(' ').replace(/\s+/g, ' '))) return undefined;
-  const top = lines.findLastIndex((line, at) => at < footer && line.trim() === 'Select model');
+  const top = lines.findLastIndex((line) => line.trim() === 'Select model');
   if (top < 0) return undefined;
+  const footer = lines.findIndex((line, at) => at > top && /(?:enter to set as default|↑\/↓ to navigate|to use this session only|enter to save)/i.test(line));
+  if (footer < 0) return undefined;
+  const keys = lines.slice(footer).join(' ').replace(/\s+/g, ' ').trim();
+  if (!/esc to cancel/i.test(keys)) return undefined;
+  if (!/(?:^|· )s to use this session only\b/i.test(keys)) {
+    return { lines: ['Select model', 'Use the terminal to switch models with this key binding.'], options: [], tabs: false, previews: false, goesBack: true };
+  }
   const options = lines.slice(top + 1, footer).flatMap((line) => {
     const match = /^\s*(?:([❯>])|[↑↓])?\s*(\d+)\.\s+(\S.*)$/.exec(line);
     if (match === null) return [];
-    return [{ key: match[2] ?? '', label: (match[3] ?? '').trim(), detail: undefined, checked: undefined, current: match[1] !== undefined }];
+    const [label, ...detail] = (match[3] ?? '').trim().split(/\s{2,}/);
+    if (!label) return [];
+    return [{ key: match[2] ?? '', label, detail: detail.length ? detail.join(' ') : undefined, checked: undefined, current: match[1] !== undefined }];
   });
-  return options.some((option) => option.current) ? { lines: ['Select model', 'Applies to this session only.'], options, tabs: false, previews: true, sessionOnly: true } : undefined;
+  if (!options.some((option) => option.current)) return undefined;
+  const scroll = options[0]?.key !== '1' || lines.slice(top + 1, footer).some((line) => /^\s*(?:[↑↓]\s*\d+\.|…\s*\+\d+)/.test(line));
+  return { lines: ['Select model', 'Applies to this session only.'], options, tabs: false, previews: true, sessionOnly: true, ...(scroll ? { modelScroll: true } : {}) };
 }
 
 /**

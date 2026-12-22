@@ -285,6 +285,30 @@ test('agyModelPicker_Should_StayOpenOnInsideClick_AndCloseOnOutsidePointerDownOr
   );
 });
 
+test('Clicking the live Claude model opens the session picker without naming a new default or loading another agent catalog', async (t) => {
+  /** @type {string[]} */
+  const actions = [];
+  const picker = createSessionModelPicker(session, {
+    agent: 'claude',
+    loadAgy: async () => { actions.push('agy'); return []; },
+    loadCodex: async () => { actions.push('codex'); return {}; },
+    send: async (command) => { actions.push(command); return true; },
+    onActiveChange: () => {}, onOpen: () => {},
+  });
+  t.after(picker.dispose);
+  picker.show(runningIn('claude'));
+  assert.equal(picker.trigger.hidden, false);
+  assert.equal(picker.trigger.textContent, 'Model');
+  picker.showCurrent('claude-sonnet-5-6', 'high');
+  assert.equal(picker.trigger.textContent, 'Sonnet 5.6high');
+  picker.trigger.click();
+  picker.trigger.click();
+  await settled();
+  assert.deepEqual(actions, ['/model']);
+  picker.show({ herdr: false, workspaces: [] });
+  assert.equal(picker.trigger.hidden, true);
+});
+
 test('A live Codex session can change reasoning without leaving the header or switching model', async (t) => {
   const ctx = codexPicker();
   t.after(ctx.picker.dispose);

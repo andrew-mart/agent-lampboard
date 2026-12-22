@@ -165,6 +165,24 @@ test('sessionView_Should_SayNothingIsWrittenYet_UntilTheConversationComes', asyn
   );
 });
 
+test('A Claude model switch reported by the CLI updates the header before another answer', async (t) => {
+  const { source, metas } = await mounted(t, undefined);
+  const earlier = { type: 'assistant', uuid: 'first', timestamp: at, message: { role: 'assistant', model: 'claude-sonnet-5-6', usage: { input_tokens: 123 }, content: [] } };
+  source.emit('entries', [earlier]);
+  const output = 'Set model to `Opus 5.6` for this session only';
+  const stamp = new Date(Date.parse(at) + 10_000).toISOString();
+  source.emit('entries', [{ type: 'user', uuid: 'shell', timestamp: stamp, message: { role: 'user', content: '<bash-stdout>' + output + '</bash-stdout>' } }]);
+  assert.equal(metas.at(-1)?.model, 'claude-sonnet-5-6');
+  source.emit('entries', [{ type: 'user', uuid: 'choice', timestamp: stamp, message: { role: 'user', content: '<local-command-stdout>' + output + '</local-command-stdout>' } }]);
+  assert.equal(metas.at(-1)?.model, 'Opus 5.6');
+  assert.equal(metas.at(-1)?.contextTokens, undefined);
+  source.emit('session-status', { at: Date.parse(at), model: 'claude-sonnet-5-6' });
+  assert.equal(metas.at(-1)?.model, 'Opus 5.6');
+  source.emit('entries', [{ ...earlier, uuid: 'next', timestamp: new Date(Date.parse(at) + 20_000).toISOString(), message: { ...earlier.message, model: 'claude-opus-5-6' } }]);
+  assert.equal(metas.at(-1)?.model, 'claude-opus-5-6');
+  assert.equal(metas.at(-1)?.contextTokens, 123);
+});
+
 test('sessionView_Should_ShowLiveModelBeforeFirstAnswer_AndKeepNewerContextOverOldHistory', async (t) => {
   const { source, metas } = await mounted(t, undefined);
   const status = { at: Date.parse(at) + 10_000, model: 'gpt-6-sol', contextTokens: 0, contextWindow: 1_050_000 };

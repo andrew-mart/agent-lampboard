@@ -61,6 +61,35 @@ test('dialogCard_Should_NameTheOptionsItShows_WithItsAnswer', async () => {
   assert.deepEqual(prints, [dialogPrint(colour)]);
 });
 
+test('The current Claude model picker changes only this session even when the save key follows the session key', async () => {
+  const { card, answers, press } = cardAboveBox();
+  const screen = [
+    '▔▔▔▔▔▔▔▔', '  Select model', '  Your pick is the default for new sessions.',
+    '  ❯ 1. Sonnet ✔     Sonnet 5.6 · Everyday tasks',
+    '    2. Local gateway     Custom model (demo)',
+    '  ◐ Medium effort (default) ←/→ to adjust',
+    '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel',
+  ].join('\n');
+  card.show(parseDialog(choiceDialog(screen)));
+  press('Local gateway');
+  await settled();
+  assert.deepEqual(answers, [[{ key: 'down' }, { key: 's' }]]);
+});
+
+test('A scrollable Claude model list can move the cursor without selecting a model or saving a default', async () => {
+  const { card, answers, press } = cardAboveBox();
+  const picker = ['Select model', '  ↑ 2. Opus', '  ❯ 3. Sonnet ✔', '  ↓ 4. Haiku', '  … +3 models', '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
+  card.show(parseDialog(choiceDialog(picker)));
+  assert.ok(card.element.querySelector('header .dialog-cancel'), 'Cancel stays above the scrollable choices');
+  press('Next');
+  await settled();
+  press('Previous');
+  await settled();
+  press('Cancel');
+  await settled();
+  assert.deepEqual(answers, [[{ key: 'down' }], [{ key: 'up' }], [{ key: 'esc' }]]);
+});
+
 test('modelPicker_Should_ChangeOnlyThisSession_WithoutSavingGlobalClaudeDefaults', async () => {
   const { card, answers, press } = cardAboveBox();
   const screen = ['Select model', ' > 1. GPT-6 Sol', '   2. GPT-6 Astra', 'Enter to set as default · s to use this session only · Esc to cancel'].join('\n');

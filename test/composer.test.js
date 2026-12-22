@@ -79,6 +79,34 @@ function queueingClaude({ said = '● Working on it', hint = 'dim' } = {}) {
   return { run, pressed, left: () => ({ box, queue }) };
 }
 
+test('Opening the Claude model picker respects CLI drafts, queued prompts and an existing picker', async () => {
+  const prompt = (/** @type {string} */ text) => ['────────', '❯ ' + text, '────────', '  ? for shortcuts'].join('\n');
+  const menu = ['  Select model', '❯ 1. Sonnet ✔', '  2. Opus', '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
+  const draft = fakeHerdr({ screens: [prompt('Already typing')] });
+  const queued = fakeHerdr({ screens: [prompt('Press up to edit queued messages')] });
+  const open = fakeHerdr({ screens: [prompt(''), prompt('/model'), menu] });
+  const terminal = composerOf([record], open);
+  const keys = (/** @type {ReturnType<typeof fakeHerdr>} */ target) => target.calls.filter((args) => args[1]?.startsWith('send-')).map((args) => args.slice(3));
+
+  assert.deepEqual(await composerOf([record], draft).send(sessionId, '/model'), { ok: false, error: 'box-not-empty' });
+  assert.deepEqual(await composerOf([record], queued).send(sessionId, '/model'), { ok: false, error: 'box-not-empty' });
+  assert.deepEqual([...keys(draft), ...keys(queued)], []);
+  assert.equal((await terminal.send(sessionId, '/model')).ok, true);
+  assert.equal((await terminal.send(sessionId, '/model')).ok, true);
+  assert.deepEqual(keys(open), [['/model'], ['enter']]);
+});
+
+test('The Claude picker never presses the save key and verifies the highlighted model before applying', async () => {
+  const menu = ['Select model', '❯ 1. Sonnet ✔', '  2. Opus', '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
+  const other = menu.replace('❯ 1.', '  1.').replace('  2. Opus', '❯ 2. Another model');
+  const terminal = fakeHerdr({ screens: [menu, menu, other] });
+  const composer = composerOf([record], terminal);
+  const shown = shownOn(menu);
+  assert.equal((await composer.answer(sessionId, [{ key: 'enter' }], shown, async () => [])).ok, false);
+  assert.equal((await composer.answer(sessionId, [{ key: 'down' }, { key: 's' }], shown, async () => [])).ok, false);
+  assert.deepEqual(terminal.calls.filter((args) => args[1] === 'send-keys').map((args) => args[3]), ['down']);
+});
+
 test('Clearing CLI input never sends keys to a Claude side answer over the draft', async () => {
   const screen = ['────────', '❯ Keep this', '────────', '▔▔▔▔▔▔▔▔', '', '/btw Question', 'Answer', 'Esc to close'].join('\n');
   const terminal = fakeHerdr({ screens: [screen] });

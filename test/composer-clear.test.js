@@ -98,6 +98,36 @@ test('The Clear CLI input menu action targets the open session once and preserve
   assert.match(composer.element.querySelector('.composer-status')?.textContent ?? '', /CLI input cleared/);
 });
 
+test('Opening Claude models loads the native choices at once without sending or clearing the browser draft', async (t) => {
+  /** @type {unknown[]} */
+  const posts = [];
+  const menu = { lines: ['Select model'], sessionOnly: true, options: [{ key: '1', label: 'Opus', current: true }], previews: true, tabs: false };
+  Object.assign(globalThis, {
+    matchMedia: () => ({ matches: false }),
+    requestAnimationFrame: (/** @type {() => void} */ callback) => setTimeout(callback, 0),
+    fetch: async (/** @type {string} */ path, /** @type {RequestInit} */ init) => {
+      if (init?.method === 'POST') {
+        const { session, text, phrase } = JSON.parse(String(init.body));
+        posts.push({ path, session, text, phrase });
+        return new Response(JSON.stringify({ ok: true, pane: 'w1:p1' }));
+      }
+      return new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1', dialog: posts.length ? menu : undefined }));
+    },
+  });
+  const composer = opened();
+  t.after(() => { composer.dispose(); window.localStorage.clear(); });
+  await settled();
+  const box = composer.element.querySelector('.composer-input');
+  assert.ok(box instanceof window.HTMLTextAreaElement);
+  box.value = 'Draft';
+  box.dispatchEvent(new window.Event('input', { bubbles: true }));
+  assert.equal(await composer.openClaudeModels?.(), true);
+  assert.deepEqual(posts, [{ path: '/api/send', session: sessionId, text: '/model', phrase: false }]);
+  assert.equal(composer.element.querySelector('.dialog-option-label')?.textContent, 'Opus');
+  assert.equal(box.value, 'Draft');
+  assert.equal(localStorage.getItem('viewer.draft.' + sessionId), 'Draft');
+});
+
 test('Voice is offered beside the prompt only in Codex and never captures audio on page load', async (t) => {
   let captures = 0;
   Object.assign(globalThis, {

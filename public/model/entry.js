@@ -16,7 +16,7 @@ import { isRecord, text } from './narrow.js';
  * @typedef {{ full: number, meta: string | undefined, line: number | undefined }} DeferredResult
  * @typedef {{ kind: 'tool-result', id: string, at: string, toolUseId: string, isError: boolean, parts: readonly ResultPart[], details: unknown, deferred?: DeferredResult }} ToolResultEvent
  * @typedef {{ kind: 'command', id: string, at: string, text: string }} CommandEvent
- * @typedef {{ kind: 'command-output', id: string, at: string, text: string, isError: boolean }} CommandOutputEvent
+ * @typedef {{ kind: 'command-output', id: string, at: string, text: string, isError: boolean, selectedModel?: string }} CommandOutputEvent
  * @typedef {{ kind: 'interrupted', id: string, at: string }} InterruptedEvent
  * @typedef {{ kind: 'task-notification', id: string, at: string, toolUseId: string | undefined, status: string, summary: string }} TaskNotificationEvent
  * @typedef {{ kind: 'subagent-report', id: string, at: string, name: string | undefined, text: string }} SubagentReportEvent
@@ -218,11 +218,13 @@ function terminalEvent(stamp, body) {
   if (command !== undefined) return { kind: 'command', ...stamp, text: [command, tag(body, 'command-args')].filter((part) => part).join(' ') };
   const shell = tag(body, 'bash-input');
   if (shell !== undefined) return { kind: 'command', ...stamp, text: `! ${shell}` };
-  const stdout = tag(body, 'local-command-stdout') ?? tag(body, 'bash-stdout');
+  const local = tag(body, 'local-command-stdout');
+  const stdout = local ?? tag(body, 'bash-stdout');
   const stderr = tag(body, 'local-command-stderr') ?? tag(body, 'bash-stderr');
   if (stdout === undefined && stderr === undefined) return undefined;
-  const output = [stdout, stderr].filter((part) => part).join('\n');
-  return { kind: 'command-output', ...stamp, text: stripAnsi(output), isError: Boolean(stderr) };
+  const output = stripAnsi([stdout, stderr].filter((part) => part).join('\n'));
+  const selectedModel = local !== undefined && !stderr ? /^Set model to `([^`\r\n]+)`(?: for this session only)?$/i.exec(output.trim())?.[1] : undefined;
+  return { kind: 'command-output', ...stamp, text: output, isError: Boolean(stderr), ...(selectedModel === undefined ? {} : { selectedModel }) };
 }
 
 /**

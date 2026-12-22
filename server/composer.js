@@ -652,6 +652,31 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   }
 
   /**
+   * Open the running CLI's picker with a single Enter, only after seeing the exact command.
+   * A second Enter in the picker would save the selected model as a default.
+   * @param {Place} place
+   * @returns {Promise<SendOutcome>}
+   */
+  async function openClaudeModels(place) {
+    const styled = await styledScreenOf(place.pane);
+    if (styled === undefined) return { ok: false, error: 'no-herdr' };
+    const screen = plainScreen(styled);
+    if (choiceDialog(screen)?.sessionOnly) return { ok: true, pane: place.pane };
+    const draft = editableInput(place, styled);
+    if (!draft.ok) return draft;
+    if (draft.box !== '' || holdsQueued(styled)) return { ok: false, error: 'box-not-empty' };
+    const terminal = terminalOf(place);
+    const typed = await press(place, [['send-text', '/model']]);
+    if (!typed.ok) return typed;
+    const ready = await settleOn(terminal, (ms) => delay(ms), (now) => inputBox(now) === '/model');
+    if (ready === undefined) return { ok: false, error: 'not-typed' };
+    const sent = await press(place, [['send-keys', 'enter']]);
+    if (!sent.ok) return sent;
+    const opened = await settleOn(terminal, (ms) => delay(ms), (now) => choiceDialog(now)?.sessionOnly === true);
+    return opened === undefined ? { ok: false, error: 'model-unavailable' } : sent;
+  }
+
+  /**
    * Which key submits agy's prompt box: Enter when idle; while agy works, Enter follows agy's `queuedMessages` setting
    * ("queue" by default) and alt+m does the opposite — sending immediately in queue mode, or queueing in
    * send-immediately mode.
@@ -853,6 +878,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         const found = await target(sessionId);
         if (!found.ok) return found;
         const { place } = found;
+        if (place.agent === 'claude' && input === '/model') return openClaudeModels(place);
         const outcome = place.agent === 'codex' ? await sendToCodex(sessionId, place, input, place.status === 'busy' ? 'tab' : 'enter') : place.agent === 'agy' ? await sendToAgy(place, input, await agySubmitKey(place, 'queued')) : await sendToClaude(place, input);
         if (outcome.ok) sentPrompts.set(sessionId, [...(sentPrompts.get(sessionId) ?? []), input].slice(-keptPrompts));
         return outcome;
@@ -999,6 +1025,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         const dialog = screen === undefined ? undefined : dialogOf(where.place.agent, screen);
         // a card clicked again once its keys opened the next screen — /rewind's confirmation — answers nothing there
         if (screen === undefined || dialog === undefined || dialogPrint(dialog) !== shown) return { ok: false, error: 'no-dialog' };
+        if (dialog.sessionOnly) return answerClaudeModels(terminal, dialog, steps);
         const putBackBy = where.place.agent === 'claude' ? messagePutBackBy(screen, steps) : undefined;
         for (const step of steps) {
           const done = 'key' in step ? await terminal.keys(step.key) : (await press(where.place, [[textCommand(where.place.agent, step.text), step.text]])).ok;
@@ -1124,6 +1151,37 @@ function textCommand(agent, text) {
     default:
       throw new Error(`No such agent in a pane: ${JSON.stringify(agent)}`);
   }
+}
+
+/**
+ * Claude's Enter saves a new default. Only navigate, cancel, or select with the session key.
+ * The viewport may scroll while moving, so match the destination by number and label.
+ * @param {import('./claude-screen.js').Terminal} terminal
+ * @param {import('../public/model/dialog.js').Dialog} dialog
+ * @param {readonly import('../public/model/dialog.js').DialogStep[]} steps
+ * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
+ */
+async function answerClaudeModels(terminal, dialog, steps) {
+  const last = steps.at(-1);
+  if (!last || !('key' in last)) return { ok: false, error: 'no-dialog' };
+  if (steps.length === 1 && (last.key === 'esc' || last.key === 'up' || last.key === 'down')) {
+    return await terminal.keys(last.key) ? { ok: true } : { ok: false, error: 'send-failed' };
+  }
+  if (last.key !== 's') return { ok: false, error: 'no-dialog' };
+  let at = dialog.options.findIndex((option) => option.current);
+  for (const move of steps.slice(0, -1)) {
+    if (!('key' in move) || (move.key !== 'down' && move.key !== 'up')) return { ok: false, error: 'no-dialog' };
+    at += move.key === 'down' ? 1 : -1;
+    const target = dialog.options[at];
+    if (!target) return { ok: false, error: 'no-dialog' };
+    if (!(await terminal.keys(move.key))) return { ok: false, error: 'send-failed' };
+    const moved = await settleWithin(terminal, (ms) => delay(ms), (screen) => {
+      const current = choiceDialog(screen);
+      return current?.sessionOnly === true && current.options.some((option) => option.current && option.key === target.key && option.label === target.label);
+    }, enterLooks);
+    if (moved === undefined) return { ok: false, error: 'no-dialog' };
+  }
+  return await terminal.keys('s') ? { ok: true } : { ok: false, error: 'send-failed' };
 }
 
 /**

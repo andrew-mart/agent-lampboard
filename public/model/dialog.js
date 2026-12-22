@@ -10,7 +10,7 @@
  *   picker's levels for the choice under the cursor, gone along with ← and →, the one set and what it does; none for a
  *   choice with one level
  * @typedef {Readonly<{ previous: boolean, next: boolean }>} AsyncQuestion — which neighbouring questions Codex offers
- * @typedef {{ lines: readonly string[], options: readonly DialogOption[], tabs: boolean, previews: boolean, asyncQuestion?: AsyncQuestion, sessionOnly?: true, goesBack?: true, sideways?: true, picker?: DialogPicker, toggles?: { enter: string } }} Dialog — toggles: its answers are ticked with
+ * @typedef {{ lines: readonly string[], options: readonly DialogOption[], tabs: boolean, previews: boolean, asyncQuestion?: AsyncQuestion, sessionOnly?: true, modelScroll?: true, goesBack?: true, sideways?: true, picker?: DialogPicker, toggles?: { enter: string } }} Dialog — toggles: its answers are ticked with
  *   Space, Enter doing what it names — agy's question of several answers, "Submit All"; sideways: its answers stand in a row, gone along with ← and → — agy's /mcp's actions; picker: the
  *   choice under the cursor has levels, gone along with ← and →, to be picked at one — agy's /model, its models and
  *   their effort; lines:
@@ -42,11 +42,12 @@ export function parseDialog(json) {
     return parsed === undefined ? [] : [parsed];
   });
   const goesBack = json.goesBack === true;
+  const modelList = json.sessionOnly === true && json.modelScroll === true ? { modelScroll: /** @type {const} */ (true) } : {};
   const nav = json.asyncQuestion;
   const question = isRecord(nav) && typeof nav.previous === 'boolean' && typeof nav.next === 'boolean'
     ? { asyncQuestion: { previous: nav.previous, next: nav.next } } : {};
   return lines.length === json.lines.length && options.length === json.options.length && (options.length > 0 || goesBack)
-    ? { lines, options, tabs: json.tabs, previews: json.previews, ...(json.sessionOnly === true ? { sessionOnly: /** @type {const} */ (true) } : {}), ...(goesBack ? { goesBack: /** @type {const} */ (true) } : {}), ...(json.sideways === true ? { sideways: /** @type {const} */ (true) } : {}), ...question, ...pickerOf(json.picker), ...togglesOf(json.toggles) }
+    ? { lines, options, tabs: json.tabs, previews: json.previews, ...(json.sessionOnly === true ? { sessionOnly: /** @type {const} */ (true) } : {}), ...(goesBack ? { goesBack: /** @type {const} */ (true) } : {}), ...(json.sideways === true ? { sideways: /** @type {const} */ (true) } : {}), ...question, ...modelList, ...pickerOf(json.picker), ...togglesOf(json.toggles) }
     : undefined;
 }
 

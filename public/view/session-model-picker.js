@@ -1,5 +1,9 @@
 // @ts-check
 import { codexPickerModels } from '../model/codex-models.js';
+import { placeOf } from '../model/herdr.js';
+import { modelName } from '../model/session-facts.js';
+import { h } from './dom.js';
+import { icon } from './icons.js';
 import { createModelPicker } from './model-picker.js';
 import { createAgyModelPicker } from './agy-model-picker.js';
 
@@ -10,9 +14,10 @@ import { createAgyModelPicker } from './agy-model-picker.js';
  *   onActiveChange: () => void, onOpen: () => void }} options
  */
 export function createSessionModelPicker(id, { agent, loadAgy, loadCodex, send, onActiveChange, onOpen }) {
+  if (agent === 'claude') return claudePicker(id, { send, onActiveChange, onOpen });
   /** @param {string} args */
   const set = (args) => send(`/model ${args}`);
-  if (agent !== 'codex') return createAgyModelPicker(id, { load: loadAgy, set, onActiveChange, onOpen });
+  if (agent === 'agy') return createAgyModelPicker(id, { load: loadAgy, set, onActiveChange, onOpen });
   return createModelPicker(id, {
     agent, set, onActiveChange, onOpen,
     load: async () => codexPickerModels(await loadCodex()),
@@ -28,4 +33,50 @@ export function createSessionModelPicker(id, { agent, loadAgy, loadCodex, send, 
       return variant === undefined ? undefined : { id: variant.id, model: model.name, effort: level };
     },
   });
+}
+
+/**
+ * Claude's catalog belongs to the running session. Its native dialog supplies the choices
+ * and the key for a session-only switch. Sending a model name would also save a default.
+ * @param {string} id
+ * @param {{ send: (command: string) => Promise<boolean>, onActiveChange: () => void, onOpen: () => void }} actions
+ */
+function claudePicker(id, { send, onActiveChange, onOpen }) {
+  const trigger = h('button', {
+    className: 'fact fact-model fact-model-pick', title: 'Choose a model for this session',
+    attrs: { type: 'button', hidden: '' },
+  });
+  const panel = h('div', { className: 'agy-model-popover', attrs: { role: 'status', hidden: '' } });
+  /** @param {string | undefined} model @param {string | undefined} effort */
+  const showCurrent = (model, effort) => {
+    trigger.replaceChildren(icon('model'), h('span', { text: model === undefined ? 'Model' : modelName(model) }),
+      ...(effort === undefined ? [] : [h('span', { className: 'fact-dim', text: effort })]),
+      h('span', { className: 'fact-caret' }, [icon('chevron')]));
+  };
+  const close = () => { panel.hidden = true; };
+  trigger.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (trigger.hidden || trigger.disabled) return;
+    onOpen();
+    trigger.disabled = true;
+    panel.textContent = 'Opening Claude Code models…';
+    panel.hidden = false;
+    void send('/model').catch(() => false).then(() => {
+      trigger.disabled = false;
+      close();
+    });
+  });
+  showCurrent(undefined, undefined);
+  return {
+    trigger, panel, showCurrent, close,
+    /** @param {import('../model/herdr.js').HerdrLayout} layout */
+    show(layout) {
+      const active = placeOf(layout, { kind: 'session', id })?.tab.panes.some((pane) => pane.session === id && pane.agent === 'claude') === true;
+      if (trigger.hidden === !active) return;
+      trigger.hidden = !active;
+      if (!active) close();
+      onActiveChange();
+    },
+    dispose: close,
+  };
 }

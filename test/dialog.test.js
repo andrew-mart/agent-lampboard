@@ -18,6 +18,13 @@ test('choiceDialog_Should_ShowGptModelPicker_AndUseArrowNavigation', () => {
   assert.equal(dialog?.previews, true);
 });
 
+test('A Claude picker with a different session key offers only a way back', () => {
+  const screen = [rule, '  Select model', '❯ 1. Sonnet', '  2. Opus', '  ↑/↓ to navigate · ctrl+s to use this session only · enter to save · esc to cancel'].join('\n');
+  const dialog = choiceDialog(screen);
+  assert.deepEqual(dialog?.options, []);
+  assert.equal(dialog?.goesBack, true);
+});
+
 test('choiceDialog_Should_ShowModelSwitchConfirmation_WithNewTerminalRule', () => {
   const confirm = ['▔'.repeat(70), '  Switch model?', '  Your next response will be slower and use more tokens', '', '  This conversation is cached for the current model.', '  Switching to GPT-6 Astra means the history gets re-read.', '', '  ❯ 1. Yes, switch to GPT-6 Astra', '    2. No, go back', ''].join('\n');
   const dialog = choiceDialog(confirm);
