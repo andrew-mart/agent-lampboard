@@ -15,6 +15,7 @@ import { createChangesView } from './changes-view.js';
 import { createLinksView } from './links-view.js';
 import { createProjectView } from './project-view.js';
 import { createFileEditor } from './file-editor.js';
+import { wrapFileLines } from './file-wrap.js';
 import { fileLinkTarget, linkFileRefs, markFileLink } from './file-links.js';
 import { onComputer } from './on-computer.js';
 import { icon } from './icons.js';
@@ -151,6 +152,7 @@ const keptOut =
 const panelWidth = { property: '--panel-width', storageKey: 'viewer.panelWidth' };
 /** Where it is kept whether the project's files are hidden beside a file. */
 const treeKey = 'viewer.panelTree';
+const wrapKey = 'viewer.panelWrap';
 /** A kind of document with colours of its own: a PDF's pages, a Word document's paper. */
 /** @typedef {'pdf' | 'docx'} OwnColoured */
 /**
@@ -248,6 +250,10 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   const editHere = panelButton('edit', 'Edit the file here');
   editHere.classList.add('panel-edit');
   editHere.hidden = true;
+  const wrap = panelButton('wrap', 'Wrap long lines');
+  wrap.classList.add('panel-wrap');
+  wrap.setAttribute('aria-label', wrap.title);
+  wrap.hidden = true;
   // what the file imports and what imports it
   const linksButton = panelButton('links', 'Links: what the file imports, and what imports it');
   linksButton.classList.add('panel-links');
@@ -274,6 +280,22 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   const back = h('button', { className: 'panel-back', attrs: { type: 'button' } });
   back.hidden = true;
   const body = h('div', { className: 'panel-body' });
+  let wrapped = recall(wrapKey) === 'on';
+  /** @type {(() => void) | undefined} */
+  let unwrap;
+  const showWrap = () => {
+    wrap.setAttribute('aria-pressed', String(wrapped));
+    wrap.title = wrapped ? 'Scroll long lines sideways' : 'Wrap long lines';
+  };
+  showWrap();
+  wrap.addEventListener('click', () => {
+    if (wrap.hidden || current === undefined) return;
+    wrapped = !wrapped;
+    unwrap?.();
+    unwrap = wrapped ? wrapFileLines(body, current) : undefined;
+    showWrap();
+    remember(wrapKey, wrapped ? 'on' : '');
+  });
   // a file link inside a document opens in the panel, keeping the way back; a diagram drawn smaller to fit the panel
   // shows at its own size on a click — scrolling sideways — and fits again on the next (style.css)
   body.addEventListener('click', (event) => {
@@ -307,7 +329,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   // their own there, under the file's name
   const top = h('div', { className: 'panel-top' }, [
     h('div', { className: 'panel-grip', attrs: { 'aria-hidden': 'true' } }),
-    h('header', { className: 'panel-head' }, [back, treeToggle, h('div', { className: 'panel-title' }, [h('div', { className: 'panel-name-row' }, [headIcon, name, where]), path]), h('div', { className: 'panel-tools' }, [scripts, dim, view, editHere, linksButton, inEditor, inVsCode, inFolderSlot, listActions, reload, pin.element, copy]), putAway, close]),
+    h('header', { className: 'panel-head' }, [back, treeToggle, h('div', { className: 'panel-title' }, [h('div', { className: 'panel-name-row' }, [headIcon, name, where]), path]), h('div', { className: 'panel-tools' }, [scripts, dim, view, editHere, wrap, linksButton, inEditor, inVsCode, inFolderSlot, listActions, reload, pin.element, copy]), putAway, close]),
   ]);
   panel.replaceChildren(
     resizer,
@@ -417,6 +439,9 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   const readingTop = () => pageScroll?.get() ?? body.scrollTop;
   const releaseFile = () => {
     asked++;
+    unwrap?.();
+    unwrap = undefined;
+    wrap.hidden = true;
     shown?.dispose();
     shown = undefined;
     pageScroll = undefined;
@@ -529,6 +554,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
         const ready = (scroll) => {
           if (now !== asked) return;
           fileReady = true;
+          wrap.hidden = body.querySelector('.fv-text > .fv-code') === null;
+          if (wrapped && !wrap.hidden) unwrap = wrapFileLines(body, target);
           pageScroll = scroll;
           if (restoreScroll === undefined) return;
           if (scroll) scroll.set(restoreScroll);

@@ -8375,8 +8375,27 @@ a.file-link:hover {
   overflow: hidden;
 }
 
-/* editing: the button lit */
-.panel-edit.on {
+.panel-body.wrap-lines .fv-text {
+  min-width: 0;
+}
+
+.panel-body.wrap-lines .fv-code > code {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Give the last line its full height even when it is empty. */
+.panel-body.wrap-lines .fv-code > code::after {
+  content: "\200b";
+}
+
+.panel-body.wrap-lines .fv-gutter {
+  align-self: start;
+}
+
+.panel-edit.on,
+.panel-wrap[aria-pressed="true"] {
   color: var(--accent);
 }
 

@@ -281,6 +281,64 @@ function serveTexts(texts) {
 }
 const settled = () => new Promise((done) => setTimeout(done, 10));
 
+test('The file panel remembers wrapping across files and reloads without changing the text or its links', async (t) => {
+  Reflect.set(globalThis, 'localStorage', window.localStorage);
+  t.after(() => {
+    window.localStorage.clear();
+    Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  const text = 'Read https://example.com/guide and the instructions below.\n\n  Keep these spaces.';
+  serveTexts({ 'guide.txt': text, 'events.log': 'One long event' });
+  const first = await openedAt('guide.txt');
+  const wrap = first.querySelector('.panel-tools .panel-edit + button[aria-label="Wrap long lines"]');
+  assert.ok(wrap instanceof window.HTMLButtonElement && !wrap.hidden, 'Wrap beside Edit');
+  assert.equal(wrap.getAttribute('aria-pressed'), 'false');
+  wrap.click();
+
+  assert.equal(wrap.getAttribute('aria-pressed'), 'true');
+  assert.ok(first.querySelector('.panel-body.wrap-lines'));
+  assert.equal(first.querySelector('.fv-code code')?.textContent, text);
+  assert.equal(first.querySelector('.fv-code a')?.getAttribute('href'), 'https://example.com/guide');
+  const reopened = await openedAt('events.log');
+  const kept = reopened.querySelector('[aria-label="Wrap long lines"]');
+  assert.ok(kept instanceof window.HTMLButtonElement && !kept.hidden);
+  assert.equal(kept.getAttribute('aria-pressed'), 'true');
+  kept.click();
+  assert.equal(reopened.querySelector('.panel-body.wrap-lines'), null);
+  assert.equal((await openedAt('guide.txt')).querySelector('[aria-label="Wrap long lines"]')?.getAttribute('aria-pressed'), 'false');
+});
+
+test('Wrapping long lines keeps numbers and the linked range aligned, then restores the flat view', async (t) => {
+  serveTexts({ 'guide.txt': 'A long first line\nSecond\nThird\nFourth' });
+  const { files, panel } = filePanel();
+  files.open({ path: 'guide.txt', line: 2, endLine: 3 });
+  await drawn();
+  const body = panel.querySelector('.panel-body');
+  const code = panel.querySelector('.fv-code code');
+  const wrap = panel.querySelector('.panel-wrap');
+  const mark = panel.querySelector('.fv-line-mark');
+  assert.ok(body && code instanceof window.HTMLElement && wrap instanceof window.HTMLButtonElement && mark instanceof window.HTMLElement);
+
+  // jsdom has no layout. The first line occupies three rows, the rest one each.
+  Object.defineProperty(body, 'clientHeight', { value: 240 });
+  code.style.lineHeight = '20px';
+  Reflect.set(globalThis, 'ResizeObserver', class { observe() {} disconnect() {} });
+  window.Range.prototype.getBoundingClientRect = function () {
+    const preceding = this.startContainer.textContent?.slice(0, this.startOffset).split('\n').length;
+    return new window.DOMRect(0, preceding === 1 ? 40 : preceding === 2 ? 60 : 80, 0, 15);
+  };
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'ResizeObserver');
+    Reflect.deleteProperty(window.Range.prototype, 'getBoundingClientRect');
+  });
+  const shown = () => ({ numbers: body.querySelector('.fv-gutter')?.textContent, top: mark.style.top, height: mark.style.height });
+  const original = shown();
+  wrap.click();
+  assert.deepEqual(shown(), { numbers: '1\n\n\n2\n3\n4', top: '60px', height: '40px' });
+  wrap.click();
+  assert.deepEqual(shown(), original);
+});
+
 // A document's diagram fits the panel, drawn smaller when it is wider (style.css): a click shows it at its own size,
 // scrolling sideways, and the next one fits it again
 test('filePanel_Should_ShowDiagramAtItsOwnSizeOnClick_AndFitItAgainOnTheNext', async () => {
