@@ -5573,6 +5573,86 @@ table.diff tr.gap td {
 }
 
 /* Keep active calls above the current composer, including calls from other tabs. */
+.meeting-dialog {
+  color:var(--text); background:var(--bg); border:1px solid var(--border-strong); border-radius:18px;
+  padding:0; width:min(490px,96vw); max-width:100%; max-height:94dvh; margin:auto; font:15px/1.5 var(--font-ui);
+  box-shadow:0 12px 64px #0003; overflow:hidden;
+}
+.meeting-dialog[open] { display:flex; flex-direction:column; }
+.meeting-dialog::backdrop {background:#15171e70;backdrop-filter:blur(3px)}
+.meeting-dialog [hidden]{display:none!important}
+.meeting-dialog :is(h2,h3,p) {margin:0; color:inherit; line-height:1.42; font-family:inherit}
+.meeting-dialog h2 {font-size:19px; letter-spacing:-.03em}
+.meeting-dialog h3 {font-size:20px; margin-bottom:8px; overflow-wrap:anywhere}
+.meeting-bar,.meeting-follow {display:flex; align-items:center; gap:9px; flex-wrap:wrap}
+.meeting-bar {padding:14px 18px; border-bottom:1px solid var(--border); background:var(--bg-elev)}
+.meeting-bar>:first-child {flex:1;min-width:0}
+.meeting-bar:last-child {border-top:1px solid var(--border); border-bottom:none}
+.meeting-body {padding:4px 20px 20px; min-height:0; overflow:auto; overscroll-behavior:contain}
+.meeting-body label {display:grid; gap:5px; font-size:14px; font-weight:600; margin-top:14px}
+.meeting-dialog :is(select,textarea,input,button) {
+  font:inherit; color:var(--text); background:var(--bg-elev); border:1px solid var(--border-strong);
+  border-radius:10px; padding:8px 11px; min-height:38px; min-width:0; max-width:100%;
+}
+.meeting-dialog :is(select,textarea,input){font:16px/1.45 var(--font-ui);width:100%}
+.meeting-dialog textarea {resize:vertical;min-height:84px}
+.meeting-dialog button {font-size:14px;cursor:pointer;white-space:nowrap}
+.meeting-dialog button:hover{background:var(--bg-hover)}
+.meeting-dialog .meeting-primary {background:var(--text);color:var(--bg);font-weight:600;padding:11px 16px}
+.meeting-dialog .meeting-primary:hover {background:var(--text-2)}
+.meeting-follow {padding:14px;margin-top:12px;background:var(--bg-bubble);border-radius:11px;font-size:13px;color:var(--text-2)}
+.meeting-follow span {flex:1;min-width:125px}
+.meeting-dialog .meeting-note {color:var(--text-3);font-size:13px}
+.meeting-body>.meeting-note {margin:13px 0 0}
+.meeting-body label:is(.meeting-store,.meeting-switch) {display:flex;align-items:center;gap:8px;flex-direction:row-reverse;justify-content:flex-end}
+:is(.meeting-store,.meeting-switch) input[type="checkbox"] {width:17px;height:17px;min-height:0;accent-color:var(--accent)}
+.meeting-reader .meeting-body>select {margin-top:14px}
+.meeting-dialog button:disabled {opacity:.55}
+.meeting-choices{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.meeting-choices button{flex:auto}
+.meeting-analysis .meeting-note:empty{display:none}
+.meeting-analysis .meeting-note{overflow-wrap:anywhere;margin-top:6px}
+.meeting-analysis .meeting-prior{margin-top:8px}
+.meeting-analysis input[type=checkbox]{flex-shrink:0}
+.meeting-dialog [hidden] {display:none!important}
+.meeting-journal {min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;user-select:text;padding:0 clamp(14px,4vw,36px) 25px}
+.meeting-journal-bar {display:flex;position:sticky;top:0;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 0;background:var(--bg);border-bottom:1px solid var(--border);font-size:13px;color:var(--text-2)}
+.meeting-journal .meeting-journal-bar select {width:auto;flex:1;max-width:245px}
+.meeting-journal article {padding:14px 0;overflow-wrap:anywhere;border-bottom:1px solid var(--border)}
+.meeting-journal article[data-kind="published"] small {color:var(--ok)}
+.meeting-journal article:is([data-kind="error"],[data-kind="cancelled"],[data-kind="frame"]) small {color:var(--danger)}
+.meeting-journal article p {margin:5px 0 0;font:15px/1.5 var(--font-ui)}
+.meeting-journal summary {cursor:pointer;color:var(--text-2);margin-top:7px;font-size:14px}
+.meeting-reader button[aria-pressed=true] {border-color:var(--accent);background:var(--bg-selected)}
+.meeting-reader {width:min(820px,96vw);height:90dvh}
+.meeting-topics:not(:empty){display:flex;flex:none;gap:6px;overflow-x:auto;border-bottom:1px solid var(--border);padding:10px 16px}
+.meeting-topics button{min-height:32px;font-size:13px;border-radius:20px;max-width:90%;flex:none;overflow:hidden;text-overflow:ellipsis}
+.meeting-paper:empty::before{content:"Live notes will appear here as you speak.";display:block;color:var(--text-3);padding:18px 0;font-size:14px}
+.meeting-body:has(.meeting-line) .meeting-paper:empty{display:none}
+.meeting-reader .meeting-body {flex:1;padding:0 clamp(16px,4vw,36px) 25px;user-select:text}
+.meeting-section,.meeting-line {padding:16px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.meeting-section {padding:21px 0}
+.meeting-reader :is(p,aside){white-space:pre-wrap;overflow-wrap:anywhere;font-size:max(16px,17px * var(--text-size));line-height:1.57}
+.meeting-reader small {font-size:12px;font-weight:600;color:var(--inline-code)}
+.meeting-reader aside {display:block;position:static;color:var(--text);background:var(--bg-bubble);margin-top:8px;border-radius:10px;padding:12px;width:auto}
+.meeting-transcript summary {cursor:pointer;color:var(--text-2);padding:16px 0;font-weight:600}
+.meeting-reader .meeting-latest {font-size:14px;color:var(--text-2);padding:10px 18px;max-height:14dvh;overflow:auto;border-top:1px solid var(--border)}
+.meeting-reader .meeting-ask {flex-wrap:nowrap}
+.meeting-ask input {width:0}
+.voice-panel:not(.here) button[aria-label="Attach screenshot"] {display:none}
+@media (max-width:620px) {
+  .meeting-dialog {width:100vw;max-height:100dvh;border:0;border-radius:0}
+  .meeting-reader {height:100dvh}
+  .meeting-bar {padding:10px;gap:6px}
+  .meeting-bar button {font-size:13px;padding:6px 9px}
+  .meeting-bar h2 {font-size:17px}
+  .meeting-bar:last-child {padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  .meeting-reader .meeting-bar>div {flex-basis:100%}
+  .meeting-reader .meeting-bar button {flex-grow:1}
+  .meeting-reader .meeting-ask button {flex-grow:0}
+  .composer-tools .composer-voice-options {width:28px}
+}
+
 .voice-dock {
   width: 100%;
   min-width: 0;

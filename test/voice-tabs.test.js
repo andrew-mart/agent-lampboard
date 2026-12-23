@@ -49,11 +49,14 @@ function browser(t, onChange) {
     }
     close() {}
   }
+  /** @type {EventTarget | undefined} */
+  let activeSocket;
   class Signal extends window.EventTarget {
     constructor(/** @type {string} */ url) {
       super();
       this.session = new URL(url).searchParams.get('session') ?? '';
       opened.push(this.session);
+      activeSocket=this;
       queueMicrotask(() => this.dispatchEvent(new window.Event('open')));
     }
     send() { this.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify({ sdp: 'answer' }) })); }
@@ -81,8 +84,204 @@ function browser(t, onChange) {
     await settled();
   };
   t.after(() => { view?.dispose(); window.dispatchEvent(new window.Event('pagehide')); window.document.body.replaceChildren(); });
-  return { voices, opened, closed, visit, press, tracks, devices, captures: () => captures, statsReads: () => statsReads };
+  const serverClosed=()=>activeSocket?.dispatchEvent(new window.CloseEvent('close',{code:1000}));
+  return { voices, opened, closed, visit, press, tracks, devices, serverClosed, captures: () => captures, statsReads: () => statsReads };
 }
+
+test('Meeting setup starts a silent call with both inputs, without changing ordinary voice',async t=>{
+  const {visit,press,devices,tracks,captures,serverClosed}=browser(t);
+  await visit('first');
+  const pc=Object.assign(new window.EventTarget(),{label:'PC',enabled:true,stop(){}});
+  const screen=Object.assign(new window.EventTarget(),{stop(){}});
+  Object.assign(devices,{getDisplayMedia:async()=>({getTracks:()=>[pc,screen],getAudioTracks:()=>[pc],getVideoTracks:()=>[screen]})});
+  const mixed=Object.assign(new window.EventTarget(),{label:'mixed',enabled:true,stop(){},getSettings:()=>({})});
+  Object.assign(window,{AudioContext:class {
+    createMediaStreamDestination(){return {stream:{getAudioTracks:()=>[mixed],getTracks:()=>[mixed]}};}
+    createMediaStreamSource(){return {connect(){}};}
+    async close(){}
+    async resume(){}
+  }});
+  await press('Voice and meeting options');
+  const source=window.document.querySelector('.meeting-source');
+  assert.ok(source instanceof window.HTMLSelectElement);
+  source.value='both';
+  await press('Start with these settings');
+  assert.equal(captures(),1);
+  assert.equal(tracks.get('0'),mixed);
+  await press('Mute all audio');
+  assert.equal(mixed.enabled,false);
+  await press('End voice mode');
+  serverClosed();
+  await press('Hide meeting reader');
+  await press('Start voice mode');
+  assert.equal(captures(),2);
+});
+
+test('Meeting reader follows a call without requesting audio and updates the same section without removing another one',async t=>{
+  const {visit,press,captures}=browser(t);
+  let reader=/** @type {EventTarget|undefined} */(undefined);
+  class ReadSocket extends window.EventTarget {
+    constructor(/** @type {string} */ url) {
+      super(); assert.equal(new URL(url).searchParams.get('watch'),'1');
+      reader=this;
+    }
+    close(){}
+  }
+  Object.assign(window,{WebSocket:ReadSocket});
+  await visit('first');
+  await press('Voice and meeting options');
+  await press('Follow this call');
+  assert.equal(captures(),0);
+  assert.ok(reader);
+  const event=(/** @type {object} */ message)=>reader?.dispatchEvent(new window.MessageEvent('message',{data:JSON.stringify(message)}));
+  const section={id:1,title:'Queue',text:'Retry once',status:'ready',draft:'',line:1};
+  event({kind:'snapshot',rows:[],sections:[section,{...section,id:2,title:'Cache',text:'TTL 10s'}]});
+  event({kind:'section',section:{...section,text:'Retry twice <img onerror=alert()>'}});
+  const parts=window.document.querySelectorAll('.meeting-section');
+  assert.equal(parts.length,2);
+  assert.match(parts[0]?.textContent ?? '',/Retry twice/);
+  assert.equal(parts[0]?.querySelector('img'),null);
+  assert.match(parts[1]?.textContent ?? '',/TTL 10s/);
+});
+
+test('Following a document shows live words before a writer starts and keeps the latest line while an old answer finishes',async t=>{
+  const {visit,press}=browser(t);
+  const channel=new window.EventTarget();
+  Object.assign(window,{WebSocket:class {constructor(){return Object.assign(channel,{close(){}});}}});
+  await visit('a');
+  await press('Voice and meeting options');
+  await press('Follow this call');
+  const publish=(/** @type {object} */ message)=>channel.dispatchEvent(new window.MessageEvent('message',{data:JSON.stringify(message)}));
+  publish({kind:'snapshot',documentMode:true,sections:[],rows:[{id:1,text:'First'}]});
+  const latest=window.document.querySelector('.meeting-latest');
+  assert.ok(latest instanceof window.HTMLElement && !latest.hidden);
+  publish({kind:'row',row:{id:2,text:'Second'}});
+  publish({kind:'row',row:{id:1,text:'First',state:'quiet'}});
+  assert.equal(latest.textContent,'Second');
+  publish({kind:'section',section:{id:1,title:'New topic',text:'Value',draft:'',status:'ready'}});
+  assert.equal(window.document.querySelector('.meeting-topics button')?.textContent,'New topic');
+});
+
+test('Ending the meeting from the reader releases the input immediately and keeps the view while notes finish',async t=>{
+  const {visit,press,tracks}=browser(t);
+  await visit('first');
+  await press('Voice and meeting options');
+  await press('Start with these settings');
+  await press('End meeting');
+  assert.equal(tracks.get('0')?.stopped,true);
+  assert.match(window.document.querySelector('.meeting-reader .meeting-note')?.textContent ?? '',/Finishing/);
+});
+
+test('Saved meeting sections are readable on a second device with no live call or microphone',async t=>{
+  const {visit,press,captures}=browser(t);
+  await visit('notes');
+  const previous=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=previous;});
+  globalThis.fetch=async input=>{
+    const url=new URL(String(input),'http://localhost');
+    assert.equal(url.searchParams.get('session'),'notes');
+    const data=url.searchParams.has('meeting') ? [{id:1,title:'Queue policy',text:'Retry once',revision:2}] : [{meeting:'record',started:1234,count:1}];
+    return new Response(JSON.stringify(data));
+  };
+  await press('Voice and meeting options');
+  await press('Saved meetings');
+  assert.match(window.document.querySelector('.meeting-section')?.textContent ?? '',/Retry once/);
+  assert.equal(captures(),0);
+});
+
+test('Saved meeting journal compares published revisions and keeps transcript markup inert',async t=>{
+  const {visit,press,captures}=browser(t);
+  await visit('notes');
+  const previous=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=previous;});
+  globalThis.fetch=async input=>{
+    const url=new URL(String(input),'http://localhost');
+    assert.equal(url.searchParams.get('session'),'notes');
+    const rows=[
+      {seq:1,at:1,kind:'speech',text:'<img onerror=alert()>',lines:'9'},
+      {seq:2,at:2,kind:'published',text:'12 min',section:1,revision:1},
+      {seq:3,at:3,kind:'published',text:'30 min',section:1,revision:3},
+      {seq:4,at:4,kind:'error',text:'Deadline',durationMs:2390},
+    ];
+    const data=url.searchParams.has('journal') ? rows :
+      url.searchParams.has('meeting') ? [{id:1,title:'Timeout',text:'30 min',revision:3}]
+        : [{meeting:'record',started:1234,count:1,events:4}];
+    return new Response(JSON.stringify(data));
+  };
+  await press('Voice and meeting options');
+  await press('Saved meetings');
+  await press('Meeting journal');
+  const journal=window.document.querySelector('.meeting-journal');
+  assert.equal(journal?.querySelectorAll('article').length,4);
+  assert.match(journal?.textContent ?? '',/Deadline/);
+  const old=journal?.querySelector('[data-seq="3"] details');
+  assert.match(old?.textContent ?? '',/12 min/);
+  assert.equal(journal?.querySelector('img'),null);
+  assert.equal(captures(),0);
+});
+
+test('Recording the journal is visible in the start form and disabled when saving a document is off',async t=>{
+  const {visit,press}=browser(t);
+  await visit('notes');
+  await press('Voice and meeting options');
+  const box=window.document.querySelector('input.meeting-journal-choice');
+  const save=window.document.querySelector('.meeting-store input');
+  assert.ok(box instanceof window.HTMLInputElement && box.checked && !box.disabled);
+  assert.ok(save instanceof window.HTMLInputElement);
+  save.click();
+  assert.ok(box.disabled);
+  save.click();
+  assert.equal(box.disabled,false);
+});
+
+test('Meeting setup requires an explicit project choice and sends the selected profile, saved meeting, and confirmed commit',async t=>{
+  const {visit,press}=browser(t);
+  await visit('notes');
+  const previous=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=previous;});
+  const project={folder:'D:/shop',revision:'a'.repeat(40)};
+  globalThis.fetch=async input=>{
+    const url=new URL(String(input),'http://localhost');
+    assert.equal(url.searchParams.get('session'),'notes');
+    return new Response(JSON.stringify(url.pathname==='/api/meeting-project'?project:[{meeting:'old',count:2,started:1234}]));
+  };
+  const sent=/** @type {string[]} */([]);
+  class Handshake extends window.EventTarget {
+    constructor(){super();queueMicrotask(()=>this.dispatchEvent(new window.Event('open')));}
+    send(/** @type {string} */ raw){sent.push(raw);}
+    close(){}
+  }
+  Object.assign(window,{WebSocket:Handshake});
+  await press('Voice and meeting options');
+  const mode=window.document.querySelector('.meeting-profile');
+  assert.ok(mode instanceof window.HTMLSelectElement);
+  mode.value='grooming';
+  await press('Choose project');
+  const enabled=window.document.querySelector('.meeting-use-project');
+  assert.ok(enabled instanceof window.HTMLInputElement && !enabled.checked && !enabled.disabled);
+  enabled.click();
+  await press('Load prior meetings');
+  const prior=window.document.querySelector('.meeting-prior');
+  assert.ok(prior instanceof window.HTMLSelectElement && !prior.value);
+  prior.value='old';
+  await press('Start with these settings');
+  const settings=JSON.parse(sent[0]??'{}').meeting;
+  assert.equal(settings.profile,'grooming');
+  assert.equal(settings.fast,true);
+  assert.deepEqual(settings.project,project);
+  assert.equal(settings.prior,'old');
+});
+
+test('Ending from a collapsed document reopens it to save, without leaving the microphone active',async t=>{
+  const {visit,press,tracks}=browser(t);
+  await visit('notes');
+  await press('Voice and meeting options');
+  await press('Start with these settings');
+  await press('Hide meeting reader');
+  await press('End voice mode');
+  assert.equal(tracks.get('0')?.stopped,true);
+  assert.match(window.document.querySelector('.meeting-reader .meeting-note')?.textContent ?? '',/Finishing/);
+});
 
 test('A muted voice call stops sampling and resumes without another microphone request', async (t) => {
   const { visit, press, statsReads, captures, closed } = browser(t);

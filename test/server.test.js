@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { tempDir } from '../test-support/temp-dir.js';
+import {execFileSync} from 'node:child_process';
 import { agyHome } from '../test-support/agy-home.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { isRecord } from '../public/model/narrow.js';
@@ -320,7 +321,7 @@ async function withServer(t, { hibernate, connectVoice, takenBack, refused, pale
   // the file manager opens what is asked
   /** @type {import('../server/file-manager.js').FileManagerTarget[]} */
   const shownInFileManager = [];
-  const server = await startServer({ hibernate, connectVoice, index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: createBookmarkFile(join(root, 'bookmarks.json')), checks: createCheckFile(join(root, 'checks.json')), later: createLaterFile(join(root, 'later.json')), desks, pins: createPinsFile(join(root, 'pins.json')), seen: createSeenFile(join(root, 'seen.json'), { limit: 100 }), kept: createKeptFile(join(root, 'kept.json'), { limit: 100 }), diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, codexModels: async () => codexModels, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: createPhrasesFile(join(root, 'phrases.json')), agyCompact: createAgyCompactFile(join(root, 'agy-compact.json')), agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
+  const server = await startServer({ hibernate, connectVoice, meetingFile: connectVoice ? join(root,'meetings.sqlite') : undefined, index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: createBookmarkFile(join(root, 'bookmarks.json')), checks: createCheckFile(join(root, 'checks.json')), later: createLaterFile(join(root, 'later.json')), desks, pins: createPinsFile(join(root, 'pins.json')), seen: createSeenFile(join(root, 'seen.json'), { limit: 100 }), kept: createKeptFile(join(root, 'kept.json'), { limit: 100 }), diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, codexModels: async () => codexModels, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: createPhrasesFile(join(root, 'phrases.json')), agyCompact: createAgyCompactFile(join(root, 'agy-compact.json')), agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
       await statusRead;
       return id === sessionId ? sessionStatus : undefined;
     } });
@@ -3231,7 +3232,9 @@ test('send_Should_NotCountPromptAsPhrase_WhenMarkedPhraseFalse', async (t) => {
  * A fake Codex app-server talking to a second client for a thread that the terminal already owns.
  * @param {import('node:test').TestContext} t
  */
-async function voiceViewer(t) {
+async function voiceViewer(t, {meeting = false, trigger = 'manual', frames = false, documentMode = false, journal = false, folder='D:/shop', config={} } = {}) {
+  const voiceId = meeting ? 'meeting-session' : emptyThread;
+  const images = /** @type {string[]} */ ([]);
   const daemon = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   await new Promise((done) => daemon.once('listening', () => done(undefined)));
   t.after(() => { for (const client of daemon.clients) client.terminate(); daemon.close(); });
@@ -3246,39 +3249,62 @@ async function voiceViewer(t) {
     const { id, method, params } = JSON.parse(raw.toString());
     methods.push(method);
     if (method === 'initialized') return;
+    if (method === 'thread/start' && params.isolatedDynamicTools === true) {
+      assert.equal(params.ephemeral,true);
+      assert.deepEqual(params.environments,[]);
+      assert.match(params.developerInstructions,/Reply in two words/);
+      peer.send(JSON.stringify({id,result:{thread:{id:'helper'},isolatedDynamicTools:true}}));
+      return;
+    }
+    if (method === 'turn/start') {
+      assert.equal(params.threadId,'helper');
+      assert.match(params.input[0].text,/Which color/);
+      if (params.input[1]) images.push(params.input[1].url);
+      peer.send(JSON.stringify({id,result:{turn:{id:'turn'}}}));
+      const chunks = params.outputSchema ? ['{"routes":[{"section":0,"title":"Palette","task":"Check color"}]}'] : ['Deep',' blue'];
+      for (const delta of chunks) peer.send(JSON.stringify({method:'item/agentMessage/delta',params:{threadId:'helper',delta}}));
+      peer.send(JSON.stringify({method:'turn/completed',params:{threadId:'helper',turn:{status:'completed'}}}));
+      return;
+    }
+    if (method === 'thread/start') {
+      assert.ok(params.ephemeral);
+      assert.deepEqual(params.environments, []);
+      peer.send(JSON.stringify({id, result:{thread:{id:voiceId}}}));
+      return;
+    }
     peer.send(JSON.stringify({ id, result: method === 'thread/loaded/list' ? { data: [emptyThread], nextCursor: null } : {} }));
     if (method === 'thread/realtime/start') {
-      assert.equal(params.threadId, emptyThread);
+      if (params.threadId !== voiceId) { peer.close(); return; }
       assert.equal(params.includeStartupContext, false);
-      assert.equal(params.delegationAckFiller, true);
+      assert.equal(params.delegationAckFiller, !meeting);
       assert.equal(params.version, 'v3');
       assert.equal(params.outputModality, 'audio');
       assert.deepEqual(params.transport, { type: 'webrtc', sdp: 'v=0\r\nm=audio 9 test' });
-      for (const threadId of [sessionId, emptyThread]) peer.send(JSON.stringify({ method: 'thread/realtime/sdp', params: { threadId, sdp: threadId === emptyThread ? 'answer' : 'unrelated' } }));
+      for (const threadId of [sessionId, voiceId]) peer.send(JSON.stringify({ method: 'thread/realtime/sdp', params: { threadId, sdp: threadId === voiceId ? 'answer' : 'unrelated' } }));
     }
     if (method === 'thread/realtime/stop') stop(undefined);
     if (method === 'thread/realtime/start') {
-      for (const threadId of [sessionId, emptyThread]) {
+      for (const threadId of [sessionId, voiceId]) {
         for (const [role, delta] of [['user', 'Which color?'], ['assistant', 'Blue'], ['assistant', ' light']]) {
           peer.send(JSON.stringify({ method: 'thread/realtime/transcript/delta', params: { threadId, role, delta } }));
         }
         peer.send(JSON.stringify({ method: 'thread/realtime/transcript/done', params: { threadId, role: 'user', text: 'Which color?' } }));
       }
-      for (const threadId of [sessionId, emptyThread]) peer.send(JSON.stringify({
+      for (const threadId of [sessionId, voiceId]) peer.send(JSON.stringify({
         method: 'thread/realtime/transcript/done',
-        params: { threadId, role: 'assistant', text: threadId === emptyThread ? 'Blue lantern' : 'Another chat' },
+        params: { threadId, role: 'assistant', text: threadId === voiceId ? 'Blue lantern' : 'Another chat' },
       }));
     }
   }));
-  const { base } = await withServer(t, { paneFolder: 'D:/shop', connectVoice: () => new WebSocket(`ws://127.0.0.1:${address.port}`) });
+  const { base } = await withServer(t, { paneFolder: folder, connectVoice: () => new WebSocket(`ws://127.0.0.1:${address.port}`) });
   /** @param {string} [session] @param {string} [origin] */
-  const call = (session = emptyThread, origin = base, { autoPong = true } = {}) => {
+  const call = (session = emptyThread, origin = base, { autoPong = true, prior = '' } = {}) => {
     const socket = new WebSocket(`${base.replace('http:', 'ws:')}/api/voice?session=${session}`, { origin, autoPong });
     t.after(() => socket.terminate());
     /** @type {unknown[]} */
     const messages = [];
     return new Promise((done) => {
-      socket.on('open', () => socket.send(JSON.stringify({ sdp: 'v=0\r\nm=audio 9 test' })));
+      socket.on('open', () => socket.send(JSON.stringify({ sdp: 'v=0\r\nm=audio 9 test', ...(meeting ? {meeting:{instructions:'Reply in two words.',trigger,frames,documentMode,journal,...(prior?{prior}:{}),...config}} : {}) })));
       socket.on('error', () => done({ socket, message: 'refused', messages }));
       socket.on('close', (code) => done({ socket, message: String(code), messages }));
       socket.on('message', (raw) => {
@@ -3288,8 +3314,262 @@ async function voiceViewer(t) {
       });
     });
   };
-  return { call, stopped, methods };
+  return { call, stopped, methods, base, images, watchUrl: base.replace('http:', 'ws:') + '/api/voice?session=' + emptyThread + '&watch=1' };
 }
+
+test('Voice readers follow existing captions without owning the microphone or stopping its call', { timeout: 5000 }, async (t) => {
+  const viewer = await voiceViewer(t);
+  const primary = await viewer.call();
+  const phone = new WebSocket(viewer.watchUrl, { origin: viewer.base });
+  t.after(() => phone.terminate());
+  const first = await new Promise((resolve) => {
+    phone.once('message', (raw) => resolve(JSON.parse(raw.toString())));
+    phone.once('close', (code) => resolve(code));
+  });
+  assert.equal(first.kind, 'snapshot');
+  assert.deepEqual(first.rows.map((/** @type {{ text: string }} */ row) => row.text), ['Which color?', 'Blue lantern']);
+  phone.close();
+  assert.equal(primary.socket.readyState, WebSocket.OPEN);
+  primary.socket.close();
+  await viewer.stopped;
+  assert.equal(viewer.methods.filter(method => method === 'thread/realtime/start').length, 1);
+});
+
+test('Voice meeting uses a separate passive V3 session and never plays the Codex transcript as a hint', {timeout: 6000}, async t => {
+  const viewer = await voiceViewer(t, { meeting: true });
+  const primary = await viewer.call();
+  assert.deepEqual(primary.message, {sdp:'answer'});
+  const reader = new WebSocket(viewer.watchUrl, {origin:viewer.base});
+  t.after(()=>reader.terminate());
+  const first = await new Promise(resolve=>reader.once('message', raw=>resolve(JSON.parse(raw.toString()))));
+  assert.deepEqual(first.rows.map((/** @type {{text:string}} */ row)=>row.text), ['Which color?']);
+  assert.ok(viewer.methods.includes('thread/start'));
+  primary.socket.close();
+  await viewer.stopped;
+});
+
+test('Voice meeting sends a question with instructions to an isolated text turn and replays its answer to the phone', {timeout: 6000}, async t=>{
+  const viewer=await voiceViewer(t,{meeting:true,trigger:'auto'});
+  const primary=await viewer.call();
+  const phone=new WebSocket(viewer.watchUrl,{origin:viewer.base});
+  t.after(()=>phone.terminate());
+  const hint=await new Promise((resolve,reject)=>{
+    const deadline=setTimeout(()=>reject(new Error('Missing reply for the first spoken question')),1200);
+    phone.on('message', raw=>{
+      const packet=JSON.parse(raw.toString());
+      const row=packet.row ?? packet.rows?.[0];
+      if(row?.state==='ready'){clearTimeout(deadline); resolve(row);}
+    });
+  });
+  assert.equal(hint.text,'Which color?');
+  assert.equal(hint.answer,'Deep blue');
+  assert.equal(viewer.methods.filter(method=>method==='turn/start').length,1);
+  primary.socket.close();
+  await viewer.stopped;
+});
+
+test('Voice screen sends only a requested frame to the model, never to readers', {timeout: 6000}, async t=>{
+  const viewer=await voiceViewer(t,{meeting:true,trigger:'all',frames:true});
+  const owner=await viewer.call();
+  const phone=new WebSocket(viewer.watchUrl,{origin:viewer.base});
+  t.after(()=>phone.terminate());
+  const packets = /** @type {string[]} */ ([]);
+  const answer = new Promise((resolve,reject)=>{
+    const deadline=setTimeout(()=>reject(new Error('No answer with a frame')),1500);
+    phone.on('message', raw=>{
+      packets.push(raw.toString());
+      const packet=JSON.parse(raw.toString());
+      if(packet.row?.state==='ready'){clearTimeout(deadline); resolve(packet.row);}
+    });
+  });
+  const image = 'data:image/jpeg;base64,/9j/2Q==';
+  owner.socket.send(JSON.stringify({kind:'frame',id:1,image}));
+  assert.equal((await answer).answer,'Deep blue');
+  assert.equal(packets.join('').includes(image),false);
+  assert.deepEqual(viewer.images,[image]);
+  owner.socket.close();
+  await viewer.stopped;
+});
+
+test('Voice meeting accepts explicit text and a screen in manual mode without submitting every utterance', {timeout: 6000}, async t=>{
+  const viewer = await voiceViewer(t,{meeting:true});
+  const owner=await viewer.call();
+  const reply = new Promise((resolve,reject)=>{
+    const deadline=setTimeout(()=>reject(new Error('Manual question was not answered')),1300);
+    owner.socket.on('message', (/** @type {import('ws').RawData} */ raw)=>{
+      const row=JSON.parse(raw.toString()).row;
+      if(row?.state==='ready'){clearTimeout(deadline); resolve(row);}
+    });
+  });
+  const image = 'data:image/jpeg;base64,/9j/2Q==';
+  owner.socket.send(JSON.stringify({kind:'ask',text:'Which color is on the diagram?',image}));
+  const row=await reply;
+  assert.equal(row.text,'Which color is on the diagram?');
+  assert.equal(row.answer,'Deep blue');
+  assert.deepEqual(viewer.images,[image]);
+  assert.equal(viewer.methods.filter(method=>method==='turn/start').length,1);
+  owner.socket.close();
+  await viewer.stopped;
+});
+
+test('Voice meeting document restores the same authored section for a late reader, never routing JSON', {timeout: 6000},async t=>{
+  const viewer = await voiceViewer(t,{meeting:true,trigger:'auto',documentMode:true});
+  const owner=await viewer.call();
+  const result=await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(new Error('Missing document section')),2500);
+    /** @param {unknown} packet */
+    function inspect(packet){
+      const msg=JSON.parse(JSON.stringify(packet));
+      if(msg.kind==='section' && msg.section.status==='ready'){clearTimeout(timer);resolve(msg.section);}
+    }
+    for (const msg of owner.messages) inspect(msg);
+    owner.socket.on('message',(/** @type {import('ws').RawData} */ raw)=>inspect(JSON.parse(raw.toString())));
+  });
+  const reader=new WebSocket(viewer.watchUrl,{origin:viewer.base});
+  t.after(()=>reader.terminate());
+  const snapshot=await new Promise(resolve=>reader.once('message', raw=>resolve(JSON.parse(raw.toString()))));
+  assert.equal(result.title,'Palette');
+  assert.equal(result.text,'Deep blue');
+  assert.deepEqual(snapshot.sections,[result]);
+  assert.ok(!JSON.stringify(snapshot).includes('Check color'));
+  assert.equal(viewer.methods.filter(method=>method==='turn/start').length,2);
+  owner.socket.close();
+  await viewer.stopped;
+});
+
+test('Voice meeting finishes the pending document before releasing the reader when capture ends', {timeout: 6500}, async t=>{
+  const viewer=await voiceViewer(t,{meeting:true,trigger:'auto',documentMode:true,frames:true});
+  const owner=await viewer.call();
+  const phone=new WebSocket(viewer.watchUrl,{origin:viewer.base});
+  t.after(()=>phone.terminate());
+  const packets=/** @type {string[]} */([]);
+  const closed=new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(new Error('Phone did not receive end of meeting')),2400);
+    phone.on('message', raw=>{
+      packets.push(raw.toString());
+      if(packets.length===1)owner.socket.send(JSON.stringify({kind:'finish'}));
+    });
+    phone.on('close',code=>{clearTimeout(timer);resolve(code);});
+  });
+  assert.equal(await closed,1000);
+  assert.ok(packets.some(packet=>packet.includes('Deep blue')));
+  await viewer.stopped;
+});
+
+test('Voice meeting archive reads the published sections after End without transcript or screenshots', {timeout: 6500},async t=>{
+  const viewer=await voiceViewer(t,{meeting:true,trigger:'auto',documentMode:true});
+  const owner=await viewer.call();
+  const ready=await new Promise((resolve,reject)=>{
+    const deadline=setTimeout(()=>reject(new Error('Missing published section')),2500);
+    /** @param {unknown} packet */
+    function inspect(packet){
+      const message=JSON.parse(JSON.stringify(packet));
+      if(message.kind==='section' && message.section.status==='ready') {clearTimeout(deadline);resolve(message.section);}
+    }
+    for(const message of owner.messages)inspect(message);
+    owner.socket.on('message',(/** @type {import('ws').RawData} */ raw)=>inspect(JSON.parse(raw.toString())));
+  });
+  owner.socket.close();
+  await viewer.stopped;
+  const url=viewer.base+'/api/meetings?session='+emptyThread;
+  const listed=await fetch(url);
+  assert.equal(listed.status,200);
+  const meetings=await listed.json();
+  assert.equal(meetings.length,1);
+  const document=await (await fetch(url+'&meeting='+meetings[0].meeting)).json();
+  assert.equal(document[0].text,ready.text);
+  assert.equal(document[0].revision,1);
+  assert.equal(JSON.stringify(document).includes('Which color?'),false);
+});
+
+test('Meeting journal persists the spoken question, routing, task, reply, and accepted revision in order', {timeout:8000}, async t=>{
+  const viewer=await voiceViewer(t,{meeting:true, trigger:'auto',documentMode:true,journal:true,frames:true});
+  const owner=await viewer.call();
+  const image='data:image/jpeg;base64,/9j/2Q==';
+  owner.socket.send(JSON.stringify({kind:'frame',id:1,image}));
+  owner.socket.send(JSON.stringify({kind:'finish'}));
+  await viewer.stopped;
+  const url=viewer.base+'/api/meetings?session='+emptyThread;
+  const [meeting]=await (await fetch(url)).json();
+  assert.ok(meeting.events>0);
+  const api=url+'&meeting='+meeting.meeting+'&journal=1';
+  const events=await (await fetch(api)).json();
+  assert.deepEqual(events.map((/** @type {{kind:string}} */ e)=>e.kind),
+    ['start','speech','dispatch','assignment','writing','reply','published','finish']);
+  assert.equal(events[1].text,'Which color?');
+  assert.equal(events[2].image,1);
+  assert.equal(events[3].title,'Palette');
+  assert.equal(events[3].text,'Check color');
+  assert.equal(events[3].lines,'1');
+  assert.equal(events[4].revision,1);
+  assert.equal(events[5].text,'Deep blue');
+  assert.ok(Number.isInteger(events[5].durationMs));
+  assert.ok(events[5].totalMs >= events[5].durationMs);
+  assert.equal(events[6].text,events[5].text);
+  assert.equal(events[6].revision,events[4].revision);
+  assert.equal(JSON.stringify(events).includes('base64'),false);
+  assert.ok(owner.messages.some((/** @type {unknown} */ m)=>JSON.stringify(m).includes('"kind":"journal"')));
+  assert.deepEqual(await (await fetch(api+'&after='+events[6].seq)).json(),events.slice(-1));
+  assert.deepEqual(await (await fetch(api.replace(emptyThread,sessionId))).json(),[]);
+  assert.equal((await fetch(api+'&after=-1')).status,400);
+});
+
+test('Voice meeting verifies the selected project against the live session and refuses a different directory', {timeout: 10000},async t=>{
+  const folder=tempDir('lamp-voice-project-');
+  const git=(/** @type {string[]} */ ...args)=>execFileSync('git',args,{cwd:folder,windowsHide:true});
+  git('init','-q');
+  await writeFile(join(folder,'rules.md'),'Color: blue');
+  git('add','--','rules.md');
+  git('-c','user.name=Test','-c','user.email=test@example.com','-c','commit.gpgSign=false','commit','-qm','Initial');
+  const config=/** @type {{project?:{folder:string,revision:string}}} */ ({});
+  const viewer=await voiceViewer(t,{meeting:true,documentMode:true,folder,config});
+  const response=await fetch(viewer.base+'/api/meeting-project?session='+emptyThread);
+  assert.equal(response.status,200);
+  const scope=await response.json();
+  assert.equal(scope.revision,git('rev-parse','HEAD').toString().trim());
+  config.project={folder:join(scope.folder,'elsewhere'),revision:scope.revision};
+  const refused=await viewer.call();
+  assert.equal(refused.message,'4010');
+  assert.equal(viewer.methods.includes('thread/realtime/start'),false);
+  config.project=scope;
+  const accepted=await viewer.call();
+  assert.deepEqual(accepted.message,{sdp:'answer'});
+  accepted.socket.close();
+  await viewer.stopped;
+});
+
+test('Continuing selected notes starts with accepted sections, keeps the old archive unchanged and sends no old transcript',{timeout:11000},async t=>{
+  const viewer=await voiceViewer(t,{meeting:true,trigger:'auto',documentMode:true,journal:true,config:{}});
+  const owner=await viewer.call();
+  owner.socket.send(JSON.stringify({kind:'finish'}));
+  await viewer.stopped;
+  const url=viewer.base+'/api/meetings?session='+emptyThread;
+  const [picked]=await (await fetch(url)).json();
+  assert.ok(picked);
+  await new Promise(resolve=>setTimeout(resolve,80));
+  const resumed=await viewer.call(emptyThread,viewer.base,{prior:picked.meeting});
+  assert.deepEqual(resumed.message,{sdp:'answer'});
+  const reader=new WebSocket(viewer.watchUrl,{origin:viewer.base});
+  t.after(()=>reader.terminate());
+  const first=await new Promise((resolve,reject)=>{
+    reader.once('message',raw=>resolve(JSON.parse(raw.toString())));
+    reader.once('close',()=>reject(new Error('Reader closed before snapshot')));
+  });
+  const reply=await new Promise(resolve=>{
+    const scan=()=>resumed.messages.some((/** @type {unknown} */ packet)=>
+      isRecord(packet) && packet.kind==='section' && isRecord(packet.section) &&
+        packet.section.status==='ready' && packet.section.revision===2 && packet.section.text==='Deep blue');
+    if(scan())return resolve(true);
+    const timer=setTimeout(()=>resolve(false),1500);
+    resumed.socket.on('message',()=>{if(scan()){clearTimeout(timer);resolve(true);}});
+  });
+  reader.close();
+  resumed.socket.close();
+  assert.ok(reply,'The second revision should update the same section.');
+  assert.equal(first.rows.length,1);
+  const archived=await (await fetch(url+'&meeting='+picked.meeting)).json();
+  assert.equal(archived[0].revision,1);
+});
 
 test('Voice negotiates WebRTC only for the selected live Codex thread and stops it on disconnect', { timeout: 5000 }, async (t) => {
   const viewer = await voiceViewer(t);

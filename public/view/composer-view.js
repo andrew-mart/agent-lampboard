@@ -288,7 +288,8 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   // start, setting aside, stop and send at its end, the phrases sent most between them
   const dock = agent === 'codex' ? voices ?? createVoiceDock() : undefined;
   const voice = dock?.attach(sessionId);
-  const tools = h('div', { className: 'composer-tools' }, [attachments.button, paste, ...(voice ? [voice.button] : []), clear]);
+  voice?.onSnapshot(file => { void attachments.add([file]).catch(()=>say('Could not attach the screen.','error')); });
+  const tools = h('div', { className: 'composer-tools' }, [attachments.button, paste, ...(voice ? [voice.button,voice.options] : []), clear]);
   const bar = h('div', { className: 'composer-bar' }, [tools, phraseBar.element, uploadBox, h('div', { className: 'composer-actions' }, [setAsideButton, interrupt, sendNowButton, send])]);
   const form = h('form', { className: 'composer-box' }, [commandMenu.element, fold, attachments.list, input, bar]);
   const aside = h('section', { className: 'side-answer', attrs: { hidden: '', 'aria-label': 'Side question', 'aria-live': 'polite' } });
@@ -571,6 +572,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     const view = live === undefined ? outOfReach : composerState(live, { id: sessionId, agent });
     if (voice) {
       voice.button.disabled = live?.state !== 'live';
+      voice.options.disabled = voice.button.disabled;
       if (live && live.state !== 'live') voice.stop();
     }
     reachable = live !== undefined;

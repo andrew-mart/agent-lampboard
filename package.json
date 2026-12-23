@@ -85,6 +85,7 @@
     "marked": "18.1.0",
     "material-icon-theme": "5.38.1",
     "mermaid": "11.17.2",
+    "parse5": "8.0.1",
     "pdfjs-dist": "6.3.289",
     "ws": "8.23.2"
   },
