@@ -247,8 +247,9 @@ button {
 /* ---------- Layout ---------- */
 
 .layout {
+  --sidebar-column: var(--sidebar-width, 288px);
   display: grid;
-  grid-template-columns: var(--sidebar-width, 288px) minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-column) minmax(0, 1fr);
   height: 100vh;
   /* On a phone 100vh reaches under the browser's address bar; the dynamic height does not. */
   height: 100dvh;
@@ -7957,7 +7958,7 @@ a.file-link:hover {
 }
 
 .layout.with-panel {
-  grid-template-columns: var(--sidebar-width, 288px) minmax(0, 1fr) var(--panel-width, clamp(380px, 42vw, 900px));
+  grid-template-columns: var(--sidebar-column) minmax(0, 1fr) var(--panel-width, clamp(380px, 42vw, 900px));
 }
 
 .layout.resizing {
@@ -8141,7 +8142,7 @@ a.file-link:hover {
   }
 }
 
-/* Handles on the inner edges of the side panels: drag to resize, double-click for the default width. */
+/* Handles on the inner edges of the side panels. */
 .resizer {
   position: absolute;
   top: 0;
@@ -8165,6 +8166,43 @@ a.file-link:hover {
 
 .sidebar-resizer {
   right: -4px;
+}
+
+.sidebar-restore {
+  display: none;
+}
+
+/* Keep a narrow way back to the list on a computer. On a phone the list is still a drawer. */
+@media (min-width: 821px) {
+  .layout.sidebar-collapsed {
+    --sidebar-column: 16px;
+  }
+
+  .sidebar-collapsed .sidebar {
+    display: none;
+  }
+
+  .sidebar-collapsed .sidebar-restore {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-right: 1px solid var(--border);
+    color: var(--text-3);
+    background: var(--bg-sidebar);
+    cursor: pointer;
+  }
+
+  .sidebar-restore:hover,
+  .sidebar-restore:focus-visible {
+    color: var(--accent);
+    background: var(--bg-elev);
+  }
+
+  .sidebar-restore:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
 }
 
 /* The outline scrolls, so its handle stands beside it in the row rather than inside it. */

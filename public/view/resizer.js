@@ -1,6 +1,6 @@
 // @ts-check
-// A drag handle on the inner edge of a side panel: drag to resize, double-click for the default width, ←/→ step by
-// 16 px. The width is a CSS custom property on the layout and is remembered by the browser.
+// A drag handle on the inner edge of a side panel. Drag to resize or step by 16 px with ←/→.
+// A collapsible panel keeps its last width when put away.
 import { draggedWidth } from '../model/resize.js';
 import { h } from './dom.js';
 
@@ -11,14 +11,15 @@ const keyStep = 16;
  */
 
 /**
- * @param {{ layout: HTMLElement, width: PanelWidth, side: 'left' | 'right', min: number, max: () => number, measure: () => number, label: string, className: string }} options
+ * @param {{ layout: HTMLElement, width: PanelWidth, side: 'left' | 'right', min: number, max: () => number, measure: () => number, label: string, className: string, collapse?: () => void }} options
  *   side — where the panel is; measure — the panel's width now
  * @returns {HTMLElement}
  */
-export function createResizer({ layout, width, side, min, max, measure, label, className }) {
+export function createResizer({ layout, width, side, min, max, measure, label, className, collapse }) {
+  const action = collapse === undefined ? 'double-click for the default width' : 'double-click or press Enter to hide, Shift + double-click for the default width';
   const handle = h('div', {
     className: `resizer ${className}`,
-    title: `${label}: drag to resize, double-click for the default width`,
+    title: `${label}: drag to resize, ${action}`,
     attrs: { role: 'separator', 'aria-orientation': 'vertical', 'aria-label': label, tabindex: '0' },
   });
   const apply = (/** @type {number} */ px) => layout.style.setProperty(width.property, `${px}px`);
@@ -40,11 +41,20 @@ export function createResizer({ layout, width, side, min, max, measure, label, c
     handle.addEventListener('pointerup', end);
     handle.addEventListener('pointercancel', end);
   });
-  handle.addEventListener('dblclick', () => {
+  handle.addEventListener('dblclick', (event) => {
+    if (collapse !== undefined && !event.shiftKey) {
+      collapse();
+      return;
+    }
     layout.style.removeProperty(width.property);
     remember(width.storageKey, '');
   });
   handle.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && collapse !== undefined) {
+      event.preventDefault();
+      collapse();
+      return;
+    }
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
     const next = draggedWidth({ side, startWidth: measure(), moved: event.key === 'ArrowRight' ? keyStep : -keyStep, min, max: max() });

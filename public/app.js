@@ -332,7 +332,7 @@ watchPullDown(filePanel.top, {
 /** @type {import('./view/resizer.js').PanelWidth} */
 const outlineWidth = { property: '--outline-width', storageKey: 'viewer.outlineWidth' };
 restoreWidth(layout, outlineWidth);
-mountSidebarResizer(byId('sidebar', HTMLElement));
+const revealSidebar = mountSidebarResizer(byId('sidebar', HTMLElement));
 settings.applyAll();
 // A part of an answer copies as markdown, as the answer was written: on Ctrl+Shift+C, and on Ctrl+C when the reader asks.
 listenForCopies(document, () => (settings.get('copy') === 'markdown' ? 'markdown' : 'plain'));
@@ -661,7 +661,8 @@ function createPage() {
       page.renderHerdr();
     },
     reveal: () => {
-      if (matchMedia('(max-width: 820px)').matches && drawers.shown() !== 'sessions') drawers.toggle('sessions');
+      if (!matchMedia('(max-width: 820px)').matches) revealSidebar();
+      else if (drawers.shown() !== 'sessions') drawers.toggle('sessions');
     },
   });
   sidebarHead.show({ mode: 'sessions', herdr: false });
@@ -2174,25 +2175,51 @@ function createUpdateNotice() {
 }
 
 /**
- * The session list's width is set by dragging its right edge and remembered by the browser.
+ * The session list keeps its width while hidden. The narrow-screen drawer is independent.
  * @param {HTMLElement} sidebar
  */
 function mountSidebarResizer(sidebar) {
   /** @type {import('./view/resizer.js').PanelWidth} */
   const width = { property: '--sidebar-width', storageKey: 'viewer.sidebarWidth' };
   restoreWidth(layout, width);
-  sidebar.append(
-    createResizer({
-      layout,
-      width,
-      side: 'left',
-      min: 200,
-      max: () => Math.min(520, window.innerWidth * 0.45),
-      measure: () => sidebar.getBoundingClientRect().width,
-      label: 'Session list width',
-      className: 'sidebar-resizer',
-    }),
-  );
+  const key = 'viewer.sidebarCollapsed';
+  layout.classList.toggle('sidebar-collapsed', readStorage(key) === 'yes');
+  const show = h('button', {
+    className: 'sidebar-restore',
+    title: 'Show session list',
+    attrs: { type: 'button', 'aria-label': 'Show session list', 'aria-controls': sidebar.id },
+  }, [icon('chevron')]);
+  const handle = createResizer({
+    layout,
+    width,
+    side: 'left',
+    min: 200,
+    max: () => Math.min(520, window.innerWidth * 0.45),
+    measure: () => sidebar.getBoundingClientRect().width,
+    label: 'Session list width',
+    className: 'sidebar-resizer',
+    collapse() {
+      const focused = document.activeElement === handle;
+      layout.classList.add('sidebar-collapsed');
+      writeStorage(key, 'yes');
+      if (focused) show.focus();
+    },
+  });
+  const reveal = () => {
+    if (!layout.classList.contains('sidebar-collapsed')) return;
+    layout.classList.remove('sidebar-collapsed');
+    writeStorage(key, 'no');
+  };
+  // Like dragging the divider, a click beside the conversation leaves the cursor in the draft.
+  show.addEventListener('mousedown', (event) => event.preventDefault());
+  show.addEventListener('click', () => {
+    const focused = document.activeElement === show;
+    reveal();
+    if (focused) handle.focus();
+  });
+  sidebar.append(handle);
+  sidebar.after(show);
+  return reveal;
 }
 
 /**
