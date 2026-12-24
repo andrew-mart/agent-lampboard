@@ -143,6 +143,7 @@ function socketCall(args) {
   if (subject === 'api' && command === 'snapshot' && rest.length === 0) return { method: 'session.snapshot', params: {} };
   if (subject === 'tab') return tabCall(command, rest);
   if (subject === 'workspace' && command === 'create') return workspaceCreateCall(rest);
+  if (subject === 'workspace' && command === 'move') return workspaceMoveCall(rest);
   if (subject !== 'pane') return undefined;
   const [pane, ...more] = rest;
   switch (command) {
@@ -195,6 +196,17 @@ function tabCreateCall(rest) {
   if (workspaceFlag !== '--workspace' || workspace === undefined || more.length > 0) return undefined;
   if (cwdFlag === undefined) return { method: 'tab.create', params: { workspace_id: workspace, focus: false } };
   return cwdFlag === '--cwd' && cwd !== undefined ? { method: 'tab.create', params: { workspace_id: workspace, cwd, focus: false } } : undefined;
+}
+
+/**
+ * A workspace moved among the others: herdr's program has no move, the socket alone moves one.
+ * @param {readonly string[]} rest — the workspace, and the place between the workspaces as they stand, 0 before the first
+ * @returns {{ method: string, params: Record<string, unknown> } | undefined}
+ */
+function workspaceMoveCall(rest) {
+  const [workspace, place, ...more] = rest;
+  const known = workspace !== undefined && place !== undefined && /^\d+$/.test(place) && more.length === 0;
+  return known ? { method: 'workspace.move', params: { workspace_id: workspace, insert_index: Number(place) } } : undefined;
 }
 
 /**

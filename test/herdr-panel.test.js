@@ -35,7 +35,7 @@ const web = {
 };
 
 /** A sidebar nobody opens a workspace from. @type {import('../public/view/herdr-panel.js').SidebarActions} */
-const noActions = { createWorkspace: async () => ({ ok: false, error: 'failed' }), open: () => undefined, folders: () => [], foldersThere: async (folders) => folders, foldersOnDisk: async () => [], separator: () => '/', renameWorkspace: async () => ({ ok: false, error: 'failed' }), closeWorkspace: async () => ({ ok: false, error: 'failed' }), hideWorkspace: async () => ({ ok: false, error: 'failed' }), showWorkspace: async () => ({ ok: false, error: 'failed' }), setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }), iconTags: async () => ({}), renameTab: async () => ({ ok: false, error: 'failed' }), closeTab: async () => ({ ok: false, error: 'failed' }), hidePane: async () => ({ ok: false, error: 'failed' }), showHidden: async () => ({ ok: false, error: 'failed' }), keptLit: () => false, keepLit: () => undefined, sessionOrder: { value: () => 'lamps', choose: () => undefined }, recentIcons: () => [], recentTabs: () => [], moveToWorkspace: async () => ({ ok: false, error: 'failed' }), elementAt: () => undefined };
+const noActions = { createWorkspace: async () => ({ ok: false, error: 'failed' }), open: () => undefined, folders: () => [], foldersThere: async (folders) => folders, foldersOnDisk: async () => [], separator: () => '/', renameWorkspace: async () => ({ ok: false, error: 'failed' }), closeWorkspace: async () => ({ ok: false, error: 'failed' }), hideWorkspace: async () => ({ ok: false, error: 'failed' }), showWorkspace: async () => ({ ok: false, error: 'failed' }), setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }), iconTags: async () => ({}), renameTab: async () => ({ ok: false, error: 'failed' }), closeTab: async () => ({ ok: false, error: 'failed' }), hidePane: async () => ({ ok: false, error: 'failed' }), showHidden: async () => ({ ok: false, error: 'failed' }), keptLit: () => false, keepLit: () => undefined, sessionOrder: { value: () => 'lamps', choose: () => undefined }, recentIcons: () => [], recentTabs: () => [], moveToWorkspace: async () => ({ ok: false, error: 'failed' }), moveWorkspace: async () => ({ ok: false, error: 'failed' }), elementAt: () => undefined };
 
 test('tabBar_Should_OfferSeparateGptStartOnlyWhenConfigured', async () => {
   const { bar, asked, click } = barAboveSession();
@@ -816,6 +816,7 @@ test('herdrSidebar_Should_OpenNewWorkspace_FromItsNameAndFolder', async () => {
     recentIcons: () => [],
     recentTabs: () => [],
     moveToWorkspace: async () => ({ ok: false, error: 'failed' }),
+    moveWorkspace: async () => ({ ok: false, error: 'failed' }),
     elementAt: () => undefined,
   });
   const layout = { herdr: true, workspaces: [web] };
@@ -2064,4 +2065,40 @@ test('The sidebar narrowed to a folder lists its workspaces, their status in it,
   );
   assert.deepEqual([...element.querySelectorAll('.herdr-tab')].map((row) => row.getAttribute('href')), ['#/s-e', '#/s-c', '#/s-a']);
   assert.match(element.querySelector('.herdr-tabs-head')?.textContent ?? '', /^Sessions · 3/);
+});
+
+// A workspace dragged in the sidebar goes to another place among them: the place told to herdr counts the ones left out of
+// the list too — hidden by their user, or with nothing in the folder the lists are narrowed to; the ones hidden, shown at
+// the list's end, are not dragged themselves
+test('A workspace dragged in the sidebar moves among all herdr has, those left out of the list counted', async () => {
+  const element = window.document.createElement('div');
+  window.document.body.append(element);
+  /** @type {[string, number][]} */
+  const moved = [];
+  const sidebar = createHerdrSidebar(element, { ...noActions, moveWorkspace: async (workspace, place) => { moved.push([workspace, place]); return { ok: true }; } });
+  /** @param {string} id @param {Partial<import('../public/model/herdr.js').HerdrWorkspace>} [more] */
+  const workspace = (id, more = {}) => ({ ...web, id, label: id, tabs: [{ id: `${id}:t1`, number: 1, label: 'one', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: `${id}:p1` })] }], ...more });
+  sidebar.render({ herdr: true, workspaces: [workspace('a'), workspace('b', { hidden: true }), workspace('c'), workspace('d', { hidden: true })] }, undefined, '', new Map());
+  element.querySelector('.herdr-workspaces-hidden')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const rows = () => [...element.querySelectorAll('.herdr-workspace')].filter((row) => row instanceof window.HTMLElement);
+  assert.deepEqual(rows().map((row) => row.dataset.workspace), ['a', 'c', 'b', 'd']);
+  /** Drags a row to a height, each row 30px tall, one under another. @param {string} id @param {number} to */
+  const drag = async (id, to) => {
+    rows().forEach((row, at) => Object.defineProperty(row, 'getBoundingClientRect', { value: () => ({ top: 30 * at, height: 30, bottom: 30 * at + 30, left: 0, right: 200, width: 200 }), configurable: true }));
+    const at = rows().findIndex((row) => row.dataset.workspace === id);
+    /** @param {string} type @param {EventTarget | undefined} on @param {number} y */
+    const pointer = (type, on, y) => on?.dispatchEvent(new window.PointerEvent(type, { bubbles: true, cancelable: true, clientX: 50, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    pointer('pointerdown', rows()[at], 30 * at + 5);
+    pointer('pointermove', window, (30 * at + 5 + to) / 2);
+    pointer('pointermove', window, to);
+    pointer('pointerup', window, to);
+    await settled();
+  };
+
+  await drag('a', 200);
+  await drag('c', 2);
+  await drag('b', 2);
+
+  element.remove();
+  assert.deepEqual(moved, [['a', 3], ['c', 0]]);
 });

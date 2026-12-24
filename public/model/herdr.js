@@ -305,6 +305,21 @@ export function workspacesShown(workspaces, seen) {
 }
 
 /**
+ * A place between the ones a list shows as herdr counts it, among all it has — those the list leaves out too: before the
+ * same one; past the last shown, right after it.
+ * @param {readonly string[]} shown — their ids, in herdr's order
+ * @param {readonly string[]} all
+ * @param {number} place — 0 before the first shown
+ * @returns {number}
+ */
+export function placeAmongAll(shown, all, place) {
+  const next = shown[place];
+  if (next !== undefined) return all.indexOf(next);
+  const last = shown.at(-1);
+  return last === undefined ? all.length : all.indexOf(last) + 1;
+}
+
+/**
  * Every session herdr runs — a pane with a coding agent, in any workspace — in the order asked: those with their lamp
  * lit first — at work, asking, done with an answer not seen, kept to come back to (lamps.js) — then the idle ones,
  * each part as herdr lists its agents, the one whose agent changed state last first; or by that alone. The search

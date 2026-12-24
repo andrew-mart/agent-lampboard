@@ -649,6 +649,7 @@ function createPage() {
     separator: () => pathSeparator,
     renameWorkspace: (workspace, label) => changeTab('/api/workspace/rename', { workspace, label }),
     closeWorkspace: (workspace) => changeTab('/api/workspace/close', { workspace }),
+    moveWorkspace: (workspace, place) => changeTab('/api/workspace/move', { workspace, place }),
     hideWorkspace: (workspace) => changeTab('/api/workspace/hide', { workspace }),
     showWorkspace: (workspace) => changeTab('/api/workspace/show', { workspace }),
     setWorkspaceIcon: (workspace, icon) => changeTab('/api/workspace/icon', { workspace, icon: icon === undefined ? null : icon }),
@@ -3047,7 +3048,7 @@ function typedFolders() {
  * A herdr tab or workspace named or closed — or a tab's lamps turned off, a workspace's icon picked, an idle session
  * hidden, the hidden shown again, herdr taken to a tab — from the tab bar, the sidebar or over a session; once done the
  * page looks at herdr again, so the change shows at once.
- * @param {'/api/tab/rename' | '/api/tab/close' | '/api/tab/focus' | '/api/tab/move' | '/api/tab/lamps' | '/api/tab/continue' | '/api/workspace/rename' | '/api/workspace/close' | '/api/workspace/hide' | '/api/workspace/show' | '/api/workspace/icon' | '/api/herdr/hide' | '/api/herdr/show' | '/api/session/restart' | '/api/session/exit'} path
+ * @param {'/api/tab/rename' | '/api/tab/close' | '/api/tab/focus' | '/api/tab/move' | '/api/tab/lamps' | '/api/tab/continue' | '/api/workspace/rename' | '/api/workspace/close' | '/api/workspace/move' | '/api/workspace/hide' | '/api/workspace/show' | '/api/workspace/icon' | '/api/herdr/hide' | '/api/herdr/show' | '/api/session/restart' | '/api/session/exit'} path
  * @param {{ tab: string, label?: string } | { tab: string, place: number } | { tab: string, lamps: 'on' | 'off' } | { workspace: string, label?: string } | { workspace: string, icon: string | null } | { pane: string } | { session: string, variables: 'none' | 'given', launcher: import('./model/herdr.js').RestartLauncher, compactAt?: string | null } | { session: string } | Record<string, never>} change
  *   — an icon: one of Lucide's, kept for the workspace; null: none
  * @returns {Promise<import('./model/herdr.js').TabChange>}

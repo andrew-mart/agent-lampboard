@@ -439,7 +439,7 @@ function tabsHerdr({
       changes.push(args.join(' '));
       return { ok: true, json: { result: { type: 'ok' } }, text: '' };
     }
-    if (subject === 'workspace' && (command === 'rename' || command === 'close')) {
+    if (subject === 'workspace' && (command === 'rename' || command === 'close' || command === 'move')) {
       changes.push(args.join(' '));
       return fails ? { ok: false, error: 'workspace_not_found', missing: false } : { ok: true, json: { result: { type: 'ok' } }, text: '' };
     }
@@ -657,6 +657,13 @@ test('moveTab_Should_MoveTabInHerdr_And_ShowOrderAtOnce', async () => {
   const outcome = await view.moveTab('w2:t1', 2);
 
   assert.deepEqual({ outcome, changes: herdr.changes, names: tabNames(await view.layout()) }, { outcome: { ok: true }, changes: ['tab move w2:t1 2'], names: ['tests', '1'] });
+});
+
+// A workspace dragged in the sidebar moves among the others in herdr, so it stands there on every device
+test('moveWorkspace_Should_MoveWorkspaceInHerdr', async () => {
+  const herdr = tabsHerdr();
+  const view = await tabsView(herdr);
+  assert.deepEqual({ outcome: await view.moveWorkspace('w2', 1), changes: herdr.changes }, { outcome: { ok: true }, changes: ['workspace move w2 1'] });
 });
 
 // A tab dragged onto another workspace goes there: herdr moves its first pane into a new tab of that workspace, named as

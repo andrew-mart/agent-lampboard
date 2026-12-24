@@ -341,7 +341,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
  * @typedef {{ meetings: import('./meeting-store.js').MeetingStore | undefined, index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage: ReadUsage, agyUsage: ReadUsage, power: Power | undefined, codexModels: ReadCodexModels, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, agyCompact: import('./agy-compact.js').AgyCompact, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, seen: Seen, kept: Kept, diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
  *   instance: this run of the viewer, told apart from any other — see /api/machine; vscode: VS Code's web server
  *   behind /vscode/, none when the viewer runs none
- * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
+ * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
  * @typedef {Pick<ReturnType<typeof import('./terminal.js').createTerminals>, 'stream' | 'type'>} Terminals
  * @typedef {ReturnType<typeof import('./uploads.js').createUploads>} Uploads
  * @typedef {ReturnType<typeof import('./prompt-files.js').createPromptFiles>} PromptFiles
@@ -790,6 +790,7 @@ async function handleWrite(deps, url, request, response) {
   if (url.pathname === '/api/workspace/rename') return renameWorkspace(deps, body, response);
   if (url.pathname === '/api/workspace/icon') return setWorkspaceIcon(deps, body, response);
   if (url.pathname === '/api/workspace/close') return closeWorkspace(deps, body, response);
+  if (url.pathname === '/api/workspace/move') return moveWorkspace(deps, body, response);
   if (url.pathname === '/api/workspace/hide') return hideWorkspace(deps, body, 'hide', response);
   if (url.pathname === '/api/workspace/show') return hideWorkspace(deps, body, 'show', response);
   if (url.pathname === '/api/herdr/hide') return hidePane(deps, body, response);
@@ -1163,12 +1164,37 @@ async function focusTab(deps, body, response) {
  */
 async function moveTab(deps, body, response) {
   const tab = tabOf(body);
-  const place = isRecord(body) && Number.isSafeInteger(body.place) && Number(body.place) >= 0 ? Number(body.place) : undefined;
+  const place = placeIn(body);
   if (tab === undefined || place === undefined) {
     response.writeHead(400).end('Bad tab place');
     return;
   }
   return sendJson(response, await deps.herdrView.moveTab(tab, place));
+}
+
+/**
+ * A herdr workspace dragged in the page's sidebar to another place among them.
+ * @param {Deps} deps
+ * @param {unknown} body — { workspace, place }: place — between the workspaces as they stand, 0 before the first
+ * @param {http.ServerResponse} response
+ */
+async function moveWorkspace(deps, body, response) {
+  const workspace = workspaceOf(body);
+  const place = placeIn(body);
+  if (workspace === undefined || place === undefined) {
+    response.writeHead(400).end('Bad workspace place');
+    return;
+  }
+  return sendJson(response, await deps.herdrView.moveWorkspace(workspace, place));
+}
+
+/**
+ * The place something is dragged to among its like.
+ * @param {unknown} body
+ * @returns {number | undefined}
+ */
+function placeIn(body) {
+  return isRecord(body) && Number.isSafeInteger(body.place) && Number(body.place) >= 0 ? Number(body.place) : undefined;
 }
 
 /** herdr's workspace id, as a tab's place names it before its colon: w2, w3D. */

@@ -203,7 +203,7 @@ async function withServer(t, { power, connectVoice, takenBack, refused, palette 
   // tabs renamed and closed are recorded
   /** @type {string[][]} */
   const tabChanges = [];
-  /** @type {Pick<ReturnType<typeof import('../server/herdr-view.js').createHerdrView>, 'workspacesOf' | 'forkedFrom' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} */
+  /** @type {Pick<ReturnType<typeof import('../server/herdr-view.js').createHerdrView>, 'workspacesOf' | 'forkedFrom' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} */
   const herdrView = {
     forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
     workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
@@ -240,6 +240,10 @@ async function withServer(t, { power, connectVoice, takenBack, refused, palette 
     },
     moveTab: async (tab, place) => {
       tabChanges.push(['move', tab, String(place)]);
+      return { ok: true };
+    },
+    moveWorkspace: async (workspace, place) => {
+      tabChanges.push(['move workspace', workspace, String(place)]);
       return { ok: true };
     },
     moveTabToWorkspace: async (tab, workspace) => {
@@ -571,6 +575,18 @@ test('tabs_Should_MoveTabDraggedOnViewerPage_And_RefuseWhatIsNoPlace', async (t)
     { moved: [moved.status, JSON.parse(moved.body)], refused, tabChanges },
     { moved: [200, { ok: true }], refused: [400, 400, 400], tabChanges: [['move', 'w1:t1', '2']] },
   );
+});
+
+// A workspace dragged in the page's sidebar goes to its place among the workspaces; what is no workspace or no place is
+// refused before herdr is asked
+test('workspaces_Should_MoveOneDraggedOnViewerPage_And_RefuseWhatIsNoPlace', async (t) => {
+  const { port, tabChanges } = await withServer(t);
+  const move = (/** @type {unknown} */ body) => post(port, '/api/workspace/move', pageHeaders(port), JSON.stringify(body));
+
+  const moved = await move({ workspace: 'w1', place: 2 });
+  const refused = await Promise.all([{ workspace: 'w1', place: -1 }, { workspace: 'w1', place: 1.5 }, { workspace: 'w1' }, { workspace: '../x', place: 0 }].map(async (body) => (await move(body)).status));
+
+  assert.deepEqual({ moved: [moved.status, moved.body], refused, tabChanges }, { moved: [200, '{"ok":true}'], refused: [400, 400, 400, 400], tabChanges: [['move workspace', 'w1', '2']] });
 });
 
 // A tab dragged onto another workspace on the page goes there, the page told its panes' new ids; what is no tab or no

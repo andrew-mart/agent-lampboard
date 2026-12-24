@@ -528,6 +528,15 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       return changed(await herdr(['tab', 'move', tabId, String(place)]));
     },
     /**
+     * Moves a workspace among the others, as herdr does when one is dragged in its own list.
+     * @param {string} workspaceId
+     * @param {number} place — between the workspaces as they stand: 0 before the first, their count after the last
+     * @returns {Promise<import('../public/model/herdr.js').TabChange>}
+     */
+    async moveWorkspace(workspaceId, place) {
+      return changed(await herdr(['workspace', 'move', workspaceId, String(place)]));
+    },
+    /**
      * Moves a tab into another workspace, after its tabs: herdr moves its first pane into a new tab there, named as the tab
      * was — one nobody named, numbered by herdr by its place, numbered there anew — and its other panes into that tab beside
      * it; what runs in them goes on, their panes' ids new. herdr closes the workspace it leaves when it was its last tab.

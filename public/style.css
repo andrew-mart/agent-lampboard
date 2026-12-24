@@ -1526,13 +1526,24 @@ button {
 
 /* a session's row dragged in the sidebar, faint, the page's words not picked up on its way; the workspace a tab dragged —
    from the bar or from there — goes to, let go over it: ringed in the accent */
-.herdr-tabs.dragging-items {
+.herdr-tabs.dragging-items,
+.herdr-workspaces.dragging-items {
   cursor: grabbing;
   user-select: none;
 }
 
-.herdr-tab.dragging {
+.herdr-tab.dragging,
+.herdr-workspace.dragging {
   opacity: 0.45;
+}
+
+/* where a workspace dragged among the others goes */
+.herdr-workspaces > .herdr-workspace.drop-before {
+  box-shadow: 0 -2px 0 0 var(--accent);
+}
+
+.herdr-workspaces > .herdr-workspace.drop-after {
+  box-shadow: 0 2px 0 0 var(--accent);
 }
 
 .herdr-workspace.drop-into {

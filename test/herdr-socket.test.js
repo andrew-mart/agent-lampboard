@@ -94,6 +94,7 @@ test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints',
     await run(['tab', 'move', 'w2:t3', '0']),
     await run(['tab', 'create', '--workspace', 'w2', '--cwd', 'D:/dev/shop']),
     await run(['workspace', 'create', '--label', 'shop', '--cwd', 'D:/dev/shop']),
+    await run(['workspace', 'move', 'w2', '3']),
   ];
 
   assert.deepEqual(herdr.requests, [
@@ -111,6 +112,7 @@ test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints',
     { method: 'tab.move', params: { tab_id: 'w2:t3', insert_index: 0 } },
     { method: 'tab.create', params: { workspace_id: 'w2', cwd: 'D:/dev/shop', focus: false } },
     { method: 'workspace.create', params: { label: 'shop', cwd: 'D:/dev/shop', focus: false } },
+    { method: 'workspace.move', params: { workspace_id: 'w2', insert_index: 3 } },
   ]);
   assert.deepEqual(replies, [
     { ok: true, json: { result: { type: 'ok', asked: 'session.snapshot' } }, text: '' },
@@ -126,6 +128,7 @@ test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints',
     { ok: true, json: { result: { type: 'ok', asked: 'tab.move' } }, text: '' },
     { ok: true, json: { result: { type: 'ok', asked: 'tab.create' } }, text: '' },
     { ok: true, json: { result: { type: 'ok', asked: 'workspace.create' } }, text: '' },
+    { ok: true, json: { result: { type: 'ok', asked: 'workspace.move' } }, text: '' },
   ]);
 });
 
