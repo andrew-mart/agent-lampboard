@@ -9,7 +9,7 @@ const { createSidebarHead } = await import('../public/view/sidebar-head.js');
 
 /**
  * The sidebar's head as the page has it — its row, the search's row under it, the sessions list's options, herdr's ＋ —
- * with the searches, the lists asked for and the sidebar brought out recorded; the items it hands the page's menu.
+ * with the searches and the lists asked for recorded.
  */
 function sidebarHead() {
   const { document } = window;
@@ -24,48 +24,40 @@ function sidebarHead() {
   /** @type {string[]} */
   const told = [];
   search.addEventListener('input', () => told.push(`search: ${search.value}`));
-  const head = createSidebarHead({ row, searchRow, search, options, newWorkspace, tools: [], onMode: (mode) => told.push(`list: ${mode}`), reveal: () => told.push('sidebar brought out') });
-  const menu = document.createElement('div');
-  menu.append(...head.menuItems());
+  const summary = Object.assign(document.createElement('button'), { className: 'icon-button summary' });
+  const head = createSidebarHead({ row, searchRow, search, options, newWorkspace, tools: [summary], onMode: (mode) => told.push(`list: ${mode}`) });
+  const buttons = row.nextElementSibling;
+  assert.ok(buttons instanceof window.HTMLElement);
   /** @param {string} selector */
   const press = (selector) => {
-    const button = row.querySelector(selector) ?? searchRow.querySelector(selector) ?? menu.querySelector(selector);
+    const button = buttons.querySelector(selector) ?? searchRow.querySelector(selector);
     assert.ok(button instanceof window.HTMLElement, `no ${selector}`);
     button.click();
   };
-  return { head, row, searchRow, search, options, newWorkspace, told, press, menu };
+  return { head, row, buttons, searchRow, search, options, newWorkspace, told, press };
 }
 
-// Searching and the other list are seldom: they are not in the sidebar's row, which keeps the list's own button alone —
-// herdr's ＋, the sessions list's ⚙ — but in the page's menu under ⋯ at the right of the header, each named
-test('sidebarHead_Should_HandSearchAndOtherListToPagesMenu_KeepingListsOwnButtonInItsRow', () => {
+// The lists' buttons have a row of their own under the usage, which has its row to itself: search, the other list, what
+// both lists have, and the list's own at the end — herdr's ＋, the sessions list's ⚙
+test('sidebarHead_Should_KeepTheListsButtonsInOneRow_UnderTheUsage', () => {
   const page = sidebarHead();
-  const rowButtons = () => [...page.row.querySelectorAll('button')].filter((one) => !one.hidden).map((one) => (one === page.newWorkspace ? 'new workspace' : one.className.replace('icon-button ', '')));
-  const items = () => [...page.menu.querySelectorAll('button')].filter((one) => !one.hidden).map((one) => one.querySelector('.head-tool-label')?.textContent);
+  const shown = () => [...page.buttons.querySelectorAll('button')].filter((one) => !one.hidden).map((one) => (one === page.newWorkspace ? 'new workspace' : one.className.replace('icon-button ', '')));
 
   page.head.show({ mode: 'herdr', herdr: true });
-  const inHerdr = { row: rowButtons(), menu: items() };
+  assert.deepEqual(shown(), ['sidebar-find', 'sidebar-switch', 'summary', 'new workspace']);
   page.head.show({ mode: 'sessions', herdr: true });
-  const inSessions = { row: rowButtons(), menu: items() };
-
-  assert.deepEqual(
-    { inHerdr, inSessions },
-    {
-      inHerdr: { row: ['new workspace'], menu: ['Search the sessions', 'Every session'] },
-      inSessions: { row: ['sidebar-options'], menu: ['Search the sessions', "herdr's workspaces"] },
-    },
-  );
+  assert.deepEqual(shown(), ['sidebar-find', 'sidebar-switch', 'summary', 'sidebar-options']);
+  assert.equal(page.row.querySelector('button'), null);
 });
 
-// Search in the page's menu brings the sidebar out — a drawer on a narrow screen — and opens the search in place of its
-// head's row, its box focused; ✕ — or Escape, which goes no further, not to the page's Escape that stops Claude — closes
-// it, the search cleared
-test('sidebarHead_Should_OpenSearchInPlaceOfItsRow_And_CloseItCleared', () => {
+// Search opens in place of the buttons, the usage staying over it, its box focused; ✕ — or Escape, which goes no further,
+// not to the page's Escape that stops Claude — closes it, the search cleared
+test('sidebarHead_Should_OpenSearchInPlaceOfTheButtons_And_CloseItCleared', () => {
   const page = sidebarHead();
   let escapesPast = 0;
   window.document.addEventListener('keydown', (event) => (escapesPast += event.key === 'Escape' ? 1 : 0));
   page.head.show({ mode: 'herdr', herdr: true });
-  const shown = () => ({ row: !page.row.hidden, search: !page.searchRow.hidden });
+  const shown = () => ({ usage: !page.row.hidden, buttons: !page.buttons.hidden, search: !page.searchRow.hidden });
   const before = shown();
 
   page.press('.sidebar-find');
@@ -79,15 +71,14 @@ test('sidebarHead_Should_OpenSearchInPlaceOfItsRow_And_CloseItCleared', () => {
 
   assert.deepEqual(
     { before, opened, closed, escaped: shown(), value: page.search.value, told: page.told, escapesPast },
-    { before: { row: true, search: false }, opened: { row: false, search: true, focused: true }, closed: { row: true, search: false }, escaped: { row: true, search: false }, value: '', told: ['sidebar brought out', 'search: ', 'sidebar brought out', 'search: '], escapesPast: 0 },
+    { before: { usage: true, buttons: true, search: false }, opened: { usage: true, buttons: false, search: true, focused: true }, closed: { usage: true, buttons: true, search: false }, escaped: { usage: true, buttons: true, search: false }, value: '', told: ['search: ', 'search: '], escapesPast: 0 },
   );
 });
 
-// The other list in the page's menu — herdr's or every session's — named for where it goes, brings the sidebar out
-// showing it; without herdr there is no other
+// The button of the other list — herdr's or every session's — is named for where it goes; without herdr there is no other
 test('sidebarHead_Should_SwitchToTheOtherList_NamedForWhereItGoes', () => {
   const page = sidebarHead();
-  const switching = () => page.menu.querySelector('.sidebar-switch');
+  const switching = () => page.buttons.querySelector('.sidebar-switch');
 
   page.head.show({ mode: 'herdr', herdr: true });
   const fromHerdr = switching()?.getAttribute('aria-label');
@@ -99,7 +90,7 @@ test('sidebarHead_Should_SwitchToTheOtherList_NamedForWhereItGoes', () => {
 
   assert.deepEqual(
     { fromHerdr, fromSessions, told: page.told, withoutHerdr: switching()?.hasAttribute('hidden') },
-    { fromHerdr: 'Sessions', fromSessions: 'herdr', told: ['sidebar brought out', 'list: sessions', 'sidebar brought out', 'list: herdr'], withoutHerdr: true },
+    { fromHerdr: 'Every session, latest first', fromSessions: "herdr's workspaces and their tabs, as herdr shows them", told: ['list: sessions', 'list: herdr'], withoutHerdr: true },
   );
 });
 
@@ -107,7 +98,7 @@ test('sidebarHead_Should_SwitchToTheOtherList_NamedForWhereItGoes', () => {
 // ticked, keeps them; a press elsewhere or Escape puts them away — herdr's ＋ opens a new workspace
 test('sidebarHead_Should_OpenSessionsOptionsOverTheList_AndGiveHerdrItsNewWorkspace', () => {
   const page = sidebarHead();
-  const options = () => page.row.querySelector('.sidebar-options');
+  const options = () => page.buttons.querySelector('.sidebar-options');
   page.head.show({ mode: 'herdr', herdr: true });
   const inHerdr = { options: options()?.hasAttribute('hidden'), newWorkspace: page.newWorkspace.hidden };
   page.head.show({ mode: 'sessions', herdr: true });

@@ -336,7 +336,7 @@ watchPullDown(filePanel.top, {
 /** @type {import('./view/resizer.js').PanelWidth} */
 const outlineWidth = { property: '--outline-width', storageKey: 'viewer.outlineWidth' };
 restoreWidth(layout, outlineWidth);
-const revealSidebar = mountSidebarResizer(byId('sidebar', HTMLElement));
+mountSidebarResizer(byId('sidebar', HTMLElement));
 settings.applyAll();
 // A part of an answer copies as markdown, as the answer was written: on Ctrl+Shift+C, and on Ctrl+C when the reader asks.
 listenForCopies(document, () => (settings.get('copy') === 'markdown' ? 'markdown' : 'plain'));
@@ -585,7 +585,7 @@ function createPage() {
       renderList();
     },
   });
-  list.before(folderFilter.element);
+  list.before(folderFilter.now);
   /** The sessions and terminals opened, the latest first, kept by the browser: Ctrl+Tab switches among their tabs. */
   let recentTabs = recentOpened();
   const tabSwitcher = createTabSwitcher({
@@ -686,23 +686,17 @@ function createPage() {
     },
   });
   document.body.append(openTabs.element);
-  // the sidebar's head, one row: the list's own button — ⚙ for the sessions', herdr's ＋ for a new workspace; the search
-  // and the other list are in the header's ⋯ menu (menuItems), the sidebar brought out for them where it is a drawer;
-  // there is no herdr list before herdr is heard from
+  // the sidebar's head: the usage, and the lists' buttons in a row under it; there is no herdr list before herdr is heard from
   const sidebarHead = createSidebarHead({
     row: brand,
     searchRow,
     search,
     options: sessionOptions,
     newWorkspace: herdrSidebar.newButton,
-    tools: [openTabs.button, folderFilter.button],
+    tools: [openTabs.button, folderFilter.button, folderFilter.choices],
     onMode: (mode) => {
       settings.set('sidebar', mode);
       page.renderHerdr();
-    },
-    reveal: () => {
-      if (!matchMedia('(max-width: 820px)').matches) revealSidebar();
-      else if (drawers.shown() !== 'sessions') drawers.toggle('sessions');
     },
   });
   sidebarHead.show({ mode: 'sessions', herdr: false });
@@ -1010,7 +1004,7 @@ function createPage() {
       folds,
       tools: settings.buttons(),
       rare: rareTools(),
-      rareOpeners: [...sidebarHead.menuItems(), labelled(vscode)],
+      rareOpeners: [labelled(vscode)],
       details: [system.row],
       going: going.element,
     });
@@ -1593,7 +1587,7 @@ function createPage() {
         return { workspace: place.workspace, tab: place.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined, runningNow: runningNow === undefined ? undefined : { id: runningNow.id, title: info?.title ?? 'a new conversation', agent: info?.agent ?? 'claude' } };
       },
     });
-    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [...sidebarHead.menuItems(), labelled(vscode), labelled(composer.clearCli)], chips: sides.chips, details: [restart.row, effort.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
+    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [labelled(vscode), labelled(composer.clearCli)], chips: sides.chips, details: [restart.row, effort.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
     headerRef = header;
     const tasks = createTasksView({
       sessionId: id,
@@ -2248,21 +2242,16 @@ function mountSidebarResizer(sidebar) {
       if (focused) show.focus();
     },
   });
-  const reveal = () => {
-    if (!layout.classList.contains('sidebar-collapsed')) return;
-    layout.classList.remove('sidebar-collapsed');
-    writeStorage(key, 'no');
-  };
   // Like dragging the divider, a click beside the conversation leaves the cursor in the draft.
   show.addEventListener('mousedown', (event) => event.preventDefault());
   show.addEventListener('click', () => {
     const focused = document.activeElement === show;
-    reveal();
+    layout.classList.remove('sidebar-collapsed');
+    writeStorage(key, 'no');
     if (focused) handle.focus();
   });
   sidebar.append(handle);
   sidebar.after(show);
-  return reveal;
 }
 
 /**

@@ -22,10 +22,10 @@ function sidebarFilter() {
       filter.show({ count: 1, waiting: 1 });
     },
   });
-  window.document.body.replaceChildren(filter.button, filter.element);
+  window.document.body.replaceChildren(filter.button, filter.choices, filter.now);
   filter.show({ count: 0, waiting: 0 });
   /** @param {string} selector */
-  const seen = (selector) => [...filter.element.querySelectorAll(selector)].filter((one) => one.closest('[hidden]') === null);
+  const seen = (selector) => [...window.document.body.querySelectorAll(selector)].filter((one) => one.closest('[hidden]') === null);
   const choices = () => seen('.folder-filter-choice').map((one) => one.textContent);
   /** @param {string} name */
   const pick = (name) => {
@@ -68,7 +68,7 @@ test('A press elsewhere or Escape puts the choices away, the page not hearing th
   let heard = 0;
   window.document.body.addEventListener('keydown', () => heard++);
   filter.button.click();
-  filter.element.querySelector('.folder-filter-choice')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  filter.choices.querySelector('.folder-filter-choice')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.deepEqual([choices(), heard], [[], 0]);
 
   filter.button.click();

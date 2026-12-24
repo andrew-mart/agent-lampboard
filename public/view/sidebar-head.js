@@ -1,44 +1,41 @@
 // @ts-check
-// The sidebar's head, one row over the lists: the account's usage, then the list's own button: ⚙, the sessions list's
-// options over it, or herdr's ＋ for a new workspace. Searching and switching are seldom: they are in the page's menu,
-// under ⋯ at the right of the header (menuItems) — the search, opened in place of the row, and the other list, herdr's
-// or every session's — the sidebar brought out first where it is a drawer. The lists get the height.
+// The sidebar's head, over the lists: the account's usage on rows of its own, and under it the lists' buttons in one row —
+// the search, opened in place of the row; the other list, herdr's or every session's; what both lists have; and at the
+// row's end the list's own button: ⚙, the sessions list's options over it, or herdr's ＋ for a new workspace.
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
 /** @typedef {'herdr' | 'sessions'} SidebarMode */
 
-/** Where the other list goes from each list: the other one — its name, its words in the menu, what it shows, its icon. */
+/** Where the other list's button goes from each list: the other one, what it shows, its icon. */
 const otherList = /** @type {const} */ ({
-  herdr: { mode: 'sessions', name: 'Sessions', label: 'Every session', title: 'Every session, latest first', icon: 'list' },
-  sessions: { mode: 'herdr', name: 'herdr', label: "herdr's workspaces", title: "herdr's workspaces and their tabs, as herdr shows them", icon: 'shell' },
+  herdr: { mode: 'sessions', title: 'Every session, latest first', icon: 'list' },
+  sessions: { mode: 'herdr', title: "herdr's workspaces and their tabs, as herdr shows them", icon: 'shell' },
 });
 
 /**
- * @param {{ row: HTMLElement, searchRow: HTMLElement, search: HTMLInputElement, options: HTMLElement, newWorkspace: HTMLElement, tools: readonly HTMLElement[], onMode: (mode: SidebarMode) => void, reveal: () => void }} parts
- *   — row: the head's, its buttons put at its end; searchRow: the search box's, shown in place of the row; options: the
- *   sessions list's, shown over the list; newWorkspace: herdr's ＋; tools: the buttons both lists have, ahead of the
- *   list's own; onMode: the other list asked for; reveal: the
- *   sidebar brought out — a drawer on a narrow screen — for what the page's menu asks of it
+ * @param {{ row: HTMLElement, searchRow: HTMLElement, search: HTMLInputElement, options: HTMLElement, newWorkspace: HTMLElement, tools: readonly HTMLElement[], onMode: (mode: SidebarMode) => void }} parts
+ *   — row: the usage's, the buttons' row put under it; searchRow: the search box's, shown in place of the buttons;
+ *   options: the sessions list's, shown over the list; newWorkspace: herdr's ＋; tools: the buttons both lists have;
+ *   onMode: the other list asked for
  */
-export function createSidebarHead({ row, searchRow, search, options, newWorkspace, tools, onMode, reveal }) {
+export function createSidebarHead({ row, searchRow, search, options, newWorkspace, tools, onMode }) {
   /** @param {string} className @param {Parameters<typeof icon>[0]} iconName @param {string} name */
   const button = (className, iconName, name) => h('button', { className: `icon-button ${className}`, title: name, attrs: { type: 'button', 'aria-label': name } }, [icon(iconName)]);
   const opening = button('sidebar-options', 'sliders', 'Options of the list');
   opening.setAttribute('aria-expanded', 'false');
-  row.append(h('span', { className: 'sidebar-tools' }, [...tools, opening, newWorkspace]));
+  const find = button('sidebar-find', 'search', "Search the sessions by title, folder or the start of a session's id");
+  const switching = button('sidebar-switch', otherList.sessions.icon, otherList.sessions.title);
+  const buttons = h('div', { className: 'sidebar-tools' }, [find, switching, ...tools, h('span', { className: 'sidebar-own' }, [opening, newWorkspace]), options]);
+  row.after(buttons);
   const closing = button('search-close', 'cross', 'Close the search');
   searchRow.append(closing);
   /** The list shown now, and whether herdr is there to switch to. */
   /** @type {{ mode: SidebarMode, herdr: boolean }} */
   let state = { mode: 'sessions', herdr: false };
-  /** The other list's item in the menu of the header shown now — one header at a time — named for where it goes. */
-  /** @type {HTMLButtonElement | undefined} */
-  let switchingNow;
-
   /** @param {boolean} open */
   const showSearch = (open) => {
-    row.hidden = open;
+    buttons.hidden = open;
     searchRow.hidden = !open;
   };
   const closeSearch = () => {
@@ -48,21 +45,17 @@ export function createSidebarHead({ row, searchRow, search, options, newWorkspac
   };
   // a search the browser kept over a reload is shown, not left filtering the lists out of sight
   showSearch(search.value !== '');
+  find.addEventListener('click', () => {
+    showSearch(true);
+    search.focus();
+  });
+  switching.addEventListener('click', () => onMode(otherList[state.mode].mode));
   closing.addEventListener('click', closeSearch);
   search.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     event.stopPropagation();
     closeSearch();
   });
-
-  /** @param {HTMLButtonElement} switching */
-  const nameSwitching = (switching) => {
-    const other = otherList[state.mode];
-    switching.hidden = !state.herdr;
-    switching.title = other.title;
-    switching.setAttribute('aria-label', other.name);
-    switching.replaceChildren(icon(other.icon), h('span', { className: 'head-tool-label', text: other.label }));
-  };
 
   /** @param {Event} press */
   const onPress = (press) => {
@@ -86,33 +79,16 @@ export function createSidebarHead({ row, searchRow, search, options, newWorkspac
 
   return {
     /**
-     * Search and the other list, for the page's menu under ⋯ — made anew for each header, the latest one's named for where
-     * the other list goes as the lists change.
-     * @returns {HTMLButtonElement[]}
-     */
-    menuItems() {
-      const find = h('button', { className: 'icon-button sidebar-find', title: "Search the sessions by title, folder or the start of a session's id", attrs: { type: 'button' } }, [icon('search'), h('span', { className: 'head-tool-label', text: 'Search the sessions' })]);
-      find.addEventListener('click', () => {
-        reveal();
-        showSearch(true);
-        search.focus();
-      });
-      const switching = h('button', { className: 'icon-button sidebar-switch', attrs: { type: 'button' } });
-      nameSwitching(switching);
-      switching.addEventListener('click', () => {
-        reveal();
-        onMode(otherList[state.mode].mode);
-      });
-      switchingNow = switching;
-      return [find, switching];
-    },
-    /**
      * The list shown now — and whether herdr is there to switch to.
      * @param {{ mode: SidebarMode, herdr: boolean }} next
      */
     show(next) {
       state = next;
-      if (switchingNow !== undefined) nameSwitching(switchingNow);
+      const other = otherList[state.mode];
+      switching.hidden = !state.herdr;
+      switching.title = other.title;
+      switching.setAttribute('aria-label', other.title);
+      switching.replaceChildren(icon(other.icon));
       opening.hidden = state.mode !== 'sessions';
       if (state.mode !== 'sessions') showOptions(false);
       newWorkspace.hidden = state.mode !== 'herdr';

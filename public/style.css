@@ -267,13 +267,13 @@ button {
   border-right: 1px solid var(--border);
 }
 
-/* the sidebar's head, one row over the lists: the usage, then its buttons (view/sidebar-head.js) */
+/* the sidebar's head: the usage on rows of its own, under it the lists' buttons in one (view/sidebar-head.js) */
 .brand {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 0 0 0 6px;
+  min-height: 24px;
+  padding: 0 6px;
 }
 
 .brand .spark {
@@ -295,16 +295,30 @@ button {
   min-width: 0;
 }
 
+/* what its buttons open stands under the row, over the lists */
 .sidebar-tools {
+  position: relative;
   display: flex;
   flex: none;
-  gap: 2px;
-  margin-left: auto;
+  gap: 4px;
 }
 
 .sidebar-tools .icon-button {
-  width: 26px;
-  height: 28px;
+  width: 34px;
+  height: 30px;
+}
+
+/* the list's own button at the row's end */
+.sidebar-own {
+  display: flex;
+  margin-left: auto;
+}
+
+@media (pointer: coarse) {
+  .sidebar-tools .icon-button {
+    width: 44px;
+    height: 38px;
+  }
 }
 
 .sidebar-tools .icon-button svg {
@@ -955,19 +969,15 @@ button {
 
 /* the folders to narrow the lists to, over them from the button in the sidebar's head, as a tree; and the one picked, at
    the lists' head with what is left out (view/folder-filter.js) */
-.folder-filter:not(:has(> :not([hidden]))) {
-  display: none;
-}
-
 .sidebar-tools .folder-filter-open[aria-pressed='true'] {
   color: var(--accent-strong);
 }
 
 .folder-filter-choices {
   position: absolute;
-  top: 48px;
-  right: 10px;
-  left: 10px;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
   z-index: 30;
   display: flex;
   flex-direction: column;
@@ -1063,8 +1073,8 @@ button {
 /* the sessions list's options, over the list from ⚙ in the sidebar's head */
 .session-options {
   position: absolute;
-  top: 48px;
-  right: 10px;
+  top: calc(100% + 4px);
+  right: 0;
   z-index: 30;
   display: flex;
   flex-direction: column;
