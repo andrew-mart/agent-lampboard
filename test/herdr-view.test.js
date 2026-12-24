@@ -11,6 +11,7 @@ import { createCodexScreenStatus } from '../server/codex-status.js';
 import { createSessionIndex } from '../server/sessions.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { createHerdrView } from '../server/herdr-view.js';
+import { createWorkspaceGroups } from '../server/workspace-groups.js';
 import { createHiddenPanes } from '../server/hidden-panes.js';
 import { createHiddenWorkspaces } from '../server/hidden-workspaces.js';
 import { createRecentIconsFile } from '../server/recent-icons.js';
@@ -664,6 +665,27 @@ test('moveWorkspace_Should_MoveWorkspaceInHerdr', async () => {
   const herdr = tabsHerdr();
   const view = await tabsView(herdr);
   assert.deepEqual({ outcome: await view.moveWorkspace('w2', 1), changes: herdr.changes }, { outcome: { ok: true }, changes: ['workspace move w2 1'] });
+});
+
+// The workspaces' groups come with what herdr shows — the ones with a workspace open, in their order — a workspace put in
+// one, a group renamed or moved seen at once; a name is one line, and of no words it is refused
+test('groups_Should_ComeWithLayout_AsWorkspacesArePutInThem', async () => {
+  const run = fakeHerdr({ workspaces: ['w1', 'w2', 'w3'].map((id) => ({ workspace_id: id, label: id })) });
+  const workspaceGroups = createWorkspaceGroups(join(tempDir('ccw-groups-'), 'workspace-groups.json'));
+  await workspaceGroups.put('closed', 'Closed');
+  const view = createHerdrView({ herdr: run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, workspaceGroups, file: join(tempDir('ccw-workspaces-'), 'workspaces.json'), refreshMs: 60_000, trust: { looks: 1, stepMs: 0 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const told = async () => {
+    const { groups, workspaces } = await view.layout();
+    return [groups, workspaces.map((workspace) => workspace.group)];
+  };
+  const none = await told();
+
+  const outcomes = [await view.groupWorkspace('w1', ' Side \n projects '), await view.groupWorkspace('w3', 'Work'), await view.groupWorkspace('w2', '  '), await view.groupWorkspace('w9', 'Work')];
+  const made = await told();
+  outcomes.push(await view.moveGroup('Work', 'Side projects'), await view.renameGroup('Side projects', 'Home'), await view.renameGroup('Home', ' '), await view.groupWorkspace('w3', undefined));
+
+  assert.deepEqual({ none, made, now: await told() }, { none: [undefined, [undefined, undefined, undefined]], made: [['Side projects', 'Work'], ['Side projects', undefined, 'Work']], now: [['Home'], ['Home', undefined, undefined]] });
+  assert.deepEqual(outcomes.map((outcome) => (outcome.ok ? 'ok' : outcome.error)), ['ok', 'ok', 'empty', 'failed', 'ok', 'ok', 'empty', 'ok']);
 });
 
 // A tab dragged onto another workspace goes there: herdr moves its first pane into a new tab of that workspace, named as

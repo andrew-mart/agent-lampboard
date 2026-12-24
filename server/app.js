@@ -341,7 +341,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
  * @typedef {{ meetings: import('./meeting-store.js').MeetingStore | undefined, index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage: ReadUsage, agyUsage: ReadUsage, power: Power | undefined, codexModels: ReadCodexModels, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, agyCompact: import('./agy-compact.js').AgyCompact, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, seen: Seen, kept: Kept, diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
  *   instance: this run of the viewer, told apart from any other — see /api/machine; vscode: VS Code's web server
  *   behind /vscode/, none when the viewer runs none
- * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
+ * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'groupWorkspace' | 'renameGroup' | 'moveGroup' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
  * @typedef {Pick<ReturnType<typeof import('./terminal.js').createTerminals>, 'stream' | 'type'>} Terminals
  * @typedef {ReturnType<typeof import('./uploads.js').createUploads>} Uploads
  * @typedef {ReturnType<typeof import('./prompt-files.js').createPromptFiles>} PromptFiles
@@ -791,6 +791,9 @@ async function handleWrite(deps, url, request, response) {
   if (url.pathname === '/api/workspace/icon') return setWorkspaceIcon(deps, body, response);
   if (url.pathname === '/api/workspace/close') return closeWorkspace(deps, body, response);
   if (url.pathname === '/api/workspace/move') return moveWorkspace(deps, body, response);
+  if (url.pathname === '/api/workspace/group') return groupWorkspace(deps, body, response);
+  if (url.pathname === '/api/workspace-group/rename') return renameGroup(deps, body, response);
+  if (url.pathname === '/api/workspace-group/move') return moveGroup(deps, body, response);
   if (url.pathname === '/api/workspace/hide') return hideWorkspace(deps, body, 'hide', response);
   if (url.pathname === '/api/workspace/show') return hideWorkspace(deps, body, 'show', response);
   if (url.pathname === '/api/herdr/hide') return hidePane(deps, body, response);
@@ -1186,6 +1189,62 @@ async function moveWorkspace(deps, body, response) {
     return;
   }
   return sendJson(response, await deps.herdrView.moveWorkspace(workspace, place));
+}
+
+/** The name of a group of workspaces is this long at most: it heads them in the sidebar. */
+const groupNameLength = 60;
+
+/** @param {unknown} name @returns {string | undefined} — none: no name of a group */
+function groupNameOf(name) {
+  return typeof name === 'string' && name.length <= groupNameLength ? name : undefined;
+}
+
+/**
+ * A herdr workspace put in a group of the page's sidebar, or in none.
+ * @param {Deps} deps
+ * @param {unknown} body — { workspace, group }: group — its name, null: none
+ * @param {http.ServerResponse} response
+ */
+async function groupWorkspace(deps, body, response) {
+  const workspace = workspaceOf(body);
+  const group = isRecord(body) ? groupNameOf(body.group) : undefined;
+  if (workspace === undefined || !isRecord(body) || (group === undefined && body.group !== null)) {
+    response.writeHead(400).end('Bad workspace group');
+    return;
+  }
+  return sendJson(response, await deps.herdrView.groupWorkspace(workspace, group));
+}
+
+/**
+ * A group of the page's sidebar renamed.
+ * @param {Deps} deps
+ * @param {unknown} body — { group, name }
+ * @param {http.ServerResponse} response
+ */
+async function renameGroup(deps, body, response) {
+  const group = isRecord(body) ? groupNameOf(body.group) : undefined;
+  const name = isRecord(body) ? groupNameOf(body.name) : undefined;
+  if (group === undefined || name === undefined) {
+    response.writeHead(400).end('Bad group name');
+    return;
+  }
+  return sendJson(response, await deps.herdrView.renameGroup(group, name));
+}
+
+/**
+ * A group dragged by its name in the page's sidebar to another place among the groups.
+ * @param {Deps} deps
+ * @param {unknown} body — { group, before }: before — the group it goes before, null: after them all
+ * @param {http.ServerResponse} response
+ */
+async function moveGroup(deps, body, response) {
+  const group = isRecord(body) ? groupNameOf(body.group) : undefined;
+  const before = isRecord(body) ? groupNameOf(body.before) : undefined;
+  if (group === undefined || !isRecord(body) || (before === undefined && body.before !== null)) {
+    response.writeHead(400).end('Bad group place');
+    return;
+  }
+  return sendJson(response, await deps.herdrView.moveGroup(group, before));
 }
 
 /**

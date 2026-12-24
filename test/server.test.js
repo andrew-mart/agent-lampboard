@@ -203,7 +203,7 @@ async function withServer(t, { power, connectVoice, takenBack, refused, palette 
   // tabs renamed and closed are recorded
   /** @type {string[][]} */
   const tabChanges = [];
-  /** @type {Pick<ReturnType<typeof import('../server/herdr-view.js').createHerdrView>, 'workspacesOf' | 'forkedFrom' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} */
+  /** @type {Pick<ReturnType<typeof import('../server/herdr-view.js').createHerdrView>, 'workspacesOf' | 'forkedFrom' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'groupWorkspace' | 'renameGroup' | 'moveGroup' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} */
   const herdrView = {
     forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
     workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
@@ -240,6 +240,18 @@ async function withServer(t, { power, connectVoice, takenBack, refused, palette 
     },
     moveTab: async (tab, place) => {
       tabChanges.push(['move', tab, String(place)]);
+      return { ok: true };
+    },
+    groupWorkspace: async (workspace, group) => {
+      tabChanges.push(['group', workspace, group ?? 'none']);
+      return { ok: true };
+    },
+    renameGroup: async (group, name) => {
+      tabChanges.push(['rename group', group, name]);
+      return { ok: true };
+    },
+    moveGroup: async (group, before) => {
+      tabChanges.push(['move group', group, before ?? 'none']);
       return { ok: true };
     },
     moveWorkspace: async (workspace, place) => {
@@ -587,6 +599,30 @@ test('workspaces_Should_MoveOneDraggedOnViewerPage_And_RefuseWhatIsNoPlace', asy
   const refused = await Promise.all([{ workspace: 'w1', place: -1 }, { workspace: 'w1', place: 1.5 }, { workspace: 'w1' }, { workspace: '../x', place: 0 }].map(async (body) => (await move(body)).status));
 
   assert.deepEqual({ moved: [moved.status, moved.body], refused, tabChanges }, { moved: [200, '{"ok":true}'], refused: [400, 400, 400, 400], tabChanges: [['move workspace', 'w1', '2']] });
+});
+
+// A workspace is put in a group, or in none, from the page; a group is renamed and moved among them. What names no group is
+// refused before the viewer changes any
+test('workspaces_Should_BeGroupedFromViewerPage_And_RefuseWhatNamesNoGroup', async (t) => {
+  const { port, tabChanges } = await withServer(t);
+  const asked = (/** @type {string} */ path, /** @type {unknown} */ body) => post(port, path, pageHeaders(port), JSON.stringify(body)).then((reply) => reply.status);
+
+  const done = [
+    await asked('/api/workspace/group', { workspace: 'w1', group: 'Work' }),
+    await asked('/api/workspace/group', { workspace: 'w1', group: null }),
+    await asked('/api/workspace-group/rename', { group: 'Work', name: 'Office' }),
+    await asked('/api/workspace-group/move', { group: 'Office', before: 'Home' }),
+    await asked('/api/workspace-group/move', { group: 'Office', before: null }),
+  ];
+  const refused = [
+    await asked('/api/workspace/group', { workspace: 'w1' }),
+    await asked('/api/workspace/group', { workspace: '../x', group: 'Work' }),
+    await asked('/api/workspace/group', { workspace: 'w1', group: 'x'.repeat(200) }),
+    await asked('/api/workspace-group/rename', { group: 'Work' }),
+    await asked('/api/workspace-group/move', { group: 7, before: null }),
+  ];
+
+  assert.deepEqual({ done, refused, tabChanges }, { done: [200, 200, 200, 200, 200], refused: [400, 400, 400, 400, 400], tabChanges: [['group', 'w1', 'Work'], ['group', 'w1', 'none'], ['rename group', 'Work', 'Office'], ['move group', 'Office', 'Home'], ['move group', 'Office', 'none']] });
 });
 
 // A tab dragged onto another workspace on the page goes there, the page told its panes' new ids; what is no tab or no

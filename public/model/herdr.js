@@ -22,13 +22,15 @@ import { isRecord, text } from './narrow.js';
  * @typedef {{ id: string, number: number, label: string, status: AgentStatus, folder?: string, lamps?: 'off', outside?: true, panes: readonly HerdrPane[] }} HerdrTab
  *   folder: the one its first pane is in, as herdr tells it; lamps: its user turned its lamps off (server/unlit-tabs.js);
  *   outside: open outside the folder the lists are narrowed to, the page's own mark (folder-filter.js: markOutside)
- * @typedef {{ id: string, number: number, label: string, icon?: string | undefined, status: AgentStatus, activeTab: string | undefined, hidden?: true, tabs: readonly HerdrTab[] }} HerdrWorkspace
+ * @typedef {{ id: string, number: number, label: string, icon?: string | undefined, status: AgentStatus, activeTab: string | undefined, hidden?: true, group?: string, tabs: readonly HerdrTab[] }} HerdrWorkspace
  *   icon: the emoji it is marked with (server/workspace-icons.js); hidden: its user hid it from the sidebar's list, to
- *   keep it open out of the way (server/hidden-workspaces.js)
- * @typedef {{ herdr: boolean, claudeGpt?: true, agy?: true, restartEnv?: readonly string[], recentIcons?: readonly string[], workspaces: readonly HerdrWorkspace[] }} HerdrLayout — herdr: whether it answers;
+ *   keep it open out of the way (server/hidden-workspaces.js); group: the name of the group it is listed in
+ *   (workspace-groups.js), none: in no group
+ * @typedef {{ herdr: boolean, claudeGpt?: true, agy?: true, restartEnv?: readonly string[], recentIcons?: readonly string[], groups?: readonly string[], workspaces: readonly HerdrWorkspace[] }} HerdrLayout — herdr: whether it answers;
  *   agy: a new tab may start Antigravity CLI — it has run on the viewer's computer; restartEnv: the variables a session
  *   restarted from the page starts with, each NAME=VALUE, none when there are none; recentIcons: the icons put on tabs
- *   and workspaces last, the latest first (model/recent-icons.js), none before any
+ *   and workspaces last, the latest first (model/recent-icons.js), none before any; groups: the workspaces' groups by
+ *   name, in their order, none before any
  * @typedef {{ ok: true, target: string } | { ok: false, error: 'no-folder' | 'failed' }} NewTab — a tab opened from the page; target:
  *   its page address; no-folder: the folder it was asked for in is not there
  * @typedef {'lamps' | 'activity'} SessionOrder — the sessions with their lamp lit first, or by the latest change alone
@@ -231,24 +233,27 @@ export function parseHerdrLayout(json) {
   if (!isRecord(json) || json.herdr !== true || !Array.isArray(json.workspaces)) return { herdr: false, workspaces: [] };
   const restartEnv = Array.isArray(json.restartEnv) ? json.restartEnv.filter((variable) => typeof variable === 'string') : [];
   const recentIcons = Array.isArray(json.recentIcons) ? json.recentIcons.filter((icon) => typeof icon === 'string' && parseIcon(icon) !== undefined) : [];
+  const groups = Array.isArray(json.groups) ? json.groups.filter((name) => typeof name === 'string') : [];
   /** @type {{ agy?: true }} */
   const agy = json.agy === true ? { agy: true } : {};
-  return { herdr: true, ...(json.claudeGpt === true ? { claudeGpt: /** @type {const} */ (true) } : {}), ...agy, ...(restartEnv.length === 0 ? {} : { restartEnv }), ...(recentIcons.length === 0 ? {} : { recentIcons }), workspaces: json.workspaces.filter(isRecord).flatMap(parseWorkspace) };
+  return { herdr: true, ...(json.claudeGpt === true ? { claudeGpt: /** @type {const} */ (true) } : {}), ...agy, ...(restartEnv.length === 0 ? {} : { restartEnv }), ...(recentIcons.length === 0 ? {} : { recentIcons }), ...(groups.length === 0 ? {} : { groups }), workspaces: json.workspaces.filter(isRecord).flatMap((raw) => parseWorkspace(raw, groups)) };
 }
 
 const statuses = /** @type {const} */ (['idle', 'working', 'blocked', 'done', 'unknown']);
 
 /**
  * @param {Record<string, unknown>} raw
+ * @param {readonly string[]} groups — those told: a workspace of another one is in none
  * @returns {HerdrWorkspace[]}
  */
-function parseWorkspace(raw) {
+function parseWorkspace(raw, groups) {
   const id = text(raw.id);
   const label = text(raw.label);
   const status = statuses.find((known) => known === raw.status);
   if (id === undefined || label === undefined || typeof raw.number !== 'number' || status === undefined || !Array.isArray(raw.tabs)) return [];
   const icon = text(raw.icon);
-  return [{ id, number: raw.number, label, ...(icon === undefined ? {} : { icon }), status, activeTab: text(raw.activeTab), ...(raw.hidden === true ? { hidden: true } : {}), tabs: raw.tabs.filter(isRecord).flatMap(parseTab) }];
+  const group = groups.find((name) => name === raw.group);
+  return [{ id, number: raw.number, label, ...(icon === undefined ? {} : { icon }), status, activeTab: text(raw.activeTab), ...(raw.hidden === true ? { hidden: true } : {}), ...(group === undefined ? {} : { group }), tabs: raw.tabs.filter(isRecord).flatMap(parseTab) }];
 }
 
 /**

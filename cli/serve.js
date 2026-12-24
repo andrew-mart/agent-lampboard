@@ -33,6 +33,7 @@ import { connectCodex } from '../server/codex-connection.js';
 import { createCodexModels, createCodexScreenStatus } from '../server/codex-status.js';
 import { createHiddenPanes } from '../server/hidden-panes.js';
 import { createHiddenWorkspaces } from '../server/hidden-workspaces.js';
+import { createWorkspaceGroups } from '../server/workspace-groups.js';
 import { createUnlitTabs } from '../server/unlit-tabs.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { agyProcessesAmong, agyStartedSessions, createAgyCheck, createAgyProcesses, processAlive, readAgyQueuedMode } from '../server/agy-live.js';
@@ -139,7 +140,7 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
   const icons = createWorkspaceIcons({ file: join(stateDir, 'workspace-icons.json'), random: Math.random });
   // where each agy session compacts, set in the page: herdr's view starts agy so, the page sets it through the server
   const agyCompact = createAgyCompactFile(join(stateDir, 'agy-compact.json'));
-  const herdrView = createHerdrView({ herdr: run, readRecords, codexThreads: codexThreads.open, icons, hidden: createHiddenPanes(join(stateDir, 'hidden-panes.json')), hiddenWorkspaces: createHiddenWorkspaces(join(stateDir, 'hidden-workspaces.json')), unlitTabs: createUnlitTabs(join(stateDir, 'unlit-tabs.json')), file: join(stateDir, 'workspaces.json'), refreshMs: herdrRefreshMs, trust: claudeTrustPace, claudeCommand, claudeGptCommand, claudeModelOf: createClaudeModels(index.find), codexCommand, agyCommand: agyHere ? agyCommand : undefined, agyRuns: agyProcesses.open, listed: () => index.list(), agySeen: agyCheck.vouch, restart: { env: restartEnv, shell: process.platform === 'win32' ? 'powershell' : 'posix', endProcess: (pid, client) => endProcess(pid, claudeEndPace, client) }, recentIcons: createRecentIconsFile(join(stateDir, 'recent-icons.json')), agyCompact });
+  const herdrView = createHerdrView({ herdr: run, readRecords, codexThreads: codexThreads.open, icons, hidden: createHiddenPanes(join(stateDir, 'hidden-panes.json')), hiddenWorkspaces: createHiddenWorkspaces(join(stateDir, 'hidden-workspaces.json')), workspaceGroups: createWorkspaceGroups(join(stateDir, 'workspace-groups.json')), unlitTabs: createUnlitTabs(join(stateDir, 'unlit-tabs.json')), file: join(stateDir, 'workspaces.json'), refreshMs: herdrRefreshMs, trust: claudeTrustPace, claudeCommand, claudeGptCommand, claudeModelOf: createClaudeModels(index.find), codexCommand, agyCommand: agyHere ? agyCommand : undefined, agyRuns: agyProcesses.open, listed: () => index.list(), agySeen: agyCheck.vouch, restart: { env: restartEnv, shell: process.platform === 'win32' ? 'powershell' : 'posix', endProcess: (pid, client) => endProcess(pid, claudeEndPace, client) }, recentIcons: createRecentIconsFile(join(stateDir, 'recent-icons.json')), agyCompact });
   // the notes and files pinned for a piece of work, on desks in the folders worked in (desks.js): a session's is its herdr
   // workspace's, else the one of the folder it started in — Codex's, the folder it runs in
   const deskFiles = createDeskFiles();

@@ -35,7 +35,7 @@ const web = {
 };
 
 /** A sidebar nobody opens a workspace from. @type {import('../public/view/herdr-panel.js').SidebarActions} */
-const noActions = { createWorkspace: async () => ({ ok: false, error: 'failed' }), open: () => undefined, folders: () => [], foldersThere: async (folders) => folders, foldersOnDisk: async () => [], separator: () => '/', renameWorkspace: async () => ({ ok: false, error: 'failed' }), closeWorkspace: async () => ({ ok: false, error: 'failed' }), hideWorkspace: async () => ({ ok: false, error: 'failed' }), showWorkspace: async () => ({ ok: false, error: 'failed' }), setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }), iconTags: async () => ({}), renameTab: async () => ({ ok: false, error: 'failed' }), closeTab: async () => ({ ok: false, error: 'failed' }), hidePane: async () => ({ ok: false, error: 'failed' }), showHidden: async () => ({ ok: false, error: 'failed' }), keptLit: () => false, keepLit: () => undefined, sessionOrder: { value: () => 'lamps', choose: () => undefined }, recentIcons: () => [], recentTabs: () => [], moveToWorkspace: async () => ({ ok: false, error: 'failed' }), moveWorkspace: async () => ({ ok: false, error: 'failed' }), elementAt: () => undefined };
+const noActions = { createWorkspace: async () => ({ ok: false, error: 'failed' }), open: () => undefined, folders: () => [], foldersThere: async (folders) => folders, foldersOnDisk: async () => [], separator: () => '/', renameWorkspace: async () => ({ ok: false, error: 'failed' }), closeWorkspace: async () => ({ ok: false, error: 'failed' }), hideWorkspace: async () => ({ ok: false, error: 'failed' }), showWorkspace: async () => ({ ok: false, error: 'failed' }), setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }), iconTags: async () => ({}), renameTab: async () => ({ ok: false, error: 'failed' }), closeTab: async () => ({ ok: false, error: 'failed' }), hidePane: async () => ({ ok: false, error: 'failed' }), showHidden: async () => ({ ok: false, error: 'failed' }), keptLit: () => false, keepLit: () => undefined, sessionOrder: { value: () => 'lamps', choose: () => undefined }, recentIcons: () => [], recentTabs: () => [], moveToWorkspace: async () => ({ ok: false, error: 'failed' }), moveWorkspace: async () => ({ ok: false, error: 'failed' }), groupWorkspace: async () => ({ ok: false, error: 'failed' }), renameGroup: async () => ({ ok: false, error: 'failed' }), moveGroup: async () => ({ ok: false, error: 'failed' }), elementAt: () => undefined };
 
 test('tabBar_Should_OfferSeparateGptStartOnlyWhenConfigured', async () => {
   const { bar, asked, click } = barAboveSession();
@@ -817,6 +817,9 @@ test('herdrSidebar_Should_OpenNewWorkspace_FromItsNameAndFolder', async () => {
     recentTabs: () => [],
     moveToWorkspace: async () => ({ ok: false, error: 'failed' }),
     moveWorkspace: async () => ({ ok: false, error: 'failed' }),
+    groupWorkspace: async () => ({ ok: false, error: 'failed' }),
+    renameGroup: async () => ({ ok: false, error: 'failed' }),
+    moveGroup: async () => ({ ok: false, error: 'failed' }),
     elementAt: () => undefined,
   });
   const layout = { herdr: true, workspaces: [web] };
@@ -2101,4 +2104,110 @@ test('A workspace dragged in the sidebar moves among all herdr has, those left o
 
   element.remove();
   assert.deepEqual(moved, [['a', 3], ['c', 0]]);
+});
+
+/** Workspaces in groups — notes in none, api and web in Work, trips in Home — with what the sidebar asks to change recorded. */
+function groupedSidebar() {
+  const element = window.document.createElement('div');
+  window.document.body.replaceChildren(element);
+  /** @type {(string | number | undefined)[][]} */
+  const changes = [];
+  /** @param {(string | number | undefined)[]} change @returns {Promise<import('../public/model/herdr.js').TabChange>} */
+  const done = async (...change) => {
+    changes.push(change);
+    return { ok: true };
+  };
+  const sidebar = createHerdrSidebar(element, { ...noActions, moveWorkspace: (id, place) => done('move', id, place), groupWorkspace: (id, group) => done('group', id, group), renameGroup: (name, to) => done('rename group', name, to), moveGroup: (name, before) => done('move group', name, before) });
+  /** @param {string} id @param {string} [group] */
+  const workspace = (id, group) => ({ ...web, id, label: id, ...(group === undefined ? {} : { group }), tabs: [{ id: `${id}:t1`, number: 1, label: 'one', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: `${id}:p1` })] }] });
+  const layout = { herdr: true, groups: ['Home', 'Work'], workspaces: [workspace('api', 'Work'), workspace('notes'), workspace('trips', 'Home'), workspace('web', 'Work')] };
+  /** @param {string} [openedPane] */
+  const draw = (openedPane) => sidebar.render(layout, openedPane === undefined ? undefined : { kind: 'pane', id: openedPane }, '', new Map());
+  draw();
+  const rows = () => [...element.querySelectorAll('.herdr-group, .herdr-workspace')].filter((row) => row instanceof window.HTMLElement);
+  const names = () => rows().map((row) => (row.classList.contains('herdr-group') ? `[${row.textContent}]` : String(row.dataset.workspace)));
+  /** Drags a row to the top of another — past the last one's end, none named — each 30px tall, one under another. @param {string} from @param {string} [to] */
+  const drag = async (from, to) => {
+    rows().forEach((row, at) => Object.defineProperty(row, 'getBoundingClientRect', { value: () => ({ top: 30 * at, height: 30, bottom: 30 * at + 30, left: 0, right: 200, width: 200 }), configurable: true }));
+    const at = names().indexOf(from);
+    const y = to === undefined ? 30 * rows().length + 5 : 30 * names().indexOf(to) + 2;
+    /** @param {string} type @param {EventTarget | undefined} on @param {number} clientY */
+    const pointer = (type, on, clientY) => on?.dispatchEvent(new window.PointerEvent(type, { bubbles: true, cancelable: true, clientX: 50, clientY, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    pointer('pointerdown', rows()[at], 30 * at + 15);
+    pointer('pointermove', window, (30 * at + 15 + y) / 2);
+    pointer('pointermove', window, y);
+    pointer('pointerup', window, y);
+    await settled();
+  };
+  /** @param {string} selector @param {string} value @param {string} key */
+  const type = async (selector, value, key) => {
+    const box = element.querySelector(selector);
+    assert.ok(box instanceof window.HTMLInputElement, selector);
+    box.value = value;
+    box.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    await settled();
+  };
+  return { element, changes, draw, names, drag, type };
+}
+
+test('The workspaces stand in the sidebar by their groups, each under its name', () => {
+  assert.deepEqual(groupedSidebar().names(), ['[Home]', 'trips', '[Work]', 'api', 'web', '[No group]', 'notes']);
+});
+
+// The open workspace's buttons, shown by a second click, have one for its group: the groups there are, a new one named, or
+// none; Escape puts the choice away with nothing changed
+test('A workspace is put in a group from its row, in one there is, in a new one or in none', async () => {
+  const { element, changes, draw, type } = groupedSidebar();
+  const choices = () => [...element.querySelectorAll('.herdr-group-choice')].map((one) => `${one.textContent}${one.getAttribute('aria-pressed') === 'true' ? ' (now)' : ''}`);
+  const open = () => {
+    draw('api:p1');
+    clickOn(element, '.herdr-workspace.selected');
+    pressIn(element, '.herdr-row-group');
+  };
+
+  open();
+  assert.deepEqual(choices(), ['Home', 'Work (now)', 'No group']);
+  pressIn(element, '.herdr-group-choice');
+  await settled();
+  open();
+  pressIn(element, '.herdr-group-choice:last-of-type');
+  await settled();
+  open();
+  await type('.herdr-group-new', 'Side projects', 'Enter');
+  open();
+  await type('.herdr-group-new', 'Not this', 'Escape');
+
+  assert.equal(element.querySelector('.herdr-group-pick'), null);
+  assert.deepEqual(changes, [['group', 'api', 'Home'], ['group', 'api', undefined], ['group', 'api', 'Side projects']]);
+});
+
+test("A group's name pressed is renamed in place", async () => {
+  const { element, changes, names, type } = groupedSidebar();
+  pressIn(element, '.herdr-group');
+  await type('.herdr-group-name', 'House', 'Enter');
+  pressIn(element, '.herdr-group');
+  await type('.herdr-group-name', 'Other', 'Escape');
+  assert.deepEqual([changes, names()], [[['rename group', 'Home', 'House']], ['[Home]', 'trips', '[Work]', 'api', 'web', '[No group]', 'notes']]);
+});
+
+// herdr's order: api, notes, trips, web. A workspace let go under a group's name joins the group, and stands in herdr
+// beside its neighbour there; let go in its own group it only moves; a group's name takes its group along, the head of
+// those in none stays
+test('Dragging puts a workspace in the group it is let go in, and moves a group by its name', async () => {
+  const { changes, drag } = groupedSidebar();
+  await drag('notes', 'trips');
+  await drag('web', 'api');
+  await drag('trips', 'notes');
+  await drag('[No group]', '[Home]');
+  await drag('[Work]', '[Home]');
+  await drag('[Home]');
+
+  assert.deepEqual(changes, [
+    ['group', 'notes', 'Home'],
+    ['move', 'web', 0],
+    ['move', 'trips', 1],
+    ['group', 'trips', undefined],
+    ['move group', 'Work', 'Home'],
+    ['move group', 'Home', undefined],
+  ]);
 });
