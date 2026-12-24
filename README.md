@@ -1,24 +1,64 @@
-# Agent Lampboard
+<p align="center">
+  <img src="public/favicons/clay.svg" width="72" height="72" alt="">
+</p>
 
-[Русская версия](README.ru.md) · [Quick start](#quick-start) · [What's inside](#whats-inside) · [Mobile & remote](#remote-work-and-mobile-ui) · [Configuration & CLI](#configuration-and-cli-options)
+<h1 align="center">Agent Lampboard</h1>
 
-A browser workspace for **[Claude Code](https://code.claude.com)**, **Codex**, **Antigravity CLI (`agy`)**, and **shell terminals**.
+<p align="center">
+  <strong>Keep your agents, files and next steps in view.</strong><br>
+  Claude Code, Codex, Antigravity CLI and shell terminals in one browser workspace.
+</p>
 
-Instead of juggling separate terminal tabs, document windows, and a background IDE, you get one browser window with your workspaces and sessions on the left, live agent conversations in the middle, and project files, pinned specs, notes, and whole-branch Git diffs on the right. It works standalone out of the box, or mirrors your live **[herdr](https://herdr.dev)** workspaces and tabs so you can drive running sessions from a desktop monitor or a phone.
+<p align="center">
+  <a href="#quick-start"><strong>Quick start</strong></a> ·
+  <a href="#whats-inside">Tour</a> ·
+  <a href="#keyboard-shortcuts">Shortcuts</a> ·
+  <a href="#remote-work-and-mobile-ui">Mobile &amp; remote</a> ·
+  <a href="#configuration-and-cli-options">Configuration</a>
+</p>
+
+<p align="center">
+  <sub>Node.js 22+ · No build step · <a href="LICENSE">MIT license</a> · <a href="README.ru.md">Русский</a></sub>
+</p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshot.png">
-  <img alt="Agent Lampboard workspace" src="docs/screenshot-dark.png">
+  <img src="docs/screenshot-dark.png" width="100%" alt="Status lamps on the left, Claude editing an API route in the middle, and release notes and pinned files on the right">
 </picture>
 
-<sub>Theme previews: <a href="docs/screenshot.png">Light theme</a> · <a href="docs/screenshot-dark.png">Dark theme</a></sub>
+<p align="center">
+  <sub>Workspaces on the left. Conversation in the middle. Project context on the right.<br>
+  <a href="docs/screenshot-dark.png">Dark theme</a> · <a href="docs/screenshot.png">Light theme</a> · Demo sessions</sub>
+</p>
 
----
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong><a href="#find-the-tab-that-needs-you">See what needs you</a></strong><br>
+      Status lamps, reminders and a table of open tabs show where to go next.
+    </td>
+    <td width="50%" valign="top">
+      <strong><a href="#reply-without-losing-your-place">Keep the conversation moving</a></strong><br>
+      Answer questions, attach screenshots and use live terminals beside your agents.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong><a href="#review-changes-beside-the-conversation">Review with context</a></strong><br>
+      Open source files, compare a whole branch and keep specs and notes close by.
+    </td>
+    <td width="50%" valign="top">
+      <strong><a href="#remote-work-and-mobile-ui">Pick up from your phone</a></strong><br>
+      Read replies, answer prompts and reach the terminal through protected remote access.
+    </td>
+  </tr>
+</table>
 
 ## Quick start
 
-Requires **Node.js 22** or newer. Runs directly from source with no build step:
+Run on the machine where your agents work. You need **Git** and **Node.js 22+** with npm. No build step is required.
+
+**1. Install and start**
 
 ```bash
 git clone https://github.com/andrew-mart/agent-lampboard.git
@@ -27,240 +67,281 @@ npm install --omit=dev
 node bin/agent-lampboard.js
 ```
 
-Opens `http://127.0.0.1:7788` in your browser (if already running, it simply opens a tab).
+The command opens [127.0.0.1:7788](http://127.0.0.1:7788) in your browser. Select a session in the sidebar.
 
-- **Standalone or with `herdr`** — without `herdr`, session reading, project files, documents, notes, whole-branch diffs, and bookmarks all work on their own. To drive live sessions, start the viewer once from inside a [herdr](https://herdr.dev) pane (it saves the socket path in `~/.agent-lampboard/herdr.json` for future launches).
-- **Background mode** (no terminal window): `node bin/agent-lampboard.js --background` (`--stop` and `--restart` to manage).
+**2. Choose how you work**
 
----
+| Mode | What you can do | Setup |
+| --- | --- | --- |
+| **Standalone** | Read local conversations, review files and diffs, write notes and bookmark replies | The commands above are enough |
+| **Live workspaces** | Everything above, plus send prompts, answer agent questions and use terminals | Run `node bin/agent-lampboard.js` inside a [herdr](https://herdr.dev) pane once |
+
+Lampboard remembers the herdr socket for future launches. To keep the viewer running in the background, use `npm run background`; see [server controls](#configuration-and-cli-options) for stop and restart commands.
+
+<details>
+<summary><strong>Already running, but no input box?</strong></summary>
+
+A second launch only opens another browser tab. Stop the viewer first (`Ctrl+C` in its terminal or `npm run stop` for a background instance), then start it inside a herdr pane.
+
+</details>
 
 ## What's inside
 
-### 1. Claude Code, Codex, Antigravity CLI, and shell terminals in one place
+Follow the work, reply to your agents, then review what changed.
 
-- **Three coding agents side by side** — renders prompts, Markdown replies, thinking times, and expandable tool calls (`Bash`, `Read`, `Edit`, `Write`, subagents). Long runs of tool calls fold into a compact summary line (`4 commands, 1 read, 6 edits`) by default.
-- **Drive sessions from the browser** — send prompts, click any `👉` question in an answer to quote it into the input box, attach or paste screenshots, use `/` command autocomplete, ask side questions (`/btw`), rewind turns (`/rewind`), switch models (`/model`), and inspect `/mcp` servers. In Codex, `/btw` opens a side conversation that the page shows as a session of its own: follow-ups go there, a button goes back to the thread, and another archives it.
-- **Interactive terminal prompts as buttons** — when an agent waits for a choice or confirmation in the terminal (`AskUserQuestion`, folder trust, command permission), the options appear as clickable buttons right above the input box.
-- **Claude GPT (`ccproxy`) and live `xterm.js` terminals** — switch tabs between standard Claude Code and a GPT-gateway launcher (`--claude-gpt-command`) in place without losing history, or open any `herdr` shell, `nvim`, test runner, or `htop` tab as a live browser terminal.
+### Find the tab that needs you
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/agents.png" alt="Claude Code, Codex, Antigravity CLI, and a shell terminal">
-      <sub><b>Claude Code, Codex, Antigravity CLI, and a live shell tab</b> in the same workspace.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/question.png" alt="Interactive terminal prompt buttons">
-      <sub><b>Interactive agent questions</b> appear as buttons above the input box (expanded and folded).</sub>
-    </td>
-  </tr>
-</table>
+| 🟡 Working | 🔴 Needs input | 🟢 Unread reply | 🔵 Reminder |
+| --- | --- | --- | --- |
+| The agent is busy | A question needs your answer | A reply is ready to read | You marked this tab to return to |
 
----
+Select a red or green lamp to open the corresponding tab. Press `Ctrl+Q` to leave a blue reminder across devices. To silence a tab, click the active tab again and choose **Turn its lamps off**.
 
-### 2. `herdr` workspaces, status lamps, and live usage bars
-
-- **Workspaces, tabs, and conversation forking** — workspaces and sessions sit in the left sidebar; the active workspace's tabs sit above the chat. Drag tabs and workspaces into the order you want (it changes in `herdr` too), rename with `F2`, pick icons, switch with `Ctrl+Tab`, or duplicate a tab and fork its conversation (`claude --resume <id> --fork-session` / `codex fork <id>`).
-- **Status lamps and reminders** — colored lamps show whether an agent is working, waiting for input, or finished with an unread reply. Press the clock button or `Ctrl+Q` to keep a blue reminder lamp lit across all devices until you come back to that task. To silence a tab, click it again and choose **Turn its lamps off**: it lights nothing, neither in the lists nor for its workspace, and does not chime when its agent finishes, on any device, until you turn them on again.
-- **Declutter and restore** — hide idle workspaces with the crossed-out eye (they reappear automatically when an agent finishes or asks a question), browse past conversations, reopen closed `herdr` tabs with **Restore**, or resume after a reboot in one click with **Continue**.
-- **Open tabs summed up** — the table button in the sidebar header lists every open tab in groups: what can be closed (quiet for two days, nothing asked), what is waiting for your answer, what is in use, and terminals with no agent. Each row shows how the last answer ended, the folder, the last activity, and the memory its processes hold.
-- **One folder at a time** — the funnel button in the sidebar header lists the folders your tabs are open in, with a count for each. Pick one to see only its tabs in the sidebar, the tab row, and `Ctrl+Tab`; the rest stay open, and a line above the list shows how many are hidden and how many of them are waiting for you.
-- **Rate limits and system load at a glance** — the sidebar header displays 5-hour and weekly usage bars for **Claude**, **Codex / ChatGPT**, and **Antigravity CLI (`agy`)**, while the top-right corner shows live **CPU**, **RAM**, and **GPU** load (click to inspect top processes; **⋯ → Show the computer's meters in percent** shrinks them to a share each).
-
-![A herdr shell terminal in the dark theme](docs/terminal.png)
-
----
-
-### 3. Project files, documents, Desks, and whole-branch diffs
-
-- **Inline file and document viewer** — click any file path in a reply (`/src/app.ts:42`, `~/notes.md`, `C:\repo\a.cs:10-20`) or tool call to open it right at that line in the side panel:
-  - **Source code, CSV, and images** — syntax highlighting, line jumps, and quick in-page text editing (`✎`, `Ctrl+S`);
-  - **Markdown and HTML** — rendered Markdown with zoomable **Mermaid diagrams**, plus sandboxed HTML previews;
-  - **PDF and DOCX** — clean paginated rendering for Word documents and PDFs with selectable text.
-- **Project Desks and local IDE links** — pin specs, schemas, PDFs, or `README` files to a project's **Desk** (`.desks/<name>.json`) or to a session so they stay one click away in the right-hand Outline. On the host machine, open any file at its exact line in VS Code, Rider / JetBrains IDEs, Sublime, Notepad++, or browser VS Code (`--vscode`).
-- **Whole-branch diffs (`Branch changes`)** — inspect everything changed on the current Git branch since it branched off (all commits, uncommitted edits, and untracked files together) against the base branch or any other branch.
-
-![Markdown document with a Mermaid diagram in the side panel](docs/file-panel.png)
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/documents.png" alt="PDF, Word, HTML page, and image rendered in the side panel">
-      <sub><b>Inline rendering</b> for PDFs, Word docs, HTML reports, and images.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/pins.png" alt="Notes and pinned files in the Outline">
-      <sub><b>Project Desks:</b> pin specs, files, and notes to the workspace or session.</sub>
-    </td>
-  </tr>
-</table>
-
----
-
-### 4. Two Markdown editors, notes history, and conversation navigation
-
-- **Two Markdown editing modes (`T`)** — switch notes and `.md` files on the fly between an **Obsidian-style live preview** (CodeMirror, revealing raw marks only on the active line) and a **Notion-style block editor** (Milkdown Crepe with `/` commands and drag handles).
-- **200-step note history** — notes auto-save as you type, export to project files (`⤓`), and keep a 200-step change log (**Notes history**) to inspect diffs or restore deleted notes in one click.
-- **Prompt outline, bookmarks, and clean Markdown copy** — jump between your prompts in long transcripts (`Alt+↑` / `Alt+↓`), flag important answers or subagent reports as cross-device **bookmarks**, and press `Ctrl+C` on any selection to copy clean Markdown with headings, tables, links, and code blocks intact.
-- **Park prompts for later (`Alt+Enter`)** — save follow-up prompts into a synced list above the input box while an agent is still working, without pushing them into the terminal's auto-send queue.
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/editors.png" alt="Obsidian-style live preview and Notion-style block editor">
-      <sub><b>Two Markdown editors:</b> Obsidian-style live preview and Notion-style block editor.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/notes-history.png" alt="Notes change history">
-      <sub><b>Notes history:</b> 200-step version log with one-click restore.</sub>
-    </td>
-  </tr>
-</table>
-
----
-
-### 5. Remote work and mobile UI
-
-**Codex voice mode (experimental).** In a live Codex chat, click the microphone beside Paste and allow microphone access.
-The microphone goes live when Codex is listening. The browser captures your voice and plays replies over WebRTC.
-Captions update as you speak and as Codex answers. You can continue the conversation without pressing End.
-Like the CLI, voice starts without preloading the chat history. Delegated tasks still run in the original thread.
-The page shows the microphone level
-when available, Mute and End. A connected call stays with its original chat while you browse other tabs in the viewer.
-Click the call's title to return to that chat. Mute it and start voice in another Codex tab to keep both calls open.
-Only one call on the page can use the microphone at a time. Unmuting one mutes the others. End closes only that
-call. Reloading or closing the browser page ends all its calls. Your text drafts stay with their chats.
-
-Use HTTPS or localhost. The viewer needs access to the same Codex daemon that holds the open thread, with Realtime
-v3 enabled for the account. On Windows it uses the managed daemon's own proxy. On Unix the daemon socket and its
-symlink target must be reachable from the viewer. A reverse proxy must pass WebSocket upgrades for `/api/voice`.
-Only one viewer window can speak to a thread at a time. The viewer never falls back to the host microphone.
-
-- **Project tree, upload, and streaming `.zip` download** — browse folders, run project-wide regex searches, upload files with conflict handling (`Replace`, `Rename`, `Skip`), and download individual files (with HTTP resume) or entire folders as streaming `.zip` archives (up to 2 GB, `.git` excluded).
-- **Built for phone screens** — edge swipes switch between workspaces, the session, the Outline, and the last viewed document; files minimize into a compact card dock above the input box; mobile terminals include an extra key bar (`Esc`, `Tab`, arrows, `Enter`, `Ctrl+C`, paste).
-- **Fast on 100+ MB transcripts and offline-ready** — streams the latest turns first, lazy-loads large tool outputs, and caches the UI and recent sessions in a Service Worker so you can read and queue prompts offline.
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/mobile.png" alt="Mobile layout">
-      <sub><b>Mobile UI:</b> session view, herdr workspace drawer, and dark terminal with key bar.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/files.png" alt="Project file tree with download and upload">
-      <sub><b>File manager:</b> regex search, uploads, and streaming <code>.zip</code> folder downloads.</sub>
-    </td>
-  </tr>
-</table>
-
----
-
-## Configuration and CLI options
+- **Table** in the sidebar groups open tabs by activity. Review tabs quiet for two days, see which ended with a question and check each tab’s last reply, folder and memory use.
+- **Filter** by folder to narrow the sidebar, tab strip and tab switcher. Other tabs stay open, with a count of hidden requests for input.
+- **Restore** reopens a closed tab with its conversation. **Continue** resumes an agent in a tab that herdr brought back after a reboot.
 
 <details>
-<summary><strong>Remote access with Cloudflare Tunnel &amp; Access (5-step setup)</strong></summary>
+<summary><strong>More: tab controls, usage bars and system meters</strong></summary>
 
-<br>
+Drag tabs and workspaces to reorder them; the workspace order changes in herdr too. Pick icons or duplicate a Claude Code or Codex tab to fork the conversation. Hide idle workspaces with the crossed-out eye. They reappear when an agent finishes or asks a question.
 
-You can reach your workspace from a phone or another laptop without renting a VPS or opening router ports using a domain on Cloudflare and the free Zero Trust plan:
+The sidebar shows five-hour and weekly usage when available. Click the CPU, RAM and GPU meters to inspect processes. For a smaller display, choose **⋯ → Show the computer's meters in percent**.
 
-1. **Create a tunnel** — in the Cloudflare dashboard, go to **Networking → Tunnels → Create a tunnel** and install `cloudflared` on your machine.
-2. **Add a route** — under **Routes → Add route → Published application**, point a subdomain (e.g. `viewer.example.com`) to `http://localhost:7788`.
-3. **Protect with Cloudflare Access (mandatory)** — under **Zero Trust → Access controls → Applications → Create new application → Self-hosted**, create an application for `viewer.example.com` with an **Allow** policy for your email (One-time PIN, Google, or GitHub). *Do not skip this step: transcripts contain secrets and `herdr` gives terminal access.*
-4. **Verify tokens in `cloudflared`** — enable [Protect with Access](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/) on the tunnel route so `cloudflared` rejects requests without a valid Access token.
-5. **Pass `--public-url` to the viewer**:
+![An interactive herdr terminal with workspace lamps and usage meters](docs/terminal.png)
+
+</details>
+
+### Reply without losing your place
+
+Expand a group of tool calls to inspect a command, edit or subagent report. Click a question marked with 👉 to quote it, paste a screenshot or answer a terminal prompt using the buttons above the input box.
+
+Type `/` to see commands for the current agent, such as `/model`, `/rewind` and `/mcp`. In Codex, `/btw` opens a separate conversation. Follow up there, return to the original thread or archive the side conversation.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/agents.png" alt="Claude Code, Codex, Antigravity CLI and a shell in the same workspace">
+      <br><sub><strong>One workspace, all your agents.</strong> Move between conversations and a live shell.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/question.png" alt="A multiple-choice question above the input box, expanded and collapsed">
+      <br><sub><strong>Answer where you read.</strong> Terminal choices appear above the input box.</sub>
+    </td>
+  </tr>
+</table>
+
+### Review changes beside the conversation
+
+Click a path like `src/routes/orders.ts:42` to open the file at that line. **Branch changes** compares your branch with its base or another branch and includes commits, local edits and untracked files.
+
+![An open Markdown specification with a Mermaid diagram beside the conversation](docs/file-panel.png)
+
+<details>
+<summary><strong>More: file previews, project search and transfers</strong></summary>
+
+Browse source code, CSV and images, zoom into Mermaid diagrams, preview HTML and select text in PDF and Word documents. Edit text in place or open the file in your local editor. Use `--vscode` for browser VS Code.
+
+Search the project with regular expressions. On upload conflicts, choose **Replace**, **Rename** or **Skip**. Resume individual downloads or stream a folder as a ZIP archive (up to 2 GiB and 20,000 entries, excluding `.git`).
+
+![Project tree with upload and download actions in the toolbar and a file conflict prompt](docs/files.png)
+
+![PDF, DOCX, HTML and image previews](docs/documents.png)
+
+</details>
+
+### Keep notes and specs with the project
+
+Pin a spec to one session or share it across sessions with a project **Desk** (`.desks/<name>.json`). The **Outline** keeps pinned files, notes, bookmarks and your prompts within reach.
+
+Notes save automatically. Export a note to a file or open **Notes history** to compare changes and restore deleted notes. Each Desk keeps the last 200 changes.
+
+<details>
+<summary><strong>More: pinned files, Markdown editors and note history</strong></summary>
+
+![Notes and files pinned to a session and a Desk](docs/pins.png)
+
+Use the **T** button on a note or Markdown file to switch between CodeMirror’s live preview and Milkdown’s block editor. Live preview reveals Markdown syntax on the active line. The block editor offers `/` commands and draggable blocks.
+
+![The same Markdown in live preview and block modes](docs/editors.png)
+
+![Note history with the previous text and undo actions](docs/notes-history.png)
+
+</details>
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Alt+Enter` | Save a prompt for later without sending it |
+| `Alt+↑` / `Alt+↓` | Jump between your prompts |
+| `Ctrl+C` | Copy selected reply text as Markdown, including tables and code |
+| `Ctrl+Q` | Toggle a reminder |
+| `Alt+T` / `F2` | Add a tab beside this one / rename the current tab |
+| `Ctrl+Tab` | Switch recent tabs when the browser passes the shortcut to Lampboard |
+| `Ctrl+S` | Save a file in the editor |
+
+To clear text left in the terminal while keeping your browser draft, open **⋯ → Clear CLI input** in the session header.
+
+## Remote work and mobile UI
+
+Swipe from the screen edges to reach workspaces, the Outline and your last document. Minimize files above the input box. The terminal adds keys for `Esc`, `Tab`, arrows, `Enter`, `Ctrl+C` and paste.
+
+![Phone views of the conversation, workspace drawer and terminal with an extra key row](docs/mobile.png)
+
+Long conversations open at the latest turns. The browser caches recent sessions for offline reading and can queue prompts until you reconnect.
+
+> **Protect remote access with a login.** Conversations can contain secrets and live terminals can run commands. `--public-url` allows an address. It does not authenticate visitors.
+
+<details>
+<summary><strong>Connect from another device with Cloudflare Tunnel and Access</strong></summary>
+
+1. Create a [self-hosted Access application](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/self-hosted-public-app/) for `viewer.example.com` **before publishing the route**. Restrict its Allow policy to your account.
+2. Create a tunnel, install `cloudflared` on the viewer machine and route the same hostname to `http://127.0.0.1:7788`.
+3. Enable [Protect with Access](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/) on that route to validate Access tokens.
+4. Start the viewer with your hostname. If an instance is running, use `--restart` in place of `--background`.
+
    ```bash
    node bin/agent-lampboard.js --background --public-url https://viewer.example.com
    ```
-   The server only answers requests matching `127.0.0.1` or an explicit `--public-url`.
 
-On iPhone, add the page to the Home Screen (Safari: Share → Add to Home Screen) to get an icon in your chosen `--palette` color and persistent offline storage.
+5. Open the public URL in a signed-out browser and verify that it requires authentication before showing any session data.
+
+</details>
+
+## Codex voice and meetings
+
+**Experimental.** Available from a live Codex session.
+
+In a live Codex session, click the microphone for spoken chat with live captions. Open **⋯ → Voice and meeting options** in the session header for text-only replies, quick hints and a live meeting document. Check the audio source, screenshot and journal settings before starting. Share audio and images with Codex only with permission.
+
+<details>
+<summary><strong>Modes, call controls and connection requirements</strong></summary>
+
+- **Chat** starts without preloading the transcript. Delegated tasks run in the original thread. Meeting modes use separate agents without terminal tools.
+- **Switching tabs** keeps a call connected. Click its title to return. You can keep multiple calls open, but only one uses the microphone at a time. **End** closes one call. Reloading the page closes them all.
+- **Connection** requires HTTPS or localhost, Realtime v3 and access to the Codex daemon holding the thread. Windows uses the daemon’s proxy. On Unix, make the socket and its symlink target reachable. Forward WebSocket upgrades for `/api/voice` through any reverse proxy. Only one viewer window can speak to a thread at a time.
+
+</details>
+
+## Configuration and CLI options
+
+Run these commands from the repository root. For a custom port or other options, use `node bin/agent-lampboard.js --help`.
+
+### Server controls
+
+| Task | Command |
+| --- | --- |
+| Start in the foreground | `npm start` |
+| Start in the background | `npm run background` |
+| Restart in the background | `npm run restart` |
+| Stop the viewer | `npm run stop` |
+
+### Reference
+
+Expand only the settings you need. See [Development](#development) for checks and the data flow.
+
+<details>
+<summary><strong>All command-line options</strong></summary>
+
+| Server and desktop | Effect |
+| --- | --- |
+| `--background`, `-b` | Run in the background and log to `server.log` |
+| `--stop` / `--restart` | Stop the viewer / restart it in the background |
+| `--port <port>`, `-p` | Listen on `127.0.0.1`, default port `7788` |
+| `--public-url <url>` | Allow an additional origin behind a login. Repeat for more origins |
+| `--no-open` | Skip opening the browser |
+| `--no-herdr` | Disable live workspaces and terminal input |
+| `--palette <name>` | Set the accent and icon to `clay` (default), `sea`, `moss` or `plum` |
+| `--install-shortcut` | Create a Windows desktop shortcut. Add `--start-menu` for the Start menu instead |
+| `--help`, `-h` / `--version`, `-v` | Print help / version |
+
+| Agents and editors | Effect |
+| --- | --- |
+| `--claude-command <cmd>` | Start Claude Code with this command (default `claude`) |
+| `--codex-command <cmd>` | Start or resume Codex (default `codex`) |
+| `--agy-command <cmd>` | Start or resume Antigravity CLI (default `agy`) |
+| `--claude-gpt-command <cmd>` | Offer a GPT gateway launcher alongside Claude Code |
+| `--chatgpt-usage-file <path>` | Read the gateway’s usage snapshot |
+| `--restart-env <NAME=VALUE>` | Set a variable for sessions restarted from the UI. Repeat for more variables |
+| `--editor-command <cmd>` | Open a local editor using `{path}`, optionally `{line}` and `{project}` |
+| `--vscode <program>` | Serve browser VS Code at `/vscode/` |
 
 </details>
 
 <details>
-<summary><strong>Live rate-limit snapshots &amp; <code>ccproxy</code> (Claude GPT) setup</strong></summary>
+<summary><strong>Session files and viewer settings</strong></summary>
 
-<br>
+Lampboard stores `herdr.json`, `server.log` and usage snapshots in `~/.agent-lampboard/`. If only the older `~/.claude-code-webview/` exists, Lampboard keeps using it.
 
-#### Live rate-limit snapshots
+- **Claude Code** reads from `~/.claude/projects/` or `$CLAUDE_CONFIG_DIR/projects/`, including subagent transcripts.
+- **Codex** uses `sessions/`, `thread-writer-locks/` and `session_index.jsonl` under `$CODEX_HOME` (default `~/.codex/`).
+- **Antigravity CLI** uses `brain/<id>/.system_generated/logs/`, `conversation_summaries.db` and `log/` under `~/.gemini/antigravity-cli/`.
 
-- **Claude** — by default the viewer reads `~/.claude.json`. For live numbers after every turn, have your Claude Code `statusline` command write `rate_limits` to `~/.agent-lampboard/rate-limits.json`:
-  ```bash
-  input=$(cat); echo "$input" | jq -c '.rate_limits // empty' > ~/.agent-lampboard/rate-limits.json
-  ```
-- **ChatGPT / Codex** — Codex usage is read automatically; if you also use a GPT gateway, pass `--chatgpt-usage-file <path>` pointing to a JSON snapshot (`{ "at": <ms>, "status": 200, "limits": { "five_hour": { "used_percentage": 28, "resets_at": <sec> }, "seven_day": { ... } } }`).
-- **Antigravity CLI (`agy`)** — have your `agy` `statusLine` command write `{ "model": ..., "quota": ... }` from stdin to `~/.agent-lampboard/agy-statusline.json` to display the third usage row in the sidebar header.
-- **Session model and context telemetry** — a gateway or `agy` statusline can also write live session metadata to `~/.agent-lampboard/session-status/<session-uuid>.json` (`{ "at": <ms>, "model": "<id>", "contextTokens": 64000, "contextWindow": 1000000, "effort": "high" }`).
+</details>
 
-#### Running Claude Code through a GPT gateway (`ccproxy`)
+<details>
+<summary><strong>Usage bars, session metadata and Claude GPT</strong></summary>
+
+**Claude Code.** Lampboard reads cached usage from `~/.claude.json` by default. For fresher readings, save `rate_limits` from your [status line](https://code.claude.com/docs/en/statusline) script. This Bash example uses jq and assumes the viewer has created its settings directory. Reuse `$input` for the rest of the script.
+
+```bash
+input=$(cat)
+echo "$input" | jq -c '.rate_limits // empty' > ~/.agent-lampboard/rate-limits.json
+```
+
+**Codex and ChatGPT.** Lampboard reads Codex usage automatically. For a gateway, point `--chatgpt-usage-file` at a JSON snapshot. Use Unix milliseconds for `at` and seconds for `resets_at`. Replace the sample times with live values.
+
+```json
+{
+  "at": 1800000000000,
+  "status": 200,
+  "limits": {
+    "five_hour": { "used_percentage": 28, "resets_at": 1800018000 },
+    "seven_day": { "used_percentage": 19, "resets_at": 1800604800 }
+  }
+}
+```
+
+**Antigravity CLI.** Save the `model` and `quota` objects from its status line input to `agy-statusline.json` in the settings directory.
+
+**Session metadata.** A status line can also write `session-status/<session-uuid>.json` in that directory.
+
+```json
+{ "at": 1800000000000, "model": "model-id", "contextTokens": 64000, "contextWindow": 1000000, "effort": "high" }
+```
+
+**Claude GPT.** Replace `my-claude-gpt` with your gateway launcher (for example, a ccproxy wrapper).
 
 ```bash
 node bin/agent-lampboard.js --claude-gpt-command my-claude-gpt
 ```
 
-New tabs and workspaces offer both **Claude Code** and **Claude GPT**, and any active session's details panel includes **Restart in Claude GPT** / **Restart in Claude Code** to switch modes in place.
+Choose **Claude Code** or **Claude GPT** when opening a tab or workspace. In session details, use **Restart in Claude GPT** or **Restart in Claude Code** to switch.
 
 </details>
 
-<details>
-<summary><strong>All CLI options &amp; where session data is read from</strong></summary>
-
-<br>
-
-| Option | What it does |
-| --- | --- |
-| *(no options)* | Start on `127.0.0.1:7788` and open the browser (`Ctrl+C` stops) |
-| `--background`, `-b` | Start in the background without a terminal window (log: `~/.agent-lampboard/server.log`) |
-| `--stop` / `--restart` | Stop or restart the background viewer |
-| `--port <port>`, `-p` | Listen port on `127.0.0.1` (default: `7788`) |
-| `--palette <name>` | Accent color and app icon palette: `clay` (default), `sea`, `moss`, `plum` |
-| `--public-url <url>` | Allow access through an authenticated tunnel at this URL (repeatable) |
-| `--no-open` | Do not open the browser on start |
-| `--no-herdr` | Read-only mode: ignore `herdr` even if running |
-| `--claude-command <cmd>` | Command used to launch Claude Code in new tabs (default: `claude`) |
-| `--claude-gpt-command <cmd>` | Command used to launch Claude Code through a GPT gateway (**Claude GPT**) |
-| `--chatgpt-usage-file <path>` | Path to a gateway statusline's ChatGPT usage snapshot |
-| `--codex-command <cmd>` | Command used to start and resume Codex (default: `codex`) |
-| `--agy-command <cmd>` | Command used to start and resume Antigravity CLI (default: `agy`) |
-| `--restart-env <NAME=VALUE>` | Environment variable added when restarting a session from the UI |
-| `--editor-command <cmd>` | Command to open files in a local editor (`{path}`, `{line}`, `{project}`) |
-| `--vscode <program>` | Run browser VS Code (`code serve-web`) at `/vscode/` and open desktop VS Code locally |
-| `--install-shortcut` | Windows: create a Desktop shortcut (`--start-menu` for the Start menu) |
-
-**Where session data is read from:**
-- **Claude Code:** `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`), including subagent transcripts.
-- **Codex:** `~/.codex/sessions` (or `$CODEX_HOME/sessions`), `thread-writer-locks/`, and `session_index.jsonl`.
-- **Antigravity CLI:** `~/.gemini/antigravity-cli` (transcripts in `brain/<id>/.system_generated/logs/`, titles in `conversation_summaries.db`, and run logs in `log/`).
-
-</details>
-
-<details>
-<summary><strong>How it works, security, and development</strong></summary>
-
-<br>
-
-```text
-Agent transcript (.jsonl)  ──(checked every 400 ms, reads appended bytes only)──►  SSE /api/stream  ──►  DOM
-Browser input              ──(Origin + X-Viewer, direct shell-free herdr call)──►  herdr pane
-```
-
-- **Protected against cross-site access** — binds to `127.0.0.1` only, validates `Host` headers against DNS rebinding, and requires matching `Origin` and `X-Viewer` headers on all write operations.
-- **Safe rendering** — transcript Markdown is sanitized with DOMPurify; HTML previews run inside a sandboxed `iframe` scoped to their folder with scripts isolated in a separate origin.
-- **Shell-free execution and atomic writes** — `herdr` is invoked directly without a shell so prompt text is never interpreted as a shell command; uploaded files are written to temporary sibling files first and moved into place atomically.
-
-#### Development
+## Development
 
 ```bash
-npm install                      # install dev dependencies (TypeScript, jsdom)
-npm start                        # run from working copy
-npm test                         # run test suite (node:test)
-npm run check                    # strict TypeScript type-checking via JSDoc
-node scripts/build-milkdown.mjs  # rebuild public/lib/milkdown bundle after updating Milkdown
+npm install
+npm run check
+npm test
 ```
+
+After updating Milkdown, run `node scripts/build-milkdown.mjs` to rebuild the editor bundle.
+
+<details>
+<summary><strong>How data reaches the browser</strong></summary>
+
+- [Session stream](server/stream.js) sends new entries over `/api/stream` using server-sent events. A reconnecting page can request just the changes.
+- [Viewer server](server/app.js) listens on loopback, checks the host and requires an allowed origin and `X-Viewer` for prompt submissions. The [herdr adapter](server/herdr.js) sends input through the socket or invokes the CLI without a shell.
+- Lampboard sanitizes transcript Markdown and isolates HTML previews in sandboxed frames. [Uploads](server/transfer.js) go to temporary files before moving into place.
 
 </details>
 
-## License
+---
 
-[MIT](LICENSE)
+<p align="center">
+  <a href="#quick-start">Quick start</a> · <a href="#whats-inside">Tour</a> · <a href="README.ru.md">Русский</a> · <a href="LICENSE">MIT license</a>
+</p>
