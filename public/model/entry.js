@@ -16,7 +16,9 @@ import { isRecord, text } from './narrow.js';
  * @typedef {{ full: number, meta: string | undefined, line: number | undefined }} DeferredResult
  * @typedef {{ kind: 'tool-result', id: string, at: string, toolUseId: string, isError: boolean, parts: readonly ResultPart[], details: unknown, deferred?: DeferredResult }} ToolResultEvent
  * @typedef {{ kind: 'command', id: string, at: string, text: string }} CommandEvent
- * @typedef {{ kind: 'command-output', id: string, at: string, text: string, isError: boolean, selectedModel?: string }} CommandOutputEvent
+ * @typedef {{ kind: 'command-output', id: string, at: string, text: string, isError: boolean, chosen?: Chosen }} CommandOutputEvent
+ * @typedef {{ model?: string, effort?: string }} Chosen — what /model or /effort says it set: the model by its name — Opus 5.6 —
+ *   and the effort; one it does not name stays as it was
  * @typedef {{ kind: 'interrupted', id: string, at: string }} InterruptedEvent
  * @typedef {{ kind: 'task-notification', id: string, at: string, toolUseId: string | undefined, status: string, summary: string }} TaskNotificationEvent
  * @typedef {{ kind: 'subagent-report', id: string, at: string, name: string | undefined, text: string }} SubagentReportEvent
@@ -223,8 +225,21 @@ function terminalEvent(stamp, body) {
   const stderr = tag(body, 'local-command-stderr') ?? tag(body, 'bash-stderr');
   if (stdout === undefined && stderr === undefined) return undefined;
   const output = stripAnsi([stdout, stderr].filter((part) => part).join('\n'));
-  const selectedModel = local !== undefined && !stderr ? /^Set model to `([^`\r\n]+)`(?: for this session only)?$/i.exec(output.trim())?.[1] : undefined;
-  return { kind: 'command-output', ...stamp, text: output, isError: Boolean(stderr), ...(selectedModel === undefined ? {} : { selectedModel }) };
+  const chosen = local === undefined || stderr ? undefined : chosenIn(output);
+  return { kind: 'command-output', ...stamp, text: output, isError: Boolean(stderr), ...(chosen === undefined ? {} : { chosen }) };
+}
+
+/**
+ * What /model or /effort set, by its output: "Set model to `Opus 5.6 (default)` for this session only with `max` effort",
+ * "… and saved as your default for new sessions", "Set effort level to low (…): …".
+ * @param {string} output
+ * @returns {Chosen | undefined} — none for another command's output, or a choice called off: "Kept model as …"
+ */
+function chosenIn(output) {
+  const model = /^Set model to `([^`\r\n]+?)(?: \(default\))?`(?: for this session only| and saved as your default for new sessions)?(?: with `([a-z]+)` effort)?[ \t]*(?:\r?\n|$)/i.exec(output);
+  if (model?.[1] !== undefined) return { model: model[1], ...(model[2] === undefined ? {} : { effort: model[2] }) };
+  const effort = /^Set effort level to ([a-z]+)\b/.exec(output)?.[1];
+  return effort === undefined ? undefined : { effort };
 }
 
 /**

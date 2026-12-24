@@ -26,6 +26,9 @@ test('contextGauge_Should_TakeWindowOfModelAsClaudeCodeGivesIt', () => {
   assert.equal(window('claude-opus-4-6', { extended: true }), 1_000_000);
   assert.equal(window('claude-sonnet-4-6', { tokens: 300_000 }), 1_000_000);
   assert.equal(window('claude-haiku-4-5-20251001'), 200_000);
+  // the model as /model names it, before it answered: the transcript tells no id yet
+  assert.equal(window('Haiku 5.5'), 1_000_000);
+  assert.equal(window('Haiku 4.5'), 200_000);
   // a model Claude Code does not know: the transcript does not tell its window
   assert.equal(window('gpt-6-astra'), undefined);
 });

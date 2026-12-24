@@ -12,6 +12,7 @@ import { renderMarkdown } from './markdown.js';
 import { markCommands } from './command-mentions.js';
 import { markPoints } from './point-replies.js';
 import { createFeedCopy } from '../model/feed-copy.js';
+import { modelName } from '../model/session-facts.js';
 import { parseSessionStatus } from '../model/session-status.js';
 import { keptEntries, lastActivityOf } from '../model/offline.js';
 import { queueAfter, waitingPrompts } from '../model/queue.js';
@@ -306,7 +307,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
       if (ready) scheduleKeep();
       const update = feed.apply(entries);
       if (Object.keys(update).length > 0) {
-        meta = mergeMeta(meta, update);
+        meta = { ...meta, ...update };
         listener.onMeta(metaWithStatus(meta, sessionStatus));
       }
       if (!ready) {
@@ -444,7 +445,7 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
     copy = createFeedCopy({ entries, earlier: saved.earlier + dropped, token: saved.token });
     const update = feed.apply(entries);
     if (Object.keys(update).length > 0) {
-      meta = mergeMeta(meta, update);
+      meta = { ...meta, ...update };
       listener.onMeta(metaWithStatus(meta, sessionStatus));
     }
     learnEarlier(copy.earlier());
@@ -649,22 +650,6 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
 }
 
 /**
- * A confirmed /model switch precedes usage for the new model. The old context gauge
- * belongs to the previous model until another answer or a fresh status line arrives.
- * @param {SessionMeta} previous
- * @param {SessionMeta} update
- */
-function mergeMeta(previous, update) {
-  const next = { ...previous, ...update };
-  if (update.model !== undefined && update.contextTokens === undefined) {
-    delete next.contextTokens;
-    delete next.contextWindow;
-    delete next.extendedContext;
-  }
-  return next;
-}
-
-/**
  * A fresh statusline can describe a session with no messages yet. Replaying older messages must not replace it;
  * newer answers keep their own token counts and can reuse the reported window for the same model.
  * @param {SessionMeta} meta
@@ -859,6 +844,8 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
   let activity;
   let working = false;
   let lastActivity = 0;
+  /** The model the session was told to run on last: by an answer its id, by /model its name. @type {string | undefined} */
+  let runsOn;
 
   const top = (/** @type {HTMLElement} */ node) => {
     thread.append(node);
@@ -885,6 +872,22 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
   };
 
   /**
+   * What /model or /effort set, told until the next answer tells it itself. The conversation is as long as it was, so its
+   * tokens stay; the window is the new model's. The model it ran on already, named again, keeps its id.
+   * @param {import('../model/entry.js').Chosen} chosen
+   * @param {string} at
+   * @param {SessionMeta} meta
+   */
+  const choose = ({ model, effort }, at, meta) => {
+    meta.contextAt = Date.parse(at);
+    if (effort !== undefined) meta.effort = effort;
+    if (model === undefined || (runsOn !== undefined && modelName(runsOn) === model)) return;
+    meta.model = model;
+    runsOn = model;
+    meta.extendedContext = false;
+  };
+
+  /**
    * @param {DisplayEvent} event
    * @param {SessionMeta} meta — collects the details for the header
    */
@@ -905,11 +908,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
         written(event.text, event.id);
         break;
       case 'command-output':
-        if (event.selectedModel !== undefined) {
-          meta.model = event.selectedModel;
-          meta.contextAt = Date.parse(event.at);
-          delete meta.contextTokens;
-        }
+        if (event.chosen !== undefined) choose(event.chosen, event.at, meta);
         top(h('pre', { className: event.isError ? 'command-output error' : 'command-output', text: event.text }));
         break;
       case 'text': {
@@ -984,6 +983,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
       case 'usage':
         meta.contextAt = Date.parse(event.at);
         meta.model = event.model;
+        runsOn = event.model;
         meta.contextTokens = event.contextTokens;
         if (event.effort !== undefined) meta.effort = event.effort;
         break;
@@ -1036,6 +1036,7 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
       activity = undefined;
       working = false;
       lastActivity = 0;
+      runsOn = undefined;
       queue = [];
       showWaiting();
     },

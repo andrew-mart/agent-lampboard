@@ -6,6 +6,8 @@
  * The minor version is one or two digits; a date has eight.
  */
 const claudeModel = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/;
+/** The same as /model names it, before it answered: "Opus 5.6". */
+const claudeModelName = /^(Fable|Sonnet|Haiku|Opus) (\d+)(?:\.(\d{1,2}))?$/;
 
 /**
  * The first version of each family that Claude Code runs with a 1M window by default (major × 100 + minor); the
@@ -24,14 +26,15 @@ const hotShare = 0.9;
  * @returns {{ family: string, name: string, version: number } | undefined}
  */
 function parseClaudeModel(id) {
-  const [, family, major, minor] = claudeModel.exec(id) ?? [];
-  if (family === undefined || major === undefined) return undefined;
+  const [, named, major, minor] = claudeModel.exec(id) ?? claudeModelName.exec(id) ?? [];
+  if (named === undefined || major === undefined) return undefined;
+  const family = named.toLowerCase();
   const name = `${family.charAt(0).toUpperCase()}${family.slice(1)} ${major}${minor === undefined ? '' : `.${minor}`}`;
   return { family, name, version: Number(major) * 100 + Number(minor ?? 0) };
 }
 
 /**
- * @param {string} id — the model id from the transcript
+ * @param {string} id — the model id from the transcript, or its name
  * @returns {string}
  */
 export function modelName(id) {

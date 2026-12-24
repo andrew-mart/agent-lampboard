@@ -165,6 +165,8 @@ test('sessionView_Should_SayNothingIsWrittenYet_UntilTheConversationComes', asyn
   );
 });
 
+// Until the next answer the header goes by what /model and /effort said: the model, the effort. The conversation is as long
+// as it was: how full the context is stays told, by the new model's window
 test('A Claude model switch reported by the CLI updates the header before another answer', async (t) => {
   const { source, metas } = await mounted(t, undefined);
   const earlier = { type: 'assistant', uuid: 'first', timestamp: at, message: { role: 'assistant', model: 'claude-sonnet-5-6', usage: { input_tokens: 123 }, content: [] } };
@@ -175,12 +177,44 @@ test('A Claude model switch reported by the CLI updates the header before anothe
   assert.equal(metas.at(-1)?.model, 'claude-sonnet-5-6');
   source.emit('entries', [{ type: 'user', uuid: 'choice', timestamp: stamp, message: { role: 'user', content: '<local-command-stdout>' + output + '</local-command-stdout>' } }]);
   assert.equal(metas.at(-1)?.model, 'Opus 5.6');
-  assert.equal(metas.at(-1)?.contextTokens, undefined);
+  assert.equal(metas.at(-1)?.contextTokens, 123);
   source.emit('session-status', { at: Date.parse(at), model: 'claude-sonnet-5-6' });
   assert.equal(metas.at(-1)?.model, 'Opus 5.6');
   source.emit('entries', [{ ...earlier, uuid: 'next', timestamp: new Date(Date.parse(at) + 20_000).toISOString(), message: { ...earlier.message, model: 'claude-opus-5-6' } }]);
   assert.equal(metas.at(-1)?.model, 'claude-opus-5-6');
   assert.equal(metas.at(-1)?.contextTokens, 123);
+});
+
+test('An effort chosen in the CLI is told at once, the model and the context staying as they were', async (t) => {
+  const { source, metas } = await mounted(t, undefined);
+  let minute = 0;
+  const stamp = () => new Date(Date.parse(at) + 60_000 * ++minute).toISOString();
+  const said = (/** @type {string} */ output) => source.emit('entries', [{ type: 'user', uuid: `said-${minute}`, timestamp: stamp(), message: { role: 'user', content: `<local-command-stdout>${output}</local-command-stdout>` } }]);
+  const facts = () => { const meta = metas.at(-1); return [meta?.model, meta?.effort, meta?.contextTokens, meta?.contextWindow]; };
+  source.emit('entries', [{ type: 'assistant', uuid: 'first', timestamp: at, message: { role: 'assistant', model: 'claude-opus-5-6', usage: { input_tokens: 5000 }, content: [] } }]);
+  source.emit('session-status', { at: Date.parse(at), model: 'claude-opus-5-6', contextTokens: 5000, contextWindow: 900_000, effort: 'xhigh' });
+
+  said('Set model to `Opus 5.6 (default)` for this session only with `max` effort');
+  assert.deepEqual(facts(), ['claude-opus-5-6', 'max', 5000, 900_000]);
+  said('Set model to `Opus 5.6` for this session only');
+  assert.deepEqual(facts(), ['claude-opus-5-6', 'max', 5000, 900_000]);
+  said('Set effort level to low (saved as your default for new sessions): Quick, straightforward implementation');
+  assert.deepEqual(facts(), ['claude-opus-5-6', 'low', 5000, 900_000]);
+  said('Set model to `Haiku 5.5` and saved as your default for new sessions with `high` effort');
+  assert.deepEqual(facts(), ['Haiku 5.5', 'high', 5000, undefined], "the window told was the other model's");
+  said('Kept model as `Haiku 5.5`');
+  assert.deepEqual(facts(), ['Haiku 5.5', 'high', 5000, undefined]);
+});
+
+// The same in a session opened with its history, the choice in one batch with the answer before it
+test('A model and effort chosen after the last answer are told when the session is opened', async (t) => {
+  const { source, metas } = await mounted(t, undefined);
+  source.emit('entries', [
+    { type: 'assistant', uuid: 'first', timestamp: at, message: { role: 'assistant', model: 'claude-opus-5-6', usage: { input_tokens: 5000 }, content: [] } },
+    { type: 'user', uuid: 'choice', timestamp: new Date(Date.parse(at) + 10_000).toISOString(), message: { role: 'user', content: '<local-command-stdout>Set model to `Opus 5.6` for this session only with `max` effort</local-command-stdout>' } },
+  ]);
+  const meta = metas.at(-1);
+  assert.deepEqual([meta?.model, meta?.effort, meta?.contextTokens], ['claude-opus-5-6', 'max', 5000]);
 });
 
 test('sessionView_Should_ShowLiveModelBeforeFirstAnswer_AndKeepNewerContextOverOldHistory', async (t) => {

@@ -406,3 +406,19 @@ test('interpretEntry_Should_KeepSummaryOfResultWhoseOutputTheStreamLeftOut', () 
     { kind: 'tool-result', id: 'u9:0', at, toolUseId: 'toolu_9', isError: false, parts: [], details: undefined, deferred: { full: 8192, meta: '+4 −2', line: 12 } },
   ]);
 });
+
+// What /model and /effort set is read from their own words, in each form Claude Code writes them; a choice called off, or
+// another command's output quoting them, sets nothing
+test('A command output tells the model and the effort it set', () => {
+  const chosen = (/** @type {string} */ output, tag = 'local-command-stdout') => {
+    const [event] = interpretEntry(userEntry('c9', `<${tag}>${output}</${tag}>`));
+    return event?.kind === 'command-output' ? event.chosen : 'no output';
+  };
+  assert.deepEqual(chosen('Set model to `Opus 5.6` for this session only with `max` effort'), { model: 'Opus 5.6', effort: 'max' });
+  assert.deepEqual(chosen('Set model to `Opus 5.6 (default)` and saved as your default for new sessions'), { model: 'Opus 5.6' });
+  assert.deepEqual(chosen('Set model to `GPT-6.1 Sol` and saved as your default for new sessions\n     ANTHROPIC_MODEL is set to `GPT-6 Sol` — new sessions use that'), { model: 'GPT-6.1 Sol' });
+  assert.deepEqual(chosen('Set effort level to max (this session only): Maximum capability'), { effort: 'max' });
+  assert.equal(chosen('Kept model as `Opus 5.6`'), undefined);
+  assert.equal(chosen('Notes:\nSet model to `Opus 5.6`'), undefined);
+  assert.equal(chosen('Set model to `Opus 5.6`', 'bash-stdout'), undefined);
+});
