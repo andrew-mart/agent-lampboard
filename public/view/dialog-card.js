@@ -86,7 +86,7 @@ export function createDialogCard({ asker, answer }) {
     made.dataset.current = String(option.current);
     // an answer of several ticked with Space, as agy ticks them; in a picker one gone to, its levels shown under it — agy
     // shows a choice's default there, not the one in use — the one under the cursor picked; any other picked
-    made.addEventListener('click', () => send(dialog.toggles !== undefined && option.checked !== undefined ? [...arrowsTo(dialog, option), { key: 'space' }] : dialog.picker !== undefined ? (option.current ? [{ key: 'enter' }] : arrowsTo(dialog, option)) : dialog.previews ? walkTo(dialog, option) : [{ key: digitOf(option.key) }]));
+    made.addEventListener('click', () => send(dialog.toggles !== undefined && option.checked !== undefined ? [...arrowsTo(dialog, option), { key: 'space' }] : dialog.picker !== undefined && dialog.sessionOnly !== true ? (option.current ? [{ key: 'enter' }] : arrowsTo(dialog, option)) : dialog.previews ? walkTo(dialog, option) : [{ key: digitOf(option.key) }]));
     return made;
   };
 
@@ -98,15 +98,16 @@ export function createDialogCard({ asker, answer }) {
   ];
 
   /**
-   * A picker's levels for the choice under the cursor — agy's /model, a model's effort — right under it: a click goes
-   * to one with ← and → and picks the choice at it with Enter.
+   * A picker's levels for the choice under the cursor — a model's effort in agy's /model, right under it, or in Claude
+   * Code's, over the models: a click goes to one with ← and → and picks the choice at it.
    * @param {import('../model/dialog.js').DialogPicker} picker
+   * @param {'enter' | 's'} pick — the key that picks it: Claude Code's Enter would save it as the default
    */
-  const levelRow = (picker) =>
+  const levelRow = (picker, pick) =>
     h('div', { className: 'dialog-levels' }, [
       h('span', { className: 'dialog-levels-name', text: 'Effort' }),
       ...picker.levels.map((level, at) => {
-        const made = button(level, [...levelSteps(picker, at), { key: 'enter' }], 'dialog-level');
+        const made = button(level, [...levelSteps(picker, at), { key: pick }], 'dialog-level');
         made.classList.toggle('current', at === picker.chosen);
         return made;
       }),
@@ -117,9 +118,10 @@ export function createDialogCard({ asker, answer }) {
   /**
    * The levels a picker has for the choice under the cursor; none for no picker, or a choice with one level.
    * @param {import('../model/dialog.js').DialogPicker | undefined} picker
+   * @param {'enter' | 's'} pick
    * @returns {HTMLElement[]}
    */
-  const levelsOf = (picker) => (picker === undefined || picker.levels.length === 0 ? [] : [levelRow(picker)]);
+  const levelsOf = (picker, pick) => (picker === undefined || picker.levels.length === 0 ? [] : [levelRow(picker, pick)]);
 
   /**
    * A line of one's own words: in a question with one answer the choice that opens it, the words, Enter, which answers;
@@ -159,9 +161,10 @@ export function createDialogCard({ asker, answer }) {
     ] : [];
     element.replaceChildren(
       h('header', { className: 'claude-model-heading' }, [
-        icon('model'), h('strong', { text: 'Choose model' }), h('span', { text: 'This session only' }),
+        icon('model'), h('strong', { text: 'Model and effort' }), h('span', { text: 'This session only' }),
         button('Cancel', [{ key: 'esc' }], 'dialog-nav-button dialog-cancel'),
       ]),
+      ...levelsOf(dialog.picker, 's'),
       h('div', { className: 'dialog-options' }, dialog.options.map((option) => choice(option, dialog))),
       ...(navigation.length ? [h('div', { className: 'dialog-nav' }, navigation)] : []),
       status,
@@ -193,7 +196,7 @@ export function createDialogCard({ asker, answer }) {
         h(
           'div',
           { className: 'dialog-options' },
-          dialog.options.flatMap((option) => [ownWords.test(option.label) ? ownAnswer(option, dialog) : choice(option, dialog), ...(option.current ? levelsOf(dialog.picker) : [])]),
+          dialog.options.flatMap((option) => [ownWords.test(option.label) ? ownAnswer(option, dialog) : choice(option, dialog), ...(option.current ? levelsOf(dialog.picker, 'enter') : [])]),
         ),
         h('div', { className: 'dialog-nav' }, dialog.asyncQuestion !== undefined ? questionButtons(dialog.asyncQuestion) : [
           ...(dialog.tabs ? [button('← Previous', [{ key: 'left' }], 'dialog-nav-button'), button('Next →', [{ key: 'right' }], 'dialog-nav-button')] : []),

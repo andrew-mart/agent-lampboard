@@ -66,6 +66,21 @@ export function choiceDialog(screen) {
   return options.length === 0 ? undefined : { lines: head, options, tabs: head.some((text) => text.startsWith('←')), previews: frames.length > 0 || head[0] === 'Switch model?', ...goingBack(lines[footer]) };
 }
 
+/** Claude Code's effort levels, the least first: every model has them all. */
+const claudeEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/**
+ * The effort set in the /model picker, told by a line of its own under the models: "◐ Medium effort (default) ←/→ to
+ * adjust". It stays set as the cursor goes from model to model.
+ * @param {readonly string[]} lines
+ * @returns {{ picker?: import('../public/model/dialog.js').DialogPicker }} — none for a model whose effort is not set
+ */
+function effortPicker(lines) {
+  const set = lines.map((line) => /^\s*\S\s+(\w+) effort\b.*←\/→ to adjust/.exec(line)?.[1]?.toLowerCase()).find((level) => level !== undefined);
+  const chosen = set === undefined ? -1 : claudeEfforts.indexOf(set);
+  return chosen === -1 ? {} : { picker: { levels: claudeEfforts, chosen, about: undefined } };
+}
+
 /**
  * The /model picker has scrolling arrows beside numbered rows and is answered with arrows, not option digits.
  * @param {string} screen
@@ -91,7 +106,7 @@ function modelDialog(screen) {
   });
   if (!options.some((option) => option.current)) return undefined;
   const scroll = options[0]?.key !== '1' || lines.slice(top + 1, footer).some((line) => /^\s*(?:[↑↓]\s*\d+\.|…\s*\+\d+)/.test(line));
-  return { lines: ['Select model', 'Applies to this session only.'], options, tabs: false, previews: true, sessionOnly: true, ...(scroll ? { modelScroll: true } : {}) };
+  return { lines: ['Select model', 'Applies to this session only.'], options, tabs: false, previews: true, sessionOnly: true, ...(scroll ? { modelScroll: true } : {}), ...effortPicker(lines.slice(top + 1, footer)) };
 }
 
 /**

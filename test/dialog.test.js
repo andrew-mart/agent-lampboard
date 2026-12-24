@@ -18,6 +18,17 @@ test('choiceDialog_Should_ShowGptModelPicker_AndUseArrowNavigation', () => {
   assert.equal(dialog?.previews, true);
 });
 
+// The effort line under Claude Code's models tells the level set, one of five, gone along with ← and →; a model with none
+// has no levels to pick
+test('The Claude model picker tells the effort set under the models', () => {
+  const screen = (/** @type {string} */ effort) => ['▔'.repeat(60), '  Select model', '  Your pick is the default for new sessions. For other models, use --model.', '', '  ❯ 1. Default (recommended) ✔  Opus 5.6 · For complex work and everyday tasks', '    2. Sonnet                   Sonnet 5.6 · Most efficient for simpler tasks', '', effort, '', '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  for (const [line, chosen] of [['  ○ Low effort ←/→ to adjust', 0], ['  ◐ Medium effort (default) ←/→ to adjust', 1], ['  ◉ xHigh effort ←/→ to adjust', 3], ['  ◈ Max effort ←/→ to adjust', 4]]) {
+    assert.deepEqual(choiceDialog(screen(String(line)))?.picker, { levels, chosen, about: undefined }, String(line));
+  }
+  assert.equal(choiceDialog(screen('  Effort is not adjustable for this model'))?.picker, undefined);
+});
+
 test('A Claude picker with a different session key offers only a way back', () => {
   const screen = [rule, '  Select model', '❯ 1. Sonnet', '  2. Opus', '  ↑/↓ to navigate · ctrl+s to use this session only · enter to save · esc to cancel'].join('\n');
   const dialog = choiceDialog(screen);

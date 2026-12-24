@@ -1154,7 +1154,8 @@ function textCommand(agent, text) {
 }
 
 /**
- * Claude's Enter saves a new default. Only navigate, cancel, or select with the session key.
+ * Claude's Enter saves a new default. Only navigate — the models with ↑ and ↓, the effort with ← and → — cancel, or
+ * select with the session key, which applies both to the session alone.
  * The viewport may scroll while moving, so match the destination by number and label.
  * @param {import('./claude-screen.js').Terminal} terminal
  * @param {import('../public/model/dialog.js').Dialog} dialog
@@ -1168,20 +1169,39 @@ async function answerClaudeModels(terminal, dialog, steps) {
     return await terminal.keys(last.key) ? { ok: true } : { ok: false, error: 'send-failed' };
   }
   if (last.key !== 's') return { ok: false, error: 'no-dialog' };
-  let at = dialog.options.findIndex((option) => option.current);
+  /** @type {{ option: import('../public/model/dialog.js').DialogOption | undefined, level: number | undefined }} */
+  let at = { option: dialog.options.find((option) => option.current), level: dialog.picker?.chosen };
   for (const move of steps.slice(0, -1)) {
-    if (!('key' in move) || (move.key !== 'down' && move.key !== 'up')) return { ok: false, error: 'no-dialog' };
-    at += move.key === 'down' ? 1 : -1;
-    const target = dialog.options[at];
-    if (!target) return { ok: false, error: 'no-dialog' };
+    const goal = 'key' in move ? pickerAfter(dialog, at, move.key) : undefined;
+    if (goal === undefined || !('key' in move)) return { ok: false, error: 'no-dialog' };
     if (!(await terminal.keys(move.key))) return { ok: false, error: 'send-failed' };
     const moved = await settleWithin(terminal, (ms) => delay(ms), (screen) => {
       const current = choiceDialog(screen);
-      return current?.sessionOnly === true && current.options.some((option) => option.current && option.key === target.key && option.label === target.label);
+      return current?.sessionOnly === true && current.picker?.chosen === goal.level && current.options.some((option) => option.current && option.key === goal.option.key && option.label === goal.option.label);
     }, enterLooks);
     if (moved === undefined) return { ok: false, error: 'no-dialog' };
+    at = goal;
   }
   return await terminal.keys('s') ? { ok: true } : { ok: false, error: 'send-failed' };
+}
+
+/**
+ * Where an arrow takes Claude's picker: ↑ and ↓ to the model beside, the effort staying; ← and → to the effort beside.
+ * @param {import('../public/model/dialog.js').Dialog} dialog
+ * @param {{ option: import('../public/model/dialog.js').DialogOption | undefined, level: number | undefined }} at
+ * @param {import('../public/model/dialog.js').DialogKey} key
+ * @returns {{ option: import('../public/model/dialog.js').DialogOption, level: number | undefined } | undefined} — none:
+ *   another key, or nothing further that way
+ */
+function pickerAfter(dialog, { option, level }, key) {
+  if (option === undefined) return undefined;
+  if (key === 'up' || key === 'down') {
+    const next = dialog.options[dialog.options.indexOf(option) + (key === 'down' ? 1 : -1)];
+    return next === undefined ? undefined : { option: next, level };
+  }
+  if ((key !== 'left' && key !== 'right') || level === undefined) return undefined;
+  const next = level + (key === 'right' ? 1 : -1);
+  return dialog.picker?.levels[next] === undefined ? undefined : { option, level: next };
 }
 
 /**

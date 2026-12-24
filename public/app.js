@@ -101,7 +101,6 @@ import { createTasksView } from './view/tasks-view.js';
 import { createHistoryView, earlierLink } from './view/history-view.js';
 import { herdrTabButton } from './view/herdr-tab-button.js';
 import { compactAtBox, exitButton, restartButton } from './view/restart-button.js';
-import { createEffortRow } from './view/effort-row.js';
 import { createSessionModelPicker } from './view/session-model-picker.js';
 import { parseAgyModelsReply } from './model/agy-models.js';
 import { createSystemRow } from './view/system-row.js';
@@ -1334,8 +1333,6 @@ function createPage() {
     const opened = { kind: 'session', id };
     const herdrTab = herdrTabButtonFor(opened);
     const restart = restartButtonFor(id, () => history[id]?.claudeGpt === true);
-    // how hard Claude Code thinks in it: /effort typed into its terminal
-    const effort = createEffortRow(id, { set: (level) => typeIntoSession(id, `/effort ${level}`) });
     // The header sends /model directly, keeping drafts and attachments in the composer.
     /** @type {ReturnType<typeof createSessionHeader> | undefined} */
     let headerRef;
@@ -1591,7 +1588,7 @@ function createPage() {
         return { workspace: place.workspace, tab: place.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined, runningNow: runningNow === undefined ? undefined : { id: runningNow.id, title: info?.title ?? 'a new conversation', agent: info?.agent ?? 'claude' } };
       },
     });
-    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [labelled(vscode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])], chips: sides.chips, details: [restart.row, effort.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
+    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [labelled(vscode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])], chips: sides.chips, details: [restart.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
     headerRef = header;
     const tasks = createTasksView({
       sessionId: id,
@@ -1629,7 +1626,6 @@ function createPage() {
     part.relay.attach({
       onMeta(next) {
         header.onMeta(next);
-        effort.showCurrent(next.effort);
         modelPicker.showCurrent(next.model, next.effort);
       },
       onStatus(next) {
@@ -1699,7 +1695,6 @@ function createPage() {
       showHerdr() {
         herdrTab.show(herdrLayout);
         restart.show(herdrLayout);
-        effort.show(herdrLayout);
         modelPicker.show(herdrLayout);
         keepLit.show(herdrLayout, keptPanes);
         sides.show(herdrLayout, sessions.find((session) => session.id === id)?.side);

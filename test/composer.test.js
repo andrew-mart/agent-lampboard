@@ -107,6 +107,22 @@ test('The Claude picker never presses the save key and verifies the highlighted 
   assert.deepEqual(terminal.calls.filter((args) => args[1] === 'send-keys').map((args) => args[3]), ['down']);
 });
 
+// An effort picked in Claude Code's model picker is gone to with ← or → one level at a time, each seen on the screen before
+// the next key; then the session key, for this session alone. A level the screen does not come to is not applied
+test('An effort is picked in the Claude picker level by level, for this session only', async () => {
+  const at = (/** @type {string} */ level) => ['Select model', '❯ 1. Sonnet ✔', '  2. Opus', `  ◐ ${level} effort ←/→ to adjust`, '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
+  const pressed = (/** @type {ReturnType<typeof fakeHerdr>} */ terminal) => terminal.calls.filter((args) => args[1] === 'send-keys').map((args) => args[3]);
+  const steps = /** @type {const} */ ([{ key: 'right' }, { key: 'right' }, { key: 's' }]);
+
+  const takes = fakeHerdr({ screens: [at('Medium'), at('High'), at('xHigh')] });
+  const taken = await composerOf([record], takes).answer(sessionId, steps, shownOn(at('Medium')), async () => []);
+  const stays = fakeHerdr({ screens: [at('Medium'), at('High'), at('High')] });
+  const refused = await composerOf([record], stays).answer(sessionId, steps, shownOn(at('Medium')), async () => []);
+
+  assert.deepEqual([taken.ok, pressed(takes)], [true, ['right', 'right', 's']]);
+  assert.deepEqual([refused.ok, pressed(stays)], [false, ['right', 'right']]);
+});
+
 test('Clearing CLI input never sends keys to a Claude side answer over the draft', async () => {
   const screen = ['────────', '❯ Keep this', '────────', '▔▔▔▔▔▔▔▔', '', '/btw Question', 'Answer', 'Esc to close'].join('\n');
   const terminal = fakeHerdr({ screens: [screen] });

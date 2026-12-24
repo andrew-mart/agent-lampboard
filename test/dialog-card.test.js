@@ -76,6 +76,25 @@ test('The current Claude model picker changes only this session even when the sa
   assert.deepEqual(answers, [[{ key: 'down' }, { key: 's' }]]);
 });
 
+// The effort stands over the models, the one set lit: a level pressed goes to it and applies to the session at once; a
+// model pressed takes the effort shown along
+test('The effort of a Claude session is chosen with its model, for this session only', async () => {
+  const { card, answers, press } = cardAboveBox();
+  const screen = ['  Select model', '  ❯ 1. Sonnet ✔     Sonnet 5.6 · Everyday tasks', '    2. Opus         Opus 5.6 · Complex work', '  ● High effort ←/→ to adjust', '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
+  card.show(parseDialog(choiceDialog(screen)));
+  const levels = [...card.element.querySelectorAll('.dialog-level')];
+  assert.deepEqual(levels.map((one) => `${one.textContent}${one.classList.contains('current') ? ' (now)' : ''}`), ['low', 'medium', 'high (now)', 'xhigh', 'max']);
+  const [row, options] = [card.element.querySelector('.dialog-levels'), card.element.querySelector('.dialog-options')];
+  assert.ok(row && options && (row.compareDocumentPosition(options) & window.Node.DOCUMENT_POSITION_FOLLOWING) !== 0, 'the effort is over the models');
+
+  for (const name of ['max', 'low', 'Opus']) {
+    press(name);
+    await settled();
+  }
+
+  assert.deepEqual(answers, [[{ key: 'right' }, { key: 'right' }, { key: 's' }], [{ key: 'left' }, { key: 'left' }, { key: 's' }], [{ key: 'down' }, { key: 's' }]]);
+});
+
 test('A scrollable Claude model list can move the cursor without selecting a model or saving a default', async () => {
   const { card, answers, press } = cardAboveBox();
   const picker = ['Select model', '  ↑ 2. Opus', '  ❯ 3. Sonnet ✔', '  ↓ 4. Haiku', '  … +3 models', '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');

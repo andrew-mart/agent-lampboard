@@ -12,8 +12,8 @@
  * @typedef {Readonly<{ previous: boolean, next: boolean }>} AsyncQuestion — which neighbouring questions Codex offers
  * @typedef {{ lines: readonly string[], options: readonly DialogOption[], tabs: boolean, previews: boolean, asyncQuestion?: AsyncQuestion, sessionOnly?: true, modelScroll?: true, goesBack?: true, sideways?: true, picker?: DialogPicker, toggles?: { enter: string } }} Dialog — toggles: its answers are ticked with
  *   Space, Enter doing what it names — agy's question of several answers, "Submit All"; sideways: its answers stand in a row, gone along with ← and → — agy's /mcp's actions; picker: the
- *   choice under the cursor has levels, gone along with ← and →, to be picked at one — agy's /model, its models and
- *   their effort; lines:
+ *   choice under the cursor has levels, gone along with ← and →, to be picked at one — agy's and Claude Code's /model,
+ *   the models and their effort; lines:
  *   what the dialog says above its options: the tabs of its questions, the question, a review of the answers; tabs: it
  *   has several questions, ← and → go between them; previews: its answers are drawn beside previews — or it is Codex's —
  *   where a digit picks nothing: the arrows go to an answer and Enter picks it; goesBack: Esc goes back to the screen

@@ -36,14 +36,14 @@ export function createSessionModelPicker(id, { agent, loadAgy, loadCodex, send, 
 }
 
 /**
- * Claude's catalog belongs to the running session. Its native dialog supplies the choices
- * and the key for a session-only switch. Sending a model name would also save a default.
+ * Claude's catalog belongs to the running session. Its native dialog supplies the models, the effort
+ * and the key for a session-only switch. Sending a model name, or /effort, would also save a default.
  * @param {string} id
  * @param {{ send: (command: string) => Promise<boolean>, onActiveChange: () => void, onOpen: () => void }} actions
  */
 function claudePicker(id, { send, onActiveChange, onOpen }) {
   const trigger = h('button', {
-    className: 'fact fact-model fact-model-pick', title: 'Choose a model for this session',
+    className: 'fact fact-model fact-model-pick', title: 'Choose model and effort for this session',
     attrs: { type: 'button', hidden: '' },
   });
   const panel = h('div', { className: 'agy-model-popover', attrs: { role: 'status', hidden: '' } });
