@@ -35,6 +35,32 @@ export function parseRecent(stored) {
 }
 
 /**
+ * The tab a workspace opens on, as its user left it: the one of its tabs opened in the page last; none opened yet — the
+ * one whose agent is at work, else the one whose agent changed state last; with no agent in any, herdr's active one.
+ * @param {import('./herdr.js').HerdrWorkspace} workspace
+ * @param {readonly Opened[]} recent — what the page opened, the latest first
+ * @returns {import('./herdr.js').HerdrTab | undefined} — none for a workspace without tabs
+ */
+export function workspaceTab(workspace, recent) {
+  const own = { herdr: true, workspaces: [workspace] };
+  for (const place of recent) {
+    const opened = placeOf(own, place)?.tab;
+    if (opened !== undefined) return opened;
+  }
+  return latestActive(workspace.tabs) ?? workspace.tabs.find((tab) => tab.id === workspace.activeTab) ?? workspace.tabs[0];
+}
+
+/**
+ * The tab whose agent is at work — of several, the one that started last — else the one whose agent changed state last.
+ * @param {readonly import('./herdr.js').HerdrTab[]} tabs
+ * @returns {import('./herdr.js').HerdrTab | undefined} — none with no agent in them
+ */
+function latestActive(tabs) {
+  const agents = tabs.flatMap((tab) => tab.panes.filter((pane) => pane.agent !== undefined).map((pane) => ({ tab, atWork: pane.status === 'working', activity: pane.activity ?? -1 })));
+  return agents.toSorted((one, other) => Number(other.atWork) - Number(one.atWork) || other.activity - one.activity)[0]?.tab;
+}
+
+/**
  * herdr's tabs as they were opened, each once — by what of it was opened last — those herdr no longer has left out.
  * @param {readonly Opened[]} recent — the latest first
  * @param {import('./herdr.js').HerdrLayout} layout

@@ -639,6 +639,7 @@ function createPage() {
     elementAt,
     // the icons put on tabs and workspaces last, at hand first: none told, none used yet
     recentIcons: () => herdrLayout.recentIcons ?? [],
+    recentTabs: () => recentTabs,
     keptLit: (pane) => keptNow(pane, keptPanes),
     keepLit: (pane) => page.toggleKept(pane),
     // the browser keeps the order chosen; their lamps lit first until another is

@@ -35,7 +35,7 @@ const web = {
 };
 
 /** A sidebar nobody opens a workspace from. @type {import('../public/view/herdr-panel.js').SidebarActions} */
-const noActions = { createWorkspace: async () => ({ ok: false, error: 'failed' }), open: () => undefined, folders: () => [], foldersThere: async (folders) => folders, foldersOnDisk: async () => [], separator: () => '/', renameWorkspace: async () => ({ ok: false, error: 'failed' }), closeWorkspace: async () => ({ ok: false, error: 'failed' }), hideWorkspace: async () => ({ ok: false, error: 'failed' }), showWorkspace: async () => ({ ok: false, error: 'failed' }), setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }), iconTags: async () => ({}), renameTab: async () => ({ ok: false, error: 'failed' }), closeTab: async () => ({ ok: false, error: 'failed' }), hidePane: async () => ({ ok: false, error: 'failed' }), showHidden: async () => ({ ok: false, error: 'failed' }), keptLit: () => false, keepLit: () => undefined, sessionOrder: { value: () => 'lamps', choose: () => undefined }, recentIcons: () => [], moveToWorkspace: async () => ({ ok: false, error: 'failed' }), elementAt: () => undefined };
+const noActions = { createWorkspace: async () => ({ ok: false, error: 'failed' }), open: () => undefined, folders: () => [], foldersThere: async (folders) => folders, foldersOnDisk: async () => [], separator: () => '/', renameWorkspace: async () => ({ ok: false, error: 'failed' }), closeWorkspace: async () => ({ ok: false, error: 'failed' }), hideWorkspace: async () => ({ ok: false, error: 'failed' }), showWorkspace: async () => ({ ok: false, error: 'failed' }), setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }), iconTags: async () => ({}), renameTab: async () => ({ ok: false, error: 'failed' }), closeTab: async () => ({ ok: false, error: 'failed' }), hidePane: async () => ({ ok: false, error: 'failed' }), showHidden: async () => ({ ok: false, error: 'failed' }), keptLit: () => false, keepLit: () => undefined, sessionOrder: { value: () => 'lamps', choose: () => undefined }, recentIcons: () => [], recentTabs: () => [], moveToWorkspace: async () => ({ ok: false, error: 'failed' }), elementAt: () => undefined };
 
 test('tabBar_Should_OfferSeparateGptStartOnlyWhenConfigured', async () => {
   const { bar, asked, click } = barAboveSession();
@@ -814,6 +814,7 @@ test('herdrSidebar_Should_OpenNewWorkspace_FromItsNameAndFolder', async () => {
     keptLit: () => false,
     keepLit: () => undefined,
     recentIcons: () => [],
+    recentTabs: () => [],
     moveToWorkspace: async () => ({ ok: false, error: 'failed' }),
     elementAt: () => undefined,
   });
@@ -1903,19 +1904,23 @@ test('tabBar_Should_DragTabUnderFinger_OnlyAfterItRestsOnIt', async () => {
   assert.deepEqual({ swiped, asked }, { swiped: [], asked: [['move', 'w2:t3', '0']] });
 });
 
-// Another session opened: the rows stay as they are — their robots go on — only which one is open moves
-test('herdrSidebar_Should_MoveWhatIsOpen_KeepingRowsAsTheyAre', () => {
+// Another session opened: the rows stay as they are — their robots go on — only which one is open moves, and its
+// workspace's row goes to its tab, the one opened there last
+test('herdrSidebar_Should_MoveWhatIsOpen_AndTabItsWorkspaceGoesTo_KeepingRowsAsTheyAre', () => {
   const element = window.document.createElement('div');
-  const sidebar = createHerdrSidebar(element, noActions);
-  sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+  /** @type {import('../public/model/herdr.js').Opened} */
+  let opened = { kind: 'session', id: 's1' };
+  const sidebar = createHerdrSidebar(element, { ...noActions, recentTabs: () => [opened] });
+  sidebar.render({ herdr: true, workspaces: [web] }, opened, '', new Map());
   const rowsBefore = [...element.querySelectorAll('.herdr-workspace, .herdr-tab')];
 
-  sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's3' }, '', new Map());
+  opened = { kind: 'session', id: 's3' };
+  sidebar.render({ herdr: true, workspaces: [web] }, opened, '', new Map());
   const rowsAfter = [...element.querySelectorAll('.herdr-workspace, .herdr-tab')];
 
   assert.deepEqual(
     { same: rowsAfter.length === rowsBefore.length && rowsAfter.every((row, at) => row === rowsBefore[at]), open: rowsAfter.filter((row) => row.classList.contains('selected')).map((row) => row.getAttribute('href')) },
-    { same: true, open: ['#/s1', '#/s3'] },
+    { same: true, open: ['#/s3', '#/s3'] },
   );
 });
 

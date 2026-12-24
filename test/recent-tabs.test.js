@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { noteOpened, parseRecent, switcherEntries } from '../public/model/recent-tabs.js';
+import { noteOpened, parseRecent, switcherEntries, workspaceTab } from '../public/model/recent-tabs.js';
 
 /** @typedef {import('../public/model/herdr.js').Opened} Opened */
 
@@ -23,6 +23,34 @@ test('noteOpened_Should_PutWhatIsOpenedFirst_OnceAndUpToLimit', () => {
 test('parseRecent_Should_ReadPlacesKept_LeavingOutOthers', () => {
   assert.deepEqual(parseRecent([session('s1'), { kind: 'pane', id: 7 }, { kind: 'tab', id: 'x' }, pane('w1:p2'), 'session']), [session('s1'), pane('w1:p2')]);
   assert.deepEqual(parseRecent('[]'), []);
+});
+
+// A workspace opens where its user left it: on its tab opened in the page last. None opened yet, or closed since — on the
+// tab whose agent is at work, else on the one whose agent changed state last; with no agent in it, on herdr's active one
+test('workspaceTab_Should_GoToTabOpenedLast_ElseToAgentAtWork_ElseToLatestActive_ElseToHerdrsActive', () => {
+  /** @param {string} id @param {Partial<import('../public/model/herdr.js').HerdrPane>} pane @returns {import('../public/model/herdr.js').HerdrTab} */
+  const tab = (id, pane) => ({ id, number: 1, label: id, status: 'unknown', panes: [{ id: `${id}:p`, agent: undefined, status: 'unknown', title: undefined, session: undefined, size: undefined, activity: undefined, ...pane }] });
+  /** @param {readonly import('../public/model/herdr.js').HerdrTab[]} tabs @returns {import('../public/model/herdr.js').HerdrWorkspace} */
+  const workspace = (tabs) => ({ id: 'w1', number: 1, label: 'shop-api', status: 'idle', activeTab: 'shell', tabs });
+  const plain = tab('notes', {});
+  const shell = tab('shell', {});
+  const early = tab('early', { agent: 'claude', status: 'idle', session: 's1', activity: 3 });
+  const late = tab('late', { agent: 'codex', status: 'done', session: 's2', activity: 9 });
+  const working = tab('working', { agent: 'claude', status: 'working', session: 's3', activity: 5 });
+  const resting = workspace([plain, shell, early, late]);
+
+  assert.deepEqual(
+    [
+      workspaceTab(resting, [session('elsewhere'), session('s1'), pane('notes:p')])?.id,
+      workspaceTab(resting, [pane('closed'), pane('notes:p')])?.id,
+      workspaceTab(workspace([plain, shell, early, late, working]), [])?.id,
+      workspaceTab(resting, [])?.id,
+      workspaceTab(workspace([plain, shell]), [])?.id,
+      workspaceTab(workspace([plain]), [])?.id,
+      workspaceTab(workspace([]), []),
+    ],
+    ['early', 'notes', 'working', 'late', 'shell', 'notes', undefined],
+  );
 });
 
 // The switcher lists herdr's tabs in the order they were opened in the page — each with its workspace, and the pane the
