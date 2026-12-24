@@ -21,6 +21,15 @@
   <sub>Node.js 22+ · No build step · <a href="LICENSE">MIT license</a> · <a href="README.ru.md">Русский</a></sub>
 </p>
 
+https://github.com/user-attachments/assets/e1ee95a3-f8a1-41f2-9700-5231ae17b8ff
+
+<p align="center">
+  <sub>40-second walkthrough · English AI narration and subtitles · Demo sessions · <a href="https://raw.githubusercontent.com/andrew-mart/agent-lampboard/main/docs/lampboard-promo-en.mp4">Download MP4</a></sub>
+</p>
+
+<details>
+<summary><strong>Workspace screenshots: dark and light themes</strong></summary>
+
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshot.png">
   <img src="docs/screenshot-dark.png" width="100%" alt="Status lamps on the left, Claude editing an API route in the middle, and release notes and pinned files on the right">
@@ -30,6 +39,8 @@
   <sub>Workspaces on the left. Conversation in the middle. Project context on the right.<br>
   <a href="docs/screenshot-dark.png">Dark theme</a> · <a href="docs/screenshot.png">Light theme</a> · Demo sessions</sub>
 </p>
+
+</details>
 
 <table>
   <tr>

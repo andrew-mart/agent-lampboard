@@ -21,6 +21,15 @@
   <sub>Node.js 22+ · Без сборки · <a href="LICENSE">Лицензия MIT</a> · <a href="README.md">English</a></sub>
 </p>
 
+https://github.com/user-attachments/assets/e1ee95a3-f8a1-41f2-9700-5231ae17b8ff
+
+<p align="center">
+  <sub>Обзор за 40 секунд · Английская ИИ-озвучка и субтитры · Демонстрационные сессии · <a href="https://raw.githubusercontent.com/andrew-mart/agent-lampboard/main/docs/lampboard-promo-en.mp4">Скачать MP4</a></sub>
+</p>
+
+<details>
+<summary><strong>Скриншоты рабочего пространства: тёмная и светлая темы</strong></summary>
+
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshot.png">
   <img src="docs/screenshot-dark.png" width="100%" alt="Слева индикаторы сессий, в центре Claude правит обработчик API, справа заметки к релизу и закреплённые файлы">
@@ -30,6 +39,8 @@
   <sub>Слева — рабочие пространства. В центре — диалог. Справа — контекст проекта.<br>
   <a href="docs/screenshot-dark.png">Тёмная тема</a> · <a href="docs/screenshot.png">Светлая тема</a> · Демонстрационные сессии</sub>
 </p>
+
+</details>
 
 <table>
   <tr>
