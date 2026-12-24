@@ -24,7 +24,7 @@ function sidebarHead() {
   /** @type {string[]} */
   const told = [];
   search.addEventListener('input', () => told.push(`search: ${search.value}`));
-  const head = createSidebarHead({ row, searchRow, search, options, newWorkspace, onMode: (mode) => told.push(`list: ${mode}`), reveal: () => told.push('sidebar brought out') });
+  const head = createSidebarHead({ row, searchRow, search, options, newWorkspace, tools: [], onMode: (mode) => told.push(`list: ${mode}`), reveal: () => told.push('sidebar brought out') });
   const menu = document.createElement('div');
   menu.append(...head.menuItems());
   /** @param {string} selector */

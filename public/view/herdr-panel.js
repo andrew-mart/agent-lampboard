@@ -3,6 +3,7 @@
 // its agent's status, the latest active first; above the open session or terminal, the tabs of its workspace to switch
 // between, the open one to name or close.
 import { folderOffers, workspaceNameOf } from '../model/folders.js';
+import { withoutOutside } from '../model/folder-filter.js';
 import { iconColors, iconValue, parseIcon, searchIcons } from '../model/icon-choice.js';
 import { iconsAtHand } from '../model/recent-icons.js';
 import { workspaceTab } from '../model/recent-tabs.js';
@@ -983,7 +984,8 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     render(layout, opened, search, seen) {
       given = { layout, opened, search, seen };
       if (busy) return;
-      const workspaces = searchLayout(layout.workspaces, search);
+      // narrowed to a folder, the lists leave out what is open outside it
+      const workspaces = searchLayout(withoutOutside(layout.workspaces), search);
       const sessions = sessionsByActivity(layout.workspaces, search, seen, sessionOrder.value());
       const place = opened === undefined ? undefined : placeOf(layout, opened);
       const look = JSON.stringify([workspaces, sessions.map(({ pane }) => pane.id), [...seen], hiddenOpen]);
@@ -1168,6 +1170,21 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     showButtons(undefined);
     backToButtons();
   };
+  /** The tabs in the bar as drawn last, and all their workspace has: narrowed to a folder, the bar leaves some out. */
+  /** @type {{ inBar: readonly import('../model/herdr.js').HerdrTab[], all: readonly import('../model/herdr.js').HerdrTab[] }} */
+  let tabsDrawn = { inBar: [], all: [] };
+  /**
+   * A place between the tabs of the bar as herdr counts it, among all the workspace has: before the same tab — past the
+   * bar's last one, right after it.
+   * @param {number} place
+   */
+  const placeAmongAll = (place) => {
+    const { inBar, all } = tabsDrawn;
+    const next = inBar[place];
+    const last = inBar.at(-1);
+    if (next !== undefined) return all.indexOf(next);
+    return last === undefined ? place : all.indexOf(last) + 1;
+  };
   // a tab dragged to another place among them, or onto another workspace in the sidebar: the bar stays as it is while it
   // is dragged and moved
   allowDragging(element, {
@@ -1180,7 +1197,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     onStart: () => {
       busy = true;
     },
-    onDrop: (tabId, place) => void move(tabId, place).then(finish),
+    onDrop: (tabId, place) => void move(tabId, placeAmongAll(place)).then(finish),
     onCancel: finish,
     onto: ontoOtherWorkspace({ elementAt, layout: () => given?.layout, moveToWorkspace, done: finish }),
   });
@@ -1311,7 +1328,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
    * The Close item gives way to the question whether to close the tab, right in the menu, its other items staying.
    * @param {HTMLElement} item — the Close item of the tab's popup
    * @param {import('../model/herdr.js').HerdrTab} tab
-   * @param {readonly import('../model/herdr.js').HerdrTab[]} tabs — the tabs of its workspace
+   * @param {readonly import('../model/herdr.js').HerdrTab[]} tabs — the tabs in the bar: the page goes to the one beside it
    */
   const startClosing = (item, tab, tabs) => {
     const at = tabs.findIndex((known) => known.id === tab.id);
@@ -1583,7 +1600,10 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
       }
       /** The popup of the open tab's buttons, out of the strip. @type {HTMLElement[]} */
       const popups = [];
-      const chips = place.workspace.tabs.flatMap((tab) => {
+      // narrowed to a folder, its tabs and the open one, wherever it is
+      const inBar = place.workspace.tabs.filter((tab) => tab.outside !== true || tab.id === place.tab.id);
+      tabsDrawn = { inBar, all: place.workspace.tabs };
+      const chips = inBar.flatMap((tab) => {
         const chip = link(tabTarget(tab), 'herdr-chip', [lampOf(clock, tab.id, place.workspace.number, groupLamp(tab.status, tab.panes, seen)), h('span', { text: tabName(place.workspace, tab) }), ...voiceLamp(tab.panes)]);
         chip.title = tabContent(tab);
         chip.dataset.tab = tab.id;
@@ -1616,7 +1636,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
         picking.addEventListener('click', () => startPickingIcon(picking, actions, place.workspace, tab));
         duplicating.addEventListener('click', () => startDuplicating(duplicating, actions, tab));
         addingHere.addEventListener('click', () => startAdding(tab));
-        closing.addEventListener('click', () => startClosing(closing, tab, place.workspace.tabs));
+        closing.addEventListener('click', () => startClosing(closing, tab, inBar));
         return [chip];
       });
       const adding = h('button', { className: 'icon-button herdr-tab-new', title: 'New tab beside this one (Alt+T)', attrs: { type: 'button', 'aria-label': 'New tab' } }, [icon('plus')]);

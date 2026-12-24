@@ -1,14 +1,17 @@
 // @ts-check
 // Which sessions the sidebar lists.
+import { isWithin } from './folder-filter.js';
 
 /**
- * @typedef {{ sdk: 'hidden' | 'shown', history: import('./history.js').History, closed: 'all' | 'only' }} Visibility
+ * @typedef {{ sdk: 'hidden' | 'shown', history: import('./history.js').History, closed: 'all' | 'only', folder?: string | undefined }} Visibility
+ *   — folder: only the sessions that ran in it (folder-filter.js), none: in any
  * @typedef {{ id: string, kind: 'interactive' | 'sdk', title: string | undefined, cwd: string | undefined }} ListItem
  */
 
 /** @param {ListItem} session @param {Visibility} visibility */
-function visible(session, { sdk, closed, history }) {
+function visible(session, { sdk, closed, history, folder }) {
   if (sdk === 'hidden' && session.kind === 'sdk') return false;
+  if (folder !== undefined && !isWithin(session.cwd, folder)) return false;
   if (closed === 'all') return true;
   const place = history[session.id];
   return place?.tab !== undefined && !place.open;

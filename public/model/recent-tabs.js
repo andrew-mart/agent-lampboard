@@ -61,7 +61,8 @@ function latestActive(tabs) {
 }
 
 /**
- * herdr's tabs as they were opened, each once — by what of it was opened last — those herdr no longer has left out.
+ * herdr's tabs as they were opened, each once — by what of it was opened last — those herdr no longer has left out, and
+ * those outside the folder the lists are narrowed to, but the one opened last: the page shows it.
  * @param {readonly Opened[]} recent — the latest first
  * @param {import('./herdr.js').HerdrLayout} layout
  * @returns {readonly SwitcherEntry[]}
@@ -69,10 +70,10 @@ function latestActive(tabs) {
 export function switcherEntries(recent, layout) {
   /** @type {Set<string>} */
   const listed = new Set();
-  return recent.flatMap((place) => {
+  return recent.flatMap((place, at) => {
     const found = placeOf(layout, place);
     const pane = found?.tab.panes.find((one) => (place.kind === 'session' ? one.session === place.id : one.id === place.id));
-    if (found === undefined || pane === undefined || listed.has(found.tab.id)) return [];
+    if (found === undefined || pane === undefined || listed.has(found.tab.id) || (found.tab.outside === true && at > 0)) return [];
     listed.add(found.tab.id);
     return [{ place, workspace: found.workspace, tab: found.tab, pane }];
   });

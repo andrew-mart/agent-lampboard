@@ -19,8 +19,9 @@ import { isRecord, text } from './narrow.js';
  *   larger, the more recent; hidden: its user hid it from the sidebar's list while idle, its agent not changed state
  *   since; kept: kept lit to come back to (lamps.js: keptLit), the page's own mark — herdr has none; lamps: those of its
  *   tab turned off, as the page marks it to draw (lamps.js: withTabLampsOff)
- * @typedef {{ id: string, number: number, label: string, status: AgentStatus, folder?: string, lamps?: 'off', panes: readonly HerdrPane[] }} HerdrTab
- *   folder: the one its first pane is in, as herdr tells it; lamps: its user turned its lamps off (server/unlit-tabs.js)
+ * @typedef {{ id: string, number: number, label: string, status: AgentStatus, folder?: string, lamps?: 'off', outside?: true, panes: readonly HerdrPane[] }} HerdrTab
+ *   folder: the one its first pane is in, as herdr tells it; lamps: its user turned its lamps off (server/unlit-tabs.js);
+ *   outside: open outside the folder the lists are narrowed to, the page's own mark (folder-filter.js: markOutside)
  * @typedef {{ id: string, number: number, label: string, icon?: string | undefined, status: AgentStatus, activeTab: string | undefined, hidden?: true, tabs: readonly HerdrTab[] }} HerdrWorkspace
  *   icon: the emoji it is marked with (server/workspace-icons.js); hidden: its user hid it from the sidebar's list, to
  *   keep it open out of the way (server/hidden-workspaces.js)
@@ -307,7 +308,8 @@ export function workspacesShown(workspaces, seen) {
  * Every session herdr runs — a pane with a coding agent, in any workspace — in the order asked: those with their lamp
  * lit first — at work, asking, done with an answer not seen, kept to come back to (lamps.js) — then the idle ones,
  * each part as herdr lists its agents, the one whose agent changed state last first; or by that alone. The search
- * keeps those whose workspace, tab or terminal title match, ignoring case, or whose session's id starts with it.
+ * keeps those whose workspace, tab or terminal title match, ignoring case, or whose session's id starts with it; those
+ * of tabs outside the folder the lists are narrowed to are left out.
  * @param {readonly HerdrWorkspace[]} workspaces
  * @param {string} search — the search box text
  * @param {import('./lamps.js').SeenPanes} seen — the answers seen, their lamps out
@@ -317,7 +319,7 @@ export function workspacesShown(workspaces, seen) {
 export function sessionsByActivity(workspaces, search, seen, order) {
   const wanted = search.trim().toLowerCase();
   const sessions = workspaces.flatMap((workspace) =>
-    workspace.tabs.flatMap((tab) => tab.panes.filter((pane) => pane.agent !== undefined).map((pane) => ({ workspace, tab, pane }))),
+    workspace.tabs.filter((tab) => tab.outside !== true).flatMap((tab) => tab.panes.filter((pane) => pane.agent !== undefined).map((pane) => ({ workspace, tab, pane }))),
   );
   const found =
     wanted === ''
@@ -417,7 +419,8 @@ export function agentOfSession(layout, sessionId) {
 
 /**
  * The page address of the tab beside the one open — a swipe goes to it — in herdr's order of its workspace's tabs: its
- * session's feed, or the terminal of a tab with none (tabTarget).
+ * session's feed, or the terminal of a tab with none (tabTarget); the tabs outside the folder the lists are narrowed to
+ * are passed by.
  * @param {HerdrLayout} layout
  * @param {Opened} opened
  * @param {'previous' | 'next'} direction
@@ -426,7 +429,7 @@ export function agentOfSession(layout, sessionId) {
 export function tabBeside(layout, opened, direction) {
   const place = placeOf(layout, opened);
   if (place === undefined) return undefined;
-  const tabs = place.workspace.tabs;
+  const tabs = place.workspace.tabs.filter((tab) => tab === place.tab || tab.outside !== true);
   const at = tabs.indexOf(place.tab);
   const beside = tabs[direction === 'next' ? at + 1 : at - 1];
   return beside === undefined ? undefined : tabTarget(beside);

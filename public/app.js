@@ -6,6 +6,7 @@ import { compactAtOf } from './model/agy-compact.js';
 import { parseSkills } from './model/command-suggest.js';
 import { currentIndex, stepTarget } from './model/outline.js';
 import { keepingDue, keptEntries, sessionsToSave } from './model/offline.js';
+import { leftOut, markOutside } from './model/folder-filter.js';
 import { groupedSessions, latestSession, listedSessions, mergeSessions, rowsToDraw } from './model/session-list.js';
 import { actionLabel, choices, nextChoice } from './model/view-settings.js';
 import { agentMark } from './view/agent-marks.js';
@@ -34,6 +35,7 @@ import { folderChoices, folderSearch, foundFolders, rememberFolder, systemFolder
 import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
 import { createPhraseCount, parsePhrases } from './model/phrases.js';
+import { createFolderFilter } from './view/folder-filter.js';
 import { createHerdrSidebar, createTabBar } from './view/herdr-panel.js';
 import { createSystemMeters } from './view/system-meters.js';
 import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js';
@@ -559,11 +561,29 @@ function createPage() {
   /** What herdr shows (server/herdr-view.js): the sidebar's herdr mode and the tabs above the open session. */
   /** @type {import('./model/herdr.js').HerdrLayout} */
   let herdrLayout = { herdr: false, workspaces: [] };
+  /** The list the sidebar shows: herdr's, when it is there and chosen, else every session. */
+  const sidebarMode = () => (herdrLayout.herdr && settings.get('sidebar') === 'herdr' ? 'herdr' : 'sessions');
+  /** The folder the lists are narrowed to, as this browser keeps it: none — they are not. */
+  const narrowedTo = () => {
+    const kept = readStorage(folderFilterKey);
+    return kept === '' ? undefined : kept;
+  };
   /**
    * What herdr shows with its lamps as the page lights them: the agents kept lit and the calls marked, all out in a tab
-   * whose lamps are off.
+   * whose lamps are off; the tabs outside the folder the lists are narrowed to marked so.
    */
-  const litLayout = () => withTabLampsOff(voices.withLamps(keptLit(herdrLayout, keptPanes)));
+  const litLayout = () => markOutside(withTabLampsOff(voices.withLamps(keptLit(herdrLayout, keptPanes))), narrowedTo());
+  const folderFilter = createFolderFilter({
+    // what the list shown now is of: herdr's tabs, or every session
+    paths: () => (sidebarMode() === 'herdr' ? herdrLayout.workspaces.flatMap((workspace) => workspace.tabs.map((tab) => tab.folder)) : sessions.map((session) => session.cwd)).filter((folder) => folder !== undefined),
+    chosen: narrowedTo,
+    choose: (folder) => {
+      writeStorage(folderFilterKey, folder ?? '');
+      page.renderHerdr();
+      renderList();
+    },
+  });
+  list.before(folderFilter.element);
   /** The sessions and terminals opened, the latest first, kept by the browser: Ctrl+Tab switches among their tabs. */
   let recentTabs = recentOpened();
   const tabSwitcher = createTabSwitcher({
@@ -657,6 +677,7 @@ function createPage() {
     search,
     options: sessionOptions,
     newWorkspace: herdrSidebar.newButton,
+    tools: [folderFilter.button],
     onMode: (mode) => {
       settings.set('sidebar', mode);
       page.renderHerdr();
@@ -777,7 +798,7 @@ function createPage() {
   ];
 
   /** @returns {import('./model/session-list.js').Visibility} */
-  const visibility = () => ({ sdk: showSdk.checked ? 'shown' : 'hidden', history, closed: closedOnly.checked && workspaces.herdr ? 'only' : 'all' });
+  const visibility = () => ({ sdk: showSdk.checked ? 'shown' : 'hidden', history, closed: closedOnly.checked && workspaces.herdr ? 'only' : 'all', folder: narrowedTo() });
 
   // The list is drawn again every time a session changes — every few seconds while Claude works. A session that shows
   // the same as before keeps its element, and the list is touched only when something in it changed.
@@ -1066,7 +1087,7 @@ function createPage() {
   /** The tab beside the one shown, in herdr's order of its workspace's tabs: none past the workspace's first or last. */
   const tabTo = (/** @type {'previous' | 'next'} */ direction) => {
     const opened = openedAt(location.hash);
-    return opened === undefined ? undefined : tabBeside(herdrLayout, opened, direction);
+    return opened === undefined ? undefined : tabBeside(litLayout(), opened, direction);
   };
   /**
    * What the tab beside the one shown opens: its session's feed, or its pane's terminal — none past the workspace's ends.
@@ -1861,7 +1882,7 @@ function createPage() {
     renderHerdr() {
       // what only herdr has — its tabs' history — shows with it
       document.documentElement.toggleAttribute('data-herdr', herdrLayout.herdr);
-      const mode = herdrLayout.herdr && settings.get('sidebar') === 'herdr' ? 'herdr' : 'sessions';
+      const mode = sidebarMode();
       sidebarHead.show({ mode, herdr: herdrLayout.herdr });
       herdrPanel.hidden = mode !== 'herdr';
       list.hidden = mode === 'herdr';
@@ -1876,6 +1897,7 @@ function createPage() {
       }
       // the agents kept lit to come back to show their lamps lit, though their answers were seen
       const lit = litLayout();
+      folderFilter.show(leftOut(lit, seenAnswers.get()));
       if (mode === 'herdr') herdrSidebar.render(lit, opened, search.value, seenAnswers.get());
       current?.showHerdr();
       // a Codex side conversation open in its thread's tab shows that tab's row, as the thread does
@@ -2982,6 +3004,8 @@ function writeStorage(key, value) {
 const foldersKey = 'viewer.workspaceFolders';
 /** The order the herdr sidebar lists the sessions in: their lamps lit first, or the latest change first. */
 const sessionOrderKey = 'viewer.sessionOrder';
+/** The folder the sidebar's lists are narrowed to (model/folder-filter.js), empty once it is let go. */
+const folderFilterKey = 'viewer.folderFilter';
 /** How the projects' trees in the side panel are listed: by name, or by date modified (project-view.js). */
 const folderOrderKey = 'viewer.folderOrder';
 

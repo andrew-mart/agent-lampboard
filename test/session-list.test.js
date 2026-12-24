@@ -42,6 +42,13 @@ test('listedSessions_Should_HideSdkSessionsUnlessShown', () => {
   assert.deepEqual(ids(listedSessions(sessions, { sdk: 'shown', search: '', workspaces: new Map(), history: {}, closed: 'all' })), ['naming', 'viewer', 'blank']);
 });
 
+// The list narrowed to a folder has only the sessions that ran in it, and following goes to no other
+test('Narrowed to a folder, only its sessions are listed and followed', () => {
+  const visibility = { sdk: /** @type {const} */ ('shown'), closed: /** @type {const} */ ('all'), history: {}, folder: 'D:\\dev\\viewer' };
+  assert.deepEqual(ids(listedSessions(sessions, { ...visibility, search: '', workspaces: new Map() })), ['viewer']);
+  assert.equal(latestSession(sessions, visibility)?.id, 'viewer');
+});
+
 test('listedSessions_Should_MatchSearchInTitleOrFolderIgnoringCase', () => {
   assert.deepEqual(ids(listedSessions(sessions, { sdk: 'shown', search: 'NOTES', workspaces: new Map(), history: {}, closed: 'all' })), ['naming']);
   assert.deepEqual(ids(listedSessions(sessions, { sdk: 'shown', search: '  viewer ', workspaces: new Map(), history: {}, closed: 'all' })), ['viewer']);

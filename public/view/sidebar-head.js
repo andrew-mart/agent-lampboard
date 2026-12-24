@@ -15,17 +15,18 @@ const otherList = /** @type {const} */ ({
 });
 
 /**
- * @param {{ row: HTMLElement, searchRow: HTMLElement, search: HTMLInputElement, options: HTMLElement, newWorkspace: HTMLElement, onMode: (mode: SidebarMode) => void, reveal: () => void }} parts
+ * @param {{ row: HTMLElement, searchRow: HTMLElement, search: HTMLInputElement, options: HTMLElement, newWorkspace: HTMLElement, tools: readonly HTMLElement[], onMode: (mode: SidebarMode) => void, reveal: () => void }} parts
  *   — row: the head's, its buttons put at its end; searchRow: the search box's, shown in place of the row; options: the
- *   sessions list's, shown over the list; newWorkspace: herdr's ＋; onMode: the other list asked for; reveal: the
+ *   sessions list's, shown over the list; newWorkspace: herdr's ＋; tools: the buttons both lists have, ahead of the
+ *   list's own; onMode: the other list asked for; reveal: the
  *   sidebar brought out — a drawer on a narrow screen — for what the page's menu asks of it
  */
-export function createSidebarHead({ row, searchRow, search, options, newWorkspace, onMode, reveal }) {
+export function createSidebarHead({ row, searchRow, search, options, newWorkspace, tools, onMode, reveal }) {
   /** @param {string} className @param {Parameters<typeof icon>[0]} iconName @param {string} name */
   const button = (className, iconName, name) => h('button', { className: `icon-button ${className}`, title: name, attrs: { type: 'button', 'aria-label': name } }, [icon(iconName)]);
   const opening = button('sidebar-options', 'sliders', 'Options of the list');
   opening.setAttribute('aria-expanded', 'false');
-  row.append(h('span', { className: 'sidebar-tools' }, [opening, newWorkspace]));
+  row.append(h('span', { className: 'sidebar-tools' }, [...tools, opening, newWorkspace]));
   const closing = button('search-close', 'cross', 'Close the search');
   searchRow.append(closing);
   /** The list shown now, and whether herdr is there to switch to. */

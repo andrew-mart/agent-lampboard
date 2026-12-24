@@ -2017,3 +2017,51 @@ test('Clicking outside the new tab form dismisses it without creating a tab or c
   assert.deepEqual(asked, []);
   window.document.body.replaceChildren();
 });
+
+/** A workspace of five tabs, every other one outside the folder the lists are narrowed to; each named by its letter. */
+const narrowedShop = {
+  ...web,
+  id: 'w7',
+  label: 'shop',
+  tabs: ['a', 'b', 'c', 'd', 'e'].map((name, at) => ({ id: `w7:${name}`, number: at + 1, label: name, status: /** @type {const} */ ('idle'), ...(at % 2 === 0 ? {} : { outside: /** @type {const} */ (true) }), panes: [paneOf({ id: `w7:p${name}`, session: `s-${name}`, activity: at })] })),
+};
+
+// The lists narrowed to a folder: the bar has its tabs alone, and the open one wherever it is; a tab dragged among them
+// goes between the same tabs in herdr, which has the others too; closing goes to the next one shown
+test('The tab bar narrowed to a folder moves and closes tabs among those shown', async () => {
+  const { bar, asked } = barAboveSession('s-a', narrowedShop);
+  const tabs = laidOut(bar);
+  assert.deepEqual(tabs.order(), ['a', 'c', 'e']);
+
+  tabs.press('a', 90);
+  tabs.move(200);
+  tabs.move(360);
+  tabs.release(360);
+  await settled();
+  tabs.layOut();
+  tabs.press('e', 290);
+  tabs.move(200);
+  tabs.move(140);
+  tabs.release(140);
+  await settled();
+  assert.deepEqual(asked, [['move', 'w7:a', '5'], ['move', 'w7:e', '2']]);
+
+  const closing = barAboveSession('s-a', narrowedShop);
+  for (const press of ['.herdr-chip.selected', '.herdr-tab-close', '.herdr-tab-confirm-close']) closing.click(press);
+  await settled();
+  assert.deepEqual(closing.asked, [['close', 'w7:a'], ['open', '#/s-c']]);
+  assert.deepEqual(laidOut(barAboveSession('s-b', narrowedShop).bar).order(), ['a', 'b', 'c', 'e'], 'the open tab is there though outside');
+});
+
+test('The sidebar narrowed to a folder lists its workspaces, their status in it, and its sessions alone', () => {
+  const element = window.document.createElement('div');
+  const trips = { ...web, id: 'w8', number: 8, label: 'trips', tabs: [{ id: 'w8:t1', number: 1, label: 'may', status: /** @type {const} */ ('blocked'), outside: /** @type {const} */ (true), panes: [paneOf({ id: 'w8:p1', status: 'blocked', session: 's-may' })] }] };
+  createHerdrSidebar(element, { ...noActions, recentTabs: () => [{ kind: 'session', id: 's-b' }, { kind: 'session', id: 's-c' }] }).render({ herdr: true, workspaces: [{ ...narrowedShop, status: 'blocked' }, trips] }, undefined, '', new Map());
+
+  assert.deepEqual(
+    [...element.querySelectorAll('.herdr-workspace')].map((row) => [row.querySelector('.herdr-name')?.textContent, row.getAttribute('href'), row.querySelector('.herdr-status')?.getAttribute('data-status')]),
+    [['shop', '#/s-c', 'idle']],
+  );
+  assert.deepEqual([...element.querySelectorAll('.herdr-tab')].map((row) => row.getAttribute('href')), ['#/s-e', '#/s-c', '#/s-a']);
+  assert.match(element.querySelector('.herdr-tabs-head')?.textContent ?? '', /^Sessions · 3/);
+});

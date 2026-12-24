@@ -134,6 +134,15 @@ export function keptLit(layout, kept) {
 const byUrgency = ['blocked', 'done', 'working', 'idle', 'unknown'];
 
 /**
+ * A workspace's status as herdr would tell it of these tabs alone.
+ * @param {readonly import('./herdr.js').HerdrTab[]} tabs
+ * @returns {import('./herdr.js').AgentStatus}
+ */
+export function statusOfTabs(tabs) {
+  return byUrgency.find((status) => tabs.some((tab) => tab.status === status)) ?? 'unknown';
+}
+
+/**
  * herdr's layout as the lamps show it: a tab whose user turned its lamps off shows none, a call's neither, and its
  * workspace's lamp tells of the other tabs alone. The agents' own statuses stay as they are. Given last, after what is
  * kept lit and the calls are marked.
@@ -148,7 +157,7 @@ export function withTabLampsOff(layout) {
     workspaces: layout.workspaces.map((workspace) => {
       if (!workspace.tabs.some((tab) => tab.lamps === 'off')) return workspace;
       const tabs = workspace.tabs.map((tab) => (tab.lamps === 'off' ? unlit(tab) : tab));
-      return { ...workspace, status: byUrgency.find((status) => tabs.some((tab) => tab.status === status)) ?? workspace.status, tabs };
+      return { ...workspace, status: statusOfTabs(tabs), tabs };
     }),
   };
 }
