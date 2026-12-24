@@ -6,6 +6,7 @@
 // menu, behind ⋯, even on a wide screen.
 import { pollWhileShown } from './polling.js';
 import { formatTokens } from '../model/format.js';
+import { isRecord } from '../model/narrow.js';
 import { contextGauge, modelName } from '../model/session-facts.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -458,29 +459,66 @@ function folderName(path) {
   return path.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? path;
 }
 
-/** @param {Promise<import('../model/machine.js').Machine | undefined>} machine */
-export function hibernateButton(machine) {
-  const button = h('button', { className: 'icon-button head-hibernate', attrs: { type: 'button', hidden: '' } });
+/**
+ * What the page may do with the viewer's computer, in the order of the menu; phrase: the words of it, in the middle of
+ * a sentence.
+ * @type {readonly Readonly<{ action: 'sleep' | 'hibernate', phrase: (computer: string) => string }>[]}
+ */
+const powerActions = [
+  { action: 'sleep', phrase: (computer) => `put ${computer} to sleep` },
+  { action: 'hibernate', phrase: (computer) => `hibernate ${computer}` },
+];
+
+/**
+ * The viewer's computer put to sleep or hibernated from the view menu — only what the viewer's machine reply names it for.
+ * @param {Promise<import('../model/machine.js').Machine | undefined>} machine
+ */
+export function powerButtons(machine) {
+  const group = h('span', { className: 'head-power', attrs: { hidden: '' } });
   void machine.then((viewer) => {
-    const computer = viewer?.hibernate;
-    if (!viewer || !computer) return button.remove();
-    const title = `Hibernate ${computer}…`;
-    button.title = title;
-    button.setAttribute('aria-label', title);
-    button.append(icon('hibernate'), h('span', { className: 'head-tool-label', text: title }));
-    button.addEventListener('click', () => {
-      if (!window.confirm(`Hibernate ${computer}?\n\nAll work on this PC will pause. The viewer will disconnect until the PC wakes up.`)) return;
-      button.disabled = true;
-      void fetch('/api/hibernate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-        body: JSON.stringify({ instance: viewer.instance, confirm: true }),
-      }).catch(() => undefined).then((response) => {
-        button.disabled = false;
-        if (!response?.ok) window.alert(`Could not confirm hibernation of ${computer}. Check the PC before retrying.`);
-      });
+    if (viewer === undefined) return group.remove();
+    for (const { action, phrase } of powerActions) {
+      const computer = viewer[action];
+      if (computer !== undefined) group.append(powerButton(viewer.instance, action, phrase(computer)));
+    }
+    if (group.childElementCount === 0) return group.remove();
+    group.hidden = false;
+  });
+  return group;
+}
+
+/**
+ * Whether the viewer itself said no. A computer falling asleep takes the connection with it, so no answer, or a page of
+ * the gateway in front of the viewer, is what success looks like from another device.
+ * @param {Response} response
+ * @returns {Promise<boolean>}
+ */
+async function viewerRefused(response) {
+  /** @type {unknown} */
+  const answer = await response.json().catch(() => undefined);
+  return isRecord(answer) && answer.ok === false;
+}
+
+/**
+ * @param {string} instance — the run of the viewer the page is of
+ * @param {'sleep' | 'hibernate'} action
+ * @param {string} phrase
+ */
+function powerButton(instance, action, phrase) {
+  const sentence = `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}`;
+  const title = `${sentence}…`;
+  const button = h('button', { className: `icon-button head-${action}`, title, attrs: { type: 'button', 'aria-label': title } }, [icon(action), h('span', { className: 'head-tool-label', text: title })]);
+  button.addEventListener('click', () => {
+    if (!window.confirm(`${sentence}?\n\nAll work on this PC will pause. The viewer will disconnect until the PC wakes up.`)) return;
+    button.disabled = true;
+    void fetch(`/api/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
+      body: JSON.stringify({ instance, confirm: true }),
+    }).then(viewerRefused, () => false).then((refused) => {
+      button.disabled = false;
+      if (refused) window.alert(`Could not ${phrase}. The viewer's log may tell why.`);
     });
-    button.hidden = false;
   });
   return button;
 }

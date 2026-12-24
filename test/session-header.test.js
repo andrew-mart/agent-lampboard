@@ -444,30 +444,72 @@ test('sessionHeader_Should_MountInteractiveModelTriggerInFactsSlot_WithoutToggli
   );
 });
 
-test('Hibernate is offered only on the configured host and requires confirmation before the single POST', async (t) => {
-  const { hibernateButton } = await import('../public/view/session-header.js');
+/**
+ * The computer's power buttons in a menu, with the browser's dialogs and requests in the test's hands.
+ * @param {import('node:test').TestContext} t
+ * @param {Partial<import('../public/model/machine.js').Machine>} offered
+ * @param {() => Promise<Response>} answer
+ */
+async function powerMenu(t, offered, answer) {
+  const { powerButtons } = await import('../public/view/session-header.js');
   const viewer = { instance: 'current', port: 7788, editor: false, vscode: false, separator: /** @type {const} */ ('/') };
   const menu = window.document.createElement('div');
-  const button = hibernateButton(Promise.resolve({ ...viewer, hibernate: 'Desk' }));
-  menu.append(hibernateButton(Promise.resolve(viewer)), hibernateButton(Promise.resolve(undefined)), button);
-  await Promise.resolve();
-  assert.equal(menu.querySelectorAll('button:not([hidden])').length, 1);
-  assert.match(button.textContent, /Hibernate Desk/);
-
+  menu.append(powerButtons(Promise.resolve({ ...viewer, ...offered })));
   /** @type {unknown[]} */
   const requests = [];
-  const original = globalThis.fetch;
-  const confirm = window.confirm;
-  t.after(() => { globalThis.fetch = original; window.confirm = confirm; });
+  /** @type {string[]} */
+  const alerts = [];
+  const { confirm, alert } = window;
+  const { fetch } = globalThis;
+  t.after(() => { globalThis.fetch = fetch; Object.assign(window, { confirm, alert }); });
   globalThis.fetch = async (url, init) => {
     requests.push([url, init?.method, new Headers(init?.headers).get('X-Viewer'), JSON.parse(String(init?.body))]);
-    return new Response('{"ok":true}');
+    return answer();
   };
-  window.confirm = () => false;
-  button.click();
-  assert.equal(requests.length, 0);
-  window.confirm = (text) => String(text).includes('Desk');
-  button.click();
-  button.click();
-  assert.deepEqual(requests, [['/api/hibernate', 'POST', '1', { instance: 'current', confirm: true }]]);
+  window.alert = (text) => void alerts.push(String(text));
+  await settled();
+  return { requests, alerts, buttons: [...menu.querySelectorAll('button')], menu };
+}
+
+/** Lets what the page started on its own come to its end. */
+const settled = () => new Promise((resolve) => setImmediate(resolve));
+
+test('The menu offers only what the viewer may do with its computer', async (t) => {
+  const answer = async () => new Response('{"ok":true}');
+  const labels = async (/** @type {Partial<import('../public/model/machine.js').Machine>} */ offered) => (await powerMenu(t, offered, answer)).buttons.map((one) => one.textContent);
+  assert.deepEqual(await labels({ sleep: 'Desk', hibernate: 'Desk' }), ['Put Desk to sleep…', 'Hibernate Desk…']);
+  assert.deepEqual(await labels({ hibernate: 'Desk' }), ['Hibernate Desk…']);
+  assert.equal((await powerMenu(t, {}, answer)).menu.childElementCount, 0);
+});
+
+for (const [index, action] of ['sleep', 'hibernate'].entries()) {
+  test(`The menu asks before the single request to ${action}`, async (t) => {
+    const { buttons, requests } = await powerMenu(t, { sleep: 'Desk', hibernate: 'Desk' }, async () => new Response('{"ok":true}'));
+    window.confirm = () => false;
+    buttons[index]?.click();
+    assert.deepEqual(requests, []);
+    window.confirm = (text) => String(text).includes('Desk');
+    buttons[index]?.click();
+    buttons[index]?.click();
+    assert.deepEqual(requests, [[`/api/${action}`, 'POST', '1', { instance: 'current', confirm: true }]]);
+  });
+}
+
+// A computer that fell asleep takes the connection with it: the request then ends in nothing, or in the gateway's error page
+test('The menu tells only of a computer that stayed awake, not of the connection lost with one that fell asleep', async (t) => {
+  /** @type {readonly (readonly [string, () => Promise<Response>, number])[]} */
+  const ends = [
+    ['refused', async () => new Response('{"ok":false}', { status: 503 }), 1],
+    ['connection lost', async () => { throw new TypeError('Failed to fetch'); }, 0],
+    ['gateway timeout', async () => new Response('<h1>A timeout occurred</h1>', { status: 524 }), 0],
+    ['woken up', async () => new Response('{"ok":true}'), 0],
+  ];
+  for (const [name, answer, told] of ends) {
+    const { buttons, alerts } = await powerMenu(t, { sleep: 'Desk' }, answer);
+    window.confirm = () => true;
+    buttons[0]?.click();
+    await settled();
+    assert.equal(alerts.length, told, name);
+    assert.equal(buttons[0]?.disabled, false, name);
+  }
 });

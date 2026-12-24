@@ -35,8 +35,9 @@ test('parseMachine_Should_TakeViewerSayingNothingOfVsCodeForOneWithout', () => {
   assert.deepEqual(parseMachine({ instance: 'x', port: 7788, editor: false }), { instance: 'x', port: 7788, editor: false, vscode: false, separator: '/' });
 });
 
-test('The menu gets the hibernation target only when the viewer explicitly names a computer', () => {
+test('The menu gets a computer to put to sleep or hibernate only when the viewer explicitly names it for that', () => {
+  assert.deepEqual(parseMachine({ ...viewer, sleep: 'Desk', hibernate: 'Desk' }), { ...viewer, sleep: 'Desk', hibernate: 'Desk' });
   assert.deepEqual(parseMachine({ ...viewer, hibernate: 'Desk' }), { ...viewer, hibernate: 'Desk' });
-  assert.deepEqual(parseMachine({ ...viewer, hibernate: true }), viewer);
-  assert.deepEqual(parseMachine({ ...viewer, hibernate: '' }), viewer);
+  assert.deepEqual(parseMachine({ ...viewer, sleep: true, hibernate: true }), viewer);
+  assert.deepEqual(parseMachine({ ...viewer, sleep: ' ', hibernate: '' }), viewer);
 });

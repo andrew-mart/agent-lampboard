@@ -66,7 +66,7 @@ the input box and the workspaces are not shown.`;
 
 /**
  * @param {readonly string[]} argv
- * @param {{ entry: string, hibernate: import('../server/app.js').Hibernate }} [launcher] - the host's own entry point recreates the action in the background process
+ * @param {{ entry: string, power: import('../server/app.js').Power }} [launcher] - the host's own entry point recreates the power actions in the background process
  * @returns {Promise<number>} — exit code; serve does not return while the server is running
  */
 export async function main(argv, launcher) {
@@ -85,7 +85,7 @@ export async function main(argv, launcher) {
       console.log(about.version);
       return 0;
     case 'serve':
-      return serveHere(command, about, launcher?.hibernate);
+      return serveHere(command, about, launcher?.power);
     case 'background':
       return startInBackground(command, launcher?.entry);
     case 'stop':
@@ -104,10 +104,10 @@ export async function main(argv, launcher) {
 /**
  * @param {import('./args.js').Command} command
  * @param {import('../server/app.js').About} about
- * @param {import('../server/app.js').Hibernate | undefined} hibernate
+ * @param {import('../server/app.js').Power | undefined} power
  * @returns {Promise<number>}
  */
-async function serveHere(command, about, hibernate) {
+async function serveHere(command, about, power) {
   const url = `http://127.0.0.1:${command.port}/`;
   const found = await probe(command.port);
   if (found.kind === 'viewer') {
@@ -116,7 +116,7 @@ async function serveHere(command, about, hibernate) {
     return 0;
   }
   if (found.kind === 'other') return portTaken(command.port);
-  const server = await serve({ port: command.port, about, hibernate, palette: command.palette, publicAddresses: command.publicAddresses, herdr: command.herdr, claudeCommand: command.claudeCommand, claudeGptCommand: command.claudeGptCommand, chatgptUsageFile: command.chatgptUsageFile, codexCommand: command.codexCommand, agyCommand: command.agyCommand, restartEnv: command.restartEnv, editor: command.editor?.command, vscode: command.vscode });
+  const server = await serve({ port: command.port, about, power, palette: command.palette, publicAddresses: command.publicAddresses, herdr: command.herdr, claudeCommand: command.claudeCommand, claudeGptCommand: command.claudeGptCommand, chatgptUsageFile: command.chatgptUsageFile, codexCommand: command.codexCommand, agyCommand: command.agyCommand, restartEnv: command.restartEnv, editor: command.editor?.command, vscode: command.vscode });
   if (command.open) openBrowser(server.url);
   console.log('Press Ctrl+C to stop.');
   const shutdown = () => {

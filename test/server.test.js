@@ -167,14 +167,14 @@ const webWorkspace = {
 
 /**
  * @param {import('node:test').TestContext} t
- * @param {{ takenBack?: string, refused?: string | ((text: string) => boolean), palette?: import('../public/model/palettes.js').Palette, publicAddresses?: readonly import('../server/app.js').PublicAddress[], sessionRunning?: boolean, editor?: 'set' | 'none', vscode?: import('../server/vscode.js').VsCode | undefined, codexRoot?: string | undefined, codexInUse?: boolean, chatgptUsage?: import('../public/model/usage.js').Usage | undefined, agyUsage?: import('../public/model/usage.js').Usage | undefined, codexModels?: readonly import('../public/model/codex-models.js').CodexChoice[], agyModels?: readonly import('../public/model/agy-models.js').AgyModel[] | undefined, agy?: string | undefined, agyRewound?: { conversation: string, step: number, at: number } | undefined, sessionStatus?: import('../public/model/session-status.js').SessionStatus | undefined, statusRead?: Promise<unknown>, hibernate?: { computer: string, run: () => Promise<boolean> }, connectVoice?: (() => WebSocket) | undefined, paneFolder?: string | undefined }} [options] - takenBack: see
+ * @param {{ takenBack?: string, refused?: string | ((text: string) => boolean), palette?: import('../public/model/palettes.js').Palette, publicAddresses?: readonly import('../server/app.js').PublicAddress[], sessionRunning?: boolean, editor?: 'set' | 'none', vscode?: import('../server/vscode.js').VsCode | undefined, codexRoot?: string | undefined, codexInUse?: boolean, chatgptUsage?: import('../public/model/usage.js').Usage | undefined, agyUsage?: import('../public/model/usage.js').Usage | undefined, codexModels?: readonly import('../public/model/codex-models.js').CodexChoice[], agyModels?: readonly import('../public/model/agy-models.js').AgyModel[] | undefined, agy?: string | undefined, agyRewound?: { conversation: string, step: number, at: number } | undefined, sessionStatus?: import('../public/model/session-status.js').SessionStatus | undefined, statusRead?: Promise<unknown>, power?: import('../server/app.js').Power, connectVoice?: (() => WebSocket) | undefined, paneFolder?: string | undefined }} [options] - takenBack: see
  *   fakeComposer; refused: a prompt the terminal does not take; palette, publicAddresses: what the viewer is started with; sessionRunning: whether Claude Code has the
  *   session open; editor: whether the viewer opens files in an editor — the files it is asked to open are recorded;
  *   vscode: VS Code's web server behind /vscode/; codexRoot: Codex's sessions folder; codexInUse: whether Codex has a
  *   thread open; agyRewound: agy's latest rewind of a conversation, as its run's log tells; statusRead: the session's
  *   status is read once it settles — a slow read; paneFolder: the folder of w1:p1's tab in herdr
  */
-async function withServer(t, { hibernate, connectVoice, takenBack, refused, palette = 'clay', publicAddresses = [], sessionRunning = true, editor = 'set', vscode = undefined, codexRoot = undefined, codexInUse = false, chatgptUsage = undefined, agyUsage = undefined, codexModels = [], agyModels = undefined, agy = undefined, agyRewound = undefined, sessionStatus = undefined, statusRead = Promise.resolve(), paneFolder = undefined } = {}) {
+async function withServer(t, { power, connectVoice, takenBack, refused, palette = 'clay', publicAddresses = [], sessionRunning = true, editor = 'set', vscode = undefined, codexRoot = undefined, codexInUse = false, chatgptUsage = undefined, agyUsage = undefined, codexModels = [], agyModels = undefined, agy = undefined, agyRewound = undefined, sessionStatus = undefined, statusRead = Promise.resolve(), paneFolder = undefined } = {}) {
   const root = tempDir('csv-');
   // the folders the sessions started in, for their desks: the session and one beside it in x, another in y
   const work = tempDir('server-desks-');
@@ -321,7 +321,7 @@ async function withServer(t, { hibernate, connectVoice, takenBack, refused, pale
   // the file manager opens what is asked
   /** @type {import('../server/file-manager.js').FileManagerTarget[]} */
   const shownInFileManager = [];
-  const server = await startServer({ hibernate, connectVoice, meetingFile: connectVoice ? join(root,'meetings.sqlite') : undefined, index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: createBookmarkFile(join(root, 'bookmarks.json')), checks: createCheckFile(join(root, 'checks.json')), later: createLaterFile(join(root, 'later.json')), desks, pins: createPinsFile(join(root, 'pins.json')), seen: createSeenFile(join(root, 'seen.json'), { limit: 100 }), kept: createKeptFile(join(root, 'kept.json'), { limit: 100 }), diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, codexModels: async () => codexModels, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: createPhrasesFile(join(root, 'phrases.json')), agyCompact: createAgyCompactFile(join(root, 'agy-compact.json')), agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
+  const server = await startServer({ power, connectVoice, meetingFile: connectVoice ? join(root,'meetings.sqlite') : undefined, index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: createBookmarkFile(join(root, 'bookmarks.json')), checks: createCheckFile(join(root, 'checks.json')), later: createLaterFile(join(root, 'later.json')), desks, pins: createPinsFile(join(root, 'pins.json')), seen: createSeenFile(join(root, 'seen.json'), { limit: 100 }), kept: createKeptFile(join(root, 'kept.json'), { limit: 100 }), diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, codexModels: async () => codexModels, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: createPhrasesFile(join(root, 'phrases.json')), agyCompact: createAgyCompactFile(join(root, 'agy-compact.json')), agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
       await statusRead;
       return id === sessionId ? sessionStatus : undefined;
     } });
@@ -3620,22 +3620,27 @@ test('Live voice captions follow the selected thread without a late user final c
   ]);
 });
 
-test('Only a viewer with a hibernation action accepts a confirmed request for its own instance', async (t) => {
-  let requests = 0;
-  const pc = await withServer(t, { hibernate: { computer: 'Desk', run: async () => { requests++; return true; } } });
-  const other = await withServer(t);
-  const machine = await (await fetch(pc.base + '/api/machine')).json();
-  const plain = await (await fetch(other.base + '/api/machine')).json();
-  assert.equal(machine.hibernate, 'Desk');
-  assert.equal(plain.hibernate, undefined);
-  const send = (/** @type {number} */ port, /** @type {unknown} */ body) =>
-    post(port, '/api/hibernate', pageHeaders(port), JSON.stringify(body));
-  const confirmation = { instance: machine.instance, confirm: true };
-  assert.equal((await send(other.port, { instance: plain.instance, confirm: true })).status, 404);
-  assert.equal((await send(pc.port, { instance: machine.instance })).status, 400);
-  assert.equal((await send(pc.port, { instance: plain.instance, confirm: true })).status, 400);
-  assert.equal((await post(pc.port, '/api/hibernate', { ...pageHeaders(pc.port), origin: 'https://other.example' }, JSON.stringify(confirmation))).status, 403);
-  assert.equal(requests, 0);
-  assert.equal((await send(pc.port, confirmation)).status, 200);
-  assert.equal(requests, 1);
-});
+for (const action of /** @type {const} */ (['sleep', 'hibernate'])) {
+  test(`Only a viewer given its computer's power accepts a confirmed request to ${action} for its own instance`, async (t) => {
+    /** @type {string[]} */
+    const done = [];
+    const answers = [true, false];
+    const run = (/** @type {string} */ name) => async () => { done.push(name); return answers.shift() ?? true; };
+    const pc = await withServer(t, { power: { computer: 'Desk', sleep: run('sleep'), hibernate: run('hibernate') } });
+    const other = await withServer(t);
+    const machine = await (await fetch(pc.base + '/api/machine')).json();
+    const plain = await (await fetch(other.base + '/api/machine')).json();
+    assert.deepEqual([machine[action], plain[action]], ['Desk', undefined]);
+    const send = (/** @type {number} */ port, /** @type {unknown} */ body) =>
+      post(port, `/api/${action}`, pageHeaders(port), JSON.stringify(body));
+    const confirmation = { instance: machine.instance, confirm: true };
+    assert.equal((await send(other.port, { instance: plain.instance, confirm: true })).status, 404);
+    assert.equal((await send(pc.port, { instance: machine.instance })).status, 400);
+    assert.equal((await send(pc.port, { instance: plain.instance, confirm: true })).status, 400);
+    assert.equal((await post(pc.port, `/api/${action}`, { ...pageHeaders(pc.port), origin: 'https://other.example' }, JSON.stringify(confirmation))).status, 403);
+    assert.deepEqual(done, []);
+    assert.equal((await send(pc.port, confirmation)).status, 200);
+    assert.equal((await send(pc.port, confirmation)).status, 503, 'the computer refused');
+    assert.deepEqual(done, [action, action]);
+  });
+}

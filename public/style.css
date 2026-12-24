@@ -3037,22 +3037,24 @@ input.herdr-row-name.failed {
   }
 }
 
-/* Keep the computer action distinct from view preferences, including on short screens. */
-.head-tools.open .head-hibernate {
+/* Keep the computer's actions distinct from view preferences, including on short screens. */
+.head-tools.open .head-power {
   position: sticky;
   bottom: 0;
   z-index: 1;
+  display: flex;
   flex: none;
+  flex-direction: column;
   margin-top: 5px;
   box-shadow: 0 -1px var(--border);
   background: var(--bg-elev);
 }
 
-.head-tools.open .head-hibernate:hover {
+.head-tools.open .head-power .icon-button:hover {
   background: color-mix(in srgb, var(--accent) 12%, var(--bg-elev));
 }
 
-.head-hibernate .icon { color: var(--accent-strong); }
+.head-power .icon { color: var(--accent-strong); }
 
 /* The session's status: an icon the size of the header buttons, the words in its tooltip. */
 .status {
@@ -14706,21 +14708,24 @@ a.file-link:hover {
     overscroll-behavior: contain;
   }
 
-  /* Anchor the computer action to the full menu even when the last group starts below the fold. */
-  .head-tools.open > .head-rare:has(.head-hibernate) {
+  /* Anchor the computer's actions to the full menu even when the last group starts below the fold. */
+  .head-tools.open > .head-rare:has(.head-power) {
     display: contents;
   }
 
   .head-tools.open > *,
-  .head-tools.open > .head-rare:has(.head-hibernate) > * {
+  .head-tools.open > .head-rare:has(.head-power) > * {
     flex-shrink: 0;
   }
 
-  .head-tools.open .head-hibernate {
+  .head-tools.open .head-power {
     bottom: -6px;
+    box-shadow: 0 -1px var(--border), 0 0 0 6px var(--bg-elev);
+  }
+
+  .head-tools.open .head-power .icon-button {
     border-radius: 0;
     min-height: 48px;
-    box-shadow: 0 -1px var(--border), 0 0 0 6px var(--bg-elev);
   }
 
   /* as tall as its words: a label on two lines does not run over the next item */

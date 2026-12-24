@@ -48,7 +48,7 @@ import { tintByWorkspace } from './view/workspace-tint.js';
 import { mountTerminal } from './view/terminal-view.js';
 import { openOfflineStore } from './view/offline-store.js';
 import { createRewindDialog } from './view/rewind-dialog.js';
-import { createPaneHeader, createSessionHeader, hibernateButton } from './view/session-header.js';
+import { createPaneHeader, createSessionHeader, powerButtons } from './view/session-header.js';
 import { createTextSizeControl } from './view/text-size.js';
 import { createDocDock } from './view/doc-dock.js';
 import { rewindMessage } from './model/rewind.js';
@@ -772,7 +772,7 @@ function createPage() {
     createTextSizeControl({ label: 'Text size', size: () => settings.get('size'), choose: (size) => settings.set('size', size) }),
     createTextSizeControl({ label: 'Note text size', size: () => settings.get('noteSize'), choose: (size) => settings.set('noteSize', size) }),
     ...settings.rareButtons(),
-    hibernateButton(machine),
+    powerButtons(machine),
   ];
 
   /** @returns {import('./model/session-list.js').Visibility} */

@@ -7,9 +7,9 @@ import { isRecord } from './narrow.js';
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
 /**
- * @typedef {{ instance: string, port: number, editor: boolean, vscode: boolean, hibernate?: string, separator: import('./folders.js').PathSeparator }} Machine
+ * @typedef {{ instance: string, port: number, editor: boolean, vscode: boolean, sleep?: string, hibernate?: string, separator: import('./folders.js').PathSeparator }} Machine
  *   — the viewer's /api/machine reply: the run of the viewer, its port, whether it has an editor, whether it runs VS Code
- *   in the browser, how its computer parts a path
+ *   in the browser, how its computer parts a path; sleep, hibernate — the computer's name, if the page may do that to it
  * @typedef {'same' | 'elsewhere' | 'blocked' | 'unknown'} BrowserPlace — blocked: the browser did not let the page reach
  *   this computer's apps, so where it is is not known until it does
  * @typedef {BrowserPlace | 'none'} EditorReach — none: nothing to open there, or a phone's browser
@@ -25,8 +25,18 @@ export function parseMachine(json) {
   if (!isRecord(json) || typeof json.instance !== 'string' || typeof json.port !== 'number' || typeof json.editor !== 'boolean') return undefined;
   // a viewer from before VS Code in the browser says nothing of it: it runs none; one from before it told how its
   // computer parts a path is taken for one with forward slashes
-  const power = typeof json.hibernate === 'string' && json.hibernate.trim() !== '' ? { hibernate: json.hibernate.trim() } : {};
-  return { ...power, instance: json.instance, port: json.port, editor: json.editor, vscode: json.vscode === true, separator: json.separator === '\\' ? '\\' : '/' };
+  const sleep = computerName(json.sleep);
+  const hibernate = computerName(json.hibernate);
+  return { ...(sleep === undefined ? {} : { sleep }), ...(hibernate === undefined ? {} : { hibernate }), instance: json.instance, port: json.port, editor: json.editor, vscode: json.vscode === true, separator: json.separator === '\\' ? '\\' : '/' };
+}
+
+/**
+ * @param {unknown} value
+ * @returns {string | undefined}
+ */
+function computerName(value) {
+  const name = typeof value === 'string' ? value.trim() : '';
+  return name === '' ? undefined : name;
 }
 
 /**
