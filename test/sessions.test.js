@@ -695,3 +695,33 @@ test('Starting voice before the first prompt keeps the Codex folder and thread i
   const summary = await index.summaryOf(id);
   assert.deepEqual([summary?.kind, summary?.cwd], ['interactive', 'D:/shop']);
 });
+
+// The last answer of a session, whichever agent's, is found at its transcript's end — behind long outputs too; a prompt
+// after it, not answered yet, leaves none
+test('lastAnswer tells what the agent said last, unless its user wrote since', async () => {
+  const root = tempDir('sessions-answers-');
+  const codexRoot = tempDir('sessions-answers-codex-');
+  const claudeId = '11111111-1111-4111-8111-111111111111';
+  const codexId = '22222222-2222-4222-8222-222222222222';
+  const answer = (/** @type {string} */ id, /** @type {string} */ text) => line({ type: 'assistant', uuid: id, timestamp: at, cwd: '/srv/shop', message: { role: 'assistant', model: 'm', content: [{ type: 'text', text }] } });
+  const output = (/** @type {number} */ bytes) => line({ type: 'user', uuid: `out-${bytes}`, timestamp: at, cwd: '/srv/shop', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'x'.repeat(bytes) }] } });
+  await mkdir(join(root, 'shop'), { recursive: true });
+  const path = join(root, 'shop', `${claudeId}.jsonl`);
+  await writeFile(path, [prompt('Check the shop', '/srv/shop'), answer('a1', 'Looking.'), answer('a2', 'Shall I fix it?'), output(200_000), ''].join('\n'));
+  const day = join(codexRoot, '2026', '10', '09');
+  await mkdir(day, { recursive: true });
+  await writeFile(join(day, `rollout-2026-10-09T07-02-11-${codexId}.jsonl`), [
+    line({ timestamp: at, type: 'session_meta', payload: { id: codexId, cwd: '/srv/shop', originator: 'codex_cli_rs' } }),
+    line({ timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Check the shop' }] } }),
+    line({ timestamp: at, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'The shop is fine.' }] } }),
+    '',
+  ].join('\n'));
+  const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
+
+  assert.equal(await index.lastAnswer(claudeId), 'Shall I fix it?');
+  assert.equal(await index.lastAnswer(codexId), 'The shop is fine.');
+  assert.equal(await index.lastAnswer('33333333-3333-4333-8333-333333333333'), undefined);
+
+  await appendFile(path, `${prompt('Yes', '/srv/shop')}\n`);
+  assert.equal(await index.lastAnswer(claudeId), undefined);
+});

@@ -226,10 +226,11 @@ async function windowsGpu() {
 }
 
 /**
+ * What a PowerShell script prints; waited for askTimeoutMs at most.
  * @param {string} script
  * @returns {Promise<string>}
  */
-function powershell(script) {
+export function powershell(script) {
   return new Promise((resolve, reject) => {
     execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: askTimeoutMs, windowsHide: true, maxBuffer: 32 * 1024 * 1024 }, (error, stdout) => {
       if (error === null) resolve(stdout);

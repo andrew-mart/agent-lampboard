@@ -37,6 +37,8 @@ import { parseUsage, usageView } from './model/usage.js';
 import { createPhraseCount, parsePhrases } from './model/phrases.js';
 import { createFolderFilter } from './view/folder-filter.js';
 import { createHerdrSidebar, createTabBar } from './view/herdr-panel.js';
+import { parseEndings, parseMemory } from './model/open-tabs.js';
+import { createOpenTabs } from './view/open-tabs.js';
 import { createSystemMeters } from './view/system-meters.js';
 import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js';
 import { finishedAgents, keepToggled, keptLit, keptNow, mergeSeen, parseSeen, seeOpened, withTabLampsOff } from './model/lamps.js';
@@ -668,6 +670,22 @@ function createPage() {
       choose: (order) => writeStorage(sessionOrderKey, order),
     },
   });
+  /** What the viewer replies at an address: none when it does not, or refuses. @param {string} address @returns {Promise<unknown>} */
+  const replyOf = (address) => fetch(address).then((response) => (response.ok ? response.json() : undefined)).catch(() => undefined);
+  const openTabs = createOpenTabs({
+    layout: litLayout,
+    sessions: () => new Map(sessions.map((session) => [session.id, session])),
+    seen: () => seenAnswers.get(),
+    readEndings: async () => parseEndings(await replyOf('/api/tabs/endings')),
+    readMemory: async () => parseMemory(await replyOf('/api/tabs/memory')),
+    now: () => Date.now(),
+    // drawn as the session list draws its rows, its robots going on from where the list's are
+    rowOf: (tab) => herdrSidebar.rowOf(tab, seenAnswers.get()),
+    open: (target) => {
+      address.go(target);
+    },
+  });
+  document.body.append(openTabs.element);
   // the sidebar's head, one row: the list's own button — ⚙ for the sessions', herdr's ＋ for a new workspace; the search
   // and the other list are in the header's ⋯ menu (menuItems), the sidebar brought out for them where it is a drawer;
   // there is no herdr list before herdr is heard from
@@ -677,7 +695,7 @@ function createPage() {
     search,
     options: sessionOptions,
     newWorkspace: herdrSidebar.newButton,
-    tools: [folderFilter.button],
+    tools: [openTabs.button, folderFilter.button],
     onMode: (mode) => {
       settings.set('sidebar', mode);
       page.renderHerdr();
@@ -1898,6 +1916,8 @@ function createPage() {
       // the agents kept lit to come back to show their lamps lit, though their answers were seen
       const lit = litLayout();
       folderFilter.show(leftOut(lit, seenAnswers.get()));
+      openTabs.button.hidden = !herdrLayout.herdr;
+      openTabs.refresh();
       if (mode === 'herdr') herdrSidebar.render(lit, opened, search.value, seenAnswers.get());
       current?.showHerdr();
       // a Codex side conversation open in its thread's tab shows that tab's row, as the thread does

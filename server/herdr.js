@@ -175,10 +175,11 @@ export function overShell(json) {
 }
 
 /**
+ * The process of a pane's shell: all that runs in the pane runs under it.
  * @param {unknown} json — the `herdr pane process-info` reply
  * @returns {number | undefined}
  */
-function shellPid(json) {
+export function shellPid(json) {
   const info = isRecord(json) && isRecord(json.result) && isRecord(json.result.process_info) ? json.result.process_info : {};
   return typeof info.shell_pid === 'number' ? info.shell_pid : undefined;
 }

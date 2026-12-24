@@ -60,6 +60,9 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   const summaries = new Map();
   /** @type {Map<string, { size: number, modifiedAt: number, completedAt: number | undefined }>} */
   const lastTurns = new Map();
+  /** What each session's agent said last, by its transcript, and how long that was then: it only grows. */
+  /** @type {Map<string, { size: number, text: string | undefined }>} */
+  const lastAnswers = new Map();
   /** @type {Map<string, string>} */
   const pathsById = new Map();
   /** Ids found in no file, and when: not looked for again for a while. */
@@ -261,8 +264,8 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    * @param {SessionFile} file
    */
   async function summarize(file) {
-    const lines = await edgeLines(await partsOf(file.path));
-    const summary = file.agent === 'agy' ? agySummary(summarizeSession(agyLines(lines)), agyFacts.get(file.path)) : summarizeSession(file.agent === 'codex' ? codexLines(lines) : lines);
+    const read = summarizeSession(claudeLines(await edgeLines(await partsOf(file.path)), file.agent));
+    const summary = file.agent === 'agy' ? agySummary(read, agyFacts.get(file.path)) : read;
     const info = sessionInfo(file, summary);
     summaries.set(file.path, { size: file.size, modifiedAt: file.modifiedAt, summary, info });
     ready = undefined;
@@ -396,7 +399,28 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     return allFiles(fileScan(directories, Date.now(), new Set([id]), id));
   }
 
-  return { list, info, snapshot, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf };
+  /**
+   * What the session's agent said last, read from its transcript's end: none for a session not found, one whose user
+   * wrote since, or one that said nothing in all that is looked through.
+   * @param {string} id
+   * @returns {Promise<string | undefined>}
+   */
+  async function lastAnswer(id) {
+    const path = await find(id);
+    if (path === undefined) return undefined;
+    const joined = await openJoined(await partsOf(path));
+    try {
+      const known = lastAnswers.get(path);
+      if (known?.size === joined.size) return known.text;
+      const text = await lastWords(joined, agentOf(path));
+      lastAnswers.set(path, { size: joined.size, text });
+      return text;
+    } finally {
+      await joined.close();
+    }
+  }
+
+  return { list, info, snapshot, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf, lastAnswer };
 }
 
 /** @param {readonly string[]} lines */
@@ -415,6 +439,28 @@ function codexCompletion(lines) {
     }
   }
   return undefined;
+}
+
+/**
+ * A transcript's lines as Claude Code writes them, whichever agent's it is.
+ * @param {readonly string[]} lines
+ * @param {Agent} agent
+ * @returns {readonly string[]}
+ */
+function claudeLines(lines, agent) {
+  switch (agent) {
+    case 'claude':
+      return lines;
+    case 'codex':
+      return codexLines(lines);
+    case 'agy':
+      return agyLines(lines);
+    default: {
+      /** @type {never} */
+      const unexpected = agent;
+      throw new Error(`No transcripts of ${String(unexpected)}`);
+    }
+  }
 }
 
 /**
@@ -603,7 +649,7 @@ function fileScan(previous, version, open, onlyId) {
 /**
  * The start and end of the file: the start holds the first prompt, the end the latest title, folder and message.
  * The last lines can be huge (a base64 screenshot), and an old session can end with screens of service records, so
- * the tail window grows until it contains a whole prompt or answer.
+ * the end is read further back until it contains a whole prompt or answer.
  * @param {readonly import('./joined.js').Part[]} parts — the session's files, read as one
  * @returns {Promise<string[]>}
  */
@@ -615,17 +661,46 @@ async function edgeLines(parts) {
     await joined.read(head, 0);
     const headLines = head.toString('utf8').split('\n');
     if (size <= headBytes) return headLines;
-    for (let window = tailBytes; ; window *= 4) {
-      const tail = Buffer.alloc(Math.min(size - headBytes, window));
-      await joined.read(tail, size - tail.length);
-      // The window's first line is almost always cut off — skip it.
-      const tailLines = tail.toString('utf8').split('\n').slice(1);
-      const found = tailLines.some((line) => line.includes('"type":"user"') || line.includes('"type":"assistant"'));
-      if (found || tail.length === size - headBytes || window >= maxTailBytes) return [...headLines, ...tailLines];
+    /** @type {readonly string[]} */
+    let tailLines = [];
+    for await (tailLines of tailsOf(joined, headBytes)) {
+      if (tailLines.some((line) => line.includes('"type":"user"') || line.includes('"type":"assistant"'))) break;
     }
+    return [...headLines, ...tailLines];
   } finally {
     await joined.close();
   }
+}
+
+/**
+ * A transcript's end read further and further back, each time as its lines — up to maxTailBytes of it, or to where it is
+ * known already. The first line, almost always cut off, is left out but at the transcript's start.
+ * @param {import('./joined.js').Joined} joined
+ * @param {number} from — not further back than this byte
+ * @returns {AsyncGenerator<readonly string[], void, void>}
+ */
+async function* tailsOf(joined, from) {
+  for (let window = tailBytes; ; window *= 4) {
+    const tail = Buffer.alloc(Math.min(joined.size - from, window));
+    await joined.read(tail, joined.size - tail.length);
+    const lines = tail.toString('utf8').split('\n');
+    yield tail.length === joined.size ? lines : lines.slice(1);
+    if (tail.length === joined.size - from || window >= maxTailBytes) return;
+  }
+}
+
+/**
+ * What the agent said last: nothing once its user wrote after it, or when nothing of either is near the end.
+ * @param {import('./joined.js').Joined} joined
+ * @param {Agent} agent
+ * @returns {Promise<string | undefined>}
+ */
+async function lastWords(joined, agent) {
+  for await (const lines of tailsOf(joined, 0)) {
+    const last = claudeLines(lines, agent).flatMap((line) => interpretEntry(parse(line))).findLast((event) => event.kind === 'text' || event.kind === 'prompt');
+    if (last !== undefined) return last.kind === 'text' ? last.text : undefined;
+  }
+  return undefined;
 }
 
 /**
