@@ -176,7 +176,7 @@ export function createVoiceDock(nameOf = (id) => 'Codex · ' + id.slice(0, 8), o
  */
 function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
   const button = control('Start voice mode', 'mic', 'icon-button composer-voice');
-  const options = control('Voice and meeting options','sliders','icon-button composer-voice composer-voice-options');
+  const options = control('Voice and meeting options', 'sliders', 'icon-button head-voice-options');
   const reader = meetingReader(session);
   const setup = settings(start,reader.follow,reader.archive,session);
   const openNotes = action('Notes','Open meeting reader');

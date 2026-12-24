@@ -125,8 +125,9 @@ const sentMs = 1600;
  *   row over the box (phrase-bar.js). onDialog: the terminal shows a dialog —
  *   a slash command sent may have opened it, /mcp, and it is written down only once the dialog does something, if ever;
  *   onAtPrompt: whether the agent is at its prompt now — idle and asking nothing, or closed — told as its state comes
- * @returns {{ element: HTMLElement, clearCli: HTMLButtonElement, openClaudeModels: () => Promise<boolean>, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, takeBackQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working;
- *   takeBackQueue: what waits in the agent's queue back into the box
+ * @returns {{ element: HTMLElement, clearCli: HTMLButtonElement, voiceOptions: HTMLButtonElement | undefined, openClaudeModels: () => Promise<boolean>, say: (message: string, tone: 'ok' | 'error') => void, fill: (text: string) => void, answerPoint: (point: string) => void, putCommand: (command: string) => void, stop: () => boolean, sendQueue: () => void, takeBackQueue: () => void, pokeLive: () => void, dispose: () => void }} — stop: Claude stopped if it was working;
+ *   takeBackQueue: what waits in the agent's queue back into the box; clearCli, voiceOptions: buttons for the page's
+ *   menu — the options of voice and meetings, none for a session without voice
  */
 export function createComposer(sessionId, { agent, focusBox, voices, placeOf, asides, attached = createAttachmentStore(), onTheWay = createSendingStore(), onSent, phrases = noPhrases, onDialog, onAtPrompt = () => undefined, onSideOpened = () => undefined }) {
   /** @type {import('../model/composer.js').Keyboard} */
@@ -289,7 +290,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   const dock = agent === 'codex' ? voices ?? createVoiceDock() : undefined;
   const voice = dock?.attach(sessionId);
   voice?.onSnapshot(file => { void attachments.add([file]).catch(()=>say('Could not attach the screen.','error')); });
-  const tools = h('div', { className: 'composer-tools' }, [attachments.button, paste, ...(voice ? [voice.button,voice.options] : []), clear]);
+  const tools = h('div', { className: 'composer-tools' }, [attachments.button, paste, ...(voice ? [voice.button] : []), clear]);
   const bar = h('div', { className: 'composer-bar' }, [tools, phraseBar.element, uploadBox, h('div', { className: 'composer-actions' }, [setAsideButton, interrupt, sendNowButton, send])]);
   const form = h('form', { className: 'composer-box' }, [commandMenu.element, fold, attachments.list, input, bar]);
   const aside = h('section', { className: 'side-answer', attrs: { hidden: '', 'aria-label': 'Side question', 'aria-live': 'polite' } });
@@ -1114,6 +1115,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     element,
     say,
     clearCli,
+    voiceOptions: voice?.options,
     async openClaudeModels() {
       if (agent !== 'claude' || disposed || sending || asking || !reachable) return false;
       sending = true;

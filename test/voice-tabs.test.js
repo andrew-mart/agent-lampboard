@@ -71,9 +71,11 @@ function browser(t, onChange) {
   /** @param {string} id */
   const visit = async (id) => {
     view?.element.remove();
+    view?.voiceOptions?.remove();
     view?.dispose();
     view = createComposer(id, { voices, agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides, onSent: () => undefined, onDialog: () => undefined });
-    window.document.body.append(view.element);
+    // the options are the session header's: in its menu
+    window.document.body.append(view.element, ...(view.voiceOptions === undefined ? [] : [view.voiceOptions]));
     await settled();
   };
   /** @param {string} label @param {ParentNode} [host] */
@@ -85,8 +87,16 @@ function browser(t, onChange) {
   };
   t.after(() => { view?.dispose(); window.dispatchEvent(new window.Event('pagehide')); window.document.body.replaceChildren(); });
   const serverClosed=()=>activeSocket?.dispatchEvent(new window.CloseEvent('close',{code:1000}));
-  return { voices, opened, closed, visit, press, tracks, devices, serverClosed, captures: () => captures, statsReads: () => statsReads };
+  return { view: () => view, voices, opened, closed, visit, press, tracks, devices, serverClosed, captures: () => captures, statsReads: () => statsReads };
 }
+
+test('The voice and meeting options are handed to the page\'s menu, the microphone alone staying by the box', async (t) => {
+  const { view, visit } = browser(t);
+  await visit('first');
+  const shown = [...(view()?.element.querySelectorAll('.composer-tools button') ?? [])].map((one) => one.getAttribute('aria-label'));
+  assert.ok(shown.includes('Start voice mode') && !shown.includes('Voice and meeting options'), shown.join(', '));
+  assert.equal(view()?.voiceOptions?.title, 'Voice and meeting options');
+});
 
 test('Meeting setup starts a silent call with both inputs, without changing ordinary voice',async t=>{
   const {visit,press,devices,tracks,captures,serverClosed}=browser(t);

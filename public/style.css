@@ -3373,6 +3373,12 @@ input.herdr-row-name.failed {
   }
 }
 
+/* an item that can do nothing now: the terminal's box is out of reach, no call can start */
+.head-tools .icon-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 /* Keep the computer's actions distinct from view preferences, including on short screens. */
 .head-tools.open .head-power {
   position: sticky;
@@ -5989,7 +5995,6 @@ table.diff tr.gap td {
   .meeting-reader .meeting-bar>div {flex-basis:100%}
   .meeting-reader .meeting-bar button {flex-grow:1}
   .meeting-reader .meeting-ask button {flex-grow:0}
-  .composer-tools .composer-voice-options {width:28px}
 }
 
 .voice-dock {
