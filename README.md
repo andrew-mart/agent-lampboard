@@ -211,8 +211,6 @@ Long conversations open at the latest turns. The browser caches recent sessions 
 
 ## Codex voice and meetings
 
-**Experimental.** Available from a live Codex session.
-
 In a live Codex session, click the microphone for spoken chat with live captions. Open **⋯ → Voice and meeting options** in the session header for text-only replies, quick hints and a live meeting document. Check the audio source, screenshot and journal settings before starting. Share audio and images with Codex only with permission.
 
 <details>
