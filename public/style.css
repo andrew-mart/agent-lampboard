@@ -295,17 +295,20 @@ button {
   min-width: 0;
 }
 
-/* what its buttons open stands under the row, over the lists */
+/* small, and close to the usage and the lists it stands between; what its buttons open stands under the row, over the
+   lists */
 .sidebar-tools {
   position: relative;
   display: flex;
   flex: none;
-  gap: 4px;
+  gap: 2px;
+  margin: -5px 0;
 }
 
 .sidebar-tools .icon-button {
-  width: 34px;
-  height: 30px;
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
 }
 
 /* the list's own button at the row's end */
@@ -314,16 +317,22 @@ button {
   margin-left: auto;
 }
 
-@media (pointer: coarse) {
-  .sidebar-tools .icon-button {
-    width: 44px;
-    height: 38px;
-  }
+.sidebar-tools .icon-button svg {
+  width: 14px;
+  height: 14px;
 }
 
-.sidebar-tools .icon-button svg {
-  width: 16px;
-  height: 16px;
+/* under a finger a little larger */
+@media (pointer: coarse) {
+  .sidebar-tools .icon-button {
+    width: 38px;
+    height: 32px;
+  }
+
+  .sidebar-tools .icon-button svg {
+    width: 16px;
+    height: 16px;
+  }
 }
 
 /* the meters beside the head's buttons: tighter than they would stand alone, each line still long enough to read */
