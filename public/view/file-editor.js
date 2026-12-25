@@ -3,19 +3,21 @@
 // the file's version, a save carries it, and the viewer saves only over the file as it was read: a file written
 // meanwhile — by the session, by another editor — comes back as it is now, to take it or to save over it. Changes left
 // unsaved when the panel shows something else are kept, and come back when the file is edited again. The name at the
-// cursor is looked for in the project: its definition, or its uses.
+// cursor is looked up in the project: its definition, what implements it, its uses.
 import { isRecord, text } from '../model/narrow.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
 /**
  * @typedef {import('./file-links.js').FileTarget} FileTarget
- * @typedef {{ tools: 'code' | 'prose', text: () => string, replace: (text: string) => void, wordAtCursor: () => string | undefined, search: () => void, undo: () => void, redo: () => void, focus: () => void, dispose: () => void }} CodeEditor
+ * @typedef {{ tools: 'code' | 'prose', text: () => string, replace: (text: string) => void, nameAtCursor: () => import('../model/code-name.js').CodeName | undefined, search: () => void, undo: () => void, redo: () => void, focus: () => void, dispose: () => void }} CodeEditor
  *   — tools: code's — finding and replacing, a name's definition and uses — or prose's, a markdown file in the notes'
- *   editor, which has none of them; wordAtCursor: the selection, or the word the cursor is in
- * @typedef {(intent: 'definition' | 'uses', name: string, path: string) => void} OnName — a name looked for in the project
- * @typedef {{ text: string, path: string, line: number | undefined, onChange: () => void, onSave: () => void }} EditorOptions
- *   — onSave: the editor's own key for it, Ctrl+S
+ *   editor, which has none of them; nameAtCursor: the selection, or the word the cursor is in
+ * @typedef {import('../model/name-lookup.js').NameIntent} NameIntent
+ * @typedef {(intent: NameIntent, place: import('../model/name-lookup.js').NamePlace) => void} OnName — a name looked up
+ *   in the project
+ * @typedef {{ text: string, path: string, line: number | undefined, onChange: () => void, onSave: () => void, onLook: (intent: NameIntent) => void }} EditorOptions
+ *   — onSave: the editor's own key for it, Ctrl+S; onLook: its own keys for the name at the cursor
  * @typedef {(host: HTMLElement, options: EditorOptions) => Promise<CodeEditor>} MakeEditor
  * @typedef {(url: string, init?: RequestInit) => Promise<Response>} FetchFile
  * @typedef {{ path: string, editor: CodeEditor, version: string, saved: string }} Editing — version: the file's as the
@@ -46,7 +48,7 @@ const saveRefusals = {
 
 /**
  * @param {{ fetchFile: FetchFile, makeEditor: MakeEditor, onName: OnName, notesEngine: NotesEngine }} deps — makeEditor:
- *   CodeMirror in the page, a stand-in in tests; onName: the name at the cursor looked for in the project; notesEngine:
+ *   CodeMirror in the page, a stand-in in tests; onName: the name at the cursor looked up in the project; notesEngine:
  *   switched over a markdown file, the page makes it anew (remake)
  * @returns {{ element: HTMLElement, open: (target: FileTarget) => Promise<void>, leave: () => void, remake: () => Promise<void>, changed: () => boolean, text: () => string | undefined }}
  *   — text: the text being edited, saved or not; none while no file is; remake: the markdown file being edited made anew
@@ -57,8 +59,9 @@ export function createFileEditor({ fetchFile, makeEditor, onName, notesEngine })
   const undo = barButton('undo', 'Undo');
   const redo = barButton('redo', 'Redo');
   const find = barButton('search', 'Find and replace (Ctrl+F)');
-  const definition = barButton('definition', 'Go to definition');
-  const uses = barButton('uses', 'Find uses');
+  const definition = barButton('definition', 'Go to definition (F12)');
+  const implementations = barButton('implementations', 'Go to implementations (Ctrl+F12)');
+  const uses = barButton('uses', 'Find uses (Shift+F12)');
   // a markdown file's: the notes' editor switched — a live preview, or blocks
   const notesSwitch = barButton('type', '');
   notesSwitch.hidden = true;
@@ -66,7 +69,7 @@ export function createFileEditor({ fetchFile, makeEditor, onName, notesEngine })
   const note = h('div', { className: 'code-edit-note' });
   note.hidden = true;
   const host = h('div', { className: 'code-edit-host' });
-  const element = h('div', { className: 'code-edit' }, [h('div', { className: 'code-edit-bar' }, [save, undo, redo, find, definition, uses, notesSwitch, status]), note, host]);
+  const element = h('div', { className: 'code-edit' }, [h('div', { className: 'code-edit-bar' }, [save, undo, redo, find, definition, implementations, uses, notesSwitch, status]), note, host]);
   /** @type {Editing | undefined} */
   let editing;
   /** The opens begun, and left: one overtaken by a later — or by leaving — shows nothing once its file is read. */
@@ -117,7 +120,7 @@ export function createFileEditor({ fetchFile, makeEditor, onName, notesEngine })
     }
     const draft = drafts.get(target.path);
     drafts.delete(target.path);
-    const editor = await makeEditor(host, { text: draft?.text ?? read.content, path: target.path, line: target.line, onChange: showChanged, onSave: () => void saveNow() });
+    const editor = await makeEditor(host, { text: draft?.text ?? read.content, path: target.path, line: target.line, onChange: showChanged, onSave: () => void saveNow(), onLook: lookUp });
     if (turn !== opens) {
       // overtaken while the editor was made: its text goes back to the drafts, as leaving would keep it
       if (draft !== undefined) drafts.set(target.path, draft);
@@ -134,7 +137,7 @@ export function createFileEditor({ fetchFile, makeEditor, onName, notesEngine })
 
   /** The bar's tools for what is edited: a code's, or a markdown file's switch of the notes' editor. @param {CodeEditor} editor */
   const dressFor = (editor) => {
-    for (const button of [find, definition, uses]) button.hidden = editor.tools === 'prose';
+    for (const button of [find, definition, implementations, uses]) button.hidden = editor.tools === 'prose';
     notesSwitch.hidden = editor.tools !== 'prose';
     notesSwitch.title = notesEngine.title();
     notesSwitch.setAttribute('aria-label', notesSwitch.title);
@@ -150,7 +153,7 @@ export function createFileEditor({ fetchFile, makeEditor, onName, notesEngine })
     at.editor.dispose();
     editing = undefined;
     host.replaceChildren();
-    const editor = await makeEditor(host, { text: typed, path: at.path, line: undefined, onChange: showChanged, onSave: () => void saveNow() });
+    const editor = await makeEditor(host, { text: typed, path: at.path, line: undefined, onChange: showChanged, onSave: () => void saveNow(), onLook: lookUp });
     if (turn !== opens) {
       // overtaken while the editor was made: what was typed goes to the drafts, as leaving would keep it
       if (!unchanged) drafts.set(at.path, { text: typed, version: at.version, saved: at.saved });
@@ -208,19 +211,20 @@ export function createFileEditor({ fetchFile, makeEditor, onName, notesEngine })
   undo.addEventListener('click', () => editing?.editor.undo());
   redo.addEventListener('click', () => editing?.editor.redo());
   find.addEventListener('click', () => editing?.editor.search());
-  /** @param {'definition' | 'uses'} intent */
-  const lookFor = (intent) => {
+  /** @param {NameIntent} intent */
+  const lookUp = (intent) => {
     if (editing === undefined) return;
-    const name = editing.editor.wordAtCursor();
-    if (name === undefined) {
+    const found = editing.editor.nameAtCursor();
+    if (found === undefined) {
       say('Put the cursor on a name first.');
       return;
     }
     hush();
-    onName(intent, name, editing.path);
+    onName(intent, { name: found.name, path: editing.path, line: found.line, owner: found.owner, role: found.role, text: editing.editor.text() });
   };
-  definition.addEventListener('click', () => lookFor('definition'));
-  uses.addEventListener('click', () => lookFor('uses'));
+  definition.addEventListener('click', () => lookUp('definition'));
+  implementations.addEventListener('click', () => lookUp('implementations'));
+  uses.addEventListener('click', () => lookUp('uses'));
   notesSwitch.addEventListener('click', () => notesEngine.switch());
   return { element, open, leave, remake, changed, text: () => editing?.editor.text() };
 }

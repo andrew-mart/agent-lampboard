@@ -15,6 +15,7 @@ const noScroll = () => undefined;
 window.Element.prototype.scrollIntoView = noScroll;
 const { createFilePanel } = await import('../public/view/file-panel.js');
 const { icon } = await import('../public/view/icons.js');
+const { lookUpName } = await import('../public/model/name-lookup.js');
 // file-views, which the panel asks for the first time it shows a file, loaded here once: in the tests as in the page, a
 // file shown is drawn a moment after it is opened
 await import('file-views');
@@ -58,6 +59,8 @@ function keptInMemory() {
  *   no session open, nothing to pin a file beside
  */
 function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undefined), fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined }, onDocs = () => undefined, keeping = { kept: keptInMemory(), openKeptNote: () => undefined }, pins = { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined }) {
+  /** @param {import('../public/model/project.js').SearchQuery} query @returns {Promise<import('../public/model/project.js').SearchFound>} */
+  const searched = async (query) => ({ ok: true, root: 'D:/dev/shop', matches: lines.filter((line) => line.text.includes(query.text)), more: false });
   const layout = window.document.createElement('main');
   const panel = window.document.createElement('aside');
   panel.hidden = true;
@@ -80,13 +83,14 @@ function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undef
     fileManager,
     folderOrder: { value: () => 'name', choose: () => undefined },
     // a folder linked: its files, with nothing in them
-    folder: (root) => ({ root, listFolder: async (path) => ({ ok: true, path, entries: [], more: false }), search: async () => undefined, links: async () => undefined, transfer: noTransfer }),
+    folder: (root) => ({ root, listFolder: async (path) => ({ ok: true, path, entries: [], more: false }), search: async () => undefined, lookUp: async () => undefined, links: async () => undefined, transfer: noTransfer }),
     // an icon that tells what it was asked for
     iconOf: (name, kind, open) => Object.assign(window.document.createElement('span'), { className: 'file-icon', title: `${kind}:${name}${open ? ':open' : ''}` }),
     project: () => ({
       root: 'D:/dev/shop',
       listFolder: async (path) => ({ ok: true, path, entries: [], more: false }),
-      search: async (query) => ({ ok: true, root: 'D:/dev/shop', matches: lines.filter((line) => line.text.includes(query.text)), more: false }),
+      search: async (query) => searched(query),
+      lookUp: (place) => lookUpName(searched, place),
       transfer: noTransfer,
       // limits.ts imports clock.ts and express, and app.ts imports it
       links: async () => ({
@@ -896,7 +900,7 @@ test('filePanel_Should_ShowProjectFiles_And_GoBackToThemFromFileOpenedThere', as
   files.showProject({
     root: 'D:/dev/shop',
     listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }] : [], more: false }),
-    search: async () => undefined,
+    search: async () => undefined, lookUp: async () => undefined,
     transfer: noTransfer,
   });
   await new Promise((done) => setTimeout(done, 0));
@@ -915,25 +919,255 @@ test('filePanel_Should_ShowProjectFiles_And_GoBackToThemFromFileOpenedThere', as
   );
 });
 
-// A name looked for from the editor: its one definition opens at its line, the way back leading to what was found; its
-// uses show in the project's files, definitions first
-test('filePanel_Should_GoToNamesOneDefinition_And_ShowItsUsesInProject', async () => {
-  const lines = [
-    { path: 'D:/dev/shop/src/app.ts', line: 7, column: 3, text: '  allow(count);' },
-    { path: 'D:/dev/shop/src/limits.ts', line: 4, column: 17, text: 'export function allow(count: number): boolean {' },
-  ];
-  const { panel, files } = filePanel(noEditor, lines);
-  const title = () => [panel.querySelector('.panel-name')?.textContent, panel.querySelector('.panel-line')?.textContent];
+/** The files of a project with a name to go from: a function of limits.ts used in app.ts, twice. */
+const shopFiles = {
+  'D:/dev/shop/src/app.ts': "import { allow } from './limits';\n\nexport function start(count) {\n  if (allow(count)) run();\n  return allow(1);\n}\n",
+  'D:/dev/shop/src/limits.ts': '// Limits\n\nexport function allow(count: number): boolean {\n  return count < 10;\n}\n',
+};
+/** Their lines, as a search gives them. */
+const shopLines = Object.entries(shopFiles).flatMap(([path, text]) => text.split('\n').map((line, index) => ({ path, line: index + 1, column: 1, text: line })));
 
-  await files.findName('definition', 'allow', 'D:/dev/shop/src/app.ts');
-  const definition = { title: title(), back: panel.querySelector('.panel-back')?.hasAttribute('hidden') === false };
-  await files.findName('uses', 'allow', 'D:/dev/shop/src/app.ts');
-  const uses = { title: title(), sections: [...panel.querySelectorAll('.project-section-title')].map((one) => one.textContent) };
+/**
+ * A panel showing a file of the shop, the mouse over a name in its code — jsdom, with no layout, told where that is.
+ * @param {import('node:test').TestContext} t
+ * @param {{ path?: string, lines?: readonly Match[] }} [how]
+ */
+async function codeShown(t, { path = 'D:/dev/shop/src/app.ts', lines = shopLines } = {}) {
+  serveTexts(shopFiles);
+  const { panel, files, open } = filePanel(noEditor, lines);
+  open(path);
+  await settled();
+  t.after(() => {
+    Reflect.deleteProperty(window.document, 'caretPositionFromPoint');
+    Reflect.deleteProperty(window.Range.prototype, 'getClientRects');
+    window.document.getSelection()?.removeAllRanges();
+  });
+  /** The place in the code's text of a word on a line, a character into it. @param {string} word @param {number} line */
+  const place = (word, line) => {
+    const code = panel.querySelector('.fv-code > code');
+    assert.ok(code);
+    const before = (code.textContent ?? '').split('\n').slice(0, line - 1).join('\n').length + (line === 1 ? 0 : 1);
+    let left = (code.textContent ?? '').indexOf(word, before) + 1;
+    const walk = window.document.createTreeWalker(code, window.NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node !== null; node = walk.nextNode()) {
+      const length = node.textContent?.length ?? 0;
+      if (left <= length) return { node, offset: left };
+      left -= length;
+    }
+    throw new Error(`no ${word} on line ${line}`);
+  };
+  /**
+   * A mouse's event over a word on a line — or, away, beside it.
+   * @param {string} type @param {string} word @param {number} line @param {MouseEventInit & { away?: boolean }} [init]
+   */
+  const mouse = (type, word, line, { away = false, ...init } = {}) => {
+    const { node, offset } = place(word, line);
+    Reflect.set(window.document, 'caretPositionFromPoint', () => ({ offsetNode: node, offset }));
+    Reflect.set(window.Range.prototype, 'getClientRects', () => (away ? [] : [new window.DOMRect(0, 0, 100, 20)]));
+    const event = new window.MouseEvent(type, { bubbles: true, cancelable: true, clientX: 10, clientY: 10, ...init });
+    node.parentElement?.dispatchEvent(event);
+    return event;
+  };
+  /** A word on a line clicked into, or selected. @param {string} word @param {number} line @param {'caret' | 'selected'} [how] */
+  const put = (word, line, how = 'caret') => {
+    const { node, offset } = place(word, line);
+    const selection = window.document.getSelection();
+    if (how === 'caret') selection?.collapse(node, offset);
+    else selection?.setBaseAndExtent(node, offset - 1, node, offset - 1 + word.length);
+  };
+  /** @param {string} key @param {KeyboardEventInit} [init] */
+  const press = async (key, init) => {
+    const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+    window.document.body.dispatchEvent(event);
+    await settled();
+    return event;
+  };
+  const back = () => {
+    const button = panel.querySelector('.panel-back');
+    assert.ok(button instanceof window.HTMLButtonElement);
+    return button;
+  };
+  /** What the panel shows: its title, the line marked; a name's places, as its sections tell them. */
+  const shown = () => ({
+    title: [panel.querySelector('.panel-name')?.textContent, panel.querySelector('.panel-line')?.textContent].filter((one) => one !== '').join(' '),
+    back: back().hidden ? undefined : back().textContent,
+  });
+  const sections = () => [...panel.querySelectorAll('.project-section')].map((one) => [one.querySelector('.project-section-title')?.textContent, ...[...one.querySelectorAll('.project-match')].map((match) => match.getAttribute('title')?.slice('D:/dev/shop/src/'.length))]);
+  const goBack = async () => {
+    back().click();
+    await settled();
+  };
+  return { panel, files, mouse, put, press, shown, sections, goBack };
+}
+
+// Ctrl and a click on a name in the code go to its definition, at its line; the way back leads to the code as it was
+// left. A click alone, and one beside the name, go nowhere
+test('filePanel_Should_GoToDefinition_OnCtrlClickOnName_AndBackToWhereItWas', async (t) => {
+  const page = await codeShown(t);
+  const body = page.panel.querySelector('.panel-body');
+  assert.ok(body);
+  body.scrollTop = 40;
+
+  page.mouse('click', 'allow', 4);
+  page.mouse('click', 'allow', 4, { ctrlKey: true, away: true });
+  await settled();
+  const stayed = page.shown();
+  page.mouse('click', 'allow', 4, { ctrlKey: true });
+  await settled();
+  const gone = page.shown();
+  await page.goBack();
+
+  assert.deepEqual({ stayed, gone, returned: { ...page.shown(), scrollTop: body.scrollTop } }, { stayed: { title: 'app.ts', back: undefined }, gone: { title: 'limits.ts line 3', back: '← app.ts' }, returned: { title: 'app.ts', back: undefined, scrollTop: 40 } });
+});
+
+// Shift+F12 on a word clicked into lists its definition and its uses; one of them opened, the way back leads to the list,
+// and from it to the code the name was in. A use opened from beside a file comes in its place, the way back the same
+test('filePanel_Should_ListUses_OnShiftF12_TheWayBackLeadingThroughListToCode', async (t) => {
+  const page = await codeShown(t);
+  /** @param {string} place */
+  const choose = async (place) => {
+    const match = [...page.panel.querySelectorAll('.project-match')].find((one) => one.getAttribute('title') === `D:/dev/shop/src/${place}`);
+    assert.ok(match instanceof window.HTMLButtonElement, `no ${place} listed`);
+    match.click();
+    await settled();
+  };
+
+  page.put('allow', 5);
+  await page.press('F12', { shiftKey: true });
+  const listed = { ...page.shown(), sections: page.sections() };
+  await choose('app.ts:4');
+  await choose('app.ts:5');
+  const opened = page.shown();
+  await page.goBack();
+  const again = { ...page.shown(), sections: page.sections().length };
+  await page.goBack();
 
   assert.deepEqual(
-    { definition, uses },
-    { definition: { title: ['limits.ts', 'line 4'], back: true }, uses: { title: ['Files', ''], sections: ['Definition', 'Uses'] } },
+    { listed, opened, again, code: page.shown() },
+    {
+      listed: { title: 'Files', back: '← app.ts', sections: [['Definition', 'limits.ts:3'], ['Uses', 'app.ts:1', 'app.ts:4', 'app.ts:5']] },
+      opened: { title: 'app.ts line 5', back: '← Files' },
+      again: { title: 'Files', back: '← app.ts', sections: 2 },
+      code: { title: 'app.ts', back: undefined },
+    },
   );
+});
+
+// F12 goes to the definition, Ctrl+F12 to what implements the name; on the definition itself there is nowhere to go, and
+// where it is used shows. The keys are the browser's while no name in the code is chosen, or a field is typed in
+test('filePanel_Should_GoFromNameChosen_ByF12_LeavingKeyAloneOtherwise', async (t) => {
+  const page = await codeShown(t);
+  const idle = await page.press('F12');
+  page.put('allow', 4, 'selected');
+  const field = window.document.createElement('textarea');
+  window.document.body.append(field);
+  t.after(() => field.remove());
+  const typed = new window.KeyboardEvent('keydown', { key: 'F12', bubbles: true, cancelable: true });
+  field.dispatchEvent(typed);
+  await settled();
+  const stayed = page.shown().title;
+
+  const pressed = await page.press('F12');
+  const definition = page.shown().title;
+  page.put('allow', 3);
+  await page.press('F12');
+  const atDefinition = page.shown().title;
+  await page.goBack();
+  await page.goBack();
+  page.put('allow', 4);
+  await page.press('F12', { ctrlKey: true });
+
+  assert.deepEqual(
+    { taken: [idle, typed, pressed].map((event) => event.defaultPrevented), stayed, definition, atDefinition, implementation: page.shown().title },
+    { taken: [false, false, true], stayed: 'app.ts', definition: 'limits.ts line 3', atDefinition: 'Files', implementation: 'limits.ts line 3' },
+  );
+});
+
+// A name with no definition in the project — a library's — leaves the code where it is, and says so
+test('filePanel_Should_SayThereIsNoDefinition_StayingInTheCode', async (t) => {
+  const page = await codeShown(t);
+
+  page.mouse('click', 'run', 4, { ctrlKey: true });
+  await settled();
+
+  assert.deepEqual({ ...page.shown(), said: page.panel.querySelector('.panel-note')?.textContent?.startsWith('No definition of “run” found') }, { title: 'app.ts', back: undefined, said: true });
+});
+
+// The right button on a name has the same in a menu the arrows go through, and copies the name; Esc puts the menu away, not the panel. Beside a
+// name, on a word of the language, with Shift, and over lines selected the menu is the browser's
+test('filePanel_Should_OfferNamesWaysInMenu_OnRightButton', async (t) => {
+  const page = await codeShown(t);
+  /** @type {string[]} */
+  const copied = [];
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (/** @type {string} */ text) => copied.push(text) } }, configurable: true });
+  const escapes = { reached: 0 };
+  const onEscape = () => escapes.reached++;
+  window.document.addEventListener('keydown', onEscape);
+  t.after(() => window.document.removeEventListener('keydown', onEscape));
+  const items = () => [...window.document.querySelectorAll('.context-menu [role=menuitem]')];
+  const names = () => items().map((one) => one.textContent);
+  /** @param {string} name */
+  const choose = async (name) => {
+    const item = items().find((one) => one.textContent?.startsWith(name));
+    assert.ok(item instanceof window.HTMLButtonElement, `no ${name}`);
+    item.click();
+    await settled();
+  };
+
+  const browsers = [page.mouse('contextmenu', 'allow', 4, { away: true }), page.mouse('contextmenu', 'export', 3), page.mouse('contextmenu', 'allow', 4, { shiftKey: true })].map((event) => event.defaultPrevented);
+  const none = items().length;
+  const own = page.mouse('contextmenu', 'allow', 4).defaultPrevented;
+  const offered = names();
+  const focused = [window.document.activeElement?.textContent];
+  for (const key of ['ArrowDown', 'ArrowUp', 'ArrowUp']) {
+    await page.press(key);
+    focused.push(window.document.activeElement?.textContent);
+  }
+  await page.press('Escape');
+  const closed = { items: items().length, reached: escapes.reached };
+  page.mouse('contextmenu', 'allow', 4);
+  await choose('Copy');
+  page.mouse('contextmenu', 'allow', 4);
+  await choose('Go to definition');
+
+  assert.deepEqual(
+    { browsers, none, own, offered, focused, closed, copied, gone: page.shown(), left: items().length },
+    {
+      browsers: [false, false, false],
+      none: 0,
+      own: true,
+      offered: ['Go to definitionF12', 'Go to implementationsCtrl+F12', 'Find usesShift+F12', 'Copy'],
+      focused: ['Go to definitionF12', 'Go to implementationsCtrl+F12', 'Go to definitionF12', 'Copy'],
+      closed: { items: 0, reached: 0 },
+      copied: ['allow'],
+      gone: { title: 'limits.ts line 3', back: '← app.ts' },
+      left: 0,
+    },
+  );
+});
+
+// A finger has neither keys nor a right button: a word it selects in the code brings the same as buttons under it
+test('filePanel_Should_OfferNamesWaysUnderCode_ForWordSelectedByFinger', async (t) => {
+  const page = await codeShown(t);
+  const bar = page.panel.querySelector('.names-bar');
+  assert.ok(bar instanceof window.HTMLElement);
+  const select = async () => {
+    page.put('allow', 4, 'selected');
+    window.document.dispatchEvent(new window.Event('selectionchange'));
+    await settled();
+  };
+
+  await select();
+  const byMouse = bar.hidden;
+  const touch = new window.Event('pointerdown', { bubbles: true });
+  Reflect.set(touch, 'pointerType', 'touch');
+  page.panel.querySelector('.fv-code')?.dispatchEvent(touch);
+  await select();
+  const byFinger = { hidden: bar.hidden, text: bar.textContent };
+  [...bar.querySelectorAll('button')].find((one) => one.textContent === 'Definition')?.click();
+  await settled();
+
+  assert.deepEqual({ byMouse, byFinger, gone: page.shown().title, after: bar.hidden }, { byMouse: true, byFinger: { hidden: false, text: 'allowDefinitionImplementationsUses' }, gone: 'limits.ts line 3', after: true });
 });
 
 // A code file's links: what it imports — a package's import leading to no file — and what imports it; an import opens
@@ -981,7 +1215,7 @@ test('filePanel_Should_ShowFileBesideProjectsTree_TreeStaying', async () => {
   files.showProject({
     root: 'D:/dev/shop',
     listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }, { name: 'limits.ts', kind: 'file' }] : [], more: false }),
-    search: async () => undefined,
+    search: async () => undefined, lookUp: async () => undefined,
     transfer: noTransfer,
   });
   await new Promise((done) => setTimeout(done, 0));
@@ -1017,7 +1251,7 @@ test('filePanel_Should_KeepProjectsDownloadAndUploadInHead_WhileItsTreeIsBeside'
   files.showProject({
     root: 'D:/dev/shop',
     listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }] : [], more: false }),
-    search: async () => undefined,
+    search: async () => undefined, lookUp: async () => undefined,
     transfer: noTransfer,
   });
   await drawn();
@@ -1044,7 +1278,7 @@ test('filePanel_Should_HideProjectsTreeBesideFile_AndShowItAgain', async () => {
   files.showProject({
     root: 'D:/dev/shop',
     listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }] : [], more: false }),
-    search: async () => undefined,
+    search: async () => undefined, lookUp: async () => undefined,
     transfer: noTransfer,
   });
   await new Promise((done) => setTimeout(done, 0));
@@ -1133,7 +1367,7 @@ test('filePanel_Should_PinFolderChosenInTree', async () => {
   files.showProject({
     root: 'D:/dev/shop',
     listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'specs', kind: 'folder' }] : [], more: false }),
-    search: async () => undefined,
+    search: async () => undefined, lookUp: async () => undefined,
     transfer: noTransfer,
   });
   await drawn();
@@ -1468,7 +1702,7 @@ test('filePanel_Should_UnwindToOriginList_After_ReturningFromLinkedDocument', as
   projectPanel.files.showProject({
     root: 'D:/dev/shop',
     listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }, { name: 'arch.md', kind: 'file' }] : [], more: false }),
-    search: async () => undefined,
+    search: async () => undefined, lookUp: async () => undefined,
     transfer: noTransfer,
   });
   await settled();
@@ -1532,7 +1766,7 @@ test('filePanel_Should_ClearTrailOnFreshNavigation_And_IgnoreSameTargetFollow', 
   tree.files.showProject({
     root: 'D:/dev/shop',
     listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }, { name: 'limits.ts', kind: 'file' }] : [], more: false }),
-    search: async () => undefined,
+    search: async () => undefined, lookUp: async () => undefined,
     transfer: noTransfer,
   });
   await settled();

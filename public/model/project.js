@@ -101,17 +101,30 @@ function kindOf(value) {
 }
 
 /**
+ * A path to compare: one kind of slashes, none at the end, a Windows drive's in one case.
+ * @param {string} path
+ */
+function plain(path) {
+  const slashed = path.replaceAll('\\', '/').replace(/\/+$/, '');
+  return /^[A-Za-z]:\//.test(slashed) ? slashed.toLowerCase() : slashed;
+}
+
+/**
+ * @param {string} one
+ * @param {string} other
+ * @returns {boolean} — whether both lead to one file, whichever slashes and case they are written with
+ */
+export function samePath(one, other) {
+  return plain(one) === plain(other);
+}
+
+/**
  * The project a file is searched in: the open session's folder when the file is in it, else the file's own folder.
  * @param {string} path — the file's, either kind of slashes
  * @param {string | undefined} folder — the open session's, none while no session is open
  * @returns {string}
  */
 export function projectOfFile(path, folder) {
-  // compared as one kind of slashes, a Windows drive's path in any case
-  const plain = (/** @type {string} */ one) => {
-    const slashed = one.replaceAll('\\', '/').replace(/\/+$/, '');
-    return /^[A-Za-z]:\//.test(slashed) ? slashed.toLowerCase() : slashed;
-  };
   if (folder !== undefined && plain(path).startsWith(`${plain(folder)}/`)) return folder;
   return path.replace(/[\\/][^\\/]*$/, '');
 }

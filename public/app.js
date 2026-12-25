@@ -43,6 +43,7 @@ import { createSystemMeters } from './view/system-meters.js';
 import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js';
 import { finishedAgents, keepToggled, keptLit, keptNow, mergeSeen, parseSeen, seeOpened, withTabLampsOff } from './model/lamps.js';
 import { createChime } from './view/chime.js';
+import { lookUpName } from './model/name-lookup.js';
 import { noteFilePath, parseFileCreated } from './model/notes.js';
 import { createSeenStore, tellSeen } from './view/seen-store.js';
 import { workingRobots } from './view/robot.js';
@@ -2600,7 +2601,7 @@ function filesButton(folder) {
  * @returns {import('./view/file-panel.js').Project}
  */
 function projectSource(root) {
-  return { root, listFolder: fetchFolder, search: (query) => fetchSearch(root, query), links: (path) => fetchLinks(root, path), transfer: { address: (path, kind) => downloadAddress(path, kind, { opens: homeScreenApp ? 'safari' : 'this-browser', origin: location.origin }), upload: uploadInto } };
+  return { root, listFolder: fetchFolder, search: (query) => fetchSearch(root, query), lookUp: (place) => lookUpName((query) => fetchSearch(root, query, place.path), place), links: (path) => fetchLinks(root, path), transfer: { address: (path, kind) => downloadAddress(path, kind, { opens: homeScreenApp ? 'safari' : 'this-browser', origin: location.origin }), upload: uploadInto } };
 }
 
 /**
@@ -2670,12 +2671,13 @@ async function fetchFolder(path, order) {
 }
 
 /**
- * The project's text searched.
+ * The project's text searched — or, for a name in a file, the repository's the file is in.
  * @param {string} root
  * @param {import('./model/project.js').SearchQuery} query
+ * @param {string} [file]
  */
-async function fetchSearch(root, query) {
-  const asked = new URLSearchParams({ root, q: query.text, mode: query.mode, case: query.caseSensitive ? '1' : '0', word: query.wholeWord ? '1' : '0' });
+async function fetchSearch(root, query, file) {
+  const asked = new URLSearchParams({ root, q: query.text, mode: query.mode, case: query.caseSensitive ? '1' : '0', word: query.wholeWord ? '1' : '0', ...(file !== undefined && { file }) });
   const response = await fetch(`/api/search?${asked}`).catch(() => undefined);
   return parseSearchFound(await response?.json().catch(() => undefined));
 }

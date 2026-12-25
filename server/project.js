@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { builtFolders } from '../public/model/project.js';
+import { git } from './git-command.js';
 
 /**
  * @typedef {{ text: string, mode: 'text' | 'regex', caseSensitive: boolean, wholeWord: boolean }} SearchQuery
@@ -241,6 +242,20 @@ function gitSays(dir, args) {
     child.on('error', () => done(undefined));
     child.on('close', (code) => done(code === 0 ? Buffer.concat(out).toString('utf8') : undefined));
   });
+}
+
+/**
+ * The top of the repository a file is in, written as the file was asked by: git's own word for it may differ — a link
+ * followed, a Windows short name made long — and the files found under it would not be known for the ones asked.
+ * @param {string} file — an absolute path, or a path from the home folder (~/…)
+ * @param {{ home: string }} options
+ * @returns {Promise<string | undefined>} — none: it is in no repository, or there is no git
+ */
+export async function repositoryOf(file, { home }) {
+  const folder = await folderAt(dirname(file), home);
+  if (!folder.ok) return undefined;
+  const up = await git(folder.path, ['rev-parse', '--show-cdup']);
+  return up.ok ? resolve(folder.path, up.out.trim()) : undefined;
 }
 
 /**

@@ -7,9 +7,12 @@
 // file-views where the viewer's
 // files are. In place of a file it shows a list — the changes of the session's branch, or its project's files and
 // their search — and a file opened from it has a way back to it. A text file is edited in the panel itself
-// (file-editor.js), CodeMirror loaded the first time it is.
+// (file-editor.js), CodeMirror loaded the first time it is. A name in the code leads to where it is defined and used
+// (code-names.js), the way back to the code as it was left.
 import { folderAddress } from '../model/folder-address.js';
 import { isRecord, text } from '../model/narrow.js';
+import { samePath } from '../model/project.js';
+import { createCodeNames } from './code-names.js';
 import { copyTicked } from './copy-ticked.js';
 import { h } from './dom.js';
 import { createChangesView } from './changes-view.js';
@@ -26,17 +29,20 @@ import { createPinButton } from './pin-button.js';
 
 /**
  * @typedef {import('./file-links.js').FileTarget} FileTarget
+ * @typedef {import('../model/name-lookup.js').NameIntent} NameIntent
+ * @typedef {import('../model/name-lookup.js').NamePlace} NamePlace
  * @typedef {Omit<import('./project-view.js').ProjectSource, 'openFile' | 'iconOf' | 'order'>} ProjectSource
  * @typedef {ProjectSource & { links: (path: string) => Promise<import('../model/project.js').FileLinks | undefined> }} Project
  *   — a file's project: its folders, its search, a file's links in it
- * @typedef {{ open: (target: FileTarget) => void, follow: (target: FileTarget) => void, notesEditorChanged: () => void, showChanges: (source: Omit<import('./changes-view.js').ChangesSource, 'openFile'>) => void, showHistory: (history: ShownList) => void, showNote: (note: ShownList & { id: string, session: string, name: () => string, actions: HTMLElement }) => void, listChanged: (list: ShownList) => Promise<void>, showNotesHistory: (history: ShownList) => void, showProject: (source: ProjectSource) => void, showFolder: (path: string) => void, pinsChanged: () => void, findName: (intent: 'definition' | 'uses', name: string, path: string) => Promise<void>, close: () => void, escape: () => void, isOpen: () => boolean, reopen: () => boolean, docs: () => readonly DocShown[], shownDoc: () => string | undefined, showDoc: (key: string) => void, forgetDoc: (key: string) => void, top: HTMLElement }} FilePanel
+ * @typedef {{ open: (target: FileTarget) => void, follow: (target: FileTarget) => void, notesEditorChanged: () => void, showChanges: (source: Omit<import('./changes-view.js').ChangesSource, 'openFile'>) => void, showHistory: (history: ShownList) => void, showNote: (note: ShownList & { id: string, session: string, name: () => string, actions: HTMLElement }) => void, listChanged: (list: ShownList) => Promise<void>, showNotesHistory: (history: ShownList) => void, showProject: (source: ProjectSource) => void, showFolder: (path: string) => void, pinsChanged: () => void, findName: (intent: NameIntent, place: NamePlace) => Promise<void>, close: () => void, escape: () => void, isOpen: () => boolean, reopen: () => boolean, docs: () => readonly DocShown[], shownDoc: () => string | undefined, showDoc: (key: string) => void, forgetDoc: (key: string) => void, top: HTMLElement }} FilePanel
  *   — open: a file opened fresh from outside the panel; follow: a link followed from the document shown now, keeping
  *   the way back to it; showChanges: the branch's changes in place of a file, read from the source; showHistory: the conversations of
  *   herdr's tabs (history-view.js); showProject: the project's files; pinsChanged: the pin over a file drawn again for
  *   the files pinned now; listChanged: a list drawn again, changed elsewhere — the panel's title too, if it is the one
  *   shown;
  *   escape: Escape pressed — what came last put away: the commit behind a line, or the panel;
- *   findName: a name in a file looked for in its project — its one definition opened, or its definitions and uses shown;
+ *   findName: a name in a file's code looked up in its project — its one definition gone to, or its one implementation;
+ *   several of them, and its uses, listed — the way back leading to the code it was in;
  *   docs: the documents shown — files, notes — the latest first, kept once the panel is put away until closed for good
  *   by ×, docked under the feed; shownDoc: the one shown now, none while the panel shows none — a list, or nothing;
  *   showDoc: one of them shown again; forgetDoc: one closed for good — the
@@ -64,8 +70,9 @@ import { createPinButton } from './pin-button.js';
  *   — actions: the list's own buttons — a note's — in the panel's head before ↻, in one row with the panel's
  *   — beside: a file opened from the list shows beside it, the list staying on the left — the project's files
  *   — a list in place of a file; name: the panel's title over it; back: the button's word for the way back to it
- * @typedef {{ kind: 'file', target: FileTarget, view: 'document' | 'source' | 'edit', scrollTop: number } | { kind: 'note', key: string, listing: Listing, scrollTop: number }} TrailEntry
- *   — a document left by following a link inside it: returned to by the panel's Back button
+ * @typedef {{ kind: 'file', target: FileTarget, view: 'document' | 'source' | 'edit', scrollTop: number } | { kind: 'note', key: string, listing: Listing, scrollTop: number } | { kind: 'list', listing: Listing, scrollTop: number }} TrailEntry
+ *   — what was left by following a link inside it, or a name in its code: returned to by the panel's Back button; list:
+ *   a name's definitions and uses, one of them opened
  */
 
 /** The documents kept once shown, at most: the earliest go past them. */
@@ -101,6 +108,8 @@ function trailLabel(entry) {
       const title = entry.listing.name().trim();
       return title === '' ? 'Note' : title;
     }
+    case 'list':
+      return entry.listing.name();
     default: {
       /** @type {never} */
       const unknown = entry;
@@ -121,6 +130,8 @@ function trailTitle(entry) {
       const title = entry.listing.name().trim();
       return title === '' ? 'the note' : title;
     }
+    case 'list':
+      return 'what was found';
     default: {
       /** @type {never} */
       const unknown = entry;
@@ -150,6 +161,18 @@ const blameRefusals = {
   'not-absolute': 'The path is not absolute — it is unclear which folder it is relative to.',
   unanswered: 'Could not get the blame from the viewer.',
 };
+
+/** Why a name was not looked up. */
+/** @type {Readonly<Record<Extract<import('../model/name-lookup.js').NameFound, { ok: false }>['error'], string>>} */
+const lookUpRefusals = {
+  'not-absolute': "The project's folder is not an absolute path.",
+  'not-found': "The project's folder is no longer there.",
+  'not-a-folder': "The project's folder is a file.",
+  'bad-pattern': 'This is not a name git can look for.',
+  'no-git': "git is not installed on the viewer's computer: there is no search.",
+};
+/** A look-up that takes longer says that it is on. */
+const slowLookUpMs = 500;
 
 /** Why the editor did not open the file. */
 /** @type {Readonly<Record<string, string>>} */
@@ -186,6 +209,28 @@ function recall(key) {
     return localStorage.getItem(key) ?? '';
   } catch {
     return ''; // storage is unavailable — the files shown
+  }
+}
+
+/**
+ * What there is to go to at once, when there is one of it.
+ * @param {NameIntent} intent
+ * @param {Extract<import('../model/name-lookup.js').NameFound, { ok: true }>} found
+ * @returns {readonly import('../model/project.js').Match[] | undefined} — none: all of it is to be listed
+ */
+function goalsOf(intent, found) {
+  switch (intent) {
+    case 'definition':
+      return found.definitions;
+    case 'implementations':
+      return found.implementations;
+    case 'uses':
+      return undefined;
+    default: {
+      /** @type {never} */
+      const unknown = intent;
+      throw new Error(`unknown intent ${String(unknown)}`);
+    }
   }
 }
 
@@ -344,6 +389,12 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     if (outcome === 'shown') remember(blameKey, 'on');
     else if (outcome !== 'left') say(blameRefusals[outcome]);
   });
+  const names = createCodeNames({
+    body,
+    onName: (intent, { name, line, owner, role }, text) => {
+      if (current !== undefined) void api.findName(intent, { name, path: current.path, line, owner, role, text });
+    },
+  });
   // a file link inside a document opens in the panel, keeping the way back; a diagram drawn smaller to fit the panel
   // shows at its own size on a click — scrolling sideways — and fits again on the next (style.css)
   body.addEventListener('click', (event) => {
@@ -386,6 +437,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
       top,
       note,
       body,
+      names.bar,
       blameBeside.card,
     ]),
   );
@@ -493,6 +545,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     wrap.hidden = true;
     blameBeside.leave();
     blame.hidden = true;
+    names.leave();
     shown?.dispose();
     shown = undefined;
     pageScroll = undefined;
@@ -518,7 +571,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     fetchFile: (url, init) => fetch(url, init),
     // a markdown file as a note is edited, any other as code
     makeEditor: async (host, options) => (/\.(?:md|markdown)$/i.test(options.path) ? markdownEditor(host, options) : (await import('./code-editor.js')).createCodeEditor(host, options)),
-    onName: (intent, name, path) => void api.findName(intent, name, path),
+    onName: (intent, place) => void api.findName(intent, place),
     notesEngine,
   });
   /** The project's files shown last: shown again as they were left for a project of the same folder. */
@@ -747,8 +800,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     name.textContent = listing.name();
     showPath(listing.summary() ?? '');
   };
-  /** @param {Listing} shownList @param {number} [scrollTop] */
-  const showListing = (shownList, scrollTop = 0) => {
+  /** A list as it was read last. @param {Listing} shownList @param {number} [scrollTop] */
+  const putListing = (shownList, scrollTop = 0) => {
     rememberPlace();
     listing = shownList;
     backToList = false;
@@ -756,8 +809,12 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     putAway.hidden = true;
     showList();
     body.scrollTop = scrollTop;
-    void readList();
     onDocs();
+  };
+  /** @param {Listing} shownList @param {number} [scrollTop] */
+  const showListing = (shownList, scrollTop) => {
+    putListing(shownList, scrollTop);
+    void readList();
   };
   /** @param {ProjectSource} source */
   const projectViewOf = (source) => {
@@ -780,9 +837,36 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     listActions.hidden = true;
     listActions.replaceChildren();
   };
+  /** The names asked for: an earlier one's answer coming later is dropped. */
+  let lookUps = 0;
+  /**
+   * @param {ProjectSource} source
+   * @param {NamePlace} place
+   * @returns {Promise<import('../model/name-lookup.js').NameFound | undefined | 'overtaken'>}
+   */
+  const lookedUp = async (source, place) => {
+    const turn = ++lookUps;
+    const looking = `Looking for “${place.name}”…`;
+    const slow = setTimeout(() => say(looking), slowLookUpMs);
+    const found = await source.lookUp(place);
+    clearTimeout(slow);
+    if (note.textContent === looking) note.hidden = true;
+    return turn === lookUps ? found : 'overtaken';
+  };
+  /** What the panel shows — a file, a note, a name's places — kept on the trail as it is, to come back to. */
+  const leaveShown = () => {
+    if (current !== undefined) pushTrail({ kind: 'file', target: current, view: editing ? 'edit' : mode, scrollTop: readingTop() });
+    else if (showingList && listing !== undefined && docShown !== undefined) {
+      const noteDoc = docs.find((one) => one.key === docShown && one.kind === 'note');
+      if (noteDoc !== undefined) pushTrail({ kind: 'note', key: noteDoc.key, listing, scrollTop: body.scrollTop });
+    }
+  };
   /** A file opened from the list, with the way back to it — beside it, for the project's files. @param {FileTarget} target */
   const openFromList = (target) => {
-    clearTrail();
+    const onTrail = trail.findIndex((entry) => entry.kind === 'list' && entry.listing.element === listing?.element);
+    // a name's places, come to from code: back to them, and from them to the code; opened from beside the file, too
+    if (showingList && listing !== undefined && trail.length > 0) pushTrail({ kind: 'list', listing, scrollTop: body.scrollTop });
+    else trail = trail.slice(0, onTrail + 1);
     if (listing?.beside === true) showBeside();
     backToList = true;
     showFile(target);
@@ -869,12 +953,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     },
     /** @param {FileTarget} target */
     follow(target) {
-      if (current !== undefined) {
-        if (!sameTarget(current, target)) pushTrail({ kind: 'file', target: current, view: editing ? 'edit' : mode, scrollTop: readingTop() });
-      } else if (showingList && listing !== undefined && docShown !== undefined) {
-        const noteDoc = docs.find((one) => one.key === docShown && one.kind === 'note');
-        if (noteDoc !== undefined) pushTrail({ kind: 'note', key: noteDoc.key, listing, scrollTop: body.scrollTop });
-      }
+      if (current === undefined || !sameTarget(current, target)) leaveShown();
       showFile(target);
     },
     /** @param {Omit<import('./changes-view.js').ChangesSource, 'openFile'>} source */
@@ -924,28 +1003,38 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
       showListing(filesListing(projectShown?.root === source.root ? projectShown.view : projectViewOf(source)));
     },
     /**
-     * @param {'definition' | 'uses'} intent
-     * @param {string} name
-     * @param {string} path — the file the name is in
+     * @param {NameIntent} intent
+     * @param {NamePlace} place
      */
-    async findName(intent, name, path) {
-      clearTrail();
-      const source = project(path);
+    async findName(intent, place) {
+      const from = { file: current, editing };
+      const source = project(place.path);
+      const found = await lookedUp(source, place);
+      // the panel went on to something else meanwhile, or another name was asked for
+      if (found === 'overtaken' || current !== from.file || editing !== from.editing) return;
+      if (found === undefined || !found.ok) {
+        say(found === undefined ? 'Could not look the name up: the viewer did not answer.' : lookUpRefusals[found.error]);
+        return;
+      }
+      const goals = goalsOf(intent, found);
+      if (goals !== undefined && goals.length === 0) {
+        say(`No ${intent === 'definition' ? 'definition' : 'implementation'} of “${place.name}” found in the project: it may come from a library, or be written in a way not recognised. Find uses shows where it is.`);
+        return;
+      }
+      // the text edited comes back at the name, though the file was opened at another line
+      if (current !== undefined && editing) current = { ...current, line: place.line, endLine: undefined };
+      leaveShown();
+      const [only] = goals ?? [];
+      if (goals?.length === 1 && only !== undefined && !(samePath(only.path, place.path) && only.line === place.line)) {
+        showFile({ path: samePath(only.path, place.path) ? place.path : only.path, line: only.line, endLine: undefined });
+        return;
+      }
+      // a project shown before keeps its tree; a new one reads it
       const known = projectShown?.root === source.root ? projectShown.view : undefined;
       const view = known ?? projectViewOf(source);
-      // a project shown before keeps its tree; a new one reads it
       if (known === undefined) showListing(filesListing(view));
-      else {
-        listing = filesListing(view);
-        backToList = false;
-        showList();
-      }
-      const definitions = await view.searchFor({ text: name, mode: 'text', caseSensitive: true, wholeWord: true }, { name });
-      const [only] = definitions;
-      // the one definition at once — unless the panel went on to something else meanwhile
-      if (intent === 'definition' && only !== undefined && definitions.length === 1 && showingList && listing?.element === view.element) {
-        openFromList({ path: only.path, line: only.line, endLine: undefined });
-      }
+      else putListing(filesListing(view));
+      view.showName({ place, intent }, found);
     },
     close() {
       rememberPlace();
@@ -1072,6 +1161,9 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
         onDocs();
         return;
       }
+      case 'list':
+        putListing(previous.listing, previous.scrollTop);
+        return;
       default: {
         /** @type {never} */
         const unknown = previous;

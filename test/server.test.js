@@ -3021,6 +3021,25 @@ test('project_Should_ListFolder_And_SearchText', async (t) => {
   );
 });
 
+// A name in a file is searched for in the whole repository the file is in, whatever folder the session works in — above
+// it or below; a file in no repository leaves the search to that folder
+test('search_Should_CoverFilesRepository_When_FileIsNamed', async (t) => {
+  const { base, root } = await withServer(t);
+  const { dir, commit } = await gitRepo();
+  await commit({ 'src/limits.ts': 'export const perSecond = 10;\n', 'web/app.ts': 'use(perSecond);\n' }, 'Limits');
+  await writeFile(join(root, 'notes.txt'), 'perSecond is 10\n');
+  /** @param {string} folder @param {string} file */
+  const found = async (folder, file) => {
+    const reply = await (await fetch(`${base}/api/search?${new URLSearchParams({ root: folder, file, q: 'perSecond', mode: 'text', case: '1', word: '1' })}`)).json();
+    return reply.matches.map((/** @type {{ path: string }} */ match) => match.path);
+  };
+
+  assert.deepEqual(
+    { deeper: await found(join(dir, 'web'), join(dir, 'web', 'app.ts')), elsewhere: await found(root, join(dir, 'web', 'app.ts')), outside: await found(root, join(root, 'notes.txt')) },
+    { deeper: [join(dir, 'src', 'limits.ts'), join(dir, 'web', 'app.ts')], elsewhere: [join(dir, 'src', 'limits.ts'), join(dir, 'web', 'app.ts')], outside: [join(root, 'notes.txt')] },
+  );
+});
+
 // A file's links come through the viewer: what it imports, and what imports it
 test('links_Should_TellFilesImportsAndImporters', async (t) => {
   const { base, root } = await withServer(t);

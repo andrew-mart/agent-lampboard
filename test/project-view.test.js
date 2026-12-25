@@ -37,6 +37,8 @@ function projectOf(lines = [], transfer = {}) {
   const opened = [];
   /** @type {import('../public/model/project.js').SearchQuery[]} */
   const asked = [];
+  /** @type {import('../public/model/name-lookup.js').NamePlace[]} */
+  const lookedUp = [];
   /** The files uploaded, as [folder, the name saved under, existing]: the viewer takes them all, but one by a name
    *  there — told apart from it in no case, as on Windows — only to replace it. */
   /** @type {[string, string, 'keep' | 'replace'][]} */
@@ -60,6 +62,12 @@ function projectOf(lines = [], transfer = {}) {
     search: async (query) => {
       asked.push(query);
       return { ok: true, root: 'D:/dev/shop', matches: lines.filter((line) => line.text.toLowerCase().includes(query.text.toLowerCase())), more: false };
+    },
+    // looked up again, a name is found elsewhere: the file changed meanwhile
+    lookUp: async (place) => {
+      lookedUp.push(place);
+      const moved = { path: 'D:/dev/shop/src/app.ts', line: 9, column: 1, text: `function ${place.name}() {` };
+      return { ok: true, root: 'D:/dev/shop', definitions: [moved], implementations: [moved], uses: [], more: false };
     },
     openFile: (target) => opened.push(target),
     iconOf,
@@ -104,7 +112,7 @@ function projectOf(lines = [], transfer = {}) {
   };
   /** A button over the tree — the panel's head holds them — going by what is chosen in it. @param {string} selector */
   const action = (selector) => view.actions.querySelector(selector);
-  return { view, opened, asked, uploads, settle, tree, row, pick, transferShown, action, orders };
+  return { view, opened, asked, lookedUp, uploads, settle, tree, row, pick, transferShown, action, orders };
 }
 
 // The tree is listed by name, or — the clock over it pressed — by date modified, as the viewer lists them, the folders
@@ -495,30 +503,44 @@ test('projectOfFile_Should_TakeSessionsFolderHoldingFile_ElseFilesFolder', () =>
   );
 });
 
-// A name looked for from the editor: its definitions first, then its uses, each by file; the definitions are told back
-// for the panel to go to the one there is
-test('projectView_Should_ShowNamesDefinitionsBeforeItsUses', async () => {
-  const project = projectOf([
-    { path: 'D:/dev/shop/src/app.ts', line: 7, column: 3, text: '  allow(count);' },
-    { path: 'D:/dev/shop/src/limits.ts', line: 4, column: 17, text: 'export function allow(count: number): boolean {' },
-    { path: 'D:/dev/shop/src/limits.ts', line: 9, column: 10, text: '  return allow(count - 1);' },
-  ]);
+// A name looked up in the code shows where it is defined, then its uses, each by file — or first what implements it, when
+// that was asked. Read again, the list looks the name up again; a text typed over the name is searched for as text
+test('projectView_Should_ShowNamesDefinitionsBeforeItsUses_OrWhatImplementsItFirst', async () => {
+  const declared = { path: 'D:/dev/shop/src/store.ts', line: 2, column: 3, text: '  save(order: Order): Promise<void>;' };
+  const written = { path: 'D:/dev/shop/src/db.ts', line: 5, column: 9, text: '  async save(order: Order) {' };
+  const used = { path: 'D:/dev/shop/src/app.ts', line: 7, column: 9, text: '  store.save(order);' };
+  const project = projectOf([used]);
   await project.view.reload();
+  const place = { name: 'save', path: 'D:/dev/shop/src/app.ts', line: 7, owner: /** @type {const} */ ('other'), role: /** @type {const} */ ('any'), text: '' };
+  const found = { ok: /** @type {const} */ (true), root: 'D:/dev/shop/src', definitions: [declared, written], implementations: [written], uses: [used], more: false };
+  const sections = () =>
+    [...project.view.element.querySelectorAll('.project-section')].map((section) => [section.querySelector('.project-section-title')?.textContent, ...[...section.querySelectorAll('.project-match')].map((match) => match.getAttribute('title'))]);
 
-  const told = await project.view.searchFor({ text: 'allow', mode: 'text', caseSensitive: true, wholeWord: true }, { name: 'allow' });
-  const sections = [...project.view.element.querySelectorAll('.project-section')].map((section) => ({
-    title: section.querySelector('.project-section-title')?.textContent,
-    lines: [...section.querySelectorAll('.project-match')].map((match) => match.getAttribute('title')),
-  }));
+  project.view.showName({ place, intent: 'uses' }, found);
+  const uses = sections();
+  const files = [...project.view.element.querySelectorAll('.project-file-name')].map((file) => file.textContent);
+  project.view.showName({ place, intent: 'implementations' }, found);
+  const implementations = sections();
+  await project.view.reload();
+  const again = sections();
+  const field = project.view.element.querySelector('.project-query');
+  assert.ok(field instanceof window.HTMLInputElement);
+  const shown = { name: field.value, count: project.view.element.querySelector('.project-found')?.textContent };
+  field.value = 'store';
+  field.dispatchEvent(new window.Event('input'));
+  field.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+  await project.settle();
 
   assert.deepEqual(
-    { sections, told: told.map((match) => `${match.path}:${match.line}`) },
+    { uses, implementations, files, shown, again, lookedUp: project.lookedUp.map((one) => one.name), typed: { sections: sections(), found: project.view.element.querySelectorAll('.project-match').length } },
     {
-      sections: [
-        { title: 'Definition', lines: ['D:/dev/shop/src/limits.ts:4'] },
-        { title: 'Uses', lines: ['D:/dev/shop/src/app.ts:7', 'D:/dev/shop/src/limits.ts:9'] },
-      ],
-      told: ['D:/dev/shop/src/limits.ts:4'],
+      uses: [['Definitions', 'D:/dev/shop/src/store.ts:2', 'D:/dev/shop/src/db.ts:5'], ['Uses', 'D:/dev/shop/src/app.ts:7']],
+      implementations: [['Implementation', 'D:/dev/shop/src/db.ts:5'], ['Definition', 'D:/dev/shop/src/store.ts:2'], ['Uses', 'D:/dev/shop/src/app.ts:7']],
+      shown: { name: 'save', count: '1 match in 1 file' },
+      files: ['store.ts', 'db.ts', 'app.ts'],
+      again: [['Implementation', 'D:/dev/shop/src/app.ts:9'], ['Uses']],
+      lookedUp: ['save'],
+      typed: { sections: [], found: 1 },
     },
   );
 });
@@ -531,7 +553,11 @@ test('projectView_Should_ShowEachEntrysIcon', async () => {
   await project.settle();
   const icons = () => [...project.view.element.querySelectorAll('.file-icon')].map((icon) => icon.getAttribute('data-icon'));
   const tree = icons();
-  await project.view.searchFor({ text: 'limit', mode: 'text', caseSensitive: false, wholeWord: false });
+  const field = project.view.element.querySelector('.project-query');
+  assert.ok(field instanceof window.HTMLInputElement);
+  field.value = 'limit';
+  field.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+  await project.settle();
 
   const found = [...project.view.element.querySelectorAll('.project-results .file-icon')].map((icon) => icon.getAttribute('data-icon'));
 
@@ -556,6 +582,7 @@ function heldProject(folders) {
       }),
     order: { value: () => 'name', choose: () => undefined },
     search: async () => undefined,
+    lookUp: async () => undefined,
     openFile: () => undefined,
     iconOf,
     // nothing goes either way here

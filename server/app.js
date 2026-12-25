@@ -46,7 +46,7 @@ import { editorImports, editorModuleFile, editorModuleFiles, editorModulesPrefix
 import { createFileIcons, fileIconAnswer, fileIconsManifest, fileIconsPrefix } from './file-icons.js';
 import { createTextFile, fileAt, pinnableAt, readImageFile, readTextFile, saveTextFile, wholePath } from './files.js';
 import { fileLinks } from './links.js';
-import { createFolderDates, folderAt, listFolder, searchProject, searchTimeoutMs } from './project.js';
+import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from './project.js';
 import { createSentPrompts } from './sent-prompts.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from './transfer.js';
 import { readBranch, workTreeOf } from './git.js';
@@ -2439,7 +2439,8 @@ async function sendFolder(deps, url, response) {
 
 /**
  * A project's text searched, for the file panel.
- * @param {URL} url — ?root=<the project's folder>&q=<what>&mode=text|regex&case=1&word=1
+ * @param {URL} url — ?root=<the project's folder>&q=<what>&mode=text|regex&case=1&word=1, and &file=<a file> to search the
+ *   repository the file is in, if it is in one, in place of the folder
  * @param {http.ServerResponse} response
  */
 async function sendSearch(url, response) {
@@ -2449,7 +2450,9 @@ async function sendSearch(url, response) {
     return;
   }
   const query = { text, mode: url.searchParams.get('mode') === 'regex' ? /** @type {const} */ ('regex') : /** @type {const} */ ('text'), caseSensitive: url.searchParams.get('case') === '1', wholeWord: url.searchParams.get('word') === '1' };
-  const found = await searchProject(url.searchParams.get('root') ?? '', query, { home: homedir(), maxMatches: maxSearchMatches, timeoutMs: searchTimeoutMs });
+  const file = url.searchParams.get('file');
+  const repository = file === null ? undefined : await repositoryOf(file, { home: homedir() });
+  const found = await searchProject(repository ?? url.searchParams.get('root') ?? '', query, { home: homedir(), maxMatches: maxSearchMatches, timeoutMs: searchTimeoutMs });
   return sendJson(response, found, found.ok ? 200 : searchRefusalStatus[found.error]);
 }
 

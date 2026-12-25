@@ -17,7 +17,7 @@ test('markdownFileEditor_Should_EditFileInNotesEditor_SavedOnCtrlS', async () =>
   let text = '';
   const editor = await mountMarkdownFileEditor(
     host,
-    { text: '# Plan\n', path: 'D:/dev/shop/plan.md', line: undefined, onChange: () => void told.push('changed'), onSave: () => void told.push('save') },
+    { text: '# Plan\n', path: 'D:/dev/shop/plan.md', line: undefined, onChange: () => void told.push('changed'), onSave: () => void told.push('save'), onLook: () => undefined },
     {
       onOpen: () => undefined,
       mount: async (_host, options) => {

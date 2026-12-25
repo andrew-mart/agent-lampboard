@@ -4,8 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gitRepo } from '../test-support/git-repo.js';
 import { tempDir } from '../test-support/temp-dir.js';
-import { createFolderDates, listFolder, searchProject } from '../server/project.js';
+import { createFolderDates, listFolder, repositoryOf, searchProject } from '../server/project.js';
 
 const limits = { home: tmpdir(), maxEntries: 100, maxMatches: 100, timeoutMs: 20_000, order: /** @type {const} */ ('name'), dates: createFolderDates({ now: () => Date.now(), keptMs: 0, forgetMs: 0, maxFiles: 1000 }) };
 
@@ -189,4 +190,15 @@ test('searchProject_Should_SayThereMayBeMore_When_CutShortByItsTime', async () =
   const cut = await searchProject(root, { text: 'limit', mode: 'text', caseSensitive: false, wholeWord: false }, { ...limits, timeoutMs: 0 });
 
   assert.deepEqual(cut.ok && cut.more, true);
+});
+
+// A name in a file is looked for in the file's own repository, however deep in it the file is, by the path the file was
+// asked by; a file in no repository has none
+test('repositoryOf_Should_GiveTopOfFilesRepository_ByThePathAsked', async () => {
+  const { dir } = await gitRepo();
+  const deep = join(dir, 'src', 'orders');
+  await mkdir(deep, { recursive: true });
+  await writeFile(join(deep, 'save.ts'), 'export const save = 1;\n');
+
+  assert.deepEqual([await repositoryOf(join(deep, 'save.ts'), limits), await repositoryOf(join(tempDir('ccw-plain-'), 'notes.txt'), limits), await repositoryOf('notes.txt', limits)], [dir, undefined, undefined]);
 });

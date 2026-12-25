@@ -146,6 +146,8 @@ Type `/` to see commands for the current agent, such as `/model`, `/rewind` and 
 
 Click a path like `src/routes/orders.ts:42` to open the file at that line. **Branch changes** compares your branch with its base or another branch and includes commits, local edits and untracked files. **Blame** names who last changed each line, beside the code; press a name to see the commit: its message and what it changed in the file.
 
+In code, **Ctrl+click** a name (**⌘+click** on a Mac) to go to its definition, or right-click it for a menu: **Go to definition** (F12), **Go to implementations** (Ctrl+F12) and **Find uses** (Shift+F12). On a touch screen, select a word and the same buttons appear under the code. The back button returns to where you were. Names are looked up by searching the file's git repository, with no language server to install, so methods that share a name are listed together.
+
 ![An open Markdown specification with a Mermaid diagram beside the conversation](docs/file-panel.png)
 
 <details>

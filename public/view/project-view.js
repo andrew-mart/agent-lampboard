@@ -1,8 +1,8 @@
 // @ts-check
 // A session's project in the side panel: its folders as a tree — a folder opens in place, shown at once from what was
 // read ahead under the one opened before it, read again then and drawn anew if it changed — and its text searched, by text or pattern, case and whole word as asked; a match opens its file at its line, a file opens in
-// the panel. The search shows in place of the tree while there is something to search for. A name looked for from the
-// editor shows its definitions first, then its uses (definitions.js). A file downloads as it is, a folder as a zip;
+// the panel. The search shows in place of the tree while there is something to search for. A name looked up in a file's
+// code shows its definitions first, then its uses (name-lookup.js). A file downloads as it is, a folder as a zip;
 // files picked for a folder upload into it, the folder shown as it is then. Both stand over the tree — the panel puts
 // them in its head — and go by what is chosen in it — a folder clicked, the file shown: the download gives it, the
 // upload goes into the folder chosen or the one holding the file; with nothing chosen in the project, the project's own
@@ -13,7 +13,6 @@
 // progress told there: the page does not hold the file meanwhile, which a tablet's page could not keep for a big one.
 // The clock over the tree lists every folder in it by date modified, the latest first — the folders first still — or,
 // pressed again, by name; the page keeps the choice.
-import { isDefinition } from '../model/definitions.js';
 import { formatBytes } from '../model/format.js';
 import { builtFolders } from '../model/project.js';
 import { h } from './dom.js';
@@ -25,6 +24,10 @@ import { icon } from './icons.js';
  * @typedef {import('../model/project.js').FolderOrder} FolderOrder
  * @typedef {import('../model/project.js').SearchFound} SearchFound
  * @typedef {import('../model/project.js').Match} Match
+ * @typedef {import('../model/name-lookup.js').NameFound} NameFound
+ * @typedef {import('../model/name-lookup.js').NamePlace} NamePlace
+ * @typedef {{ place: NamePlace, intent: import('../model/name-lookup.js').NameIntent }} NameAsked — a name looked up in
+ *   the code, and what of it
  * @typedef {import('./file-links.js').FileTarget} FileTarget
  * @typedef {import('../model/project.js').UploadOutcome} UploadOutcome
  * @typedef {{ address: (path: string, kind: 'file' | 'folder') => string, upload: (folder: string, file: File, name: string, existing: 'keep' | 'replace', progress: (sent: number) => void) => Promise<UploadOutcome> }} Transfer
@@ -35,8 +38,8 @@ import { icon } from './icons.js';
  *   download; saved: the name it is saved under
  * @typedef {{ kind: 'upload', name: string, existing: 'keep' | 'replace' } | { kind: 'skip' }} UploadAnswer — what to do
  *   with a file whose name is there already
- * @typedef {{ root: string, listFolder: (path: string, order: FolderOrder) => Promise<FolderListing | undefined>, search: (query: SearchQuery) => Promise<SearchFound | undefined>, openFile: (target: FileTarget) => void, iconOf: import('./file-icons.js').IconOf, transfer: Transfer, order: { value: () => FolderOrder, choose: (order: FolderOrder) => void } }} ProjectSource
- *   — root: the project's folder, the session's; openFile: a file into the panel, at a line or not; iconOf: a file's or
+ * @typedef {{ root: string, listFolder: (path: string, order: FolderOrder) => Promise<FolderListing | undefined>, search: (query: SearchQuery) => Promise<SearchFound | undefined>, lookUp: (place: NamePlace) => Promise<NameFound | undefined>, openFile: (target: FileTarget) => void, iconOf: import('./file-icons.js').IconOf, transfer: Transfer, order: { value: () => FolderOrder, choose: (order: FolderOrder) => void } }} ProjectSource
+ *   — root: the project's folder, the session's; lookUp: a name in a file's code, in its project; openFile: a file into the panel, at a line or not; iconOf: a file's or
  *   folder's icon; transfer: its files downloaded and uploaded; order: how the tree is listed, as the page keeps it
  */
 
@@ -65,13 +68,12 @@ const aheadFolders = 40;
 /**
  * @param {ProjectSource} source
  * @param {() => void} [onChosen] what is chosen in the tree changed: a folder clicked, a file shown
- * @returns {{ element: HTMLElement, actions: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined, searchFor: (query: SearchQuery, how?: { name?: string }) => Promise<Match[]>, select: (path: string) => void, chosen: () => { path: string, kind: 'folder' | 'file' } }}
+ * @returns {{ element: HTMLElement, actions: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined, showName: (asked: NameAsked, found: NameFound) => void, select: (path: string) => void, chosen: () => { path: string, kind: 'folder' | 'file' } }}
  *   — actions: the download and the upload, to stand over the tree; reload: the tree read again, and the search done again; summary: the project's folder, for the panel's header;
- *   searchFor: a search asked from elsewhere — a name, the editor's word under the cursor: its definitions found come
- *   back; select: the file shown beside the tree, marked in it; chosen: what is chosen in the project — a folder
+ *   showName: a name looked up in a file's code, in place of a search's matches — where it is defined and used; select: the file shown beside the tree, marked in it; chosen: what is chosen in the project — a folder
  *   clicked, the file shown — else the project's folder
  */
-export function createProjectView({ root, listFolder, search, openFile, iconOf, transfer, order }, onChosen = () => undefined) {
+export function createProjectView({ root, listFolder, search, lookUp, openFile, iconOf, transfer, order }, onChosen = () => undefined) {
   const separator = root.includes('\\') ? '\\' : '/';
   const field = h('input', { className: 'project-query', attrs: { type: 'search', placeholder: 'Search the project', 'aria-label': 'Search the project', enterkeyhint: 'search', autocomplete: 'off', spellcheck: 'false' } });
   const caseToggle = toggle('Aa', 'Match case');
@@ -105,9 +107,9 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
   let searches = 0;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let typing;
-  /** The name the search is for, asked from the editor: its definitions show first. A search typed is for text. */
-  /** @type {string | undefined} */
-  let name;
+  /** The name shown in place of a search's matches, looked up in a file's code. A search typed is for text. */
+  /** @type {NameAsked | undefined} */
+  let named;
   /** What is chosen in the tree — a folder clicked, the file shown beside it — marked there. */
   /** @type {{ path: string, kind: 'folder' | 'file' } | undefined} */
   let selected;
@@ -388,51 +390,55 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
 
   /** @returns {SearchQuery} */
   const query = () => ({ text: field.value, mode: pressed(patternToggle) ? 'regex' : 'text', caseSensitive: pressed(caseToggle), wholeWord: pressed(wordToggle) });
-  /** @returns {Promise<Match[]>} — the definitions of the name searched for, if any */
+  /** What is searched for — a text, or the name shown — searched for again. */
   const runSearch = async () => {
     clearTimeout(typing);
     const asked = query();
     const turn = ++searches;
     tree.hidden = asked.text !== '';
     results.hidden = asked.text === '';
-    if (asked.text === '') return [];
-    results.replaceChildren(h('div', { className: 'project-note', text: 'Searching…' }));
-    const found = await search(asked);
-    if (turn !== searches) return [];
-    if (found === undefined || !found.ok) {
-      results.replaceChildren(h('div', { className: 'project-note', text: found === undefined ? 'Could not search: the viewer did not answer.' : refusals[found.error] ?? '' }));
-      return [];
-    }
-    const marker = markerOf(asked);
-    const head = h('div', { className: 'project-found', text: countOf(found) });
-    if (name === undefined) {
-      results.replaceChildren(head, ...filesOf(found.matches, marker));
-      return [];
-    }
-    const named = name;
-    const definitions = found.matches.filter((match) => isDefinition(named, match.text));
-    const uses = found.matches.filter((match) => !definitions.includes(match));
-    results.replaceChildren(
-      head,
-      section(definitions.length > 1 ? 'Definitions' : 'Definition', definitions.length === 0 ? [h('div', { className: 'project-note', text: 'None in the project: the name may come from a library, or be defined in a way not recognised.' })] : filesOf(definitions, marker)),
-      section('Uses', uses.length === 0 ? [h('div', { className: 'project-note', text: 'None.' })] : filesOf(uses, marker)),
-    );
-    return definitions;
+    if (asked.text === '') return;
+    results.replaceChildren(noteRow('Searching…'));
+    const name = named;
+    const show = name === undefined ? drawMatches(await search(asked)) : drawName(name, await lookUp(name.place));
+    if (turn === searches) results.replaceChildren(...show);
+  };
+  /** @param {SearchFound | undefined} found @returns {HTMLElement[]} */
+  const drawMatches = (found) => (found?.ok === true ? [foundRow(found.matches, found.more), ...filesOf(found.root, found.matches, markerOf(query()))] : [refusalRow(found)]);
+  /**
+   * Where a name is defined, then where it is used — after what implements it, when that was asked.
+   * @param {NameAsked} asked
+   * @param {NameFound | undefined} found
+   * @returns {HTMLElement[]}
+   */
+  const drawName = ({ intent }, found) => {
+    if (found?.ok !== true) return [refusalRow(found)];
+    const marker = markerOf(query());
+    const first = intent === 'implementations' ? found.implementations : [];
+    const definitions = found.definitions.filter((match) => !first.includes(match));
+    const uses = found.uses.filter((match) => !first.includes(match));
+    return [
+      foundRow([...found.definitions, ...found.uses], found.more),
+      ...(first.length === 0 ? [] : [section(first.length > 1 ? 'Implementations' : 'Implementation', filesOf(found.root, first, marker))]),
+      ...(first.length > 0 && definitions.length === 0 ? [] : [section(definitions.length > 1 ? 'Definitions' : 'Definition', definitions.length === 0 ? [noteRow(noDefinition)] : filesOf(found.root, definitions, marker))]),
+      section('Uses', uses.length === 0 ? [noteRow('None.')] : filesOf(found.root, uses, marker)),
+    ];
   };
 
   /**
    * Matches by file, each file's name opening it, each match opening its file at its line.
+   * @param {string} from — the folder searched: the files are told by their paths from it
    * @param {readonly Match[]} matches
    * @param {RegExp | undefined} marker
    * @returns {HTMLElement[]}
    */
-  const filesOf = (matches, marker) => {
+  const filesOf = (from, matches, marker) => {
     /** @type {Map<string, Match[]>} */
     const byFile = new Map();
     for (const match of matches) byFile.set(match.path, [...(byFile.get(match.path) ?? []), match]);
     const files = [...byFile].map(([path, matches]) =>
       h('section', { className: 'project-file' }, [
-        h('button', { className: 'project-file-name', title: path, attrs: { type: 'button' } }, [iconOf(path.split(/[\\/]/).pop() ?? path, 'file', false), relativeTo(root, path)]),
+        h('button', { className: 'project-file-name', title: path, attrs: { type: 'button' } }, [iconOf(path.split(/[\\/]/).pop() ?? path, 'file', false), relativeTo(from, path)]),
         ...matches.map((match) => {
           const line = h('button', { className: 'project-match', title: `${path}:${match.line}`, attrs: { type: 'button' } }, [h('span', { className: 'project-line', text: String(match.line) }), lineWithMatch(match.text, marker)]);
           line.addEventListener('click', () => openFile({ path, line: match.line, endLine: undefined }));
@@ -447,7 +453,7 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
   };
 
   field.addEventListener('input', () => {
-    name = undefined;
+    named = undefined;
     clearTimeout(typing);
     typing = setTimeout(() => void runSearch(), typingMs);
   });
@@ -456,7 +462,7 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
   });
   for (const button of [caseToggle, wordToggle, patternToggle]) {
     button.addEventListener('click', () => {
-      name = undefined;
+      named = undefined;
       button.setAttribute('aria-pressed', String(!pressed(button)));
       void runSearch();
     });
@@ -489,26 +495,44 @@ export function createProjectView({ root, listFolder, search, openFile, iconOf, 
       selected = { path, kind: 'file' };
       markChosen();
     },
-    searchFor: (asked, how = {}) => {
-      name = how.name;
-      field.value = asked.text;
-      caseToggle.setAttribute('aria-pressed', String(asked.caseSensitive));
-      wordToggle.setAttribute('aria-pressed', String(asked.wholeWord));
-      patternToggle.setAttribute('aria-pressed', String(asked.mode === 'regex'));
-      return runSearch();
+    showName: (asked, found) => {
+      clearTimeout(typing);
+      searches++;
+      named = asked;
+      field.value = asked.place.name;
+      caseToggle.setAttribute('aria-pressed', 'true');
+      wordToggle.setAttribute('aria-pressed', 'true');
+      patternToggle.setAttribute('aria-pressed', 'false');
+      tree.hidden = true;
+      results.hidden = false;
+      results.replaceChildren(...drawName(asked, found));
     },
   };
 }
 
+/** Said where a name's definition would be. */
+const noDefinition = 'None in the project: the name may come from a library, or be defined in a way not recognised.';
+
+/** @param {string} text @returns {HTMLElement} */
+function noteRow(text) {
+  return h('div', { className: 'project-note', text });
+}
+
+/** Why there are no matches to show. @param {Extract<SearchFound, { ok: false }> | undefined} found @returns {HTMLElement} */
+function refusalRow(found) {
+  return noteRow(found === undefined ? 'Could not search: the viewer did not answer.' : (refusals[found.error] ?? ''));
+}
+
 /**
  * How many matches, in how many files — and whether the search stopped short of them all.
- * @param {Extract<SearchFound, { ok: true }>} found
+ * @param {readonly Match[]} matches
+ * @param {boolean} more
+ * @returns {HTMLElement}
  */
-function countOf(found) {
-  const files = new Set(found.matches.map((match) => match.path)).size;
-  const counted = `${found.matches.length} ${found.matches.length === 1 ? 'match' : 'matches'} in ${files} ${files === 1 ? 'file' : 'files'}`;
-  if (found.matches.length === 0) return 'Nothing found';
-  return found.more ? `${counted} — the first ones; there are more` : counted;
+function foundRow(matches, more) {
+  const files = new Set(matches.map((match) => match.path)).size;
+  const counted = `${matches.length} ${matches.length === 1 ? 'match' : 'matches'} in ${files} ${files === 1 ? 'file' : 'files'}`;
+  return h('div', { className: 'project-found', text: matches.length === 0 ? 'Nothing found' : more ? `${counted} — the first ones; there are more` : counted });
 }
 
 /**
@@ -529,7 +553,7 @@ function section(title, content) {
 function markerOf(asked) {
   const body = asked.mode === 'regex' ? asked.text : asked.text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   try {
-    return new RegExp(asked.wholeWord ? `\\b(?:${body})\\b` : body, asked.caseSensitive ? 'g' : 'gi');
+    return new RegExp(asked.wholeWord ? `(?<!\\w)(?:${body})(?!\\w)` : body, asked.caseSensitive ? 'g' : 'gi');
   } catch {
     return undefined;
   }

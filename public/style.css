@@ -8907,6 +8907,134 @@ a.file-link:hover {
   color: var(--accent);
 }
 
+/* ---------- Names in the code, gone from to where they are defined and used (code-names.js) ---------- */
+
+/* the name under the mouse while Ctrl is held, or the one a menu is of */
+::highlight(code-name) {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.panel-body.name-lit .fv-code > code {
+  cursor: pointer;
+}
+
+/* a menu under the pointer (context-menu.js), over the panel — a phone's sheet too */
+.context-menu {
+  position: fixed;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 230px;
+  max-width: calc(100vw - 16px);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+}
+
+.context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13.5px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.context-menu-item:hover,
+.context-menu-item:focus {
+  background: var(--bg-hover);
+  color: var(--text);
+  outline: none;
+}
+
+.context-menu-item svg {
+  width: 16px;
+  height: 16px;
+}
+
+.context-menu-name {
+  flex: 1;
+}
+
+.context-menu-key {
+  margin-left: 18px;
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12px;
+}
+
+.context-menu-line {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--border);
+}
+
+/* the same for a word selected by a finger, under the code */
+.names-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elev);
+  /* a tap on a button leaves the word selected */
+  user-select: none;
+}
+
+.names-bar[hidden] {
+  display: none;
+}
+
+.names-bar-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font: 12.5px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.names-bar-way {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.names-bar-way svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* a phone's narrow panel: the word beside three names of buttons leaves no room for their icons */
+@container panel-main (max-width: 560px) {
+  .names-bar-way .icon {
+    display: none;
+  }
+}
+
 /* ---------- Who last changed each line, beside the code (file-blame.js) ---------- */
 
 /* a column left of the numbers. The lines one commit changed last are one piece as tall as they are — a row of the code

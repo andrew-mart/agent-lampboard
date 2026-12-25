@@ -11,6 +11,7 @@ import { EditorSelection, EditorState } from '@codemirror/state';
 import { crosshairCursor, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, rectangularSelection } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { languageOfPath } from '../model/code-language.js';
+import { nameAt, nameBetween } from '../model/code-name.js';
 import { languageSupport } from './language-support.js';
 
 /**
@@ -61,8 +62,10 @@ const viewerTheme = EditorView.theme({
  * @param {EditorOptions} options
  * @returns {Promise<CodeEditor>}
  */
-export async function createCodeEditor(host, { text, path, line, onChange, onSave }) {
+export async function createCodeEditor(host, { text, path, line, onChange, onSave, onLook }) {
   const language = languageOfPath(path);
+  /** @param {import('../model/name-lookup.js').NameIntent} intent */
+  const looking = (intent) => () => (onLook(intent), true);
   const extensions = [
     lineNumbers(),
     highlightActiveLineGutter(),
@@ -82,7 +85,20 @@ export async function createCodeEditor(host, { text, path, line, onChange, onSav
     highlightActiveLine(),
     highlightSelectionMatches(),
     EditorView.lineWrapping,
-    keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (onSave(), true) }, ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
+    // Ctrl and a click — ⌘ on a Mac — go to a name's definition; another cursor is Alt's
+    EditorView.clickAddsSelectionRange.of((event) => event.altKey),
+    EditorView.domEventHandlers({
+      mousedown: (event, view) => {
+        if (event.button !== 0 || !(/Mac/.test(navigator.platform) ? event.metaKey : event.ctrlKey)) return false;
+        const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
+        if (at === null || nameAt(view.state.doc.toString(), at) === undefined) return false;
+        event.preventDefault();
+        view.dispatch({ selection: EditorSelection.cursor(at) });
+        onLook('definition');
+        return true;
+      },
+    }),
+    keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (onSave(), true) }, { key: 'F12', run: looking('definition'), shift: looking('uses') }, { key: 'Mod-F12', run: looking('implementations') }, ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
     // a file of CRLF lines keeps them: the editor joins its lines with what split them
     ...(text.includes('\r\n') ? [EditorState.lineSeparator.of('\r\n')] : []),
     EditorView.updateListener.of((update) => {
@@ -101,13 +117,16 @@ export async function createCodeEditor(host, { text, path, line, onChange, onSav
     // joined with the file's own line breaks: the document's toString joins with LF always
     text: () => view.state.sliceDoc(),
     replace: (next) => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } }),
-    wordAtCursor: () => {
+    nameAtCursor: () => {
       const { from, to, head } = view.state.selection.main;
+      // its line breaks one sign each, as the cursor's place counts them
+      const shown = view.state.doc.toString();
+      const selected = shown.slice(from, to);
+      const word = selected.trim();
       // what is selected, on one line; else the word the cursor is in
-      const selected = from === to ? undefined : view.state.sliceDoc(from, to).trim();
-      if (selected !== undefined && selected !== '' && !selected.includes('\n')) return selected;
-      const word = view.state.wordAt(head);
-      return word === null ? undefined : view.state.sliceDoc(word.from, word.to);
+      if (word === '' || word.includes('\n')) return nameAt(shown, head);
+      const start = from + selected.indexOf(word);
+      return nameBetween(shown, start, start + word.length);
     },
     search: () => void openSearchPanel(view),
     undo: () => void undo(view),

@@ -5,10 +5,11 @@ import { JSDOM } from 'jsdom';
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
 const { createFileEditor } = await import('../public/view/file-editor.js');
+const { nameAt } = await import('../public/model/code-name.js');
 
 /**
- * @typedef {{ text: string, line: number | undefined, typed: (text: string) => void }} FakeEditor — typed: as the user
- *   types the whole text over
+ * @typedef {{ text: string, line: number | undefined, typed: (text: string) => void, look: (intent: import('../public/model/name-lookup.js').NameIntent) => void }} FakeEditor
+ *   — typed: as the user types the whole text over; look: as the editor's own key does
  */
 
 /** What the notes' switch says it does, as the page names it, by the editor chosen now. */
@@ -35,9 +36,9 @@ function editing(files, { writes, tools } = { writes: (same) => same, tools: 'co
   let editor;
   /** Every editor made, and whether it was let go of. @type {{ text: string, disposed: boolean }[]} */
   const madeEditors = [];
-  /** The word at the editor's cursor. @type {string | undefined} */
-  let word;
-  /** The names looked for in the project: what for, the name, the file. @type {string[][]} */
+  /** The editor's cursor, in its text. */
+  let cursor = 0;
+  /** The names looked up in the project: what for, and where each stands. @type {unknown[][]} */
   const named = [];
   /** @param {unknown} body @param {number} [status] */
   const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -57,7 +58,7 @@ function editing(files, { writes, tools } = { writes: (same) => same, tools: 'co
     return reply({ ok: true, version: `v${file.version + 1}` });
   };
   const files_ = createFileEditor({
-    onName: (intent, name, path) => named.push([intent, name, path]),
+    onName: (intent, place) => named.push([intent, place]),
     notesEngine: {
       title: () => switchTitles[notes],
       switch: () => {
@@ -66,11 +67,12 @@ function editing(files, { writes, tools } = { writes: (same) => same, tools: 'co
       },
     },
     fetchFile,
-    makeEditor: async (_host, { text, line, onChange }) => {
+    makeEditor: async (_host, { text, line, onChange, onLook }) => {
       madeIn.push(notes);
       const made = {
         text: writes(text, notes),
         line,
+        look: onLook,
         /** @param {string} typed */
         typed: (typed) => {
           made.text = typed;
@@ -80,7 +82,7 @@ function editing(files, { writes, tools } = { writes: (same) => same, tools: 'co
       editor = made;
       const kept = { text, disposed: false };
       madeEditors.push(kept);
-      return { tools, text: () => made.text, replace: (value) => (made.text = value), wordAtCursor: () => word, search: () => undefined, undo: () => undefined, redo: () => undefined, focus: () => undefined, dispose: () => (kept.disposed = true) };
+      return { tools, text: () => made.text, replace: (value) => (made.text = value), nameAtCursor: () => nameAt(made.text, cursor), search: () => undefined, undo: () => undefined, redo: () => undefined, focus: () => undefined, dispose: () => (kept.disposed = true) };
     },
   });
   document.body.replaceChildren(files_.element);
@@ -93,9 +95,10 @@ function editing(files, { writes, tools } = { writes: (same) => same, tools: 'co
   const status = () => files_.element.querySelector('.code-edit-status')?.textContent ?? '';
   /** Lets the page's promises settle. */
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-  /** @param {string | undefined} at */
-  const cursorOn = (at) => {
-    word = at;
+  /** The cursor put into a word, or — with none — at the text's end. @param {string | undefined} word */
+  const cursorOn = (word) => {
+    const text = editor?.text ?? '';
+    cursor = word === undefined ? text.length : text.indexOf(word) + 1;
   };
   return { files: files_, disk, saves, editor: () => editor, editors: () => madeEditors, madeIn, press, status, settle, named, cursorOn };
 }
@@ -190,7 +193,7 @@ test('fileEditor_Should_LeaveCodesToolsOut_ForProse_AndOfferNotesEditorsSwitch',
 
   assert.deepEqual(
     { code: tools(code), prose: tools(prose) },
-    { code: ['Save (Ctrl+S)', 'Undo', 'Redo', 'Find and replace (Ctrl+F)', 'Go to definition', 'Find uses'], prose: ['Save (Ctrl+S)', 'Undo', 'Redo', 'Edit notes as blocks, as Notion does (Milkdown)'] },
+    { code: ['Save (Ctrl+S)', 'Undo', 'Redo', 'Find and replace (Ctrl+F)', 'Go to definition (F12)', 'Go to implementations (Ctrl+F12)', 'Find uses (Shift+F12)'], prose: ['Save (Ctrl+S)', 'Undo', 'Redo', 'Edit notes as blocks, as Notion does (Milkdown)'] },
   );
 });
 
@@ -241,22 +244,33 @@ test('fileEditor_Should_KeepUnsavedChanges_When_LeftForAnotherFile', async () =>
   );
 });
 
-// A name in the file — the word at the cursor — is looked for in the project: its definition gone to, or its uses
-// found; with no name at the cursor the editor says where to put it
+// A name in the file — the word at the cursor — is looked up in the project, by a button or by the editor's own key, as it
+// stands in the text typed so far; with no name at the cursor the editor says where to put it
 test('fileEditor_Should_LookForNameAtCursor_InProject', async () => {
   const page = editing({ 'D:/dev/shop/limits.ts': 'export const perSecond = 10;\n' });
   const files = page.files;
   await files.open({ path: 'D:/dev/shop/limits.ts', line: undefined, endLine: undefined });
+  const text = '// Limits\nexport const perSecond = limits.read();\n';
+  page.editor()?.typed(text);
 
   page.cursorOn('perSecond');
-  page.press('Go to definition');
-  page.press('Find uses');
+  page.press('Go to definition (F12)');
+  page.press('Find uses (Shift+F12)');
+  page.cursorOn('read');
+  page.editor()?.look('implementations');
   page.cursorOn(undefined);
-  page.press('Find uses');
+  page.press('Find uses (Shift+F12)');
 
   assert.deepEqual(
     { asked: page.named, said: files.element.querySelector('.code-edit-note span')?.textContent },
-    { asked: [['definition', 'perSecond', 'D:/dev/shop/limits.ts'], ['uses', 'perSecond', 'D:/dev/shop/limits.ts']], said: 'Put the cursor on a name first.' },
+    {
+      asked: [
+        ['definition', { name: 'perSecond', path: 'D:/dev/shop/limits.ts', line: 2, owner: 'own', role: 'any', text }],
+        ['uses', { name: 'perSecond', path: 'D:/dev/shop/limits.ts', line: 2, owner: 'own', role: 'any', text }],
+        ['implementations', { name: 'read', path: 'D:/dev/shop/limits.ts', line: 2, owner: 'other', role: 'any', text }],
+      ],
+      said: 'Put the cursor on a name first.',
+    },
   );
 });
 
