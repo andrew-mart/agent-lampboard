@@ -84,9 +84,9 @@ export function createDialogCard({ asker, answer }) {
     made.classList.toggle('current', option.current);
     // the terminal's cursor on it: lit again once one's own words no longer take Enter
     made.dataset.current = String(option.current);
-    // an answer of several ticked with Space, as agy ticks them; in a picker one gone to, its levels shown under it — agy
+    // an answer of several ticked with Space, as agy ticks them, or where a digit would tick none; in a picker one gone to, its levels shown under it — agy
     // shows a choice's default there, not the one in use — the one under the cursor picked; any other picked
-    made.addEventListener('click', () => send(dialog.toggles !== undefined && option.checked !== undefined ? [...arrowsTo(dialog, option), { key: 'space' }] : dialog.picker !== undefined && dialog.sessionOnly !== true ? (option.current ? [{ key: 'enter' }] : arrowsTo(dialog, option)) : dialog.previews ? walkTo(dialog, option) : [{ key: digitOf(option.key) }]));
+    made.addEventListener('click', () => send(option.checked !== undefined && (dialog.toggles !== undefined || !cursorOnAnswer(dialog)) ? [...arrowsTo(dialog, option), { key: 'space' }] : dialog.picker !== undefined && dialog.sessionOnly !== true ? (option.current ? [{ key: 'enter' }] : arrowsTo(dialog, option)) : dialog.previews ? walkTo(dialog, option) : [{ key: digitOf(option.key) }]));
     return made;
   };
 
@@ -199,7 +199,9 @@ export function createDialogCard({ asker, answer }) {
           dialog.options.flatMap((option) => [ownWords.test(option.label) ? ownAnswer(option, dialog) : choice(option, dialog), ...(option.current ? levelsOf(dialog.picker, 'enter') : [])]),
         ),
         h('div', { className: 'dialog-nav' }, dialog.asyncQuestion !== undefined ? questionButtons(dialog.asyncQuestion) : [
-          ...(dialog.tabs ? [button('← Previous', [{ key: 'left' }], 'dialog-nav-button'), button('Next →', [{ key: 'right' }], 'dialog-nav-button')] : []),
+          ...(dialog.tabs ? [button('← Previous', previousSteps(dialog), 'dialog-nav-button'), button('Next →', nextSteps(dialog), 'dialog-nav-button')] : []),
+          // one question of several answers, no tab to go to: with none ticked its Submit would open an empty review
+          ...(!dialog.tabs && dialog.goesOn !== undefined && dialog.options.some((option) => option.checked) ? [button(dialog.goesOn, goOnSteps(dialog), 'dialog-nav-button dialog-use')] : []),
           // the answers ticked sent, as Enter does there
           ...(dialog.toggles === undefined ? [] : [button(`${dialog.toggles.enter} (Enter)`, [{ key: 'enter' }], 'dialog-nav-button dialog-use')]),
           button(dialog.goesBack === true ? 'Back (Esc)' : 'Cancel (Esc)', [{ key: 'esc' }], 'dialog-nav-button dialog-cancel'),
@@ -272,14 +274,71 @@ function levelSteps(picker, at) {
 }
 
 /**
- * The arrows from the answer under the cursor to the one wanted: down or up a list, right or left along a row.
+ * Whether the terminal's cursor is on an answer where digits tick and ← and → go between questions: in a question of
+ * several answers not in one's own words, the last with a box, nor on the row under them.
  * @param {import('../model/dialog.js').Dialog} dialog
- * @param {import('../model/dialog.js').DialogOption} option
+ */
+function cursorOnAnswer(dialog) {
+  const current = dialog.options.find((option) => option.current);
+  return dialog.goesOn === undefined || (current !== undefined && current !== dialog.options.findLast((option) => option.checked !== undefined));
+}
+
+/**
+ * The keys to the question before.
+ * @param {import('../model/dialog.js').Dialog} dialog
  * @returns {import('../model/dialog.js').DialogStep[]}
  */
+function previousSteps(dialog) {
+  const [first] = dialog.options;
+  return [...(cursorOnAnswer(dialog) || first === undefined ? [] : arrowsTo(dialog, first)), { key: 'left' }];
+}
+
+/**
+ * The keys to the next question.
+ * @param {import('../model/dialog.js').Dialog} dialog
+ * @returns {import('../model/dialog.js').DialogStep[]}
+ */
+function nextSteps(dialog) {
+  return cursorOnAnswer(dialog) ? [{ key: 'right' }] : goOnSteps(dialog);
+}
+
+/**
+ * The arrows to the row under the answers of a question of several, and Enter on it.
+ * @param {import('../model/dialog.js').Dialog} dialog
+ * @returns {import('../model/dialog.js').DialogStep[]}
+ */
+function goOnSteps(dialog) {
+  return [...arrowsAlong(dialog, rowGoingOn(dialog)), { key: 'enter' }];
+}
+
+/**
+ * Where the row that goes on stands down the answers: under those with boxes.
+ * @param {import('../model/dialog.js').Dialog} dialog
+ */
+function rowGoingOn(dialog) {
+  return dialog.options.filter((option) => option.checked !== undefined).length;
+}
+
+/**
+ * The arrows from the answer under the cursor to the one wanted.
+ * @param {import('../model/dialog.js').Dialog} dialog
+ * @param {import('../model/dialog.js').DialogOption} option
+ */
 function arrowsTo(dialog, option) {
-  const from = Math.max(0, dialog.options.findIndex((known) => known.current));
-  const moves = dialog.options.indexOf(option) - from;
+  return arrowsAlong(dialog, dialog.options.indexOf(option));
+}
+
+/**
+ * The arrows from the cursor — on none of the answers, it is on the row that goes on, or not told — to a place among
+ * them: down or up a list, right or left along a row.
+ * @param {import('../model/dialog.js').Dialog} dialog
+ * @param {number} to
+ * @returns {import('../model/dialog.js').DialogStep[]}
+ */
+function arrowsAlong(dialog, to) {
+  const current = dialog.options.findIndex((known) => known.current);
+  const from = current >= 0 ? current : dialog.goesOn === undefined ? 0 : rowGoingOn(dialog);
+  const moves = to - from;
   const [ahead, back] = dialog.sideways === true ? /** @type {const} */ (['right', 'left']) : /** @type {const} */ (['down', 'up']);
   /** @type {import('../model/dialog.js').DialogStep} */
   const step = { key: moves > 0 ? ahead : back };

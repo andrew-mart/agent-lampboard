@@ -239,6 +239,60 @@ test('dialogCard_Should_GoBetweenQuestions_CancelThem_And_HideWhenNothingIsAsked
   assert.deepEqual({ answers, hidden: card.element.hidden }, { answers: [[{ key: 'right' }], [{ key: 'left' }], [{ key: 'esc' }]], hidden: true });
 });
 
+/**
+ * A question of several answers as Claude Code 2.1.358 draws it, read off the terminal and told to the page.
+ * @param {string} header @param {readonly string[]} answers — the last of them the row that goes on
+ */
+const sizesUnder = (header, answers) => parseDialog(choiceDialog(['❯ Ask me', '─'.repeat(40), `  ${header}`, '', '  Which sizes?', ...answers, '', '  ↑/↓ to navigate · esc to cancel'].join('\n')));
+
+// With the terminal's cursor in one's own words or on the row under the answers, ← and → go to no other question and a
+// digit ticks nothing: the page goes on by that row, and to an answer with the arrows before it goes back or ticks one
+test('dialogCard_Should_ReachQuestionsAndAnswers_WhereverTheCursorIs', async () => {
+  const { card, answers, press } = cardAboveBox();
+  const header = 'Ask  Colour ✔   Sizes   Submit';
+  const places = {
+    answer: ['  ❯ 1. [ ] Small', '    2. [ ] Large', '    3. [ ] Type something else', '       Next'],
+    ownWords: ['    1. [ ] Small', '    2. [ ] Large', '  ❯ 3. [✔] Medium', '       Next'],
+    row: ['    1. [ ] Small', '    2. [ ] Large', '    3. [ ] Type something else', '  ❯    Next'],
+  };
+
+  for (const place of Object.values(places)) {
+    card.show(sizesUnder(header, place));
+    for (const name of ['Next', 'Previous', 'Large']) {
+      press(name);
+      await settled();
+    }
+  }
+
+  assert.deepEqual(answers.map((steps) => steps.map((step) => ('key' in step ? step.key : step.text)).join(' ')), [
+    'right',
+    'left',
+    '2',
+    'down enter',
+    'up up left',
+    'up space',
+    'enter',
+    'up up up left',
+    'up up space',
+  ]);
+});
+
+// One question alone has no tabs to go to: its answers are sent by its Submit, once one is ticked — with none, Claude
+// Code would go to a review with nothing in it
+test('dialogCard_Should_SubmitOneQuestionOfSeveralAnswers_OnceOneIsTicked', async () => {
+  const { card, answers, press } = cardAboveBox();
+  const navigation = () => [...card.element.querySelectorAll('.dialog-nav button')].map((button) => button.textContent);
+
+  card.show(sizesUnder('Ask · Sizes', ['  ❯ 1. [ ] Small', '    2. [ ] Type something else', '       Submit']));
+  const noneTicked = navigation();
+  card.show(sizesUnder('Ask · Sizes', ['  ❯ 1. [✔] Small', '    2. [ ] Type something else', '       Submit']));
+  const ticked = navigation();
+  press('Submit');
+  await settled();
+
+  assert.deepEqual({ noneTicked, ticked, answers }, { noneTicked: ['Cancel (Esc)'], ticked: ['Submit', 'Cancel (Esc)'], answers: [[{ key: 'down' }, { key: 'down' }, { key: 'enter' }]] });
+});
+
 // Beside previews a digit picks nothing: the answer is gone to with the arrows from the one under the cursor, then Enter
 test('dialogCard_Should_AnswerWithArrowsAndEnter_BesidePreviews', async () => {
   const { card, answers, press } = cardAboveBox();

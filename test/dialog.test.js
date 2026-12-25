@@ -79,6 +79,7 @@ test('choiceDialog_Should_ReadQuestionAndItsChoices_AsClaudeCodeDrawsThem', () =
       ],
       tabs: true,
       previews: false,
+      goesOn: 'Submit',
     },
     {
       lines: ['←  ☒ Colour  ☒ Sizes  ✔ Submit  →', 'Review your answers', '● Which colour do you prefer?', '→ Green', 'Ready to submit your answers?'],
@@ -89,6 +90,26 @@ test('choiceDialog_Should_ReadQuestionAndItsChoices_AsClaudeCodeDrawsThem', () =
       tabs: true,
       previews: false,
     },
+  ]);
+});
+
+// Claude Code 2.1.358 draws several questions as tabs with no arrows beside them — "Ask  Sizes   Finish   Submit" — and
+// one alone under "Ask · Sizes". Under the answers of a question of several stands a row of its own, Next or Submit: it
+// is no answer's description, and with the cursor on it the answers are still the question's
+test('choiceDialog_Should_ReadQuestionsInTabs_And_TheRowUnderAnswersThatGoesOn', () => {
+  /** @param {string} header @param {readonly string[]} answers @param {string} row */
+  const several = (header, answers, row) => choiceDialog([...above, rule, `  ${header}`, '', '  Which sizes?', ...answers, row, '', '  ↑/↓ to navigate · esc to cancel', ''].join('\n'));
+  const small = { key: '1', label: 'Small', detail: 'Fits a pocket', checked: true, current: true };
+  const own = { key: '2', label: 'Type something else', detail: undefined, checked: false, current: false };
+
+  const dialogs = [
+    several('Ask  Sizes ✔   Finish   Submit', ['  ❯ 1. [✔] Small', '           Fits a pocket', '    2. [ ] Type something else'], '       Next'),
+    several('Ask · Sizes', ['    1. [✔] Small', '           Fits a pocket', '    2. [ ] Type something else'], '  ❯    Submit'),
+  ];
+
+  assert.deepEqual(dialogs, [
+    { lines: ['Ask  Sizes ✔   Finish   Submit', 'Which sizes?'], options: [small, own], tabs: true, previews: false, goesOn: 'Next' },
+    { lines: ['Ask · Sizes', 'Which sizes?'], options: [{ ...small, current: false }, own], tabs: false, previews: false, goesOn: 'Submit' },
   ]);
 });
 

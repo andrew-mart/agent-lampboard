@@ -17,6 +17,8 @@ const escBack = /Esc to (?:go )?back/i;
 /** Where a preview's frame starts on an answer's line, after a gap. */
 const previewFrame = /(?<=\s{3})[┌│└]/;
 const optionLine = /^\s*(❯)?\s*(\d+)\.\s+(?:\[([ ✔])\]\s+)?(.*\S)\s*$/;
+/** The tabs over one of several questions: between ← and →, or — in Claude Code 2.1.358 — after "Ask" and a gap. */
+const questionTabs = /^(?:←|Ask\s{2,}\S)/;
 /** A list with no digits — /mcp's, /cd's yes or no — goes along with the arrows; its footer tells them, or Enter alone. */
 const listFooter = /↑\/↓ to navigate|Enter to confirm/i;
 /** The row under the cursor, up to where its text starts; and that text. */
@@ -47,6 +49,9 @@ export function choiceDialog(screen) {
   const options = [];
   /** A rule under the answers: what comes after it unnumbered ("Chat about this" beside previews) is no answer. */
   let ruled = false;
+  const boxColumn = lines.slice(top + 1, footer).find(hasBox)?.indexOf('[') ?? -1;
+  /** @type {import('../public/model/dialog.js').Dialog['goesOn']} */
+  let goesOn;
   // answers drawn beside previews: the column the previews' frame starts in, which no description reaches
   const frames = lines.slice(top + 1, footer).flatMap((line) => (optionLine.test(line) && previewFrame.test(line) ? [line.search(previewFrame)] : []));
   const previewColumn = Math.min(Number.POSITIVE_INFINITY, ...frames);
@@ -54,16 +59,38 @@ export function choiceDialog(screen) {
     const text = line.trim();
     const option = optionLine.exec(line);
     const last = options.at(-1);
+    const onward = rowGoingOn(line, boxColumn);
+    if (onward !== undefined) goesOn = onward;
     if (rule.test(line)) ruled = last !== undefined;
     if (text === '' || rule.test(line)) continue;
     if (option !== null) options.push(optionOf(option));
     // the question beside previews is set off by a bar
     else if (last === undefined) head.push(text.replace(/^│\s?/, ''));
-    // a question with several answers lists a Submit of its own under them: → goes on as well. A line far in is the
-    // previews' column — their frame, the note on notes — not a description
-    else if (text !== 'Submit' && !ruled && indentOf(line) < previewColumn) options[options.length - 1] = { ...last, detail: last.detail === undefined ? text : `${last.detail} ${text}` };
+    // a line far in is the previews' column — their frame, the note on notes — not a description
+    else if (onward === undefined && !ruled && indentOf(line) < previewColumn) options[options.length - 1] = { ...last, detail: last.detail === undefined ? text : `${last.detail} ${text}` };
   }
-  return options.length === 0 ? undefined : { lines: head, options, tabs: head.some((text) => text.startsWith('←')), previews: frames.length > 0 || head[0] === 'Switch model?', ...goingBack(lines[footer]) };
+  return options.length === 0 ? undefined : { lines: head, options, tabs: head.some((text) => questionTabs.test(text)), previews: frames.length > 0 || head[0] === 'Switch model?', ...(goesOn === undefined ? {} : { goesOn }), ...goingBack(lines[footer]) };
+}
+
+/**
+ * Whether the line is an answer with a box to tick: its question takes several.
+ * @param {string} line
+ */
+function hasBox(line) {
+  return optionLine.exec(line)?.[3] !== undefined;
+}
+
+/**
+ * The row under the answers of a question of several that goes on from it — to the next question, or sending the answers —
+ * standing where their boxes do, the cursor ❯ on it or not; a description stands further in.
+ * @param {string} line
+ * @param {number} boxColumn — where the answers' boxes stand; -1 for a question of one answer
+ * @returns {'Next' | 'Submit' | undefined}
+ */
+function rowGoingOn(line, boxColumn) {
+  const row = line.replace('❯', ' ');
+  const name = row.trim();
+  return indentOf(row) === boxColumn && (name === 'Next' || name === 'Submit') ? name : undefined;
 }
 
 /** Claude Code's effort levels, the least first: every model has them all. */
@@ -112,7 +139,8 @@ function modelDialog(screen) {
 /**
  * A list with no digits, gone along with the arrows under the cursor ❯ — /mcp's servers, a server's tools, /cd's yes or
  * no: what it is above the rows, each row its name and, after a gap, what it has. Where the cursor's row opens with a mark — a server's
- * state — the rows without one are headings, not choices; what is under the rows is help. A numbered list is not one.
+ * state — the rows without one are headings, not choices; what is under the rows is help. A numbered list is not one,
+ * nor a question of several answers, the cursor on the row under them.
  * @param {string} screen
  * @returns {import('../public/model/dialog.js').Dialog | undefined}
  */
@@ -125,7 +153,7 @@ function cursorList(screen) {
     const match = cursorRow.exec(line);
     return match === null || optionLine.test(line) ? [] : [{ column: (match[1] ?? '').length, mark: marked.test(match[2] ?? '') }];
   })[0];
-  if (footer < 0 || top < 0 || cursor === undefined) return undefined;
+  if (footer < 0 || top < 0 || cursor === undefined || body.some(hasBox)) return undefined;
   /** @param {string} line */
   const textOf = (line) => line.slice(cursor.column).trim();
   /** @param {string} line */

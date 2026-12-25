@@ -10,14 +10,16 @@
  *   picker's levels for the choice under the cursor, gone along with ← and →, the one set and what it does; none for a
  *   choice with one level
  * @typedef {Readonly<{ previous: boolean, next: boolean }>} AsyncQuestion — which neighbouring questions Codex offers
- * @typedef {{ lines: readonly string[], options: readonly DialogOption[], tabs: boolean, previews: boolean, asyncQuestion?: AsyncQuestion, sessionOnly?: true, modelScroll?: true, goesBack?: true, sideways?: true, picker?: DialogPicker, toggles?: { enter: string } }} Dialog — toggles: its answers are ticked with
+ * @typedef {{ lines: readonly string[], options: readonly DialogOption[], tabs: boolean, previews: boolean, asyncQuestion?: AsyncQuestion, sessionOnly?: true, modelScroll?: true, goesBack?: true, goesOn?: 'Next' | 'Submit', sideways?: true, picker?: DialogPicker, toggles?: { enter: string } }} Dialog — toggles: its answers are ticked with
  *   Space, Enter doing what it names — agy's question of several answers, "Submit All"; sideways: its answers stand in a row, gone along with ← and → — agy's /mcp's actions; picker: the
  *   choice under the cursor has levels, gone along with ← and →, to be picked at one — agy's and Claude Code's /model,
  *   the models and their effort; lines:
  *   what the dialog says above its options: the tabs of its questions, the question, a review of the answers; tabs: it
  *   has several questions, ← and → go between them; previews: its answers are drawn beside previews — or it is Codex's —
  *   where a digit picks nothing: the arrows go to an answer and Enter picks it; goesBack: Esc goes back to the screen
- *   before — /mcp's, under its first — not out of the dialog; such a screen may have nothing to choose, only to read
+ *   before — /mcp's, under its first — not out of the dialog; such a screen may have nothing to choose, only to read;
+ *   goesOn: under the answers with boxes stands a row of its own, which Enter takes to the next question, or to send the
+ *   answers — with the cursor on it, on none of the answers
  * @typedef {'1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'left' | 'right' | 'up' | 'down' | 'enter' | 'esc' | 's' | 'space' | 'shift+left' | 'shift+right' | 'ctrl+]'} DialogKey — the keys a
  *   dialog is answered with: a choice's digit, the next or the previous question, the answer above or below, Enter, Esc
  *   to cancel it
@@ -47,7 +49,7 @@ export function parseDialog(json) {
   const question = isRecord(nav) && typeof nav.previous === 'boolean' && typeof nav.next === 'boolean'
     ? { asyncQuestion: { previous: nav.previous, next: nav.next } } : {};
   return lines.length === json.lines.length && options.length === json.options.length && (options.length > 0 || goesBack)
-    ? { lines, options, tabs: json.tabs, previews: json.previews, ...(json.sessionOnly === true ? { sessionOnly: /** @type {const} */ (true) } : {}), ...(goesBack ? { goesBack: /** @type {const} */ (true) } : {}), ...(json.sideways === true ? { sideways: /** @type {const} */ (true) } : {}), ...question, ...modelList, ...pickerOf(json.picker), ...togglesOf(json.toggles) }
+    ? { lines, options, tabs: json.tabs, previews: json.previews, ...(json.sessionOnly === true ? { sessionOnly: /** @type {const} */ (true) } : {}), ...(goesBack ? { goesBack: /** @type {const} */ (true) } : {}), ...(json.goesOn === 'Next' || json.goesOn === 'Submit' ? { goesOn: json.goesOn } : {}), ...(json.sideways === true ? { sideways: /** @type {const} */ (true) } : {}), ...question, ...modelList, ...pickerOf(json.picker), ...togglesOf(json.toggles) }
     : undefined;
 }
 
