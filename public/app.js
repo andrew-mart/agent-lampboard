@@ -366,7 +366,7 @@ document.addEventListener('click', (event) => {
 });
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && drawers.isOpen()) drawers.close();
-  else if (event.key === 'Escape' && filePanel.isOpen()) filePanel.close();
+  else if (event.key === 'Escape' && filePanel.isOpen()) filePanel.escape();
   // with nothing else to close, Esc stops Claude, as in its terminal; a field of its own keeps its Esc
   else if (event.key === 'Escape' && !(event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]') !== null)) page.stop();
   if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {

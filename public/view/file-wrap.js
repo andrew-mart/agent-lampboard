@@ -26,8 +26,14 @@ function splitLongRuns(code) {
   }
 }
 
-/** @param {HTMLElement} code @param {number} step */
-function linePositions(code, step) {
+/**
+ * Where each line of the code starts, wrapped or not.
+ * @param {HTMLElement} code
+ * @param {number} step — a row's height
+ * @returns {{ count: number, top: (line: number) => number }} — count: the lines; top: a line's, from the code's top —
+ *   past the last one, the code's end
+ */
+export function linePositions(code, step) {
   /** @type {{node: Text, at: number}[]} */
   const breaks = [];
   const walk = document.createTreeWalker(code, window.NodeFilter.SHOW_TEXT);
@@ -98,6 +104,27 @@ function anchorLine({ count, top }, marked, y, height) {
     if (position >= y && position < y + height) return marked;
   }
   return lineAt(y, count, top);
+}
+
+/**
+ * Does what lays the code out anew — a column put beside it — with the line read staying where it is: the marked one if
+ * it is in sight, else the first. Lines not wrapped keep their places by themselves.
+ * @param {HTMLElement} body
+ * @param {number | undefined} marked
+ * @param {() => void} change
+ */
+export function keepLineInPlace(body, marked, change) {
+  const code = body.querySelector('.fv-code > code');
+  if (!body.classList.contains('wrap-lines') || !(code instanceof window.HTMLElement)) {
+    change();
+    return;
+  }
+  const lines = linePositions(code, parseFloat(window.getComputedStyle(code).lineHeight));
+  const y = body.scrollTop - code.offsetTop;
+  const line = anchorLine(lines, marked, y, body.clientHeight);
+  const below = lines.top(line) - y;
+  change();
+  body.scrollTop = code.offsetTop + lines.top(line) - below;
 }
 
 /**

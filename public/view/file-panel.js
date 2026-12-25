@@ -10,11 +10,13 @@
 // (file-editor.js), CodeMirror loaded the first time it is.
 import { folderAddress } from '../model/folder-address.js';
 import { isRecord, text } from '../model/narrow.js';
+import { copyTicked } from './copy-ticked.js';
 import { h } from './dom.js';
 import { createChangesView } from './changes-view.js';
 import { createLinksView } from './links-view.js';
 import { createProjectView } from './project-view.js';
 import { createFileEditor } from './file-editor.js';
+import { createFileBlame } from './file-blame.js';
 import { wrapFileLines } from './file-wrap.js';
 import { fileLinkTarget, linkFileRefs, markFileLink } from './file-links.js';
 import { onComputer } from './on-computer.js';
@@ -27,12 +29,13 @@ import { createPinButton } from './pin-button.js';
  * @typedef {Omit<import('./project-view.js').ProjectSource, 'openFile' | 'iconOf' | 'order'>} ProjectSource
  * @typedef {ProjectSource & { links: (path: string) => Promise<import('../model/project.js').FileLinks | undefined> }} Project
  *   — a file's project: its folders, its search, a file's links in it
- * @typedef {{ open: (target: FileTarget) => void, follow: (target: FileTarget) => void, notesEditorChanged: () => void, showChanges: (source: Omit<import('./changes-view.js').ChangesSource, 'openFile'>) => void, showHistory: (history: ShownList) => void, showNote: (note: ShownList & { id: string, session: string, name: () => string, actions: HTMLElement }) => void, listChanged: (list: ShownList) => Promise<void>, showNotesHistory: (history: ShownList) => void, showProject: (source: ProjectSource) => void, showFolder: (path: string) => void, pinsChanged: () => void, findName: (intent: 'definition' | 'uses', name: string, path: string) => Promise<void>, close: () => void, isOpen: () => boolean, reopen: () => boolean, docs: () => readonly DocShown[], shownDoc: () => string | undefined, showDoc: (key: string) => void, forgetDoc: (key: string) => void, top: HTMLElement }} FilePanel
+ * @typedef {{ open: (target: FileTarget) => void, follow: (target: FileTarget) => void, notesEditorChanged: () => void, showChanges: (source: Omit<import('./changes-view.js').ChangesSource, 'openFile'>) => void, showHistory: (history: ShownList) => void, showNote: (note: ShownList & { id: string, session: string, name: () => string, actions: HTMLElement }) => void, listChanged: (list: ShownList) => Promise<void>, showNotesHistory: (history: ShownList) => void, showProject: (source: ProjectSource) => void, showFolder: (path: string) => void, pinsChanged: () => void, findName: (intent: 'definition' | 'uses', name: string, path: string) => Promise<void>, close: () => void, escape: () => void, isOpen: () => boolean, reopen: () => boolean, docs: () => readonly DocShown[], shownDoc: () => string | undefined, showDoc: (key: string) => void, forgetDoc: (key: string) => void, top: HTMLElement }} FilePanel
  *   — open: a file opened fresh from outside the panel; follow: a link followed from the document shown now, keeping
  *   the way back to it; showChanges: the branch's changes in place of a file, read from the source; showHistory: the conversations of
  *   herdr's tabs (history-view.js); showProject: the project's files; pinsChanged: the pin over a file drawn again for
  *   the files pinned now; listChanged: a list drawn again, changed elsewhere — the panel's title too, if it is the one
  *   shown;
+ *   escape: Escape pressed — what came last put away: the commit behind a line, or the panel;
  *   findName: a name in a file looked for in its project — its one definition opened, or its definitions and uses shown;
  *   docs: the documents shown — files, notes — the latest first, kept once the panel is put away until closed for good
  *   by ×, docked under the feed; shownDoc: the one shown now, none while the panel shows none — a list, or nothing;
@@ -135,6 +138,19 @@ const refusals = {
   'not-absolute': 'The path is not absolute — it is unclear which folder it is relative to.',
 };
 
+/** Why there is no blame beside the code. */
+/** @type {Readonly<Record<Exclude<import('./file-blame.js').BlameOutcome, 'shown' | 'left'>, string>>} */
+const blameRefusals = {
+  'no-history': 'git has no history of this file: it is not committed yet.',
+  'not-a-repository': 'The file is not in a git repository.',
+  'no-git': "git is not installed on the viewer's computer.",
+  'too-slow': "git did not finish in a minute: the file's history is too long.",
+  'not-found': 'The file is no longer there.',
+  'not-a-file': 'This is a folder, not a file.',
+  'not-absolute': 'The path is not absolute — it is unclear which folder it is relative to.',
+  unanswered: 'Could not get the blame from the viewer.',
+};
+
 /** Why the editor did not open the file. */
 /** @type {Readonly<Record<string, string>>} */
 const editorRefusals = {
@@ -153,6 +169,8 @@ const panelWidth = { property: '--panel-width', storageKey: 'viewer.panelWidth' 
 /** Where it is kept whether the project's files are hidden beside a file. */
 const treeKey = 'viewer.panelTree';
 const wrapKey = 'viewer.panelWrap';
+/** Where it is kept whether files open with their blame beside the code. */
+const blameKey = 'viewer.panelBlame';
 /** A kind of document with colours of its own: a PDF's pages, a Word document's paper. */
 /** @typedef {'pdf' | 'docx'} OwnColoured */
 /**
@@ -254,6 +272,11 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   wrap.classList.add('panel-wrap');
   wrap.setAttribute('aria-label', wrap.title);
   wrap.hidden = true;
+  // who last changed each line, beside the code
+  const blame = panelButton('blame', 'Blame: who last changed each line');
+  blame.classList.add('panel-blame');
+  blame.setAttribute('aria-label', 'Blame');
+  blame.hidden = true;
   // what the file imports and what imports it
   const linksButton = panelButton('links', 'Links: what the file imports, and what imports it');
   linksButton.classList.add('panel-links');
@@ -296,6 +319,31 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     showWrap();
     remember(wrapKey, wrapped ? 'on' : '');
   });
+  const blameBeside = createFileBlame({ body });
+  const pressBlame = (/** @type {boolean} */ on) => {
+    blame.setAttribute('aria-pressed', String(on));
+    blame.title = on ? 'Hide who last changed each line' : 'Blame: who last changed each line';
+  };
+  pressBlame(false);
+  const showBlame = async (/** @type {FileTarget} */ target) => {
+    pressBlame(true);
+    const outcome = await blameBeside.show(target);
+    if (outcome !== 'shown' && outcome !== 'left') pressBlame(false);
+    return outcome;
+  };
+  blame.addEventListener('click', async () => {
+    if (current === undefined) return;
+    if (blame.getAttribute('aria-pressed') === 'true') {
+      blameBeside.hide();
+      pressBlame(false);
+      remember(blameKey, '');
+      return;
+    }
+    const outcome = await showBlame(current);
+    // files opened after show it too, once it has shown
+    if (outcome === 'shown') remember(blameKey, 'on');
+    else if (outcome !== 'left') say(blameRefusals[outcome]);
+  });
   // a file link inside a document opens in the panel, keeping the way back; a diagram drawn smaller to fit the panel
   // shows at its own size on a click — scrolling sideways — and fits again on the next (style.css)
   body.addEventListener('click', (event) => {
@@ -329,7 +377,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   // their own there, under the file's name
   const top = h('div', { className: 'panel-top' }, [
     h('div', { className: 'panel-grip', attrs: { 'aria-hidden': 'true' } }),
-    h('header', { className: 'panel-head' }, [back, treeToggle, h('div', { className: 'panel-title' }, [h('div', { className: 'panel-name-row' }, [headIcon, name, where]), path]), h('div', { className: 'panel-tools' }, [scripts, dim, view, editHere, wrap, linksButton, inEditor, inVsCode, inFolderSlot, listActions, reload, pin.element, copy]), putAway, close]),
+    h('header', { className: 'panel-head' }, [back, treeToggle, h('div', { className: 'panel-title' }, [h('div', { className: 'panel-name-row' }, [headIcon, name, where]), path]), h('div', { className: 'panel-tools' }, [scripts, dim, view, editHere, wrap, blame, linksButton, inEditor, inVsCode, inFolderSlot, listActions, reload, pin.element, copy]), putAway, close]),
   ]);
   panel.replaceChildren(
     resizer,
@@ -338,6 +386,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
       top,
       note,
       body,
+      blameBeside.card,
     ]),
   );
   /** @type {FileTarget | undefined} */
@@ -442,6 +491,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     unwrap?.();
     unwrap = undefined;
     wrap.hidden = true;
+    blameBeside.leave();
+    blame.hidden = true;
     shown?.dispose();
     shown = undefined;
     pageScroll = undefined;
@@ -555,6 +606,9 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
           if (now !== asked) return;
           fileReady = true;
           wrap.hidden = body.querySelector('.fv-text > .fv-code') === null;
+          blame.hidden = wrap.hidden;
+          pressBlame(false);
+          if (!blame.hidden && recall(blameKey) === 'on') void showBlame(target);
           if (wrapped && !wrap.hidden) unwrap = wrapFileLines(body, target);
           pageScroll = scroll;
           if (restoreScroll === undefined) return;
@@ -910,6 +964,10 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
       docShown = undefined;
       onDocs();
     },
+    /** Escape pressed: the commit under the code put away, if one is shown — else the panel. */
+    escape() {
+      if (!blameBeside.closeCommit()) api.close();
+    },
     isOpen: () => current !== undefined || showingList,
     /** The notes' editor chosen anew — here or elsewhere: a markdown file being edited is made anew in it, its text kept. */
     notesEditorChanged: () => void editorHere.remake(),
@@ -1047,17 +1105,6 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     if (closing !== undefined) api.forgetDoc(closing);
   });
   return api;
-}
-
-/**
- * Copies the text: a tick on the button for a moment once it is copied.
- * @param {HTMLButtonElement} button
- * @param {string} text
- */
-async function copyTicked(button, text) {
-  await navigator.clipboard.writeText(text);
-  button.replaceChildren(icon('check'));
-  setTimeout(() => button.replaceChildren(icon('copy')), 1500);
 }
 
 /**

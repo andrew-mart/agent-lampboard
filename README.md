@@ -144,7 +144,7 @@ Type `/` to see commands for the current agent, such as `/model`, `/rewind` and 
 
 ### Review changes beside the conversation
 
-Click a path like `src/routes/orders.ts:42` to open the file at that line. **Branch changes** compares your branch with its base or another branch and includes commits, local edits and untracked files.
+Click a path like `src/routes/orders.ts:42` to open the file at that line. **Branch changes** compares your branch with its base or another branch and includes commits, local edits and untracked files. **Blame** names who last changed each line, beside the code; press a name to see the commit: its message and what it changed in the file.
 
 ![An open Markdown specification with a Mermaid diagram beside the conversation](docs/file-panel.png)
 

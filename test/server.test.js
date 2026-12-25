@@ -11,6 +11,7 @@ import { gunzipSync } from 'node:zlib';
 import { tempDir } from '../test-support/temp-dir.js';
 import {execFileSync} from 'node:child_process';
 import { agyHome } from '../test-support/agy-home.js';
+import { gitRepo } from '../test-support/git-repo.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { isRecord } from '../public/model/narrow.js';
 import { palettes } from '../public/model/palettes.js';
@@ -2314,6 +2315,25 @@ test('changes_Should_GiveBranchChangesInSessionFolder_AndFileDiff_RefusingBaseTh
   assert.deepEqual(
     { branch: changes.branch, base: changes.base.name, files: changes.files.map((/** @type {{ path: string }} */ one) => one.path), diff: diff.rows.map((/** @type {{ kind: string, text: string }} */ row) => `${row.kind} ${row.text}`), refused: refused.status },
     { branch: 'feat', base: 'main', files: ['a.txt'], diff: ['ctx one', 'add two'], refused: 400 },
+  );
+});
+
+// The file panel asks who changed a file's lines last, and then for the commit behind one, by what it was told of it; a
+// commit that is none is refused — git would take "--output=…" for an order
+test('blame_Should_TellWhoChangedLinesLast_AndCommitBehindThem_RefusingWhatIsNoCommit', async (t) => {
+  const { base } = await withServer(t);
+  const repo = await gitRepo();
+  await repo.commit({ 'cart.js': 'one\n' }, 'Add the cart\n\nPrices come later.');
+  const file = encodeURIComponent(join(repo.dir, 'cart.js'));
+
+  const blame = await (await fetch(`${base}/api/file/blame?path=${file}`)).json();
+  const [commit] = blame.commits;
+  const shown = await (await fetch(`${base}/api/file/commit?path=${file}&commit=${commit?.sha}&file=${commit?.path}`)).json();
+  const refused = await fetch(`${base}/api/file/commit?path=${file}&commit=--output=x&file=cart.js`);
+
+  assert.deepEqual(
+    { author: commit?.author, runs: blame.runs, message: shown.message, rows: shown.rows, refused: refused.status },
+    { author: 'Ann', runs: [{ line: 1, count: 1, commit: commit.sha }], message: 'Add the cart\n\nPrices come later.', rows: [{ kind: 'add', newNo: 1, text: 'one' }], refused: 400 },
   );
 });
 

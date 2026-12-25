@@ -30,6 +30,7 @@ import { placeOf, runningSessionFolder } from '../public/model/herdr.js';
 import { endingOf } from '../public/model/open-tabs.js';
 import { isRecord, text } from '../public/model/narrow.js';
 import { latestPrompt, takenBackPrompt, unansweredPrompt } from './branch.js';
+import { fileBlame, fileCommit } from './blame.js';
 import { branchChanges, branchFileDiff } from './branch-changes.js';
 import { agyRecordAt, createAgyReading } from './agy.js';
 import { createSubagentWatch, withSubagentsAtWork } from './subagent-turns.js';
@@ -524,6 +525,11 @@ async function handle(deps, request, response) {
       return openInVsCode(deps, request, url, response);
     case '/api/file/image':
       return sendFileImage(url, response);
+    // who last changed each line of the file, and the commit behind one of them
+    case '/api/file/blame':
+      return sendJson(response, await fileBlame(url.searchParams.get('path') ?? '', { home: homedir(), signal: goneSignal(response) }));
+    case '/api/file/commit':
+      return sendFileCommit(url, response);
     case '/api/dir':
       return sendFolder(deps, url, response);
     case '/api/search':
@@ -1522,7 +1528,7 @@ async function sessionFolder(deps, id) {
   return cwd === undefined ? runningSessionFolder(await deps.herdrView.layout(), id) : cwd;
 }
 
-/** How git names a commit: the only base a file's diff is asked from — anything else could be an order to git. */
+/** How git names a commit: all a diff or a message is asked by — anything else could be an order to git. */
 const commitPattern = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 /** @type {ReadonlySet<string>} */
 const changeStatuses = new Set(['modified', 'added', 'deleted', 'renamed', 'copied', 'type-changed', 'untracked']);
@@ -2222,6 +2228,32 @@ async function sendFile(url, response) {
   const outcome = await readTextFile(url.searchParams.get('path') ?? '', { maxBytes: maxFileBytes, home: homedir() });
   if (outcome.ok) return sendJson(response, outcome);
   return sendJson(response, outcome, refusalStatus[outcome.error]);
+}
+
+/**
+ * Aborted once the reply is over — sent, or not waited for any more: the page went on to another file.
+ * @param {http.ServerResponse} response
+ * @returns {AbortSignal}
+ */
+function goneSignal(response) {
+  const gone = new AbortController();
+  response.once('close', () => gone.abort());
+  return gone.signal;
+}
+
+/**
+ * A commit a line of the file goes by, as the blame named it.
+ * @param {URL} url — ?path=<the file>&commit=<sha>&file=<its path in that commit>&old=<before it>
+ * @param {http.ServerResponse} response
+ */
+async function sendFileCommit(url, response) {
+  const commit = url.searchParams.get('commit') ?? '';
+  const path = url.searchParams.get('file') ?? '';
+  if (!commitPattern.test(commit) || path === '') {
+    response.writeHead(400).end('Bad commit or file');
+    return;
+  }
+  return sendJson(response, await fileCommit(url.searchParams.get('path') ?? '', { home: homedir(), commit, path, oldPath: url.searchParams.get('old') || undefined }));
 }
 
 /**

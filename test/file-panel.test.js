@@ -7,6 +7,12 @@ const { window } = new JSDOM('<!doctype html><html><body><main id="layout"><asid
 Object.assign(globalThis, { window, document: window.document, NodeFilter: window.NodeFilter, Text: window.Text, Element: window.Element, HTMLAnchorElement: window.HTMLAnchorElement });
 // jsdom has no media queries: the page's theme is light
 window.matchMedia = () => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: false }));
+// nor a layout: nothing is ever resized
+const noResizes = class { observe() {} disconnect() {} };
+Reflect.set(globalThis, 'ResizeObserver', noResizes);
+// and nothing scrolls
+const noScroll = () => undefined;
+window.Element.prototype.scrollIntoView = noScroll;
 const { createFilePanel } = await import('../public/view/file-panel.js');
 const { icon } = await import('../public/view/icons.js');
 // file-views, which the panel asks for the first time it shows a file, loaded here once: in the tests as in the page, a
@@ -322,21 +328,326 @@ test('Wrapping long lines keeps numbers and the linked range aligned, then resto
   // jsdom has no layout. The first line occupies three rows, the rest one each.
   Object.defineProperty(body, 'clientHeight', { value: 240 });
   code.style.lineHeight = '20px';
-  Reflect.set(globalThis, 'ResizeObserver', class { observe() {} disconnect() {} });
   window.Range.prototype.getBoundingClientRect = function () {
     const preceding = this.startContainer.textContent?.slice(0, this.startOffset).split('\n').length;
     return new window.DOMRect(0, preceding === 1 ? 40 : preceding === 2 ? 60 : 80, 0, 15);
   };
-  t.after(() => {
-    Reflect.deleteProperty(globalThis, 'ResizeObserver');
-    Reflect.deleteProperty(window.Range.prototype, 'getBoundingClientRect');
-  });
+  t.after(() => void Reflect.deleteProperty(window.Range.prototype, 'getBoundingClientRect'));
   const shown = () => ({ numbers: body.querySelector('.fv-gutter')?.textContent, top: mark.style.top, height: mark.style.height });
   const original = shown();
   wrap.click();
   assert.deepEqual(shown(), { numbers: '1\n\n\n2\n3\n4', top: '60px', height: '40px' });
   wrap.click();
   assert.deepEqual(shown(), original);
+});
+
+const rounding = { sha: 'b'.repeat(40), author: 'Ben', time: Date.parse('2026-04-02T11:30:00Z'), subject: 'Round the total', path: 'src/cart.js' };
+const adding = { sha: 'a'.repeat(40), author: 'Ann', time: Date.parse('2025-03-01T10:00:00Z'), subject: 'Add the cart', path: 'src/cart.js' };
+
+/**
+ * The viewer's answers about files in git: each one's text and its blame — none for a file git has no history of — and
+ * the commit behind a line, by its sha.
+ * @param {Record<string, { content: string, runs?: readonly { line: number, count: number, commit?: string }[] }>} files
+ * @param {Record<string, { message: string, rows: readonly object[] }>} [commits]
+ */
+function serveBlamed(files, commits = {}) {
+  globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
+    const url = new URL(String(address), 'http://localhost/');
+    const file = files[url.searchParams.get('path') ?? ''];
+    /** @type {Record<string, () => object>} */
+    const replies = {
+      '/api/file': () => (file === undefined ? { ok: false, error: 'not-found' } : { ok: true, content: file.content }),
+      '/api/file/blame': () => (file?.runs === undefined ? { ok: false, error: 'no-history' } : { ok: true, commits: [adding, rounding], runs: file.runs }),
+      '/api/file/commit': () => ({ ok: true, binary: false, ...commits[url.searchParams.get('commit') ?? ''] }),
+    };
+    return new Response(JSON.stringify(replies[url.pathname]?.() ?? { ok: false }));
+  };
+}
+
+/** git at work on a blame of long.js, for as long as it is held: the others' are answered at once. */
+function holdBlame() {
+  const answer = globalThis.fetch;
+  let release = () => {};
+  const held = new Promise((done) => {
+    release = () => done(undefined);
+  });
+  globalThis.fetch = async (address, init) => {
+    if (/blame.*long/.test(String(address))) await held;
+    return answer(address, init);
+  };
+  return release;
+}
+
+/** @param {HTMLElement} panel */
+function blameButton(panel) {
+  const button = panel.querySelector('.panel-tools .panel-blame');
+  assert.ok(button instanceof window.HTMLButtonElement, 'no Blame button');
+  return button;
+}
+
+/** Who stands beside the code, and beside how many lines, from the first. @param {HTMLElement} panel */
+const blamed = (panel) => [...panel.querySelectorAll('.fv-code .blame-run')].map((run) => `${run.querySelector('.blame-author')?.textContent} ×${run instanceof window.HTMLElement ? run.style.getPropertyValue('--lines') : ''}`);
+
+// Blame, pressed over code, puts who last changed each line beside it — nobody yet, for lines not committed — and takes
+// it away on the next press
+test('filePanel_Should_ShowWhoLastChangedEachLine_WhenBlameIsPressed_AndHideItOnTheNext', async () => {
+  serveBlamed({ 'D:/dev/x/cart.js': { content: 'one\ntwo\nthree\nfour\n', runs: [{ line: 1, count: 1, commit: adding.sha }, { line: 2, count: 2, commit: rounding.sha }, { line: 4, count: 1 }] } });
+  const panel = await openedAt('D:/dev/x/cart.js');
+  const button = blameButton(panel);
+  const before = { hidden: button.hidden, pressed: button.getAttribute('aria-pressed'), blamed: blamed(panel) };
+
+  button.click();
+  await settled();
+  const shown = { pressed: button.getAttribute('aria-pressed'), blamed: blamed(panel) };
+  button.click();
+
+  assert.deepEqual({ before, shown, after: { pressed: button.getAttribute('aria-pressed'), blamed: blamed(panel) } }, {
+    before: { hidden: false, pressed: 'false', blamed: [] },
+    shown: { pressed: 'true', blamed: ['Ann ×1', 'Ben ×2', 'Not committed yet ×1'] },
+    after: { pressed: 'false', blamed: [] },
+  });
+});
+
+// The newer a commit among those of the file, the stronger the colour of its lines: what changed lately is seen at a
+// glance
+test('filePanel_Should_ColourLinesByHowLatelyTheyChanged', async () => {
+  serveBlamed({ 'D:/dev/x/cart.js': { content: 'one\ntwo\nthree\n', runs: [{ line: 1, count: 1, commit: adding.sha }, { line: 2, count: 1, commit: rounding.sha }, { line: 3, count: 1, commit: adding.sha }] } });
+  const panel = await openedAt('D:/dev/x/cart.js');
+
+  blameButton(panel).click();
+  await settled();
+
+  assert.deepEqual([...panel.querySelectorAll('.blame-run')].map((run) => run instanceof window.HTMLElement && run.style.getPropertyValue('--fresh')), ['0', '1', '0']);
+});
+
+/** What the panel says of a button pressed. @param {HTMLElement} panel */
+const saidIn = (panel) => {
+  const note = panel.querySelector('.panel-note');
+  return note instanceof window.HTMLElement && !note.hidden ? note.textContent : undefined;
+};
+
+// Blame shown once shows beside the files opened after, in a page loaded anew too, until it is pressed off; a file git
+// has no history of opens without it, and without a word
+test('filePanel_Should_KeepBlameForFilesOpenedAfter_And_StaySilentOverFileWithoutHistory', async (t) => {
+  Reflect.set(globalThis, 'localStorage', window.localStorage);
+  t.after(() => {
+    window.localStorage.clear();
+    Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  const runs = [{ line: 1, count: 1, commit: adding.sha }];
+  serveBlamed({ 'D:/dev/x/cart.js': { content: 'one\n', runs }, 'D:/dev/x/draft.js': { content: 'one\n' }, 'D:/dev/x/total.js': { content: 'one\n', runs } });
+  const first = await openedAt('D:/dev/x/cart.js');
+  blameButton(first).click();
+  await settled();
+
+  const { panel, open } = filePanel();
+  /** @param {string} path */
+  const opened = async (path) => {
+    open(path);
+    await settled();
+    return { blamed: blamed(panel), pressed: blameButton(panel).getAttribute('aria-pressed'), said: saidIn(panel) };
+  };
+
+  assert.deepEqual({ draft: await opened('D:/dev/x/draft.js'), total: await opened('D:/dev/x/total.js') }, {
+    draft: { blamed: [], pressed: 'false', said: undefined },
+    total: { blamed: ['Ann ×1'], pressed: 'true', said: undefined },
+  });
+});
+
+// Pressed over a file there is no blame for, the button tells why, and stays off
+test('filePanel_Should_TellWhyThereIsNoBlame_WhenPressedOverSuchFile', async () => {
+  serveBlamed({ 'D:/dev/x/draft.js': { content: 'one\n' } });
+  const panel = await openedAt('D:/dev/x/draft.js');
+
+  blameButton(panel).click();
+  await settled();
+
+  assert.match(saidIn(panel) ?? 'nothing said', /not committed/);
+  assert.equal(blameButton(panel).getAttribute('aria-pressed'), 'false');
+});
+
+// git takes its time over a long history: its answer that comes once another file is open is not put beside that one's
+// code, and says nothing
+test('filePanel_Should_DropBlameThatComesOnceAnotherFileIsOpen', async () => {
+  serveBlamed({ 'D:/dev/x/long.js': { content: 'one\n', runs: [{ line: 1, count: 1, commit: adding.sha }] }, 'D:/dev/x/draft.js': { content: 'one\n' } });
+  const release = holdBlame();
+  const { panel, open } = filePanel();
+  open('D:/dev/x/long.js');
+  await settled();
+  blameButton(panel).click();
+
+  open('D:/dev/x/draft.js');
+  await settled();
+  release();
+  await settled();
+
+  assert.deepEqual({ blamed: blamed(panel), pressed: blameButton(panel).getAttribute('aria-pressed'), said: saidIn(panel) }, { blamed: [], pressed: 'false', said: undefined });
+});
+
+/** The commit shown under the code, if one is. @param {HTMLElement} panel */
+function shownCommit(panel) {
+  const card = panel.querySelector('.blame-card');
+  if (!(card instanceof window.HTMLElement) || card.hidden) return undefined;
+  const textOf = (/** @type {string} */ part) => card.querySelector(part)?.textContent;
+  return { sha: textOf('.blame-card-sha'), author: textOf('.blame-card-author'), subject: textOf('.blame-card-subject'), rest: textOf('.blame-card-rest'), lines: [...card.querySelectorAll('table.diff tr')].map((row) => `${row.className} ${row.querySelector('.line')?.textContent}`) };
+}
+
+/** The lines of one author pressed. @param {HTMLElement} panel @param {string} author */
+function pressLinesOf(panel, author) {
+  const run = [...panel.querySelectorAll('.blame-run')].find((one) => one.querySelector('.blame-author')?.textContent === author);
+  assert.ok(run instanceof window.HTMLButtonElement, `no lines of ${author} to press`);
+  run.click();
+}
+
+// A press on a commit's lines shows it under the code — why the lines are as they are: its whole message, and what it
+// changed in the file; another press on them puts it away
+test('filePanel_Should_ShowCommitBehindLines_WhenTheyArePressed_AndPutItAwayOnTheNext', async () => {
+  serveBlamed(
+    { 'D:/dev/x/cart.js': { content: 'one\ntwo, rounded\n', runs: [{ line: 1, count: 1, commit: adding.sha }, { line: 2, count: 1, commit: rounding.sha }] } },
+    { [rounding.sha]: { message: 'Round the total\nonce, away from zero.\n\nA cent was lost on every line.', rows: [{ kind: 'del', oldNo: 2, text: 'two' }, { kind: 'add', newNo: 2, text: 'two, rounded' }] } },
+  );
+  const panel = await openedAt('D:/dev/x/cart.js');
+  blameButton(panel).click();
+  await settled();
+
+  pressLinesOf(panel, 'Ben');
+  await settled();
+  const shown = shownCommit(panel);
+  pressLinesOf(panel, 'Ben');
+
+  assert.deepEqual({ shown, after: shownCommit(panel) }, {
+    shown: { sha: 'bbbbbbb', author: 'Ben', subject: 'Round the total', rest: 'once, away from zero.\n\nA cent was lost on every line.', lines: ['del two', 'add two, rounded'] },
+    after: undefined,
+  });
+});
+
+// The commit takes the panel's bottom, where the lines pressed may be: they are brought back in sight once it is drawn
+test('filePanel_Should_KeepLinesPressedInSight_WhenCommitComesUnderThem', async (t) => {
+  serveBlamed({ 'D:/dev/x/cart.js': { content: 'one\ntwo\n', runs: [{ line: 1, count: 1, commit: adding.sha }, { line: 2, count: 1, commit: rounding.sha }] } }, { [rounding.sha]: { message: 'Round the total', rows: [] } });
+  /** @type {string[]} */
+  const shownAgain = [];
+  Reflect.set(window.Element.prototype, 'scrollIntoView', /** @this {Element} */ function () {
+    shownAgain.push(`${this.textContent}, the commit under them: ${shownCommit(panel)?.subject}`);
+  });
+  t.after(() => void Reflect.set(window.Element.prototype, 'scrollIntoView', noScroll));
+  const panel = await openedAt('D:/dev/x/cart.js');
+  blameButton(panel).click();
+  await settled();
+
+  pressLinesOf(panel, 'Ben');
+  await settled();
+
+  assert.deepEqual(shownAgain, ['Ben, the commit under them: Round the total']);
+});
+
+// Escape takes away what came last: the commit under the code first, then the panel
+test('filePanel_Should_PutAwayCommitFirst_ThenPanel_OnEscape', async () => {
+  serveBlamed({ 'D:/dev/x/cart.js': { content: 'one\n', runs: [{ line: 1, count: 1, commit: rounding.sha }] } }, { [rounding.sha]: { message: 'Round the total', rows: [] } });
+  const { panel, files, open } = filePanel();
+  open('D:/dev/x/cart.js');
+  await settled();
+  blameButton(panel).click();
+  await settled();
+  pressLinesOf(panel, 'Ben');
+  await settled();
+  const now = () => ({ commit: shownCommit(panel)?.subject, panel: files.isOpen() });
+  const before = now();
+
+  files.escape();
+  const once = now();
+  files.escape();
+
+  assert.deepEqual({ before, once, twice: now() }, { before: { commit: 'Round the total', panel: true }, once: { commit: undefined, panel: true }, twice: { commit: undefined, panel: false } });
+});
+
+// git takes seconds over a long history: the column is there meanwhile, saying so — a quick answer comes without it
+test('filePanel_Should_SayGitIsAtWork_WhenBlameTakesLong', async () => {
+  serveBlamed({ 'D:/dev/x/long.js': { content: 'one\n', runs: [{ line: 1, count: 1, commit: adding.sha }] } });
+  const release = holdBlame();
+  const panel = await openedAt('D:/dev/x/long.js');
+  const column = () => panel.querySelector('.fv-code .blame')?.textContent;
+
+  blameButton(panel).click();
+  await settled();
+  const atOnce = column();
+  await new Promise((done) => setTimeout(done, 400));
+  const meanwhile = column();
+  release();
+  await settled();
+
+  assert.equal(atOnce, undefined);
+  assert.match(meanwhile ?? 'nothing', /Reading/);
+  assert.deepEqual(blamed(panel), ['Ann ×1']);
+});
+
+// Long lines wrapped take more rows than one: those who changed them stand beside all of their rows, or all below would
+// stand beside lines of others; not wrapped, a line is one row again
+test('filePanel_Should_KeepBlameBesideItsLines_WhenLongLinesAreWrapped', async (t) => {
+  serveBlamed({ 'D:/dev/x/terms.txt': { content: 'A long first line\nSecond\nThird\nFourth', runs: [{ line: 1, count: 1, commit: adding.sha }, { line: 2, count: 2, commit: rounding.sha }, { line: 4, count: 1 }] } });
+  /** @type {(() => void)[]} */
+  const resized = [];
+  Reflect.set(globalThis, 'ResizeObserver', class {
+    /** @param {() => void} align */
+    constructor(align) {
+      resized.push(align);
+    }
+    observe() {}
+    disconnect() {}
+  });
+  // jsdom has no layout. Wrapped, the first line takes three rows of the six, the rest one each.
+  window.Range.prototype.getBoundingClientRect = function () {
+    const preceding = this.startContainer.textContent?.slice(0, this.startOffset).split('\n').length ?? 0;
+    return new window.DOMRect(0, 20 * (preceding + 1), 0, 15);
+  };
+  t.after(() => {
+    Reflect.set(globalThis, 'ResizeObserver', noResizes);
+    Reflect.deleteProperty(window.Range.prototype, 'getBoundingClientRect');
+  });
+  const panel = await openedAt('D:/dev/x/terms.txt');
+  const code = panel.querySelector('.fv-code code');
+  const wrap = panel.querySelector('.panel-wrap');
+  assert.ok(code instanceof window.HTMLElement && wrap instanceof window.HTMLButtonElement);
+  code.style.lineHeight = '20px';
+  Object.defineProperty(code, 'offsetHeight', { value: 120 });
+  blameButton(panel).click();
+  await settled();
+  const heights = () => {
+    for (const align of resized) align();
+    return [...panel.querySelectorAll('.blame-run')].map((run) => run instanceof window.HTMLElement && run.style.height);
+  };
+
+  wrap.click();
+  const wrapped = heights();
+  wrap.click();
+
+  assert.deepEqual({ wrapped, flat: heights() }, { wrapped: ['60px', '40px', '20px'], flat: ['', '', ''] });
+});
+
+// The column beside wrapped lines leaves them less room, and those above take more rows: the line read stays where it is
+test('filePanel_Should_KeepLineReadInPlace_WhenBlameComesBesideWrappedLines', async (t) => {
+  serveBlamed({ 'D:/dev/x/terms.txt': { content: 'A long first line\nSecond\nThird\nFourth', runs: [{ line: 1, count: 4, commit: adding.sha }] } });
+  const panel = await openedAt('D:/dev/x/terms.txt');
+  const body = panel.querySelector('.panel-body');
+  const code = panel.querySelector('.fv-code code');
+  const wrap = panel.querySelector('.panel-wrap');
+  assert.ok(body && code instanceof window.HTMLElement && wrap instanceof window.HTMLButtonElement);
+  // jsdom has no layout. Wrapped, the first line takes three rows, with the blame beside it five; the rest one each.
+  Object.defineProperty(body, 'clientHeight', { value: 60 });
+  code.style.lineHeight = '20px';
+  window.Range.prototype.getBoundingClientRect = function () {
+    const preceding = this.startContainer.textContent?.slice(0, this.startOffset).split('\n').length ?? 0;
+    return new window.DOMRect(0, 20 * (preceding + (body.classList.contains('blamed') ? 3 : 1)), 0, 15);
+  };
+  t.after(() => void Reflect.deleteProperty(window.Range.prototype, 'getBoundingClientRect'));
+  wrap.click();
+  body.scrollTop = 80; // the third line at the top
+
+  blameButton(panel).click();
+  await settled();
+  const beside = body.scrollTop;
+  blameButton(panel).click();
+
+  assert.deepEqual({ beside, without: body.scrollTop }, { beside: 120, without: 80 });
 });
 
 // A document's diagram fits the panel, drawn smaller when it is wider (style.css): a click shows it at its own size,

@@ -1,33 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
+import { gitRepo } from '../test-support/git-repo.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import { branchChanges, branchFileDiff } from '../server/branch-changes.js';
-
-const run = promisify(execFile);
-
-/**
- * A git repository of its own in a temporary folder, on main.
- * @param {import('node:test').TestContext} t
- */
-async function gitRepo(t) {
-  const dir = tempDir('ccw-git-');
-  const git = async (/** @type {string[]} */ ...args) => (await run('git', args, { cwd: dir })).stdout;
-  await git('init', '-q', '-b', 'main');
-  await git('config', 'user.name', 'Ann');
-  await git('config', 'user.email', 'ann@example.com');
-  await git('config', 'core.autocrlf', 'false');
-  /** Files written and committed. @param {Record<string, string>} files @param {string} message */
-  const commit = async (files, message) => {
-    for (const [name, content] of Object.entries(files)) await writeFile(join(dir, name), content);
-    await git('add', '-A');
-    await git('commit', '-q', '-m', message);
-  };
-  return { dir, git, commit };
-}
 
 /** What a reply says, in short. @param {Awaited<ReturnType<typeof branchChanges>>} changes */
 function summary(changes) {
@@ -37,8 +14,8 @@ function summary(changes) {
 
 // A branch's changes are all it changed since it was made — its commits and what is not committed yet, new files
 // included — not what its parent got after
-test('branchChanges_Should_ShowWhatBranchChangedSinceItWasMade_UncommittedIncluded', async (t) => {
-  const repo = await gitRepo(t);
+test('branchChanges_Should_ShowWhatBranchChangedSinceItWasMade_UncommittedIncluded', async () => {
+  const repo = await gitRepo();
   await repo.commit({ 'base.txt': 'one\n', 'gone.txt': 'x\n' }, 'start');
   await repo.git('checkout', '-q', '-b', 'feat');
   await repo.commit({ 'base.txt': 'one\ntwo\n' }, 'feat: two');
@@ -64,8 +41,8 @@ test('branchChanges_Should_ShowWhatBranchChangedSinceItWasMade_UncommittedInclud
 });
 
 // The reply names the repository's top folder, the files' paths are from it: the page opens a changed file by it
-test('branchChanges_Should_NameRepositoryTop_When_AskedFromFolderInside', async (t) => {
-  const repo = await gitRepo(t);
+test('branchChanges_Should_NameRepositoryTop_When_AskedFromFolderInside', async () => {
+  const repo = await gitRepo();
   await repo.commit({ 'a.txt': 'a\n' }, 'start');
   await repo.git('checkout', '-q', '-b', 'feat');
   await mkdir(join(repo.dir, 'src'));
@@ -78,8 +55,8 @@ test('branchChanges_Should_NameRepositoryTop_When_AskedFromFolderInside', async 
 });
 
 // A branch made from another branch is compared with that one; another base can be chosen
-test('branchChanges_Should_CompareWithBranchItWasMadeFrom_OrWithBaseChosen', async (t) => {
-  const repo = await gitRepo(t);
+test('branchChanges_Should_CompareWithBranchItWasMadeFrom_OrWithBaseChosen', async () => {
+  const repo = await gitRepo();
   await repo.commit({ 'a.txt': 'a\n' }, 'start');
   await repo.git('checkout', '-q', '-b', 'feat');
   await repo.commit({ 'b.txt': 'b\n' }, 'feat: b');
@@ -96,8 +73,8 @@ test('branchChanges_Should_CompareWithBranchItWasMadeFrom_OrWithBaseChosen', asy
 
 // Going back to a branch is no making of it: the main branch, checked out again from a branch made from it, is not
 // compared with that one — with nothing it was pushed to, only what is not committed yet is its change
-test('branchChanges_Should_NotTakeBranchCheckedOutAgainForMadeFromBranchLeft', async (t) => {
-  const repo = await gitRepo(t);
+test('branchChanges_Should_NotTakeBranchCheckedOutAgainForMadeFromBranchLeft', async () => {
+  const repo = await gitRepo();
   await repo.commit({ 'a.txt': 'a\n' }, 'start');
   await repo.git('checkout', '-q', '-b', 'feat');
   await repo.commit({ 'b.txt': 'b\n' }, 'feat: b');
@@ -110,8 +87,8 @@ test('branchChanges_Should_NotTakeBranchCheckedOutAgainForMadeFromBranchLeft', a
 });
 
 // A branch git kept no record of making — fetched, or its records expired — is compared with the main branch
-test('branchChanges_Should_CompareWithMainBranch_When_ThereIsNoRecordOfMakingBranch', async (t) => {
-  const repo = await gitRepo(t);
+test('branchChanges_Should_CompareWithMainBranch_When_ThereIsNoRecordOfMakingBranch', async () => {
+  const repo = await gitRepo();
   await repo.commit({ 'a.txt': 'a\n' }, 'start');
   await repo.git('checkout', '-q', '-b', 'feat');
   await repo.commit({ 'b.txt': 'b\n' }, 'feat: b');
@@ -130,8 +107,8 @@ async function baseSha(dir) {
 }
 
 // A changed file's diff since the base: its lines numbered on both sides, the hunks set apart
-test('branchFileDiff_Should_GiveLinesChangedSinceBase_NumberedOnBothSides', async (t) => {
-  const repo = await gitRepo(t);
+test('branchFileDiff_Should_GiveLinesChangedSinceBase_NumberedOnBothSides', async () => {
+  const repo = await gitRepo();
   const lines = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`);
   await repo.commit({ 'list.txt': `${lines.join('\n')}\n` }, 'start');
   await repo.git('checkout', '-q', '-b', 'feat');
@@ -159,8 +136,8 @@ test('branchFileDiff_Should_GiveLinesChangedSinceBase_NumberedOnBothSides', asyn
 });
 
 // A new file git does not track yet comes whole as added, a deleted one whole as removed; a binary one has no lines
-test('branchFileDiff_Should_GiveNewFileAsAdded_DeletedAsRemoved_AndSayBinary', async (t) => {
-  const repo = await gitRepo(t);
+test('branchFileDiff_Should_GiveNewFileAsAdded_DeletedAsRemoved_AndSayBinary', async () => {
+  const repo = await gitRepo();
   await repo.commit({ 'old.txt': 'a\nb\n', 'logo.bin': 'x\0y' }, 'start');
   await repo.git('checkout', '-q', '-b', 'feat');
   await repo.git('rm', '-q', 'old.txt');
@@ -184,7 +161,7 @@ test('branchFileDiff_Should_GiveNewFileAsAdded_DeletedAsRemoved_AndSayBinary', a
 });
 
 // A folder that is not in a git repository has no branch to show
-test('branchChanges_Should_SayFolderIsNotInRepository', async (t) => {
+test('branchChanges_Should_SayFolderIsNotInRepository', async () => {
   const dir = tempDir('ccw-plain-');
 
   assert.deepEqual(await branchChanges(dir, {}), { ok: false, error: 'not-a-repository' });

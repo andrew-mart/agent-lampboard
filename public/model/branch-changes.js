@@ -1,6 +1,7 @@
 // @ts-check
 // A branch's changes: what it changed since it was made from its parent branch — its commits and what is not committed
 // yet — file by file, each with its diff. The /api/changes contract, shared with the server.
+import { diffRowsOf } from './diff-rows.js';
 import { count, isRecord, text } from './narrow.js';
 
 /**
@@ -23,8 +24,6 @@ import { count, isRecord, text } from './narrow.js';
 const statuses = new Set(['modified', 'added', 'deleted', 'renamed', 'copied', 'type-changed', 'untracked']);
 /** @type {ReadonlySet<string>} */
 const hows = new Set(['made-from', 'main-branch', 'upstream', 'head', 'chosen']);
-/** @type {ReadonlySet<string>} */
-const rowKinds = new Set(['add', 'del', 'ctx', 'gap']);
 
 /**
  * The /api/changes reply: what cannot be read in it — a file of a status not known, a branch not named — is left out;
@@ -66,15 +65,7 @@ export function parseFileDiff(json) {
   if (!isRecord(json)) return undefined;
   if (json.ok === false) return json.error === 'not-a-repository' || json.error === 'no-git' || json.error === 'not-in-repository' ? { ok: false, error: json.error } : undefined;
   if (json.ok !== true || typeof json.binary !== 'boolean') return undefined;
-  return {
-    ok: true,
-    binary: json.binary,
-    rows: listOf(json.rows).flatMap((row) => {
-      const kind = text(row.kind);
-      const line = text(row.text);
-      return kind === undefined || line === undefined || !isRowKind(kind) ? [] : [{ kind, oldNo: count(row.oldNo), newNo: count(row.newNo), text: line }];
-    }),
-  };
+  return { ok: true, binary: json.binary, rows: diffRowsOf(json.rows) };
 }
 
 /**
@@ -112,12 +103,4 @@ function isStatus(value) {
  */
 function isHow(value) {
   return hows.has(value);
-}
-
-/**
- * @param {string} value
- * @returns {value is import('./tool.js').DiffRow['kind']}
- */
-function isRowKind(value) {
-  return rowKinds.has(value);
 }

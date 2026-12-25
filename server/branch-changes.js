@@ -1,10 +1,10 @@
 // @ts-check
 // A branch's changes, from git: the branch it was made from — git records it in its reflogs as the branch is made —
-// the commit it left that branch at, and all it changed since, what is not committed yet included. git runs as a
-// program with its arguments, no shell, and takes no lock: the session's own git may be at work in the same folder.
-import { execFile } from 'node:child_process';
+// the commit it left that branch at, and all it changed since, what is not committed yet included.
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
+import { git, repositoryTop } from './git-command.js';
+import { maxDiffRows, readUnifiedDiff } from './unified-diff.js';
 
 /**
  * @typedef {import('../public/model/branch-changes.js').BranchChanges} BranchChanges
@@ -13,21 +13,13 @@ import { join, relative, resolve } from 'node:path';
  * @typedef {import('../public/model/branch-changes.js').ChangedFile} ChangedFile
  * @typedef {import('../public/model/branch-changes.js').ChangeStatus} ChangeStatus
  * @typedef {import('../public/model/branch-changes.js').FileDiff} FileDiff
- * @typedef {import('../public/model/tool.js').DiffRow} DiffRow
- * @typedef {{ ok: true, out: string } | { ok: false, missing: boolean }} GitReply — missing: there is no git program
+ * @typedef {import('./git-command.js').GitReply} GitReply
  */
 
-/** Paths as they are, not quoted, and taken as they are — no pattern; a repository owned by another user — a
- * container's mount — is read all the same. */
-const gitSettings = ['-c', 'core.quotepath=off', '-c', 'safe.directory=*', '--no-optional-locks', '--literal-pathspecs'];
-const gitTimeoutMs = 15_000;
-const maxGitOutput = 32 * 1024 * 1024;
 /** The commits listed at most: a branch far longer than that is shown by its files all the same. */
 const maxCommits = 500;
 /** A new file larger than this is not read to count its lines. */
 const maxCountedBytes = 2 * 1024 * 1024;
-/** The lines of a file's diff given at most: the rest of a larger one is left out. */
-const maxDiffRows = 20_000;
 /** The tree with nothing in it: the base of a repository with no commit yet. */
 const emptyTree = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
@@ -43,9 +35,9 @@ const statuses = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'co
  */
 export async function branchChanges(dir, { base }) {
   if (!(await stat(dir).catch(() => undefined))?.isDirectory()) return { ok: false, error: 'not-a-repository' };
-  const top = await git(dir, ['rev-parse', '--show-toplevel']);
-  if (!top.ok) return { ok: false, error: top.missing ? 'no-git' : 'not-a-repository' };
-  const root = top.out.trim();
+  const top = await repositoryTop(dir);
+  if (!top.ok) return top;
+  const { root } = top;
   const branch = lineOf(await git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']));
   const found = (base === undefined ? undefined : await chosenBase(root, base)) ?? (await baseOf(root, branch));
   const [commits, files, branches] = await Promise.all([commitsSince(root, found.sha), filesSince(root, found.sha), branchNames(root)]);
@@ -271,20 +263,6 @@ function linesOf(reply) {
 }
 
 /**
- * @param {string} dir
- * @param {readonly string[]} args
- * @returns {Promise<GitReply>}
- */
-function git(dir, args) {
-  return new Promise((resolve) => {
-    execFile('git', [...gitSettings, ...args], { cwd: dir, timeout: gitTimeoutMs, maxBuffer: maxGitOutput, windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout) => {
-      if (error === null) resolve({ ok: true, out: stdout });
-      else resolve({ ok: false, missing: error.code === 'ENOENT' });
-    });
-  });
-}
-
-/**
  * One changed file's diff since the base: its lines numbered on both sides; a new file git does not track yet whole, as
  * added.
  * @param {string} dir — a folder in the repository
@@ -294,14 +272,12 @@ function git(dir, args) {
  */
 export async function branchFileDiff(dir, { base, path, oldPath, status }) {
   if (!(await stat(dir).catch(() => undefined))?.isDirectory()) return { ok: false, error: 'not-a-repository' };
-  const top = await git(dir, ['rev-parse', '--show-toplevel']);
-  if (!top.ok) return { ok: false, error: top.missing ? 'no-git' : 'not-a-repository' };
-  const root = top.out.trim();
+  const top = await repositoryTop(dir);
+  if (!top.ok) return top;
+  const { root } = top;
   if (status === 'untracked') return newFileRows(root, path);
   const diff = await git(root, ['diff', '-M', base, '--', ...(oldPath === undefined ? [] : [oldPath]), path]);
-  const text = diff.ok ? diff.out : '';
-  if (/^Binary files .* differ$/m.test(text)) return { ok: true, rows: [], binary: true };
-  return { ok: true, rows: unifiedRows(text), binary: false };
+  return { ok: true, ...readUnifiedDiff(diff.ok ? diff.out : '') };
 }
 
 /**
@@ -319,34 +295,4 @@ async function newFileRows(root, path) {
   if (bytes.includes(0)) return { ok: true, rows: [], binary: true };
   const lines = bytes.toString('utf8').replace(/\r?\n$/, '').split(/\r?\n/);
   return { ok: true, rows: lines.slice(0, maxDiffRows).map((line, index) => ({ kind: 'add', oldNo: undefined, newNo: index + 1, text: line })), binary: false };
-}
-
-/**
- * git's unified diff as rows: each hunk's lines numbered from its header on both sides, a gap between hunks.
- * @param {string} text
- * @returns {DiffRow[]}
- */
-function unifiedRows(text) {
-  /** @type {DiffRow[]} */
-  const rows = [];
-  let oldNo = 0;
-  let newNo = 0;
-  let inHunk = false;
-  for (const line of text.split('\n')) {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (hunk !== null) {
-      if (inHunk) rows.push({ kind: 'gap', oldNo: undefined, newNo: undefined, text: '' });
-      oldNo = Number(hunk[1]);
-      newNo = Number(hunk[2]);
-      inHunk = true;
-      continue;
-    }
-    if (!inHunk || rows.length >= maxDiffRows) continue;
-    const body = line.slice(1).replace(/\r$/, '');
-    // "\ No newline at end of file" and the empty end of the output are no lines of the file
-    if (line.startsWith(' ')) rows.push({ kind: 'ctx', oldNo: oldNo++, newNo: newNo++, text: body });
-    else if (line.startsWith('-')) rows.push({ kind: 'del', oldNo: oldNo++, newNo: undefined, text: body });
-    else if (line.startsWith('+')) rows.push({ kind: 'add', oldNo: undefined, newNo: newNo++, text: body });
-  }
-  return rows;
 }

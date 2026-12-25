@@ -8902,8 +8902,200 @@ a.file-link:hover {
 }
 
 .panel-edit.on,
-.panel-wrap[aria-pressed="true"] {
+.panel-wrap[aria-pressed="true"],
+.panel-blame[aria-pressed="true"] {
   color: var(--accent);
+}
+
+/* ---------- Who last changed each line, beside the code (file-blame.js) ---------- */
+
+/* a column left of the numbers. The lines one commit changed last are one piece as tall as they are — a row of the code
+   each; wrapped, they take more, and file-blame.js sets the height */
+.panel-body.blamed .fv-code {
+  grid-template-columns: auto auto minmax(0, 1fr);
+  padding-left: 0;
+}
+
+.blame {
+  width: 188px;
+  user-select: none;
+  /* laid out apart from the code: with it, a file of fifteen thousand lines took the browser two seconds */
+  contain: layout;
+}
+
+.blame-run {
+  display: flex;
+  box-sizing: border-box;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: calc(var(--lines) * 1lh);
+  padding: 0 0 0 9px;
+  border: 0;
+  /* the newer the commit, the stronger: what changed lately is seen at a glance */
+  border-left: 3px solid color-mix(in srgb, var(--accent) calc(var(--fresh, 1) * 100%), var(--border));
+  background: transparent;
+  color: var(--text-3);
+  font: inherit;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  text-align: left;
+}
+
+.blame-run + .blame-run {
+  box-shadow: inset 0 1px 0 var(--border);
+}
+
+button.blame-run {
+  cursor: pointer;
+}
+
+button.blame-run:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.blame-run.chosen {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text);
+}
+
+/* git at work on a long history */
+.blame-wait {
+  position: sticky;
+  top: 0;
+  padding-left: 12px;
+  color: var(--text-4);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+}
+
+/* the names stay in sight while any of their lines are */
+.blame-author,
+.blame-date {
+  position: sticky;
+  top: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.blame-author {
+  flex: 1;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.blame-date {
+  flex: none;
+  color: var(--text-4);
+}
+
+div.blame-run {
+  color: var(--text-4);
+  font-style: italic;
+}
+
+/* a narrow panel, a phone's: the code needs the room — who, and by the colour how lately; when is in the commit */
+@container panel-main (max-width: 560px) {
+  .blame {
+    width: 92px;
+  }
+
+  .blame-date {
+    display: none;
+  }
+}
+
+/* the commit behind the lines pressed, under the code (blame-card.js) */
+.blame-card {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 45%;
+  border-top: 1px solid var(--border);
+  background: var(--bg-elev);
+}
+
+.blame-card[hidden] {
+  display: none;
+}
+
+.blame-card-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 16px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.blame-card-sha {
+  color: var(--text-2);
+  font: 12px var(--font-mono);
+}
+
+.blame-card-copy.icon-button {
+  width: 22px;
+  height: 22px;
+  margin-left: -4px;
+  padding: 0;
+  color: var(--text-4);
+}
+
+.blame-card-copy svg {
+  width: 12px;
+  height: 12px;
+}
+
+.blame-card-author {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.blame-card-time {
+  flex: none;
+}
+
+.blame-card-close {
+  margin-left: auto;
+}
+
+.blame-card-body {
+  min-height: 0;
+  padding: 0 16px 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.blame-card-subject {
+  font-weight: 600;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.blame-card-rest {
+  margin-top: 6px;
+  color: var(--text-2);
+  font-size: 13.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.blame-card-change {
+  margin-top: 10px;
+}
+
+.blame-card-change .panel-message {
+  padding: 6px 0;
+}
+
+/* the card scrolls it */
+.blame-card-change .diff-frame {
+  max-height: none;
 }
 
 .code-edit {

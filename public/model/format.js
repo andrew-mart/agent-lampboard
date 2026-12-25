@@ -63,6 +63,17 @@ export function formatMoment(at) {
   return momentFormat.format(at);
 }
 
+const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+
+/**
+ * When something of any year happened, by the reader's clock: 9 Oct 2026, 07:02.
+ * @param {Date} at
+ * @returns {string}
+ */
+export function formatDate(at) {
+  return dateFormat.format(at);
+}
+
 /**
  * @param {number} n
  * @returns {string}
