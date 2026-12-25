@@ -6,6 +6,7 @@ import { foldersToPick } from '../model/folder-filter.js';
 import { workspaceNameOf } from '../model/folders.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { createNarrowedBar, narrowedParts } from './narrowed-bar.js';
 
 /** How many folders are offered at most: a list of every session's would go on for screens. */
 const offeredAtMost = 30;
@@ -21,7 +22,7 @@ const offeredAtMost = 30;
 export function createFolderFilter({ paths, chosen, choose }) {
   const button = h('button', { className: 'icon-button folder-filter-open', title: 'Show only what is in one folder', attrs: { type: 'button', 'aria-label': 'Show only what is in one folder', 'aria-expanded': 'false' } }, [icon('filter')]);
   const choices = h('div', { className: 'folder-filter-choices', attrs: { hidden: '' } });
-  const now = h('div', { className: 'folder-filter-now', attrs: { hidden: '' } });
+  const now = createNarrowedBar();
 
   /** @param {Event} press */
   const onPress = (press) => {
@@ -66,15 +67,20 @@ export function createFolderFilter({ paths, chosen, choose }) {
     button,
     choices,
     now,
-    show({ count, waiting }) {
+    show(left) {
       const folder = chosen();
       button.setAttribute('aria-pressed', String(folder !== undefined));
       now.hidden = folder === undefined;
       if (folder === undefined) return;
-      const left = [count === 0 ? undefined : `${count} hidden`, waiting === 0 ? undefined : `${waiting} waiting`].filter((part) => part !== undefined).join(' · ');
-      const clear = h('button', { className: 'icon-button folder-filter-clear', title: 'Show everything again', attrs: { type: 'button', 'aria-label': 'Show everything again' } }, [icon('cross')]);
-      clear.addEventListener('click', () => choose(undefined));
-      now.replaceChildren(icon('folder'), h('span', { className: 'folder-filter-name', text: workspaceNameOf(folder), title: folder }), h('span', { className: 'folder-filter-left', text: left, title: 'The tabs open outside this folder: they stay open' }), clear);
+      now.replaceChildren(
+        ...narrowedParts({
+          iconName: 'folder',
+          names: [h('span', { className: 'lists-narrowed-name', text: workspaceNameOf(folder), title: folder })],
+          left,
+          leftTitle: 'The tabs open outside this folder: they stay open',
+          showAll: { title: 'Show every folder again', press: () => choose(undefined) },
+        }),
+      );
     },
   };
 }

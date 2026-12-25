@@ -2,7 +2,7 @@
 // The open tabs summed up, to tell those done with from those still needed (view/open-tabs.js): what each is about, what
 // its agent's last answer ends with, when it was active — the tabs quiet for days first, apart from those whose agent
 // asked something; then those in use, then the terminals no agent runs in.
-import { agentPaneOf, tabTarget } from './herdr.js';
+import { agentPaneOf, isLeftOut, tabTarget } from './herdr.js';
 import { groupLamp } from './lamps.js';
 import { isRecord } from './narrow.js';
 
@@ -59,15 +59,15 @@ function cut(words) {
 }
 
 /**
- * The open tabs in their groups, a group with none left out; those outside the folder the lists are narrowed to are left
- * out too.
+ * The open tabs in their groups, a group with none left out; those the lists leave out — of a hidden group of workspaces,
+ * outside the folder — are left out too.
  * @param {import('./herdr.js').HerdrLayout} layout
  * @param {{ sessions: ReadonlyMap<string, KnownSession>, endings: ReadonlyMap<string, Ending>, seen: import('./lamps.js').SeenPanes, now: number }} known
  *   — sessions, endings: by the session's id; seen: the answers seen, the lamps out
  * @returns {{ group: TabGroup, tabs: OpenTab[] }[]}
  */
 export function openTabGroups(layout, known) {
-  const tabs = layout.workspaces.flatMap((workspace) => workspace.tabs.filter((tab) => tab.outside !== true).flatMap((tab) => openTab(workspace, tab, known)));
+  const tabs = layout.workspaces.flatMap((workspace) => workspace.tabs.filter((tab) => !isLeftOut(workspace, tab)).flatMap((tab) => openTab(workspace, tab, known)));
   return groups
     .map((group) => ({ group, tabs: tabs.filter((tab) => groupOf(tab, known.now) === group).toSorted(orderIn[group]) }))
     .filter((told) => told.tabs.length > 0);

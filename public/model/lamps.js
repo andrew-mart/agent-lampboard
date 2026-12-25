@@ -48,6 +48,16 @@ export function groupLamp(status, panes, seen) {
 }
 
 /**
+ * How many of the tabs wait for their user: one asks, or has an answer not seen.
+ * @param {readonly import('./herdr.js').HerdrTab[]} tabs
+ * @param {SeenPanes} seen
+ * @returns {number}
+ */
+export function waitingTabs(tabs, seen) {
+  return tabs.filter((tab) => ['blocked', 'ready'].includes(groupLamp(tab.status, tab.panes, seen))).length;
+}
+
+/**
  * The agents that finished a turn between two looks at herdr, for the page to chime: at work or asking before, done or
  * at rest now — at rest, when its pane was in view in herdr; or done before and done again, herdr having counted its
  * changes of state since. A pane not there before — the page just opened — finished nothing the page saw; one of a tab

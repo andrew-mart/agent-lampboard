@@ -4,6 +4,7 @@
 // between, the open one to name or close.
 import { folderOffers, workspaceNameOf } from '../model/folders.js';
 import { withoutOutside } from '../model/folder-filter.js';
+import { everyGroup, withGroupHidden } from '../model/group-filter.js';
 import { iconColors, iconValue, parseIcon, searchIcons } from '../model/icon-choice.js';
 import { iconsAtHand } from '../model/recent-icons.js';
 import { workspaceTab } from '../model/recent-tabs.js';
@@ -424,13 +425,15 @@ function ontoOtherWorkspace({ elementAt, layout, moveToWorkspace, done }) {
 
 /**
  * @typedef {import('../model/herdr.js').TabChange} TabChange
- * @typedef {{ createWorkspace: (label: string, folder: string, start: import('../model/herdr.js').TabStart, missing: import('../model/herdr.js').MissingFolder) => Promise<import('../model/herdr.js').NewWorkspace>, open: (target: string) => void, folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, closeWorkspace: (workspaceId: string) => Promise<TabChange>, hideWorkspace: (workspaceId: string) => Promise<TabChange>, showWorkspace: (workspaceId: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, renameTab: (tabId: string, label: string) => Promise<TabChange>, closeTab: (tabId: string) => Promise<TabChange>, hidePane: (paneId: string) => Promise<TabChange>, showHidden: () => Promise<TabChange>, keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, sessionOrder: { value: () => import('../model/herdr.js').SessionOrder, choose: (order: import('../model/herdr.js').SessionOrder) => void }, recentIcons: () => readonly string[], recentTabs: () => readonly import('../model/herdr.js').Opened[], moveToWorkspace: (tabId: string, workspaceId: string) => Promise<TabChange>, moveWorkspace: (workspaceId: string, place: number) => Promise<TabChange>, groupWorkspace: (workspaceId: string, group: string | undefined) => Promise<TabChange>, renameGroup: (name: string, to: string) => Promise<TabChange>, moveGroup: (name: string, before: string | undefined) => Promise<TabChange>, elementAt: (x: number, y: number) => Element | undefined }} SidebarActions
+ * @typedef {{ createWorkspace: (label: string, folder: string, start: import('../model/herdr.js').TabStart, missing: import('../model/herdr.js').MissingFolder) => Promise<import('../model/herdr.js').NewWorkspace>, open: (target: string) => void, folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, closeWorkspace: (workspaceId: string) => Promise<TabChange>, hideWorkspace: (workspaceId: string) => Promise<TabChange>, showWorkspace: (workspaceId: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, renameTab: (tabId: string, label: string) => Promise<TabChange>, closeTab: (tabId: string) => Promise<TabChange>, hidePane: (paneId: string) => Promise<TabChange>, showHidden: () => Promise<TabChange>, keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, sessionOrder: { value: () => import('../model/herdr.js').SessionOrder, choose: (order: import('../model/herdr.js').SessionOrder) => void }, groupsShown: { value: () => import('../model/group-filter.js').GroupsShown, choose: (shown: import('../model/group-filter.js').GroupsShown) => void }, recentIcons: () => readonly string[], recentTabs: () => readonly import('../model/herdr.js').Opened[], moveToWorkspace: (tabId: string, workspaceId: string) => Promise<TabChange>, moveWorkspace: (workspaceId: string, place: number) => Promise<TabChange>, groupWorkspace: (workspaceId: string, group: string | undefined) => Promise<TabChange>, renameGroup: (name: string, to: string) => Promise<TabChange>, moveGroup: (name: string, before: string | undefined) => Promise<TabChange>, elementAt: (x: number, y: number) => Element | undefined }} SidebarActions
  *   — createWorkspace, and the renames and closings, resolve once the page shows the change; open goes to a page address;
  *   folders: the folders to offer for a new workspace — typed before, where sessions ran; foldersThere: which of them
  *   are folders on the viewer's computer, as asked — none: it could not tell; foldersOnDisk: those on the
  *   viewer's computer for what is typed, offered after them; separator: how that computer parts a path; keptLit: whether an agent is
  *   kept lit to come back to now; keepLit: it marked so, or its mark taken off (model/lamps.js); sessionOrder: how the
  *   sessions are listed, chosen at the head of their list — their lamps lit first, or the latest change first;
+ *   groupsShown: which groups of workspaces are listed, chosen at a group's head — it alone, or all but it; the choice
+ *   draws the lists anew;
  *   recentTabs: what the page opened, the latest first — a workspace's row goes to the tab of it opened last;
  *   moveToWorkspace: a session's tab dragged onto another workspace's row goes there, resolved once the page shows it;
  *   moveWorkspace: a workspace dragged to a place between them as herdr has them, 0 before the first, resolved so too;
@@ -602,7 +605,7 @@ const newWorkspaceRefusals = {
  * @param {HTMLElement} element — the sidebar's place for it
  * @param {SidebarActions} actions
  */
-export function createHerdrSidebar(element, { createWorkspace, open, folders, foldersThere, foldersOnDisk, separator, renameWorkspace, closeWorkspace, hideWorkspace, showWorkspace, setWorkspaceIcon, iconTags, renameTab, closeTab, hidePane, showHidden, keptLit, keepLit, sessionOrder, recentIcons, recentTabs, moveToWorkspace, moveWorkspace, groupWorkspace, renameGroup, moveGroup, elementAt }) {
+export function createHerdrSidebar(element, { createWorkspace, open, folders, foldersThere, foldersOnDisk, separator, renameWorkspace, closeWorkspace, hideWorkspace, showWorkspace, setWorkspaceIcon, iconTags, renameTab, closeTab, hidePane, showHidden, keptLit, keepLit, sessionOrder, groupsShown, recentIcons, recentTabs, moveToWorkspace, moveWorkspace, groupWorkspace, renameGroup, moveGroup, elementAt }) {
   /** How long each workspace and agent has been at work: their robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   let shown = '';
@@ -784,13 +787,34 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
   };
 
   /**
-   * A group's name over its workspaces: a press turns it into a box holding it — Enter names the group, Escape or a click
-   * elsewhere leaves it; dragged, it takes the group along.
+   * The buttons at the end of a group's head: it shown alone, or the others with it again; it hidden — none while it is
+   * the only one shown.
+   * @param {import('../model/group-filter.js').GroupName} group
+   */
+  const groupButtons = (group) => {
+    const now = groupsShown.value();
+    const alone = now.kind === 'only';
+    const only = iconButton('herdr-group-only', 'filter', alone ? 'Show every group again' : 'Show only this group');
+    only.setAttribute('aria-pressed', String(alone));
+    only.addEventListener('click', () => {
+      if (!busy) groupsShown.choose(alone ? everyGroup : { kind: 'only', group });
+    });
+    const hide = iconButton('herdr-group-hide', 'hide', 'Hide this group from the lists, its workspaces open as they are');
+    hide.addEventListener('click', () => {
+      if (!busy) groupsShown.choose(withGroupHidden(now, group));
+    });
+    return h('span', { className: 'herdr-group-buttons' }, alone ? [only] : [only, hide]);
+  };
+
+  /**
+   * A group's head over its workspaces. Its name pressed turns into a box holding it — Enter names the group, Escape or a
+   * click elsewhere leaves it; dragged, the head takes the group along.
    * @param {string} name
    */
   const groupHead = (name) => {
-    const head = h('button', { className: 'herdr-group', text: name, title: 'Press to rename the group, drag to move it', attrs: { type: 'button', 'data-group': name } });
-    head.addEventListener('click', () => {
+    const label = h('button', { className: 'herdr-group-label', text: name, title: 'Press to rename the group, drag to move it', attrs: { type: 'button' } });
+    const head = h('div', { className: 'herdr-group', attrs: { 'data-group': name } }, [label, groupButtons(name)]);
+    label.addEventListener('click', () => {
       if (busy) return;
       busy = true;
       const box = h('input', { className: 'herdr-group-name', attrs: { type: 'text', maxlength: '60', 'aria-label': 'Name of the group' } });
@@ -821,6 +845,8 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     });
     return head;
   };
+  /** The head of the workspaces in no group: nothing to rename or move. */
+  const restHead = () => h('div', { className: 'herdr-group rest' }, [h('span', { className: 'herdr-group-label', text: 'No group' }), groupButtons(undefined)]);
 
   /**
    * A click on the open row — it is open already — shows its buttons in place of its status, a row of a link no more
@@ -1118,11 +1144,11 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     render(layout, opened, search, seen) {
       given = { layout, opened, search, seen };
       if (busy) return;
-      // narrowed to a folder, the lists leave out what is open outside it
+      // the lists leave out the groups hidden and, narrowed to a folder, what is open outside it
       const workspaces = searchLayout(withoutOutside(layout.workspaces), search);
       const sessions = sessionsByActivity(layout.workspaces, search, seen, sessionOrder.value());
       const place = opened === undefined ? undefined : placeOf(layout, opened);
-      const look = JSON.stringify([workspaces, layout.groups, sessions.map(({ pane }) => pane.id), [...seen], hiddenOpen]);
+      const look = JSON.stringify([workspaces, layout.groups, groupsShown.value(), sessions.map(({ pane }) => pane.id), [...seen], hiddenOpen]);
       const pick = JSON.stringify([place?.workspace.id, opened]);
       if (look === shown) {
         // the same rows: only which one is open moves — made anew, a long list and its robots cost a phone a moment
@@ -1170,9 +1196,9 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       // press shows them under it
       const { listed: listedWorkspaces, hidden: hiddenWorkspaces } = workspacesShown(workspaces, seen);
       const groups = layout.groups ?? [];
-      const items = groupedItems(listedWorkspaces, groups);
+      const items = groupedItems(listedWorkspaces, groups, groupsShown.value().kind === 'all' ? 'among-groups' : 'always');
       workspacesDrawn = { items, all: layout.workspaces.map((workspace) => workspace.id), groups };
-      const list = [...items.map((item) => (item.kind === 'workspace' ? workspaceRow(item.workspace) : item.name === undefined ? h('div', { className: 'herdr-group rest', text: 'No group' }) : groupHead(item.name))), ...hiddenAtEnd(hiddenWorkspaces, workspaceRow)];
+      const list = [...items.map((item) => (item.kind === 'workspace' ? workspaceRow(item.workspace) : item.name === undefined ? restHead() : groupHead(item.name))), ...hiddenAtEnd(hiddenWorkspaces, workspaceRow)];
       // the sessions their user hid while idle are left out, until their agents change state
       const listed = sessions.filter(({ pane }) => pane.hidden !== true);
       const rows = listed.map(({ workspace, tab, pane }) => {

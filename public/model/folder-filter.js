@@ -3,7 +3,8 @@
 // sidebar, the tabs' row and the recent tabs, open as they are, until the folder is let go. The folder is picked from
 // those the tabs are open in and the ones they share.
 import { folderKey } from './folders.js';
-import { groupLamp, statusOfTabs } from './lamps.js';
+import { isLeftOut } from './herdr.js';
+import { statusOfTabs, waitingTabs } from './lamps.js';
 
 /**
  * @typedef {{ folder: string, name: string, depth: number, count: number }} FolderChoice — name: from the listed folder
@@ -105,14 +106,14 @@ export function markOutside(layout, folder) {
 }
 
 /**
- * The workspaces as the narrowed lists have them: without the tabs outside the folder, each with the status of those left;
- * one with none left is left out.
+ * The workspaces as the narrowed lists have them: without those of the hidden groups (group-filter.js) and the tabs
+ * outside the folder, each with the status of the tabs left; one with none left is left out.
  * @param {readonly import('./herdr.js').HerdrWorkspace[]} workspaces
  * @returns {import('./herdr.js').HerdrWorkspace[]}
  */
 export function withoutOutside(workspaces) {
   return workspaces.flatMap((workspace) => {
-    const tabs = workspace.tabs.filter((tab) => tab.outside !== true);
+    const tabs = workspace.tabs.filter((tab) => !isLeftOut(workspace, tab));
     if (tabs.length === workspace.tabs.length) return [workspace];
     return tabs.length === 0 ? [] : [{ ...workspace, status: statusOfTabs(tabs), tabs }];
   });
@@ -126,11 +127,7 @@ export function withoutOutside(workspaces) {
  */
 export function leftOut(layout, seen) {
   const outside = layout.workspaces.flatMap((workspace) => workspace.tabs.filter((tab) => tab.outside === true));
-  const waiting = outside.filter((tab) => {
-    const lamp = groupLamp(tab.status, tab.panes, seen);
-    return lamp === 'blocked' || lamp === 'ready';
-  });
-  return { count: outside.length, waiting: waiting.length };
+  return { count: outside.length, waiting: waitingTabs(outside, seen) };
 }
 
 /**

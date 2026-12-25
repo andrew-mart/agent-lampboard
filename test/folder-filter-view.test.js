@@ -38,7 +38,7 @@ function sidebarFilter() {
 
 test('The button opens the folders to pick from; the one picked narrows the lists and is named with what is left out', () => {
   const { filter, chosen, seen, choices, pick } = sidebarFilter();
-  assert.deepEqual([choices(), seen('.folder-filter-now').length], [[], 0], 'nothing shown before it is asked for');
+  assert.deepEqual([choices(), seen('.lists-narrowed').length], [[], 0], 'nothing shown before it is asked for');
 
   filter.button.click();
   assert.deepEqual(choices(), ['/srv/blog1', '/srv/shop2', 'web1']);
@@ -46,7 +46,7 @@ test('The button opens the folders to pick from; the one picked narrows the list
 
   assert.deepEqual(chosen, ['/srv/shop']);
   assert.deepEqual(choices(), [], 'the choices are put away');
-  assert.match(seen('.folder-filter-now')[0]?.textContent ?? '', /shop.*1 hidden.*1 waiting/);
+  assert.match(seen('.lists-narrowed')[0]?.textContent ?? '', /shop.*1 hidden.*1 waiting/);
   assert.equal(filter.button.getAttribute('aria-pressed'), 'true');
 });
 
@@ -55,12 +55,12 @@ test('Letting the folder go shows every tab again', () => {
   filter.button.click();
   pick('/srv/blog');
 
-  const letGo = seen('.folder-filter-clear')[0];
+  const letGo = seen('.lists-show-all')[0];
   assert.ok(letGo instanceof window.HTMLElement);
   letGo.click();
 
   assert.deepEqual(chosen, ['/srv/blog', undefined]);
-  assert.deepEqual([seen('.folder-filter-now').length, filter.button.getAttribute('aria-pressed')], [0, 'false']);
+  assert.deepEqual([seen('.lists-narrowed').length, filter.button.getAttribute('aria-pressed')], [0, 'false']);
 });
 
 test('A press elsewhere or Escape puts the choices away, the page not hearing the key', () => {

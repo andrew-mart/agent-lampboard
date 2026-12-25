@@ -1,7 +1,7 @@
 // @ts-check
 // The tabs opened in the page, the latest first — a session, a terminal — for switching back to them as an editor's
 // Ctrl+Tab does (view/tab-switcher.js): herdr's tabs, each once, in the order they were opened.
-import { placeOf } from './herdr.js';
+import { isLeftOut, placeOf } from './herdr.js';
 import { isRecord } from './narrow.js';
 
 /**
@@ -62,7 +62,7 @@ function latestActive(tabs) {
 
 /**
  * herdr's tabs as they were opened, each once — by what of it was opened last — those herdr no longer has left out, and
- * those outside the folder the lists are narrowed to, but the one opened last: the page shows it.
+ * those the lists leave out — of a hidden group, outside the folder — but the one opened last: the page shows it.
  * @param {readonly Opened[]} recent — the latest first
  * @param {import('./herdr.js').HerdrLayout} layout
  * @returns {readonly SwitcherEntry[]}
@@ -73,7 +73,7 @@ export function switcherEntries(recent, layout) {
   return recent.flatMap((place, at) => {
     const found = placeOf(layout, place);
     const pane = found?.tab.panes.find((one) => (place.kind === 'session' ? one.session === place.id : one.id === place.id));
-    if (found === undefined || pane === undefined || listed.has(found.tab.id) || (found.tab.outside === true && at > 0)) return [];
+    if (found === undefined || pane === undefined || listed.has(found.tab.id) || (isLeftOut(found.workspace, found.tab) && at > 0)) return [];
     listed.add(found.tab.id);
     return [{ place, workspace: found.workspace, tab: found.tab, pane }];
   });

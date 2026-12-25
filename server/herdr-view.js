@@ -11,6 +11,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { onOneLine } from '../public/model/herdr.js';
 import { isRecord, text } from '../public/model/narrow.js';
 import { agyPanes, isAgyProgram } from './agy-live.js';
 import { showsWorking } from './codex-screen.js';
@@ -993,11 +994,6 @@ function groupsOpen(groups, snapshot) {
 function groupedIn(groups, workspaceId) {
   const group = groups.find((one) => one.workspaces.includes(workspaceId));
   return group === undefined ? {} : { group: group.name };
-}
-
-/** A name typed on the page as the viewer keeps it, on one line. @param {string} name */
-function onOneLine(name) {
-  return name.replace(/\s+/g, ' ').trim();
 }
 
 /**

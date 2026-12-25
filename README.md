@@ -115,7 +115,7 @@ Select a red or green lamp to open the corresponding tab. Press `Ctrl+Q` to leav
 <details>
 <summary><strong>More: tab controls, usage bars and system meters</strong></summary>
 
-Drag tabs and workspaces to reorder them; the workspace order changes in herdr too. To group workspaces under a heading, click the open one again and press the layers button, or drag it under an existing heading. Pick icons or duplicate a Claude Code or Codex tab to fork the conversation. Hide idle workspaces with the crossed-out eye. They reappear when an agent finishes or asks a question.
+Drag tabs and workspaces to reorder them; the workspace order changes in herdr too. To group workspaces under a heading, click the open one again and press the layers button, or drag it under an existing heading. The funnel on a heading leaves only that group in the lists, and the crossed-out eye hides the group. A bar above the lists names what is hidden, counts the tabs waiting for you, and brings the groups back. Pick icons or duplicate a Claude Code or Codex tab to fork the conversation. Hide idle workspaces with the crossed-out eye. They reappear when an agent finishes or asks a question.
 
 The sidebar shows five-hour and weekly usage when available. Click the CPU, RAM and GPU meters to inspect processes. For a smaller display, choose **⋯ → Show the computer's meters in percent**.
 

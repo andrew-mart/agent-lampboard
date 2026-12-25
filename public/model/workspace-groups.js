@@ -13,9 +13,12 @@
  * groups listed, the workspaces alone.
  * @param {readonly import('./herdr.js').HerdrWorkspace[]} workspaces — those listed, in herdr's order
  * @param {readonly string[]} groups — in their order; one with none of its workspaces listed has no row
+ * @param {'among-groups' | 'always'} [restHead]
+ *   — when those of no group stand under their head: with a group listed over them, or alone too — while groups are
+ *   hidden, the head has the button that shows them again (group-filter.js)
  * @returns {ListItem[]}
  */
-export function groupedItems(workspaces, groups) {
+export function groupedItems(workspaces, groups, restHead = 'among-groups') {
   /** @param {string | undefined} group @returns {ListItem[]} */
   const rowsOf = (group) => workspaces.filter((workspace) => workspace.group === group).map((workspace) => ({ kind: 'workspace', workspace }));
   /** @param {string | undefined} name @returns {ListItem[]} */
@@ -24,7 +27,7 @@ export function groupedItems(workspaces, groups) {
     return rows.length === 0 ? [] : [{ kind: 'group', name }, ...rows];
   };
   const grouped = groups.flatMap(under);
-  return grouped.length === 0 ? rowsOf(undefined) : [...grouped, ...under(undefined)];
+  return grouped.length === 0 && restHead === 'among-groups' ? rowsOf(undefined) : [...grouped, ...under(undefined)];
 }
 
 /**

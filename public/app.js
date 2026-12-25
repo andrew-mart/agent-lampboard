@@ -7,6 +7,7 @@ import { parseSkills } from './model/command-suggest.js';
 import { currentIndex, stepTarget } from './model/outline.js';
 import { keepingDue, keptEntries, sessionsToSave } from './model/offline.js';
 import { leftOut, markOutside } from './model/folder-filter.js';
+import { everyGroup, groupsShownNow, leftOutOfGroups, markHiddenGroups, parseGroupsShown, withGroupRenamed } from './model/group-filter.js';
 import { groupedSessions, latestSession, listedSessions, mergeSessions, rowsToDraw } from './model/session-list.js';
 import { actionLabel, choices, nextChoice } from './model/view-settings.js';
 import { agentMark } from './view/agent-marks.js';
@@ -30,12 +31,13 @@ import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown, watchTa
 import { createFeedPager } from './view/feed-pager.js';
 import { createSwipeAlong } from './view/swipe-along.js';
 import { createPageAddress } from './view/page-address.js';
-import { addressAfterMove, sideLinks, agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, runningSessionFolder, successorIn, tabBeside, tabName } from './model/herdr.js';
+import { addressAfterMove, sideLinks, agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, onOneLine, runningSessionFolder, successorIn, tabBeside, tabName } from './model/herdr.js';
 import { folderChoices, folderSearch, foundFolders, rememberFolder, systemFolder } from './model/folders.js';
 import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
 import { createPhraseCount, parsePhrases } from './model/phrases.js';
 import { createFolderFilter } from './view/folder-filter.js';
+import { createGroupFilter } from './view/group-filter.js';
 import { createHerdrSidebar, createTabBar } from './view/herdr-panel.js';
 import { parseEndings, parseMemory } from './model/open-tabs.js';
 import { createOpenTabs } from './view/open-tabs.js';
@@ -571,10 +573,21 @@ function createPage() {
     return kept === '' ? undefined : kept;
   };
   /**
-   * What herdr shows with its lamps as the page lights them: the agents kept lit and the calls marked, all out in a tab
-   * whose lamps are off; the tabs outside the folder the lists are narrowed to marked so.
+   * The groups of workspaces the lists show, as this browser keeps them: every one while the sidebar lists the sessions,
+   * which are in no groups.
    */
-  const litLayout = () => markOutside(withTabLampsOff(voices.withLamps(keptLit(herdrLayout, keptPanes))), narrowedTo());
+  const groupsShown = () => (sidebarMode() === 'herdr' ? groupsShownNow(parseGroupsShown(readStorage(groupFilterKey)), herdrLayout) : everyGroup);
+  /** @param {import('./model/group-filter.js').GroupsShown} shown */
+  const showGroups = (shown) => {
+    writeStorage(groupFilterKey, JSON.stringify(shown));
+    page.renderHerdr();
+  };
+  /**
+   * What herdr shows with its lamps as the page lights them: the agents kept lit and the calls marked, all out in a tab
+   * whose lamps are off; the workspaces of the hidden groups and the tabs outside the folder the lists are narrowed to
+   * marked so.
+   */
+  const litLayout = () => markOutside(markHiddenGroups(withTabLampsOff(voices.withLamps(keptLit(herdrLayout, keptPanes))), groupsShown()), narrowedTo());
   const folderFilter = createFolderFilter({
     // what the list shown now is of: herdr's tabs, or every session
     paths: () => (sidebarMode() === 'herdr' ? herdrLayout.workspaces.flatMap((workspace) => workspace.tabs.map((tab) => tab.folder)) : sessions.map((session) => session.cwd)).filter((folder) => folder !== undefined),
@@ -585,7 +598,8 @@ function createPage() {
       renderList();
     },
   });
-  list.before(folderFilter.now);
+  const groupFilter = createGroupFilter({ choose: showGroups });
+  list.before(groupFilter.now, folderFilter.now);
   /** The sessions and terminals opened, the latest first, kept by the browser: Ctrl+Tab switches among their tabs. */
   let recentTabs = recentOpened();
   const tabSwitcher = createTabSwitcher({
@@ -651,7 +665,12 @@ function createPage() {
     closeWorkspace: (workspace) => changeTab('/api/workspace/close', { workspace }),
     moveWorkspace: (workspace, place) => changeTab('/api/workspace/move', { workspace, place }),
     groupWorkspace: (workspace, group) => changeTab('/api/workspace/group', { workspace, group: group ?? null }),
-    renameGroup: (group, name) => changeTab('/api/workspace-group/rename', { group, name }),
+    renameGroup: async (group, name) => {
+      const outcome = await changeTab('/api/workspace-group/rename', { group, name });
+      // shown alone, or hidden, by its new name
+      if (outcome.ok) showGroups(withGroupRenamed(parseGroupsShown(readStorage(groupFilterKey)), { from: group, to: onOneLine(name) }));
+      return outcome;
+    },
     moveGroup: (group, before) => changeTab('/api/workspace-group/move', { group, before: before ?? null }),
     hideWorkspace: (workspace) => changeTab('/api/workspace/hide', { workspace }),
     showWorkspace: (workspace) => changeTab('/api/workspace/show', { workspace }),
@@ -673,6 +692,7 @@ function createPage() {
       value: () => (readStorage(sessionOrderKey) === 'activity' ? 'activity' : 'lamps'),
       choose: (order) => writeStorage(sessionOrderKey, order),
     },
+    groupsShown: { value: groupsShown, choose: showGroups },
   });
   /** What the viewer replies at an address: none when it does not, or refuses. @param {string} address @returns {Promise<unknown>} */
   const replyOf = (address) => fetch(address).then((response) => (response.ok ? response.json() : undefined)).catch(() => undefined);
@@ -1910,6 +1930,7 @@ function createPage() {
       // the agents kept lit to come back to show their lamps lit, though their answers were seen
       const lit = litLayout();
       folderFilter.show(leftOut(lit, seenAnswers.get()));
+      groupFilter.show(groupsShown(), leftOutOfGroups(lit, seenAnswers.get()));
       openTabs.button.hidden = !herdrLayout.herdr;
       openTabs.refresh();
       if (mode === 'herdr') herdrSidebar.render(lit, opened, search.value, seenAnswers.get());
@@ -3026,6 +3047,8 @@ const foldersKey = 'viewer.workspaceFolders';
 const sessionOrderKey = 'viewer.sessionOrder';
 /** The folder the sidebar's lists are narrowed to (model/folder-filter.js), empty once it is let go. */
 const folderFilterKey = 'viewer.folderFilter';
+/** The groups of workspaces the lists show (group-filter.js): none kept — every one. */
+const groupFilterKey = 'viewer.groupFilter';
 /** How the projects' trees in the side panel are listed: by name, or by date modified (project-view.js). */
 const folderOrderKey = 'viewer.folderOrder';
 

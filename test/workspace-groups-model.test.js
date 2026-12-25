@@ -17,6 +17,7 @@ test('The workspaces are listed by their groups, each under its name', () => {
   assert.deepEqual(drawn(groupedItems([workspace('a'), workspace('b')], [])), ['a', 'b']);
   assert.deepEqual(drawn(groupedItems([workspace('a', 'Work')], ['Work'])), ['[Work]', 'a']);
   assert.deepEqual(drawn(groupedItems([workspace('a')], ['Hidden'])), ['a'], 'none of the groups listed: nothing to tell the rest from');
+  assert.deepEqual(drawn(groupedItems([workspace('a')], ['Hidden'], 'always')), ['[rest]', 'a'], 'the groups hidden: the head has the button that shows them again');
 });
 
 // herdr's order: api, notes, hidden, trips, web, misc — drawn as [Home], trips, [Work], api, web, [rest], notes, misc

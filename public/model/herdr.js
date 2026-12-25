@@ -22,10 +22,11 @@ import { isRecord, text } from './narrow.js';
  * @typedef {{ id: string, number: number, label: string, status: AgentStatus, folder?: string, lamps?: 'off', outside?: true, panes: readonly HerdrPane[] }} HerdrTab
  *   folder: the one its first pane is in, as herdr tells it; lamps: its user turned its lamps off (server/unlit-tabs.js);
  *   outside: open outside the folder the lists are narrowed to, the page's own mark (folder-filter.js: markOutside)
- * @typedef {{ id: string, number: number, label: string, icon?: string | undefined, status: AgentStatus, activeTab: string | undefined, hidden?: true, group?: string, tabs: readonly HerdrTab[] }} HerdrWorkspace
+ * @typedef {{ id: string, number: number, label: string, icon?: string | undefined, status: AgentStatus, activeTab: string | undefined, hidden?: true, group?: string, groupHidden?: true, tabs: readonly HerdrTab[] }} HerdrWorkspace
  *   icon: the emoji it is marked with (server/workspace-icons.js); hidden: its user hid it from the sidebar's list, to
  *   keep it open out of the way (server/hidden-workspaces.js); group: the name of the group it is listed in
- *   (workspace-groups.js), none: in no group
+ *   (workspace-groups.js), none: in no group; groupHidden: of a group the lists leave out now, the page's own mark
+ *   (group-filter.js: markHiddenGroups)
  * @typedef {{ herdr: boolean, claudeGpt?: true, agy?: true, restartEnv?: readonly string[], recentIcons?: readonly string[], groups?: readonly string[], workspaces: readonly HerdrWorkspace[] }} HerdrLayout — herdr: whether it answers;
  *   agy: a new tab may start Antigravity CLI — it has run on the viewer's computer; restartEnv: the variables a session
  *   restarted from the page starts with, each NAME=VALUE, none when there are none; recentIcons: the icons put on tabs
@@ -51,6 +52,11 @@ import { isRecord, text } from './narrow.js';
  * @typedef {{ kind: 'session', id: string } | { kind: 'pane', id: string }} Opened — what the page shows: a session's
  *   feed, or a pane's terminal
  */
+
+/** A name typed on the page as the viewer keeps it, on one line. @param {string} name */
+export function onOneLine(name) {
+  return name.replace(/\s+/g, ' ').trim();
+}
 
 /** How many characters of a session's id name its tab, as its id's first part does: b0b4221e. */
 const sessionIdShown = 8;
@@ -325,11 +331,20 @@ export function placeAmongAll(shown, all, place) {
 }
 
 /**
+ * Whether the lists leave a tab out: of a group of workspaces hidden, or outside the folder they are narrowed to.
+ * @param {HerdrWorkspace} workspace — the tab's
+ * @param {HerdrTab} tab
+ */
+export function isLeftOut(workspace, tab) {
+  return workspace.groupHidden === true || tab.outside === true;
+}
+
+/**
  * Every session herdr runs — a pane with a coding agent, in any workspace — in the order asked: those with their lamp
  * lit first — at work, asking, done with an answer not seen, kept to come back to (lamps.js) — then the idle ones,
  * each part as herdr lists its agents, the one whose agent changed state last first; or by that alone. The search
  * keeps those whose workspace, tab or terminal title match, ignoring case, or whose session's id starts with it; those
- * of tabs outside the folder the lists are narrowed to are left out.
+ * of the tabs the lists leave out are left out here too.
  * @param {readonly HerdrWorkspace[]} workspaces
  * @param {string} search — the search box text
  * @param {import('./lamps.js').SeenPanes} seen — the answers seen, their lamps out
@@ -339,7 +354,7 @@ export function placeAmongAll(shown, all, place) {
 export function sessionsByActivity(workspaces, search, seen, order) {
   const wanted = search.trim().toLowerCase();
   const sessions = workspaces.flatMap((workspace) =>
-    workspace.tabs.filter((tab) => tab.outside !== true).flatMap((tab) => tab.panes.filter((pane) => pane.agent !== undefined).map((pane) => ({ workspace, tab, pane }))),
+    workspace.tabs.filter((tab) => !isLeftOut(workspace, tab)).flatMap((tab) => tab.panes.filter((pane) => pane.agent !== undefined).map((pane) => ({ workspace, tab, pane }))),
   );
   const found =
     wanted === ''
