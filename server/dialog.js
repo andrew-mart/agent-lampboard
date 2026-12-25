@@ -10,7 +10,7 @@ import { inputBox } from './claude-screen.js';
 import { rewindDialog } from './rewind.js';
 
 const rule = /^\s*[─▔]{4,}\s*$/;
-// later versions write it in lower case
+// later versions write it, and the other footers here, in lower case
 const footerLine = /Enter to select|Esc to cancel/i;
 /** A footer where Esc goes back to the screen before — /mcp's, under its first — not out of the dialog. */
 const escBack = /Esc to (?:go )?back/i;
@@ -18,13 +18,13 @@ const escBack = /Esc to (?:go )?back/i;
 const previewFrame = /(?<=\s{3})[┌│└]/;
 const optionLine = /^\s*(❯)?\s*(\d+)\.\s+(?:\[([ ✔])\]\s+)?(.*\S)\s*$/;
 /** A list with no digits — /mcp's, /cd's yes or no — goes along with the arrows; its footer tells them, or Enter alone. */
-const listFooter = /↑\/↓ to navigate|Enter to confirm/;
+const listFooter = /↑\/↓ to navigate|Enter to confirm/i;
 /** The row under the cursor, up to where its text starts; and that text. */
 const cursorRow = /^(\s*❯\s+)(\S.*)$/;
 /** A row's text opening with a mark — ✔ ✘ … ⚠, a server's state — before its name. */
 const marked = /^[^\p{L}\p{N}\s]\s/u;
 /** A screen with nothing to choose — a tool opened in /mcp — has this alone under it. */
-const backOnly = /^\s*Esc to go back\s*$/;
+const backOnly = /^\s*Esc to go back\s*$/i;
 /** How far from the terminal's edge a line may end and still have been broken there: a word that did not fit. */
 const edgeSlack = 20;
 

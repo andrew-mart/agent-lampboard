@@ -140,16 +140,17 @@ test('sidePanel_Should_ReadAnswerOfThisQuestion_FromPanelAsClaudeCodeDrawsIt', (
 });
 
 // The panel wraps the answer at its width (here 30 − 6 = 24 columns): the wrapped lines are joined again, so the page
-// wraps them at its own width; a table's rows stay as they are, and a line that was not full stays a line of its own
+// wraps them at its own width — a word that would just have filled the line is at times wrapped too; a table's rows stay
+// as they are, and a line that was not full stays a line of its own
 test('driveBtw_Should_JoinLinesThePanelWrapped_ButNotTableRowsOrShortLines', async () => {
-  const wrapped = ['The queue reads the', 'limit on start, so a', 'restart is needed.', 'Two lines:', '┌──────┬──────┐', '│ Part │ MR   │', '└──────┴──────┘', '- one item that runs', '  over the edge'];
+  const wrapped = ['The queue reads the', 'limit on start, so a', 'restart is needed.', 'Two lines:', '┌──────┬──────┐', '│ Part │ MR   │', '└──────┴──────┘', '- one item that runs', '  over the edge', '', 'A restart is needed,', 'but not now.'];
   const claude = fakeClaude({ answer: wrapped, height: 20, columns: 30 });
 
   const outcome = await driveBtw(claude.terminal, { question, wait: noWait });
 
   assert.deepEqual(outcome, {
     ok: true,
-    answer: ['The queue reads the limit on start, so a restart is needed.', 'Two lines:', '┌──────┬──────┐', '│ Part │ MR   │', '└──────┴──────┘', '- one item that runs over the edge'].join('\n'),
+    answer: ['The queue reads the limit on start, so a restart is needed.', 'Two lines:', '┌──────┬──────┐', '│ Part │ MR   │', '└──────┴──────┘', '- one item that runs over the edge', '', 'A restart is needed, but not now.'].join('\n'),
   });
 });
 
@@ -208,4 +209,21 @@ test('sidePanel_Should_ReadPanel_When_EarliestQuestionsAreFoldedIntoOneLine', ()
   const answered = [...top, '      The limit is in src/config.ts.', '', '    ⇧←/→ to browse · c to copy · f to fork · x to clear history · Esc to close'].join('\n');
 
   assert.deepEqual([sidePanel(answering, question)?.state, sidePanel(answered, question)], ['answering', { state: 'answered', lines: ['The limit is in src/config.ts.'], width: 74 }]);
+});
+
+// Claude Code 2.1.358 tells the panel's keys in lower case and indents the answer by four columns, two past the
+// question: what the answer itself indents — a nested list, a function's body — stays indented
+test('sidePanel_Should_ReadPanel_When_ItsKeysAreInLowerCaseAndAnswerIndentedByFour', () => {
+  const top = ['✻ Cooked for 1s · done 1:29 PM', '▔'.repeat(80), `  /btw ${question}`, ''];
+  const answering = [...top, '    ✶ Answering…', '', '  esc to close'].join('\n');
+  const answered = [...top, '    - The limit:', '      - src/config.ts', `${'    - The queue'.padEnd(79)}↓`, '', '  ↑/↓ to scroll · c to copy · f to fork · esc to close'].join('\n');
+
+  assert.deepEqual([sidePanel(answering, question), sidePanel(answered, question)], [{ state: 'answering' }, { state: 'answered', lines: ['- The limit:', '  - src/config.ts', '- The queue'], width: 74 }]);
+});
+
+// In a narrow terminal the panel's keys break over several lines, none of them an answer's
+test('sidePanel_Should_ReadAnswer_When_NarrowTerminalBreaksThePanelsKeys', () => {
+  const answered = ['✻ Cooked for 1s · done 1:29 PM', '▔'.repeat(39), '  /btw which remote does the repo have?', '  /btw which file holds the retry li…', '', '    It is in src/config.ts.', '', '  tab to browse · c to copy · f to', '  fork · x to clear history · esc to', '  close', ''].join('\n');
+
+  assert.deepEqual(sidePanel(answered, question), { state: 'answered', lines: ['It is in src/config.ts.'], width: 33 });
 });

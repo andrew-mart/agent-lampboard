@@ -100,8 +100,11 @@ export function optionKey(screen, action) {
 
 /** The menu's title, on a line of its own under the rule over it. */
 const menuTitle = /^\s*Rewind\s*$/;
-/** The keys the list of messages takes, under it; the confirmation tells none. */
-const listKeys = /Enter to continue · Esc to cancel/;
+// the keys told under the menu's screens: Claude Code 2.1.358 writes them in lower case
+/** The keys the list of messages takes, under it. */
+const listKeys = /Enter to continue · Esc to cancel/i;
+/** The keys the confirmation takes, under it — none told before Claude Code 2.1.358. */
+const confirmKeys = /^enter to confirm · esc to go back$/;
 /** An action of the confirmation: its digit — the cursor ❯ on the one chosen, ↓ on the last shown of more. */
 const actionLine = /^\s*([❯↓])?\s*(\d)\.\s+(.*\S)\s*$/;
 
@@ -128,7 +131,7 @@ export function rewindDialog(screen) {
  */
 function nothingDialog(panel) {
   const said = panel.find((line) => /^\s*Nothing to rewind to/.test(line));
-  return said === undefined || !panel.some((line) => /^\s*Esc to cancel\s*$/.test(line)) ? undefined : { lines: ['Rewind', said.trim()], options: [], tabs: false, previews: false, goesBack: true };
+  return said === undefined || !panel.some((line) => /^\s*esc to cancel\s*$/i.test(line)) ? undefined : { lines: ['Rewind', said.trim()], options: [], tabs: false, previews: false, goesBack: true };
 }
 
 /**
@@ -165,7 +168,7 @@ function confirmationDialog(panel) {
     const action = actionLine.exec(line);
     return action === null ? [] : [{ key: action[2] ?? '', label: action[3] ?? '', detail: undefined, checked: undefined, current: action[1] === '❯' }];
   });
-  return { lines: ['Rewind', ...framedJoined(panel.slice(opening, first)), ...panel.slice(last + 1).map((line) => line.trim()).filter((line) => line !== '')], options, tabs: false, previews: false, goesBack: true };
+  return { lines: ['Rewind', ...framedJoined(panel.slice(opening, first)), ...panel.slice(last + 1).map((line) => line.trim()).filter((line) => line !== '' && !confirmKeys.test(line))], options, tabs: false, previews: false, goesBack: true };
 }
 
 /**

@@ -384,11 +384,42 @@ test('choiceDialog_Should_ReadRewindConfirmation_ItsActionsPickedByDigit', () =>
   });
 });
 
+// Claude Code 2.1.358 tells /rewind's keys in lower case, and tells them under the confirmation too: what rewinding a
+// message does to the code is no message of the list, and the keys are none of the confirmation's words
+test('choiceDialog_Should_ReadRewindMenus_When_KeysAreInLowerCase', () => {
+  const list = [...above, mcpEdge, '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', '    Reply with the single word OK', '    No code changes', '', '  ❯ (current)', '', '  ↑/↓ to navigate · enter to continue · esc to cancel', ''].join('\n');
+  const confirmation = [...above, mcpEdge, '  Rewind', '', '  Restore to the point before you sent this message:', '', '  │ Reply with the single word OK', '  │ (1m ago)', '', '  The code will be unchanged.', '', '  ❯ 1. Restore conversation', '    2. Never mind', '', '  enter to confirm · esc to go back', ''].join('\n');
+
+  assert.deepEqual([choiceDialog(list)?.options, choiceDialog(confirmation)?.lines], [
+    [
+      { key: '', label: 'Reply with the single word OK', detail: 'No code changes', checked: undefined, current: false },
+      { key: '', label: '(current)', detail: undefined, checked: undefined, current: true },
+    ],
+    ['Rewind', 'Restore to the point before you sent this message:', 'Reply with the single word OK', '(1m ago)', 'The code will be unchanged.'],
+  ]);
+});
+
 // /rewind with nothing to rewind to says so: a card to leave with Esc
 test('choiceDialog_Should_SayRewindHasNothingToGoBackTo', () => {
   const nothing = [...above, mcpEdge, '  Rewind', '', '  Nothing to rewind to yet.', '', '  Esc to cancel', ''].join('\n');
 
   assert.deepEqual(choiceDialog(nothing), { lines: ['Rewind', 'Nothing to rewind to yet.'], options: [], tabs: false, previews: false, goesBack: true });
+});
+
+// Screens told apart by the keys under them alone — a yes or no with no digits, a page to go back from, /rewind with
+// nothing to rewind to — are read with those keys in lower case too, as Claude Code 2.1.358 writes them
+test('choiceDialog_Should_ReadScreensToldByTheirKeys_When_KeysAreInLowerCase', () => {
+  const screens = [
+    ['  Moving to a new directory:', '', '  ❯ No, stay put', '    Yes, move here', '', '  enter to confirm · esc to cancel'],
+    ['  get_forecast', '  weather', '', '  esc to go back'],
+    ['  Rewind', '', '  Nothing to rewind to yet.', '', '  esc to cancel'],
+  ].map((lines) => choiceDialog([...above, mcpEdge, ...lines, ''].join('\n')));
+
+  assert.deepEqual(screens.map((dialog) => [dialog?.lines, dialog?.options.map((option) => option.label)]), [
+    [['Moving to a new directory:'], ['No, stay put', 'Yes, move here']],
+    [['get_forecast', 'weather'], []],
+    [['Rewind', 'Nothing to rewind to yet.'], []],
+  ]);
 });
 
 test('choiceDialog_Should_FindNothing_When_PromptBoxIsShown', () => {

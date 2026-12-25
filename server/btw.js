@@ -16,8 +16,10 @@ import { inputBox, settleOn, squash } from './claude-screen.js';
  *   columns the panel wraps the answer at
  */
 
-/** The panel indents the answer by six columns and wraps it at the terminal's width less those. */
-const answerIndent = 6;
+/** The columns the panel leaves free beside the answer: six before it — or four, and two after it, in Claude Code 2.1.358. */
+const besideAnswer = 6;
+/** The panel indents the answer by so many columns past the question over it. */
+const pastQuestion = 2;
 /** Box-drawing characters a line of a table starts with, as Claude Code draws tables. */
 const tableLine = /^\s*[┌│├└]/;
 /** A side answer takes as long as Claude thinks: up to a few minutes. */
@@ -102,7 +104,22 @@ export function sidePanel(screen, question) {
   // The panel pads its lines with a blank line above and below. A blank line of the answer itself at the edge of the
   // view is inside the next view: the views overlap by all but three lines.
   const columns = [...(lines[top] ?? '')].length;
-  return { state: 'answered', lines: withoutBlankEnds(body.map((line) => withoutScrollMark(line, columns).replace(/^ {1,6}/, ''))), width: columns - answerIndent };
+  const indent = indentOf(echo) + pastQuestion;
+  return { state: 'answered', lines: withoutBlankEnds(body.map((line) => withoutIndent(withoutScrollMark(line, columns), indent))), width: columns - besideAnswer };
+}
+
+/** @param {string} line */
+function indentOf(line) {
+  return line.length - line.trimStart().length;
+}
+
+/**
+ * The line without the panel's indent: what the answer itself indents past it stays.
+ * @param {string} line
+ * @param {number} indent
+ */
+function withoutIndent(line, indent) {
+  return line.slice(Math.min(indent, indentOf(line)));
 }
 
 /** How Claude Code 2.1.332 marks the view of a panel scrolled through: ↑ with more above, ↓ with more below. */
@@ -129,12 +146,15 @@ function withoutScrollMark(line, columns) {
 function panelOf(lines) {
   const top = lines.findLastIndex((line) => /▔{8,}/.test(line));
   if (top < 0) return undefined;
-  const bottom = lines.findIndex((line, index) => index > top && /Esc to close\s*$/.test(line));
+  const bottom = lines.findIndex((line, index) => index > top && line.trim() !== '' && keysTold.test(lines.slice(index).map((under) => under.trim()).join(' ').trim()));
   const first = lines.findIndex((line, index) => index > top && line.trim() !== '' && !folded.test(line));
   if (bottom < 0 || first < 0 || first >= bottom || !isAsked(lines[first])) return undefined;
   const latest = lines.findIndex((line, index) => index >= first && !isAsked(lines[index + 1]));
   return { top, echoAt: latest, bottom };
 }
+
+/** The panel's footer, to the end of the screen: the keys it takes, Esc the last — over several lines in a narrow terminal. */
+const keysTold = /^(?:\S+ to [a-z ]+ · )*esc to close$/i;
 
 /** The line the panel folds the earliest side questions into, over the ones it lists. */
 const folded = /^\s*\(\+\d+ earlier \/btw\)\s*$/;
@@ -266,7 +286,8 @@ function withoutBlankEnds(lines) {
 
 /**
  * The answer with the lines the panel wrapped joined again, so the page wraps them at its own width: a line was
- * wrapped when the next one's first word would not have fitted after it. A table's lines are never joined.
+ * wrapped when the next one's first word would not have fitted after it, or would just have filled it — Claude Code
+ * wraps some of those too. A table's lines are never joined.
  * @param {readonly string[]} lines
  * @param {number} width
  * @returns {string[]}
@@ -277,7 +298,7 @@ function unwrapped(lines, width) {
   lines.forEach((line, index) => {
     const before = lines[index - 1];
     const word = line.trimStart().split(/\s/, 1)[0] ?? '';
-    const wrapped = before !== undefined && before !== '' && word !== '' && !tableLine.test(before) && !tableLine.test(line) && [...before].length + 1 + [...word].length > width;
+    const wrapped = before !== undefined && before !== '' && word !== '' && !tableLine.test(before) && !tableLine.test(line) && [...before].length + 1 + [...word].length >= width;
     if (wrapped) joined.push(`${joined.pop() ?? ''} ${line.trimStart()}`);
     else joined.push(line);
   });
