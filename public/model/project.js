@@ -60,7 +60,17 @@ export function parseSearchFound(json) {
   if (json.ok === false) return isFolderRefusal(json.error) || json.error === 'bad-pattern' || json.error === 'no-git' ? { ok: false, error: json.error } : undefined;
   const root = text(json.root);
   if (json.ok !== true || root === undefined || !Array.isArray(json.matches)) return undefined;
-  const matches = json.matches.flatMap((match) => {
+  return { ok: true, root, matches: parseMatches(json.matches), more: json.more === true };
+}
+
+/**
+ * Lines found in files, as the viewer gives them; one that cannot be read is left out.
+ * @param {unknown} matches
+ * @returns {Match[]}
+ */
+export function parseMatches(matches) {
+  if (!Array.isArray(matches)) return [];
+  return matches.flatMap((match) => {
     if (!isRecord(match)) return [];
     const path = text(match.path);
     const line = count(match.line);
@@ -68,7 +78,6 @@ export function parseSearchFound(json) {
     const said = text(match.text);
     return path === undefined || line === undefined || column === undefined || said === undefined ? [] : [{ path, line, column, text: said }];
   });
-  return { ok: true, root, matches, more: json.more === true };
 }
 
 /**
@@ -119,13 +128,22 @@ export function samePath(one, other) {
 }
 
 /**
+ * @param {string} folder
+ * @param {string} path
+ * @returns {boolean} — whether the path is in the folder, at any depth, or is the folder itself
+ */
+export function holdsPath(folder, path) {
+  return `${plain(path)}/`.startsWith(`${plain(folder)}/`);
+}
+
+/**
  * The project a file is searched in: the open session's folder when the file is in it, else the file's own folder.
  * @param {string} path — the file's, either kind of slashes
  * @param {string | undefined} folder — the open session's, none while no session is open
  * @returns {string}
  */
 export function projectOfFile(path, folder) {
-  if (folder !== undefined && plain(path).startsWith(`${plain(folder)}/`)) return folder;
+  if (folder !== undefined && holdsPath(folder, path)) return folder;
   return path.replace(/[\\/][^\\/]*$/, '');
 }
 

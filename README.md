@@ -146,7 +146,9 @@ Type `/` to see commands for the current agent, such as `/model`, `/rewind` and 
 
 Click a path like `src/routes/orders.ts:42` to open the file at that line. **Branch changes** compares your branch with its base or another branch and includes commits, local edits and untracked files. **Blame** names who last changed each line, beside the code; press a name to see the commit: its message and what it changed in the file.
 
-In code, **Ctrl+click** a name (**⌘+click** on a Mac) to go to its definition, or right-click it for a menu: **Go to definition** (F12), **Go to implementations** (Ctrl+F12) and **Find uses** (Shift+F12). On a touch screen, select a word and the same buttons appear under the code. The back button returns to where you were. Names are looked up by searching the file's git repository, with no language server to install, so methods that share a name are listed together.
+In code, **Ctrl+click** a name (**⌘+click** on a Mac) to go to its definition, or right-click it for a menu: **Go to definition** (F12), **Go to implementations** (Ctrl+F12) and **Find uses** (Shift+F12). On a touch screen, select a word and the same buttons appear under the code. The back button returns to where you were. TypeScript and JavaScript work out of the box, down to the types of libraries. For C#, install Roslyn's language server (`dotnet tool install --global roslyn-language-server --prerelease`) and pass `--csharp-server roslyn-language-server`. In other languages, and while a server is still reading a project, names are found by searching the file's git repository, so members that share a name are listed together.
+
+A language server starts with the first name you look up in a project, and stops after 20 minutes without one. A large C# solution can take half a minute to read and over 1 GB of memory, so at most two C# servers run at once. Reading one runs its build files, as opening it in an editor does, so the C# server only starts in folders where a session has worked. It does not restore packages: names from libraries are found once you have built the project.
 
 ![An open Markdown specification with a Mermaid diagram beside the conversation](docs/file-panel.png)
 
@@ -277,6 +279,7 @@ Expand only the settings you need. See [Development](#development) for checks an
 | `--restart-env <NAME=VALUE>` | Set a variable for sessions restarted from the UI. Repeat for more variables |
 | `--editor-command <cmd>` | Open a local editor using `{path}`, optionally `{line}` and `{project}` |
 | `--vscode <program>` | Serve browser VS Code at `/vscode/` |
+| `--csharp-server <program>` | Look up names in C# files with Roslyn's language server |
 
 </details>
 

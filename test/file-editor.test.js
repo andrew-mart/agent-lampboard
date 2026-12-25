@@ -265,9 +265,9 @@ test('fileEditor_Should_LookForNameAtCursor_InProject', async () => {
     { asked: page.named, said: files.element.querySelector('.code-edit-note span')?.textContent },
     {
       asked: [
-        ['definition', { name: 'perSecond', path: 'D:/dev/shop/limits.ts', line: 2, owner: 'own', role: 'any', text }],
-        ['uses', { name: 'perSecond', path: 'D:/dev/shop/limits.ts', line: 2, owner: 'own', role: 'any', text }],
-        ['implementations', { name: 'read', path: 'D:/dev/shop/limits.ts', line: 2, owner: 'other', role: 'any', text }],
+        ['definition', { name: 'perSecond', path: 'D:/dev/shop/limits.ts', line: 2, column: 14, owner: 'own', role: 'any', text }],
+        ['uses', { name: 'perSecond', path: 'D:/dev/shop/limits.ts', line: 2, column: 14, owner: 'own', role: 'any', text }],
+        ['implementations', { name: 'read', path: 'D:/dev/shop/limits.ts', line: 2, column: 33, owner: 'other', role: 'any', text }],
       ],
       said: 'Put the cursor on a name first.',
     },

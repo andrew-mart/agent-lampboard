@@ -350,7 +350,7 @@ function matchOf(line) {
  * @param {string} text
  * @param {number} index — where the match starts, in UTF-8 bytes as git counts — near enough in characters
  */
-function cutAround(text, index) {
+export function cutAround(text, index) {
   if (text.length <= maxLineChars) return text;
   const start = Math.max(0, Math.min(index - 40, text.length - maxLineChars));
   return `${start > 0 ? '…' : ''}${text.slice(start, start + maxLineChars)}…`;

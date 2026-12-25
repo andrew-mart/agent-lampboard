@@ -220,7 +220,7 @@ export function createFileEditor({ fetchFile, makeEditor, onName, notesEngine })
       return;
     }
     hush();
-    onName(intent, { name: found.name, path: editing.path, line: found.line, owner: found.owner, role: found.role, text: editing.editor.text() });
+    onName(intent, { name: found.name, path: editing.path, line: found.line, column: found.column, owner: found.owner, role: found.role, text: editing.editor.text() });
   };
   definition.addEventListener('click', () => lookUp('definition'));
   implementations.addEventListener('click', () => lookUp('implementations'));

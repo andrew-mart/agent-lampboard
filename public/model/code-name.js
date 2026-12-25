@@ -3,8 +3,8 @@
 // the project (name-lookup.js).
 
 /**
- * @typedef {{ name: string, start: number, end: number, line: number, owner: 'own' | 'other', role: 'type' | 'any' }} CodeName
- *   — start, end: where it is in the text; line: from 1; owner: other — a member of something else, after its dot; own —
+ * @typedef {{ name: string, start: number, end: number, line: number, column: number, owner: 'own' | 'other', role: 'type' | 'any' }} CodeName
+ *   — start, end: where it is in the text; line, column: from 1; owner: other — a member of something else, after its dot; own —
  *   it stands by itself, or after this; role: type — it stands where C#, Java and C have a type: before a name, after new
  */
 
@@ -41,5 +41,5 @@ export function nameBetween(text, start, end) {
   const after = text.slice(end, end + 200);
   const isType = /\bnew\s+$/.test(before) || beforeName.test(after) || (amongTypes.before.test(before) && amongTypes.after.test(after));
   const member = /(?<!\.\.)(?:\.|->|::)\s*$/.test(before) && !/\b(?:this|self|base|super)\s*\??(?:\.|->|::)\s*$/.test(before);
-  return { name: text.slice(start, end), start, end, line: text.slice(0, start).split('\n').length, owner: member ? 'other' : 'own', role: isType ? 'type' : 'any' };
+  return { name: text.slice(start, end), start, end, line: text.slice(0, start).split('\n').length, column: start - text.lastIndexOf('\n', start - 1), owner: member ? 'other' : 'own', role: isType ? 'type' : 'any' };
 }

@@ -11,6 +11,7 @@
 // (code-names.js), the way back to the code as it was left.
 import { folderAddress } from '../model/folder-address.js';
 import { isRecord, text } from '../model/narrow.js';
+import { goalsOf, onlyGoal } from '../model/name-lookup.js';
 import { samePath } from '../model/project.js';
 import { createCodeNames } from './code-names.js';
 import { copyTicked } from './copy-ticked.js';
@@ -171,6 +172,12 @@ const lookUpRefusals = {
   'bad-pattern': 'This is not a name git can look for.',
   'no-git': "git is not installed on the viewer's computer: there is no search.",
 };
+/** What follows "No definition of a name found", by what a language server said of it. */
+const noneFound = {
+  loading: ' by the words alone. The language server is still reading the project: try again in a moment.',
+  nothing: ": the language server does not know the name. It knows a library's once the project's packages are restored, as a build does. Find uses shows where it is.",
+  else: ' in the project: it may come from a library, or be written in a way not recognised. Find uses shows where it is.',
+};
 /** A look-up that takes longer says that it is on. */
 const slowLookUpMs = 500;
 
@@ -209,28 +216,6 @@ function recall(key) {
     return localStorage.getItem(key) ?? '';
   } catch {
     return ''; // storage is unavailable — the files shown
-  }
-}
-
-/**
- * What there is to go to at once, when there is one of it.
- * @param {NameIntent} intent
- * @param {Extract<import('../model/name-lookup.js').NameFound, { ok: true }>} found
- * @returns {readonly import('../model/project.js').Match[] | undefined} — none: all of it is to be listed
- */
-function goalsOf(intent, found) {
-  switch (intent) {
-    case 'definition':
-      return found.definitions;
-    case 'implementations':
-      return found.implementations;
-    case 'uses':
-      return undefined;
-    default: {
-      /** @type {never} */
-      const unknown = intent;
-      throw new Error(`unknown intent ${String(unknown)}`);
-    }
   }
 }
 
@@ -391,8 +376,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   });
   const names = createCodeNames({
     body,
-    onName: (intent, { name, line, owner, role }, text) => {
-      if (current !== undefined) void api.findName(intent, { name, path: current.path, line, owner, role, text });
+    onName: (intent, { name, line, column, owner, role }, text) => {
+      if (current !== undefined) void api.findName(intent, { name, path: current.path, line, column, owner, role, text });
     },
   });
   // a file link inside a document opens in the panel, keeping the way back; a diagram drawn smaller to fit the panel
@@ -841,14 +826,14 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   let lookUps = 0;
   /**
    * @param {ProjectSource} source
-   * @param {NamePlace} place
+   * @param {import('../model/name-lookup.js').NameAsked} asked
    * @returns {Promise<import('../model/name-lookup.js').NameFound | undefined | 'overtaken'>}
    */
-  const lookedUp = async (source, place) => {
+  const lookedUp = async (source, asked) => {
     const turn = ++lookUps;
-    const looking = `Looking for “${place.name}”…`;
+    const looking = `Looking for “${asked.place.name}”…`;
     const slow = setTimeout(() => say(looking), slowLookUpMs);
-    const found = await source.lookUp(place);
+    const found = await source.lookUp(asked);
     clearTimeout(slow);
     if (note.textContent === looking) note.hidden = true;
     return turn === lookUps ? found : 'overtaken';
@@ -1009,23 +994,22 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     async findName(intent, place) {
       const from = { file: current, editing };
       const source = project(place.path);
-      const found = await lookedUp(source, place);
+      const found = await lookedUp(source, { place, intent });
       // the panel went on to something else meanwhile, or another name was asked for
       if (found === 'overtaken' || current !== from.file || editing !== from.editing) return;
       if (found === undefined || !found.ok) {
         say(found === undefined ? 'Could not look the name up: the viewer did not answer.' : lookUpRefusals[found.error]);
         return;
       }
-      const goals = goalsOf(intent, found);
-      if (goals !== undefined && goals.length === 0) {
-        say(`No ${intent === 'definition' ? 'definition' : 'implementation'} of “${place.name}” found in the project: it may come from a library, or be written in a way not recognised. Find uses shows where it is.`);
+      if (goalsOf(intent, found)?.length === 0) {
+        say(`No ${intent === 'definition' ? 'definition' : 'implementation'} of “${place.name}” found${noneFound[found.by === 'words' && (found.why === 'loading' || found.why === 'nothing') ? found.why : 'else']}`);
         return;
       }
       // the text edited comes back at the name, though the file was opened at another line
       if (current !== undefined && editing) current = { ...current, line: place.line, endLine: undefined };
       leaveShown();
-      const [only] = goals ?? [];
-      if (goals?.length === 1 && only !== undefined && !(samePath(only.path, place.path) && only.line === place.line)) {
+      const only = onlyGoal(intent, found, place);
+      if (only !== undefined) {
         showFile({ path: samePath(only.path, place.path) ? place.path : only.path, line: only.line, endLine: undefined });
         return;
       }

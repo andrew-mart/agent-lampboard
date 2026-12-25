@@ -26,11 +26,38 @@ const searching = (files) => async (query) => ({
  */
 async function lookedUp(files, from, role = 'any') {
   const [, dot, name = '', path = '', line = ''] = /^(\.?)(\S+) (\S+):(\d+)$/.exec(from) ?? [];
-  const found = await lookUpName(searching(files), { name, path: `D:/dev/shop/${path}`, line: Number(line), owner: dot === '' ? 'own' : 'other', role, text: files[path] ?? '' });
+  const place = { name, path: `D:/dev/shop/${path}`, line: Number(line), column: 1, owner: dot === '' ? /** @type {const} */ ('own') : /** @type {const} */ ('other'), role, text: files[path] ?? '' };
+  const found = await lookUpName({ askServer: async () => ({ ok: false, error: 'no-server' }), search: searching(files) }, { place, intent: 'uses' });
   assert.ok(found?.ok === true);
   const short = (/** @type {readonly Match[]} */ ones) => ones.map((one) => `${one.path.slice('D:\\dev\\shop\\'.length).replaceAll('\\', '/')}:${one.line}`);
   return { definitions: short(found.definitions), implementations: short(found.implementations), uses: short(found.uses) };
 }
+
+// What a language server knows of a name is taken as it is. Where it does not answer — reading the project still, not
+// there, silent, or knowing nothing of a word in a comment — the words tell, and it is told why
+test('lookUpName_Should_TakeServersAnswer_ElseGoByWords_TellingWhy', async () => {
+  const files = { 'src/a.cs': 'class Order\n{\n}' };
+  const place = { name: 'Order', path: 'D:/dev/shop/src/a.cs', line: 1, column: 7, owner: /** @type {const} */ ('own'), role: /** @type {const} */ ('any'), text: files['src/a.cs'] };
+  const known = { path: 'D:\\dev\\shop\\src\\b.cs', line: 4, column: 1, text: 'class Order' };
+  /** @param {unknown} answer */
+  const with_ = async (answer) => {
+    const found = await lookUpName({ askServer: async () => answer, search: searching(files) }, { place, intent: 'definition' });
+    assert.ok(found?.ok === true);
+    return [found.by, found.by === 'words' ? found.why : undefined, found.definitions.map((one) => one.line)];
+  };
+  const places = { ok: true, root: 'D:\\dev\\shop', implementations: [], uses: [], more: false };
+
+  assert.deepEqual(
+    [await with_({ ...places, definitions: [known] }), await with_({ ...places, definitions: [] }), await with_({ ok: false, error: 'loading' }), await with_({ ok: false, error: 'other' }), await with_(undefined)],
+    [
+      ['server', undefined, [4]],
+      ['words', 'nothing', [1]],
+      ['words', 'loading', [1]],
+      ['words', 'unanswered', [1]],
+      ['words', 'unanswered', [1]],
+    ],
+  );
+});
 
 // A name defined for the project is found wherever it is; a variable of the same name in another file's body is not it
 test('lookUpName_Should_FindProjectsDefinition_LeavingOtherFilesVariablesOut', async () => {
@@ -129,7 +156,7 @@ test('lookUpName_Should_FindDefinitionPastSearchsLimit', async () => {
   /** @type {Readonly<Record<string, string>>} */
   const files = { 'src/a.cs': '    Order one;\n    Order two;\n    Order three;', 'src/z.cs': 'public sealed class Order\n{\n    public Task Save(Order order)' };
   const all = searching(files);
-  /** @type {Parameters<typeof lookUpName>[0]} */
+  /** @type {Parameters<typeof lookUpName>[0]['search']} */
   const limited = async (query) => {
     if (query.mode === 'text') {
       const found = await all(query);
@@ -141,7 +168,7 @@ test('lookUpName_Should_FindDefinitionPastSearchsLimit', async () => {
     return { ok: true, root: 'D:/dev/shop', matches: lines.filter((line) => pattern.test(line.text)), more: false };
   };
 
-  const found = await lookUpName(limited, { name: 'Order', path: 'D:/dev/shop/src/a.cs', line: 1, owner: 'own', role: 'type', text: files['src/a.cs'] ?? '' });
+  const found = await lookUpName({ askServer: async () => undefined, search: limited }, { place: { name: 'Order', path: 'D:/dev/shop/src/a.cs', line: 1, column: 5, owner: 'own', role: 'type', text: files['src/a.cs'] ?? '' }, intent: 'definition' });
 
   assert.ok(found?.ok === true);
   assert.deepEqual({ definitions: found.definitions.map((one) => `${one.path}:${one.line}`), more: found.more }, { definitions: ['D:/dev/shop/src/z.cs:1'], more: true });

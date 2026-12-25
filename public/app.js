@@ -2601,7 +2601,7 @@ function filesButton(folder) {
  * @returns {import('./view/file-panel.js').Project}
  */
 function projectSource(root) {
-  return { root, listFolder: fetchFolder, search: (query) => fetchSearch(root, query), lookUp: (place) => lookUpName((query) => fetchSearch(root, query, place.path), place), links: (path) => fetchLinks(root, path), transfer: { address: (path, kind) => downloadAddress(path, kind, { opens: homeScreenApp ? 'safari' : 'this-browser', origin: location.origin }), upload: uploadInto } };
+  return { root, listFolder: fetchFolder, search: (query) => fetchSearch(root, query), lookUp: (asked) => lookUpName({ askServer: askLanguageServer, search: (query) => fetchSearch(root, query, asked.place.path) }, asked), links: (path) => fetchLinks(root, path), transfer: { address: (path, kind) => downloadAddress(path, kind, { opens: homeScreenApp ? 'safari' : 'this-browser', origin: location.origin }), upload: uploadInto } };
 }
 
 /**
@@ -2668,6 +2668,16 @@ async function foldersThere(folders) {
 async function fetchFolder(path, order) {
   const response = await fetch(`/api/dir?${new URLSearchParams({ path, order })}`).catch(() => undefined);
   return parseFolderListing(await response?.json().catch(() => undefined));
+}
+
+/**
+ * A name in a file looked up by the viewer's language servers.
+ * @param {import('./model/name-lookup.js').NameAsked} asked
+ * @returns {Promise<unknown>} — the reply, none when there was no answer
+ */
+async function askLanguageServer({ place: { name, path, line, column }, intent }) {
+  const response = await fetch('/api/names', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ name, path, line, column, intent }) }).catch(() => undefined);
+  return response?.json().catch(() => undefined);
 }
 
 /**

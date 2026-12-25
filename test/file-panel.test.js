@@ -32,6 +32,9 @@ const noEditor = { reach: async () => 'none', check: async () => 'none', open: a
 /** A project whose files neither download nor upload. @type {import('../public/view/project-view.js').Transfer} */
 const noTransfer = { address: () => '', upload: async () => ({ ok: false, error: 'failed' }) };
 
+/** What the viewer's language servers say of a name: by default there are none. @type {{ says: unknown }} */
+const languageServer = { says: { ok: false, error: 'no-server' } };
+
 /** Where the documents put away are kept, as a browser keeps them: what was written last is read. */
 function keptInMemory() {
   /** @type {unknown} */
@@ -90,7 +93,7 @@ function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undef
       root: 'D:/dev/shop',
       listFolder: async (path) => ({ ok: true, path, entries: [], more: false }),
       search: async (query) => searched(query),
-      lookUp: (place) => lookUpName(searched, place),
+      lookUp: (asked) => lookUpName({ askServer: async () => languageServer.says, search: searched }, asked),
       transfer: noTransfer,
       // limits.ts imports clock.ts and express, and app.ts imports it
       links: async () => ({
@@ -1091,6 +1094,23 @@ test('filePanel_Should_SayThereIsNoDefinition_StayingInTheCode', async (t) => {
   await settled();
 
   assert.deepEqual({ ...page.shown(), said: page.panel.querySelector('.panel-note')?.textContent?.startsWith('No definition of “run” found') }, { title: 'app.ts', back: undefined, said: true });
+});
+
+// Why there is none is told by what the language server said: it is reading the project still, and may know in a moment;
+// or it does not know the name — a library's, while the project's packages are not restored
+test('filePanel_Should_TellWhatToDo_WhenLanguageServerHasNoDefinition', async (t) => {
+  t.after(() => void (languageServer.says = { ok: false, error: 'no-server' }));
+  const page = await codeShown(t);
+  /** @param {unknown} says */
+  const said = async (says) => {
+    languageServer.says = says;
+    page.mouse('click', 'run', 4, { ctrlKey: true });
+    await settled();
+    return page.panel.querySelector('.panel-note')?.textContent ?? '';
+  };
+
+  assert.match(await said({ ok: false, error: 'loading' }), /still reading the project: try again in a moment/);
+  assert.match(await said({ ok: true, root: 'D:/dev/shop', definitions: [], implementations: [], uses: [], more: false }), /once the project's packages are restored/);
 });
 
 // The right button on a name has the same in a menu the arrows go through, and copies the name; Esc puts the menu away, not the panel. Beside a

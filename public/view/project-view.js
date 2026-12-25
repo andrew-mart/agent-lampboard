@@ -25,9 +25,7 @@ import { icon } from './icons.js';
  * @typedef {import('../model/project.js').SearchFound} SearchFound
  * @typedef {import('../model/project.js').Match} Match
  * @typedef {import('../model/name-lookup.js').NameFound} NameFound
- * @typedef {import('../model/name-lookup.js').NamePlace} NamePlace
- * @typedef {{ place: NamePlace, intent: import('../model/name-lookup.js').NameIntent }} NameAsked — a name looked up in
- *   the code, and what of it
+ * @typedef {import('../model/name-lookup.js').NameAsked} NameAsked — a name looked up in the code, and what of it
  * @typedef {import('./file-links.js').FileTarget} FileTarget
  * @typedef {import('../model/project.js').UploadOutcome} UploadOutcome
  * @typedef {{ address: (path: string, kind: 'file' | 'folder') => string, upload: (folder: string, file: File, name: string, existing: 'keep' | 'replace', progress: (sent: number) => void) => Promise<UploadOutcome> }} Transfer
@@ -38,7 +36,7 @@ import { icon } from './icons.js';
  *   download; saved: the name it is saved under
  * @typedef {{ kind: 'upload', name: string, existing: 'keep' | 'replace' } | { kind: 'skip' }} UploadAnswer — what to do
  *   with a file whose name is there already
- * @typedef {{ root: string, listFolder: (path: string, order: FolderOrder) => Promise<FolderListing | undefined>, search: (query: SearchQuery) => Promise<SearchFound | undefined>, lookUp: (place: NamePlace) => Promise<NameFound | undefined>, openFile: (target: FileTarget) => void, iconOf: import('./file-icons.js').IconOf, transfer: Transfer, order: { value: () => FolderOrder, choose: (order: FolderOrder) => void } }} ProjectSource
+ * @typedef {{ root: string, listFolder: (path: string, order: FolderOrder) => Promise<FolderListing | undefined>, search: (query: SearchQuery) => Promise<SearchFound | undefined>, lookUp: (asked: NameAsked) => Promise<NameFound | undefined>, openFile: (target: FileTarget) => void, iconOf: import('./file-icons.js').IconOf, transfer: Transfer, order: { value: () => FolderOrder, choose: (order: FolderOrder) => void } }} ProjectSource
  *   — root: the project's folder, the session's; lookUp: a name in a file's code, in its project; openFile: a file into the panel, at a line or not; iconOf: a file's or
  *   folder's icon; transfer: its files downloaded and uploaded; order: how the tree is listed, as the page keeps it
  */
@@ -400,7 +398,7 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
     if (asked.text === '') return;
     results.replaceChildren(noteRow('Searching…'));
     const name = named;
-    const show = name === undefined ? drawMatches(await search(asked)) : drawName(name, await lookUp(name.place));
+    const show = name === undefined ? drawMatches(await search(asked)) : drawName(name, await lookUp(name));
     if (turn === searches) results.replaceChildren(...show);
   };
   /** @param {SearchFound | undefined} found @returns {HTMLElement[]} */
@@ -415,10 +413,13 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
     if (found?.ok !== true) return [refusalRow(found)];
     const marker = markerOf(query());
     const first = intent === 'implementations' ? found.implementations : [];
-    const definitions = found.definitions.filter((match) => !first.includes(match));
-    const uses = found.uses.filter((match) => !first.includes(match));
+    const isShown = (/** @type {Match} */ match) => first.some((one) => one.path === match.path && one.line === match.line);
+    const definitions = found.definitions.filter((match) => !isShown(match));
+    const uses = found.uses.filter((match) => !isShown(match));
+    const why = found.by === 'words' ? byWordsNotes[found.why] : undefined;
     return [
-      foundRow([...found.definitions, ...found.uses], found.more),
+      foundRow([...first, ...definitions, ...uses], found.more),
+      ...(why === undefined ? [] : [h('div', { className: 'project-note project-by-words', text: why })]),
       ...(first.length === 0 ? [] : [section(first.length > 1 ? 'Implementations' : 'Implementation', filesOf(found.root, first, marker))]),
       ...(first.length > 0 && definitions.length === 0 ? [] : [section(definitions.length > 1 ? 'Definitions' : 'Definition', definitions.length === 0 ? [noteRow(noDefinition)] : filesOf(found.root, definitions, marker))]),
       section('Uses', uses.length === 0 ? [noteRow('None.')] : filesOf(found.root, uses, marker)),
@@ -509,6 +510,15 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
     },
   };
 }
+
+/** Said over a name's places found by the words, when a language server might tell more. */
+/** @type {Readonly<Partial<Record<import('../model/name-lookup.js').WhyWords, string>>>} */
+const byWordsNotes = {
+  loading: 'Found by the words alone, names alike together: the language server is still reading the project. ↻ looks again.',
+  slow: 'Found by the words alone, names alike together: the language server did not answer in time. ↻ asks it again.',
+  failed: "Found by the words alone, names alike together: the language server is not running — the viewer's log tells why.",
+  'not-trusted': 'Found by the words alone, names alike together: the language server would run the build files of this project, where no session has worked.',
+};
 
 /** Said where a name's definition would be. */
 const noDefinition = 'None in the project: the name may come from a library, or be defined in a way not recognised.';

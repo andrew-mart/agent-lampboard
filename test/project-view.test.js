@@ -64,10 +64,10 @@ function projectOf(lines = [], transfer = {}) {
       return { ok: true, root: 'D:/dev/shop', matches: lines.filter((line) => line.text.toLowerCase().includes(query.text.toLowerCase())), more: false };
     },
     // looked up again, a name is found elsewhere: the file changed meanwhile
-    lookUp: async (place) => {
+    lookUp: async ({ place }) => {
       lookedUp.push(place);
       const moved = { path: 'D:/dev/shop/src/app.ts', line: 9, column: 1, text: `function ${place.name}() {` };
-      return { ok: true, root: 'D:/dev/shop', definitions: [moved], implementations: [moved], uses: [], more: false };
+      return { ok: true, by: 'server', root: 'D:/dev/shop', definitions: [moved], implementations: [{ ...moved }], uses: [], more: false };
     },
     openFile: (target) => opened.push(target),
     iconOf,
@@ -511,8 +511,8 @@ test('projectView_Should_ShowNamesDefinitionsBeforeItsUses_OrWhatImplementsItFir
   const used = { path: 'D:/dev/shop/src/app.ts', line: 7, column: 9, text: '  store.save(order);' };
   const project = projectOf([used]);
   await project.view.reload();
-  const place = { name: 'save', path: 'D:/dev/shop/src/app.ts', line: 7, owner: /** @type {const} */ ('other'), role: /** @type {const} */ ('any'), text: '' };
-  const found = { ok: /** @type {const} */ (true), root: 'D:/dev/shop/src', definitions: [declared, written], implementations: [written], uses: [used], more: false };
+  const place = { name: 'save', path: 'D:/dev/shop/src/app.ts', line: 7, column: 9, owner: /** @type {const} */ ('other'), role: /** @type {const} */ ('any'), text: '' };
+  const found = { ok: /** @type {const} */ (true), by: /** @type {const} */ ('server'), root: 'D:/dev/shop/src', definitions: [declared, written], implementations: [written], uses: [used], more: false };
   const sections = () =>
     [...project.view.element.querySelectorAll('.project-section')].map((section) => [section.querySelector('.project-section-title')?.textContent, ...[...section.querySelectorAll('.project-match')].map((match) => match.getAttribute('title'))]);
 
@@ -543,6 +543,23 @@ test('projectView_Should_ShowNamesDefinitionsBeforeItsUses_OrWhatImplementsItFir
       typed: { sections: [], found: 1 },
     },
   );
+});
+
+// A name found by the words while the language server could not answer says so: the list may miss the one meant. Where
+// there is no server to wait for, nothing is said
+test('projectView_Should_SayNameWasFoundByWords_WhenServerMayTellMore', async () => {
+  const project = projectOf();
+  await project.view.reload();
+  const place = { name: 'save', path: 'D:/dev/shop/src/app.ts', line: 7, column: 9, owner: /** @type {const} */ ('other'), role: /** @type {const} */ ('any'), text: '' };
+  /** @param {import('../public/model/name-lookup.js').WhyWords} why */
+  const said = (why) => {
+    project.view.showName({ place, intent: 'uses' }, { ok: true, by: 'words', why, root: 'D:/dev/shop', definitions: [], implementations: [], uses: [], more: false });
+    return project.view.element.querySelector('.project-by-words')?.textContent;
+  };
+
+  assert.match(said('loading') ?? '', /language server is still reading the project/);
+  assert.match(said('not-trusted') ?? '', /no session has worked/);
+  assert.deepEqual([said('no-server'), said('nothing')], [undefined, undefined]);
 });
 
 // Each folder and file of the tree, each file found, shows its icon — a folder's as it is, open or closed

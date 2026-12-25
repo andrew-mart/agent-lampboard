@@ -5,6 +5,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { homedir, uptime } from 'node:os';
 import { basename, join } from 'node:path';
+import { csharpKind, typescriptKind } from '../server/language-kinds.js';
+import { createLanguageServers, hasWorkedIn } from '../server/language-servers.js';
 import { createVsCode, desktopVsCode } from '../server/vscode.js';
 import { bringForward } from '../server/window-front.js';
 import { startServer } from '../server/app.js';
@@ -99,6 +101,11 @@ const herdrSources = {
   path: 'from PATH',
 };
 
+/**
+ * Language servers hold whole projects in memory: stopped after 20 minutes unasked. An answer is waited for 20 s — the
+ * first after a big solution was read takes the longest.
+ */
+const languageServerLimits = { idleMs: 20 * 60_000, answerMs: 20_000, retryMs: 60_000, mostUses: 1000 };
 /** herdr is asked what it shows at most this often: each call starts a process. */
 const herdrRefreshMs = 3_000;
 /** Claude Code started from the page is watched this long for the question whether to trust its folder: 30 s. */
@@ -107,10 +114,10 @@ const claudeTrustPace = { looks: 60, stepMs: 500 };
 const claudeEndPace = { waitMs: 10_000, stepMs: 100 };
 
 /**
- * @param {{ port: number, about: import('../server/app.js').About, power?: import('../server/app.js').Power | undefined, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: import('../server/editor.js').EditorCommand | undefined, vscode: string | undefined }} options
+ * @param {{ port: number, about: import('../server/app.js').About, power?: import('../server/app.js').Power | undefined, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: import('../server/editor.js').EditorCommand | undefined, vscode: string | undefined, csharpServer: string | undefined }} options
  * @returns {Promise<{ url: string, close: () => void }>}
  */
-export async function serve({ port, about, power, palette, publicAddresses, herdr, claudeCommand, claudeGptCommand, chatgptUsageFile, codexCommand, agyCommand, restartEnv, editor, vscode }) {
+export async function serve({ port, about, power, palette, publicAddresses, herdr, claudeCommand, claudeGptCommand, chatgptUsageFile, codexCommand, agyCommand, restartEnv, editor, vscode, csharpServer }) {
   await mkdir(stateDir, { recursive: true });
   const { run, via, note } = await herdrToUse(herdr);
   const claude = claudeDir(process.env);
@@ -191,17 +198,21 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
             if (process.platform === 'win32' && desktopProgram !== undefined) bringForward(basename(desktopProgram).replace(/\.exe$/i, ''));
           },
         });
-  const server = await startServer({ index, meetingFile: join(stateDir, 'meetings.sqlite'), power, host: '127.0.0.1', port, pollMs: 400, changesEveryMs: 2000, composer, bookmarks: createBookmarkFile(join(stateDir, 'bookmarks.json')), checks: createCheckFile(join(stateDir, 'checks.json')), later: createLaterFile(join(stateDir, 'later.json')), desks, pins: createPinsFile(join(stateDir, 'pins.json')), seen: createSeenFile(join(stateDir, 'seen.json'), { limit: 500 }), kept: createKeptFile(join(stateDir, 'kept.json'), { limit: 200 }), diagnostics: createDiagnosticsLog(join(stateDir, 'diagnostics.jsonl'), { maxBytes: 5_000_000 }), uploads: createUploads(join(stateDir, 'uploads')), promptFiles: createPromptFiles(join(stateDir, 'prompts')), about, palette, publicAddresses, herdrView, terminals, usage: () => readUsage(usageFiles), system: createLocalSystemUsage(), processes: createLocalProcesses(), tabMemory: createLocalTabMemory(run), chatgptUsage: () => readChatGptUsage(chatgptUsageFile, Date.now()), agyUsage: () => readAgyUsage(agyStatusLine, Date.now()), connectVoice: () => connectCodex(codexHome), codexModels: codexModels.choices, agyModels: agyModels === undefined ? async () => [] : agyModels.list, agyRewound: agyProcesses.rewound, phrases: createPhrasesFile(join(stateDir, 'phrases.json')), agyCompact, sessionStatus: async (id) => (await readSessionStatus(join(stateDir, 'session-status'), id)) ?? (await agyProcesses.statusOf(id)) ?? (await codexScreenStatus(id)), isRunning: async (id) => latestRecords(await readRecords()).has(id) || (await codexThreads.holds(id)) || (await agyProcesses.holds(id)), editor: editor !== undefined ? (path, line) => openInEditor(editor, path, line) : systemEditor, fileManager: openInFileManager, commands: ({ agent, cwd }) => (agent === 'codex' ? codexCommands({ home: codexHome, user: homedir(), cwd }) : agent === 'agy' ? agyCommands({ config: join(homedir(), '.gemini', 'config'), cwd }) : claudeCommands({ config: claude, cwd })), vscode: vscodeServer, codexInUse: async () => (await codexThreads.open()).length > 0 });
+  const kinds = [typescriptKind(), csharpServer === undefined ? undefined : csharpKind(csharpServer)].filter((kind) => kind !== undefined);
+  const languageServers = createLanguageServers({ kinds, isWorkedIn: async (folder) => hasWorkedIn(folder, (await index.snapshot()).sessions), ...languageServerLimits });
+  const server = await startServer({ index, meetingFile: join(stateDir, 'meetings.sqlite'), power, host: '127.0.0.1', port, pollMs: 400, changesEveryMs: 2000, composer, bookmarks: createBookmarkFile(join(stateDir, 'bookmarks.json')), checks: createCheckFile(join(stateDir, 'checks.json')), later: createLaterFile(join(stateDir, 'later.json')), desks, pins: createPinsFile(join(stateDir, 'pins.json')), seen: createSeenFile(join(stateDir, 'seen.json'), { limit: 500 }), kept: createKeptFile(join(stateDir, 'kept.json'), { limit: 200 }), diagnostics: createDiagnosticsLog(join(stateDir, 'diagnostics.jsonl'), { maxBytes: 5_000_000 }), uploads: createUploads(join(stateDir, 'uploads')), promptFiles: createPromptFiles(join(stateDir, 'prompts')), about, palette, publicAddresses, herdrView, terminals, usage: () => readUsage(usageFiles), system: createLocalSystemUsage(), processes: createLocalProcesses(), tabMemory: createLocalTabMemory(run), chatgptUsage: () => readChatGptUsage(chatgptUsageFile, Date.now()), agyUsage: () => readAgyUsage(agyStatusLine, Date.now()), connectVoice: () => connectCodex(codexHome), codexModels: codexModels.choices, agyModels: agyModels === undefined ? async () => [] : agyModels.list, agyRewound: agyProcesses.rewound, phrases: createPhrasesFile(join(stateDir, 'phrases.json')), agyCompact, sessionStatus: async (id) => (await readSessionStatus(join(stateDir, 'session-status'), id)) ?? (await agyProcesses.statusOf(id)) ?? (await codexScreenStatus(id)), isRunning: async (id) => latestRecords(await readRecords()).has(id) || (await codexThreads.holds(id)) || (await agyProcesses.holds(id)), editor: editor !== undefined ? (path, line) => openInEditor(editor, path, line) : systemEditor, fileManager: openInFileManager, commands: ({ agent, cwd }) => (agent === 'codex' ? codexCommands({ home: codexHome, user: homedir(), cwd }) : agent === 'agy' ? agyCommands({ config: join(homedir(), '.gemini', 'config'), cwd }) : claudeCommands({ config: claude, cwd })), vscode: vscodeServer, languageServers, codexInUse: async () => (await codexThreads.open()).length > 0 });
   const url = `http://127.0.0.1:${server.port}/`;
   console.log(`Agent Lampboard ${about.version}: ${url}`);
   for (const publicAddress of publicAddresses) console.log(`Also answers at ${publicAddress.origin}/ — keep it behind a login such as Cloudflare Access`);
   console.log(`Sessions: ${join(claude, 'projects')}`);
   console.log(note);
   if (vscode !== undefined) console.log(`VS Code: ${vscode} — in the browser at ${url}vscode/ once a page asks for it.`);
+  if (csharpServer !== undefined) console.log(`C# language server: ${csharpServer} — started once a name is looked up in a C# file.`);
   return {
     url,
     close: () => {
       vscodeServer?.close();
+      languageServers.close();
       server.close();
     },
   };

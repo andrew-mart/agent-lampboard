@@ -5,10 +5,10 @@ import { nameAt } from '../public/model/code-name.js';
 /** The name where | stands in the text. @param {string} marked */
 const at = (marked) => {
   const found = nameAt(marked.replace('|', ''), marked.indexOf('|'));
-  return found === undefined ? undefined : `${found.name} ${found.line} ${found.owner}`;
+  return found === undefined ? undefined : `${found.name} ${found.line}:${found.column} ${found.owner}`;
 };
 
-// A name is the whole word the caret is in or beside, with its line and whose it is: after another's dot it is that
+// A name is the whole word the caret is in or beside, with its place and whose it is: after another's dot it is that
 // one's; after this and its like, or a spread's dots, its own file's. A number, a sign and a space are no names
 test('nameAt_Should_TellWordAtCaret_ItsLine_AndWhoseItIs', () => {
   assert.deepEqual(
@@ -29,7 +29,7 @@ test('nameAt_Should_TellWordAtCaret_ItsLine_AndWhoseItIs', () => {
       at('x = 1|0;'),
       at('a = |= b'),
     ],
-    ['order 2 own', 'order 1 own', 'order 1 own', 'save 1 other', 'save 1 other', 'save 2 other', 'save 1 other', 'save 1 other', 'save 1 own', 'save 1 own', 'source 1 own', '$next 1 own', 'заказ 1 own', undefined, undefined],
+    ['order 2:8 own', 'order 1:8 own', 'order 1:8 own', 'save 1:7 other', 'save 1:8 other', 'save 2:6 other', 'save 1:8 other', 'save 1:9 other', 'save 1:6 own', 'save 1:6 own', 'source 1:6 own', '$next 1:1 own', 'заказ 1:9 own', undefined, undefined],
   );
 });
 
