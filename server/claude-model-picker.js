@@ -3,8 +3,8 @@
 // so it is never pressed there. The picker is opened with a single Enter, gone along with the arrows, each seen on the
 // screen before the next, and answered with the key that applies the model and its effort to this session.
 import { settleOn } from './agent-terminal.js';
+import { choiceDialog } from './claude-dialog.js';
 import { inputBox } from './claude-screen.js';
-import { choiceDialog } from './dialog.js';
 
 /**
  * @typedef {import('./agent-terminal.js').Terminal} Terminal

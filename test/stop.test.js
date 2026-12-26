@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claudeBox } from '../server/dialog.js';
+import { claudeBox } from '../server/claude-dialog.js';
 import { driveStop } from '../server/stop.js';
 
 /**

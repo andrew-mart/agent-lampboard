@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDialogReply } from '../public/model/dialog.js';
-import { choiceDialog, claudeBox } from '../server/dialog.js';
+import { choiceDialog, claudeBox } from '../server/claude-dialog.js';
 import { factsOf } from '../test-support/dialogs.js';
 
 const rule = '─'.repeat(60);
@@ -454,17 +453,4 @@ test('choiceDialog_Should_FindNothing_When_PromptBoxIsShown', () => {
   const waiting = [...above, rule, '● Here is the plan:', '  1. Read the config', '  2. Fix the test', 'Press Esc to cancel it.', rule, '❯ ', rule, '  ⏵⏵ auto mode on'].join('\n');
 
   assert.equal(choiceDialog(waiting), undefined);
-});
-
-// What the viewer says to an answer; any other reply — or none — is an answer that did not reach the terminal
-test('parseDialogReply_Should_TakeKnownReplies_And_CountAnyOtherAsNotSent', () => {
-  assert.deepEqual(
-    [{ ok: true }, { ok: false, error: 'no-dialog' }, { ok: false, error: 'exploded' }, undefined].map(parseDialogReply),
-    [{ ok: true }, { ok: false, error: 'no-dialog' }, { ok: false, error: 'send-failed' }, { ok: false, error: 'send-failed' }],
-  );
-});
-
-// The rewind's confirmation answered: the message it put back, for the page's box; anything else there is no message
-test('parseDialogReply_Should_TakeMessagePutBack_ForThePagesBox', () => {
-  assert.deepEqual([{ ok: true, prompt: 'Add a price filter to the list' }, { ok: true, prompt: 42 }].map(parseDialogReply), [{ ok: true, prompt: 'Add a price filter to the list' }, { ok: true }]);
 });

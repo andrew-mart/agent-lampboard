@@ -2,7 +2,7 @@ import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
-import { choiceDialog } from '../server/dialog.js';
+import { choiceDialog } from '../server/claude-dialog.js';
 import { toldOf } from '../server/dialog-answer.js';
 import { overTheWire, pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';

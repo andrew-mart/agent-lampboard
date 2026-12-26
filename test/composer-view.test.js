@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { composerState, outcomeMessage, parseArchiveReply, parseBtwReply, parseLiveState, parseOutcome, parseStopOutcome, promptCut, promptCutMessage, promptForBox, sideQuestionOf, withCommand, withPoint } from '../public/model/composer.js';
+import { parseDialogReply } from '../public/model/dialog.js';
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 /** @type {{ id: string, agent: 'claude' }} */
@@ -194,6 +195,19 @@ test('parseBtwReply_Should_TakeAnswerOrKnownRefusal_And_NothingElse', () => {
     [{ ok: true, answer: 'In src/config.ts.' }, { ok: false, error: 'box-not-empty' }, { ok: true }, { ok: false, error: 'exploded' }].map(parseBtwReply),
     [{ ok: true, answer: 'In src/config.ts.' }, { ok: false, error: 'box-not-empty' }, undefined, undefined],
   );
+});
+
+// What the viewer says to an answer; any other reply — or none — is an answer that did not reach the terminal
+test('parseDialogReply_Should_TakeKnownReplies_And_CountAnyOtherAsNotSent', () => {
+  assert.deepEqual(
+    [{ ok: true }, { ok: false, error: 'no-dialog' }, { ok: false, error: 'exploded' }, undefined].map(parseDialogReply),
+    [{ ok: true }, { ok: false, error: 'no-dialog' }, { ok: false, error: 'send-failed' }, { ok: false, error: 'send-failed' }],
+  );
+});
+
+// The rewind's confirmation answered: the message it put back, for the page's box; anything else there is no message
+test('parseDialogReply_Should_TakeMessagePutBack_ForThePagesBox', () => {
+  assert.deepEqual([{ ok: true, prompt: 'Add a price filter to the list' }, { ok: true, prompt: 42 }].map(parseDialogReply), [{ ok: true, prompt: 'Add a price filter to the list' }, { ok: true }]);
 });
 
 /** Claude Code's AskUserQuestion dialog, as the viewer tells it. @type {import('../public/model/dialog.js').Dialog} */

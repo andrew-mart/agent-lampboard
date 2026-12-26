@@ -2,9 +2,9 @@
 // Claude Code in a herdr pane, as the page drives it.
 import { settleOn, squash } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
+import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { isWhereArrowsLead, openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
-import { choiceDialog, claudeBox } from './dialog.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
 import { clearDraft, putIntoBox, sendTyped, takeOutOneOf, takeQueueOut } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
