@@ -45,9 +45,11 @@ function fakeAgy({ answer, preview = 6, height = 10, answeringLooks = 2, box = '
           : ' ┃ Tab to expand · Enter/Esc to dismiss';
     return [...above, ...qLines, ' ┃', ...body, footer, ...prompt].join('\n');
   };
-  /** @type {import('../server/claude-screen.js').Terminal} */
+  /** @type {import('../server/agent-terminal.js').StyledTerminal} */
   const terminal = {
     read: async () => screen(),
+    styled: async () => undefined,
+    wait: noWait,
     text: async (text) => {
       state.typed.push(text);
       state.box += text;
@@ -179,7 +181,7 @@ test('driveAgyBtw_Should_ExpandTruncatedAnswer_ScrollToEnd_UnwrapAndDismissWithE
   // columns 32 => wrap width = 32 - 7 = 25: lines 0, 3, 5 wrap onto 1, 4, 6; short lines and table stay separate
   const agy = fakeAgy({ answer, preview: 5, height: 8, columns: 32 });
 
-  const outcome = await driveAgyBtw(agy.terminal, { question: 'is 955k\nrevenue?', wait: noWait });
+  const outcome = await driveAgyBtw(agy.terminal, 'is 955k\nrevenue?');
 
   assert.deepEqual(
     { outcome, open: agy.state.overlay !== undefined, typed: agy.state.typed, usedEsc: agy.state.keys.includes('esc'), usedTab: agy.state.keys.includes('tab'), lastKey: agy.state.keys.at(-1) },
@@ -233,7 +235,7 @@ test('driveAgyBtw_Should_TurnAgysDrawnTableBackIntoMarkdown', async () => {
   ];
   const agy = fakeAgy({ answer, preview: 20, height: 20, columns: 90 });
 
-  const outcome = await driveAgyBtw(agy.terminal, { question: 'which delivery plan?', wait: noWait });
+  const outcome = await driveAgyBtw(agy.terminal, 'which delivery plan?');
 
   assert.deepEqual(outcome, {
     ok: true,
@@ -260,11 +262,11 @@ test('driveAgyBtw_Should_HandleShortAnswer_ExistingPanel_Draft_Dialog_AndUnopene
   const neverOpens = fakeAgy({ answer: ['It equals four.'], asks: false });
 
   const outcomes = {
-    short: await driveAgyBtw(short.terminal, { question: 'what is 2+2?', wait: noWait }),
-    hadOpen: await driveAgyBtw(hadOpen.terminal, { question: 'still four?', wait: noWait }),
-    withDraft: await driveAgyBtw(withDraft.terminal, { question: 'what is 2+2?', wait: noWait }),
-    withDialog: await driveAgyBtw(withDialog.terminal, { question: 'what is 2+2?', wait: noWait }),
-    neverOpens: await driveAgyBtw(neverOpens.terminal, { question: 'what is 2+2?', wait: noWait }),
+    short: await driveAgyBtw(short.terminal, 'what is 2+2?'),
+    hadOpen: await driveAgyBtw(hadOpen.terminal, 'still four?'),
+    withDraft: await driveAgyBtw(withDraft.terminal, 'what is 2+2?'),
+    withDialog: await driveAgyBtw(withDialog.terminal, 'what is 2+2?'),
+    neverOpens: await driveAgyBtw(neverOpens.terminal, 'what is 2+2?'),
   };
 
   assert.deepEqual(
@@ -299,8 +301,8 @@ test('readAgyBtw_Should_ReadOpenOverlay_AndReportPanelClosedWhenMissing', async 
   const running = fakeAgy({ answer: ['In src/config.ts.'], open: { question: 'where is config?', looksLeft: 2 } });
   const closed = fakeAgy({ answer: ['In src/config.ts.'] });
 
-  const resumed = await readAgyBtw(running.terminal, { question: 'where is config?', wait: noWait });
-  const missing = await readAgyBtw(closed.terminal, { question: 'where is config?', wait: noWait });
+  const resumed = await readAgyBtw(running.terminal, 'where is config?');
+  const missing = await readAgyBtw(closed.terminal, 'where is config?');
 
   assert.deepEqual(
     { resumed, typed: running.state.typed, openAfter: running.state.overlay !== undefined, missing, closedKeys: closed.state.keys },
@@ -315,9 +317,9 @@ test('withAgyBtwClosed_Should_DismissOnlyWhenOverlayOpenAndBoxEmpty', async () =
   const openWithDraft = fakeAgy({ answer: ['ok'], open: { question: 'old' }, box: 'my draft' });
   const clean = fakeAgy({ answer: ['ok'] });
 
-  await withAgyBtwClosed(openEmpty.terminal, noWait);
-  await withAgyBtwClosed(openWithDraft.terminal, noWait);
-  await withAgyBtwClosed(clean.terminal, noWait);
+  await withAgyBtwClosed(openEmpty.terminal);
+  await withAgyBtwClosed(openWithDraft.terminal);
+  await withAgyBtwClosed(clean.terminal);
 
   assert.deepEqual(
     {
@@ -364,12 +366,14 @@ test('driveAgyBtw_Should_RecoverMarkdownFormatting_FromVisibleAnsiOverlay_AndFal
     let open = false;
     let looks = 0;
     const render = (/** @type {readonly string[]} */ ov) => [...banner, ...(open ? (looks < 2 ? [` ┃ /btw ${q}`, ' ┃', ' ┃ ⣽  Working... (Enter/Esc to cancel)'] : ov) : []), rule, `> ${box}`.trimEnd(), rule, '? for shortcuts          Gemini 4 Argon · high'].join('\n');
-    /** @type {import('../server/claude-screen.js').Terminal} */
+    /** @type {import('../server/agent-terminal.js').StyledTerminal} */
     const terminal = {
       read: async () => {
         if (open) looks += 1;
         return render(plainOverlay);
       },
+      styled: async () => (scrolledAway ? banner.join('\n') : render(ansiOverlay)),
+      wait: noWait,
       text: async (text) => {
         box += text;
         return true;
@@ -385,8 +389,7 @@ test('driveAgyBtw_Should_RecoverMarkdownFormatting_FromVisibleAnsiOverlay_AndFal
         return true;
       },
     };
-    const styled = async () => (scrolledAway ? banner.join('\n') : render(ansiOverlay));
-    return driveAgyBtw(terminal, { question: q, wait: noWait, styled });
+    return driveAgyBtw(terminal, q);
   };
 
   const formatted = await runCase(false);

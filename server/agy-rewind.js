@@ -4,8 +4,8 @@
 // 1.5.4). Enter on a message rewinds at once — the conversation, and the files changed since — and puts the message
 // back into the box: there is no confirmation to check, so the row under the cursor is checked against the message
 // before Enter, once the cursor stands still. On any surprise the panel is closed and nothing is rewound.
+import { settleOn, squash, stepMs } from './agent-terminal.js';
 import { agyInputBox, rewindRows } from './agy-screen.js';
-import { settleOn, squash, stepMs } from './claude-screen.js';
 
 /** How far from the counted row to look for the message: the panel may list a message or two the count did not. */
 const searchSteps = [0, 1, -1, 2, -2, 3, -3];
@@ -15,16 +15,15 @@ const eraseChunk = 100;
 const stillLooks = 20;
 
 /**
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {{ stepsUp: number, prompt: string, wait: (ms: number) => Promise<void> }} options — stepsUp: how many of the
- *   listed messages up from "(current)" the one to rewind to is, the newest one up; prompt: its text
+ * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {{ stepsUp: number, prompt: string }} options — stepsUp: how many of the listed messages up from "(current)" the
+ *   one to rewind to is, the newest one up; prompt: its text
  * @returns {Promise<import('./rewind.js').RewindOutcome>}
  */
-export async function driveAgyRewind(terminal, { stepsUp, prompt, wait }) {
-  const settle = (/** @type {(screen: string) => boolean} */ ready) => settleOn(terminal, wait, ready);
+export async function driveAgyRewind(terminal, { stepsUp, prompt }) {
   /** @param {import('./rewind.js').RewindRefusal} error @returns {Promise<import('./rewind.js').RewindOutcome>} */
   const refuse = async (error) => {
-    await closePanel(terminal, wait);
+    await closePanel(terminal);
     return { ok: false, error };
   };
 
@@ -34,31 +33,31 @@ export async function driveAgyRewind(terminal, { stepsUp, prompt, wait }) {
   // /rewind is typed into the box, so it has to be empty
   if (box !== '') {
     await erase(terminal, box.length);
-    if ((await settle((next) => agyInputBox(next) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
+    if ((await settleOn(terminal, (next) => agyInputBox(next) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
   }
   await terminal.text('/rewind');
   await terminal.keys('enter');
-  if ((await settle((next) => rewindRows(next) !== undefined)) === undefined) return refuse('menu-not-shown');
-  if (!(await moveToMessage(terminal, { stepsUp, prompt, wait }))) return refuse('message-not-found');
+  if ((await settleOn(terminal, (next) => rewindRows(next) !== undefined)) === undefined) return refuse('menu-not-shown');
+  if (!(await moveToMessage(terminal, { stepsUp, prompt }))) return refuse('message-not-found');
   await terminal.keys('enter');
-  if ((await settle((next) => rewindRows(next) === undefined)) === undefined) return refuse('not-finished');
+  if ((await settleOn(terminal, (next) => rewindRows(next) === undefined)) === undefined) return refuse('not-finished');
 
   // the message comes back into agy's box: the page takes it over, and the box is emptied
-  const back = await settle((next) => squash(agyInputBox(next) ?? '').startsWith(squash(prompt).slice(0, 40)));
+  const back = await settleOn(terminal, (next) => squash(agyInputBox(next) ?? '').startsWith(squash(prompt).slice(0, 40)));
   if (back === undefined) return { ok: true, restoredPrompt: false };
   await erase(terminal, Math.max(prompt.length, (agyInputBox(back) ?? '').length) + 10);
-  await settle((next) => agyInputBox(next) === '');
+  await settleOn(terminal, (next) => agyInputBox(next) === '');
   return { ok: true, restoredPrompt: true };
 }
 
 /**
  * Moves the cursor to the counted message, checked against the row it stands on; if that row is another message, tries
  * the rows around it.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {{ stepsUp: number, prompt: string, wait: (ms: number) => Promise<void> }} options
+ * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {{ stepsUp: number, prompt: string }} options
  * @returns {Promise<boolean>} — whether the cursor is on the message
  */
-async function moveToMessage(terminal, { stepsUp, prompt, wait }) {
+async function moveToMessage(terminal, { stepsUp, prompt }) {
   const furthest = stepsUp + Math.max(...searchSteps);
   for (const step of searchSteps) {
     const target = stepsUp + step;
@@ -66,7 +65,7 @@ async function moveToMessage(terminal, { stepsUp, prompt, wait }) {
     if (target < 1) continue;
     // the list stops at its ends: down past the bottom lands on "(current)" whatever its length
     await terminal.keys(...repeat('down', furthest), ...repeat('up', target));
-    const chosen = await cursorAtRest(terminal, wait);
+    const chosen = await cursorAtRest(terminal);
     if (chosen !== undefined && names(chosen.text, prompt)) return true;
   }
   return false;
@@ -74,15 +73,14 @@ async function moveToMessage(terminal, { stepsUp, prompt, wait }) {
 
 /**
  * The row under the cursor once agy has done with the keys: the same on two looks one after another.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @returns {Promise<{ text: string, when: string | undefined, current: boolean } | undefined>}
  */
-async function cursorAtRest(terminal, wait) {
+async function cursorAtRest(terminal) {
   /** @type {number | undefined} */
   let before;
   for (let look = 0; look < stillLooks; look++) {
-    await wait(stepMs);
+    await terminal.wait(stepMs);
     const screen = await terminal.read();
     const rows = screen === undefined ? undefined : rewindRows(screen);
     const at = rows?.findIndex((row) => row.current);
@@ -105,20 +103,19 @@ function names(row, prompt) {
 
 /**
  * Leaves the panel back to the box.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  */
-async function closePanel(terminal, wait) {
+async function closePanel(terminal) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const screen = await terminal.read();
     if (screen === undefined || rewindRows(screen) === undefined) return;
     await terminal.keys('esc');
-    await wait(stepMs);
+    await terminal.wait(stepMs);
   }
 }
 
 /**
- * @param {import('./claude-screen.js').Terminal} terminal
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {number} count — the characters to erase
  */
 async function erase(terminal, count) {

@@ -25,6 +25,7 @@ function fakeAgy(prompts, typed = '') {
     state,
     terminal: {
       read: async () => screen(),
+      wait: async () => undefined,
       text: async (/** @type {string} */ text) => {
         if (state.mode === 'input') state.input += text;
         return true;
@@ -53,7 +54,6 @@ function fakeAgy(prompts, typed = '') {
 }
 
 const sent = ['Add the price filter to the catalog page', 'Run the tests', 'Cover the filter with a test of its own'];
-const noWait = async () => {};
 
 // A message chosen on the page: /rewind typed into agy's empty box, the arrows to the message — counted from the
 // newest, checked against the row the cursor is on before Enter, which rewinds at once — and the message, back in agy's
@@ -61,7 +61,7 @@ const noWait = async () => {};
 test('driveAgyRewind_Should_RewindToTheChosenMessage_AndTakeItsTextOutOfAgysBox', async () => {
   const agy = fakeAgy(sent);
 
-  const outcome = await driveAgyRewind(agy.terminal, { stepsUp: 2, prompt: 'Run the tests', wait: noWait });
+  const outcome = await driveAgyRewind(agy.terminal, { stepsUp: 2, prompt: 'Run the tests' });
 
   assert.deepEqual({ outcome, rewound: agy.state.rewound, mode: agy.state.mode, input: agy.state.input }, { outcome: { ok: true, restoredPrompt: true }, rewound: ['Run the tests'], mode: 'input', input: '' });
 });
@@ -72,12 +72,12 @@ test('driveAgyRewind_Should_FindTheMessageAroundTheCountedRow_AndRewindNothingWh
   const counts = await Promise.all(
     [1, 3].map(async (stepsUp) => {
       const agy = fakeAgy(sent);
-      const outcome = await driveAgyRewind(agy.terminal, { stepsUp, prompt: 'Run the tests', wait: noWait });
+      const outcome = await driveAgyRewind(agy.terminal, { stepsUp, prompt: 'Run the tests' });
       return { outcome, rewound: agy.state.rewound };
     }),
   );
   const missing = fakeAgy(sent);
-  const notThere = await driveAgyRewind(missing.terminal, { stepsUp: 2, prompt: 'Deploy the shop', wait: noWait });
+  const notThere = await driveAgyRewind(missing.terminal, { stepsUp: 2, prompt: 'Deploy the shop' });
 
   assert.deepEqual(
     { counts, notThere: { outcome: notThere, rewound: missing.state.rewound, mode: missing.state.mode } },
@@ -95,7 +95,7 @@ test('driveAgyRewind_Should_FindTheMessageAroundTheCountedRow_AndRewindNothingWh
 test('driveAgyRewind_Should_EraseTextInAgysBox_BeforeTypingRewind', async () => {
   const agy = fakeAgy(sent, 'half-typed');
 
-  const outcome = await driveAgyRewind(agy.terminal, { stepsUp: 1, prompt: 'Cover the filter with a test of its own', wait: noWait });
+  const outcome = await driveAgyRewind(agy.terminal, { stepsUp: 1, prompt: 'Cover the filter with a test of its own' });
 
   assert.deepEqual({ outcome, rewound: agy.state.rewound }, { outcome: { ok: true, restoredPrompt: true }, rewound: ['Cover the filter with a test of its own'] });
 });

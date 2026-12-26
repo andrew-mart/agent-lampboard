@@ -3,10 +3,10 @@
 // to it, showing the answer in a heavy-bar (┃) overlay directly above its prompt box — works before the first message,
 // while idle, and while a main turn is running. Long answers start truncated (`... (truncated) — Tab to expand`) and
 // expand on Tab into a scrollable viewport (`↑/↓ to scroll (start-end of total)`). Enter on an empty box dismisses the
-// overlay cleanly without ever interrupting a main turn in progress. When a styled ANSI read is supplied, agy's SGR
-// formatting (bold headings/prose, italic, color-12 inline code, syntax-highlighted code blocks, bullets) is recovered
-// back into Markdown for the web page.
-import { plainScreen, settleOn, squash } from './claude-screen.js';
+// overlay cleanly without ever interrupting a main turn in progress. agy's SGR formatting (bold headings/prose, italic,
+// color-12 inline code, syntax-highlighted code blocks, bullets) is recovered from its styled screen back into Markdown
+// for the web page.
+import { settleOn, squash, withoutStyles } from './agent-terminal.js';
 import { agyBoxBounds, agyInputBox } from './agy-screen.js';
 
 /**
@@ -51,70 +51,67 @@ const maxScrolls = 200;
 /**
  * Ask a side question in agy's terminal via /btw, expand/scroll if needed, recover Markdown from ANSI when available,
  * unwrap wrapped prose lines, and dismiss the overlay with Enter so the terminal is left clean.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {{ question: string, wait: (ms: number) => Promise<void>, styled?: () => Promise<string | undefined> }} options
+ * @param {import('./agent-terminal.js').StyledTerminal} terminal
+ * @param {string} question
  * @returns {Promise<import('./btw.js').BtwOutcome>}
  */
-export async function driveAgyBtw(terminal, { question, wait, styled }) {
+export async function driveAgyBtw(terminal, question) {
   const asked = question.replace(/\s+/g, ' ').trim();
-  const screen = await withAgyBtwClosed(terminal, wait);
+  const screen = await withAgyBtwClosed(terminal);
   const box = screen === undefined ? undefined : agyInputBox(screen);
   if (box === undefined) return { ok: false, error: 'screen-unreadable' };
   if (box !== '') return { ok: false, error: 'box-not-empty' };
   const command = `/btw ${asked}`;
   await terminal.text(command);
-  await settleOn(terminal, wait, (next) => holdsCommand(agyInputBox(next), command));
+  await settleOn(terminal, (next) => holdsCommand(agyInputBox(next), command));
   await terminal.keys('enter');
-  if ((await settleOn(terminal, wait, (next) => agySidePanel(next, asked) !== undefined)) === undefined) return { ok: false, error: 'not-asked' };
-  return answerOf(terminal, wait, asked, styled);
+  if ((await settleOn(terminal, (next) => agySidePanel(next, asked) !== undefined)) === undefined) return { ok: false, error: 'not-asked' };
+  return answerOf(terminal, asked);
 }
 
 /**
  * Read the answer of a /btw question already open in agy's terminal (e.g. after a reload or reconnect): nothing is
  * typed, and nothing is pressed if no overlay for that question is open.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {{ question: string, wait: (ms: number) => Promise<void>, styled?: () => Promise<string | undefined> }} options
+ * @param {import('./agent-terminal.js').StyledTerminal} terminal
+ * @param {string} question
  * @returns {Promise<import('./btw.js').BtwOutcome>}
  */
-export async function readAgyBtw(terminal, { question, wait, styled }) {
+export async function readAgyBtw(terminal, question) {
   const asked = question.replace(/\s+/g, ' ').trim();
   const screen = await terminal.read();
   if (screen === undefined || agySidePanel(screen, asked) === undefined) return { ok: false, error: 'panel-closed' };
-  return answerOf(terminal, wait, asked, styled);
+  return answerOf(terminal, asked);
 }
 
 /**
  * Dismiss an open agy /btw overlay with Enter — ONLY while the prompt box is empty (so a draft is never submitted, and
  * a main turn in progress is never interrupted). With no overlay open, presses nothing.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @returns {Promise<string | undefined>}
  */
-export async function withAgyBtwClosed(terminal, wait) {
+export async function withAgyBtwClosed(terminal) {
   const screen = await terminal.read();
   if (screen === undefined || !hasAgyBtwPanel(screen) || agyInputBox(screen) !== '') return screen;
   await terminal.keys('enter');
-  return (await settleOn(terminal, wait, (next) => !hasAgyBtwPanel(next))) ?? (await terminal.read());
+  return (await settleOn(terminal, (next) => !hasAgyBtwPanel(next))) ?? (await terminal.read());
 }
 
 /**
  * Wait for agy's open /btw overlay to finish answering, expand if truncated, scroll through all pages if taller than
  * the viewport, dismiss with Enter, and return the unwrapped (and Markdown-recovered) text.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').StyledTerminal} terminal
  * @param {string} asked
- * @param {(() => Promise<string | undefined>) | undefined} styled
  * @returns {Promise<import('./btw.js').BtwOutcome>}
  */
-async function answerOf(terminal, wait, asked, styled) {
-  const first = await answerShown(terminal, wait, asked);
+async function answerOf(terminal, asked) {
+  const first = await answerShown(terminal, asked);
   if (first === undefined) {
-    await closePanel(terminal, wait, asked);
+    await closePanel(terminal, asked);
     return { ok: false, error: 'no-answer' };
   }
-  const expanded = first.truncated ? (await expandPanel(terminal, wait, asked)) ?? first : first;
-  const lines = await readToEnd(terminal, wait, asked, expanded, styled);
-  await closePanel(terminal, wait, asked);
+  const expanded = first.truncated ? (await expandPanel(terminal, asked)) ?? first : first;
+  const lines = await readToEnd(terminal, asked, expanded);
+  await closePanel(terminal, asked);
   if (lines === undefined) return { ok: false, error: 'answer-unreadable' };
   return { ok: true, answer: answerMarkdown(withoutBlankEnds(lines), expanded.width) };
 }
@@ -288,7 +285,7 @@ export function agySidePanel(screen, question) {
  */
 function extractStyledBody(ansiScreen, question) {
   const ansiLines = ansiScreen.replace(/\r?\n$/, '').split(/\r?\n/);
-  const plainLines = plainScreen(ansiScreen).replace(/\n$/, '').split('\n');
+  const plainLines = withoutStyles(ansiScreen).replace(/\n$/, '').split('\n');
   if (ansiLines.length !== plainLines.length) return undefined;
   const block = panelBlock(plainLines);
   if (block === undefined) return undefined;
@@ -352,69 +349,65 @@ function panelBlock(lines) {
 }
 
 /**
- * Pair plain body lines with their ANSI counterparts from `styled()`, falling back to plain lines whenever the styled
- * read is absent, scrolled away, or out of sync with the plain frame.
- * @param {(() => Promise<string | undefined>) | undefined} styled
+ * Pair plain body lines with their ANSI counterparts from the styled screen, falling back to plain lines whenever that is
+ * not read, scrolled away, or out of sync with the plain frame.
+ * @param {import('./agent-terminal.js').StyledTerminal} terminal
  * @param {string} question
  * @param {readonly string[]} plainLines
  * @returns {Promise<StyledLine[]>}
  */
-async function captureStyled(styled, question, plainLines) {
-  if (styled === undefined) return plainLines.map((plain) => ({ plain, ansi: undefined }));
-  const raw = await styled();
+async function captureStyled(terminal, question, plainLines) {
+  const raw = await terminal.styled();
   const ansiBody = raw === undefined ? undefined : extractStyledBody(raw, question);
   const aligned =
     ansiBody !== undefined &&
     ansiBody.length === plainLines.length &&
-    ansiBody.every((ansi, i) => plainScreen(ansi).trimEnd() === plainLines[i]);
+    ansiBody.every((ansi, i) => withoutStyles(ansi).trimEnd() === plainLines[i]);
   return plainLines.map((plain, i) => ({ plain, ansi: aligned ? ansiBody[i] : undefined }));
 }
 
 /**
  * Press Enter to close agy's /btw overlay ONLY while the overlay for `question` is still open and the prompt box is empty.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {string} question
  */
-async function closePanel(terminal, wait, question) {
+async function closePanel(terminal, question) {
   const screen = await terminal.read();
   if (screen === undefined || agySidePanel(screen, question) === undefined || agyInputBox(screen) !== '') return;
   await terminal.keys('enter');
-  await settleOn(terminal, wait, (next) => agySidePanel(next, question) === undefined);
+  await settleOn(terminal, (next) => agySidePanel(next, question) === undefined);
 }
 
 /**
  * Poll until agy's /btw overlay reaches the answered state, disappears, or times out.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {string} question
  * @returns {Promise<Extract<AgySidePanel, { state: 'answered' }> | undefined>}
  */
-async function answerShown(terminal, wait, question) {
+async function answerShown(terminal, question) {
   for (let look = 0; look < answerLooks; look++) {
     const screen = await terminal.read();
     const panel = screen === undefined ? undefined : agySidePanel(screen, question);
     if (panel?.state === 'answered') return panel;
     if (panel === undefined) return undefined;
-    await wait(answerStepMs);
+    await terminal.wait(answerStepMs);
   }
   return undefined;
 }
 
 /**
  * Press Tab to expand a truncated /btw overlay and wait until the expanded view is drawn.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {string} question
  * @returns {Promise<Extract<AgySidePanel, { state: 'answered' }> | undefined>}
  */
-async function expandPanel(terminal, wait, question) {
+async function expandPanel(terminal, question) {
   await terminal.keys('tab');
   for (let look = 0; look < scrollLooks; look++) {
     const screen = await terminal.read();
     const panel = screen === undefined ? undefined : agySidePanel(screen, question);
     if (panel?.state === 'answered' && !panel.truncated) return panel;
-    await wait(scrollStepMs);
+    await terminal.wait(scrollStepMs);
   }
   return undefined;
 }
@@ -422,16 +415,14 @@ async function expandPanel(terminal, wait, question) {
 /**
  * Read every line of an expanded /btw overlay: if the footer shows `↑/↓ to scroll (start-end of total)` with more lines
  * below `end`, press `down` in page-sized steps and stitch by exact 1-based line offset (or overlap fallback).
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').StyledTerminal} terminal
  * @param {string} question
  * @param {Extract<AgySidePanel, { state: 'answered' }>} first
- * @param {(() => Promise<string | undefined>) | undefined} styled
  * @returns {Promise<readonly StyledLine[] | undefined>}
  */
-async function readToEnd(terminal, wait, question, first, styled) {
+async function readToEnd(terminal, question, first) {
   /** @type {StyledLine[]} */
-  const all = await captureStyled(styled, question, first.lines);
+  const all = await captureStyled(terminal, question, first.lines);
   let view = first;
   for (let scroll = 0; scroll < maxScrolls; scroll++) {
     const range = view.range;
@@ -440,9 +431,9 @@ async function readToEnd(terminal, wait, question, first, styled) {
     const remaining = range.total - range.end;
     const step = Math.min(remaining, Math.max(1, windowSize - 2));
     await terminal.keys(...Array.from({ length: step }, () => 'down'));
-    const next = await nextScrolledView(terminal, wait, question, view);
+    const next = await nextScrolledView(terminal, question, view);
     if (next === undefined) return all;
-    const nextStyled = await captureStyled(styled, question, next.lines);
+    const nextStyled = await captureStyled(terminal, question, next.lines);
     const tailOffset = stitchedOffset(all.length, view.lines, next);
     if (tailOffset === undefined) return undefined;
     all.push(...nextStyled.slice(tailOffset));
@@ -469,18 +460,17 @@ function stitchedOffset(totalSoFar, beforeLines, next) {
 
 /**
  * Wait for the expanded viewport to advance after pressing `down`.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {string} question
  * @param {Extract<AgySidePanel, { state: 'answered' }>} view
  * @returns {Promise<Extract<AgySidePanel, { state: 'answered' }> | undefined>}
  */
-async function nextScrolledView(terminal, wait, question, view) {
+async function nextScrolledView(terminal, question, view) {
   for (let look = 0; look < scrollLooks; look++) {
     const screen = await terminal.read();
     const panel = screen === undefined ? undefined : agySidePanel(screen, question);
     if (panel?.state === 'answered' && (panel.range?.start !== view.range?.start || !sameLines(panel.lines, view.lines))) return panel;
-    await wait(scrollStepMs);
+    await terminal.wait(scrollStepMs);
   }
   return undefined;
 }

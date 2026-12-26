@@ -2,20 +2,20 @@
 // Stopping a turn from the page, as Esc in the terminal does. If Claude had not started on the prompt yet, Claude Code
 // takes it back into its prompt box; the page takes it over from there and the box is emptied (the text stays in the
 // terminal's history).
-import { inputBox, settleOn, squash } from './claude-screen.js';
+import { settleOn, squash } from './agent-terminal.js';
+import { inputBox } from './claude-screen.js';
 
 /**
  * @typedef {{ ok: true, prompt: string | undefined } | { ok: false, error: 'esc-failed' | 'box-not-cleared' }} StopOutcome
  */
 
 /**
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {{ sent: readonly string[], wait: (ms: number) => Promise<void> }} options
- *   sent — prompts the page typed into this terminal lately: the box shows a prompt wrapped at the terminal's width,
- *   where a wrap and a new line look the same, so the exact text comes from here
+ * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {readonly string[]} sent — prompts the page typed into this terminal lately: the box shows a prompt wrapped at
+ *   the terminal's width, where a wrap and a new line look the same, so the exact text comes from here
  * @returns {Promise<StopOutcome>}
  */
-export async function driveStop(terminal, { sent, wait }) {
+export async function driveStop(terminal, sent) {
   const before = await terminal.read();
   if (!(await terminal.keys('esc'))) return { ok: false, error: 'esc-failed' };
   const box = before === undefined ? undefined : inputBox(before);
@@ -23,11 +23,11 @@ export async function driveStop(terminal, { sent, wait }) {
   if (box === undefined || before === undefined) return { ok: true, prompt: undefined };
   // A turn Claude had started gets one more interrupt mark on the screen and gives nothing back: no need to wait.
   const marks = interruptMarks(before);
-  const after = await settleOn(terminal, wait, (screen) => takenBack(screen, box) !== undefined || interruptMarks(screen) > marks);
+  const after = await settleOn(terminal, (screen) => takenBack(screen, box) !== undefined || interruptMarks(screen) > marks);
   const back = after === undefined ? undefined : takenBack(after, box);
   if (back === undefined) return { ok: true, prompt: undefined };
   await terminal.keys('esc', 'esc');
-  if ((await settleOn(terminal, wait, (screen) => inputBox(screen) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
+  if ((await settleOn(terminal, (screen) => inputBox(screen) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
   return { ok: true, prompt: exactText(back, sent) };
 }
 

@@ -3,7 +3,7 @@
 // Codex that draws it beside the thread keeps it, a session of its own, which the page goes to. One that switched its
 // whole terminal over to it had the answer read off the screen, and the terminal switched back to the main thread: the
 // page's next prompt goes there, not into the side conversation.
-import { settleOn, squash } from './claude-screen.js';
+import { settleOn, squash } from './agent-terminal.js';
 import { codexInputBox, codexPlaceholder, showsSideConversation, showsWorking } from './codex-screen.js';
 
 /** A side answer takes as long as Codex thinks: up to a few minutes. */
@@ -13,13 +13,13 @@ const answerLooks = 360;
 const openLooks = 60;
 
 /**
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {{ question: string, wait: (ms: number) => Promise<void>, recent: () => Promise<string | undefined>, beside: () => Promise<string | undefined> }} options
- *   recent — what the terminal showed lately, lines scrolled off its screen included: an answer taller than it;
- *   beside — the side conversation Codex drew beside the thread for it — a session of its own — once Codex wrote it
+ * @param {import('./agent-terminal.js').Terminal & { recent: () => Promise<string | undefined> }} terminal — recent: what
+ *   it showed lately, lines scrolled off its screen included: an answer taller than it
+ * @param {{ question: string, beside: () => Promise<string | undefined> }} options — beside: the side conversation Codex
+ *   drew beside the thread for it — a session of its own — once Codex wrote it
  * @returns {Promise<import('./btw.js').BtwOutcome>}
  */
-export async function driveCodexBtw(terminal, { question, wait, recent, beside }) {
+export async function driveCodexBtw(terminal, { question, beside }) {
   // the box takes one line: Enter in it would ask too early
   const asked = question.replace(/\s+/g, ' ').trim();
   const screen = await terminal.read();
@@ -28,7 +28,7 @@ export async function driveCodexBtw(terminal, { question, wait, recent, beside }
   // a draft typed in the terminal would run into the question
   if (box !== codexPlaceholder) return { ok: false, error: 'box-not-empty' };
   await terminal.text(`/btw ${asked}`);
-  await settleOn(terminal, wait, (next) => squash(codexInputBox(next) ?? '').includes(squash(asked).slice(-24)));
+  await settleOn(terminal, (next) => squash(codexInputBox(next) ?? '').includes(squash(asked).slice(-24)));
   await terminal.keys('enter');
   // Codex draws the side conversation beside the thread and keeps it: it is a session to go to, once Codex wrote it
   for (let look = 0; look < openLooks; look++) {
@@ -36,9 +36,9 @@ export async function driveCodexBtw(terminal, { question, wait, recent, beside }
     if (side !== undefined) return { ok: true, side };
     const now = await terminal.read();
     if (now !== undefined && showsSideConversation(now)) break;
-    await wait(answerStepMs);
+    await terminal.wait(answerStepMs);
   }
-  if ((await settleOn(terminal, wait, showsSideConversation)) === undefined) {
+  if ((await settleOn(terminal, showsSideConversation)) === undefined) {
     // a thread with nothing said yet opens none: Codex leaves the question in its box, where it is taken out
     const left = codexInputBox((await terminal.read()) ?? '');
     if (left !== undefined && left !== codexPlaceholder && squash(left).includes(squash(asked).slice(-24))) await terminal.keys(...Array.from({ length: [...left].length + 2 }, () => 'backspace'));
@@ -48,8 +48,8 @@ export async function driveCodexBtw(terminal, { question, wait, recent, beside }
   let answer;
   for (let look = 0; look < answerLooks && answer === undefined; look++) {
     const now = await terminal.read();
-    if (now !== undefined && answered(now)) answer = answerIn(now) ?? answerIn((await recent()) ?? '') ?? '';
-    else await wait(answerStepMs);
+    if (now !== undefined && answered(now)) answer = answerIn(now) ?? answerIn((await terminal.recent()) ?? '') ?? '';
+    else await terminal.wait(answerStepMs);
   }
   // back to the main thread, answered or not, with the key Codex names for it — its Ctrl+/ does not come through a
   // terminal on Windows: there the terminal stays, and the page says so (composer.js)
@@ -57,7 +57,7 @@ export async function driveCodexBtw(terminal, { question, wait, recent, beside }
   if (key !== undefined) {
     await terminal.keys(key);
     // the main thread drawn anew, its box back
-    await settleOn(terminal, wait, (next) => !showsSideConversation(next) && codexInputBox(next) !== undefined);
+    await settleOn(terminal, (next) => !showsSideConversation(next) && codexInputBox(next) !== undefined);
   }
   if (answer === undefined) return { ok: false, error: 'no-answer' };
   return answer === '' ? { ok: false, error: 'answer-unreadable' } : { ok: true, answer };

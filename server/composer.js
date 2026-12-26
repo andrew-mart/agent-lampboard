@@ -12,7 +12,8 @@ import { agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
 import { driveAgyBtw, hasAgyBtwPanel, readAgyBtw, withAgyBtwClosed } from './agy-btw.js';
 import { driveAgyRewind } from './agy-rewind.js';
 import { driveBtw, hasBtwPanel, readBtw, withPanelClosed } from './btw.js';
-import { holdsQueued, inputBox, plainScreen, settleOn, settleWhileChanging, settleWithin, squash, stepMs } from './claude-screen.js';
+import { paneTerminal, settleOn, settleWhileChanging, squash, stepMs, withoutStyles } from './agent-terminal.js';
+import { holdsQueued, inputBox, plainScreen } from './claude-screen.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { driveCodexRewind } from './codex-rewind.js';
 import { codexColumns, codexDialog, codexInputBox, codexQueued, isCodexPlaceholder, showsCodexStartup, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
@@ -49,8 +50,6 @@ const eraseChunk = 100;
 const eraseMore = 10;
 /** How many times a box is erased before it is let be. */
 const clearTries = 3;
-/** How much of what a terminal showed lately is read for an answer taller than its screen. */
-const recentLines = 400;
 /** A pause between the keys of an answer to a dialog. */
 const answerStepMs = 150;
 /** How many of the latest prompts sent from the page are kept per session: Esc gives back the one Claude had not started on. */
@@ -237,7 +236,6 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     if (!typed.ok) return typed;
     const landed = await settleWhileChanging(
       terminalOf(place),
-      (ms) => delay(ms),
       (screen) => place.agent === 'codex' ? holdsTyped(codexInputBox(screen), input) : showsTyped(boxOf(place.agent, screen), input),
       (screen) => boxOf(place.agent, screen),
       typedLooks,
@@ -256,7 +254,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    * @returns {Promise<'required' | 'hoped'>} — the side panel left open over the box closed first
    */
   async function claudeLanding(place) {
-    const screen = await withPanelClosed(terminalOf(place), (ms) => delay(ms));
+    const screen = await withPanelClosed(terminalOf(place));
     return screen !== undefined && inputBox(screen) !== undefined ? 'required' : 'hoped';
   }
 
@@ -275,7 +273,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     if (!(await focusColumn(place))) return { ok: false, error: 'asking' };
     const terminal = terminalOf(place);
     // a screen Codex is drawing anew shows no box for a moment
-    const screen = (await settleOn(terminal, (ms) => delay(ms), (now) => codexInputBox(now) !== undefined && !showsCodexStartup(now))) ?? (await terminal.read());
+    const screen = (await settleOn(terminal, (now) => codexInputBox(now) !== undefined && !showsCodexStartup(now))) ?? (await terminal.read());
     const box = screen === undefined ? undefined : codexInputBox(screen);
     if (screen === undefined || box === undefined) return { ok: false, error: 'asking' };
     if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
@@ -340,11 +338,11 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   /**
    * Codex can redraw just the beginning even after showing the whole paste. Give it time to
    * finish drawing. Stop at once if the box shows text outside the draft.
-   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {import('./agent-terminal.js').Terminal} terminal
    * @param {string} draft
    */
   async function readCodexDraft(terminal, draft) {
-    const screen = await settleOn(terminal, (ms) => delay(ms), (now) => {
+    const screen = await settleOn(terminal, (now) => {
       const current = codexInputBox(now);
       if (current === undefined || isCodexPlaceholder(current) || current === '') return false;
       return matchesCodexDraft(current, draft) || !squash(draft).startsWith(squash(current));
@@ -358,8 +356,8 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    * @param {string} pane
    */
   async function columnsOf(pane) {
-    const reply = await herdr(['pane', 'read', pane, '--source', 'visible', '--format', 'ansi']);
-    return reply.ok ? codexColumns(plainScreen(reply.text)) : undefined;
+    const styled = await paneTerminal(herdr, pane).styled();
+    return styled === undefined ? undefined : codexColumns(withoutStyles(styled));
   }
 
   /**
@@ -393,14 +391,14 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   }
 
   /**
-   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {import('./agent-terminal.js').Terminal} terminal
    * @param {string} input
    */
   async function codexTook(terminal, input) {
     // A redraw can briefly show only the first line of a draft that Codex still holds.
     // Its empty prompt is conclusive. Otherwise require a second reading after the text disappears.
     let absent = false;
-    const taken = await settleOn(terminal, (ms) => delay(ms), (now) => {
+    const taken = await settleOn(terminal, (now) => {
       const left = codexInputBox(now);
       if (isCodexPlaceholder(left)) return true;
       const before = absent;
@@ -411,7 +409,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   }
 
   /**
-   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {import('./agent-terminal.js').Terminal} terminal
    * @param {string} draft
    * @returns {Promise<SendOutcome>}
    */
@@ -420,7 +418,6 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     // Backspaces reach a busy terminal in batches. Keep waiting while the box is still changing.
     const empty = await settleWhileChanging(
       terminal,
-      (ms) => delay(ms),
       (now) => {
         const left = codexInputBox(now);
         return isCodexPlaceholder(left) || left === '';
@@ -466,14 +463,14 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
 
   /**
    * Reading the same prompt twice keeps a partial redraw or a terminal edit out of the page's box.
-   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {import('./agent-terminal.js').Terminal} terminal
    * @param {string} preview
    * @param {number} remaining
    */
   async function readRecalledCodexPrompt(terminal, preview, remaining) {
     /** @type {string | undefined} */
     let previous;
-    const back = await settleOn(terminal, (ms) => delay(ms), (now) => {
+    const back = await settleOn(terminal, (now) => {
       const current = codexInputBox(now);
       const stable = current === previous;
       previous = current;
@@ -485,7 +482,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   /**
    * Backspacing a long prompt can take several seconds. Ctrl+U removes the preceding text on
    * this line or the line break at its start. Soft wraps can only overestimate the key count.
-   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {import('./agent-terminal.js').Terminal} terminal
    * @param {string} recalled
    * @param {string} text
    */
@@ -493,7 +490,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     if (recalled.length > eraseChunk) {
       await terminal.keys(...lineEraseKeys(recalled, 'ctrl+u'));
     } else await takeOut(terminal, recalled, text);
-    const empty = await settleOn(terminal, (ms) => delay(ms), (now) => {
+    const empty = await settleOn(terminal, (now) => {
       const left = codexInputBox(now);
       return isCodexPlaceholder(left) || left === '';
     });
@@ -514,18 +511,18 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     if (last === undefined) return { ok: false, error: 'empty' };
     const taken = await press(place, [['send-keys', 'shift+left']]);
     if (!taken.ok) return taken;
-    const back = await settleOn(terminal, (ms) => delay(ms), (now) => holdsTyped(codexInputBox(now), last));
+    const back = await settleOn(terminal, (now) => holdsTyped(codexInputBox(now), last));
     if (back === undefined) return { ok: false, error: 'not-typed' };
     const sent = await press(place, [['send-keys', 'enter']]);
     if (!sent.ok) return sent;
-    const letGo = await settleOn(terminal, (ms) => delay(ms), (now) => !holdsTyped(codexInputBox(now), last));
+    const letGo = await settleOn(terminal, (now) => !holdsTyped(codexInputBox(now), last));
     return letGo === undefined ? { ok: false, error: 'not-taken' } : sent;
   }
 
   /**
    * A prompt Codex did not take, taken back out of its box: a long paste's mark — whole at one key, or the rest of it
    * key by key — or the prompt as typed, its end at the box's end — a long one scrolls the box, its start out of sight.
-   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {import('./agent-terminal.js').Terminal} terminal
    * @param {string | undefined} box — what Codex's box shows
    * @param {string} input
    */
@@ -548,7 +545,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
 
   /**
    * Erase characters in bounded batches.
-   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {import('./agent-terminal.js').Terminal} terminal
    * @param {number} count
    * @param {'backspace' | 'delete'} [key]
    */
@@ -563,7 +560,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   /**
    * The terminal cursor may be in the middle of the draft. Never press a submit or cancel key.
    * @param {PaneAgent} agent
-   * @param {import('./claude-screen.js').Terminal} terminal
+   * @param {import('./agent-terminal.js').Terminal} terminal
    * @param {string} box
    */
   async function eraseInput(agent, terminal, box) {
@@ -580,7 +577,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    */
   async function clearTerminalInput(place) {
     const terminal = terminalOf(place);
-    const screen = place.agent === 'claude' ? { ...terminal, read: () => styledScreenOf(place.pane) } : terminal;
+    const screen = place.agent === 'claude' ? { ...terminal, read: terminal.styled } : terminal;
     const read = () => place.agent === 'codex' ? focusCodexScreen(place) : screen.read();
     for (let pass = 0; pass < clearTries; pass++) {
       const draft = editableInput(place, await read());
@@ -592,7 +589,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
       if (check.box !== draft.box) return { ok: false, error: 'input-changed' };
       if (!(await eraseInput(place.agent, terminal, draft.box))) return { ok: false, error: 'send-failed' };
       const scrolled = place.agent === 'codex' && / {2,}[↑↓]$/m.test(draft.box);
-      const empty = await settleWhileChanging(screen, (ms) => delay(ms), (now) => {
+      const empty = await settleWhileChanging(screen, (now) => {
         const left = editableInput(place, now);
         return left.ok && left.box === '';
         // Claude Code's screen comes with its styles here: its box is found between its rules, drawn dim
@@ -615,7 +612,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     let left = shown;
     for (let tries = 0; tries < clearTries && left !== ''; tries++) {
       await erase(terminal, [...left].length + eraseMore);
-      const now = await settleOn(terminal, (ms) => delay(ms), (screen) => boxOf(place.agent, screen) === '');
+      const now = await settleOn(terminal, (screen) => boxOf(place.agent, screen) === '');
       const box = now === undefined ? boxOf(place.agent, (await terminal.read()) ?? '') : '';
       if (box === undefined) return false;
       left = box;
@@ -631,13 +628,12 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    * @returns {Promise<string | undefined>}
    */
   async function queueShown(place) {
-    const wait = (/** @type {number} */ ms) => delay(ms);
     if (place.agent === 'claude') {
-      const styled = { ...terminalOf(place), read: () => styledScreenOf(place.pane) };
-      const taken = await settleOn(styled, wait, (screen) => !holdsQueued(screen) && (boxOf('claude', plainScreen(screen)) ?? '') !== '');
+      const terminal = terminalOf(place);
+      const taken = await settleOn({ ...terminal, read: terminal.styled }, (screen) => !holdsQueued(screen) && (boxOf('claude', plainScreen(screen)) ?? '') !== '');
       return taken === undefined ? undefined : boxOf('claude', plainScreen(taken));
     }
-    const taken = await settleOn(terminalOf(place), wait, (screen) => (boxOf(place.agent, screen) ?? '') !== '');
+    const taken = await settleOn(terminalOf(place), (screen) => (boxOf(place.agent, screen) ?? '') !== '');
     return taken === undefined ? undefined : boxOf(place.agent, taken);
   }
 
@@ -659,7 +655,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    * @returns {Promise<SendOutcome>}
    */
   async function openClaudeModels(place) {
-    const styled = await styledScreenOf(place.pane);
+    const styled = await terminalOf(place).styled();
     if (styled === undefined) return { ok: false, error: 'no-herdr' };
     const screen = plainScreen(styled);
     if (choiceDialog(screen)?.sessionOnly) return { ok: true, pane: place.pane };
@@ -669,11 +665,11 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     const terminal = terminalOf(place);
     const typed = await press(place, [['send-text', '/model']]);
     if (!typed.ok) return typed;
-    const ready = await settleOn(terminal, (ms) => delay(ms), (now) => inputBox(now) === '/model');
+    const ready = await settleOn(terminal, (now) => inputBox(now) === '/model');
     if (ready === undefined) return { ok: false, error: 'not-typed' };
     const sent = await press(place, [['send-keys', 'enter']]);
     if (!sent.ok) return sent;
-    const opened = await settleOn(terminal, (ms) => delay(ms), (now) => choiceDialog(now)?.sessionOnly === true);
+    const opened = await settleOn(terminal, (now) => choiceDialog(now)?.sessionOnly === true);
     return opened === undefined ? { ok: false, error: 'model-unavailable' } : sent;
   }
 
@@ -702,9 +698,9 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    */
   async function sendToAgy(place, input, key = 'enter') {
     const terminal = terminalOf(place);
-    await withAgyBtwClosed(terminal, (ms) => delay(ms));
+    await withAgyBtwClosed(terminal);
     // a screen agy is drawing anew shows no box for a moment
-    const screen = await settleOn(terminal, (ms) => delay(ms), (now) => agyInputBox(now) !== undefined);
+    const screen = await settleOn(terminal, (now) => agyInputBox(now) !== undefined);
     if (screen === undefined) {
       // what stood in the box's place, for the server's log: a dialog of agy's, or a screen the viewer reads amiss
       const seen = await terminal.read();
@@ -729,7 +725,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     for (let tries = 0; tries < enterTries; tries++) {
       const sent = await press(place, [['send-keys', 'alt+m']]);
       if (!sent.ok) return sent;
-      const flushed = await settleWithin(terminal, (ms) => delay(ms), (now) => agyQueued(now).length === 0, enterLooks);
+      const flushed = await settleOn(terminal, (now) => agyQueued(now).length === 0, enterLooks);
       if (flushed !== undefined) return sent;
     }
     return { ok: false, error: 'not-sent' };
@@ -749,7 +745,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     for (let tries = 0; tries < enterTries; tries++) {
       const sent = await press(place, [['send-keys', key]]);
       if (!sent.ok) return sent;
-      const letGo = await settleWithin(terminal, (ms) => delay(ms), (screen) => !holdsTyped(boxOf(place.agent, screen), input), enterLooks);
+      const letGo = await settleOn(terminal, (screen) => !holdsTyped(boxOf(place.agent, screen), input), enterLooks);
       if (letGo !== undefined) return sent;
     }
     return { ok: false, error: 'not-sent' };
@@ -774,47 +770,26 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   }
 
   /**
-   * What the pane's terminal showed lately, lines scrolled off its screen included.
-   * @param {string} pane
-   * @returns {Promise<string | undefined>}
-   */
-  async function recentOf(pane) {
-    const reply = await herdr(['pane', 'read', pane, '--source', 'recent', '--lines', String(recentLines), '--format', 'text']);
-    return reply.ok ? reply.text : undefined;
-  }
-
-  /**
-   * The screen with its styles — what the plain text loses, such as the prompt Codex shows browsed.
-   * @param {string} pane
-   * @returns {Promise<string | undefined>}
-   */
-  async function styledScreenOf(pane) {
-    const reply = await herdr(['pane', 'read', pane, '--source', 'visible', '--format', 'ansi']);
-    return reply.ok ? reply.text : undefined;
-  }
-
-  /**
    * The session's terminal: what its screen shows, keys and text typed into it. The screen is read with its styles: a
    * reply Claude Code suggests in its empty prompt box is drawn as typed text is, only dim.
    * @param {{ pane: string, agent: PaneAgent, column?: 'side' }} place — its pane, whose terminal it is, and in Codex's the column read
-   * @returns {import('./claude-screen.js').Terminal}
+   * @returns {import('./agent-terminal.js').PaneTerminal & import('./agent-terminal.js').Terminal}
    */
   function terminalOf({ pane, agent, column }) {
-    // agy's screen read as its last lines, as herdr reads them to tell agents apart: with its pane scrolled up in herdr
-    // what is in view leaves its box out. Claude Code's and Codex's as in view, in colour: their placeholders are dim.
-    const reading = agent === 'agy' ? ['--source', 'detection', '--format', 'text'] : ['--source', 'visible', '--format', 'ansi'];
+    const terminal = paneTerminal(herdr, pane);
     return {
+      ...terminal,
       read: async () => {
-        const reply = await herdr(['pane', 'read', pane, ...reading]);
-        if (!reply.ok) return undefined;
-        const screen = plainScreen(reply.text);
+        // agy's screen read as its last lines, as herdr reads them to tell agents apart: with its pane scrolled up in
+        // herdr what is in view leaves its box out. Claude Code's and Codex's as in view, in colour: their placeholders
+        // are dim.
+        const screen = agent === 'agy' ? await terminal.lastLines() : await terminal.styled();
+        if (screen === undefined) return undefined;
+        if (agent !== 'codex') return plainScreen(screen);
         // Codex's side conversation is drawn right of its thread: each reads its own column
-        if (agent !== 'codex') return screen;
-        const columns = codexColumns(screen);
+        const columns = codexColumns(withoutStyles(screen));
         return column === 'side' ? columns.side : columns.main;
       },
-      keys: async (...keys) => succeeded(await herdr(['pane', 'send-keys', pane, ...keys])),
-      text: async (text) => succeeded(await herdr(['pane', 'send-text', pane, text])),
     };
   }
 
@@ -830,7 +805,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     return inTurn(sessionId, async () => {
       const terminal = terminalOf(place);
       if (!(await terminal.keys('shift+left'))) return screen;
-      return (await settleWithin(terminal, (ms) => delay(ms), (after) => codexDialog(after) !== undefined, enterLooks)) ?? (await terminal.read()) ?? screen;
+      return (await settleOn(terminal, (after) => codexDialog(after) !== undefined, enterLooks)) ?? (await terminal.read()) ?? screen;
     });
   }
 
@@ -918,7 +893,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         const screen = await terminal.read();
         const box = screen === undefined ? undefined : boxOf(place.agent, screen);
         if (screen === undefined || box === undefined) return { ok: false, error: 'asking' };
-        const waits = place.agent === 'agy' ? agyQueued(screen).length > 0 : holdsQueued((await styledScreenOf(place.pane)) ?? '');
+        const waits = place.agent === 'agy' ? agyQueued(screen).length > 0 : holdsQueued((await terminal.styled()) ?? '');
         // Claude Code's hint shows in its empty box alone; its first letter under the cursor reads as one typed
         if (box !== '' && !(place.agent === 'claude' && waits)) return { ok: false, error: 'box-not-empty' };
         if (!waits) return { ok: false, error: 'empty' };
@@ -967,15 +942,13 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         if (where.kind !== 'live') return { ok: false, error: where.kind };
         const terminal = terminalOf(where.place);
         if (where.place.agent === 'agy') {
-          /** @type {import('./claude-screen.js').Terminal} */
-          const agyTerminal = { ...terminal, text: async (text) => (await press(where.place, [[textCommand('agy', text), text]])).ok };
-          return driveAgyBtw(agyTerminal, { question, wait: (ms) => delay(ms), styled: () => styledScreenOf(where.place.pane) });
+          return driveAgyBtw({ ...terminal, text: terminal.paste }, question);
         }
-        if (where.place.agent !== 'codex') return driveBtw(terminal, { question, wait: (ms) => delay(ms) });
+        if (where.place.agent !== 'codex') return driveBtw(terminal, question);
         // Codex answers it in a side conversation of its own (codex-btw.js) — one at a time, none in another
         if (where.place.column === 'side' || (await columnsOf(where.place.pane))?.side !== undefined) return { ok: false, error: 'side-open' };
         if (!(await focusColumn(where.place))) return { ok: false, error: 'screen-unreadable' };
-        return driveCodexBtw(terminal, { question, wait: (ms) => delay(ms), recent: () => recentOf(where.place.pane), beside: () => codexSideOf(sessionId) });
+        return driveCodexBtw(terminal, { question, beside: () => codexSideOf(sessionId) });
       });
       asidesAnswered.set(sessionId, { question, reply });
       try {
@@ -998,9 +971,9 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
       return inTurn(sessionId, async () => {
         const where = await locate(sessionId);
         if (where.kind !== 'live') return { ok: false, error: where.kind };
-        if (where.place.agent === 'agy') return readAgyBtw(terminalOf(where.place), { question, wait: (ms) => delay(ms), styled: () => styledScreenOf(where.place.pane) });
+        if (where.place.agent === 'agy') return readAgyBtw(terminalOf(where.place), question);
         if (where.place.agent !== 'claude') return { ok: false, error: 'panel-closed' };
-        return readBtw(terminalOf(where.place), { question, wait: (ms) => delay(ms) });
+        return readBtw(terminalOf(where.place), question);
       });
     },
     /**
@@ -1036,7 +1009,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         }
         if (putBackBy === undefined) return { ok: true };
         const prompt = (await sentPrompts()).findLast((sent) => confirmShows(screen, sent));
-        return prompt !== undefined && (await takeBackPrompt(terminal, prompt, { action: putBackBy, wait: (ms) => delay(ms) })) ? { ok: true, prompt } : { ok: true };
+        return prompt !== undefined && (await takeBackPrompt(terminal, prompt, putBackBy)) ? { ok: true, prompt } : { ok: true };
       });
     },
     /**
@@ -1054,7 +1027,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         if (!(await focusColumn(place))) return { ok: false, error: 'asking' };
         const asked = await press(place, [['send-keys', 'ctrl+c']]);
         if (!asked.ok) return asked;
-        const asking = await settleOn(terminalOf(place), (ms) => delay(ms), (side) => /Archive “.*”\?/.test(side));
+        const asking = await settleOn(terminalOf(place), (side) => /Archive “.*”\?/.test(side));
         if (asking === undefined) return { ok: false, error: 'not-taken' };
         const archived = await press(place, [['send-keys', 'right'], ['send-keys', 'enter']]);
         if (!archived.ok) return archived;
@@ -1081,7 +1054,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
           const stopped = await press(place, [['send-keys', 'esc']]);
           return stopped.ok ? { ok: true, pane: place.pane, prompt: undefined } : stopped;
         }
-        const outcome = await driveStop(terminalOf(place), { sent: sentPrompts.get(sessionId) ?? [], wait: (ms) => delay(ms) });
+        const outcome = await driveStop(terminalOf(place), sentPrompts.get(sessionId) ?? []);
         if (outcome.ok) return { ok: true, pane: place.pane, prompt: outcome.prompt };
         if (outcome.error === 'box-not-cleared') return { ok: false, error: 'box-not-cleared' };
         place.forget();
@@ -1103,13 +1076,13 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         const { place } = where;
         if (place.agent === 'claude') {
           if (place.status === 'busy') return { ok: false, error: 'busy' };
-          return driveRewind(terminalOf(place), { ...request, now: Date.now(), wait: (ms) => delay(ms) });
+          return driveRewind(terminalOf(place), { ...request, now: Date.now() });
         }
         // agy rewinds its conversation only with the files changed since: through its /rewind, at rest
         if (place.agent === 'agy') {
           if (request.action !== 'both') return { ok: false, error: 'option-not-found' };
           if (place.status === 'busy') return { ok: false, error: 'busy' };
-          return driveAgyRewind(terminalOf(place), { stepsUp: request.stepsUp, prompt: request.prompt, wait: (ms) => delay(ms) });
+          return driveAgyRewind(terminalOf(place), { stepsUp: request.stepsUp, prompt: request.prompt });
         }
         // a side conversation keeps no earlier prompts to go back to: Codex rewinds the thread alone
         if (request.action !== 'conversation' || place.column === 'side') return { ok: false, error: 'option-not-found' };
@@ -1118,7 +1091,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         const terminal = terminalOf(place);
         const screen = await terminal.read();
         if (screen !== undefined && showsSubagent(screen)) return { ok: false, error: 'subagent' };
-        return driveCodexRewind({ ...terminal, styled: () => styledScreenOf(place.pane) }, { stepsUp: request.stepsUp, prompt: request.prompt, wait: (ms) => delay(ms) });
+        return driveCodexRewind(terminal, { stepsUp: request.stepsUp, prompt: request.prompt });
       });
     },
   };
@@ -1158,7 +1131,7 @@ function textCommand(agent, text) {
  * Claude's Enter saves a new default. Only navigate — the models with ↑ and ↓, the effort with ← and → — cancel, or
  * select with the session key, which applies both to the session alone.
  * The viewport may scroll while moving, so match the destination by number and label.
- * @param {import('./claude-screen.js').Terminal} terminal
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {import('../public/model/dialog.js').Dialog} dialog
  * @param {readonly import('../public/model/dialog.js').DialogStep[]} steps
  * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
@@ -1176,7 +1149,7 @@ async function answerClaudeModels(terminal, dialog, steps) {
     const goal = 'key' in move ? pickerAfter(dialog, at, move.key) : undefined;
     if (goal === undefined || !('key' in move)) return { ok: false, error: 'no-dialog' };
     if (!(await terminal.keys(move.key))) return { ok: false, error: 'send-failed' };
-    const moved = await settleWithin(terminal, (ms) => delay(ms), (screen) => {
+    const moved = await settleOn(terminal, (screen) => {
       const current = choiceDialog(screen);
       return current?.sessionOnly === true && current.picker?.chosen === goal.level && current.options.some((option) => option.current && option.key === goal.option.key && option.label === goal.option.label);
     }, enterLooks);

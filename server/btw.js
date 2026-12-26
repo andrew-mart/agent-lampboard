@@ -5,7 +5,8 @@
 // Claude Code keeps the side questions asked: its panel lists the earlier ones over the latest, whose answer it shows. A
 // panel left open in the terminal covers the prompt box: it is closed before the question is asked. A question asked
 // and not answered to the page — the viewer restarted, the network dropped — is read off its panel still open.
-import { inputBox, settleOn, squash } from './claude-screen.js';
+import { settleOn, squash } from './agent-terminal.js';
+import { inputBox } from './claude-screen.js';
 
 /**
  * @typedef {'screen-unreadable' | 'box-not-empty' | 'not-asked' | 'no-answer' | 'answer-unreadable' | 'panel-closed'} BtwRefusal
@@ -32,50 +33,49 @@ const scrollLooks = 8;
 const maxScrolls = 1000;
 
 /**
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {{ question: string, wait: (ms: number) => Promise<void> }} options
+ * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {string} question
  * @returns {Promise<BtwOutcome>}
  */
-export async function driveBtw(terminal, { question, wait }) {
+export async function driveBtw(terminal, question) {
   // the box takes one line: Enter in it would ask too early
   const asked = question.replace(/\s+/g, ' ').trim();
-  const screen = await withPanelClosed(terminal, wait);
+  const screen = await withPanelClosed(terminal);
   const box = screen === undefined ? undefined : inputBox(screen);
   if (box === undefined) return { ok: false, error: 'screen-unreadable' };
   // a draft typed in the terminal would run into the question
   if (box !== '') return { ok: false, error: 'box-not-empty' };
   await terminal.text(`/btw ${asked}`);
   await terminal.keys('enter');
-  if ((await settleOn(terminal, wait, (next) => sidePanel(next, asked) !== undefined)) === undefined) return { ok: false, error: 'not-asked' };
-  return answerOf(terminal, wait, asked);
+  if ((await settleOn(terminal, (next) => sidePanel(next, asked) !== undefined)) === undefined) return { ok: false, error: 'not-asked' };
+  return answerOf(terminal, asked);
 }
 
 /**
  * The answer of a side question already asked, read off the panel still open for it: nothing is typed. With none open
  * for it, nothing is pressed either — Esc in the prompt box would stop Claude's turn.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {{ question: string, wait: (ms: number) => Promise<void> }} options
+ * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {string} question
  * @returns {Promise<BtwOutcome>}
  */
-export async function readBtw(terminal, { question, wait }) {
+export async function readBtw(terminal, question) {
   const asked = question.replace(/\s+/g, ' ').trim();
   const screen = await terminal.read();
   if (screen === undefined || sidePanel(screen, asked) === undefined) return { ok: false, error: 'panel-closed' };
-  return answerOf(terminal, wait, asked);
+  return answerOf(terminal, asked);
 }
 
 /**
  * The answer in the panel open for the question, once Claude has written it, scrolled through to its end; the panel
  * closed after it, the terminal free for the next prompt.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {string} asked — the question as typed after /btw
  * @returns {Promise<BtwOutcome>}
  */
-async function answerOf(terminal, wait, asked) {
-  const first = await answerShown(terminal, wait, asked);
-  const lines = first === undefined ? undefined : await readToEnd(terminal, wait, asked, first.lines);
-  await closePanel(terminal, wait, asked);
+async function answerOf(terminal, asked) {
+  const first = await answerShown(terminal, asked);
+  const lines = first === undefined ? undefined : await readToEnd(terminal, asked, first.lines);
+  await closePanel(terminal, asked);
   if (first === undefined) return { ok: false, error: 'no-answer' };
   if (lines === undefined) return { ok: false, error: 'answer-unreadable' };
   return { ok: true, answer: unwrapped(withoutBlankEnds(lines), first.width).join('\n') };
@@ -176,43 +176,40 @@ export function hasBtwPanel(screen) {
  * The screen once a side panel left open over the prompt box — an answer read in the terminal, a side question the page
  * gave up on — is closed with Esc; with none open, Esc is not pressed: in the prompt box it would stop Claude's turn. A
  * prompt typed into the panel would be its keys (f forks, x clears its history), not a prompt.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @returns {Promise<string | undefined>}
  */
-export async function withPanelClosed(terminal, wait) {
+export async function withPanelClosed(terminal) {
   const screen = await terminal.read();
   if (screen === undefined || !hasBtwPanel(screen)) return screen;
   await terminal.keys('esc');
-  return settleOn(terminal, wait, (next) => inputBox(next) !== undefined);
+  return settleOn(terminal, (next) => inputBox(next) !== undefined);
 }
 
 /**
  * Esc for the side panel, only while it is open: in the prompt box Esc would stop Claude's turn.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {string} question
  */
-async function closePanel(terminal, wait, question) {
+async function closePanel(terminal, question) {
   const screen = await terminal.read();
   if (screen === undefined || sidePanel(screen, question) === undefined) return;
   await terminal.keys('esc');
-  await settleOn(terminal, wait, (next) => inputBox(next) !== undefined);
+  await settleOn(terminal, (next) => inputBox(next) !== undefined);
 }
 
 /**
  * The first lines of the answer, once Claude has written it, and the width the panel wraps it at.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {string} question
  * @returns {Promise<{ lines: readonly string[], width: number } | undefined>}
  */
-async function answerShown(terminal, wait, question) {
+async function answerShown(terminal, question) {
   for (let look = 0; look < answerLooks; look++) {
     const screen = await terminal.read();
     const panel = screen === undefined ? undefined : sidePanel(screen, question);
     if (panel?.state === 'answered') return panel;
-    await wait(answerStepMs);
+    await terminal.wait(answerStepMs);
   }
   return undefined;
 }
@@ -220,19 +217,18 @@ async function answerShown(terminal, wait, question) {
 /**
  * The whole answer: ↓ until the panel stops moving, each view joined to the lines before it where they overlap.
  * Undefined when a view does not continue the one before it.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {string} question
  * @param {readonly string[]} first — the lines in view before scrolling
  * @returns {Promise<readonly string[] | undefined>}
  */
-async function readToEnd(terminal, wait, question, first) {
+async function readToEnd(terminal, question, first) {
   /** @type {string[]} */
   const all = [...first];
   let view = first;
   for (let scroll = 0; scroll < maxScrolls; scroll++) {
     await terminal.keys('down');
-    const next = await nextView(terminal, wait, question, view);
+    const next = await nextView(terminal, question, view);
     if (next === undefined) return all; // the panel did not move: the end of the answer is in view
     const overlap = overlapOf(view, next);
     if (overlap === 0) return undefined;
@@ -244,18 +240,17 @@ async function readToEnd(terminal, wait, question, first) {
 
 /**
  * The lines in view once the panel has moved from these; undefined if it does not move.
- * @param {import('./claude-screen.js').Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
+ * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {string} question
  * @param {readonly string[]} view
  * @returns {Promise<readonly string[] | undefined>}
  */
-async function nextView(terminal, wait, question, view) {
+async function nextView(terminal, question, view) {
   for (let look = 0; look < scrollLooks; look++) {
     const screen = await terminal.read();
     const panel = screen === undefined ? undefined : sidePanel(screen, question);
     if (panel?.state === 'answered' && !sameLines(panel.lines, view)) return panel.lines;
-    await wait(scrollStepMs);
+    await terminal.wait(scrollStepMs);
   }
   return undefined;
 }
