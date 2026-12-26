@@ -190,7 +190,7 @@ test('One’s own words are not taken away while they are typed', () => {
 // An answer the terminal did not get can be given again at once, and the card says what became of it
 /** @type {readonly [error: Extract<DialogReply, { ok: false }>['error'], says: string][]} */
 const refusals = [
-  ['no-dialog', 'The question is no longer in the terminal.'],
+  ['no-dialog', 'Your answer came too late: the question had changed in the terminal.'],
   ['send-failed', 'The answer did not reach the terminal.'],
 ];
 for (const [error, says] of refusals) {
@@ -204,6 +204,25 @@ for (const [error, says] of refusals) {
     assert.deepEqual({ told, answers: answers.length }, { told: [says], answers: 2 });
   });
 }
+
+// A refused answer brings the page to look at the terminal, and what is asked there by now takes the place of what was answered:
+// the reason is told under that, or nobody would see it. Under what is asked after that it would speak of the wrong answer
+test('Why an answer was refused is told under what is asked by then, and goes with that', async () => {
+  const { show, press, texts } = cardShowing(colour, { reply: { ok: false, error: 'no-dialog' } });
+  /** @param {Dialog} dialog */
+  const toldUnder = (dialog) => {
+    show(dialog);
+    return texts('.dialog-card-status').join();
+  };
+
+  await press('Green');
+  const byThen = [toldUnder(sizes), toldUnder(colour)];
+  await press('Green');
+  const stillTheSame = [toldUnder(colour), toldUnder(sizes)];
+
+  const late = 'Your answer came too late: the question had changed in the terminal.';
+  assert.deepEqual({ byThen, stillTheSame }, { byThen: [late, ''], stillTheSame: [late, ''] });
+});
 
 // Words typed into one's own answer are what Enter answers with: the Answer button is lit, as the one Enter presses — the
 // choice the terminal's cursor is on no longer; the words gone, or the field left, that choice is lit again

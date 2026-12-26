@@ -23,6 +23,8 @@ export function createDialogCard({ asker, answer }) {
   let shown;
   /** Whether an answer is on its way to the terminal. */
   let answering = false;
+  /** Whether one was refused, and the terminal not looked at since. */
+  let isRefusalNew = false;
   /** Whether the card shows its head alone: kept while something is asked. */
   let folded = false;
   const status = h('div', { className: 'dialog-card-status', attrs: { role: 'status' } });
@@ -69,7 +71,8 @@ export function createDialogCard({ asker, answer }) {
       // what the agent asks next may read word for word the same: the next look at the terminal (show) opens the card again
       if (reply.ok) return;
       setButtons(true);
-      status.textContent = reply.error === 'no-dialog' ? 'The question is no longer in the terminal.' : 'The answer did not reach the terminal.';
+      isRefusalNew = true;
+      status.textContent = reply.error === 'no-dialog' ? 'Your answer came too late: the question had changed in the terminal.' : 'The answer did not reach the terminal.';
     });
   };
 
@@ -172,10 +175,14 @@ export function createDialogCard({ asker, answer }) {
     element,
     /** @param {Dialog | undefined} dialog — none: nothing is asked */
     show(dialog) {
+      // why an answer was refused is told under what the first look after it shows, too: it comes at once, before anyone has read it
+      const isFirstLook = isRefusalNew;
+      isRefusalNew = false;
       if (dialog?.id === shown?.id) {
         if (!answering) setButtons(true);
         return;
       }
+      if (!isFirstLook) status.textContent = '';
       shown = dialog;
       element.hidden = dialog === undefined;
       // the picker has no head to fold it to; and what is asked next shows unfolded
