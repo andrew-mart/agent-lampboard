@@ -299,6 +299,22 @@ test('An element is shown while it is open and put back as it was, its button te
   );
 });
 
+// A name's box takes the place of the row it names, and gives it back. In Safari the row's button has no focus as it is
+// pressed: the focus goes to it all the same
+test('What opens in the place of another element gives the place back as it closes', (t) => {
+  const page = emptyPage(t);
+  const list = put('div');
+  const [before, row, after] = [put('a', { into: list }), put('button', { into: list }), put('a', { into: list })];
+  const box = document.createElement('input');
+
+  page.overlays.open(box, { insteadOf: row });
+  box.focus();
+  const opened = [...list.children];
+  page.escape();
+
+  assert.deepEqual({ opened, closed: [...list.children], focus: document.activeElement === row }, { opened: [before, box, after], closed: [before, row, after], focus: true });
+});
+
 // The one who opened it is told once it is closed, and by whom: a form drops what was typed on Escape and keeps it on a
 // press outside. What was opened from it closes first
 test('Who opened it is told by whom it was closed, what was opened from it closing first', (t) => {
@@ -448,6 +464,20 @@ test('The focus is not taken back from one who has pressed elsewhere since', (t)
 
   const left = { open: false, focus: 'nothing' };
   assert.deepEqual([focusAfter(() => page.overlays.close(list)), focusAfter(() => void page.escape())], [left, left]);
+});
+
+// A view may draw itself anew as it closes what it opened: the button that had the focus is gone, and the one drawn in its
+// place gets it
+test('The focus goes to the button as it is drawn anew', (t) => {
+  const { page, button, list, item } = pageWithList(t);
+  const anew = document.createElement('button');
+  button.focus();
+  page.overlays.open(list, { opener: button, onClose: () => button.replaceWith(anew), openerAnew: () => anew });
+  item.focus();
+
+  page.escape();
+
+  assert.equal(document.activeElement, anew);
 });
 
 // Whoever opened it may want the focus elsewhere — a folder's box left by Escape goes back to the tab's name — and what

@@ -26,6 +26,7 @@ import { createWorkClock } from './work-clock.js';
 import { tintByWorkspace } from './workspace-tint.js';
 import { workspaceHue } from '../model/workspace-color.js';
 import { allowDragging } from './drag-order.js';
+import { alongBar, underButton } from './placing.js';
 import { labelWithIcon, splitTabIcon, tabIcons, workspaceIcons } from '../model/tab-icon.js';
 
 /**
@@ -143,22 +144,27 @@ function idPrefixToggle({ prefix, pressed, className }) {
   return { element: button, on: () => button.getAttribute('aria-pressed') === 'true' };
 }
 
-/** Every emoji to pick an icon from (emoji-picker-element), from the viewer itself (server/app.js: vendor). */
+/**
+ * Lucide's icons, to pick from beside the emoji: the words each of them is found by.
+ * @typedef {{ tags: () => Promise<Readonly<Record<string, readonly string[]>>> }} Lucide
+ */
+
 /** How tall the icon picker grows with all it holds: placed where there is room for it. */
 const pickerHeight = 480;
+/** Every emoji to pick an icon from (emoji-picker-element), from the viewer itself (server/app.js: vendor). */
 const everyEmoji = { picker: new URL('../vendor/emoji-picker/picker.js', import.meta.url).href, data: new URL('../vendor/emoji-picker/data.json', import.meta.url).href };
 
 /**
  * What a tab's or a workspace's icon is picked from: the usual emoji at hand, ✕ for none, and every emoji, found by its
  * name or among its kind, the latest picked first — as md-keeper picks them — loaded the first time it opens; out of the
  * viewer's reach, the ones at hand only. A workspace's icon may be one of Lucide's too — a tab of its own beside the
- * emoji: found by name or by its words, in a colour of the palette, or the workspace's own. It opens from what it is
- * opened by — under it, or over it where there is more room — and is put away by its user.
+ * emoji: found by name or by its words, in a colour of the palette, or the workspace's own.
  * Pressing one at hand moves no focus: a name's box being typed in stays focused.
- * @param {{ icons: readonly string[], lucide: { tags: () => Promise<Readonly<Record<string, readonly string[]>>> } | undefined, onChoose: (icon: string | undefined) => void, onEscape: () => void }} options
- *   — the emoji at hand; Lucide's icons — their words — or none; what an icon picked does — none: no icon — and Escape
+ * @param {{ icons: readonly string[], lucide: Lucide | undefined, onChoose: (icon: string | undefined) => void }} options
+ *   — the emoji at hand; Lucide's icons, or none; what an icon picked does — none: no icon
+ * @param {import('./overlays.js').Overlays} overlays
  */
-function createIconPalette({ icons, lucide, onChoose, onEscape }) {
+function createIconPalette({ icons, lucide, onChoose }, overlays) {
   const atHand = h('span', { className: 'herdr-icon-at-hand' });
   const every = h('span', { className: 'herdr-icon-every' });
   const lucidePane = h('span', { className: 'herdr-icon-lucide', attrs: { hidden: '' } });
@@ -258,41 +264,19 @@ function createIconPalette({ icons, lucide, onChoose, onEscape }) {
       picker.classList.toggle('light', !dark);
     }
   };
-  /**
-   * Under what opened it, kept on the screen: fixed — a row that scrolls would cut it off.
-   * @param {Element} from
-   */
-  const place = (from) => {
-    const at = from.getBoundingClientRect();
-    const width = Math.min(352, window.innerWidth - 16);
-    palette.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - width - 8))}px`;
-    // under it, or over it when there is more room there than under it for all it holds; as tall as the room
-    const below = window.innerHeight - at.bottom - 12;
-    const above = at.top - 12;
-    const over = below < pickerHeight && above > below;
-    palette.style.top = over ? '' : `${at.bottom + 4}px`;
-    palette.style.bottom = over ? `${window.innerHeight - at.top + 4}px` : '';
-    palette.style.maxHeight = `${Math.max(160, over ? above : below)}px`;
-    paint();
-  };
-  palette.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.stopPropagation();
-    onEscape();
-  });
   atHand.addEventListener('mousedown', (event) => event.preventDefault());
   return {
     element: palette,
-    /** @param {Element} from */
-    open(from) {
-      palette.hidden = false;
-      place(from);
+    /**
+     * Opens at the button pressed for it: under it, or over it where there is more room.
+     * @param {HTMLElement} from
+     * @param {Pick<import('./overlays.js').Opening, 'closesOn' | 'onClose'>} how
+     */
+    open(from, how) {
+      overlays.open(palette, { ...how, ...underButton(from, { tall: pickerHeight }) });
+      paint();
       loadEvery();
     },
-    close() {
-      palette.hidden = true;
-    },
-    isOpen: () => !palette.hidden,
   };
 }
 
@@ -303,10 +287,11 @@ function createIconPalette({ icons, lucide, onChoose, onEscape }) {
  * the picker elsewhere ends the naming as the box's would (onLeave).
  * @param {string | undefined} initial — as kept (model/icon-choice.js)
  * @param {HTMLElement} nameBox
- * @param {{ icons: readonly string[], title: string, onLeave: () => void, lucide: { tags: () => Promise<Readonly<Record<string, readonly string[]>>> } | undefined }} options
- *   — the emoji at hand; the button's name; what the focus going elsewhere does; Lucide's icons — their words — or none
+ * @param {{ icons: readonly string[], title: string, onLeave: () => void, lucide: Lucide | undefined }} options — the emoji
+ *   at hand; the button's name; what the focus going elsewhere does; Lucide's icons, or none
+ * @param {import('./overlays.js').Overlays} overlays
  */
-function createIconPicker(initial, nameBox, { icons, title, onLeave, lucide }) {
+function createIconPicker(initial, nameBox, { icons, title, onLeave, lucide }, overlays) {
   let icon = initial;
   let picked = false;
   const button = h('button', { className: 'herdr-tab-icon', title, attrs: { type: 'button', 'aria-label': title } });
@@ -322,20 +307,16 @@ function createIconPicker(initial, nameBox, { icons, title, onLeave, lucide }) {
       icon = next;
       picked = true;
       show();
-      palette.close();
+      overlays.close(palette.element);
       nameBox.focus();
     },
-    onEscape() {
-      palette.close();
-      nameBox.focus();
-    },
-  });
+  }, overlays);
   const element = h('span', { className: 'herdr-icon-picker' }, [button, palette.element]);
   /** @param {EventTarget | null} target */
   const holds = (target) => target instanceof window.Node && element.contains(target);
   button.addEventListener('click', () => {
-    if (palette.isOpen()) palette.close();
-    else palette.open(button);
+    if (palette.element.hidden) palette.open(button, { closesOn: 'click' });
+    else overlays.close(palette.element);
     nameBox.focus();
   });
   element.addEventListener('focusout', (event) => {
@@ -464,42 +445,29 @@ function withIcon(name, chosen) {
 }
 
 /**
- * Opens a workspace's or a tab's icons to pick from at what they are opened by, over the page: put away once one is
- * picked, on Escape or on a press elsewhere — a press in them, a search typed, keeps them; the keys go to them, not to
- * the page's Escape that stops Claude.
- * @param {{ from: Element, into: Element, hue: string, icons: readonly string[], lucide: { tags: () => Promise<Readonly<Record<string, readonly string[]>>> } | undefined, onChoose: (icon: string | undefined) => void, onAway: () => void }} options
- *   — into: what holds them; hue: the workspace's, Lucide's icons drawn in it as its row has it; icons: the emoji at
- *   hand; lucide: Lucide's icons — a workspace's, the viewer keeping the one picked — or none: a tab's name holds an
- *   emoji only; onAway: put away, nothing picked
+ * Opens a workspace's or a tab's icons to pick from at what they are opened by, over the page, the keys going to them.
+ * @param {{ from: HTMLElement, hue: string, icons: readonly string[], lucide: Lucide | undefined, onChoose: (icon: string | undefined) => void, onAway: () => void }} options
+ *   — hue: the workspace's, Lucide's icons drawn in it as its row has it; icons: the emoji at hand; lucide: Lucide's
+ *   icons — a workspace's, the viewer keeping the one picked — or none: a tab's name holds an emoji only; onAway: put
+ *   away, nothing picked
+ * @param {import('./overlays.js').Overlays} overlays
  */
-function openIconPalette({ from, into, hue, icons, lucide, onChoose, onAway }) {
-  const putAway = () => {
-    window.document.removeEventListener('pointerdown', onPress, true);
-    palette.element.remove();
-  };
-  /** @param {Event} press */
-  const onPress = (press) => {
-    if (press.target instanceof window.Node && palette.element.contains(press.target)) return;
-    putAway();
-    onAway();
-  };
+function openIconPalette({ from, hue, icons, lucide, onChoose, onAway }, overlays) {
   const palette = createIconPalette({
     icons,
     lucide,
     onChoose(chosen) {
-      putAway();
+      overlays.close(palette.element);
       onChoose(chosen);
     },
-    onEscape() {
-      putAway();
-      onAway();
+  }, overlays);
+  palette.element.style.setProperty('--workspace-hue', hue);
+  palette.element.tabIndex = -1;
+  palette.open(from, {
+    onClose: (by) => {
+      if (by !== 'view') onAway();
     },
   });
-  palette.element.style.setProperty('--workspace-hue', hue);
-  into.append(palette.element);
-  window.document.addEventListener('pointerdown', onPress, true);
-  palette.open(from);
-  palette.element.tabIndex = -1;
   palette.element.focus();
 }
 
@@ -604,8 +572,9 @@ const newWorkspaceRefusals = {
  * open tab has them: one names it — for a session, its tab — the other closes it once the closing is confirmed.
  * @param {HTMLElement} element — the sidebar's place for it
  * @param {SidebarActions} actions
+ * @param {import('./overlays.js').Overlays} overlays
  */
-export function createHerdrSidebar(element, { createWorkspace, open, folders, foldersThere, foldersOnDisk, separator, renameWorkspace, closeWorkspace, hideWorkspace, showWorkspace, setWorkspaceIcon, iconTags, renameTab, closeTab, hidePane, showHidden, keptLit, keepLit, sessionOrder, groupsShown, recentIcons, recentTabs, moveToWorkspace, moveWorkspace, groupWorkspace, renameGroup, moveGroup, elementAt }) {
+export function createHerdrSidebar(element, { createWorkspace, open, folders, foldersThere, foldersOnDisk, separator, renameWorkspace, closeWorkspace, hideWorkspace, showWorkspace, setWorkspaceIcon, iconTags, renameTab, closeTab, hidePane, showHidden, keptLit, keepLit, sessionOrder, groupsShown, recentIcons, recentTabs, moveToWorkspace, moveWorkspace, groupWorkspace, renameGroup, moveGroup, elementAt }, overlays) {
   /** How long each workspace and agent has been at work: their robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   let shown = '';
@@ -641,16 +610,24 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
   /** While a row is being named or closed the lists stay as they are: a look at herdr every few seconds would undo the
    * typing. */
   let busy = false;
+  /** What stands in the place of the open row while its buttons are shown. */
+  /** @type {HTMLElement | undefined} */
+  let openRow;
   /** Whether the workspaces hidden from the list are shown at its end, from its button. */
   let hiddenOpen = false;
-  const redraw = () => {
+  /** The lists follow herdr again: drawn anew only for what changed meanwhile. */
+  const goOn = () => {
     busy = false;
-    shown = '';
     if (given !== undefined) sidebar.render(given.layout, given.opened, given.search, given.seen);
+  };
+  /** The lists drawn anew, what a row gave way to put back. */
+  const redraw = () => {
+    shown = '';
+    goOn();
   };
 
   /**
-   * The row's name — its text part — turns into a box holding it; Enter names it, Escape or a click elsewhere leaves it.
+   * The row's name — its text part — turns into a box holding it; Enter names it, a click elsewhere leaves it.
    * @param {HTMLElement} dressed
    * @param {Element} text
    * @param {RowSubject} subject
@@ -668,7 +645,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     const split = prefix === undefined ? undefined : splitIdPrefix(iconed.name, prefix);
     if (split !== undefined) box.value = labelWithIcon(iconed.icon, split.name);
     const idToggle = prefix === undefined || split === undefined ? undefined : idPrefixToggle({ prefix, pressed: split.prefixed, className: 'herdr-row-id-prefix' });
-    const picker = rowIcon === undefined ? undefined : createIconPicker(rowIcon.current, box, { icons: rowIcon.atHand, title: 'Icon of the workspace', onLeave: () => leave(), lucide: { tags: rowIcon.tags } });
+    const picker = rowIcon === undefined ? undefined : createIconPicker(rowIcon.current, box, { icons: rowIcon.atHand, title: 'Icon of the workspace', onLeave: () => leave(), lucide: { tags: rowIcon.tags } }, overlays);
     /** @returns {Naming} — the name typed, with the icon picked — or the one it had while none is */
     const typed = () => {
       if (prefix !== undefined && idToggle !== undefined) {
@@ -680,20 +657,15 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     };
     let sending = false;
     box.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        redraw();
-        return;
-      }
       if (event.key !== 'Enter' || sending) return;
       event.preventDefault();
       const naming = typed();
-      if (box.value.trim() === '' || (naming.label === subject.label && !naming.keeps)) return redraw(); // nothing new: the name stays
+      if (box.value.trim() === '' || (naming.label === subject.label && !naming.keeps)) return overlays.close(dressed); // nothing new: the name stays
       sending = true;
       box.disabled = true;
       void renameWith(subject, naming).then((outcome) => {
         sending = false;
-        if (outcome.ok) return redraw();
+        if (outcome.ok) return overlays.close(dressed);
         box.disabled = false;
         box.classList.add('failed');
         box.title = 'herdr did not rename it.';
@@ -702,7 +674,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     });
     // clicking elsewhere leaves the name as it was; into the icon picker, the naming goes on
     const leave = () => {
-      if (busy && !sending && box.isConnected) redraw();
+      if (busy && !sending && box.isConnected) overlays.close(dressed);
     };
     box.addEventListener('blur', (event) => {
       if (!(picker?.holds(event.relatedTarget) ?? false) && event.relatedTarget !== idToggle?.element) leave();
@@ -716,19 +688,20 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
   /**
    * The row's buttons give way to the question whether to close what it stands for: ✓ closes — the title tells what
    * that stops — ✕ keeps it.
+   * @param {HTMLElement} dressed
    * @param {HTMLElement} actions
    * @param {RowSubject} subject
    */
-  const startClosing = (actions, subject) => {
+  const startClosing = (dressed, actions, subject) => {
     busy = true;
     const yes = iconButton('herdr-row-confirm-close', 'check', subject.closes);
     const no = iconButton('herdr-row-confirm-cancel', 'cross', 'Keep it');
     const failed = h('span', { className: 'herdr-row-failed', attrs: { hidden: '' } });
-    no.addEventListener('click', redraw);
+    no.addEventListener('click', () => overlays.close(dressed));
     yes.addEventListener('click', () => {
       yes.disabled = true;
       void subject.close().then((outcome) => {
-        if (outcome.ok) return redraw();
+        if (outcome.ok) return overlays.close(dressed);
         yes.disabled = false;
         failed.hidden = false;
         failed.textContent = 'herdr did not close it.';
@@ -740,26 +713,17 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
 
   /**
    * The groups to put a workspace in, under its row: those there are, the one it is in marked, a new one to name, or none.
-   * A press elsewhere or Escape puts them away.
    * @param {HTMLElement} dressed
    * @param {NonNullable<RowSubject['grouping']>} grouping
    */
   const startGrouping = (dressed, { now, put }) => {
     busy = true;
-    const leave = () => {
-      window.document.removeEventListener('pointerdown', onPress, true);
-      redraw();
-    };
-    /** @param {Event} press */
-    const onPress = (press) => {
-      if (!(press.target instanceof window.Node && pick.contains(press.target))) leave();
-    };
     const failed = h('div', { className: 'herdr-row-failed', text: 'The group stayed as it was.', attrs: { hidden: '' } });
     /** @param {string | undefined} group */
     const choose = (group) => {
       failed.hidden = true;
       void put(group).then((outcome) => {
-        if (outcome.ok) leave();
+        if (outcome.ok) overlays.close(pick);
         else failed.hidden = false;
       });
     };
@@ -774,15 +738,8 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       if (event.key === 'Enter' && box.value.trim() !== '') choose(box.value);
     });
     const pick = h('div', { className: 'herdr-group-pick' }, [...(given?.layout.groups ?? []).map((name) => choice(name, name)), ...(now === undefined ? [] : [choice('No group', undefined)]), box, failed]);
-    pick.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape') return;
-      // not the page's Escape, which stops Claude
-      event.preventDefault();
-      event.stopPropagation();
-      leave();
-    });
     dressed.after(pick);
-    window.document.addEventListener('pointerdown', onPress, true);
+    overlays.open(pick, { onClose: redraw });
     box.focus();
   };
 
@@ -821,25 +778,21 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       box.value = name;
       let sending = false;
       box.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          redraw();
-        }
         if (event.key !== 'Enter' || sending) return;
         event.preventDefault();
-        if (box.value.trim() === '' || box.value === name) return redraw();
+        if (box.value.trim() === '' || box.value === name) return overlays.close(box);
         sending = true;
         void renameGroup(name, box.value).then((outcome) => {
           sending = false;
-          if (outcome.ok) redraw();
+          if (outcome.ok) overlays.close(box);
           else box.classList.add('failed');
         });
       });
       box.addEventListener('blur', () => {
-        if (!sending && box.isConnected) redraw();
+        if (!sending && box.isConnected) overlays.close(box);
       });
-      head.replaceWith(box);
+      const labelAnew = () => [...workspacesList.querySelectorAll('.herdr-group-label')].find((one) => one.textContent === name);
+      overlays.open(box, { insteadOf: head, closesOn: 'escape', onClose: redraw, openerAnew: labelAnew });
       box.focus();
       box.select();
     });
@@ -882,38 +835,48 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       dressed.append(actions);
       dressed.addEventListener('click', (again) => {
         const on = again.target instanceof window.HTMLElement ? again.target.closest('button, input') : null;
-        if (on === null && !busy) redraw();
+        if (on === null && !busy) overlays.close(dressed);
       });
       naming.addEventListener('click', () => {
         const text = dressed.querySelector(textSelector);
         if (text !== null) startNaming(dressed, text, subject);
       });
-      closing.addEventListener('click', () => startClosing(actions, subject));
+      closing.addEventListener('click', () => startClosing(dressed, actions, subject));
       groupButton?.addEventListener('click', () => {
         if (!busy && grouping !== undefined) startGrouping(dressed, grouping);
       });
       hiding?.addEventListener('click', () => {
         hiding.disabled = true;
-        void hide?.change().then(redraw);
+        void hide?.change().then(() => overlays.close(dressed));
       });
       keeping?.addEventListener('click', () => {
         keep?.toggle();
-        redraw();
+        overlays.close(dressed);
       });
-      row.replaceWith(dressed);
+      const list = row.parentElement;
+      openRow = dressed;
+      overlays.open(dressed, {
+        insteadOf: row,
+        closesOn: 'escape',
+        onClose: () => {
+          openRow = undefined;
+          redraw();
+        },
+        openerAnew: () => list?.querySelector('.selected'),
+      });
     });
   };
   /**
    * A click on the open row's icon — a second click, the first opened it, as for its buttons — opens the icons to pick
-   * from under it, no naming first: the one picked is the row's at once. The lists stay as they are meanwhile; Escape or
-   * a press elsewhere puts the icons away. A click on the icon of a row not open opens the row.
+   * from under it, no naming first: the one picked is the row's at once. The lists stay as they are meanwhile. A click on
+   * the icon of a row not open opens the row.
    * @param {HTMLElement} row
    * @param {RowSubject} subject
    */
   const offerIcon = (row, subject) => {
     const shown = row.querySelector(':scope > .workspace-icon');
     const rowIcon = subject.icon;
-    if (shown === null || rowIcon === undefined) return;
+    if (!(shown instanceof window.HTMLElement) || rowIcon === undefined) return;
     shown.addEventListener('click', (event) => {
       if (!row.classList.contains('selected')) return;
       event.preventDefault();
@@ -922,16 +885,15 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       busy = true;
       openIconPalette({
         from: shown,
-        into: element,
         hue: row.style.getPropertyValue('--workspace-hue'),
         icons: rowIcon.atHand,
         lucide: { tags: rowIcon.tags },
         onChoose: (chosen) => void renameWith(subject, withIcon(splitTabIcon(subject.label).name, chosen)).then(redraw),
-        onAway: redraw,
-      });
+        onAway: goOn,
+      }, overlays);
     });
   };
-  const slot = h('div', { className: 'herdr-workspace-slot' });
+  const slot = h('div', { className: 'herdr-workspace-slot', attrs: { hidden: '' } });
   const workspacesList = h('div', { className: 'herdr-workspaces', attrs: { role: 'list' } });
   const head = h('div', { className: 'herdr-tabs-head' });
   const tabsList = h('div', { className: 'herdr-tabs', attrs: { role: 'list' } });
@@ -989,12 +951,8 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     order: 'fixed',
     onto: ontoOtherWorkspace({ elementAt, layout: () => given?.layout, moveToWorkspace, done: redraw }),
   });
-  const newButton = h('button', { className: 'icon-button herdr-workspace-new', title: 'New herdr workspace', attrs: { type: 'button', 'aria-label': 'New workspace' } }, [icon('plus')]);
-  const showButton = () => {
-    slot.replaceChildren();
-    slot.hidden = true;
-    newButton.setAttribute('aria-expanded', 'false');
-  };
+  const newButton = h('button', { className: 'icon-button herdr-workspace-new', title: 'New herdr workspace', attrs: { type: 'button', 'aria-label': 'New workspace', 'aria-expanded': 'false' } }, [icon('plus')]);
+  const closeForm = () => overlays.close(slot);
   const startForm = () => {
     const name = h('input', { className: 'herdr-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Name', 'aria-label': 'Name of the new workspace' } });
     const folder = h('input', { className: 'herdr-new-folder', attrs: { type: 'text', placeholder: folderExample(separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new workspace' } });
@@ -1034,7 +992,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       sending = false;
       form.classList.remove('sending');
       if (outcome.ok) {
-        showButton();
+        closeForm();
         open(outcome.target);
         return;
       }
@@ -1055,21 +1013,18 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       return button;
     };
     const cancel = iconButton('herdr-new-cancel', 'cross', 'Cancel (Esc)');
-    cancel.addEventListener('click', showButton);
+    cancel.addEventListener('click', closeForm);
     // the folder first: the name follows it
     const form = h('div', { className: 'herdr-new-workspace' }, [folder, choices, name, h('div', { className: 'herdr-new-actions' }, [choice('herdr-new-shell', 'Terminal', 'shell'), choice('herdr-new-claude', 'Claude Code (Enter)', 'claude'), ...(given?.layout.claudeGpt === true ? [choice('herdr-new-gpt', 'Claude GPT', 'claude-gpt')] : []), choice('herdr-new-codex', 'Codex', 'codex'), ...(given?.layout.agy === true ? [choice('herdr-new-agy', 'Antigravity CLI', 'agy')] : []), cancel]), error, create]);
-    // Enter starts Claude Code there, Escape leaves the form
+    // Enter starts Claude Code there
     form.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') showButton();
-      else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) void submit('claude', 'refuse');
+      if (event.key === 'Enter' && event.target instanceof window.HTMLInputElement) void submit('claude', 'refuse');
     });
     slot.replaceChildren(form);
-    slot.hidden = false;
-    newButton.setAttribute('aria-expanded', 'true');
+    overlays.open(slot, { opener: newButton, closesOn: 'escape', onClose: () => slot.replaceChildren() });
     folder.focus();
   };
-  newButton.addEventListener('click', () => (slot.hidden ? startForm() : showButton()));
-  showButton();
+  newButton.addEventListener('click', () => (slot.hidden ? startForm() : closeForm()));
 
   /**
    * The button that shows the sessions hidden again, beside the list's name — none while none is hidden.
@@ -1150,6 +1105,9 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       const place = opened === undefined ? undefined : placeOf(layout, opened);
       const look = JSON.stringify([workspaces, layout.groups, groupsShown.value(), sessions.map(({ pane }) => pane.id), [...seen], hiddenOpen]);
       const pick = JSON.stringify([place?.workspace.id, opened]);
+      // the buttons are the open row's as it was drawn: they go as herdr has news, or another row is the open one, and the
+      // lists are drawn anew as they close
+      if (openRow !== undefined && (look !== shown || pick !== picked)) return overlays.close(openRow);
       if (look === shown) {
         // the same rows: only which one is open moves — made anew, a long list and its robots cost a phone a moment
         if (pick !== picked) markOpen(place, opened);
@@ -1251,8 +1209,9 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
  * workspace, on the tab after the closed one, or before it when it was the last. "+" opens a tab beside the open one —
  * a terminal, or Claude Code — and the page goes to it.
  * @param {TabActions} actions
+ * @param {import('./overlays.js').Overlays} overlays
  */
-export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, open, create, duplicate, renameWorkspace, setWorkspaceIcon, iconTags, corner, recentIcons, moveToWorkspace, elementAt, folders, foldersThere, foldersOnDisk, separator }) {
+export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, open, create, duplicate, renameWorkspace, setWorkspaceIcon, iconTags, corner, recentIcons, moveToWorkspace, elementAt, folders, foldersThere, foldersOnDisk, separator }, overlays) {
   /** How long each tab has been at work: its robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   const element = h('nav', { className: 'herdr-tab-bar', attrs: { 'aria-label': 'herdr tabs', hidden: '' } });
@@ -1274,66 +1233,58 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
   let given;
   /** While the open tab is being named or closed the bar stays as it is: a look at herdr every few seconds would undo the typing. */
   let busy = false;
-  /** The open tab whose buttons are shown: they are out of the way until it is clicked again. */
-  /** @type {string | undefined} */
-  let buttonsOf;
   /** Names the open tab as drawn last, as its ✎ does; none while no tab is open. */
   /** @type {(() => void) | undefined} */
   let nameOpen;
   /** Opens a new tab's form beside the open tab as drawn last, as "+" does; none while no tab is open. */
   /** @type {(() => void) | undefined} */
   let addBeside;
-  /** The open tab as drawn last — its chip — and the popup of its buttons. */
-  /** @type {{ tabId: string, chip: HTMLElement, popup: HTMLElement } | undefined} */
-  let buttonsPopup;
-
-  /** The popup put under its tab — in the bar, not in the strip, which would cut it off — as the strip is scrolled. */
-  const placeButtons = () => {
-    if (buttonsPopup === undefined || buttonsPopup.popup.hidden) return;
-    const barAt = element.getBoundingClientRect();
-    const chipAt = buttonsPopup.chip.getBoundingClientRect();
-    buttonsPopup.popup.style.left = `${Math.max(0, Math.min(chipAt.left - barAt.left, barAt.width - buttonsPopup.popup.offsetWidth))}px`;
-  };
-  /** A press away from the popup puts it away — not while a question or a form in it is open: they end themselves. */
-  const onPressAway = (/** @type {Event} */ press) => {
-    if (busy || buttonsPopup === undefined) return;
-    if (press.target instanceof window.Node && (buttonsPopup.popup.contains(press.target) || buttonsPopup.chip.contains(press.target))) return;
-    showButtons(undefined);
-  };
-  /** Escape puts the popup away and goes no further: not to the page's, which stops Claude. */
-  const onEscape = (/** @type {KeyboardEvent} */ event) => {
-    if (event.key !== 'Escape' || busy || !element.isConnected) return;
-    event.preventDefault();
-    event.stopPropagation();
-    showButtons(undefined);
-  };
+  /** The open tab as drawn last. */
+  /** @type {{ id: string, chip: HTMLElement } | undefined} */
+  let openTab;
   /**
-   * The open tab's buttons shown in their popup, or put away.
-   * @param {string | undefined} tabId — the open tab's, or none
+   * What opens under the open tab once it is clicked again: its buttons, or in their place its name's box or a new tab's
+   * form. It stands in the bar, not in the strip, which would cut it off.
    */
-  const showButtons = (tabId) => {
-    buttonsOf = tabId;
-    if (buttonsPopup !== undefined) buttonsPopup.popup.hidden = buttonsOf !== buttonsPopup.tabId;
-    placeButtons();
-    if (buttonsOf === undefined) {
-      window.document.removeEventListener('pointerdown', onPressAway, true);
-      window.document.removeEventListener('keydown', onEscape, true);
-    } else {
-      window.document.addEventListener('pointerdown', onPressAway, true);
-      window.document.addEventListener('keydown', onEscape, true);
-    }
+  const popup = h('div', { className: 'herdr-tab-actions', attrs: { role: 'menu', 'aria-label': 'This tab', hidden: '' } });
+  /**
+   * The popup opened under the open tab, or told where the tab is now, and what else has changed.
+   * @param {Pick<import('./overlays.js').Opening, 'closesOn' | 'onClose'>} [how]
+   */
+  const openPopup = (how = {}) => {
+    if (openTab !== undefined) overlays.open(popup, { ...how, ...alongBar(openTab.chip, 0), openerAnew: () => openTab?.chip });
   };
-  strip.addEventListener('scroll', placeButtons);
 
-  /** The bar drawn again as herdr has it now, a question or a form in it ended: the popup still open if it was. */
-  const backToButtons = () => {
+  /**
+   * The popup as herdr is at what one of its buttons asks: a press elsewhere leaves it open meanwhile, for it tells when
+   * that came to nothing (tellFailed).
+   */
+  const waitInPopup = () => openPopup({ closesOn: 'escape' });
+  /**
+   * Said under the open tab's buttons that one of them came to nothing, while they are still those it was pressed among.
+   * @param {HTMLElement} button
+   * @param {string} words
+   */
+  const tellFailed = (button, words) => {
+    if (!popup.contains(button)) return;
+    popup.querySelector('.herdr-tab-failed')?.remove();
+    popup.append(h('span', { className: 'herdr-tab-failed', text: words }));
+    if (!popup.hidden) openPopup({ closesOn: 'press' });
+  };
+
+  /** The bar follows herdr again: drawn anew only for what changed meanwhile. */
+  const goOn = () => {
     busy = false;
+    bar.refresh();
+  };
+  /** The bar drawn anew whatever herdr has now: what took the place of the popup's buttons has ended. */
+  const redraw = () => {
     shown = '';
-    if (given !== undefined) bar.render(given.layout, given.opened, given.seen);
+    goOn();
   };
   const finish = () => {
-    showButtons(undefined);
-    backToButtons();
+    overlays.close(popup);
+    redraw();
   };
   /** The tabs in the bar as drawn last, and all their workspace has, by their ids: narrowed to a folder, the bar leaves some out. */
   /** @type {{ shown: readonly string[], all: readonly string[] }} */
@@ -1375,13 +1326,12 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
       };
       openIconPalette({
         from: button,
-        into: window.document.body,
         hue: String(workspaceHue(workspace.label)),
         icons: subject.icon.atHand,
         lucide: { tags: subject.icon.tags },
         onChoose: (chosen) => void renameWith(subject, withIcon(splitTabIcon(workspace.label).name, chosen)).then(finish),
-        onAway: finish,
-      });
+        onAway: goOn,
+      }, overlays);
     });
     return [button];
   };
@@ -1414,25 +1364,22 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
    * All the tab's lamps turned off, or on again: the bar, drawn anew with them so, names its button by what it does then;
    * not done, it is told beside the tab's buttons.
    * @param {HTMLButtonElement} button
-   * @param {HTMLElement} actions
    * @param {import('../model/herdr.js').HerdrTab} tab
    */
-  const turnLamps = (button, actions, tab) => {
+  const turnLamps = (button, tab) => {
     button.disabled = true;
     void setLamps(tab.id, tab.lamps === 'off' ? 'on' : 'off').then((outcome) => {
       button.disabled = false;
-      actions.querySelector('.herdr-tab-lamps-failed')?.remove();
-      if (!outcome.ok) actions.append(h('span', { className: 'herdr-tab-lamps-failed', text: 'Its lamps stayed as they were.' }));
+      if (!outcome.ok) tellFailed(button, 'Its lamps stayed as they were.');
     });
   };
 
   /**
    * The tab's popup gives its buttons' place to a box with its name, under the tab, which stays shown.
-   * @param {HTMLElement} actions — the popup of the tab's buttons
    * @param {import('../model/herdr.js').HerdrTab} tab
    * @param {string} given — the name it was given, none for a tab nobody named
    */
-  const startNaming = (actions, tab, given) => {
+  const startNaming = (tab, given) => {
     busy = true;
     const box = h('input', { className: 'herdr-tab-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Tab name', 'aria-label': `Name of tab ${tab.label}` } });
     const named = splitTabIcon(given);
@@ -1441,23 +1388,18 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     const split = prefix === undefined ? { prefixed: false, name: named.name } : splitIdPrefix(named.name, prefix);
     box.value = split.name;
     const idToggle = prefix === undefined ? undefined : idPrefixToggle({ prefix, pressed: split.prefixed, className: 'herdr-tab-id-prefix' });
-    const picker = createIconPicker(named.icon, box, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', onLeave: () => leave(), lucide: undefined });
+    const picker = createIconPicker(named.icon, box, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', onLeave: () => leave(), lucide: undefined }, overlays);
     let sending = false;
     box.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        finish();
-        return;
-      }
       if (event.key !== 'Enter' || sending) return;
       event.preventDefault();
       const label = labelWithIcon(picker.icon(), prefix !== undefined && idToggle?.on() === true ? withIdPrefix(prefix, box.value) : box.value);
-      if (label === '') return finish();
+      if (label === '') return overlays.close(popup);
       sending = true;
       box.disabled = true;
       void rename(tab.id, label).then((outcome) => {
         sending = false;
-        if (outcome.ok) return finish();
+        if (outcome.ok) return overlays.close(popup);
         box.disabled = false;
         box.classList.add('failed');
         box.title = 'herdr did not rename the tab.';
@@ -1466,13 +1408,13 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     });
     // clicking elsewhere leaves the name as it was; into the icon picker, the naming goes on
     const leave = () => {
-      if (busy && !sending && box.isConnected) finish();
+      if (busy && !sending && box.isConnected) overlays.close(popup);
     };
     box.addEventListener('blur', (event) => {
       if (!picker.holds(event.relatedTarget) && event.relatedTarget !== idToggle?.element) leave();
     });
-    actions.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...(idToggle === undefined ? [] : [idToggle.element]), box]));
-    showButtons(tab.id);
+    popup.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...(idToggle === undefined ? [] : [idToggle.element]), box]));
+    openPopup({ closesOn: 'escape', onClose: redraw });
     box.focus();
     box.select();
   };
@@ -1491,15 +1433,11 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     const yes = h('button', { className: 'herdr-tab-confirm-close', text: 'Close', title: 'Close the tab: what runs in it stops', attrs: { type: 'button' } });
     const no = h('button', { className: 'herdr-tab-confirm-cancel', text: 'Keep', title: 'Keep the tab (Esc)', attrs: { type: 'button' } });
     const question = h('span', { className: 'herdr-tab-item-name', text: 'Close this tab?' });
-    // the tab kept: the Close item back in its place, the menu still open
-    const keep = () => {
-      backToButtons();
-      const again = element.querySelector('.herdr-tab-close');
-      if (again instanceof window.HTMLElement) again.focus();
-    };
-    no.addEventListener('click', keep);
+    no.addEventListener('click', () => overlays.close(asking));
     yes.addEventListener('click', () => {
       yes.disabled = true;
+      // it tells when herdr did not: a press elsewhere leaves it open meanwhile
+      overlays.open(asking, { closesOn: 'escape' });
       void close(tab.id).then((outcome) => {
         if (outcome.ok) {
           const target = neighbour === undefined ? undefined : tabTarget(neighbour);
@@ -1507,21 +1445,17 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
           if (target !== undefined) open(target);
           return;
         }
+        // left meanwhile, there is no one to tell
+        if (!asking.isConnected) return;
+        overlays.open(asking, { closesOn: 'press' });
         yes.disabled = false;
         question.classList.add('failed');
         question.textContent = 'herdr did not close the tab.';
       });
     });
     const asking = h('div', { className: 'herdr-tab-item herdr-tab-closing', attrs: { role: 'alertdialog', 'aria-label': 'Close the tab' } }, [icon('cross'), question, yes, no]);
-    // Escape keeps the tab and goes no further: not to the page's, which stops Claude
-    asking.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      keep();
-    });
-    item.replaceWith(asking);
-    placeButtons();
+    // the tab kept, the Close item is back in its place, the menu still open
+    overlays.open(asking, { insteadOf: item, onClose: goOn, openerAnew: () => popup.querySelector('.herdr-tab-close') });
     yes.focus();
   };
 
@@ -1529,12 +1463,12 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
    * herdr opens the tab's copy — the session in it forked — and the page goes to it; a copy not opened is told beside
    * the tab's buttons.
    * @param {HTMLButtonElement} button
-   * @param {HTMLElement} actions
    * @param {import('../model/herdr.js').HerdrTab} tab
    */
-  const startDuplicating = (button, actions, tab) => {
+  const startDuplicating = (button, tab) => {
     busy = true;
     button.disabled = true;
+    waitInPopup();
     void duplicate(tab.id).then((outcome) => {
       if (outcome.ok) {
         finish();
@@ -1543,8 +1477,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
       }
       busy = false;
       button.disabled = false;
-      actions.querySelector('.herdr-tab-duplicate-failed')?.remove();
-      actions.append(h('span', { className: 'herdr-tab-duplicate-failed', text: 'herdr did not open a copy.' }));
+      tellFailed(button, 'herdr did not open a copy.');
     });
   };
 
@@ -1553,16 +1486,14 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
    * herdr holds — the one picked goes ahead of the tab's name, the name kept, ✕ takes it off; one herdr does not take is
    * told beside the buttons.
    * @param {HTMLButtonElement} button
-   * @param {HTMLElement} actions
    * @param {import('../model/herdr.js').HerdrWorkspace} workspace
    * @param {import('../model/herdr.js').HerdrTab} tab
    */
-  const startPickingIcon = (button, actions, workspace, tab) => {
+  const startPickingIcon = (button, workspace, tab) => {
     busy = true;
     const named = givenName(workspace, tab);
     openIconPalette({
       from: button,
-      into: window.document.body,
       hue: String(workspaceHue(workspace.label)),
       icons: iconsAtHand(recentIcons(), tabIcons),
       lucide: undefined,
@@ -1570,67 +1501,41 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
         const label = labelWithIcon(chosen, splitTabIcon(named).name);
         // nothing to name the tab by, or the name it has already: nothing to send
         if (label === '' || label === named) return finish();
+        waitInPopup();
         void rename(tab.id, label).then((outcome) => {
           if (outcome.ok) return finish();
           busy = false;
-          actions.querySelector('.herdr-tab-icon-failed')?.remove();
-          actions.append(h('span', { className: 'herdr-tab-icon-failed', text: 'herdr did not change the icon.' }));
+          tellFailed(button, 'herdr did not change the icon.');
         });
       },
-      onAway: finish,
-    });
+      onAway: goOn,
+    }, overlays);
   };
 
   /**
    * The box of the folder a new tab opens in, over the page under its button, the folders to pick from under it (as for a
-   * new workspace): put away on a press elsewhere, the folder in it kept, or on Escape, what was typed dropped; Enter
-   * keeps it and starts Claude Code there, as it does from the name's box. Its keys are its own, not the page's — whose
-   * Escape stops Claude.
+   * new workspace). Escape drops what was typed; put away any other way, the folder in it is kept, and Enter starts
+   * Claude Code there, as it does from the name's box.
    * @param {HTMLElement} from — its button
    * @param {string} shown — the folder in the box as it opens
    * @param {{ onKept: (typed: string) => void, onDropped: () => void, onEnter: () => void }} told
-   * @returns {{ holder: HTMLElement, keep: () => void, drop: () => void }} — put away, what is in it kept or not
+   * @returns {HTMLElement} — closed by who opened it, what is in it is kept
    */
   const openTabFolder = (from, shown, { onKept, onDropped, onEnter }) => {
     const box = h('input', { className: 'herdr-tab-folder-box', attrs: { type: 'text', placeholder: folderExample(separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new tab' } });
     box.value = shown;
     const holder = h('div', { className: 'herdr-tab-folder' }, [box, offerFolders({ folders, foldersThere, foldersOnDisk, box, onChange: () => undefined })]);
-    const drop = () => {
-      window.document.removeEventListener('pointerdown', onPress, true);
-      holder.remove();
-    };
-    const keep = () => {
-      drop();
-      onKept(box.value);
-    };
-    /** @param {Event} press */
-    const onPress = (press) => {
-      // its own button puts it away itself
-      if (press.target instanceof window.Node && (holder.contains(press.target) || from.contains(press.target))) return;
-      keep();
-    };
     box.addEventListener('keydown', (event) => {
-      event.stopPropagation();
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        drop();
-        onDropped();
-      } else if (event.key === 'Enter') {
-        event.preventDefault();
-        keep();
-        onEnter();
-      }
+      // the keys typed in it are not the page's, but for Escape: it is the page that has this box closed (overlays.js)
+      if (event.key !== 'Escape') event.stopPropagation();
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      onEnter();
     });
-    const at = from.getBoundingClientRect();
-    const width = Math.min(420, window.innerWidth - 16);
-    holder.style.left = `${Math.max(8, Math.min(at.left, window.innerWidth - width - 8))}px`;
-    holder.style.top = `${at.bottom + 4}px`;
-    holder.style.maxHeight = `${Math.max(160, window.innerHeight - at.bottom - 16)}px`;
-    window.document.body.append(holder);
-    window.document.addEventListener('pointerdown', onPress, true);
+    overlays.open(holder, { ...underButton(from), onClose: (by) => (by === 'escape' ? onDropped() : onKept(box.value)) });
     box.focus();
     box.select();
-    return { holder, keep, drop };
+    return holder;
   };
 
   /**
@@ -1638,12 +1543,12 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
    * @param {import('../model/herdr.js').HerdrTab} beside — the open tab
    */
   const startAdding = (beside) => {
-    if (busy || buttonsPopup === undefined) return;
+    if (busy || openTab === undefined) return;
     busy = true;
     const message = h('span', { className: 'herdr-tab-new-failed', attrs: { hidden: '' } });
     const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
     // Focus can move to the folder box or icon picker without cancelling the form.
-    const picker = createIconPicker(undefined, name, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', onLeave: () => undefined, lucide: undefined });
+    const picker = createIconPicker(undefined, name, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', onLeave: () => undefined, lucide: undefined }, overlays);
     // the folder it opens in, as typed: none — the open tab's, the box left as it opened or emptied
     /** @type {string | undefined} */
     let folder;
@@ -1656,10 +1561,13 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     };
     showFolder();
     /** The folder's box while it is open. */
-    /** @type {{ holder: HTMLElement, keep: () => void, drop: () => void } | undefined} */
+    /** @type {HTMLElement | undefined} */
     let folderBox;
+    const closeFolder = () => {
+      if (folderBox !== undefined) overlays.close(folderBox);
+    };
     folderButton.addEventListener('click', () => {
-      if (folderBox !== undefined) return folderBox.keep();
+      if (folderBox !== undefined) return closeFolder();
       folderBox = openTabFolder(folderButton, folder ?? beside.folder ?? '', {
         onKept: (typed) => {
           folderBox = undefined;
@@ -1674,23 +1582,17 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
         onEnter: () => add('claude'),
       });
     });
-    // The folder popup is mounted under the document body, outside the tab menu.
-    const popup = buttonsPopup.popup;
-    const onClickAway = (/** @type {MouseEvent} */ event) => {
-      if (cancel.disabled || !(event.target instanceof window.Node)) return;
-      if (popup.contains(event.target) || folderBox?.holder.contains(event.target)) return;
-      leave();
-    };
-    const leave = () => {
-      window.document.removeEventListener('click', onClickAway, true);
-      folderBox?.drop();
-      finish();
+    const leave = () => overlays.close(popup);
+    /** @param {{ isSending: boolean }} now — while herdr opens the tab a click elsewhere leaves the form open: it may tell why not */
+    const showForm = ({ isSending }) => {
+      for (const button of choices.querySelectorAll('button')) button.disabled = isSending;
+      openPopup({ closesOn: isSending ? 'escape' : 'click', onClose: redraw });
     };
     /** @param {import('../model/herdr.js').TabStart} start */
     const add = (start) => {
       // a start pressed with the folder's box open takes the folder in it
-      folderBox?.keep();
-      for (const button of choices.querySelectorAll('button')) button.disabled = true;
+      closeFolder();
+      showForm({ isSending: true });
       const label = labelWithIcon(picker.icon(), name.value.replace(/\s+/g, ' '));
       const asked = folder;
       void create(beside.id, start, label === '' ? undefined : label, asked).then((outcome) => {
@@ -1699,7 +1601,9 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
           open(outcome.target);
           return;
         }
-        for (const button of choices.querySelectorAll('button')) button.disabled = false;
+        // left meanwhile, there is no one to tell
+        if (!popup.contains(choices)) return;
+        showForm({ isSending: false });
         message.hidden = false;
         message.textContent = outcome.error === 'no-folder' ? `No folder ${asked ?? ''}` : 'herdr did not open a tab.';
       });
@@ -1711,20 +1615,26 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
       return made;
     };
     name.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        leave();
-      } else if (event.key === 'Enter') {
-        event.preventDefault();
-        add('claude');
-      }
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      add('claude');
     });
     const cancel = iconButton('herdr-tab-new-cancel', 'cross', 'Cancel (Esc)');
     cancel.addEventListener('click', leave);
-    const choices = h('span', { className: 'herdr-tab-confirm' }, [picker.element, name, folderButton, choice('shell', 'Terminal', 'herdr-tab-new-shell'), choice('claude', 'Claude Code (Enter)', 'herdr-tab-new-claude'), ...(given?.layout.claudeGpt === true ? [choice('claude-gpt', 'Claude GPT', 'herdr-tab-new-gpt')] : []), choice('codex', 'Codex', 'herdr-tab-new-codex'), ...(given?.layout.agy === true ? [choice('agy', 'Antigravity CLI', 'herdr-tab-new-agy')] : []), cancel, message]);
+    const choices = h('span', { className: 'herdr-tab-confirm' }, [
+      picker.element,
+      name,
+      folderButton,
+      choice('shell', 'Terminal', 'herdr-tab-new-shell'),
+      choice('claude', 'Claude Code (Enter)', 'herdr-tab-new-claude'),
+      ...(given?.layout.claudeGpt === true ? [choice('claude-gpt', 'Claude GPT', 'herdr-tab-new-gpt')] : []),
+      choice('codex', 'Codex', 'herdr-tab-new-codex'),
+      ...(given?.layout.agy === true ? [choice('agy', 'Antigravity CLI', 'herdr-tab-new-agy')] : []),
+      cancel,
+      message,
+    ]);
     popup.replaceChildren(choices);
-    showButtons(beside.id);
-    window.document.addEventListener('click', onClickAway, true);
+    showForm({ isSending: false });
     name.focus();
   };
 
@@ -1745,14 +1655,13 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
       element.hidden = place === undefined;
       nameOpen = undefined;
       addBeside = undefined;
-      if (place === undefined || buttonsOf !== place.tab.id) showButtons(undefined);
-      buttonsPopup = undefined;
+      // gone to another tab, its buttons are not this one's
+      if (openTab?.id !== place?.tab.id) overlays.close(popup);
+      openTab = undefined;
       if (place === undefined) {
         element.replaceChildren();
         return;
       }
-      /** The popup of the open tab's buttons, out of the strip. @type {HTMLElement[]} */
-      const popups = [];
       // narrowed to a folder, its tabs and the open one, wherever it is
       const inBar = place.workspace.tabs.filter((tab) => tab.outside !== true || tab.id === place.tab.id);
       tabsDrawn = { shown: inBar.map((tab) => tab.id), all: place.workspace.tabs.map((tab) => tab.id) };
@@ -1774,20 +1683,19 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
         const turningLamps = tabMenuItem({ className: 'herdr-tab-lamps', glyph: icon(lampsOff ? 'lamp' : 'lamp-off'), name: lampsOff ? 'Turn its lamps on' : 'Turn its lamps off', label: lampsTitle, title: lampsTitle, key: undefined });
         // its agent kept lit to come back to — none for a tab with no agent in it, or with its lamps off
         const agent = lampsOff ? undefined : agentPaneOf(tab);
-        const actions = h('div', { className: 'herdr-tab-actions', attrs: { role: 'menu', 'aria-label': 'This tab' } }, [...(agent === undefined ? [] : [keepButton(agent)]), turningLamps, picking, naming, duplicating, addingHere, closing]);
-        actions.hidden = buttonsOf !== tab.id;
-        buttonsPopup = { tabId: tab.id, chip, popup: actions };
-        popups.push(actions);
-        // the open tab is open already: a click on it shows or hides its buttons
+        popup.replaceChildren(...(agent === undefined ? [] : [keepButton(agent)]), turningLamps, picking, naming, duplicating, addingHere, closing);
+        openTab = { id: tab.id, chip };
+        // the open tab is open already: a click on it shows its buttons, or puts away what is open under it
         chip.addEventListener('click', (event) => {
           event.preventDefault();
-          if (!busy) showButtons(buttonsOf === tab.id ? undefined : tab.id);
+          if (!popup.hidden) overlays.close(popup);
+          else if (!busy) openPopup();
         });
-        nameOpen = () => startNaming(actions, tab, givenName(place.workspace, tab));
-        turningLamps.addEventListener('click', () => turnLamps(turningLamps, actions, tab));
+        nameOpen = () => startNaming(tab, givenName(place.workspace, tab));
+        turningLamps.addEventListener('click', () => turnLamps(turningLamps, tab));
         naming.addEventListener('click', nameOpen);
-        picking.addEventListener('click', () => startPickingIcon(picking, actions, place.workspace, tab));
-        duplicating.addEventListener('click', () => startDuplicating(duplicating, actions, tab));
+        picking.addEventListener('click', () => startPickingIcon(picking, place.workspace, tab));
+        duplicating.addEventListener('click', () => startDuplicating(duplicating, tab));
         addingHere.addEventListener('click', () => startAdding(tab));
         closing.addEventListener('click', () => startClosing(closing, tab, inBar));
         return [chip];
@@ -1798,9 +1706,9 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
       adding.addEventListener('click', besideOpen);
       strip.replaceChildren(h('span', { className: 'herdr-chip-workspace' }, [...workspaceIconButton(place.workspace), workspaceName(place.workspace)]), ...chips, adding);
       // the popup stands over the page under its tab wherever it is put: ahead of the strip, the corner left at the end
-      element.replaceChildren(...popups, strip, corner);
+      element.replaceChildren(popup, strip, corner);
       element.querySelector('.herdr-chip.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      placeButtons();
+      if (!popup.hidden) openPopup();
     },
     /** Names the open tab, as its ✎ does — F2 on the page; while a tab is being named, closed or dragged, nothing. */
     nameOpenTab() {

@@ -701,7 +701,7 @@ function createPage() {
       choose: (order) => writeStorage(sessionOrderKey, order),
     },
     groupsShown: { value: groupsShown, choose: showGroups },
-  });
+  }, overlays);
   /** What the viewer replies at an address: none when it does not, or refuses. @param {string} address @returns {Promise<unknown>} */
   const replyOf = (address) => fetch(address).then((response) => (response.ok ? response.json() : undefined)).catch(() => undefined);
   const openTabs = createOpenTabs({
@@ -794,7 +794,7 @@ function createPage() {
     recentIcons: () => herdrLayout.recentIcons ?? [],
     moveToWorkspace: moveTabToWorkspace,
     elementAt,
-  });
+  }, overlays);
   /** The side questions (/btw) of the sessions opened: an answer outlives the session's box. */
   const asides = createAsideStore();
   /** The images attached in the sessions' boxes: in a box again when its session is opened again. */

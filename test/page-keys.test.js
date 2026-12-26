@@ -74,14 +74,16 @@ test('Escape in a dialog closes it, the agent at work as it was', async (t) => {
   assert.deepEqual(states, [{ dialogs: 1, stops: 0 }, { dialogs: 0, stops: 0 }]);
 });
 
-test('Escape in a field leaves the field, the agent at work as it was', async (t) => {
+test('Escape in a field leaves the field alone: the cursor is back in the prompt box, the side panel open, the agent at work', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press(showHistory);
+  await page.press('Prompt for Claude');
   await page.key('F2');
   const naming = page.cursor();
 
   await page.key('Escape');
 
-  assert.deepEqual([naming, page.cursor(), stops(page)], ['Name of tab tests', undefined, 0]);
+  assert.deepEqual([naming, page.cursor(), page.texts('.panel-name'), stops(page)], ['Name of tab tests', 'Prompt for Claude', ['History'], 0]);
 });
 
 // A note in full beside the feed is written in at any time: a field of the page's, with nothing open over it

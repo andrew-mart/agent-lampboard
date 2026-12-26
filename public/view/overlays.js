@@ -25,18 +25,21 @@
  * @typedef {object} Opening
  * @property {HTMLElement} [opener] the button that opened it, told by aria-expanded whether it is open. A press on it is
  *   not one outside: the button closes what it opened itself
+ * @property {Element} [insteadOf] what it stands in the place of while it is open
  * @property {import('./placing.js').Placing} [place] puts it in its place, now and again as the page moves or something
  *   opens in it; an element opened without one stands where the stylesheet has it
  * @property {ClosesOn} [closesOn] a press, unless told
  * @property {(by: ClosedBy) => void} [onClose] called once it is closed, whoever closed it
+ * @property {() => Element | null | undefined} [openerAnew] the button as it is now, for a view that draws itself anew as
+ *   it closes the element: the focus goes to it, what had it before being gone
  */
 
 /**
  * @typedef {object} Overlay
  * @property {HTMLElement} element
  * @property {Opening} how what it was opened with, and told since
- * @property {Overlay | undefined} parent what it was opened from: its button, or itself, is inside that one
- * @property {() => void} putBack leaves the element as it was before it opened
+ * @property {Overlay | undefined} parent what it was opened from: its button, its place, or itself, is inside that one
+ * @property {() => void} putBack leaves the page as it was before it opened
  * @property {Element | null} focusBefore
  * @property {boolean} isLeft whether the last press landed elsewhere: its user has gone on to something else
  */
@@ -178,10 +181,10 @@ export function createOverlays() {
   const add = (element, opening) => {
     const before = opened();
     if (before.length === 0) listen();
-    const { opener = element } = opening;
-    const parent = before.findLast((overlay) => overlay.element.contains(element) || overlay.element.contains(opener));
+    const from = [element, ...openedFrom(opening)];
+    const parent = before.findLast((overlay) => from.some((one) => overlay.element.contains(one)));
     /** @type {Overlay} */
-    const overlay = { element, how: opening, parent, focusBefore: document.activeElement, isLeft: false, putBack: show(element) };
+    const overlay = { element, how: opening, parent, focusBefore: document.activeElement, isLeft: false, putBack: show(element, opening) };
     overlayOf.set(element, overlay);
     order.push(new WeakRef(overlay));
     sight.observe(element);
@@ -234,17 +237,26 @@ export function createOverlays() {
   };
 }
 
+/** What an element is opened from: its button, what it stands in the place of. @param {Opening} opening */
+function openedFrom({ opener, insteadOf }) {
+  return [opener, insteadOf].filter((one) => one !== undefined);
+}
+
 /**
+ * Shows an element where it opens.
  * @param {HTMLElement} element
- * @returns {() => void} puts it back as it was
+ * @param {Opening} opening
+ * @returns {() => void} puts the page back as it was
  */
-function show(element) {
+function show(element, { insteadOf }) {
   const { hidden, parentNode } = element;
-  if (parentNode === null) document.body.append(element);
+  if (insteadOf !== undefined) insteadOf.replaceWith(element);
+  else if (parentNode === null) document.body.append(element);
   element.hidden = false;
   return () => {
     element.hidden = hidden;
-    if (parentNode === null) element.remove();
+    if (insteadOf !== undefined) element.replaceWith(insteadOf);
+    else if (parentNode === null) element.remove();
   };
 }
 
@@ -262,7 +274,7 @@ function giveFocusBack({ element, how, focusBefore, isLeft }) {
   const now = document.activeElement;
   const isNowhere = now === null || now === document.body;
   if (isNowhere ? isLeft : !element.contains(now)) return;
-  const back = [focusBefore, how.opener].filter((one) => one instanceof window.HTMLElement).find((one) => one !== document.body && one.isConnected);
+  const back = [focusBefore, ...openedFrom(how), how.openerAnew?.()].filter((one) => one instanceof window.HTMLElement).find((one) => one !== document.body && one.isConnected);
   back?.focus({ preventScroll: true });
 }
 
