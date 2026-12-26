@@ -289,6 +289,16 @@ for (const agent of agents) {
   });
 }
 
+// A ! in Claude Code's box makes what follows it a shell command: a prompt typed behind one would run
+test('A prompt is not typed behind a shell command that stands in the box', async () => {
+  const outcomes = await Promise.all(['!', '!npm test'].map(async (left) => {
+    const terminal = simulatedClaude({ box: left });
+    return { outcome: await claudeIs('busy')(terminal).send(session, 'touch this file and the next'), sent: terminal.sent };
+  }));
+
+  assert.deepEqual(outcomes, outcomes.map(() => ({ outcome: { ok: false, error: 'box-not-empty' }, sent: [] })));
+});
+
 // A box has a few lines in view: a prompt with more scrolls in it, and shows its end, a few letters where its lines are short.
 // Claude Code marks none of its lines then, nor is a question it quotes one that is asked; Codex has an ↑ at the edge, no letter
 // of the prompt. A shell command has its ! in the mark's place. A numbered list in Codex's box looks as its lists to pick from

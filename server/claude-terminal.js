@@ -1,6 +1,6 @@
 // @ts-check
 // Claude Code in a herdr pane, as the page drives it.
-import { settleOn } from './agent-terminal.js';
+import { settleOn, squash } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
 import { answerModelPicker, openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
@@ -118,7 +118,10 @@ async function sendNow(terminal, prompt) {
 async function typePrompt(terminal, prompt) {
   const free = await freeBox(terminal);
   if (!free.ok) return free;
-  return putIntoBox(terminal, prompt, shownInBox(free.screen) ?? '');
+  const held = shownInBox(free.screen) ?? '';
+  // behind the ! of a shell command, alone in the box even, the prompt would run
+  if (held.startsWith('!') && squash(held) !== squash(prompt)) return { ok: false, error: 'box-not-empty' };
+  return putIntoBox(terminal, prompt, held);
 }
 
 /**
