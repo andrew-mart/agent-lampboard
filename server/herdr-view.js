@@ -302,9 +302,9 @@ export function createHerdrView({
       agyStarted: new Set(agy.started.keys()),
       byFolder: workspaceByFolder(snapshot.panes, workspaceLabels(snapshot)),
       icons: await state.workspaceIcons.iconsOf(snapshot.workspaces.map(({ id, label }) => ({ id, label, folder: workspaceFolder(snapshot, id) }))),
-      hidden: await state.hiddenPanes.hiddenAmong(snapshot.panes),
-      hiddenWorkspaces: await state.hiddenWorkspaces.hiddenAmong(snapshot.workspaces.map((workspace) => workspace.id)),
-      unlitTabs: await state.unlitTabs.among(snapshot.tabs.map((tab) => tab.id)),
+      hidden: stillHidden(snapshot.panes, await state.hiddenPanes.all()),
+      hiddenWorkspaces: await state.hiddenWorkspaces.all(),
+      unlitTabs: await state.unlitTabs.all(),
       groups: groupsOpen(await state.workspaceGroups.all(), snapshot),
     };
   };
@@ -573,7 +573,8 @@ export function createHerdrView({
       if (created === undefined) return { ok: false, error: 'failed' };
       // its lamps stay off under the id herdr gives it there; a look at herdr meanwhile had them on
       if (view.unlitTabs.has(tabId)) {
-        await state.unlitTabs.turnOff(created);
+        // the log tells when they cannot be kept off, and the tab's other panes are still to be moved
+        await state.unlitTabs.add(created).catch(() => undefined);
         latest = undefined;
       }
       const panes = [...paneMovedOf(first.paneId, told)];
@@ -623,7 +624,7 @@ export function createHerdrView({
     async hideWorkspace(workspaceId) {
       const view = await currentView();
       if (view?.snapshot.workspaces.some((workspace) => workspace.id === workspaceId) !== true) return { ok: false, error: 'failed' };
-      await state.hiddenWorkspaces.hide(workspaceId);
+      await state.hiddenWorkspaces.add(workspaceId);
       latest = undefined;
       return { ok: true };
     },
@@ -635,7 +636,7 @@ export function createHerdrView({
     async showWorkspace(workspaceId) {
       const view = await currentView();
       if (view?.snapshot.workspaces.some((workspace) => workspace.id === workspaceId) !== true) return { ok: false, error: 'failed' };
-      await state.hiddenWorkspaces.show(workspaceId);
+      await state.hiddenWorkspaces.delete(workspaceId);
       latest = undefined;
       return { ok: true };
     },
@@ -687,7 +688,7 @@ export function createHerdrView({
     async setTabLamps(tabId, lamps) {
       const view = await currentView();
       if (view?.snapshot.tabs.some((tab) => tab.id === tabId) !== true) return { ok: false, error: 'failed' };
-      await (lamps === 'off' ? state.unlitTabs.turnOff(tabId) : state.unlitTabs.turnOn(tabId));
+      await (lamps === 'off' ? state.unlitTabs.add(tabId) : state.unlitTabs.delete(tabId));
       latest = undefined;
       return { ok: true };
     },
@@ -700,7 +701,7 @@ export function createHerdrView({
       const view = await currentView();
       const pane = view?.snapshot.panes.find((one) => one.paneId === paneId);
       if (pane === undefined) return { ok: false, error: 'failed' };
-      await state.hiddenPanes.hide(pane.paneId, pane.activity);
+      await state.hiddenPanes.set(pane.paneId, pane.activity ?? null);
       latest = undefined;
       return { ok: true };
     },
@@ -709,7 +710,7 @@ export function createHerdrView({
      * @returns {Promise<import('../public/model/herdr.js').TabChange>}
      */
     async showHidden() {
-      await state.hiddenPanes.showAll();
+      await state.hiddenPanes.clear();
       latest = undefined;
       return { ok: true };
     },
@@ -981,6 +982,19 @@ function isGptModel(model) {
 function throughGptNow(answer, launch) {
   if (launch !== undefined && (answer === undefined || answer.at < launch.at)) return launch.launcher === 'claude-gpt';
   return answer === undefined ? undefined : isGptModel(answer.model);
+}
+
+/**
+ * Tells the panes that stay hidden from the page's list, by their ids: their agents are idle or done, and have not changed
+ * state since they were hidden.
+ * @param {readonly Pane[]} panes
+ * @param {Readonly<Record<string, number | null>>} hiddenAt — tells herdr's count of an agent's changes when its pane was
+ *   hidden, by the pane's id. It is null where herdr tells none
+ * @returns {ReadonlySet<string>}
+ */
+function stillHidden(panes, hiddenAt) {
+  const hidden = panes.filter((pane) => (pane.status === 'idle' || pane.status === 'done') && hiddenAt[pane.paneId] === (pane.activity ?? null));
+  return new Set(hidden.map((pane) => pane.paneId));
 }
 
 /**

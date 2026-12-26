@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { appendFile, mkdir, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { lockForReading, lockForReplacing } from '../test-support/file-system.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import { parseHerdrLayout, runningSessionFolder } from '../public/model/herdr.js';
 import { groupLamp, paneLamp, seeOpened } from '../public/model/lamps.js';
@@ -276,6 +277,27 @@ test('herdrView_Should_TellSessionPaneForkedFrom', async () => {
   await view.workspacesOf([]);
 
   assert.deepEqual([await view.forkedFrom(forked), await view.forkedFrom(running)], [running, undefined]);
+});
+
+// herdr is looked at every few seconds. A workspace keeps one icon meanwhile.
+test('herdr is shown though the files of the viewer cannot be read or written, and the log tells of each file once', async (t) => {
+  const told = t.mock.method(console, 'error', () => undefined);
+  /** @param {typeof lockForReading | typeof lockForReplacing} lock */
+  const looksWith = async (lock) => {
+    const folder = tempDir('ccw-locked-');
+    const view = viewOf({ herdr: fakeHerdr(tripPlans), records: [runningRecord], state: openViewerState(folder) });
+    told.mock.resetCalls();
+    const letGo = lock(t, folder);
+    const [first, second, third] = [await view.layout(), await view.layout(), await view.layout()];
+    letGo();
+    assert.deepEqual([second, third], [first, first]);
+    const files = told.mock.calls.map((call) => /[\w-]+\.json/.exec(String(call.arguments[0]))?.[0]).sort();
+    return { workspaces: first.workspaces.map(({ label, icon }) => [label, icon !== undefined]), files };
+  };
+
+  const workspaces = [['trip_plans', true], ['notebook', true]];
+  assert.deepEqual(await looksWith(lockForReading), { workspaces, files: ['hidden-panes.json', 'hidden-workspaces.json', 'recent-icons.json', 'unlit-tabs.json', 'workspace-groups.json', 'workspace-icons.json', 'workspaces.json'] });
+  assert.deepEqual(await looksWith(lockForReplacing), { workspaces, files: ['workspace-icons.json', 'workspaces.json'] });
 });
 
 // Each workspace has its icon (workspace-icons.js), told its name and folder — its first tab's pane's: in herdr's layout,
@@ -1466,6 +1488,30 @@ test('moveTabToWorkspace_Should_KeepTabsLampsAsTheyWere', async () => {
   };
 
   assert.deepEqual([await movedWith('off'), await movedWith('on')], [{ moved: true, unlit: ['recipes/seeds'] }, { moved: true, unlit: [] }]);
+});
+
+// The lamps are noted after the first pane has moved, and a failure there would leave the others behind.
+test('A tab goes to another workspace with all its panes, though its lamps cannot be kept off there', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const folder = tempDir('ccw-unlit-tabs-');
+  const shown = fakeHerdr({
+    workspaces: [{ workspace_id: 'w2', label: 'garden' }, { workspace_id: 'w3', label: 'recipes' }],
+    tabs: [{ tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'seeds', agent_status: 'idle' }],
+    panes: ['w2:p1', 'w2:p2'].map((id) => ({ pane_id: id, workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/dev/garden' })),
+  });
+  let there = 0;
+  /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
+  const herdr = async (args) => {
+    if (args[1] !== 'move') return shown(args);
+    there += 1;
+    return { ok: true, json: { result: { type: 'pane_moved', move_result: { created_tab: there === 1 ? { tab_id: 'w3:t2' } : null, pane: { pane_id: `w3:p${there}` } } } }, text: '' };
+  };
+  const view = viewOf({ herdr, dir: folder, refreshMs: 60_000 });
+  await view.setTabLamps('w2:t1', 'off');
+  await view.layout();
+  lockForReading(t, folder);
+
+  assert.deepEqual(await view.moveTabToWorkspace('w2:t1', 'w3'), { ok: true, panes: [{ from: 'w2:p1', to: 'w3:p1' }, { from: 'w2:p2', to: 'w3:p2' }] });
 });
 
 /** @param {import('../public/model/herdr.js').HerdrLayout} layout */
