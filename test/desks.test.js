@@ -169,15 +169,19 @@ test('A name with no desk behind it is passed over, for the next desk or a new o
 });
 
 // Its file goes with a branch, or is deleted by hand.
-test('A desk chosen that is gone gives way to the one found in the folder', { timeout: 20_000 }, async () => {
+test('A desk chosen that is gone gives way to the one found in the folder, wherever that is moved', { timeout: 20_000 }, async () => {
   const { desks, folder, deskOf } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' }, plain: { startedIn: 'acme' } });
   const [found, gone] = [deskPathIn(folder('acme'), 'release'), deskPathIn(folder('shop'), 'gone')];
   for (const path of [found, gone]) await createDeskFiles().make(path, 'made');
   for (const id of ['task', 'plain']) await desks.choose(id, gone);
 
   rmSync(gone);
+  const instead = [(await deskOf('task'))?.path, (await deskOf('plain'))?.path];
+  await desks.move('plain', folder('shop'));
 
-  assert.deepEqual([(await deskOf('task'))?.path, (await deskOf('plain'))?.path], [found, found]);
+  assert.deepEqual(instead, [found, found]);
+  const moved = deskPathIn(folder('shop'), 'release');
+  assert.deepEqual([(await deskOf('task'))?.path, (await deskOf('plain'))?.path], [moved, moved]);
 });
 
 test('A desk moved out of the way of its sessions is still found, by the workspace and the folder it is chosen for, and offered to others', async () => {
@@ -190,6 +194,34 @@ test('A desk moved out of the way of its sessions is still found, by the workspa
 
   const [orders, notes] = [deskPathIn(folder('shop'), 'orders'), deskPathIn(folder('shop'), 'notes')];
   assert.deepEqual([(await deskOf('task'))?.path, (await deskOf('plain'))?.path, (await desks.state('other')).offered.map((desk) => desk.path)], [orders, notes, [notes, orders]]);
+});
+
+// A desk may come with its folder, out of a repository, and nobody has chosen it here. One of them moves it.
+test('The sessions that found a desk in its folder go on with it once it is moved', async () => {
+  const sessions = { plain: { startedIn: 'acme' }, below: { startedIn: 'acme/draft' }, task: { startedIn: 'acme', workspace: 'orders' } };
+  const { desks, folder, deskOf } = desksOf(sessions);
+  await createDeskFiles().make(deskPathIn(folder('acme'), 'release'), 'release');
+
+  await desks.move('plain', folder('shop'));
+
+  const paths = await Promise.all(Object.keys(sessions).map(async (id) => (await deskOf(id))?.path));
+  assert.deepEqual(paths, paths.map(() => deskPathIn(folder('shop'), 'release')));
+});
+
+// Two desks are in the folder. One session is at the desk of its workspace, the other at the one it found or has chosen.
+test('A desk moved takes along only the sessions that were at it', async () => {
+  for (const { task, plain } of [{ task: 'release', plain: undefined }, { task: 'billing', plain: 'release' }]) {
+    const { desks, folder, deskOf } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' }, plain: { startedIn: 'acme' } });
+    const at = (/** @type {string} */ name) => deskPathIn(folder('acme'), name);
+    for (const name of ['billing', 'release']) await createDeskFiles().make(at(name), name);
+    await desks.choose('task', at(task));
+    if (plain !== undefined) await desks.choose('plain', at(plain));
+    const before = await deskOf('plain');
+
+    await desks.move('task', folder('shop'));
+
+    assert.deepEqual([await deskOf('plain'), (await deskOf('task'))?.folder], [before, folder('shop')]);
+  }
 });
 
 // Another program may hold the file, as on Windows.

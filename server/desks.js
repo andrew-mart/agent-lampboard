@@ -220,15 +220,24 @@ export function createDesks({ registry, files, limit, place }) {
       return path === undefined ? undefined : refOf(path);
     },
     /**
-     * Puts the session's desk in another folder. It is chosen there for whatever it was chosen for.
+     * Puts the session's desk in another folder. Everyone who was at it stays at it.
      * @param {string} sessionId @param {string} folder
      * @returns {Promise<DeskMove>}
      */
     async move(sessionId, folder) {
       const where = await place(sessionId);
-      const moved = where === undefined ? undefined : await atDesk(where, async (path) =>
-        path === undefined ? undefined : files.move(path, folder, (from, to) => choices.change((chosen) => withDeskMoved(chosen, from, to))),
-      );
+      const moved = where === undefined ? undefined : await atDesk(where, async (path, chosen) => {
+        if (path === undefined) return undefined;
+        const home = deskFolder(path);
+        const isDeskOfHome = (await deskAt({ startedIn: home, workspace: undefined }, chosen)) === path;
+        return files.move(path, folder, (from, to) =>
+          choices.change((now) => {
+            // the sessions that found the desk in its folder would not find it at the new place: it is chosen for the folder
+            const folders = isDeskOfHome ? { ...now.folders, [folderKey(home)]: path } : now.folders;
+            return withDeskMoved({ ...now, folders }, from, to);
+          }),
+        );
+      });
       return moved ?? { ok: false, error: 'no-desk' };
     },
     /**
