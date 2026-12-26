@@ -2792,7 +2792,8 @@ for (const { what, start } of namings.slice(0, 2)) {
   });
 }
 
-// The icons opened from the open tab's buttons go first too, the buttons staying as they were
+// The icons opened from the open tab's buttons go first too, the buttons staying as they were: one Escape for them, though
+// their button was pressed twice
 test("Escape closes the icons opened from a tab's buttons and leaves the buttons", () => {
   const { bar, asked } = barAboveSession('s3');
   const icons = () => shownIn(window.document, '.herdr-icon-palette');
@@ -2800,6 +2801,7 @@ test("Escape closes the icons opened from a tab's buttons and leaves the buttons
   const item = () => bar.element.querySelector('.herdr-tab-icon-pick');
 
   page.press(bar.element.querySelector('.herdr-chip.selected'));
+  page.press(item());
   page.press(item());
   const opened = now();
   const first = escapes(1, now);

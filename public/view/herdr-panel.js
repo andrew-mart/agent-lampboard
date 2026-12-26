@@ -1483,6 +1483,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
    * @param {import('../model/herdr.js').HerdrTab} tab
    */
   const startPickingIcon = (button, workspace, tab) => {
+    if (busy) return;
     busy = true;
     const named = givenName(workspace, tab);
     openIconPalette({
