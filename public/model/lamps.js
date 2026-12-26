@@ -65,26 +65,23 @@ export function waitingTabs(tabs, seen) {
 }
 
 /**
- * The agents that finished a turn between two looks at herdr, for the page to chime: at work or asking before, done or
- * at rest now — at rest, when its pane was in view in herdr; or done before and done again, herdr having counted its
- * changes of state since. A pane not there before — the page just opened — finished nothing the page saw; one of a tab
- * whose lamps are off finishes silently.
+ * Whether an agent's turn ended between two looks at herdr: at work or asking before, done or at rest now — at rest, when its
+ * pane was in view in herdr; or done before and done again, herdr having counted its changes of state since. A pane not there
+ * before — the page just opened — ended nothing the page saw; one of a tab whose lamps are off ends it silently.
  * @param {import('./herdr.js').HerdrLayout} before
- * @param {import('./herdr.js').HerdrLayout} after
- * @returns {string[]} — their panes' ids
+ * @param {import('./herdr.js').HerdrLayout} now
  */
-export function finishedAgents(before, after) {
-  const panesOf = (/** @type {import('./herdr.js').HerdrLayout} */ layout) => layout.workspaces.flatMap((workspace) => workspace.tabs.flatMap((tab) => tab.panes));
-  const was = new Map(panesOf(before).map((pane) => [pane.id, pane]));
-  const silent = new Set(after.workspaces.flatMap((workspace) => workspace.tabs.filter((tab) => tab.lamps === 'off').flatMap((tab) => tab.panes.map((pane) => pane.id))));
-  return panesOf(after).flatMap((pane) => {
+export function hasTurnEnded(before, now) {
+  const was = new Map(before.workspaces.flatMap(({ tabs }) => tabs.flatMap(({ panes }) => panes.map((pane) => [pane.id, pane]))));
+  /** @param {import('./herdr.js').HerdrPane} pane */
+  const hasEnded = (pane) => {
     const earlier = was.get(pane.id);
-    if (earlier === undefined || pane.agent === undefined || silent.has(pane.id)) return [];
-    const resting = pane.status === 'done' || pane.status === 'idle';
-    const atWork = earlier.status === 'working' || earlier.status === 'blocked';
-    const doneAgain = earlier.status === 'done' && pane.status === 'done' && answerId(earlier) !== answerId(pane);
-    return resting && (atWork || doneAgain) ? [pane.id] : [];
-  });
+    if (earlier === undefined || pane.agent === undefined) return false;
+    if (earlier.status === 'done') return pane.status === 'done' && answerId(earlier) !== answerId(pane);
+    const wasAtWork = earlier.status === 'working' || earlier.status === 'blocked';
+    return wasAtWork && (pane.status === 'done' || pane.status === 'idle');
+  };
+  return now.workspaces.some(({ tabs }) => tabs.some(({ lamps, panes }) => lamps !== 'off' && panes.some(hasEnded)));
 }
 
 /**

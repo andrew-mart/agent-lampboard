@@ -31,7 +31,8 @@ import { groupedSessions, latestSession, listedSessions, rowsToDraw } from '../m
  * @property {boolean} isInReach — the viewer answers
  * @property {ReadonlyMap<string, unknown>} saved — the sessions with a copy to read out of reach of the viewer, by their ids
  * @property {Opened | undefined} opened — what the address of the page names, none for the list
- * @property {Opened | undefined} shown — what stands on the page: on a phone it stays so behind the list
+ * @property {import('../model/after-look.js').Shown | undefined} shown — what stands on the page: on a phone it stays so
+ *   behind the list
  * @property {readonly Opened[]} recentTabs — what was opened, the latest first
  * @property {boolean} isInSight — the page is not behind another tab, nor put away
  * @property {string} search — the words in the search box
@@ -140,7 +141,7 @@ const following = [
 /**
  * @typedef {object} Part — of the page
  * @property {readonly (keyof PageNow)[]} names — what it is drawn from
- * @property {(now: PageNow) => void} draw
+ * @property {(now: PageNow, before: PageNow | undefined) => void} draw
  * @property {PageNow | undefined} drawnFrom — the state it was drawn from last
  */
 
@@ -156,9 +157,10 @@ export function createPageState(told = {}) {
   const nextToDraw = () => [...parts].find(({ names, drawnFrom }) => drawnFrom === undefined || names.some((name) => !Object.is(drawnFrom[name], now[name])));
   /** @param {Part} part */
   const draw = (part) => {
+    const before = part.drawnFrom;
     part.drawnFrom = now;
     try {
-      part.draw(now);
+      part.draw(now, before);
     } catch (error) {
       console.error(error);
     }
@@ -190,7 +192,8 @@ export function createPageState(told = {}) {
      * they were first.
      * @template {keyof PageNow} Name
      * @param {readonly Name[]} names — what it is drawn from: nothing else is given to it
-     * @param {(now: Pick<PageNow, Name>) => void} draws
+     * @param {(now: Pick<PageNow, Name>, before: Pick<PageNow, Name> | undefined) => void} draws — before: what it was drawn
+     *   from last, none at first
      * @returns {() => void} — lets go of the part: it is drawn no more
      */
     watch(names, draws) {

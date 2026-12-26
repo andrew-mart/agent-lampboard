@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressAfterMove, agentOfSession, openedAt, paneSession, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, searchLayout, sessionsByActivity, sideLinks, splitIdPrefix, successorIn, tabBeside, tabName, tabTarget, withIdPrefix, workspacesShown } from '../public/model/herdr.js';
+import { addressAfterMove, agentOfSession, openedAt, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, searchLayout, sessionsByActivity, sideLinks, splitIdPrefix, tabBeside, tabName, tabTarget, withIdPrefix, workspacesShown } from '../public/model/herdr.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 
@@ -110,14 +110,14 @@ test('tabTarget_Should_PreferPaneWithSession_InSplitTab', () => {
   assert.equal(tabTarget({ ...split, panes: [] }), undefined);
 });
 
-test('placeOf_Should_FindWorkspaceAndTabOfOpenSessionOrPane', () => {
+test('placeOf_Should_FindWorkspaceTabAndPaneOfOpenSessionOrPane', () => {
   const places = [
     placeOf(layout, { kind: 'session', id: session }),
     placeOf(layout, { kind: 'pane', id: 'w3:p1' }),
     placeOf(layout, { kind: 'session', id: 'not-in-herdr' }),
-  ].map((place) => place && `${place.workspace.label} / ${place.tab.label}`);
+  ].map((place) => place && `${place.workspace.label} / ${place.tab.label} / ${place.pane.title}`);
 
-  assert.deepEqual(places, ['trip_plans / hotels', 'notebook / 1', undefined]);
+  assert.deepEqual(places, ['trip_plans / hotels / Packing list draft', 'notebook / 1 / Checklist', undefined]);
 });
 
 // A workspace whose name matches keeps all its tabs; otherwise only the tabs whose name or terminal title match
@@ -316,50 +316,8 @@ test('parseNewWorkspace_Should_TakeAddressOrReason_And_CountAnyOtherAsFailed', (
   );
 });
 
-// /clear, /new, /resume in the tab of the session the page shows: its pane goes on with another session, which the page
-// follows; a session still in a pane — this one or another — a pane gone or left with a shell, or a session that was in
-// no pane, has none to follow
-test('successorIn_Should_TellSessionItsPaneWentOnWith', () => {
-  const cleared = '5b0e8d14-3333-4444-8555-a66677778888';
-  /**
-   * trip_plans with these sessions in its panes, by pane id, the others with none; resume's tab closed unless its pane
-   * is told.
-   * @param {Readonly<Record<string, string | undefined>>} sessions
-   * @returns {import('../public/model/herdr.js').HerdrLayout}
-   */
-  const running = (sessions) => ({
-    herdr: true,
-    workspaces: [{ ...tripPlans, tabs: tripPlans.tabs.filter((tab) => tab.id !== 'w2:t1' || 'w2:p1' in sessions).map((tab) => ({ ...tab, panes: tab.panes.map((pane) => ({ ...pane, session: sessions[pane.id] })) })) }],
-  });
-  const before = running({ 'w2:p1': session });
-
-  assert.deepEqual(
-    [
-      successorIn(before, running({ 'w2:p1': cleared }), session),
-      successorIn(before, running({ 'w2:p1': session }), session),
-      successorIn(before, running({ 'w2:p1': cleared, 'w2:p3': session }), session),
-      successorIn(before, running({}), session),
-      successorIn(before, running({ 'w2:p1': undefined }), session),
-      successorIn(running({ 'w2:p1': undefined }), running({ 'w2:p1': cleared }), session),
-    ],
-    [cleared, undefined, undefined, undefined, undefined, undefined],
-  );
-});
-
-// A terminal the page shows turns into the session Claude Code starts in it — a tab opened with Claude, or claude typed
-// there; a pane that had the session when the page opened it stays a terminal, and so does one where none started
-test('paneSession_Should_TellSessionStartedInPane_SincePageOpenedIt', () => {
-  /** @type {import('../public/model/herdr.js').HerdrLayout} */
-  const started = { herdr: true, workspaces: [{ ...notebook, tabs: [{ id: 'w3:t1', number: 1, label: '1', status: 'idle', panes: [{ id: 'w3:p1', agent: 'claude', status: 'idle', title: '', session, size: undefined, activity: 60 }] }] }] };
-
-  assert.deepEqual(
-    [paneSession(started, 'w3:p1', undefined), paneSession(started, 'w3:p1', session), paneSession(layout, 'w3:p1', undefined), paneSession(layout, 'w9:p9', undefined)],
-    [session, undefined, undefined, undefined],
-  );
-});
-
 // A session the list has no transcript of yet — Codex writes its thread's file only with the first message — is the
-// agent's that herdr runs it in: Codex's in a Codex pane; in a Claude pane, or in none, Claude Code's
+// agent's that herdr runs it in; of one in no pane herdr does not tell
 test('agentOfSession_Should_TellAgentOfPaneRunningSession', () => {
   const thread = '01a18cb3-a5fe-7523-836f-de7520188f53';
   /** @type {import('../public/model/herdr.js').HerdrLayout} */
@@ -376,5 +334,5 @@ test('agentOfSession_Should_TellAgentOfPaneRunningSession', () => {
     ],
   };
 
-  assert.deepEqual([agentOfSession(running, thread), agentOfSession(running, session), agentOfSession(running, 'nowhere')], ['codex', 'claude', 'claude']);
+  assert.deepEqual([agentOfSession(running, thread), agentOfSession(running, session), agentOfSession(running, 'nowhere')], ['codex', 'claude', undefined]);
 });

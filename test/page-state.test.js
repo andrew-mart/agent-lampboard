@@ -49,6 +49,19 @@ test('A part of the page is drawn at once, then each time something it is drawn 
   assert.deepEqual(drawn, ['', 'api', '']);
 });
 
+test('A part is given what it was drawn from last beside what it is drawn from now', () => {
+  const state = createPageState({ search: 'api' });
+  /** @type {(string | undefined)[][]} */
+  const drawn = [];
+  state.watch(['search'], (now, before) => void drawn.push([before?.search, now.search]));
+
+  state.change({ search: 'docs' });
+  state.change({ layout });
+  state.change({ search: '' });
+
+  assert.deepEqual(drawn, [[undefined, 'api'], ['api', 'docs'], ['docs', '']]);
+});
+
 test('What changes together is drawn once', () => {
   const state = createPageState();
   let drawn = 0;
@@ -264,7 +277,7 @@ test("The sessions' list stays the same while nothing it is made of changes", ()
   const state = createPageState({ sessions, ...inHerdr });
   const { listing } = state.now();
 
-  state.change({ layout: { herdr: false, workspaces: [] }, seen: new Map([['api:p', 1]]), minute: 1, shown: { kind: 'session', id: 'till' }, saved: new Map() });
+  state.change({ layout: { herdr: false, workspaces: [] }, seen: new Map([['api:p', 1]]), minute: 1, shown: { kind: 'session', id: 'till', agent: 'claude' }, saved: new Map() });
 
   assert.equal(state.now().listing, listing);
 });

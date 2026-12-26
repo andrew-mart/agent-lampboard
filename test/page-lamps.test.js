@@ -69,6 +69,21 @@ test('An answer seen on another device puts its lamp out here, until the next on
   assert.deepEqual([seen, page.lamp(checkout)], ['idle', 'ready']);
 });
 
+test('An answer that came out of sight and was seen on another device lights no lamp as the page is come back to', async (t) => {
+  const working = { shop: { tests: { session: checkout, status: /** @type {const} */ ('working') } } };
+  const page = await openPage(t, { sessions: [checkout], herdr: working }, { kept: { localStorage: { 'viewer.sound': 'off' } } });
+  await page.goesOutOfSight();
+  await page.viewer.tab('tests', { status: 'done' });
+  await page.viewer.isSeenElsewhere('tests');
+  page.viewer.hold('GET /api/seen');
+
+  await page.comesIntoSight();
+  const untold = page.lamp(checkout);
+  await page.viewer.release('GET /api/seen');
+
+  assert.deepEqual([untold, page.lamp(checkout)], ['working', 'idle']);
+});
+
 test('An agent kept lit by Ctrl+Q stays lit though its answer is seen, on every device until let go on one', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   const seen = page.lamp(checkout);

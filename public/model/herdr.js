@@ -130,33 +130,6 @@ export function agentPaneOf(tab) {
 }
 
 /**
- * The session Claude Code started in a pane since the page opened its terminal: the page goes to it.
- * @param {HerdrLayout} layout
- * @param {string} paneId
- * @param {string | undefined} sessionWhenOpened — the pane's session when the page opened its terminal
- * @returns {string | undefined}
- */
-export function paneSession(layout, paneId, sessionWhenOpened) {
-  const pane = panesOf(layout).find((known) => known.id === paneId);
-  return pane?.session === sessionWhenOpened ? undefined : pane?.session;
-}
-
-/**
- * The session a session's pane went on with — /clear, /new or /resume typed in its tab: the one in the pane it was in
- * before, while it is in none now.
- * @param {HerdrLayout} before — what herdr showed last time
- * @param {HerdrLayout} after — what it shows now
- * @param {string} sessionId
- * @returns {string | undefined}
- */
-export function successorIn(before, after, sessionId) {
-  const was = panesOf(before).find((pane) => pane.session === sessionId);
-  const now = panesOf(after);
-  if (was === undefined || now.some((pane) => pane.session === sessionId)) return undefined;
-  return now.find((pane) => pane.id === was.id)?.session;
-}
-
-/**
  * @param {HerdrLayout} layout
  * @returns {HerdrPane[]} — of every tab of every workspace
  */
@@ -165,15 +138,16 @@ function panesOf(layout) {
 }
 
 /**
- * The workspace and tab of what the page shows, if herdr has it in a pane.
+ * Where herdr has what the page shows: the pane, its tab, its workspace.
  * @param {HerdrLayout} layout
  * @param {Opened} opened
- * @returns {{ workspace: HerdrWorkspace, tab: HerdrTab } | undefined}
+ * @returns {{ workspace: HerdrWorkspace, tab: HerdrTab, pane: HerdrPane } | undefined} — none: it is in no pane
  */
 export function placeOf(layout, opened) {
   for (const workspace of layout.workspaces) {
     for (const tab of workspace.tabs) {
-      if (tab.panes.some((pane) => (opened.kind === 'session' ? pane.session === opened.id : pane.id === opened.id))) return { workspace, tab };
+      const pane = tab.panes.find((one) => (opened.kind === 'session' ? one.session : one.id) === opened.id);
+      if (pane !== undefined) return { workspace, tab, pane };
     }
   }
   return undefined;
@@ -439,17 +413,14 @@ export function parseNewWorkspace(json) {
 }
 
 /**
- * The agent of a session the list has no transcript of yet — Codex writes its thread's file only with the thread's
- * first message, Antigravity CLI its conversation's with its first step — the one herdr runs it in: Codex's in a Codex
- * pane, agy's in an agy pane; in a Claude pane, or in none, Claude Code's.
+ * The agent herdr runs a session in.
  * @param {HerdrLayout} layout
  * @param {string} sessionId
- * @returns {import('./composer.js').Agent}
+ * @returns {import('./composer.js').Agent | undefined} — none: it runs in no pane
  */
 export function agentOfSession(layout, sessionId) {
-  const pane = panesOf(layout).find((one) => one.session === sessionId && (one.agent === 'codex' || one.agent === 'agy'));
-  if (pane?.agent === 'codex') return 'codex';
-  return pane?.agent === 'agy' ? 'agy' : 'claude';
+  const agent = placeOf(layout, { kind: 'session', id: sessionId })?.pane.agent;
+  return agent === 'claude' || agent === 'codex' || agent === 'agy' ? agent : undefined;
 }
 
 /**

@@ -1,0 +1,78 @@
+// @ts-check
+// What follows for the page as the viewer tells something new, of herdr or of the sessions: an agent's turn is over, and what
+// stands on the page has gone on elsewhere, or is not whose it was taken for.
+import { agentOfSession, placeOf } from './herdr.js';
+import { hasTurnEnded } from './lamps.js';
+
+/**
+ * @typedef {import('./composer.js').Agent} Agent
+ * @typedef {import('./herdr.js').HerdrLayout} HerdrLayout
+ * @typedef {readonly Pick<import('./session-list.js').SessionInfo, 'id' | 'agent'>[]} Sessions
+ */
+
+/**
+ * What stands on the page, and what was known of it as it was opened.
+ * @typedef {{ kind: 'session', id: string, agent: Agent } | { kind: 'pane', id: string, session: string | undefined }} Shown —
+ *   agent: whose the session was taken for; session: the one that ran in the pane, as far as herdr had told
+ */
+
+/**
+ * @typedef {object} WhatFollows
+ * @property {boolean} hasFinished — an agent's turn is over, of a tab with its lamps on
+ * @property {string | undefined} goTo — the session to show in place of what stands on the page
+ * @property {boolean} isAnothers — the session there is another agent's than it was opened as
+ */
+
+/**
+ * @param {{ layout: HerdrLayout }} before — as the page looked last
+ * @param {{ layout: HerdrLayout, sessions: Sessions, shown: Shown | undefined }} now
+ * @returns {WhatFollows}
+ */
+export function afterLook(before, now) {
+  return { hasFinished: hasTurnEnded(before.layout, now.layout), goTo: goesTo(before.layout, now), isAnothers: isAnothers(now) };
+}
+
+/**
+ * Whose a session is: as the list tells it — or herdr, by the pane it runs in: one Codex or Antigravity CLI has just begun
+ * is not listed before its first message.
+ * @param {{ layout: HerdrLayout, sessions: Sessions }} now
+ * @param {string} id
+ * @returns {Agent | undefined} — none: nobody has told
+ */
+export function agentTold({ layout, sessions }, id) {
+  return sessions.find((session) => session.id === id)?.agent ?? agentOfSession(layout, id);
+}
+
+/** @param {HerdrLayout} before @param {{ layout: HerdrLayout, shown: Shown | undefined }} now */
+function goesTo(before, { layout, shown }) {
+  if (shown === undefined) return undefined;
+  return shown.kind === 'session' ? wentOnWith(shown.id, before, layout) : startedIn(shown, layout);
+}
+
+/**
+ * The session a session's tab went on with — /clear, /new or /resume typed there: the one in the pane it was in before, while
+ * it is in none now.
+ * @param {string} id @param {HerdrLayout} before @param {HerdrLayout} now
+ */
+function wentOnWith(id, before, now) {
+  const was = placeOf(before, { kind: 'session', id });
+  if (was === undefined || placeOf(now, { kind: 'session', id }) !== undefined) return undefined;
+  return placeOf(now, { kind: 'pane', id: was.pane.id })?.pane.session;
+}
+
+/**
+ * The session started in a terminal since the page opened it — its tab opened with Claude Code, or claude typed there. One
+ * that ran there already was left for its terminal, and does not take the page back.
+ * @param {Extract<Shown, { kind: 'pane' }>} terminal @param {HerdrLayout} now
+ */
+function startedIn(terminal, now) {
+  const running = placeOf(now, terminal)?.pane.session;
+  return running === terminal.session ? undefined : running;
+}
+
+/** @param {{ layout: HerdrLayout, sessions: Sessions, shown: Shown | undefined }} now */
+function isAnothers(now) {
+  if (now.shown?.kind !== 'session') return false;
+  const agent = agentTold(now, now.shown.id);
+  return agent !== undefined && agent !== now.shown.agent;
+}
