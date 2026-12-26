@@ -139,7 +139,7 @@ function followPane(pane, { draw, say }) {
       say(isRecord(reply) && reply.missing === true ? 'herdr is not running: the terminal cannot be shown.' : 'This pane is closed in herdr.');
     });
     opened.addEventListener('error', () => {
-      say('The viewer is out of reach: the terminal stands still until it is back, and takes no keys.');
+      say('The viewer is out of reach: the terminal stands still until it is back.');
       // one lost the browser connects again itself; one refused, a proxy's page in its place, it does not
       if (opened.readyState === closed) retry.later();
     });

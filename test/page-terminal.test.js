@@ -39,7 +39,7 @@ test('A key whose request is lost under way does not keep those pressed after it
 
 /** What the terminal shows, and what is said under it. @param {Awaited<ReturnType<typeof openPage>>} page */
 const terminal = (page) => ({ screen: page.texts('.xterm-rows').join(), says: page.texts('.terminal-notice').join() });
-const isStill = 'The viewer is out of reach: the terminal stands still until it is back, and takes no keys.';
+const isStill = 'The viewer is out of reach: the terminal stands still until it is back.';
 
 for (const { how, isBehindProxy } of [
   { how: 'Its viewer out of reach', isBehindProxy: false },
