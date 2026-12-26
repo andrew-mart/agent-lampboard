@@ -2339,6 +2339,28 @@ test('A workspace is put in a group from its row, in one there is, in a new one 
   assert.deepEqual(changes, [['group', 'api', 'Home'], ['group', 'api', undefined], ['group', 'api', 'Side projects']]);
 });
 
+// The groups go with the row's buttons once one is picked, and the focus was on one of them: it goes to the row. A press among
+// them is no press elsewhere
+for (const [how, put] of /** @type {readonly [string, (sidebar: ReturnType<typeof groupedSidebar>) => unknown][]} */ ([
+  ['picked', ({ element }) => page.press(element.querySelector('.herdr-group-choice'))],
+  ['named in the box pressed', ({ element, type }) => {
+    page.press(element.querySelector('.herdr-group-new'));
+    return type('.herdr-group-new', 'Side projects', 'Enter');
+  }],
+])) {
+  test(`The focus goes to a workspace's row once its group is ${how}`, async () => {
+    const sidebar = groupedSidebar();
+    sidebar.draw('api:p1');
+    for (const selector of ['.herdr-workspace.selected', '.herdr-row-group']) page.press(sidebar.element.querySelector(selector));
+
+    await put(sidebar);
+    await settled();
+
+    const row = sidebar.element.querySelector('.herdr-workspace.selected');
+    assert.deepEqual({ groups: sidebar.element.querySelector('.herdr-group-pick'), focus: row !== null && window.document.activeElement === row }, { groups: null, focus: true });
+  });
+}
+
 test("A group's name pressed is renamed in place", async () => {
   const { element, changes, names, type } = groupedSidebar();
   pressIn(element, '.herdr-group-label');

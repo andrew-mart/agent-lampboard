@@ -757,7 +757,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     });
     const pick = h('div', { className: 'herdr-group-pick' }, [...(given?.layout.groups ?? []).map((name) => choice(name, name)), ...(now === undefined ? [] : [choice('No group', undefined)]), box, failed]);
     dressed.after(pick);
-    overlays.open(pick, { onClose: redraw });
+    overlays.open(pick, { onClose: redraw, openerAnew: () => workspacesList.querySelector('.selected') });
     box.focus();
   };
 
