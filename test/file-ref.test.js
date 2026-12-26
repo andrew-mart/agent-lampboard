@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fileRefFromHref, findFileRefs } from '../public/model/file-ref.js';
+import { fileRefFromHref, findFileRefs, findRelativeRefs } from '../public/model/file-ref.js';
 
 test('findFileRefs_Should_FindAbsolutePathWithLine', () => {
   assert.deepEqual(findFileRefs('see D:/dev/app/Moderation/ModerationService.cs:212 — there'), [
@@ -235,4 +235,31 @@ test('findFileRefs_Should_HandleSpacesInBothFolderAndFileName_IncludingParensAnd
       ],
     },
   );
+});
+
+// A path from a folder the text does not tell — src/app.ts:12 — is found with its line as a whole one is: alone, in a
+// sentence, in quotes, with either kind of slashes; the place in a document is no part of its path, and a file with no
+// extension is told by its line
+test('A path from a folder not told is found in text, with its line', () => {
+  assert.deepEqual(
+    ['src/Shop.Data/Orders/OrderStore.cs:345', 'See docs/plan.md, (src/app.ts:10-20) and src\\App\\Cart.cs:7:3.', 'в «../docs/Отчёт.html#totals» и docker/Dockerfile:12'].map((source) => findRelativeRefs(source)),
+    [
+      [{ index: 0, text: 'src/Shop.Data/Orders/OrderStore.cs:345', path: 'src/Shop.Data/Orders/OrderStore.cs', line: 345, endLine: undefined }],
+      [
+        { index: 4, text: 'docs/plan.md', path: 'docs/plan.md', line: undefined, endLine: undefined },
+        { index: 19, text: 'src/app.ts:10-20', path: 'src/app.ts', line: 10, endLine: 20 },
+        { index: 41, text: 'src\\App\\Cart.cs:7:3', path: 'src\\App\\Cart.cs', line: 7, endLine: undefined },
+      ],
+      [
+        { index: 3, text: '../docs/Отчёт.html#totals', path: '../docs/Отчёт.html', line: undefined, endLine: undefined },
+        { index: 32, text: 'docker/Dockerfile:12', path: 'docker/Dockerfile', line: 12, endLine: undefined },
+      ],
+    ],
+  );
+});
+
+// What only looks like such a path is none: a whole path, found as one already; an address, with a port or without; a
+// folder; words and numbers parted by a slash; the name of a file alone
+test('A whole path, an address, a folder and words parted by a slash are no paths from a folder not told', () => {
+  assert.deepEqual(findRelativeRefs('D:/dev/app/a.cs:4 /home/ann/c.md ~/notes/todo.md GET /api/health.json https://example.com/home/a.js http://localhost:3000/static/app.js src/app/ and/or 24/7 cart.ts:12'), []);
 });

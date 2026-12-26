@@ -35,6 +35,12 @@ const fileAddress = String.raw`file:///[^\s"'\`<>|*?()[\]{},;«»“”‘’„
 const fileRefPattern = new RegExp(String.raw`(?<![\w/\\.:~])(?:(${fileAddress})|(${windowsPath}|${posixPath})(?::(\d+)(?:-(\d+)|:\d+)?)?)`, 'g');
 
 /**
+ * A path from a folder not told — a name, a slash, the rest of it — optionally followed by its line as a whole path is. It
+ * starts where a word does: not inside a whole path, a URL or another such path.
+ */
+const relativeRefPattern = new RegExp(String.raw`(?<![^\s"'\`<>|*?()[\]{},;«»“”‘’„])([^\s"'\`<>|*?()[\]{},;:/\\~«»“”‘’„]+[\\/]${pathChar}*${pathEnd})(?::(\d+)(?:-(\d+)|:\d+)?)?`, 'g');
+
+/**
  * A file extension in a spaced path: 1–10 ASCII letters/digits with at least one letter, so numeric dates or versions
  * ("04.2025", "v1.0") do not cut the path short before its real extension.
  */
@@ -68,6 +74,9 @@ const pathWord = String.raw`[^\s"'\`<>|*?()[\]{},;:«»“”‘’„]+`;
 const pathSegmentWord = String.raw`(?:${wholeRun(String.raw`[^\s"'\`<>|*?()[\]{},;:«»“”‘’„.]`)}|\.|\(${pathWord}(?: ${pathWord}){0,3}\))+`;
 const throughFolders = new RegExp(String.raw`^((?: ${pathSegmentWord}){0,12}? ${pathSegmentWord}\.${fileExtension})(?::(\d+)(?:-(\d+)|:\d+)?)?(?=$|[\s,;!?)\]»”’"'\`]|\.(?:\s|$))`);
 
+/** How many of a document's paths the viewer looks for at once, at most: those past them stay text. */
+export const maxDocumentPaths = 1000;
+
 /**
  * @param {string} source
  * @returns {readonly FileRef[]}
@@ -86,6 +95,22 @@ export function findFileRefs(source) {
     pattern.lastIndex = ref.index + ref.text.length;
   }
   return refs;
+}
+
+/**
+ * The paths in a text from a folder it does not tell: src/app.ts:12, docs\plan.md. The viewer tells whether there is such
+ * a file (server/document-paths.js): "3/4.5" looks like one too.
+ * @param {string} source
+ * @returns {readonly FileRef[]}
+ */
+export function findRelativeRefs(source) {
+  return [...source.matchAll(relativeRefPattern)].flatMap((match) => {
+    const [text, found, line, endLine] = match;
+    const path = found === undefined ? undefined : withoutPlace(found);
+    // with neither a line nor an extension — a folder, or words parted by a slash
+    if (path === undefined || (line === undefined && !endsInFileName(path))) return [];
+    return [{ index: match.index, text, path, line: lineNumber(line), endLine: lineNumber(endLine) }];
+  });
 }
 
 /**

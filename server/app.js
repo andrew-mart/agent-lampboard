@@ -24,6 +24,7 @@ import { parseLaterChange } from '../public/model/later.js';
 import { parseNoteChange } from '../public/model/notes.js';
 import { parsePinChange, pinAsFound } from '../public/model/pins.js';
 import { folderOrderOf } from '../public/model/project.js';
+import { maxDocumentPaths } from '../public/model/file-ref.js';
 import { compactAtOf } from '../public/model/agy-compact.js';
 import { iconValue, parseIcon } from '../public/model/icon-choice.js';
 import { placeOf, runningSessionFolder } from '../public/model/herdr.js';
@@ -46,6 +47,7 @@ import { editorImports, editorModuleFile, editorModuleFiles, editorModulesPrefix
 import { createFileIcons, fileIconAnswer, fileIconsManifest, fileIconsPrefix } from './file-icons.js';
 import { createTextFile, fileAt, pinnableAt, readImageFile, readTextFile, saveTextFile, wholePath } from './files.js';
 import { fileLinks } from './links.js';
+import { filesNamedIn } from './document-paths.js';
 import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from './project.js';
 import { createSentPrompts } from './sent-prompts.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from './transfer.js';
@@ -781,6 +783,7 @@ async function handleWrite(deps, url, request, response) {
   if (url.pathname === '/api/seen') return markSeen(deps, body, response);
   if (url.pathname === '/api/diagnostics') return recordDiagnostics(deps, request, body, response);
   if (url.pathname === '/api/paths/existing') return sendExisting(body, response);
+  if (url.pathname === '/api/paths/in-document') return sendFilesNamed(body, response);
   if (url.pathname === '/api/folders/existing') return sendFoldersThere(body, response);
   if (url.pathname === '/api/kept') return markKept(deps, body, response);
   if (url.pathname === '/api/pane/input') return typeIntoPane(deps, body, response);
@@ -2525,14 +2528,14 @@ const maxPathsAsked = 50;
 
 /**
  * The paths a page asks about: none for what is no list of paths, or a longer one than is answered.
- * @param {unknown} body — { paths: string[] }
+ * @param {unknown} asked — string[]
  * @param {number} most
  * @returns {readonly string[] | undefined}
  */
-function askedPaths(body, most) {
-  const asked = isRecord(body) && Array.isArray(body.paths) ? body.paths : undefined;
-  const paths = asked?.flatMap((path) => (typeof path === 'string' ? [path] : []));
-  return asked === undefined || paths === undefined || paths.length !== asked.length || paths.length > most ? undefined : paths;
+function askedPaths(asked, most) {
+  if (!Array.isArray(asked) || asked.length > most) return undefined;
+  const paths = asked.flatMap((path) => (typeof path === 'string' ? [path] : []));
+  return paths.length === asked.length ? paths : undefined;
 }
 
 /**
@@ -2542,13 +2545,31 @@ function askedPaths(body, most) {
  * @param {http.ServerResponse} response
  */
 async function sendExisting(body, response) {
-  const paths = askedPaths(body, maxPathsAsked);
+  const paths = askedPaths(isRecord(body) ? body.paths : undefined, maxPathsAsked);
   if (paths === undefined) {
     response.writeHead(400).end('Bad paths');
     return;
   }
   const found = await Promise.all(paths.map(async (path) => ((await fileAt(path, homedir())).ok ? [path] : [])));
   return sendJson(response, { existing: found.flat() });
+}
+
+/**
+ * The files the paths in a document lead to, for the page to link them: paths from a folder the document does not tell
+ * (document-paths.js). Each told by the path as asked; one that leads nowhere is not.
+ * @param {unknown} body — { document: string, paths: string[], folders: string[] }: the document's own path, the paths in
+ *   it to look for, and its whole ones, a folder's among them
+ * @param {http.ServerResponse} response
+ */
+async function sendFilesNamed(body, response) {
+  const document = isRecord(body) ? text(body.document) : undefined;
+  const paths = askedPaths(isRecord(body) ? body.paths : undefined, maxDocumentPaths);
+  const folders = askedPaths(isRecord(body) ? body.folders : undefined, maxDocumentPaths);
+  if (document === undefined || !isAbsolute(wholePath(document, homedir())) || paths === undefined || folders === undefined) {
+    response.writeHead(400).end('Bad paths');
+    return;
+  }
+  return sendJson(response, { files: await filesNamedIn(document, { paths, folders }, { home: homedir() }) });
 }
 
 /** The folders a page asks about at once, at most: all those a long history of sessions ran in. */
@@ -2561,7 +2582,7 @@ const maxFoldersAsked = 1000;
  * @param {http.ServerResponse} response
  */
 async function sendFoldersThere(body, response) {
-  const paths = askedPaths(body, maxFoldersAsked);
+  const paths = askedPaths(isRecord(body) ? body.paths : undefined, maxFoldersAsked);
   if (paths === undefined) {
     response.writeHead(400).end('Bad paths');
     return;

@@ -4,7 +4,7 @@ import http from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { execFile } from 'node:child_process';
 import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { basename, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
@@ -3137,6 +3137,23 @@ test('pathsExisting_Should_TellWhichPathsAreFiles', async (t) => {
   const existing = reply.status === 200 ? JSON.parse(reply.body).existing : reply.body;
 
   assert.deepEqual({ status: reply.status, existing, strange: strange.status }, { status: 200, existing: [file], strange: 400 });
+});
+
+// The page asks which files the paths in a document lead to, given its whole paths, a folder's among them: each found
+// is told by the path as asked, one that leads nowhere is not; a document told by no whole path, and what is no list of
+// paths, is refused
+test('The files that the paths in a document lead to are told by the paths as asked', async (t) => {
+  const { port, root } = await withServer(t);
+  const document = join(root, 'papers', 'brief.md');
+  const file = join(root, 'code', 'shop', 'src', 'cart.ts');
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, '');
+  const ask = (/** @type {unknown} */ body) => post(port, '/api/paths/in-document', pageHeaders(port), JSON.stringify(body));
+
+  const reply = await ask({ document, paths: ['src/cart.ts', 'src/gone.ts'], folders: [join(root, 'code', 'shop')] });
+  const strange = await Promise.all([{ document: 'papers/brief.md', paths: [], folders: [] }, { document, paths: 'src/cart.ts', folders: [] }, { document, paths: [], folders: [1] }].map(ask));
+
+  assert.deepEqual({ status: reply.status, body: reply.status === 200 ? JSON.parse(reply.body) : reply.body, strange: strange.map(({ status }) => status) }, { status: 200, body: { files: [{ path: 'src/cart.ts', file }] }, strange: [400, 400, 400] });
 });
 
 // The page asks which of the folders worked in are folders on the viewer's computer still — a new workspace's form

@@ -10,7 +10,7 @@ import { copyTicked } from './copy-ticked.js';
 import { h } from './dom.js';
 import { createFileBlame } from './file-blame.js';
 import { createFileEditor } from './file-editor.js';
-import { linkFileRefs, markFileLink } from './file-links.js';
+import { linkFileRefs, linkRelativeRefs, markFileLink } from './file-links.js';
 import { wrapFileLines } from './file-wrap.js';
 import { icon } from './icons.js';
 import { panelButton } from './panel-button.js';
@@ -245,17 +245,20 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
     imageUrl: (path) => `/api/file/image?path=${encodeURIComponent(path)}&load=${drawings}`,
     assets: new URL('../vendor/file-views/', import.meta.url).href,
     fileLink: markFileLink,
-    // paths in the document's text open in the panel too
-    decorate: linkFileRefs,
     theme: () => {
       const chosen = document.documentElement.dataset.theme;
       return chosen === 'dark' || (chosen !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
     },
   };
   // Text views replace the loading message in the next handler of the same promise.
-  /** @param {() => void} ready @returns {import('file-views').Host} */
-  const hostTelling = (ready) => ({
+  /** @param {FileTarget} target @param {() => void} ready @returns {import('file-views').Host} */
+  const hostFor = (target, ready) => ({
     ...host,
+    // paths in the document's text open in the panel too: whole ones, and those from a folder it does not tell
+    decorate(page) {
+      linkFileRefs(page);
+      void linkRelativeRefs(page, target.path).catch((error) => console.warn("A document's paths were not linked", error));
+    },
     text(path) {
       const pending = host.text(path);
       void pending.then((reply) => {
@@ -341,7 +344,7 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
           else body.scrollTop = scrollTop;
         };
         body.scrollTop = 0;
-        mine.fileView = renderFile(body, target, { view, scripts: runsScripts ? 'on' : 'off', frames }, hostTelling(ready));
+        mine.fileView = renderFile(body, target, { view, scripts: runsScripts ? 'on' : 'off', frames }, hostFor(target, ready));
         if (kind === 'image') body.querySelector('img')?.addEventListener('load', () => ready(), { once: true });
         void mine.fileView.document.then((page) => {
           if (page) ready(page.scroll);
