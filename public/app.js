@@ -39,7 +39,7 @@ import { parseUsage, usageView } from './model/usage.js';
 import { createPhraseCount, parsePhrases } from './model/phrases.js';
 import { createFolderFilter } from './view/folder-filter.js';
 import { createGroupFilter } from './view/group-filter.js';
-import { createHerdrSidebar, createTabBar } from './view/herdr-panel.js';
+import { createHerdrSidebar } from './view/herdr-sidebar.js';
 import { parseEndings, parseMemory } from './model/open-tabs.js';
 import { createOpenTabs } from './view/open-tabs.js';
 import { createOtherComputers } from './view/other-computers.js';
@@ -76,6 +76,7 @@ import { browserLocks, browserStorage, createOutbox, waitingSessions } from './v
 import { askerNames, parseArchiveReply, parseOutcome } from './model/composer.js';
 import { sideButtons } from './view/side-buttons.js';
 import { deskRefusalOf, parseDeskState } from './model/desks.js';
+import { createTabBar } from './view/tab-bar.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
 import { createNotePanel } from './view/note-panel.js';

@@ -4,6 +4,7 @@
 import { parseIcon } from './icon-choice.js';
 import { groupLamp, paneLamp } from './lamps.js';
 import { isRecord, text } from './narrow.js';
+import { splitTabIcon } from './tab-icon.js';
 
 /**
  * @typedef {'idle' | 'working' | 'blocked' | 'done' | 'unknown'} AgentStatus
@@ -57,6 +58,14 @@ export function tabName(workspace, tab) {
   const numbered = tab.label === String(workspace.tabs.findIndex((one) => one.id === tab.id) + 1);
   const prefix = numbered ? idPrefixOf(tab) : undefined;
   return prefix ?? tab.label;
+}
+
+/**
+ * A workspace's name without the emoji its user put ahead of it: that is shown as its icon.
+ * @param {HerdrWorkspace} workspace
+ */
+export function workspaceName(workspace) {
+  return splitTabIcon(workspace.label).name;
 }
 
 /**

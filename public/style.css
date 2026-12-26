@@ -1798,7 +1798,7 @@ button {
   font-size: 17px;
 }
 
-/* in herdr's list of workspaces a click on the open one's icon picks another (herdr-panel.js) */
+/* in herdr's list of workspaces a click on the open one's icon picks another (herdr-sidebar.js) */
 .herdr-workspace.selected > .workspace-icon {
   border-radius: 6px;
   cursor: pointer;
@@ -1939,7 +1939,7 @@ button {
   pointer-events: none;
 }
 
-/* The open tab's buttons, in a popup under it once it is clicked again (herdr-panel.js): each a row with its icon, its
+/* The open tab's buttons, in a popup under it once it is clicked again (tab-bar.js): each a row with its icon, its
    name and the key that does the same; closing's question and a new tab's form open in it. */
 .herdr-tab-actions {
   position: absolute;
@@ -2002,7 +2002,7 @@ button {
   color: var(--danger);
 }
 
-/* Closing asked in the Close item's place (herdr-panel.js: startClosing): its cross in the danger's colour, the
+/* Closing asked in the Close item's place (tab-bar.js: startClosing): its cross in the danger's colour, the
    question, then Close — of the danger's colour — and Keep; the row tinted, not lit as an item under the pointer */
 .herdr-tab-item.herdr-tab-closing,
 .herdr-tab-item.herdr-tab-closing:hover {
@@ -2865,7 +2865,7 @@ input.herdr-tab-name.failed {
   border-color: var(--danger);
 }
 
-/* Ahead of a tab's name box, its session's id: pressed, it goes ahead of the name (herdr-panel.js: idPrefixToggle) —
+/* Ahead of a tab's name box, its session's id: pressed, it goes ahead of the name (herdr-naming.js: idPrefixToggle) —
    the accent's colour while it is */
 .herdr-id-prefix {
   flex: none;

@@ -2272,7 +2272,7 @@ const maxFoldersAsked = 1000;
 
 /**
  * Which of the folders worked in are folders here still: a new workspace's form offers those alone
- * (public/view/herdr-panel.js). Each told as asked.
+ * (public/view/folder-offers.js). Each told as asked.
  * @param {Deps} deps
  * @param {unknown} body — { paths: string[] }
  * @param {http.ServerResponse} response

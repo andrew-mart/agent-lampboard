@@ -1,0 +1,1206 @@
+import { beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { workspaceIcons } from '../public/model/tab-icon.js';
+import { changingSidebar, clickOn, createHerdrSidebar, escapes, groupedSidebar, moved, nameIn, narrowedShop, noActions, openOfHerdrs, page, paneOf, pressIn, settled, shownIn, web, webNotesUnlit, webWithIcon, webWithIdOf, window } from '../test-support/herdr-views.js';
+
+beforeEach(() => window.document.body.replaceChildren());
+
+// Many tabs are never named, so a session is told by its title: it is the row's first line, where it runs comes under it
+test('herdrSidebar_Should_LeadSessionRowWithItsTitle_And_TellWorkspaceAndTabUnderIt', () => {
+  const element = window.document.createElement('div');
+
+  createHerdrSidebar(element, noActions, page.overlays).render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+
+  assert.deepEqual(
+    [...element.querySelectorAll('.herdr-tabs .herdr-tab-text')].map((text) => [...text.children].map((line) => line.textContent)),
+    [
+      ['Upgrade to Node 24', 'web · node-24 · codex'],
+      ['Fix the flaky checkout test', 'web · s1'],
+      ['notes', 'web'],
+    ],
+  );
+});
+
+// A workspace's rows take its colour — its own row and the rows of the sessions running in it — set apart from another
+// workspace's
+test('herdrSidebar_Should_TintWorkspaceAndItsSessions_WithWorkspaceColour', () => {
+  const element = window.document.createElement('div');
+  const api = { ...web, id: 'w3', number: 3, label: 'api', activeTab: 'w3:t1', tabs: [{ id: 'w3:t1', number: 1, label: '1', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: 'w3:p1', title: 'Add the endpoint', session: 's9', activity: 3 })] }] };
+
+  createHerdrSidebar(element, noActions, page.overlays).render({ herdr: true, workspaces: [web, api] }, undefined, '', new Map());
+
+  /** @param {Element} row */
+  const hueOf = (row) => (row instanceof window.HTMLElement ? row.style.getPropertyValue('--workspace-hue') : '');
+  const workspaces = new Map([...element.querySelectorAll('.herdr-workspace')].map((row) => [row.querySelector('.herdr-name')?.textContent, hueOf(row)]));
+  const sessions = [...element.querySelectorAll('.herdr-tab')].map((row) => hueOf(row) === workspaces.get(row.querySelector('.herdr-tab-where')?.textContent?.split(' · ')[0]));
+  assert.deepEqual({ apart: workspaces.get('web') !== workspaces.get('api') && workspaces.get('web') !== '', sessions }, { apart: true, sessions: [true, true, true, true] });
+});
+
+// "+" beside the search is an icon, not a row of its own: it opens the form at the top of the panel, right under the
+// search, above the workspaces; a second press puts the form away
+test('herdrSidebar_Should_OpenNewWorkspaceForm_AboveWorkspaces_FromIconBesideSearch', () => {
+  const element = window.document.createElement('div');
+  const sidebar = createHerdrSidebar(element, noActions, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  const form = () => element.querySelector('.herdr-new-workspace');
+  const before = { panel: element.textContent?.includes('New workspace'), expanded: sidebar.newButton.getAttribute('aria-expanded') };
+
+  sidebar.newButton.click();
+  const open = { first: element.querySelector(':scope > :not([hidden])') === form()?.parentElement, expanded: sidebar.newButton.getAttribute('aria-expanded') };
+  sidebar.newButton.click();
+
+  assert.deepEqual(
+    { words: sidebar.newButton.textContent, label: sidebar.newButton.getAttribute('aria-label'), before, open, closed: { form: form(), expanded: sidebar.newButton.getAttribute('aria-expanded') } },
+    { words: '', label: 'New workspace', before: { panel: false, expanded: 'false' }, open: { first: true, expanded: 'true' }, closed: { form: null, expanded: 'false' } },
+  );
+});
+
+// The form asks for the folder first — the name follows it — the focus in it; the name under it
+test('herdrSidebar_Should_AskNewWorkspacesFolderFirst', () => {
+  const element = window.document.createElement('div');
+  window.document.body.append(element);
+  const sidebar = createHerdrSidebar(element, noActions, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+
+  sidebar.newButton.click();
+
+  const boxes = [...element.querySelectorAll('.herdr-new-workspace input')].map((box) => box.className);
+  const focused = window.document.activeElement?.className;
+  element.remove();
+  assert.deepEqual({ boxes, focused }, { boxes: ['herdr-new-folder', 'herdr-new-name'], focused: 'herdr-new-folder' });
+});
+
+// What to start in the new workspace, and Cancel, are icons named on hover, as in the new tab's choices: they fit on
+// one line in a narrow sidebar; Cancel puts the form away
+test('herdrSidebar_Should_OfferNewWorkspacesStartsAsIconsNamedOnHover_CancelPuttingFormAway', () => {
+  const element = window.document.createElement('div');
+  const sidebar = createHerdrSidebar(element, noActions, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.newButton.click();
+  const looks = [...element.querySelectorAll('.herdr-new-actions button')].map((button) => ({ text: button.textContent, icon: button.querySelector('svg') !== null, title: button.getAttribute('title') }));
+  const cancel = element.querySelector('.herdr-new-cancel');
+  assert.ok(cancel instanceof window.HTMLButtonElement);
+
+  cancel.click();
+
+  assert.deepEqual(
+    { looks, form: element.querySelector('.herdr-new-workspace') },
+    {
+      looks: [
+        { text: '', icon: true, title: 'Terminal' },
+        { text: '', icon: true, title: 'Claude Code (Enter)' },
+        { text: '', icon: true, title: 'Codex' },
+        { text: '', icon: true, title: 'Cancel (Esc)' },
+      ],
+      form: null,
+    },
+  );
+});
+
+// "+" opens a workspace: its name, its folder, a terminal or Claude Code in it — and the page goes there.
+// A folder that is not there is said so and the form stays to be put right; a fresh look at herdr leaves it as it is
+test('herdrSidebar_Should_OpenNewWorkspace_FromItsNameAndFolder', async () => {
+  const element = window.document.createElement('div');
+  /** @type {string[][]} */
+  const asked = [];
+  /** @type {string[]} */
+  const opened = [];
+  const sidebar = createHerdrSidebar(element, {
+    createWorkspace: async (label, folder, start) => {
+      asked.push([label, folder, start]);
+      return folder === 'D:/nowhere' ? { ok: false, error: 'no-folder' } : { ok: true, target: '#/pane/w5:p1' };
+    },
+    open: (target) => opened.push(target),
+    folders: () => [],
+    foldersThere: async (folders) => folders,
+    foldersOnDisk: async () => [],
+    separator: () => '/',
+    sessionOrder: { value: () => 'lamps', choose: () => undefined },
+    groupsShown: { value: () => ({ kind: 'all' }), choose: () => undefined },
+    renameWorkspace: async () => ({ ok: false, error: 'failed' }),
+    closeWorkspace: async () => ({ ok: false, error: 'failed' }),
+    hideWorkspace: async () => ({ ok: false, error: 'failed' }),
+    showWorkspace: async () => ({ ok: false, error: 'failed' }),
+    setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }),
+    iconTags: async () => ({}),
+    renameTab: async () => ({ ok: false, error: 'failed' }),
+    closeTab: async () => ({ ok: false, error: 'failed' }),
+    hidePane: async () => ({ ok: false, error: 'failed' }),
+    showHidden: async () => ({ ok: false, error: 'failed' }),
+    keptLit: () => false,
+    keepLit: () => undefined,
+    recentIcons: () => [],
+    recentTabs: () => [],
+    moveToWorkspace: async () => ({ ok: false, error: 'failed' }),
+    moveWorkspace: async () => ({ ok: false, error: 'failed' }),
+    groupWorkspace: async () => ({ ok: false, error: 'failed' }),
+    renameGroup: async () => ({ ok: false, error: 'failed' }),
+    moveGroup: async () => ({ ok: false, error: 'failed' }),
+    elementAt: () => undefined,
+  }, page.overlays);
+  const layout = { herdr: true, workspaces: [web] };
+  sidebar.render(layout, undefined, '', new Map());
+  /** @param {string} selector */
+  const find = (selector) => {
+    const found = element.querySelector(selector);
+    assert.ok(found instanceof window.HTMLElement, selector);
+    return found;
+  };
+  /** @param {string} selector @param {string} value */
+  const fill = (selector, value) => {
+    const box = find(selector);
+    assert.ok(box instanceof window.HTMLInputElement);
+    box.value = value;
+  };
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+
+  sidebar.newButton.click();
+  fill('.herdr-new-name', 'billing');
+  fill('.herdr-new-folder', 'D:/nowhere');
+  find('.herdr-new-claude').click();
+  await settle();
+  const refused = find('.herdr-new-error').textContent;
+  sidebar.render({ herdr: true, workspaces: [{ ...web, status: 'working' }] }, undefined, '', new Map());
+  const kept = find('.herdr-new-name');
+  fill('.herdr-new-folder', 'D:/dev/billing');
+  find('.herdr-new-shell').click();
+  await settle();
+  const formGone = element.querySelector('.herdr-new-workspace') === null;
+  sidebar.newButton.click();
+  fill('.herdr-new-name', 'review');
+  fill('.herdr-new-folder', 'D:/dev/review');
+  find('.herdr-new-codex').click();
+  await settle();
+
+  assert.deepEqual(
+    { asked, refused, kept: kept instanceof window.HTMLInputElement ? kept.value : undefined, opened, formGone },
+    { asked: [['billing', 'D:/nowhere', 'claude'], ['billing', 'D:/dev/billing', 'shell'], ['review', 'D:/dev/review', 'codex']], refused: 'There is no such folder.', kept: 'billing', opened: ['#/pane/w5:p1', '#/pane/w5:p1'], formGone: true },
+  );
+});
+
+// A folder that is not there is offered to be made: the press makes it and opens the workspace there as first asked —
+// its name, what starts in it; one that cannot be made is said so; a folder typed anew takes the offer away
+test('herdrSidebar_Should_OfferToMakeFolderThatIsNotThere_AndOpenWorkspaceInIt', async () => {
+  const element = window.document.createElement('div');
+  /** @type {string[][]} */
+  const asked = [];
+  /** @type {string[]} */
+  const opened = [];
+  const sidebar = createHerdrSidebar(element, {
+    ...noActions,
+    createWorkspace: async (label, folder, start, missing) => {
+      asked.push([label, folder, start, missing]);
+      if (missing === 'refuse') return { ok: false, error: 'no-folder' };
+      return folder === 'D:/locked/notes' ? { ok: false, error: 'not-created' } : { ok: true, target: '#/pane/w5:p1' };
+    },
+    open: (target) => void opened.push(target),
+  }, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  /** @param {string} selector */
+  const find = (selector) => {
+    const found = element.querySelector(selector);
+    assert.ok(found instanceof window.HTMLElement, selector);
+    return found;
+  };
+  /** @param {string} name @param {string} folder @param {string} start */
+  const ask = async (name, folder, start) => {
+    if (element.querySelector('.herdr-new-workspace') === null) sidebar.newButton.click();
+    for (const [selector, value] of /** @type {const} */ ([['.herdr-new-name', name], ['.herdr-new-folder', folder]])) {
+      const box = find(selector);
+      assert.ok(box instanceof window.HTMLInputElement);
+      box.value = value;
+    }
+    find(start).click();
+    await settled();
+  };
+  const offered = () => element.querySelector('.herdr-new-create:not([hidden])') !== null;
+  const settled = () => new Promise((done) => setTimeout(done, 0));
+
+  await ask('shop', 'D:/work/shop', '.herdr-new-claude');
+  const offer = offered();
+  find('.herdr-new-create').click();
+  await settled();
+  await ask('notes', 'D:/locked/notes', '.herdr-new-shell');
+  find('.herdr-new-create').click();
+  await settled();
+  const notMade = { said: find('.herdr-new-error').textContent, offer: offered() };
+  await ask('notes', 'D:/locked/notes', '.herdr-new-shell');
+  const folder = find('.herdr-new-folder');
+  assert.ok(folder instanceof window.HTMLInputElement);
+  folder.value = 'D:/dev/notes';
+  folder.dispatchEvent(new window.Event('input'));
+
+  assert.deepEqual(
+    { offer, opened, notMade, offerAfterTyping: offered(), asked },
+    {
+      offer: true,
+      opened: ['#/pane/w5:p1'],
+      notMade: { said: 'The folder could not be made.', offer: false },
+      offerAfterTyping: false,
+      asked: [
+        ['shop', 'D:/work/shop', 'claude', 'refuse'],
+        ['shop', 'D:/work/shop', 'claude', 'create'],
+        ['notes', 'D:/locked/notes', 'shell', 'refuse'],
+        ['notes', 'D:/locked/notes', 'shell', 'create'],
+        ['notes', 'D:/locked/notes', 'shell', 'refuse'],
+      ],
+    },
+  );
+});
+
+// A click on the open workspace or the open session — a second click, the first opened it — shows its buttons, as an
+// open tab has them: one names it — the box holding its name; an unnamed tab's is empty — the other closes it once the
+// closing is confirmed; for a session that is its tab. A click on a row not open opens it, no buttons
+test('herdrSidebar_Should_NameAndCloseOpenWorkspaceAndSession_FromButtonsShownOnSecondClick', async () => {
+  const { element, sidebar, changes } = changingSidebar();
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+  sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+  const elsewhere = { stays: clickOn(element, '.herdr-tab:not(.selected)'), buttons: element.querySelector('.herdr-row-actions') !== null };
+
+  const stays = clickOn(element, '.herdr-workspace.selected');
+  pressIn(element, '.herdr-row-rename');
+  const workspaceName = nameIn(element, 'shop');
+  await settle();
+  clickOn(element, '.herdr-workspace.selected');
+  pressIn(element, '.herdr-row-close');
+  pressIn(element, '.herdr-row-confirm-close');
+  await settle();
+  clickOn(element, '.herdr-tab.selected');
+  pressIn(element, '.herdr-row-rename');
+  const tabName = nameIn(element, 'checkout');
+  await settle();
+  clickOn(element, '.herdr-tab.selected');
+  pressIn(element, '.herdr-row-close');
+  pressIn(element, '.herdr-row-confirm-close');
+  await settle();
+
+  assert.deepEqual({ elsewhere, stays, workspaceName, tabName, changes }, {
+    elsewhere: { stays: false, buttons: false },
+    stays: true,
+    workspaceName: 'web',
+    tabName: '',
+    changes: [['rename workspace', 'w2', 'shop'], ['close workspace', 'w2'], ['rename tab', 'w2:t1', 'checkout'], ['close tab', 'w2:t1']],
+  });
+});
+
+// Naming the open session's tab in the sidebar, its id can go ahead of the name too, from the button with the id on it
+test('herdrSidebar_Should_PutSessionsIdAheadOfTabsName_WhileItsButtonIsPressed', async () => {
+  const { element, sidebar, changes } = changingSidebar();
+  const workspace = webWithIdOf('1');
+  sidebar.render({ herdr: true, workspaces: [workspace] }, { kind: 'session', id: '7d4e1b20-2222-4333-8444-955566667777' }, '', new Map());
+
+  clickOn(element, '.herdr-tab.selected');
+  pressIn(element, '.herdr-row-rename');
+  pressIn(element, '.herdr-row-id-prefix');
+  nameIn(element, 'release');
+  await new Promise((done) => setTimeout(done, 0));
+
+  assert.deepEqual(changes, [['rename tab', 'w2:t1', '7d4e1b20 release']]);
+});
+
+// The open session's buttons keep its agent's lamp lit to come back to: pressed while it is kept, a press takes the mark
+// off; a workspace has none — its agents are kept one by one
+test('herdrSidebar_Should_KeepSessionsAgentLit_FromItsButtons', () => {
+  const element = window.document.createElement('div');
+  /** @type {Set<string>} */
+  const kept = new Set();
+  /** @type {string[]} */
+  const toggled = [];
+  const sidebar = createHerdrSidebar(element, { ...noActions, keptLit: (pane) => kept.has(pane.id), keepLit: (pane) => void toggled.push(pane.id) }, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+  /** @returns {string | null | undefined} — none: no such button */
+  const keepShown = () => element.querySelector('.herdr-row-keep')?.getAttribute('aria-pressed');
+
+  clickOn(element, '.herdr-workspace.selected');
+  const workspace = keepShown();
+  clickOn(element, '.herdr-workspace.selected');
+  clickOn(element, '.herdr-tab.selected');
+  const notKept = keepShown();
+  pressIn(element, '.herdr-row-keep');
+  kept.add('w2:p1');
+  clickOn(element, '.herdr-tab.selected');
+  const keptNow = keepShown();
+  pressIn(element, '.herdr-row-keep');
+
+  assert.deepEqual({ workspace, notKept, keptNow, toggled }, { workspace: undefined, notKept: 'false', keptNow: 'true', toggled: ['w2:p1', 'w2:p1'] });
+});
+
+// The session of a tab whose lamps are off is listed with its lamp out, and its buttons offer none to keep lit; at work,
+// it is not offered to be hidden either: only an idle one is
+test('herdrSidebar_Should_ShowSessionOfUnlitTabWithLampOut_And_OfferNeitherToKeepItLitNorToHideItAtWork', () => {
+  const element = window.document.createElement('div');
+
+  createHerdrSidebar(element, noActions, page.overlays).render(webNotesUnlit, { kind: 'session', id: 's3' }, '', new Map());
+  const lamp = element.querySelector('.herdr-tab.selected .herdr-status')?.getAttribute('data-status');
+  clickOn(element, '.herdr-tab.selected');
+  const buttons = [...element.querySelectorAll('.herdr-row-actions button')].map((button) => button.className.replace('icon-button ', ''));
+
+  assert.deepEqual({ lamp, buttons }, { lamp: 'idle', buttons: ['herdr-row-rename', 'herdr-row-close'] });
+});
+
+// The buttons go on another click on the row; while a name is being typed, a fresh look at herdr leaves the box as it
+// is; Escape leaves the name as it was
+test('herdrSidebar_Should_HideButtonsOnClick_And_KeepNameBox_WhileHerdrIsLookedAtAgain', () => {
+  const { element, sidebar, changes } = changingSidebar();
+  sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+  clickOn(element, '.herdr-workspace.selected');
+  clickOn(element, '.herdr-workspace.selected');
+  const hidden = element.querySelector('.herdr-row-actions') === null;
+  clickOn(element, '.herdr-workspace.selected');
+  pressIn(element, '.herdr-row-rename');
+
+  sidebar.render({ herdr: true, workspaces: [{ ...web, status: 'working' }] }, { kind: 'session', id: 's1' }, '', new Map());
+  const kept = element.querySelector('input.herdr-row-name') !== null;
+  element.querySelector('input.herdr-row-name')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+  assert.deepEqual({ hidden, kept, after: element.querySelector('input.herdr-row-name'), changes }, { hidden: true, kept: true, after: null, changes: [] });
+});
+
+// The folder of a new workspace is picked from those the page offers — typed before, where sessions ran, the latest
+// first — listed under its box, to tap on a phone too; what is typed there narrows them, however its slashes lean. A
+// folder picked goes into the box, names the workspace while it has no name of its own, and leaves nothing more offered
+test('herdrSidebar_Should_OfferFoldersForNewWorkspace_ListedUnderItsBox', async () => {
+  const element = window.document.createElement('div');
+  const sidebar = createHerdrSidebar(element, { ...noActions, folders: () => ['D:/dev/billing', '/home/ann/notes', 'D:/dev/shop'] }, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.newButton.click();
+  await settled();
+  const folder = element.querySelector('.herdr-new-folder');
+  const name = element.querySelector('.herdr-new-name');
+  assert.ok(folder instanceof window.HTMLInputElement && name instanceof window.HTMLInputElement);
+  const offered = () => [...element.querySelectorAll('.herdr-new-folders button:not([hidden])')].map((one) => one.textContent);
+
+  const all = offered();
+  folder.value = 'd:\\DEV';
+  folder.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const narrowed = offered();
+  [...element.querySelectorAll('.herdr-new-folders button')].find((one) => one.textContent === 'D:/dev/shop')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+  assert.deepEqual(
+    { all, narrowed, picked: { folder: folder.value, name: name.value }, after: offered() },
+    { all: ['D:/dev/billing', '/home/ann/notes', 'D:/dev/shop'], narrowed: ['D:/dev/billing', 'D:/dev/shop'], picked: { folder: 'D:/dev/shop', name: 'shop' }, after: [] },
+  );
+});
+
+// The folders worked in are read again as the box changes: those the page learns of while the form is open — the
+// history of sessions come late — are offered too
+test('herdrSidebar_Should_OfferFoldersWorkedIn_AsThePageLearnsOfThem', async () => {
+  /** @type {readonly string[]} */
+  let known = [];
+  const element = window.document.createElement('div');
+  const sidebar = createHerdrSidebar(element, { ...noActions, folders: () => known }, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.newButton.click();
+  await settled();
+  const folder = element.querySelector('.herdr-new-folder');
+  assert.ok(folder instanceof window.HTMLInputElement);
+
+  known = ['D:/dev/shop', 'D:/dev/billing'];
+  folder.value = 'shop';
+  folder.dispatchEvent(new window.Event('input', { bubbles: true }));
+
+  assert.deepEqual([...element.querySelectorAll('.herdr-new-folders button')].map((one) => one.textContent), ['D:/dev/shop']);
+});
+
+// The folders worked in that are gone from the disk — moved, deleted — are not offered: the viewer is asked which of
+// them are there as the form opens, and they are offered once it has told — a list shifting under a finger as they
+// went would have the wrong one tapped
+test('herdrSidebar_Should_OfferOnlyFoldersWorkedInStillOnDisk', async () => {
+  /** @type {(readonly string[])[]} */
+  const asked = [];
+  const element = window.document.createElement('div');
+  const sidebar = createHerdrSidebar(element, {
+    ...noActions,
+    folders: () => ['D:/dev/shop', 'D:/old/billing', 'D:/dev/notes'],
+    foldersThere: async (folders) => {
+      asked.push(folders);
+      return ['D:/dev/shop', 'D:/dev/notes'];
+    },
+  }, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.newButton.click();
+  const offered = () => [...element.querySelectorAll('.herdr-new-folders button')].map((one) => one.textContent);
+
+  const untold = offered();
+  await settled();
+
+  assert.deepEqual(
+    { asked, untold, told: offered() },
+    { asked: [['D:/dev/shop', 'D:/old/billing', 'D:/dev/notes']], untold: [], told: ['D:/dev/shop', 'D:/dev/notes'] },
+  );
+});
+
+// The viewer out of reach cannot tell which of the folders worked in are there: they are all offered
+test('herdrSidebar_Should_OfferAllFoldersWorkedIn_WhenViewerCannotTellWhichAreThere', async () => {
+  const element = window.document.createElement('div');
+  const sidebar = createHerdrSidebar(element, { ...noActions, folders: () => ['D:/dev/shop', 'D:/old/billing'], foldersThere: async () => undefined }, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.newButton.click();
+  await settled();
+
+  assert.deepEqual([...element.querySelectorAll('.herdr-new-folders button')].map((one) => one.textContent), ['D:/dev/shop', 'D:/old/billing']);
+});
+
+// After the folders worked in, those found on the disk for what is typed are offered — as the viewer's computer writes
+// paths, its example in the empty box too; an answer for what was typed before, coming later, is dropped
+test('herdrSidebar_Should_OfferFoldersFoundOnDisk_AfterThoseWorkedIn', async () => {
+  /** @type {Map<string, (found: readonly string[]) => void>} */
+  const answers = new Map();
+  const element = window.document.createElement('div');
+  const sidebar = createHerdrSidebar(element, {
+    ...noActions,
+    separator: () => '\\',
+    folders: () => ['D:\\dev\\shop', 'D:\\dev\\billing'],
+    foldersOnDisk: (typed) => new Promise((answer) => void answers.set(typed, answer)),
+  }, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.newButton.click();
+  const folder = element.querySelector('.herdr-new-folder');
+  assert.ok(folder instanceof window.HTMLInputElement);
+  const offered = () => [...element.querySelectorAll('.herdr-new-folders button:not([hidden])')].map((one) => one.textContent);
+  /** @param {string} typed */
+  const type = (typed) => {
+    folder.value = typed;
+    folder.dispatchEvent(new window.Event('input', { bubbles: true }));
+  };
+
+  type('D:/dev/s');
+  type('D:/dev/sh');
+  answers.get('D:/dev/sh')?.(['D:\\dev\\Shop', 'D:\\dev\\shopping']);
+  await settled();
+  const found = offered();
+  answers.get('D:/dev/s')?.(['D:\\dev\\site']);
+  await settled();
+
+  assert.deepEqual(
+    { example: folder.placeholder, found, late: offered() },
+    { example: 'Folder: D:\\dev\\app or ~\\app', found: ['D:\\dev\\shop', 'D:\\dev\\shopping'], late: ['D:\\dev\\shop', 'D:\\dev\\shopping'] },
+  );
+});
+
+/**
+ * The new workspace's form, opened: its name and folder boxes, and choosing a folder as the page does — typed, or picked
+ * from those offered.
+ */
+function newWorkspaceForm() {
+  const element = window.document.createElement('div');
+  const sidebar = createHerdrSidebar(element, noActions, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.newButton.click();
+  const name = element.querySelector('.herdr-new-name');
+  const folder = element.querySelector('.herdr-new-folder');
+  assert.ok(name instanceof window.HTMLInputElement && folder instanceof window.HTMLInputElement);
+  /** @param {HTMLInputElement} box @param {string} text */
+  const type = (box, text) => {
+    box.value = text;
+    box.dispatchEvent(new window.Event('input', { bubbles: true }));
+  };
+  return { name, choose: (/** @type {string} */ path) => type(folder, path), typeName: (/** @type {string} */ text) => type(name, text) };
+}
+
+// A new workspace given no name is named after its folder as the folder is chosen, however the path is written
+test('herdrSidebar_Should_NameNewWorkspaceAfterItsFolder_WhenNoNameIsGiven', () => {
+  const form = newWorkspaceForm();
+  const namedAfter = (/** @type {string} */ path) => {
+    form.choose(path);
+    return form.name.value;
+  };
+
+  assert.deepEqual([namedAfter('D:/dev/billing'), namedAfter('/home/ann/notes/'), namedAfter('D:\\dev\\shop')], ['billing', 'notes', 'shop']);
+});
+
+// A name typed for the new workspace stays as typed whatever folder is chosen; cleared, it follows the folder again
+test('herdrSidebar_Should_KeepNameTypedForNewWorkspace_WhenFolderIsChosen', () => {
+  const form = newWorkspaceForm();
+
+  form.typeName('review');
+  form.choose('D:/dev/billing');
+  const typed = form.name.value;
+  form.typeName('');
+  form.choose('D:/dev/shop');
+
+  assert.deepEqual({ typed, cleared: form.name.value }, { typed: 'review', cleared: 'shop' });
+});
+
+// An agent idle — its answer seen, or nothing done yet — has no drawing beside it; one at work has its robots
+test('herdrSidebar_Should_DrawNothing_ForIdleAgents', () => {
+  const element = window.document.createElement('div');
+  const working = { ...web, tabs: web.tabs.map((tab) => (tab.id === 'w2:t2' ? { ...tab, panes: tab.panes.map((one) => ({ ...one, status: /** @type {const} */ ('working') })) } : tab)) };
+
+  createHerdrSidebar(element, noActions, page.overlays).render({ herdr: true, workspaces: [working] }, undefined, '', new Map());
+
+  const drawn = [...element.querySelectorAll('.herdr-status')].map((lamp) => `${lamp.getAttribute('data-status')}: ${lamp.querySelector('svg') === null ? 'nothing' : 'drawn'}`);
+  assert.deepEqual(drawn, ['idle: nothing', 'working: drawn', 'idle: nothing', 'idle: nothing']);
+});
+
+// An agent that finished shows its answer ready — its workspace too — until it is seen
+test('herdrSidebar_Should_LightReadyAnswer_UntilSeen', () => {
+  const element = window.document.createElement('div');
+  const finished = { ...web, status: /** @type {const} */ ('done'), tabs: web.tabs.map((tab, index) => (index === 0 ? { ...tab, status: /** @type {const} */ ('done'), panes: tab.panes.map((one) => ({ ...one, status: /** @type {const} */ ('done') })) } : tab)) };
+  const sidebar = createHerdrSidebar(element, noActions, page.overlays);
+  const lamps = () => [...element.querySelectorAll('.herdr-status')].map((lamp) => lamp.getAttribute('data-status'));
+
+  sidebar.render({ herdr: true, workspaces: [finished] }, undefined, '', new Map());
+  const unseen = lamps();
+  sidebar.render({ herdr: true, workspaces: [finished] }, undefined, '', new Map([['w2:p1', 5]]));
+
+  assert.deepEqual({ unseen, seen: lamps() }, { unseen: ['ready', 'ready', 'idle', 'idle'], seen: ['idle', 'idle', 'idle', 'idle'] });
+});
+
+// An agent at work shows its robots' story, not a lamp
+test('herdrSidebar_Should_ShowRobotsStoryAtWork', () => {
+  const element = window.document.createElement('div');
+  const busy = { ...web, tabs: web.tabs.map((tab, index) => (index === 1 ? { ...tab, panes: tab.panes.map((one) => ({ ...one, status: /** @type {const} */ ('working') })) } : tab)) };
+
+  createHerdrSidebar(element, noActions, page.overlays).render({ herdr: true, workspaces: [busy] }, undefined, '', new Map());
+
+  assert.deepEqual(
+    [...element.querySelectorAll('.herdr-tabs .herdr-status')].map((lamp) => `${lamp.getAttribute('data-status')}:${lamp.querySelector('svg.robots') === null ? 'lamp' : 'robot'}`),
+    ['working:robot', 'idle:lamp', 'idle:lamp'],
+  );
+});
+
+// The tab switcher's row is the list's own: its session's title, its workspace's colour, and its robots going on with
+// their story from where the list's are — not from the start, as a row drawn anew would
+test('herdrSidebar_Should_DrawSwitcherRow_WithRobotsGoingOnFromList', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const element = window.document.createElement('div');
+  const [first, second, third] = web.tabs;
+  assert.ok(first !== undefined && second !== undefined && third !== undefined);
+  const atWork = { ...second, panes: second.panes.map((one) => ({ ...one, status: /** @type {const} */ ('working') })) };
+  const busy = { ...web, tabs: [first, atWork, third] };
+  const pane = atWork.panes[0];
+  assert.ok(pane !== undefined);
+  const sidebar = createHerdrSidebar(element, noActions, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [busy] }, undefined, '', new Map());
+  t.mock.timers.tick(4000);
+
+  const row = sidebar.rowOf({ workspace: busy, tab: atWork, pane }, new Map());
+
+  const robots = row.querySelector('svg.robots');
+  assert.deepEqual(
+    { title: row.querySelector('.herdr-tab-title')?.textContent, tinted: row.classList.contains('tinted'), elapsed: robots instanceof window.SVGElement ? robots.style.getPropertyValue('--elapsed') : undefined },
+    { title: 'Upgrade to Node 24', tinted: true, elapsed: '4000ms' },
+  );
+});
+
+// A workspace's agents at work all show its story — the workspace's own, by its name — so a session tells its project
+test('herdrSidebar_Should_ShowWorkspacesOwnStoryForEachOfItsAgents', () => {
+  const element = window.document.createElement('div');
+  const busy = { ...web, status: /** @type {const} */ ('working'), tabs: web.tabs.map((tab) => ({ ...tab, status: /** @type {const} */ ('working'), panes: tab.panes.map((one) => ({ ...one, status: /** @type {const} */ ('working') })) })) };
+
+  createHerdrSidebar(element, noActions, page.overlays).render({ herdr: true, workspaces: [busy] }, undefined, '', new Map());
+
+  const stories = [...element.querySelectorAll('svg.robots')].map((robots) => [...robots.classList].find((name) => name.startsWith('story-')));
+  assert.deepEqual({ count: stories.length, distinct: [...new Set(stories)].length }, { count: 4, distinct: 1 });
+});
+
+// An agent that finished, its answer not seen, shows a robot at rest rather than a lamp
+// The sessions' order is chosen at the head of their list: their lamps lit first, or the latest change first alone —
+// the button names the order shown; a press goes to the other, and the list follows it at once
+test('herdrSidebar_Should_SwitchSessionsOrder_BetweenLampsFirstAndLatestChangeFirst', () => {
+  /** @type {import('../public/model/herdr.js').SessionOrder} */
+  let order = 'lamps';
+  /** @type {string[]} */
+  const chosen = [];
+  const element = window.document.createElement('div');
+  const finished = { ...web, tabs: web.tabs.map((tab, index) => (index === 0 ? { ...tab, panes: tab.panes.map((one) => ({ ...one, status: /** @type {const} */ ('done') })) } : tab)) };
+  const sidebar = createHerdrSidebar(element, {
+    ...noActions,
+    sessionOrder: {
+      value: () => order,
+      choose: (next) => {
+        chosen.push(next);
+        order = next;
+      },
+    },
+  }, page.overlays);
+  const shown = () => ({ order: element.querySelector('.herdr-order')?.textContent, lamps: [...element.querySelectorAll('.herdr-tabs .herdr-status')].map((lamp) => lamp.getAttribute('data-status')) });
+
+  sidebar.render({ herdr: true, workspaces: [finished] }, undefined, '', new Map());
+  const lampsFirst = shown();
+  element.querySelector('.herdr-order')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+  assert.deepEqual(
+    { lampsFirst, latestFirst: shown(), chosen },
+    {
+      lampsFirst: { order: 'Lamps first', lamps: ['ready', 'idle', 'idle'] },
+      latestFirst: { order: 'Latest first', lamps: ['idle', 'ready', 'idle'] },
+      chosen: ['activity'],
+    },
+  );
+});
+
+test('herdrSidebar_Should_ShowRobotAtRest_WhenAnswerIsReady', () => {
+  const element = window.document.createElement('div');
+  const finished = { ...web, tabs: web.tabs.map((tab, index) => (index === 0 ? { ...tab, panes: tab.panes.map((one) => ({ ...one, status: /** @type {const} */ ('done') })) } : tab)) };
+
+  createHerdrSidebar(element, noActions, page.overlays).render({ herdr: true, workspaces: [finished] }, undefined, '', new Map());
+
+  assert.deepEqual(
+    [...element.querySelectorAll('.herdr-tabs .herdr-status')].map((lamp) => `${lamp.getAttribute('data-status')}:${lamp.querySelector('svg.rests') === null ? 'lamp' : 'rest'}`),
+    ['ready:rest', 'idle:lamp', 'idle:lamp'],
+  );
+});
+
+// A finished agent's face has its workspace's joke beside it, by the workspace's number: the second's is a joint
+test('herdrSidebar_Should_ShowWorkspacesJokeBesideFaceAtRest', () => {
+  const element = window.document.createElement('div');
+  /** @param {import('../public/model/herdr.js').HerdrWorkspace} workspace */
+  const done = (workspace) => ({ ...workspace, status: /** @type {const} */ ('done'), tabs: workspace.tabs.map((tab) => ({ ...tab, status: /** @type {const} */ ('done'), panes: tab.panes.map((one) => ({ ...one, status: /** @type {const} */ ('done') })) })) });
+  const fourth = { ...web, id: 'w4', number: 4, label: 'api', tabs: web.tabs.map((tab) => ({ ...tab, id: tab.id.replace('w2', 'w4'), panes: tab.panes.map((one) => ({ ...one, id: one.id.replace('w2', 'w4'), session: undefined })) })) };
+
+  createHerdrSidebar(element, noActions, page.overlays).render({ herdr: true, workspaces: [done(web), done(fourth)] }, undefined, '', new Map());
+
+  const jokes = [...element.querySelectorAll('.herdr-workspace svg.rests')].map((face) => [...face.classList].find((name) => name.startsWith('joke-')));
+  assert.deepEqual(jokes, ['joke-joint', 'joke-popper']);
+});
+
+// A workspace's icon is shown left of its name — the name without the emoji its user put ahead of it — and left of each
+// session of it
+test('herdrSidebar_Should_ShowWorkspacesIcon_LeftOfItsNameAndOfItsSessions', () => {
+  const element = window.document.createElement('div');
+
+  createHerdrSidebar(element, noActions, page.overlays).render({ herdr: true, workspaces: [{ ...web, label: '🦊 web', icon: '🦊' }] }, undefined, '', new Map());
+
+  assert.deepEqual(
+    {
+      workspace: [...(element.querySelector('.herdr-workspace')?.children ?? [])].slice(0, 3).map((part) => part.textContent),
+      sessions: [...element.querySelectorAll('.herdr-tab')].map((row) => row.firstElementChild?.textContent),
+      where: element.querySelector('.herdr-tab-where')?.textContent?.split(' · ')[0],
+    },
+    { workspace: ['2', '🦊', 'web'], sessions: ['🦊', '🦊', '🦊'], where: 'web' },
+  );
+});
+
+// A workspace's icon is picked by hand as it is named: kept ahead of its name in herdr
+test('herdrSidebar_Should_PickWorkspacesIconByHand_AsItIsNamed', async () => {
+  const { element, sidebar, changes } = changingSidebar();
+  sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+
+  clickOn(element, '.herdr-workspace.selected');
+  pressIn(element, '.herdr-row-rename');
+  pressIn(element, '.herdr-icon-picker > button');
+  pressIn(element, '.herdr-icon-at-hand > button');
+  nameIn(element, 'shop');
+  await new Promise((done) => setTimeout(done, 0));
+
+  assert.deepEqual(changes, [['rename workspace', 'w2', `${workspaceIcons[0]} shop`]]);
+});
+
+// A click on the open workspace's icon — a second click, the first opened it — opens the icon picker at once, no naming
+// first, the page staying where it is; the icon picked there is the workspace's: an emoji goes ahead of its name in herdr
+test('herdrSidebar_Should_PickOpenWorkspacesIcon_FromClickOnIt', async () => {
+  const { element, sidebar, changes } = changingSidebar();
+  sidebar.render({ herdr: true, workspaces: [webWithIcon] }, undefined, '', new Map());
+  const first = { stays: clickOn(element, '.herdr-workspace .workspace-icon'), picker: shownIn(window.document, '.herdr-icon-palette') };
+  sidebar.render({ herdr: true, workspaces: [webWithIcon] }, { kind: 'session', id: 's1' }, '', new Map());
+
+  const stays = clickOn(element, '.herdr-workspace.selected .workspace-icon');
+  pressIn(window.document.body, '.herdr-icon-at-hand > button');
+  await new Promise((done) => setTimeout(done, 0));
+
+  assert.deepEqual({ first, stays, changes }, { first: { stays: false, picker: false }, stays: true, changes: [['rename workspace', 'w2', '🦊 web']] });
+});
+
+// The icons opened from a workspace's icon go away on Escape or on a press elsewhere, the workspace as it was; a press in
+// them — a search being typed — keeps them
+test('herdrSidebar_Should_PutIconsOpenedFromWorkspacesIconAway_OnEscapeOrPressElsewhere', () => {
+  const { element, sidebar, changes } = changingSidebar();
+  sidebar.render({ herdr: true, workspaces: [webWithIcon] }, { kind: 'session', id: 's1' }, '', new Map());
+  const opened = () => shownIn(window.document, '.herdr-icon-palette');
+
+  clickOn(element, '.herdr-workspace.selected .workspace-icon');
+  // the keys go to them
+  const focus = window.document.querySelector('.herdr-icon-palette')?.contains(window.document.activeElement);
+  const escaped = escapes(1, () => ({ opened: opened() }));
+  clickOn(element, '.herdr-workspace.selected .workspace-icon');
+  page.press(window.document.querySelector('.herdr-icon-at-hand'));
+  const afterPressIn = opened();
+  page.press(window.document.body);
+
+  assert.deepEqual(
+    { focus, escaped, afterPressIn, afterPressElsewhere: opened(), changes },
+    { focus: true, escaped: { seen: [{ opened: false }], leftToPage: 0 }, afterPressIn: true, afterPressElsewhere: false, changes: [] },
+  );
+});
+
+// Lamps at work waver each in its own time — its own pace and moment, the same for it each time it is drawn — not all
+// at once
+test('herdrSidebar_Should_GiveEachLampAtWorkItsOwnTime', () => {
+  const element = window.document.createElement('div');
+  const working = { ...web, tabs: web.tabs.map((tab) => ({ ...tab, panes: tab.panes.map((one) => ({ ...one, status: /** @type {const} */ ('working') })) })) };
+  const sidebar = createHerdrSidebar(element, noActions, page.overlays);
+  /** @returns {string[]} */
+  const times = () => [...element.querySelectorAll('.herdr-tab .herdr-status[data-status="working"]')].map((lamp) => (lamp instanceof window.HTMLElement ? `${lamp.style.getPropertyValue('--waver-delay')} ${lamp.style.getPropertyValue('--waver-duration')}` : ''));
+
+  sidebar.render({ herdr: true, workspaces: [working] }, undefined, '', new Map());
+  const first = times();
+  sidebar.render({ herdr: true, workspaces: [working] }, undefined, 'x', new Map());
+  sidebar.render({ herdr: true, workspaces: [working] }, undefined, '', new Map());
+
+  assert.deepEqual({ distinct: new Set(first).size, again: times(), set: first.every((time) => /^-[\d.]+s [\d.]+s$/.test(time)) }, { distinct: 3, again: first, set: true });
+});
+
+// A workspace's icon from Lucide is drawn from Lucide's sprite, in its colour
+test('herdrSidebar_Should_DrawWorkspacesLucideIcon_InItsColour', () => {
+  const element = window.document.createElement('div');
+
+  createHerdrSidebar(element, noActions, page.overlays).render({ herdr: true, workspaces: [{ ...web, icon: 'lucide:wallet@green' }] }, undefined, '', new Map());
+
+  const drawn = element.querySelector('.herdr-workspace .workspace-icon svg.lucide-icon');
+  assert.deepEqual({ use: drawn?.querySelector('use')?.getAttribute('href'), color: drawn?.getAttribute('data-color') }, { use: '#lucide-wallet', color: 'green' });
+});
+
+// One of Lucide's icons is picked for a workspace as it is named, found by its words — "finance" finds a wallet — and
+// kept for it by the viewer: herdr's name of it holds no emoji then
+test('herdrSidebar_Should_PickLucideIconForWorkspace_FoundByItsWords', async () => {
+  const { element, sidebar, changes } = changingSidebar();
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+  sidebar.render({ herdr: true, workspaces: [{ ...web, label: '🦊 web', icon: '🦊' }] }, { kind: 'session', id: 's1' }, '', new Map());
+
+  clickOn(element, '.herdr-workspace.selected');
+  pressIn(element, '.herdr-row-rename');
+  pressIn(element, '.herdr-icon-picker > button');
+  pressIn(element, '.herdr-icon-tab[data-tab="icons"]');
+  await settle();
+  const search = element.querySelector('.herdr-icon-search');
+  assert.ok(search instanceof window.HTMLInputElement);
+  search.value = 'finance';
+  search.dispatchEvent(new window.Event('input', { bubbles: true }));
+  const found = [...element.querySelectorAll('.herdr-icon-grid > button')].filter((one) => !one.hasAttribute('hidden')).map((one) => one.getAttribute('data-name'));
+  pressIn(element, '.herdr-icon-grid > button:not([hidden])');
+  nameIn(element, 'shop');
+  await settle();
+
+  assert.deepEqual({ found, changes }, { found: ['wallet', 'coins'], changes: [['rename workspace', 'w2', 'shop'], ['icon', 'w2', 'lucide:wallet']] });
+});
+
+// The open session idle — its agent not at work, its answer seen — is hidden from the list from its buttons, shown on a
+// second click, until its agent changes state; one at work has none to hide it
+test('herdrSidebar_Should_HideOpenIdleSession_FromItsButtons', async () => {
+  const { element, sidebar, changes } = changingSidebar();
+  const working = { ...web, tabs: web.tabs.map((tab) => (tab.id === 'w2:t2' ? { ...tab, panes: tab.panes.map((one) => ({ ...one, status: /** @type {const} */ ('working') })) } : tab)) };
+  sidebar.render({ herdr: true, workspaces: [working] }, { kind: 'session', id: 's1' }, '', new Map());
+
+  clickOn(element, '.herdr-tab.selected');
+  pressIn(element, '.herdr-row-hide');
+  await new Promise((done) => setTimeout(done, 0));
+  sidebar.render({ herdr: true, workspaces: [working] }, { kind: 'pane', id: 'w2:p2' }, '', new Map());
+  clickOn(element, '.herdr-tab.selected');
+  const atWork = element.querySelector('.herdr-row-hide') !== null;
+
+  assert.deepEqual({ changes, atWork }, { changes: [['hide', 'w2:p1']], atWork: false });
+});
+
+/** The workspace shop: one tab, its session idle. */
+const shop = {
+  id: 'w3',
+  number: 3,
+  label: 'shop',
+  status: /** @type {const} */ ('idle'),
+  activeTab: 'w3:t1',
+  tabs: [{ id: 'w3:t1', number: 1, label: 'cart', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: 'w3:p1', session: 's9', activity: 2 })] }],
+};
+
+// The open workspace is hidden from the list from its buttons, shown on a second click, and stays open: the list's end
+// tells how many are hidden, its press shows them under it, dimmed, and a hidden one's buttons show it in the list again
+test('herdrSidebar_Should_HideOpenWorkspace_AndShowHiddenOnesUnderListsEnd', async () => {
+  const { element, sidebar, changes } = changingSidebar();
+  const settle = () => new Promise((done) => setTimeout(done, 0));
+  const names = () => [...element.querySelectorAll('.herdr-workspace')].map((row) => `${row.querySelector('.herdr-name')?.textContent}${row.classList.contains('herdr-workspace-hidden') ? ' (hidden)' : ''}`);
+  sidebar.render({ herdr: true, workspaces: [web, shop] }, { kind: 'session', id: 's1' }, '', new Map());
+  const noneHidden = element.querySelector('.herdr-workspaces-hidden') === null;
+
+  clickOn(element, '.herdr-workspace.selected');
+  pressIn(element, '.herdr-row-hide');
+  await settle();
+  sidebar.render({ herdr: true, workspaces: [{ ...web, hidden: /** @type {const} */ (true) }, shop] }, { kind: 'session', id: 's1' }, '', new Map());
+  const listed = names();
+  const told = element.querySelector('.herdr-workspaces-hidden')?.textContent;
+  pressIn(element, '.herdr-workspaces-hidden');
+  const opened = names();
+  clickOn(element, '.herdr-workspace.selected');
+  pressIn(element, '.herdr-row-show');
+  await settle();
+
+  assert.deepEqual({ noneHidden, listed, told, opened, changes }, { noneHidden: true, listed: ['shop'], told: '1 hidden', opened: ['shop', 'web (hidden)'], changes: [['hide workspace', 'w2'], ['show workspace', 'w2']] });
+});
+
+// The sessions hidden are left out of the list; its head tells how many, and its button shows them again
+test('herdrSidebar_Should_LeaveHiddenSessionsOut_And_ShowThemAgainFromListsHead', async () => {
+  const { element, sidebar, changes } = changingSidebar();
+  const noneHidden = element.querySelector('.herdr-hidden-show') === null;
+  const hiding = { ...web, tabs: web.tabs.map((tab) => (tab.id === 'w2:t3' ? { ...tab, panes: tab.panes.map((one) => ({ ...one, hidden: /** @type {const} */ (true) })) } : tab)) };
+  sidebar.render({ herdr: true, workspaces: [hiding] }, undefined, '', new Map());
+
+  const listed = [...element.querySelectorAll('.herdr-tab')].map((row) => row.getAttribute('href'));
+  const shown = element.querySelector('.herdr-hidden-show')?.textContent;
+  pressIn(element, '.herdr-hidden-show');
+  await new Promise((done) => setTimeout(done, 0));
+
+  assert.deepEqual({ noneHidden, listed, shown, changes }, { noneHidden: true, listed: ['#/pane/w2:p2', '#/s1'], shown: '1 hidden', changes: [['show hidden']] });
+});
+
+// A session's row in the sidebar dragged onto another workspace takes its tab there; the sessions stay in their order,
+// no place among them marked while it is over them
+test('herdrSidebar_Should_MoveSessionsTabDraggedOntoAnotherWorkspace', async () => {
+  const element = window.document.createElement('div');
+  window.document.body.append(element);
+  /** @type {string[][]} */
+  const moved = [];
+  const recipes = { ...web, id: 'w3', number: 3, label: 'recipes', activeTab: 'w3:t1', tabs: [{ id: 'w3:t1', number: 1, label: 'soups', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: 'w3:p1', session: 's9' })] }] };
+  /** @type {HTMLElement | undefined} */
+  let target;
+  const sidebar = createHerdrSidebar(element, {
+    ...noActions,
+    moveToWorkspace: async (tab, workspace) => {
+      moved.push([tab, workspace]);
+      return { ok: true };
+    },
+    elementAt: (x) => (x >= 2000 ? target : undefined),
+  }, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web, recipes] }, undefined, '', new Map());
+  const recipesRow = element.querySelector('.herdr-workspace[data-workspace="w3"]');
+  assert.ok(recipesRow instanceof window.HTMLElement, 'no row for recipes');
+  target = recipesRow;
+  const row = [...element.querySelectorAll('.herdr-tabs .herdr-tab')].find((one) => one.textContent?.includes('Fix the flaky checkout test'));
+  assert.ok(row instanceof window.HTMLElement, 'no row for the session');
+  const pointer = (/** @type {string} */ type, /** @type {EventTarget} */ at, /** @type {number} */ x) => at.dispatchEvent(new window.PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 10, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+  const order = () => [...element.querySelectorAll('.herdr-tabs .herdr-tab')].map((one) => one.querySelector('.herdr-tab-title')?.textContent);
+  const before = order();
+
+  pointer('pointerdown', row, 50);
+  pointer('pointermove', window, 70);
+  const marked = element.querySelector('.drop-before, .drop-after') !== null;
+  pointer('pointermove', window, 2100);
+  const lit = recipesRow.classList.contains('drop-into');
+  pointer('pointerup', window, 2100);
+  await settled();
+
+  assert.deepEqual({ marked, lit, moved, order: order() }, { marked: false, lit: true, moved: [['w2:t1', 'w3']], order: before });
+});
+
+// Another session opened: the rows stay as they are — their robots go on — only which one is open moves, and its
+// workspace's row goes to its tab, the one opened there last
+test('herdrSidebar_Should_MoveWhatIsOpen_AndTabItsWorkspaceGoesTo_KeepingRowsAsTheyAre', () => {
+  const element = window.document.createElement('div');
+  /** @type {import('../public/model/herdr.js').Opened} */
+  let opened = { kind: 'session', id: 's1' };
+  const sidebar = createHerdrSidebar(element, { ...noActions, recentTabs: () => [opened] }, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, opened, '', new Map());
+  const rowsBefore = [...element.querySelectorAll('.herdr-workspace, .herdr-tab')];
+
+  opened = { kind: 'session', id: 's3' };
+  sidebar.render({ herdr: true, workspaces: [web] }, opened, '', new Map());
+  const rowsAfter = [...element.querySelectorAll('.herdr-workspace, .herdr-tab')];
+
+  assert.deepEqual(
+    { same: rowsAfter.length === rowsBefore.length && rowsAfter.every((row, at) => row === rowsBefore[at]), open: rowsAfter.filter((row) => row.classList.contains('selected')).map((row) => row.getAttribute('href')) },
+    { same: true, open: ['#/s3', '#/s3'] },
+  );
+});
+
+test('The sidebar narrowed to a folder lists its workspaces, their status in it, and its sessions alone', () => {
+  const element = window.document.createElement('div');
+  const trips = { ...web, id: 'w8', number: 8, label: 'trips', tabs: [{ id: 'w8:t1', number: 1, label: 'may', status: /** @type {const} */ ('blocked'), outside: /** @type {const} */ (true), panes: [paneOf({ id: 'w8:p1', status: 'blocked', session: 's-may' })] }] };
+  createHerdrSidebar(element, { ...noActions, recentTabs: () => [{ kind: 'session', id: 's-b' }, { kind: 'session', id: 's-c' }] }, page.overlays).render({ herdr: true, workspaces: [{ ...narrowedShop, status: 'blocked' }, trips] }, undefined, '', new Map());
+
+  assert.deepEqual(
+    [...element.querySelectorAll('.herdr-workspace')].map((row) => [row.querySelector('.herdr-name')?.textContent, row.getAttribute('href'), row.querySelector('.herdr-status')?.getAttribute('data-status')]),
+    [['shop', '#/s-c', 'idle']],
+  );
+  assert.deepEqual([...element.querySelectorAll('.herdr-tab')].map((row) => row.getAttribute('href')), ['#/s-e', '#/s-c', '#/s-a']);
+  assert.match(element.querySelector('.herdr-tabs-head')?.textContent ?? '', /^Sessions · 3/);
+});
+
+// A workspace dragged in the sidebar goes to another place among them: the place told to herdr counts the ones left out of
+// the list too — hidden by their user, or with nothing in the folder the lists are narrowed to; the ones hidden, shown at
+// the list's end, are not dragged themselves
+test('A workspace dragged in the sidebar moves among all herdr has, those left out of the list counted', async () => {
+  const element = window.document.createElement('div');
+  window.document.body.append(element);
+  /** @type {[string, number][]} */
+  const moved = [];
+  const sidebar = createHerdrSidebar(element, { ...noActions, moveWorkspace: async (workspace, place) => { moved.push([workspace, place]); return { ok: true }; } }, page.overlays);
+  /** @param {string} id @param {Partial<import('../public/model/herdr.js').HerdrWorkspace>} [more] */
+  const workspace = (id, more = {}) => ({ ...web, id, label: id, tabs: [{ id: `${id}:t1`, number: 1, label: 'one', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: `${id}:p1` })] }], ...more });
+  sidebar.render({ herdr: true, workspaces: [workspace('a'), workspace('b', { hidden: true }), workspace('c'), workspace('d', { hidden: true })] }, undefined, '', new Map());
+  element.querySelector('.herdr-workspaces-hidden')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const rows = () => [...element.querySelectorAll('.herdr-workspace')].filter((row) => row instanceof window.HTMLElement);
+  assert.deepEqual(rows().map((row) => row.dataset.workspace), ['a', 'c', 'b', 'd']);
+  /** Drags a row to a height, each row 30px tall, one under another. @param {string} id @param {number} to */
+  const drag = async (id, to) => {
+    rows().forEach((row, at) => Object.defineProperty(row, 'getBoundingClientRect', { value: () => ({ top: 30 * at, height: 30, bottom: 30 * at + 30, left: 0, right: 200, width: 200 }), configurable: true }));
+    const at = rows().findIndex((row) => row.dataset.workspace === id);
+    /** @param {string} type @param {EventTarget | undefined} on @param {number} y */
+    const pointer = (type, on, y) => on?.dispatchEvent(new window.PointerEvent(type, { bubbles: true, cancelable: true, clientX: 50, clientY: y, button: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    pointer('pointerdown', rows()[at], 30 * at + 5);
+    pointer('pointermove', window, (30 * at + 5 + to) / 2);
+    pointer('pointermove', window, to);
+    pointer('pointerup', window, to);
+    await settled();
+  };
+
+  await drag('a', 200);
+  await drag('c', 2);
+  await drag('b', 2);
+
+  element.remove();
+  assert.deepEqual(moved, [['a', 3], ['c', 0]]);
+});
+
+test('The workspaces stand in the sidebar by their groups, each under its name', () => {
+  assert.deepEqual(groupedSidebar().names(), ['[Home]', 'trips', '[Work]', 'api', 'web', '[No group]', 'notes']);
+});
+
+// The workspaces in no group are one more group here. Shown alone, a group has nothing to be hidden from: its button
+// brings the others back
+test("A group is shown alone from its head, and the others again by the same button", () => {
+  const { element, names, pressOn, shown } = groupedSidebar();
+  pressOn('[Work]', '.herdr-group-only');
+  assert.deepEqual([names(), shown()], [['[Work]', 'api', 'web'], { kind: 'only', group: 'Work' }]);
+  assert.deepEqual([element.querySelector('.herdr-group-only')?.getAttribute('aria-pressed'), element.querySelector('.herdr-group-hide')], ['true', null]);
+
+  pressOn('[Work]', '.herdr-group-only');
+  assert.deepEqual([names().length, shown()], [7, { kind: 'all' }]);
+
+  pressOn('[No group]', '.herdr-group-only');
+  assert.deepEqual(names(), ['[No group]', 'notes']);
+});
+
+test('Groups are hidden from their heads, one after another', () => {
+  const { changes, names, pressOn, shown } = groupedSidebar();
+  pressOn('[Home]', '.herdr-group-hide');
+  assert.deepEqual(names(), ['[Work]', 'api', 'web', '[No group]', 'notes']);
+  pressOn('[No group]', '.herdr-group-hide');
+  assert.deepEqual([names(), shown()], [['[Work]', 'api', 'web'], { kind: 'without', groups: ['Home', undefined] }]);
+  assert.deepEqual(changes, [], 'herdr and the groups themselves stay as they are');
+});
+
+// The open workspace's buttons, shown by a second click, have one for its group: the groups there are, a new one named, or
+// none; Escape puts the choice away with nothing changed
+test('A workspace is put in a group from its row, in one there is, in a new one or in none', async () => {
+  const { element, changes, draw, type } = groupedSidebar();
+  const choices = () => [...element.querySelectorAll('.herdr-group-choice')].map((one) => `${one.textContent}${one.getAttribute('aria-pressed') === 'true' ? ' (now)' : ''}`);
+  const open = () => {
+    draw('api:p1');
+    clickOn(element, '.herdr-workspace.selected');
+    pressIn(element, '.herdr-row-group');
+  };
+
+  open();
+  assert.deepEqual(choices(), ['Home', 'Work (now)', 'No group']);
+  pressIn(element, '.herdr-group-choice');
+  await settled();
+  assert.equal(element.querySelector('.herdr-group-pick'), null);
+  open();
+  pressIn(element, '.herdr-group-choice:last-of-type');
+  await settled();
+  open();
+  await type('.herdr-group-new', 'Side projects', 'Enter');
+  open();
+  await type('.herdr-group-new', 'Not this', 'Escape');
+
+  assert.equal(element.querySelector('.herdr-group-pick'), null);
+  assert.deepEqual(changes, [['group', 'api', 'Home'], ['group', 'api', undefined], ['group', 'api', 'Side projects']]);
+});
+
+test("A group's name pressed is renamed in place", async () => {
+  const { element, changes, names, type } = groupedSidebar();
+  pressIn(element, '.herdr-group-label');
+  await type('.herdr-group-name', 'House', 'Enter');
+  pressIn(element, '.herdr-group-label');
+  await type('.herdr-group-name', 'Other', 'Escape');
+  assert.deepEqual([changes, names()], [[['rename group', 'Home', 'House']], ['[Home]', 'trips', '[Work]', 'api', 'web', '[No group]', 'notes']]);
+});
+
+// herdr's order: api, notes, trips, web. A workspace let go under a group's name joins the group, and stands in herdr
+// beside its neighbour there; let go in its own group it only moves; a group's name takes its group along, the head of
+// those in none stays
+test('Dragging puts a workspace in the group it is let go in, and moves a group by its name', async () => {
+  const { changes, drag } = groupedSidebar();
+  await drag('notes', 'trips');
+  await drag('web', 'api');
+  await drag('trips', 'notes');
+  await drag('[No group]', '[Home]');
+  await drag('[Work]', '[Home]');
+  await drag('[Home]');
+
+  assert.deepEqual(changes, [
+    ['group', 'notes', 'Home'],
+    ['move', 'web', 0],
+    ['move', 'trips', 1],
+    ['group', 'trips', undefined],
+    ['move group', 'Work', 'Home'],
+    ['move group', 'Home', undefined],
+  ]);
+});
+
+// Whatever is open in the sidebar's rows closes on one Escape, wherever the focus is, and the page has nothing left to do:
+// the agent at work goes on, a file open beside stays open. The focus goes back to the row, drawn anew by then
+for (const [what, steps] of /** @type {const} */ ([
+  ["the open row's buttons", ['.herdr-workspace.selected']],
+  ["the question whether to close a session's tab", ['.herdr-tab.selected', '.herdr-row-close']],
+  ["a workspace's name being typed", ['.herdr-workspace.selected', '.herdr-row-rename']],
+  ['the groups to put a workspace in', ['.herdr-workspace.selected', '.herdr-row-group']],
+])) {
+  test(`Escape closes ${what} in the sidebar and leaves the page as it is`, () => {
+    const { element, sidebar, changes } = changingSidebar();
+    sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+    const isOpen = () => element.querySelector('.herdr-row-actions, .herdr-row-name, .herdr-group-pick') !== null;
+    const open = () => {
+      for (const step of steps) page.press(element.querySelector(step));
+      return isOpen();
+    };
+
+    const opened = open();
+    const inIt = escapes(1, () => ({ open: isOpen(), focus: window.document.activeElement === element.querySelector(steps[0]) }));
+    open();
+    const before = page.agentStopped();
+    page.escape(window.document.body);
+
+    assert.deepEqual(
+      { opened, inIt, onPage: { open: isOpen(), leftToPage: page.agentStopped() - before }, changes },
+      { opened: true, inIt: { seen: [{ open: false, focus: true }], leftToPage: 0 }, onPage: { open: false, leftToPage: 0 }, changes: [] },
+    );
+  });
+}
+
+test("The open row's buttons go as another session is opened, whose Escape is its own", () => {
+  const { element, sidebar } = changingSidebar();
+  const open = (/** @type {string} */ id) => sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id }, '', new Map());
+  open('s1');
+  page.press(element.querySelector('.herdr-tab.selected'));
+  const before = page.agentStopped();
+
+  open('s3');
+  page.escape(window.document.body);
+
+  assert.deepEqual(
+    { buttons: element.querySelector('.herdr-row-actions'), open: [...element.querySelectorAll('.herdr-tab.selected')].map((row) => row.getAttribute('href')), leftToPage: page.agentStopped() - before },
+    { buttons: null, open: ['#/s3'], leftToPage: 1 },
+  );
+});
+
+// herdr is looked at every few seconds: with nothing new there the buttons stay
+test("herdr's news put the open row's buttons away without taking the focus from the page", () => {
+  const { element, sidebar } = changingSidebar();
+  const draw = (/** @type {string} */ label) => sidebar.render({ herdr: true, workspaces: [{ ...web, label }] }, { kind: 'session', id: 's1' }, '', new Map());
+  const areThere = () => element.querySelector('.herdr-row-actions') !== null;
+  draw('web');
+  page.press(element.querySelector('.herdr-tab.selected'));
+  page.press(window.document.body);
+
+  draw('web');
+  const withNothingNew = areThere();
+  draw('shop');
+
+  assert.deepEqual({ withNothingNew, withNews: areThere(), focus: window.document.activeElement === window.document.body }, { withNothingNew: true, withNews: false, focus: true });
+});
+
+// What a row offers is a word on the way, not a menu over the page: a press elsewhere leaves it. The groups to put it in are
+// a list as any other, and go
+test("A press elsewhere leaves the open row's buttons and what they ask, and puts away the groups", () => {
+  const { element, sidebar, changes } = changingSidebar();
+  sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+  const seen = (/** @type {string} */ selector) => element.querySelector(selector) !== null;
+  page.press(element.querySelector('.herdr-tab.selected'));
+  page.press(window.document.body);
+  const buttons = seen('.herdr-row-close');
+  page.press(element.querySelector('.herdr-row-close'));
+  page.press(window.document.body);
+  const question = seen('.herdr-row-confirm-close');
+  page.press(element.querySelector('.herdr-row-confirm-cancel'));
+  const kept = !seen('.herdr-row-dressed');
+  page.press(element.querySelector('.herdr-workspace.selected'));
+  page.press(element.querySelector('.herdr-row-group'));
+  const groups = seen('.herdr-group-pick');
+  page.press(window.document.body);
+
+  assert.deepEqual({ buttons, question, kept, groups, after: seen('.herdr-group-pick'), changes }, { buttons: true, question: true, kept: true, groups: true, after: false, changes: [] });
+});
+
+// The row's buttons are gone with the lists once one of them has done what it is for, or herdr's news have the lists drawn
+// anew under them: the focus was on them, and goes to the row in its place
+for (const [what, act] of /** @type {readonly [string, (row: { element: HTMLElement, news: () => void }) => void][]} */ ([
+  ['its agent is kept lit', ({ element }) => page.press(element.querySelector('.herdr-row-keep'))],
+  ['it is hidden', ({ element }) => page.press(element.querySelector('.herdr-row-hide'))],
+  ['its tab is closed', ({ element }) => ['.herdr-row-close', '.herdr-row-confirm-close'].forEach((button) => page.press(element.querySelector(button)))],
+  ['herdr has news', ({ element, news }) => {
+    const button = element.querySelector('.herdr-row-rename');
+    if (button instanceof window.HTMLElement) button.focus();
+    news();
+  }],
+])) {
+  test(`The focus goes from the open row's buttons to the row as ${what}`, async () => {
+    const { element, sidebar } = changingSidebar();
+    const draw = (/** @type {string} */ label) => sidebar.render({ herdr: true, workspaces: [{ ...web, label }] }, { kind: 'session', id: 's1' }, '', new Map());
+    draw('web');
+    page.press(element.querySelector('.herdr-tab.selected'));
+
+    act({ element, news: () => draw('shop') });
+    await settled();
+
+    const row = element.querySelector('.herdr-tab.selected');
+    assert.deepEqual({ buttons: element.querySelector('.herdr-row-actions'), focus: row !== null && window.document.activeElement === row }, { buttons: null, focus: true });
+  });
+}
+
+test('Escape closes the form of a new workspace and leaves the page as it is, a press elsewhere leaves the form', () => {
+  const { element, sidebar } = changingSidebar();
+  window.document.body.append(sidebar.newButton);
+  const now = () => ({ form: element.querySelector('.herdr-new-workspace') !== null, told: sidebar.newButton.getAttribute('aria-expanded') });
+
+  page.press(sidebar.newButton);
+  const escaped = escapes(1, now);
+  const focus = window.document.activeElement === sidebar.newButton;
+  page.press(sidebar.newButton);
+  page.press(window.document.body);
+  const pressedElsewhere = now();
+
+  const away = { seen: [{ form: false, told: 'false' }], leftToPage: 0 };
+  assert.deepEqual({ escaped, focus, pressedElsewhere, escapedThen: escapes(1, now) }, { escaped: away, focus: true, pressedElsewhere: { form: true, told: 'true' }, escapedThen: away });
+});
+
+test("Escape leaves a group's name as it was, and the page as it is", () => {
+  const { element, names } = groupedSidebar();
+  const before = names();
+
+  page.press(element.querySelector('.herdr-group-label'));
+  const typing = element.querySelector('.herdr-group-name') !== null;
+  const escaped = escapes(1, () => ({ typing: element.querySelector('.herdr-group-name') !== null, focus: window.document.activeElement === element.querySelector('.herdr-group-label') }));
+
+  assert.deepEqual({ typing, escaped, names: names() }, { typing: true, escaped: { seen: [{ typing: false, focus: true }], leftToPage: 0 }, names: before });
+});
+
+// The click that leaves a name has its list drawn anew on the way down, and goes on to a row, an icon or a group's name that
+// is no more: nothing opens from it, the next Escape is the page's, and the lists follow herdr again
+for (const [what, open, presses] of /** @type {const} */ ([
+  ["a session's name", ['.herdr-tab.selected', '.herdr-row-rename'], { "the open workspace's row": '.herdr-workspace.selected', 'its icon': '.herdr-workspace.selected .workspace-icon', "a group's name": '.herdr-group-label' }],
+  ["a workspace's name", ['.herdr-workspace.selected', '.herdr-row-rename'], { "the open session's row": '.herdr-tab.selected', "a group's name": '.herdr-group-label' }],
+  ["a group's name", ['.herdr-group-label'], { "the open workspace's row": '.herdr-workspace.selected', 'its icon': '.herdr-workspace.selected .workspace-icon', "another group's name": '.herdr-group-label' }],
+])) {
+  for (const [on, pressed] of Object.entries(presses)) {
+    test(`A press on ${on} leaves ${what}, and nothing opens`, () => {
+      const element = window.document.createElement('div');
+      window.document.body.append(element);
+      const sidebar = createHerdrSidebar(element, noActions, page.overlays);
+      const draw = (/** @type {string} */ label) => sidebar.render({ herdr: true, groups: ['Home', 'Work'], workspaces: [{ ...webWithIcon, label, group: 'Work' }, { ...web, id: 'w3', label: 'trips', tabs: [], group: 'Home' }] }, { kind: 'session', id: 's1' }, '', new Map());
+      draw('🐙 web');
+      for (const step of open) page.press(element.querySelector(step));
+      const naming = openOfHerdrs();
+      const before = page.agentStopped();
+
+      page.press(element.querySelector(pressed));
+      const left = openOfHerdrs();
+      page.escape(window.document.body);
+      draw('🐙 shop');
+
+      assert.deepEqual(
+        { naming, left, leftToPage: page.agentStopped() - before, follows: element.querySelector('.herdr-workspace.selected .herdr-name')?.textContent },
+        { naming: 1, left: 0, leftToPage: 1, follows: 'shop' },
+      );
+    });
+  }
+}
