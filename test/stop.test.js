@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { claudeBox } from '../server/dialog.js';
 import { driveStop } from '../server/stop.js';
 
 /**
@@ -23,6 +24,8 @@ function fakeClaude({ prompt, started, typed = '', stuck = false }) {
   return {
     state,
     terminal: {
+      pane: 'w1:p1',
+      box: claudeBox,
       read: async () => screen(),
       text: async () => true,
       wait: async () => undefined,

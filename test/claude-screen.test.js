@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inputBox, plainScreen, shownInBox } from '../server/claude-screen.js';
+import { inputBox, plainScreen, shownInBox, showsTranscript } from '../server/claude-screen.js';
 
 // Claude Code's prompt box is between two rules; browsing its prompt history it titles the top one — still its box,
 // not a menu over it
@@ -31,6 +31,15 @@ test('shownInBox_Should_TellThePartInView_OfADraftTallerThanTheBox', () => {
   const dialog = end.replace('⏵⏵ bypass permissions on', 'Enter to select · Esc to cancel');
 
   assert.deepEqual([end, start, dialog].map((screen) => [shownInBox(screen), inputBox(screen)]), [['water the beans and the tomatoes', undefined], ['first open the tap, then', undefined], [undefined, undefined]]);
+});
+
+// The view of the whole conversation is told by its last line, which opens with what Claude is at while it works; the same words
+// may stand in the conversation over the box
+test('showsTranscript_Should_KnowItsLastLine_AtRestAndAtWork', () => {
+  const footers = ['  Showing detailed transcript · ctrl+o to toggle · ? for shortcuts        verbose', '  working · Showing detailed transcript · ctrl+o to toggle · ? for shortcuts'];
+  const box = ['────────────────', '❯', '────────────────', '  ⏵⏵ auto mode on'];
+
+  assert.deepEqual([...footers.map((footer) => ['❯ hello', '', '────────────────', footer]), ['It says:', ...footers, ...box]].map((lines) => showsTranscript(lines.join('\n'))), [true, true, false]);
 });
 
 // An empty box shows a reply Claude Code suggests — dim, Tab takes it — which is not in the box until taken: read with

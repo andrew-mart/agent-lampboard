@@ -175,9 +175,9 @@ function claudeBox(text, name) {
  * @param {string} [start.box]
  * @param {readonly string[]} [start.queue]
  * @param {string} [start.name] - the session's, as /rename gives it one
- * @param {'box' | 'question' | 'models' | 'confirmation' | 'transcript'} [start.shows] - question: of its own, answered by the
- *   page; models: /model's picker; confirmation: /rewind's of the message; transcript: Ctrl+O's view of the conversation,
- *   which q closes, whatever it is typed in
+ * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript'} [start.shows] - question: of its own,
+ *   answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
+ *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in
  * @param {string} [start.stopped] - the prompt it puts back into its box when it is stopped
  * @param {Trouble} [start.trouble]
  */
@@ -202,7 +202,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   const asking = (question) => ['● Working on it', rule, question.words, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
   const screens = {
     box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(pasted ? '[Pasted text #1]' : box, name))],
-    transcript: () => ['❯ fix the flaky test', '', '● Fixed.', '', rule, '  Showing detailed transcript · ctrl+o to toggle · ? for shortcuts                          verbose'],
+    transcript: () => ['❯ fix the flaky test', '', '● Fixed.', '', rule, '  working · Showing detailed transcript · ctrl+o to toggle · ? for shortcuts'],
     question: () => asking(own),
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
     panel: () => ['● Working on it', '▔'.repeat(20), `    /btw ${aside}`, '      It is in src/config.ts.', '    ↑/↓ to scroll · c to copy · f to fork · Esc to close'],
@@ -255,7 +255,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
     },
     /** @param {string} key */
     transcript(key) {
-      if (key === 'ctrl+o') view = 'box';
+      if (key === 'ctrl+o' || key === 'esc') view = 'box';
     },
     /** @param {string} key */
     confirmation(key) {

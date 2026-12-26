@@ -6,7 +6,7 @@
 // panel left open in the terminal covers the prompt box: it is closed before the question is asked. A question asked
 // and not answered to the page — the viewer restarted, the network dropped — is read off its panel still open.
 import { settleOn, squash } from './agent-terminal.js';
-import { inputBox } from './claude-screen.js';
+import { inputBox, showsTranscript, shownInBox } from './claude-screen.js';
 import { enterCommand } from './prompt-box.js';
 
 /**
@@ -41,7 +41,7 @@ const maxScrolls = 1000;
 export async function driveBtw(terminal, question) {
   // the box takes one line: Enter in it would ask too early
   const asked = question.replace(/\s+/g, ' ').trim();
-  const screen = await withPanelClosed(terminal);
+  const screen = await withBoxUncovered(terminal);
   const box = screen === undefined ? undefined : inputBox(screen);
   if (box === undefined) return { ok: false, error: 'screen-unreadable' };
   // a draft typed in the terminal would run into the question
@@ -173,17 +173,25 @@ export function hasBtwPanel(screen) {
 }
 
 /**
- * The screen once a side panel left open over the prompt box — an answer read in the terminal, a side question the page
- * gave up on — is closed with Esc; with none open, Esc is not pressed: in the prompt box it would stop Claude's turn. A
- * prompt typed into the panel would be its keys (f forks, x clears its history), not a prompt.
+ * Whether something lies over the prompt box that Esc closes, and does no more than that: a side panel left open — an answer
+ * read in the terminal, a side question the page gave up on — or the view of the whole conversation, Ctrl+O's.
+ * @param {string} screen
+ */
+export function isBoxCovered(screen) {
+  return hasBtwPanel(screen) || showsTranscript(screen);
+}
+
+/**
+ * The screen once that is closed; with nothing of the kind there Esc is not pressed: in the prompt box it would stop Claude's
+ * turn. A prompt typed into the panel would be its keys (f forks, x clears its history), not a prompt.
  * @param {import('./agent-terminal.js').Terminal} terminal
  * @returns {Promise<string | undefined>}
  */
-export async function withPanelClosed(terminal) {
+export async function withBoxUncovered(terminal) {
   const screen = await terminal.read();
-  if (screen === undefined || !hasBtwPanel(screen)) return screen;
+  if (screen === undefined || !isBoxCovered(screen)) return screen;
   await terminal.keys('esc');
-  return (await settleOn(terminal, (next) => !hasBtwPanel(next) && inputBox(next) !== undefined)) ?? (await terminal.read());
+  return (await settleOn(terminal, (next) => !isBoxCovered(next) && shownInBox(next) !== undefined)) ?? (await terminal.read());
 }
 
 /**

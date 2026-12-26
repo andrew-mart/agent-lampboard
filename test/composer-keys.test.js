@@ -89,6 +89,11 @@ const inClaude = [
   }),
   claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering([{ key: '1' }]), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
   claude('stopped', { start: { stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2'], refused: ['send-failed', 'box-not-cleared'] }),
+  claude('stopped, a side question open', { start: { shows: 'panel', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
+  // the view of the whole conversation, Ctrl+O's, in the box's place, closes with Esc, as a side question's panel does
+  claude('stopped, the transcript open', { start: { shows: 'transcript', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
+  claude('a prompt, the transcript open', { start: { shows: 'transcript' }, command: (c) => c.send(session, 'Water the quince'), sent: ['esc', 'Water the quince', 'enter'], refused: ['asking', 'send-failed', 'send-failed'] }),
+  claude('a side question, the transcript open', { start: { shows: 'transcript' }, command: (c) => c.btw(session, 'where is the limit?'), sent: ['esc', '/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['screen-unreadable', 'not-asked', 'not-asked', 'ok, esc', 'ok'] }),
 ];
 
 const commands = [
@@ -346,19 +351,18 @@ test('A side question too long for a command is not sent as a prompt', async () 
   assert.deepEqual({ outcome, entered: terminal.sent.includes('enter'), left: terminal.box() }, { outcome: { ok: false, error: 'not-asked' }, entered: false, left: '' });
 });
 
-// Ctrl+O shows the whole conversation in the box's place, and has no use for a prompt's letters — but for a q, which closes it:
-// the letters after it would stand in the box. The words the conversation has already are not the ones typed, either
+// The view of the transcript has no use for a command's letters — but for a q, which closes it: the letters after it would stand
+// in the box. What does not close it first sends nothing there
 test('Nothing is typed into the view of the transcript', async () => {
-  const typing = inClaude.filter(({ name }) => !name.endsWith(': stopped'));
+  const typing = inClaude.filter(({ name }) => ['its queue taken back', 'a draft cleared', 'the model picker opened', 'rewound', 'an answer'].some((what) => name.endsWith(`: ${what}`)));
   const seen = await Promise.all(typing.map(async ({ name, command }) => {
     const terminal = simulatedClaude({ shows: 'transcript' });
     const outcome = await command(claudeIs('idle')(terminal));
     return { name, ok: outcome.ok, sent: terminal.sent };
   }));
-  const prompt = await claudeIs('busy')(simulatedClaude({ shows: 'transcript' })).send(session, 'Water the quince, then the beans and the peas');
 
   assert.deepEqual(seen, typing.map(({ name }) => ({ name, ok: false, sent: [] })));
-  assert.deepEqual(prompt, { ok: false, error: 'asking' });
+  assert.equal(typing.length, 5);
 });
 
 // A box drawn in a way the viewer does not know: the prompt typed stands on the screen, nothing is asked, and it is sent

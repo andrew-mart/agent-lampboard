@@ -15,8 +15,8 @@ const dialogKeys = /\benter to \w+|\besc to (?:cancel|close|go back)\b/i;
 const footerLines = 3;
 /** Lines run together: in a narrow terminal those keys break between two of their words. @param {readonly string[]} lines */
 const joined = (lines) => lines.map((line) => line.trim()).join(' ');
-/** Under the view of the whole conversation, Ctrl+O's, that takes the box's place. */
-const transcriptFooter = /^\s*Showing detailed transcript\b/;
+/** Under the view of the whole conversation, Ctrl+O's, that takes the box's place: what Claude is at before it, "working · ". */
+const transcriptFooter = /^\s*(?:\S[^·]* · )?Showing detailed transcript\b/;
 
 /**
  * The text in Claude Code's prompt box, its lines joined by spaces; undefined when the box is not on the screen (a menu

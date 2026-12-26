@@ -3,20 +3,28 @@
 // takes it back into its prompt box; the page takes it over from there and the box is emptied (the text stays in the
 // terminal's history).
 import { settleOn, squash } from './agent-terminal.js';
+import { isBoxCovered, withBoxUncovered } from './btw.js';
 import { inputBox } from './claude-screen.js';
 
 /**
- * @typedef {{ ok: true, prompt: string | undefined } | { ok: false, error: 'send-failed' | 'box-not-cleared' }} StopOutcome
+ * @typedef {{ ok: true, prompt: string | undefined } | { ok: false, error: 'asking' | 'send-failed' | 'box-not-cleared' }} StopOutcome
+ *   asking: something else would take the Esc
  */
 
 /**
- * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {import('./agent-terminal.js').AgentTerminal} terminal
  * @param {readonly string[]} sent — prompts the page typed into this terminal lately: the box shows a prompt wrapped at
  *   the terminal's width, where a wrap and a new line look the same, so the exact text comes from here
  * @returns {Promise<StopOutcome>}
  */
 export async function driveStop(terminal, sent) {
-  const before = await terminal.read();
+  let before = await terminal.read();
+  // what lies over the box takes an Esc of its own, and the turn goes on: it is closed first. What Claude Code may ask by then
+  // is left to be answered
+  if (before !== undefined && isBoxCovered(before)) {
+    before = await withBoxUncovered(terminal);
+    if (before === undefined || isBoxCovered(before) || terminal.box.asks(before)) return { ok: false, error: 'asking' };
+  }
   if (!(await terminal.keys('esc'))) return { ok: false, error: 'send-failed' };
   const box = before === undefined ? undefined : inputBox(before);
   // A dialog was open instead of the box: Esc answered it, nothing comes back.

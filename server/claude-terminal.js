@@ -1,7 +1,7 @@
 // @ts-check
 // Claude Code in a herdr pane, as the page drives it.
 import { settleOn } from './agent-terminal.js';
-import { driveBtw, hasBtwPanel, readBtw, withPanelClosed } from './btw.js';
+import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
 import { answerModelPicker, openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
 import { choiceDialog, claudeBox } from './dialog.js';
@@ -122,14 +122,14 @@ async function typePrompt(terminal, prompt) {
 }
 
 /**
- * Closes the side panel left open over the box, for the box to take the keys; asking: something else takes them.
+ * Closes what lies over the box, for the box to take the keys; asking: something else takes them.
  * @param {ClaudeTerminal} terminal
  * @returns {Promise<{ ok: true, screen: string } | { ok: false, error: 'asking' | 'send-failed' }>}
  */
 async function freeBox(terminal) {
-  const screen = await withPanelClosed(terminal);
+  const screen = await withBoxUncovered(terminal);
   if (screen === undefined) return { ok: false, error: 'send-failed' };
-  return terminal.box.asks(screen) || hasBtwPanel(screen) ? { ok: false, error: 'asking' } : { ok: true, screen };
+  return terminal.box.asks(screen) || isBoxCovered(screen) ? { ok: false, error: 'asking' } : { ok: true, screen };
 }
 
 /**
