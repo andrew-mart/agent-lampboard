@@ -156,6 +156,7 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
       const row = h('button', { className: 'note-desk-row', title: desk.path, attrs: { type: 'button' } }, [h('span', { className: 'note-desk-name', text: desk.name }), h('span', { className: 'note-desk-folder', text: desk.folder })]);
       row.addEventListener('click', () => {
         told.textContent = '';
+        editor.save();
         void toDesk.move(desk.path).then((outcome) => {
           if (outcome !== 'moved') told.textContent = moveRefusals[outcome];
         });
@@ -179,6 +180,7 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
     const answered = () => overlays.close(actions);
     yes.addEventListener('click', () => {
       answered();
+      editor.save();
       remove(id);
     });
     no.addEventListener('click', answered);

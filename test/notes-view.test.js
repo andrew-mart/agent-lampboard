@@ -39,6 +39,7 @@ function fakeEditor({ text, save }) {
       editor.shownTexts.push(next);
     },
     text: () => element.textContent ?? '',
+    save: () => undefined,
     focus: () => undefined,
     remake: () => undefined,
     shown: () => shownAs,

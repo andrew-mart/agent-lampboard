@@ -33,14 +33,15 @@ function noteOpen() {
     buttons: { undo: Object.assign(window.document.createElement('button'), { className: 'note-undo' }), redo: Object.assign(window.document.createElement('button'), { className: 'note-redo' }) },
     /** @type {string[]} */
     shownTexts: [],
-    /** @type {((text: string) => void) | undefined} */
-    save: undefined,
+    /** What is typed in it, as it tells it. @type {(text: string) => void} */
+    type: () => undefined,
     focused: false,
     disposed: false,
     // the note's text as typed now
     text: () => '# Plan\n- **check** the build\n- ship it',
     /** @param {string} text */
     show: (text) => void editor.shownTexts.push(text),
+    save: () => undefined,
     focus: () => void (editor.focused = true),
     remake: () => undefined,
     shown: () => shownAs,
@@ -91,7 +92,7 @@ function noteOpen() {
     },
     editorOf: ({ text, save }) => {
       editor.element.textContent = text;
-      editor.save = save;
+      editor.type = save;
       return editor;
     },
   }, page.overlays);
@@ -116,7 +117,7 @@ function noteOpen() {
 test('notePanel_Should_ShowNoteInItsEditor_SavingWhatIsTyped', () => {
   const { panel, asked, editor } = noteOpen();
 
-  editor.save?.('# Plan\n- check the build and the deploy');
+  editor.type('# Plan\n- check the build and the deploy');
 
   assert.deepEqual({ title: panel.name(), shown: editor.element.textContent, asked }, { title: 'Plan', shown: plan.text, asked: [['edit', 'n3', '# Plan\n- check the build and the deploy']] });
 });
@@ -160,14 +161,14 @@ test('notePanel_Should_FillNameWithFirstLine_FollowingItUntilNamedByHand', async
     return field().value;
   };
 
-  editor.save?.('# Release plan\n- check the build');
+  editor.type('# Release plan\n- check the build');
   const typedInNote = field().value;
   kept.now = { ...plan, text: '## Release on **Friday**' };
   await panel.reload();
   const cameAgain = field().value;
   const leftAsItStands = type('Release on Friday');
   const named = type('Friday');
-  editor.save?.('# Release moved to Monday');
+  editor.type('# Release moved to Monday');
   const namedThen = field().value;
   const emptied = type('');
 

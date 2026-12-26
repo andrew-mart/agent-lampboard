@@ -104,6 +104,7 @@ export function createNotesView({ add, edit, remove, open, setShown, showHistory
       const answered = () => overlays.close(actions);
       yes.addEventListener('click', () => {
         answered();
+        editor.save();
         remove(note.id);
       });
       no.addEventListener('click', answered);

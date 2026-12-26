@@ -294,6 +294,42 @@ test('Words written in a note removed meanwhile on another device are said not t
   assert.deepEqual(page.texts('.unsaved-notice'), ['Not saved: The note is not on this desk any more.']);
 });
 
+// What is typed is saved a second later: once the note is gone from the desk, it would be words of a note that is not there
+for (const { how, shows, note, act, here, there } of [
+  { how: 'removed beside the session', shows: 'Show the note in full here', note: '.note', act: ['Remove the note', 'Remove the note'], here: [], there: ['A dark theme'] },
+  { how: 'removed in the side panel', shows: 'Freeze on Friday', note: '.note-panel', act: ['Remove the note', 'Remove the note'], here: [], there: ['A dark theme'] },
+  { how: 'moved to another desk', shows: 'Freeze on Friday', note: '.note-panel', act: ['Move the note to another desk', '/home/ann/.desks/Ideas.json'], here: [], there: ['Tell Ann.', 'A dark theme'] },
+  { how: 'left at its desk', shows: 'Freeze on Friday', note: '.note-panel', act: ['Release', '/home/ann/.desks/Ideas.json'], here: ['Tell Ann.'], there: ['A dark theme'] },
+]) {
+  test(`A note ${how} right after its last change has that change, and nothing of it is left behind`, async (t) => {
+    const page = await openPage(t, { sessions: [checkout], desks: [{ ...release, notes: ['Freeze on Friday'] }, ideas] }, { at: `#/${checkout.id}` });
+    /** The notes at a desk, taken up for that: those listed, and those in full. @param {string} name @param {string} folder */
+    const notesAt = async (name, folder) => {
+      if (desk(page).name !== name) {
+        await page.press(desk(page).name);
+        await page.press(`${folder}/.desks/${name}.json`);
+      }
+      return [...desk(page).notes, ...page.texts('.note .cm-content')];
+    };
+    await page.press(shows);
+    await page.press('Freeze on Friday', { in: note });
+    await page.type('Tell Ann. ');
+    await page.passes(2000);
+    await page.press('Undo');
+    await page.passes(2000);
+    // the cursor goes elsewhere: the note is not left once more as its button is pressed
+    await page.press("Search the sessions by title, folder or the start of a session's id");
+    await page.press('Redo');
+
+    for (const name of act) await page.press(name);
+    await page.passes(2000);
+    const said = page.texts('.unsaved-notice');
+    await page.reload();
+
+    assert.deepEqual([said, await notesAt('Ideas', '/home/ann'), await notesAt('Release', '/home/ann/shop')], [[], there, here]);
+  });
+}
+
 test('A note named in the side panel is listed by that name, and removed there leaves the list and the panel', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
 

@@ -1498,6 +1498,7 @@ function createPage() {
     const deskView = createDeskView({
       change: async (what) => {
         // what was changed at this desk is told first: the viewer takes a change to the one the session is at by then
+        for (const editor of noteEditors) editor.save();
         const [hasNotes, hasPins] = await Promise.all([notes.flush(), pins.flush()]);
         if (!hasNotes || !hasPins) return 'failed';
         const outcome = await desk.change(what);
