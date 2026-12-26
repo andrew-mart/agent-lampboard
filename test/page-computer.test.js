@@ -70,3 +70,21 @@ test('A meter pressed lists the processes that take the most of what it measures
   assert.deepEqual(page.texts('.system-process-name'), ['node']);
   assert.deepEqual(page.viewer.asked('GET /api/system/processes').map(({ query }) => query), [{ by: 'cpu' }, { by: 'memory' }]);
 });
+
+test('A file opens by its path in the folders given for that, or says why it does not', async (t) => {
+  const page = await openPage(t, { sessions: [limits], files });
+  page.viewer.answers('GET /api/machine', { ...machine, browse: ['/home/ann'] });
+  page.viewer.answers('GET /api/browse', { ok: false, error: 'not-found' }, { status: 404 });
+  await page.reload();
+
+  await page.press('Open a file or folder by its path');
+  await page.type(path);
+  await page.key('Enter');
+  const refused = page.texts('.path-opener-told');
+  page.viewer.answers('GET /api/browse', { ok: true, kind: 'file', path });
+  await page.key('Enter');
+
+  assert.deepEqual(refused, ['Nothing there: no file or folder.']);
+  assert.deepEqual(page.viewer.asked('GET /api/browse').at(-1)?.query, { path, order: 'name' });
+  assert.match(page.texts('.panel-body').join(), /perMinute = 60;/);
+});

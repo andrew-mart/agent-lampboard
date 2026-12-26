@@ -2675,8 +2675,7 @@ async function fetchFolder(path, order) {
  * @param {import('./model/project.js').FolderOrder} order — how a folder there is listed
  */
 async function fetchBrowsed(path, order) {
-  const response = await fetch(`/api/browse?${new URLSearchParams({ path, order })}`).catch(() => undefined);
-  return parseBrowsed(await response?.json().catch(() => undefined));
+  return parseBrowsed(await askViewer('/api/browse', { path, order }));
 }
 
 /**
