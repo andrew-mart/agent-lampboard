@@ -11,7 +11,7 @@
 
 /**
  * @typedef {object} SimulatedAgent
- * @property {(args: readonly string[]) => Promise<HerdrReply>} run — herdr, with the agent in its pane
+ * @property {(args: readonly string[]) => Promise<HerdrReply>} run — herdr's commands to its pane
  * @property {string[]} sent — all that was sent into the pane, in order: text typed or pasted, keys; ✗ — refused
  * @property {() => string | undefined} answer — what was answered to the question that came as trouble; "moved" — nothing
  *   yet, but its cursor is no longer on the first answer
@@ -68,10 +68,8 @@ function createQuestion(words, answers) {
 const commandQuestion = () => createQuestion('Run npm test?', ['Yes', 'No']);
 
 /**
- * herdr with one pane, the agent in it.
+ * The pane of an agent, as herdr reads it and types into it.
  * @param {object} agent
- * @param {string} agent.name — as herdr names it
- * @param {string} agent.pane
  * @param {(question: Question | undefined, focused: boolean) => string} agent.screen — question: the one that came as
  *   trouble, while it is open
  * @param {(key: string) => void} agent.press
@@ -80,7 +78,7 @@ const commandQuestion = () => createQuestion('Run npm test?', ['Yes', 'No']);
  * @param {Trouble | undefined} trouble
  * @returns {SimulatedAgent}
  */
-function paneWith({ name, pane, screen, press, type, box }, trouble) {
+function paneWith({ screen, press, type, box }, trouble) {
   /** @type {string[]} */
   const sent = [];
   /** @type {Question | undefined} */
@@ -101,17 +99,12 @@ function paneWith({ name, pane, screen, press, type, box }, trouble) {
     box,
     async run(args) {
       const [, command, , ...rest] = args;
-      if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: name, pane_id: pane }] } }, text: '' };
-      if (command === 'process-info') return { ok: true, json: { result: { process_info: { foreground_processes: [{ pid: simulatedPid }] } } }, text: '' };
       if (command === 'read') return { ok: true, json: undefined, text: screen(open(), true) };
       if (command === 'send-keys') return take(counted(rest), () => { for (const key of rest) (open() ?? { press }).press(key); });
       return take(rest.join(' '), () => { if (open() === undefined) type(rest.join(' ')); });
     },
   };
 }
-
-/** The process herdr tells in the pane. */
-export const simulatedPid = 101;
 
 /**
  * Keys as the tests write them: "down×4 up".
@@ -241,8 +234,6 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
   };
   return paneWith(
     {
-      name: 'claude',
-      pane: 'w1:p1',
       screen: (question) => (question === undefined ? screens[view]() : asking(question)).join('\n'),
       press: (key) => presses[view](key),
       type: (text) => {
@@ -307,8 +298,6 @@ export function simulatedAgy({ box: draft = '', queue: waiting = [], shows = 'bo
   };
   return paneWith(
     {
-      name: 'agy',
-      pane: 'w1:p1',
       screen: (question) => (question !== undefined ? asking(question) : view === 'question' ? asking(own) : screen()).join('\n'),
       press: (key) => {
         if (view === 'question') own.press(key);
@@ -394,8 +383,6 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   };
   return paneWith(
     {
-      name: 'codex',
-      pane: 'w1:p1',
       screen: (question) => (sideOpen ? beside(thread(focus === 'thread' ? question : undefined), side(focus === 'side' ? question : undefined)) : thread(question)).join('\n'),
       press: (key) => {
         if (key === 'ctrl+/') focus = sideOpen && focus === 'thread' ? 'side' : 'thread';

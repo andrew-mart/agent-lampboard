@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
 import { dialogPrint } from '../public/model/dialog.js';
+import { inPane } from '../test-support/session-place.js';
 
 const conversation = 'c2da1db1-1271-4baa-aac2-0f4026b2453a';
 const rule = '─'.repeat(60);
@@ -43,25 +44,25 @@ function fakeHerdr({ asking, takes = Number.POSITIVE_INFINITY, scrolled, panel }
   return { run, changes };
 }
 
+/** The agy conversation in its pane, at work, and at rest. */
+const atWork = inPane({ agent: 'agy', pane: 'w2:p1', status: 'busy' });
+const atRest = inPane({ agent: 'agy', pane: 'w2:p1', status: 'idle' });
+
 /**
- * @param {import('../server/herdr-view.js').AgentPlace} place — where agy runs the conversation
+ * @param {import('../server/composer.js').Find} find
  * @param {ReturnType<typeof fakeHerdr>} herdr
  */
-const composerOf = (place, herdr) => createComposer({ readRecords: async () => [], herdr: herdr.run, codexPlace: async () => ({ found: 'none' }), agyPlace: async (id) => (id === conversation ? place : { found: 'none' }) });
+const composerOf = (find, herdr) => createComposer({ herdr: herdr.run, find });
 
-// An agy conversation runs in its herdr pane, at work or waiting for a prompt — what agy asks there read off its screen;
-// agy holds it open outside herdr — a program's run, a terminal not told apart; or it is closed
-test('liveState_Should_FindAgyConversationInItsPane_WithWhatAgyAsks_OrTellItRunsElsewhere_OrIsClosed', async () => {
-  /** @type {readonly import('../server/herdr-view.js').AgentPlace[]} */
-  const places = [{ found: 'pane', pane: 'w2:p1', working: true }, { found: 'pane', pane: 'w2:p1', working: false }, { found: 'elsewhere' }, { found: 'none' }];
-
-  const states = await Promise.all(places.map((place) => composerOf(place, fakeHerdr()).liveState(conversation)));
-  const asking = await composerOf({ found: 'pane', pane: 'w2:p1', working: false }, fakeHerdr({ asking: true })).liveState(conversation);
+// What agy does in its pane, and what it asks there, read off its screen
+test('liveState_Should_TellWhetherAgyWorksInItsPane_AndWhatItAsks', async () => {
+  const states = await Promise.all([atWork, atRest].map((find) => composerOf(find, fakeHerdr()).liveState(conversation)));
+  const asking = await composerOf(atRest, fakeHerdr({ asking: true })).liveState(conversation);
 
   assert.deepEqual(
     { states, asking },
     {
-      states: [{ state: 'live', status: 'busy', pane: 'w2:p1', dialog: undefined, queued: [] }, { state: 'live', status: 'idle', pane: 'w2:p1', dialog: undefined, queued: [] }, { state: 'outside-herdr', status: 'idle' }, { state: 'offline' }],
+      states: [{ state: 'live', status: 'busy', pane: 'w2:p1', dialog: undefined, queued: [] }, { state: 'live', status: 'idle', pane: 'w2:p1', dialog: undefined, queued: [] }],
       asking: {
         state: 'live',
         status: 'idle',
@@ -89,10 +90,10 @@ test('send_sendNow_And_interrupt_Should_TypePromptIntoAgyWithEnter_SendNowWithAl
   const busy = fakeHerdr();
 
   const outcomes = [
-    await composerOf({ found: 'pane', pane: 'w2:p1', working: false }, idle).send(conversation, 'Add the price filter'),
-    await composerOf({ found: 'pane', pane: 'w2:p1', working: true }, busy).send(conversation, 'Then cover it with a test'),
-    await composerOf({ found: 'pane', pane: 'w2:p1', working: true }, busy).sendNow(conversation, 'Keep the old sort'),
-    await composerOf({ found: 'pane', pane: 'w2:p1', working: true }, busy).interrupt(conversation),
+    await composerOf(atRest, idle).send(conversation, 'Add the price filter'),
+    await composerOf(atWork, busy).send(conversation, 'Then cover it with a test'),
+    await composerOf(atWork, busy).sendNow(conversation, 'Keep the old sort'),
+    await composerOf(atWork, busy).interrupt(conversation),
   ];
 
   assert.deepEqual(
@@ -112,7 +113,7 @@ test('send_Should_WaitWhileAgyTakesALongPromptSlowly_ThenPressEnter', async () =
   const slow = fakeHerdr({ takes: 4 });
   const prompt = 'Add the price filter to the catalogue page, the cheapest first, and keep the old sort for the admin list';
 
-  const outcome = await composerOf({ found: 'pane', pane: 'w2:p1', working: false }, slow).send(conversation, prompt);
+  const outcome = await composerOf(atRest, slow).send(conversation, prompt);
 
   assert.deepEqual({ outcome, typed: slow.changes }, { outcome: { ok: true, pane: 'w2:p1' }, typed: [`paste-text w2:p1 ${prompt}`, 'send-keys w2:p1 enter'] });
 });
@@ -122,7 +123,7 @@ test('send_Should_WaitWhileAgyTakesALongPromptSlowly_ThenPressEnter', async () =
 test('send_Should_TypePromptIntoAgy_ThoughItsPaneIsScrolledUp', async () => {
   const scrolled = fakeHerdr({ scrolled: true });
 
-  const outcome = await composerOf({ found: 'pane', pane: 'w2:p1', working: false }, scrolled).send(conversation, 'Add the price filter');
+  const outcome = await composerOf(atRest, scrolled).send(conversation, 'Add the price filter');
 
   assert.deepEqual({ outcome, typed: scrolled.changes }, { outcome: { ok: true, pane: 'w2:p1' }, typed: ['paste-text w2:p1 Add the price filter', 'send-keys w2:p1 enter'] });
 });
@@ -134,7 +135,7 @@ test('rewind_Should_TypeRewindIntoIdleAgy_AndNothingWhileItWorks', async () => {
   const busy = fakeHerdr();
   const request = { stepsUp: 1, prompt: 'Add the price filter', sentAt: undefined, action: /** @type {const} */ ('both') };
 
-  const outcomes = [await composerOf({ found: 'pane', pane: 'w2:p1', working: true }, busy).rewind(conversation, request), await composerOf({ found: 'pane', pane: 'w2:p1', working: false }, idle).rewind(conversation, request)];
+  const outcomes = [await composerOf(atWork, busy).rewind(conversation, request), await composerOf(atRest, idle).rewind(conversation, request)];
 
   // this agy shows no /rewind panel: the rewind gives up, nothing chosen in it
   assert.deepEqual({ outcomes, busy: busy.changes, idle: idle.changes }, { outcomes: [{ ok: false, error: 'busy' }, { ok: false, error: 'menu-not-shown' }], busy: [], idle: ['send-text w2:p1 /rewind', 'send-keys w2:p1 enter'] });
@@ -144,7 +145,7 @@ test('rewind_Should_TypeRewindIntoIdleAgy_AndNothingWhileItWorks', async () => {
 // servers — and answers it with keys; a prompt is not typed into it
 test('liveState_answer_And_send_Should_ShowAgysMcpServers_AnswerThemWithKeys_AndTypeNoPromptIntoThem', async () => {
   const herdr = fakeHerdr({ panel: ['MCP Servers', '>  ✓ shop-db  Tools: list_orders, +12 more', '   ✓ browser  Tools: browser_open, +30 more', 'Keyboard: ↑/↓ Navigate  enter Actions  esc Exit'] });
-  const composer = composerOf({ found: 'pane', pane: 'w2:p1', working: false }, herdr);
+  const composer = composerOf(atRest, herdr);
 
   const live = await composer.liveState(conversation);
   const answered = await composer.answer(conversation, [{ key: 'down' }, { key: 'enter' }], live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : '', async () => []);
@@ -160,7 +161,7 @@ test('liveState_answer_And_send_Should_ShowAgysMcpServers_AnswerThemWithKeys_And
 // into "Your answer:" as a prompt is pasted into agy's box, so Enter does not come before the words finish arriving
 test('answer_Should_PasteOwnWordsIntoAgysWriteInQuestion', async () => {
   const herdr = fakeHerdr({ panel: ['Question', rule, '', 'Question 1/1: Which page?', '', '> 1. Catalog', '  2. Write-in...', '', '  ↑/↓ Navigate · enter Submit · esc Skip', 'esc to cancel'] });
-  const composer = composerOf({ found: 'pane', pane: 'w2:p1', working: false }, herdr);
+  const composer = composerOf(atRest, herdr);
 
   const live = await composer.liveState(conversation);
   const dialog = live.state === 'live' ? live.dialog : undefined;
@@ -185,8 +186,8 @@ test('answer_Should_PasteOwnWordsIntoAgysWriteInQuestion', async () => {
 test('send_btw_And_rewind_Should_TypeNothingIntoAgy_WhileItAsks_OrForWhatAgyHasNot', async () => {
   const asking = fakeHerdr({ asking: true });
   const idle = fakeHerdr();
-  const askingComposer = composerOf({ found: 'pane', pane: 'w2:p1', working: false }, asking);
-  const idleComposer = composerOf({ found: 'pane', pane: 'w2:p1', working: false }, idle);
+  const askingComposer = composerOf(atRest, asking);
+  const idleComposer = composerOf(atRest, idle);
 
   const outcomes = [
     await askingComposer.send(conversation, 'Add the price filter'),
@@ -238,9 +239,8 @@ test('liveState_And_sendNow_Should_ExposeAgyQueuedMessages_AndFlushThemWithAltM_
 
   const withQueue = queuedHerdr(['Use no_proxy for browser', 'Also save raw JSON']);
   const withoutQueue = queuedHerdr([]);
-  const busy = /** @type {const} */ ({ found: 'pane', pane: 'w2:p1', working: true });
-  const composerWithQueue = createComposer({ readRecords: async () => [], herdr: withQueue.run, codexPlace: async () => ({ found: 'none' }), agyPlace: async () => busy });
-  const composerWithoutQueue = createComposer({ readRecords: async () => [], herdr: withoutQueue.run, codexPlace: async () => ({ found: 'none' }), agyPlace: async () => busy });
+  const composerWithQueue = createComposer({ herdr: withQueue.run, find: atWork });
+  const composerWithoutQueue = createComposer({ herdr: withoutQueue.run, find: atWork });
 
   const liveBefore = await composerWithQueue.liveState(conversation);
   const flushed = await composerWithQueue.sendNow(conversation, '');
@@ -319,7 +319,7 @@ test('Clearing CLI input refuses an agy side answer above a draft', async () => 
   terminal.run = async (args) => args[1] === 'read'
     ? { ok: true, json: undefined, text: [...overlay, rule, '> Keep this', rule, '? for shortcuts'].join('\n') }
     : read(args);
-  const result = await composerOf({ found: 'pane', pane: 'w2:p1', working: false }, terminal).clearInput(conversation);
+  const result = await composerOf(atRest, terminal).clearInput(conversation);
   assert.deepEqual(result, { ok: false, error: 'asking' });
   assert.deepEqual(terminal.changes, []);
 });
@@ -327,8 +327,8 @@ test('Clearing CLI input refuses an agy side answer above a draft', async () => 
 test('Clearing the agy input removes the draft without taking back queued messages', async () => {
   const agy = queueingAgy({ typedThere: ['Next'], draft: 'Partial message' });
   const composer = createComposer({
-    readRecords: async () => [], herdr: agy.run, codexPlace: async () => ({ found: 'none' }),
-    agyPlace: async () => ({ found: 'pane', pane: 'w2:p1', working: true }),
+    herdr: agy.run,
+    find: atWork,
   });
   assert.deepEqual(await composer.clearInput(conversation), { ok: true, cleared: true });
   assert.deepEqual(agy.left(), { box: '', queue: ['Next'] });
@@ -340,9 +340,8 @@ test('Clearing the agy input removes the draft without taking back queued messag
 // Nothing queued, or a draft in its box: nothing is pressed — ↑ would bring back an old prompt, or move in the draft
 
 test('takeBackQueue_Should_TakeAgyQueuedMessagesOutOfItsTerminal_AsThePageSentThem', async () => {
-  const busy = /** @type {const} */ ({ found: 'pane', pane: 'w2:p1', working: true });
   /** @param {ReturnType<typeof queueingAgy>} agy */
-  const composerFor = (agy) => createComposer({ readRecords: async () => [], herdr: agy.run, codexPlace: async () => ({ found: 'none' }), agyPlace: async () => busy });
+  const composerFor = (agy) => createComposer({ herdr: agy.run, find: atWork });
   const long = 'Use no_proxy for the browser and keep the shop cookies between the runs';
 
   const sentFromPage = queueingAgy();
@@ -380,11 +379,9 @@ test('takeBackQueue_Should_TakeAgyQueuedMessagesOutOfItsTerminal_AsThePageSentTh
 test('send_And_sendNow_Should_SwapEnterAndAltM_WhenAgyIsInSendImmediatelyMode', async () => {
   const busyHerdr = fakeHerdr();
   const idleHerdr = fakeHerdr();
-  const busy = /** @type {const} */ ({ found: 'pane', pane: 'w2:p1', working: true });
-  const idle = /** @type {const} */ ({ found: 'pane', pane: 'w2:p1', working: false });
   const mode = async () => /** @type {const} */ ('send-immediately');
-  const busyComposer = createComposer({ readRecords: async () => [], herdr: busyHerdr.run, codexPlace: async () => ({ found: 'none' }), agyPlace: async () => busy, agyQueuedMode: mode });
-  const idleComposer = createComposer({ readRecords: async () => [], herdr: idleHerdr.run, codexPlace: async () => ({ found: 'none' }), agyPlace: async () => idle, agyQueuedMode: mode });
+  const busyComposer = createComposer({ herdr: busyHerdr.run, find: atWork, agyQueuedMode: mode });
+  const idleComposer = createComposer({ herdr: idleHerdr.run, find: atRest, agyQueuedMode: mode });
 
   await busyComposer.send(conversation, 'Queue this one');
   await busyComposer.sendNow(conversation, 'Send this right away');
@@ -445,10 +442,9 @@ test('btw_And_resumeBtw_Should_DriveAgySideQuestion_AndResumeOpenOverlay', async
 
   const ask = btwHerdr(undefined);
   const resume = btwHerdr('Is 955k revenue?');
-  const place = /** @type {const} */ ({ found: 'pane', pane: 'w2:p1', working: true });
 
-  const asked = await composerOf(place, ask).btw(conversation, 'Is 955k revenue?');
-  const resumed = await composerOf(place, resume).resumeBtw(conversation, 'Is 955k revenue?');
+  const asked = await composerOf(atWork, ask).btw(conversation, 'Is 955k revenue?');
+  const resumed = await composerOf(atWork, resume).resumeBtw(conversation, 'Is 955k revenue?');
 
   assert.deepEqual(
     { asked, askChanges: ask.changes, resumed, resumeChanges: resume.changes },
@@ -508,8 +504,7 @@ test('liveState_Should_NotLeakRewindPanelAsDialog_While_RewindIsDrivingAgy', asy
     return { ok: true, json: { result: { type: 'ok' } }, text: '' };
   };
 
-  const idle = /** @type {const} */ ({ found: 'pane', pane: 'w2:p1', working: false });
-  const composer = createComposer({ readRecords: async () => [], herdr: run, codexPlace: async () => ({ found: 'none' }), agyPlace: async () => idle });
+  const composer = createComposer({ herdr: run, find: atRest });
 
   const rewinding = composer.rewind(conversation, { stepsUp: 1, prompt: 'Run the tests', sentAt: undefined, action: 'both' });
   await opened;

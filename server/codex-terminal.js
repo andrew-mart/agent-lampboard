@@ -2,7 +2,7 @@
 // Codex in a herdr pane, as the page drives it. A side conversation — its /btw — is drawn beside the thread it forks, in
 // the same terminal: two sessions, each with its column of the screen and its box, the keys going to one of them at a
 // time. So a command reads its session's column, and first moves the keys to its box.
-import { briefLooks, paneTerminal, settleOn, withoutStyles } from './agent-terminal.js';
+import { briefLooks, settleOn, withoutStyles } from './agent-terminal.js';
 import { archiveSide } from './codex-archive.js';
 import { clearCodexDraft, codexBox } from './codex-box.js';
 import { driveCodexBtw } from './codex-btw.js';
@@ -18,51 +18,43 @@ import { stopByEsc } from './stop.js';
  * @typedef {'keys' | 'win32'} SideToggle — how Codex's Ctrl+/ reaches it, moving its keys between the thread and a side
  *   conversation: a key herdr names, or — on Windows, where the key herdr sends does not come through — as Windows Terminal
  *   hands it on, win32-input-mode
- * @typedef {import('./herdr-view.js').AgentPlace} AgentPlace
- */
-
-/**
- * @typedef {object} CodexPanesDeps
- * @property {import('./composer.js').RunHerdr} herdr
- * @property {(sessionId: string) => Promise<AgentPlace>} placeOf — where a Codex session runs
- * @property {((sessionId: string) => Promise<string | undefined>) | undefined} [sideOf] - the side conversation open beside
- *   a thread; without this Codex is taken to open none
- * @property {SideToggle | undefined} [sideToggle] - this computer's own, unless told
  */
 
 /** Ctrl+/ — down, then up — as Windows Terminal hands it to ConPTY: win32-input-mode records of the / key with Ctrl. */
 const win32CtrlSlash = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
 
 /**
- * @param {CodexPanesDeps} deps
+ * @param {{ find: import('./composer.js').Find, sideToggle?: SideToggle | undefined }} deps — find: where a session runs now;
+ *   sideToggle: this computer's own, unless told
  * @returns {import('./composer.js').ComposedAgent}
  */
-export function codexInPanes({ herdr, placeOf, sideOf = async () => undefined, sideToggle = process.platform === 'win32' ? 'win32' : 'keys' }) {
+export function codexSessions({ find, sideToggle = process.platform === 'win32' ? 'win32' : 'keys' }) {
   const prompts = createCodexPrompts();
+  /** The side conversation open beside a thread by now. @param {string} session */
+  const sideOf = async (session) => {
+    const place = await find(session);
+    return place.kind === 'pane' ? place.side : undefined;
+  };
 
-  /**
-   * @param {string} sessionId
-   * @param {Extract<AgentPlace, { found: 'pane' }>} place
-   * @returns {import('./composer.js').PaneSession}
-   */
-  function sessionIn(sessionId, { pane, working, column: asSide }) {
-    const column = asSide ?? 'main';
-    const terminal = columnTerminal(paneTerminal(herdr, pane), column, sideToggle);
+  return (pane, { session, status, column: ofSide }) => {
+    const column = ofSide ?? 'main';
+    const working = status === 'busy';
+    const terminal = columnTerminal(pane, column, sideToggle);
     return {
-      pane,
+      pane: pane.pane,
       look: async () => seenOn(terminal, await terminal.read(), working),
       // while Codex works Tab queues a prompt: its Enter would put it into the turn under way
-      send: (prompt) => focused(terminal, 'asking', () => prompts.send(sessionId, terminal, prompt, working ? 'tab' : 'enter')),
-      sendNow: (prompt) => focused(terminal, 'asking', () => (prompt === '' ? sendLastNow(terminal) : prompts.send(sessionId, terminal, prompt, 'enter'))),
+      send: (prompt) => focused(terminal, 'asking', () => prompts.send(session, terminal, prompt, working ? 'tab' : 'enter')),
+      sendNow: (prompt) => focused(terminal, 'asking', () => (prompt === '' ? sendLastNow(terminal) : prompts.send(session, terminal, prompt, 'enter'))),
       takeBackQueue: (asked) => focused(terminal, 'asking', () => takeBackLast(terminal, asked)),
       clearInput() {
-        prompts.forget(sessionId);
+        prompts.forget(session);
         return clearCodexDraft(terminal);
       },
       async btw(question) {
         // one side conversation at a time, and none in another
         if (column === 'side' || (await terminal.columns())?.side !== undefined) return { ok: false, error: 'side-open' };
-        return focused(terminal, 'screen-unreadable', () => driveCodexBtw(terminal, { question, beside: () => sideOf(sessionId) }));
+        return focused(terminal, 'screen-unreadable', () => driveCodexBtw(terminal, { question, beside: () => sideOf(session) }));
       },
       answer: (answer) => focused(terminal, 'no-dialog', () => answerDialog(terminal, answer)),
       ...(column === 'side' ? { archiveSide: () => focused(terminal, 'asking', () => archiveSide(terminal)) } : {}),
@@ -76,15 +68,6 @@ export function codexInPanes({ herdr, placeOf, sideOf = async () => undefined, s
         return focused(terminal, 'busy', () => rewindThread(terminal, { stepsUp, prompt }));
       },
     };
-  }
-
-  return {
-    async find(sessionId, herdrAnswers) {
-      const place = await placeOf(sessionId);
-      if (place.found === 'pane') return { kind: 'live', session: sessionIn(sessionId, place) };
-      if (place.found === 'none') return undefined;
-      return { kind: herdrAnswers ? 'outside-herdr' : 'no-herdr', status: 'idle' };
-    },
   };
 }
 

@@ -4,6 +4,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { codexPanes } from './codex-live.js';
 import { showsWorking } from './codex-screen.js';
+import { paneTitle, succeeded, terminalOf } from './herdr.js';
 import { paneShell, shellLooks, shellStepMs } from './pane-shell.js';
 
 /**
@@ -25,11 +26,32 @@ import { paneShell, shellLooks, shellStepMs } from './pane-shell.js';
  */
 export function codexInTabs({ herdr, threads, command, history, restart }) {
   /**
-   * When the page started Codex in a pane, ms, by pane id: before its first message Codex's thread names no folder,
-   * and the pane runs the first one made after it started (codex-live.js).
+   * When the page started Codex in a terminal, ms: before its first message Codex's thread names no folder, and the pane runs
+   * the first one made after it started (codex-live.js).
    * @type {Map<string, number>}
    */
   const starts = new Map();
+  /** The panes it was started in since the last look, by their ids: a look tells their terminals. @type {Map<string, number>} */
+  const justStarted = new Map();
+
+  /**
+   * When the page started Codex in these panes, ms, by their ids as they are now.
+   * @param {readonly import('./herdr.js').Pane[]} panes
+   */
+  function startsIn(panes) {
+    const there = new Set(panes.map(terminalOf));
+    for (const terminal of starts.keys()) if (!there.has(terminal)) starts.delete(terminal);
+    /** @type {Map<string, number>} */
+    const found = new Map();
+    for (const pane of panes) {
+      const at = justStarted.get(pane.paneId) ?? starts.get(terminalOf(pane));
+      justStarted.delete(pane.paneId);
+      if (at === undefined) continue;
+      starts.set(terminalOf(pane), at);
+      found.set(pane.paneId, at);
+    }
+    return found;
+  }
 
   /**
    * The panes where Codex still offers to interrupt a turn. The bottom of the terminal tells, even when it is scrolled up.
@@ -48,22 +70,29 @@ export function codexInTabs({ herdr, threads, command, history, restart }) {
     launchers: ['codex'],
     forks: true,
     titlesTerminal: true,
-    async look(panes) {
-      // a pane gone forgets when Codex was started in it
-      for (const pane of starts.keys()) if (!panes.some((one) => one.paneId === pane)) starts.delete(pane);
+    async look(panes, fronts) {
+      const started = startsIn(panes);
       const codexOnes = panes.filter((pane) => pane.agent === 'codex');
+      // by the process in front find tells whether a thread seen in a pane runs there still
+      for (const pane of codexOnes) await fronts.of(pane);
       // Codex's threads are looked at only while a pane runs Codex
       const open = codexOnes.length > 0 ? await threads() : [];
-      const sessions = open.length > 0 ? codexPanes(panes, open, starts, await history()) : new Map();
+      const sessions = open.length > 0 ? codexPanes(panes, open, started, await history()) : new Map();
       const atRest = codexOnes.filter((pane) => pane.status !== 'working' && pane.status !== 'blocked').map((pane) => pane.paneId);
       return { sessions, sides: sidesIn(sessions, open), working: await workingAmong(atRest), done: doneAmong(atRest, sessions, open) };
     },
-    // whether it has a thread open now it cannot tell everywhere: a closed one leaves its lock behind, which only Windows
-    // tells from one held (codex-live.js lockHeld)
+    // a closed thread may leave its lock behind, which only Windows tells from one held (codex-live.js lockHeld)
+    tellsWhatIsOpen: false,
+    // its terminal's title names the thread its keys go to: after /new or /resume that is another one, the old one's lock held on
+    async stillIn(_, pane) {
+      const now = await herdr(['pane', 'get', pane.paneId]);
+      return succeeded(now) && paneTitle(now.json) === pane.title ? {} : undefined;
+    },
+    open: async (session) => ((await threads()).some((thread) => thread.id === session) ? {} : undefined),
     startOf: async ({ goOn }) => ({
       line: [command, ...goingOn(goOn)].join(' '),
       started(pane, at) {
-        starts.set(pane, at);
+        justStarted.set(pane, at);
       },
     }),
     async end(pane) {

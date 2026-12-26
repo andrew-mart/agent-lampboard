@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
 import { dialogPrint } from '../public/model/dialog.js';
+import { inPane } from '../test-support/session-place.js';
 
 const thread = '01a292aa-45b0-73c3-a69b-ba3e41adc40a';
 const side = '01a292ae-3e02-7252-9e03-e31e82094a06';
@@ -105,11 +106,9 @@ function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst
  */
 const composerOf = (herdr, toggle) =>
   createComposer({
-    readRecords: async () => [],
     herdr: herdr.run,
     codexSideToggle: toggle,
-    codexSideOf: async (id) => (id === thread && herdr.isOpen() ? side : undefined),
-    codexPlace: async (id) => (id === thread ? { found: 'pane', pane: 'w4:p1', working: false } : id === side ? { found: 'pane', pane: 'w4:p1', working: false, column: 'side' } : { found: 'none' }),
+    find: (session) => inPane({ agent: 'codex', pane: 'w4:p1', status: 'idle', ...(session === side ? { column: 'side' } : herdr.isOpen() ? { side } : {}) })(session),
   });
 
 test('Clearing a Codex side conversation leaves the main prompt and the current turn untouched', async () => {

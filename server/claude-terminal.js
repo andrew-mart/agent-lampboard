@@ -1,17 +1,12 @@
 // @ts-check
 // Claude Code in a herdr pane, as the page drives it.
-//
-//   ~/.claude/sessions/<pid>.json  → pid of the process that has the session open (written by Claude Code itself)
-//   herdr pane list + process-info → the pane where that process is in the foreground
-import { paneTerminal, settleOn } from './agent-terminal.js';
+import { settleOn } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, readBtw, withPanelClosed } from './btw.js';
 import { answerModelPicker, openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
 import { choiceDialog, claudeBox } from './dialog.js';
 import { answerWhileShown, typeAnswer } from './dialog-answer.js';
-import { foregroundPids, panesRunning, succeeded } from './herdr.js';
 import { boxHolds, clearDraft, putIntoBox, sendTyped, takeQueueOut, typeIntoBox } from './prompt-box.js';
-import { latestRecords, processKey } from './registry.js';
 import { confirmShows, driveRewind, messagePutBackBy, takeBackPrompt } from './rewind.js';
 import { driveStop } from './stop.js';
 
@@ -19,52 +14,6 @@ import { driveStop } from './stop.js';
  * @typedef {ReturnType<typeof claudeTerminal>} ClaudeTerminal
  * @typedef {import('./prompt-box.js').Sent} Sent
  */
-
-/**
- * @param {{ herdr: import('./composer.js').RunHerdr, readRecords: () => Promise<readonly unknown[]> }} deps — readRecords:
- *   contents of ~/.claude/sessions/*.json
- * @returns {import('./composer.js').ComposedAgent}
- */
-export function claudeInPanes({ herdr, readRecords }) {
-  /**
-   * A process's pane does not change while the process is alive: the search across all panes runs only the first time.
-   * By its process's key (registry.js): the number goes to another process once it is gone.
-   * @type {Map<string, string>}
-   */
-  const paneByProcess = new Map();
-
-  /**
-   * @param {import('./registry.js').LiveRecord} record — the session's process
-   * @returns {Promise<{ kind: 'pane', pane: string } | { kind: 'no-herdr' | 'outside-herdr' }>}
-   */
-  async function placeOf(record) {
-    const known = paneByProcess.get(processKey(record));
-    if (known !== undefined) return { kind: 'pane', pane: known };
-    const list = await herdr(['pane', 'list']);
-    if (!succeeded(list)) return { kind: 'no-herdr' };
-    for (const pane of panesRunning(list.json, 'claude')) {
-      const info = await herdr(['pane', 'process-info', '--pane', pane]);
-      if (!succeeded(info) || !foregroundPids(info.json).includes(record.pid)) continue;
-      paneByProcess.set(processKey(record), pane);
-      return { kind: 'pane', pane };
-    }
-    return { kind: 'outside-herdr' };
-  }
-
-  return {
-    async find(sessionId, herdrAnswers) {
-      const record = latestRecords(await readRecords()).get(sessionId);
-      if (record === undefined) return undefined;
-      const { status } = record;
-      if (!herdrAnswers) return { kind: 'no-herdr', status };
-      const place = await placeOf(record);
-      if (place.kind !== 'pane') return { kind: place.kind, status };
-      // a pane out of reach may have closed, or moved: its process is looked for anew the next time
-      const pane = paneTerminal(herdr, place.pane, () => paneByProcess.delete(processKey(record)));
-      return { kind: 'live', session: claudeSession(claudeTerminal(pane), status) };
-    },
-  };
-}
 
 /**
  * Claude Code's screen is read with its styles: a reply it suggests in its empty box is drawn as typed text is, only dim.
@@ -93,12 +42,9 @@ function takesKeysOn(screen) {
   return shownInBox(screen) !== undefined || choiceDialog(screen) !== undefined || hasBtwPanel(screen);
 }
 
-/**
- * @param {ClaudeTerminal} terminal
- * @param {string} status — as Claude Code's record tells it
- * @returns {import('./composer.js').PaneSession}
- */
-function claudeSession(terminal, status) {
+/** @type {import('./composer.js').ComposedAgent} */
+export function claudeSession(pane, { status }) {
+  const terminal = claudeTerminal(pane);
   return {
     pane: terminal.pane,
     async look() {

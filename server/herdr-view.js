@@ -13,8 +13,9 @@ import { agyInTabs } from './agy-tabs.js';
 import { claudeInTabs } from './claude-tabs.js';
 import { codexInTabs } from './codex-tabs.js';
 import { folderKey } from './folders.js';
-import { snapshotOf, succeeded } from './herdr.js';
+import { succeeded } from './herdr.js';
 import { paneShell } from './pane-shell.js';
+import { createSessionPanes } from './session-panes.js';
 import { acceptTrust } from './trust.js';
 import { tabToContinue } from '../public/model/history.js';
 import { splitTabIcon } from '../public/model/tab-icon.js';
@@ -25,9 +26,6 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  *   /api/workspaces reply.
  *   herdr: whether herdr answers; without it the page shows no workspaces. sessions: the workspace's name, by session id
  * @typedef {import('./herdr.js').Pane} Pane
- * @typedef {{ found: 'pane', pane: string, working: boolean, column?: 'side' } | { found: 'elsewhere' | 'none' }} AgentPlace — where a
- *   Codex session runs, an agy conversation: in a herdr pane, its agent at work or not; elsewhere — the agent has it
- *   open outside herdr, or in a pane not told apart; none — closed
  * @typedef {{ name: string, value: string }} ShellVariable — set for a command typed into a shell: a name and value
  *   no shell reads otherwise than as written
  * @typedef {{ env: readonly ShellVariable[], shell: 'powershell' | 'posix', endProcess: (pid: number, program?: string) => Promise<boolean> }} Restarting
@@ -40,7 +38,6 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  * @property {import('./herdr.js').HerdrSnapshot} snapshot
  * @property {ReadonlyMap<string, string>} sessionByPane
  * @property {ReadonlyMap<string, string>} sideByPane — the side conversation open beside a pane's session
- * @property {ReadonlySet<string>} fresh — the panes whose session has no message yet, and an id the viewer made up
  * @property {ReadonlyMap<string, string>} byFolder — the workspace of each folder
  * @property {ReadonlyMap<string, string>} icons — by workspace id
  * @property {ReadonlySet<string>} hidden — the panes hidden from the page's list
@@ -50,32 +47,23 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  */
 
 /**
- * An agent in herdr's tabs, as the view needs it. There is one adapter for each agent, and all that is that agent's own is
- * in it.
- * @typedef {object} TabAgent
- * @property {string} name — as herdr names it in a pane
+ * An agent in herdr's tabs, as the view needs it: how its sessions are told in the panes, and how they are started, gone on
+ * with and ended there. There is one adapter for each agent, and all that is that agent's own is in it.
+ * @typedef {import('./session-panes.js').PaneAgent & StartedAgent} TabAgent
+ *
+ * @typedef {object} StartedAgent
  * @property {readonly Exclude<import('../public/model/herdr.js').TabStart, 'shell'>[]} launchers — the starts of a new tab
  *   that start it; an empty list: this viewer cannot
  * @property {boolean} forks — whether its sessions can be forked; a copy of the tab has a shell otherwise
  * @property {boolean} titlesTerminal — whether its terminal's title is the conversation's
- * @property {(panes: readonly Pane[]) => Promise<PanesRun>} look
- * @property {(session: string) => Promise<boolean>} [hasOpen] - whether it has the session open now, in a pane or not; left
- *   out by an agent that cannot tell
+ * @property {boolean} tellsWhatIsOpen — whether a session it tells open is open: one that cannot tell for certain may take a
+ *   closed one for open
  * @property {(asked: StartAsked) => Promise<AgentStart | undefined>} startOf — none: this viewer cannot start it so
  * @property {(pane: string, session: string) => Promise<boolean>} end — the session's agent ended in its pane, the shell
  *   there back to take a command
  */
 
 /**
- * @typedef {object} PanesRun — what an agent's panes run, each told by its pane's id
- * @property {ReadonlyMap<string, string>} sessions
- * @property {ReadonlyMap<string, string>} [fresh] - sessions before their first message, for an agent that gives them no id
- *   until then: the viewer makes one up. A tab is never resumed by it
- * @property {ReadonlyMap<string, string>} [sides] - the side conversation open beside a pane's session
- * @property {ReadonlySet<string>} [working] - the panes at work though herdr has them at rest
- * @property {ReadonlyMap<string, number>} [done] - those herdr has at rest whose answer is finished, and when, ms
- * @property {ReadonlyMap<string, boolean>} [throughGpt] - whether Claude Code runs through GPT, where that is known
- *
  * @typedef {{ session: string, as: 'resume' | 'fork' }} GoOn — a session an agent goes on with: resumed, or forked into
  *   a new session of its own
  * @typedef {object} StartAsked
@@ -143,11 +131,12 @@ export function createHerdrView({
 
   /** @param {string} pane */
   const trustFolder = (pane) => void acceptTrust(herdr, pane, trust).catch(() => undefined); // herdr gone meanwhile: nothing to answer
-  const claude = claudeInTabs({ herdr, readRecords, command: claudeCommand, gptCommand: claudeGptCommand, answerOf: claudeModelOf, history: state.history.all, restart, trustFolder });
+  const claude = claudeInTabs({ readRecords, command: claudeCommand, gptCommand: claudeGptCommand, answerOf: claudeModelOf, history: state.history.all, restart, trustFolder });
   const codex = codexInTabs({ herdr, threads: codexThreads, command: codexCommand, history: state.history.all, restart });
   const agy = agyInTabs({ herdr, runs: agyRuns, seen: agySeen, command: agyCommand, compact: state.agyCompact, restart, trustFolder });
   /** @type {readonly TabAgent[]} */
-  const agents = [claude, codex, agy];
+  const agents = [claude, agy, codex];
+  const sessionPanes = createSessionPanes({ herdr, agents, refreshMs });
   /** @param {string | undefined} name — as herdr names it; none for a shell, or an agent the viewer knows nothing of */
   const agentNamed = (name) => agents.find((agent) => agent.name === name);
 
@@ -173,23 +162,14 @@ export function createHerdrView({
 
   /** @returns {Promise<HerdrView | undefined>} — none: no herdr */
   const lookAtHerdr = async () => {
-    const reply = await herdr(['api', 'snapshot']);
-    const told = succeeded(reply) ? snapshotOf(reply.json) : undefined;
-    if (told === undefined) return undefined;
-    /** @type {PanesRun[]} */
-    const runs = [];
-    for (const agent of agents) runs.push(await agent.look(told.panes));
-    const snapshot = withActivity(told, { working: new Set(runs.flatMap((run) => [...(run.working ?? [])])), done: merged(runs.map((run) => run.done)) });
-    const sessions = merged(runs.map((run) => run.sessions));
-    await rememberRunning(snapshot, sessions, merged(runs.map((run) => run.throughGpt)));
-    const fresh = merged(runs.map((run) => run.fresh));
-    const sessionByPane = new Map([...sessions, ...fresh]);
-    const sideByPane = merged(runs.map((run) => run.sides));
+    const seen = await sessionPanes.look();
+    if (seen === undefined) return undefined;
+    const { snapshot, sessions, fresh, sides, throughGpt } = seen;
+    await rememberRunning(snapshot, sessions, throughGpt);
     return {
       snapshot,
-      sessionByPane,
-      sideByPane,
-      fresh: new Set(fresh.keys()),
+      sessionByPane: new Map([...sessions, ...fresh]),
+      sideByPane: sides,
       byFolder: workspaceByFolder(snapshot.panes, workspaceLabels(snapshot)),
       icons: await state.workspaceIcons.iconsOf(snapshot.workspaces.map(({ id, label }) => ({ id, label, folder: workspaceFolder(snapshot, id) }))),
       hidden: stillHidden(snapshot.panes, await state.hiddenPanes.all()),
@@ -264,6 +244,16 @@ export function createHerdrView({
   };
 
   /**
+   * Where a session's agent runs now, to be ended there: none for one in no pane, nor for a side conversation, which is in its
+   * thread's agent.
+   * @param {string} session
+   */
+  const ownPlace = async (session) => {
+    const place = await sessionPanes.find(session);
+    return place.kind === 'pane' && place.column === undefined ? place : undefined;
+  };
+
+  /**
    * A session ended where it runs and started again there; not ended when there is nothing to start it with.
    * @param {string} sessionId
    * @param {'given' | 'none'} variables
@@ -271,19 +261,20 @@ export function createHerdrView({
    * @returns {Promise<import('../public/model/herdr.js').TabChange>}
    */
   const restartSession = async (sessionId, variables, launcher) => {
-    const view = await lookAtHerdr();
-    const pane = view?.snapshot.panes.find((one) => view.sessionByPane.get(one.paneId) === sessionId);
-    const agent = agentNamed(pane?.agent);
+    // looked at afresh: a session may have had its first message since, and an id of its agent's own with it
+    const fresh = (await sessionPanes.look())?.fresh ?? new Map();
+    const place = await ownPlace(sessionId);
     // a session's id is typed into a shell: one that is no id is not
-    if (view === undefined || pane === undefined || agent === undefined || !sessionIdPattern.test(sessionId)) return { ok: false, error: 'failed' };
-    if (launcher !== 'as-it-ran' && !agent.launchers.includes(launcher)) return { ok: false, error: 'failed' };
+    if (place === undefined || !sessionIdPattern.test(sessionId)) return { ok: false, error: 'failed' };
+    const agent = agentNamed(place.agent);
+    if (agent === undefined || (launcher !== 'as-it-ran' && !agent.launchers.includes(launcher))) return { ok: false, error: 'failed' };
     const start = await agent.startOf({
-      goOn: view.fresh.has(pane.paneId) ? undefined : { session: sessionId, as: 'resume' },
+      goOn: fresh.has(place.pane) ? undefined : { session: sessionId, as: 'resume' },
       launcher,
       variables: variables === 'given' ? restart.env : [],
     });
     if (start === undefined) return { ok: false, error: 'failed' };
-    const started = (await agent.end(pane.paneId, sessionId)) && (await startIn(pane.paneId, start));
+    const started = (await agent.end(place.pane, sessionId)) && (await startIn(place.pane, start));
     latest = undefined;
     return started ? { ok: true } : { ok: false, error: 'failed' };
   };
@@ -670,10 +661,9 @@ export function createHerdrView({
      * @returns {Promise<import('../public/model/herdr.js').TabChange>}
      */
     async exit(sessionId) {
-      const view = await currentView();
-      const pane = view?.snapshot.panes.find((one) => view.sessionByPane.get(one.paneId) === sessionId);
-      if (pane === undefined) return { ok: false, error: 'failed' };
-      const ended = await paneShell(herdr, pane.paneId).clear(restart.endProcess);
+      const place = await ownPlace(sessionId);
+      if (place === undefined) return { ok: false, error: 'failed' };
+      const ended = await paneShell(herdr, place.pane).clear(restart.endProcess);
       latest = undefined;
       return ended ? { ok: true } : { ok: false, error: 'failed' };
     },
@@ -731,7 +721,7 @@ export function createHerdrView({
       const session = next.session;
       // a session's id is typed into a shell: one that is no id is not
       if (!sessionIdPattern.test(session)) return { ok: false, error: 'failed' };
-      for (const agent of agents) if (await agent.hasOpen?.(session)) return { ok: false, error: 'failed' };
+      for (const agent of agents) if (agent.tellsWhatIsOpen && (await agent.open(session)) !== undefined) return { ok: false, error: 'failed' };
       for (const one of panes) if ((await paneShell(herdr, one.paneId).isAtPrompt()) !== true) return { ok: false, error: 'failed' };
       latest = undefined;
       const whose = sessions.find((listed) => listed.id === session)?.agent ?? 'claude';
@@ -748,40 +738,17 @@ export function createHerdrView({
       await currentView();
       return Object.fromEntries(Object.entries(await state.history.all()).map(([session, place]) => [session, place.open ? { ...place, lastSeen: undefined } : place]));
     },
+    /** Where a session runs now, to type into it (session-panes.js). */
+    find: sessionPanes.find,
     /**
-     * Where a Codex session runs, for the composer to type into it.
-     * @param {string} sessionId
-     * @param {'pane' | 'all'} [scope] A screen reader has no use for a thread outside herdr.
-     * @returns {Promise<AgentPlace>}
+     * The pane a session was last seen in, for what is shown of it: up to refreshMs behind.
+     * @param {string} sessionId — a side conversation's too: it is in its thread's
+     * @returns {Promise<{ agent: string | undefined, pane: string } | undefined>}
      */
-    async codexPlace(sessionId, scope = 'all') {
+    async seenIn(sessionId) {
       const view = await currentView();
-      const place = placeIn(view, codex, sessionId);
-      if (place !== undefined) return place;
-      // a side conversation: in its thread's pane, the right column
-      const beside = view?.snapshot.panes.find((one) => view.sideByPane.get(one.paneId) === sessionId);
-      if (beside !== undefined) return { found: 'pane', pane: beside.paneId, working: beside.status === 'working', column: 'side' };
-      if (scope === 'pane') return { found: 'none' };
-      return (await codexThreads()).some((thread) => thread.id === sessionId) ? { found: 'elsewhere' } : { found: 'none' };
-    },
-    /**
-     * The side conversation open beside a Codex thread — its /btw, a session of its own — none while none is.
-     * @param {string} sessionId — the thread's
-     * @returns {Promise<string | undefined>}
-     */
-    async codexSideOf(sessionId) {
-      const view = await currentView();
-      const pane = view?.snapshot.panes.find((one) => view.sessionByPane.get(one.paneId) === sessionId);
-      return pane === undefined ? undefined : view?.sideByPane.get(pane.paneId);
-    },
-    /**
-     * Where agy runs a conversation, for the composer to type into it: in its pane; elsewhere — a program's run, a pane
-     * not told apart from another agy's in its folder; or closed.
-     * @param {string} sessionId
-     * @returns {Promise<AgentPlace>}
-     */
-    async agyPlace(sessionId) {
-      return placeIn(await currentView(), agy, sessionId) ?? { found: (await agy.hasOpen?.(sessionId)) === true ? 'elsewhere' : 'none' };
+      const pane = view?.snapshot.panes.find((one) => view.sessionByPane.get(one.paneId) === sessionId || view.sideByPane.get(one.paneId) === sessionId);
+      return pane === undefined ? undefined : { agent: pane.agent, pane: pane.paneId };
     },
     /** @returns {Promise<import('../public/model/herdr.js').HerdrLayout>} */
     async layout(readSessions = listed) {
@@ -838,54 +805,6 @@ function sameWorkspaces(previous, sessions, labelOf, iconByLabel) {
     count++;
   }
   return count === previous.count;
-}
-
-/**
- * The pane an agent runs a session in; none when it runs it in no pane told apart.
- * @param {HerdrView | undefined} view
- * @param {TabAgent} agent
- * @param {string} sessionId
- * @returns {AgentPlace | undefined}
- */
-function placeIn(view, agent, sessionId) {
-  const pane = view?.snapshot.panes.find((one) => one.agent === agent.name && view.sessionByPane.get(one.paneId) === sessionId);
-  return pane === undefined ? undefined : { found: 'pane', pane: pane.paneId, working: pane.status === 'working' };
-}
-
-/**
- * What several maps hold, as one; a later one's words on a key stand.
- * @template T
- * @param {readonly (ReadonlyMap<string, T> | undefined)[]} maps
- * @returns {Map<string, T>}
- */
-function merged(maps) {
-  return new Map(maps.flatMap((map) => [...(map ?? [])]));
-}
-
-/**
- * herdr's snapshot with what it has at rest as its agent has it — at work, or done — the pane, its tab and its workspace. A
- * question waiting for the user keeps priority over background work.
- * @param {import('./herdr.js').HerdrSnapshot} snapshot
- * @param {{ working: ReadonlySet<string>, done: ReadonlyMap<string, number> }} activity — by pane; done: when, ms
- * @returns {import('./herdr.js').HerdrSnapshot}
- */
-function withActivity(snapshot, { working, done }) {
-  if (working.size === 0 && done.size === 0) return snapshot;
-  /** @param {import('./herdr.js').AgentStatus} status @param {readonly Pane[]} panes @returns {import('./herdr.js').AgentStatus} */
-  const statusOf = (status, panes) => {
-    if (status === 'blocked' || status === 'working') return status;
-    if (panes.some((pane) => working.has(pane.paneId))) return 'working';
-    return panes.some((pane) => done.has(pane.paneId)) ? 'done' : status;
-  };
-  return {
-    panes: snapshot.panes.map((pane) => {
-      const status = statusOf(pane.status, [pane]);
-      const completedAt = done.get(pane.paneId);
-      return status === 'done' && completedAt !== undefined ? { ...pane, status, completedAt } : { ...pane, status };
-    }),
-    tabs: snapshot.tabs.map((tab) => ({ ...tab, status: statusOf(tab.status, snapshot.panes.filter((pane) => pane.tabId === tab.id)) })),
-    workspaces: snapshot.workspaces.map((workspace) => ({ ...workspace, status: statusOf(workspace.status, snapshot.panes.filter((pane) => pane.workspaceId === workspace.id)) })),
-  };
 }
 
 /**

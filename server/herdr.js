@@ -98,17 +98,6 @@ export function toTerminalInput(text) {
 }
 
 /**
- * Panes in which herdr recognized an agent (the `herdr pane list` reply).
- * @param {unknown} json
- * @param {string} agent — as herdr names it: claude, codex, …
- * @returns {readonly string[]}
- */
-export function panesRunning(json, agent) {
-  const panes = isRecord(json) && isRecord(json.result) && Array.isArray(json.result.panes) ? json.result.panes.filter(isRecord) : [];
-  return panes.flatMap((pane) => (pane.agent === agent && typeof pane.pane_id === 'string' ? [pane.pane_id] : []));
-}
-
-/**
  * A pane's foreground processes (the `herdr pane process-info` reply).
  * @param {unknown} json
  * @returns {readonly number[]}
@@ -159,8 +148,17 @@ export function overShell(json) {
  * @returns {number | undefined}
  */
 export function shellPid(json) {
-  const info = isRecord(json) && isRecord(json.result) && isRecord(json.result.process_info) ? json.result.process_info : {};
-  return typeof info.shell_pid === 'number' ? info.shell_pid : undefined;
+  const { shell_pid: shell } = processInfo(json);
+  return typeof shell === 'number' ? shell : undefined;
+}
+
+/**
+ * The pane's id now, whatever id it was asked about by: herdr finds a pane that moved by its old one too.
+ * @param {unknown} json — the `herdr pane process-info` reply
+ * @returns {string | undefined}
+ */
+export function paneIdIn(json) {
+  return text(processInfo(json).pane_id);
 }
 
 /**
@@ -184,8 +182,15 @@ export function forkedFrom(json, pid) {
  * @returns {readonly Record<string, unknown>[]}
  */
 function foregroundProcesses(json) {
-  const info = isRecord(json) && isRecord(json.result) && isRecord(json.result.process_info) ? json.result.process_info : {};
-  return Array.isArray(info.foreground_processes) ? info.foreground_processes.filter(isRecord) : [];
+  return recordsIn(processInfo(json).foreground_processes);
+}
+
+/**
+ * @param {unknown} json — the `herdr pane process-info` reply
+ * @returns {Record<string, unknown>}
+ */
+function processInfo(json) {
+  return isRecord(json) && isRecord(json.result) && isRecord(json.result.process_info) ? json.result.process_info : {};
 }
 
 /**
@@ -194,8 +199,9 @@ function foregroundProcesses(json) {
  * @typedef {{ id: string, workspaceId: string, number: number, label: string, status: AgentStatus }} HerdrTab
  * @typedef {{ cols: number, rows: number }} PaneSize
  * @typedef {{ paneId: string, workspaceId: string, tabId: string | undefined, terminal: string | undefined, cwd: string | undefined, agent: string | undefined, status: AgentStatus, title: string | undefined, size: PaneSize | undefined, activity: number | undefined, completedAt?: number }} Pane
- *   terminal: herdr's id of its terminal, one of its own for every terminal herdr opens — a pane's id is used again by
- *   others; cwd: the folder of its shell or program; agent: the coding agent herdr recognized there (claude, codex, …);
+ *   terminal: herdr's id of its terminal, one of its own for every terminal herdr opens. A pane's changes as its tab moves to
+ *   another workspace, the old one leading to it until herdr is started again; and herdr 0.9.3, killed before it had saved
+ *   the tabs opened last, was seen to give their panes' ids to the next ones; cwd: the folder of its shell or program; agent: the coding agent herdr recognized there (claude, codex, …);
  *   title: the terminal's title; size: its terminal's, from the tab's layout; activity: herdr's count of agents' state
  *   changes when this pane's agent changed state last — the larger, the more recent; none without an agent
  * @typedef {{ workspaces: readonly HerdrWorkspace[], tabs: readonly HerdrTab[], panes: readonly Pane[] }} HerdrSnapshot
@@ -230,6 +236,20 @@ export function snapshotOf(json) {
         : [],
     ),
   };
+}
+
+/** A pane's terminal, as herdr knows it; by the pane's own id where herdr tells none. @param {Pane} pane */
+export function terminalOf(pane) {
+  return pane.terminal ?? pane.paneId;
+}
+
+/**
+ * The title of a pane's terminal.
+ * @param {unknown} json — the `herdr pane get` reply
+ * @returns {string | undefined}
+ */
+export function paneTitle(json) {
+  return isRecord(json) && isRecord(json.result) && isRecord(json.result.pane) ? text(json.result.pane.terminal_title_stripped) : undefined;
 }
 
 /**

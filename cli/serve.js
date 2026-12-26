@@ -172,13 +172,14 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     },
   });
   await moveNotesOntoDesks({ index, herdrView, files: deskFiles, desks });
-  const composer = createComposer({ readRecords, herdr: run, codexPlace: herdrView.codexPlace, codexSideOf: herdrView.codexSideOf, agyPlace: herdrView.agyPlace, agyQueuedMode: () => readAgyQueuedMode(agyHome) });
+  const composer = createComposer({ herdr: run, find: herdrView.find, agyQueuedMode: () => readAgyQueuedMode(agyHome) });
   // Read the current model even before a new turn records the change.
   const codexModels = createCodexModels(join(codexHome, 'models_cache.json'));
   const codexScreenStatus = createCodexScreenStatus({
-    place: herdrView.codexPlace,
-    screenOf: async (pane) => {
-      const reply = await run(['pane', 'read', pane, '--source', 'visible', '--format', 'text']);
+    screenOf: async (id) => {
+      const seen = await herdrView.seenIn(id);
+      if (seen?.agent !== 'codex') return undefined;
+      const reply = await run(['pane', 'read', seen.pane, '--source', 'visible', '--format', 'text']);
       return reply.ok ? reply.text : undefined;
     },
     models: codexModels,

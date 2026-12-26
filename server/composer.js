@@ -1,12 +1,13 @@
 // @ts-check
 // Prompts from the web page into a live session — Claude Code's, Codex's or Antigravity CLI's (agy) — and the page's other
-// commands in its terminal. Here the session is found in its herdr pane, by the agent it is of, its terminal is given one
-// command at a time, and the prompts the page sent are remembered. How a command is carried out is each agent's own:
+// commands in its terminal. Here a session's terminal is given one command at a time, and the prompts the page sent are
+// remembered. Where the session runs is told by session-panes.js; how a command is carried out is each agent's own:
 // claude-terminal.js, codex-terminal.js, agy-terminal.js.
-import { agyInPanes } from './agy-terminal.js';
-import { claudeInPanes } from './claude-terminal.js';
-import { codexInPanes } from './codex-terminal.js';
-import { succeeded, toTerminalInput } from './herdr.js';
+import { paneTerminal } from './agent-terminal.js';
+import { agySessions } from './agy-terminal.js';
+import { claudeSession } from './claude-terminal.js';
+import { codexSessions } from './codex-terminal.js';
+import { toTerminalInput } from './herdr.js';
 
 /**
  * @typedef {{ ok: true, json: unknown, text: string } | { ok: false, error: string, missing: boolean }} HerdrReply — text:
@@ -21,23 +22,17 @@ import { succeeded, toTerminalInput } from './herdr.js';
  * @typedef {import('../public/model/composer.js').BtwReply} BtwReply
  * @typedef {import('../public/model/dialog.js').Dialog} Dialog
  * @typedef {import('../public/model/dialog.js').DialogReply} DialogReply
- * @typedef {'present' | 'missing' | 'unreachable'} Presence — herdr's: missing — not installed
- * @typedef {'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr'} NoPane — why a session has no pane to type into
+ * @typedef {import('./session-panes.js').NoPlace['kind']} NoPane — why a session has no pane to type into
+ * @typedef {(session: string) => Promise<import('./session-panes.js').SessionPlace | import('./session-panes.js').NoPlace>} Find
  * @typedef {{ stepsUp: number, prompt: string, sentAt: number | undefined, action: import('./rewind.js').RewindAction }} RewindRequest
  *   sentAt — when the message was sent, ms: told apart from others of the same words by its age
  * @typedef {import('./rewind.js').RewindOutcome | { ok: false, error: NoPane | 'busy' | 'subagent' }} RewindReply
  */
 
 /**
- * An agent as the composer reaches its sessions. There is one adapter for each agent, and all that is that agent's own is
- * in it.
- * @typedef {object} ComposedAgent
- * @property {(sessionId: string, herdrAnswers: boolean) => Promise<Found | undefined>} find — where the session runs; none:
- *   it is not this agent's, or it is closed
- */
-
-/**
- * @typedef {{ kind: 'live', session: PaneSession } | { kind: 'no-herdr' | 'outside-herdr', status: string }} Found
+ * An agent as the composer drives its sessions: the page's commands for one, over its pane's terminal. There is one adapter
+ * for each agent, and all that is that agent's own is in it.
+ * @typedef {(terminal: import('./agent-terminal.js').PaneTerminal, place: import('./session-panes.js').SessionPlace) => PaneSession} ComposedAgent
  */
 
 /**
@@ -76,31 +71,25 @@ import { succeeded, toTerminalInput } from './herdr.js';
  *   rewind menu lists, whole, as the transcript has them — read only when an answer puts one back
  */
 
-const presenceTtlMs = 30_000;
 /** How many of the latest prompts sent from the page are kept per session: Esc gives back the one Claude had not started on. */
 const keptPrompts = 5;
 
 /**
  * @typedef {object} ComposerDeps
- * @property {() => Promise<readonly unknown[]>} readRecords — contents of ~/.claude/sessions/*.json
  * @property {RunHerdr} herdr — runs the herdr CLI with arguments
- * @property {(sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>} codexPlace — where a Codex session runs
- * @property {(sessionId: string) => Promise<string | undefined>} [codexSideOf] - the side conversation open beside a Codex
- *   thread
+ * @property {Find} find — where a session runs now
  * @property {import('./codex-terminal.js').SideToggle} [codexSideToggle] - this computer's own, unless told
- * @property {(sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>} [agyPlace] - where agy runs a
- *   conversation; none told: no agy here
  * @property {() => Promise<import('./agy-terminal.js').QueuedMode>} [agyQueuedMode]
  */
 
 /** @param {ComposerDeps} deps */
-export function createComposer({ readRecords, herdr, codexPlace, codexSideOf, codexSideToggle, agyPlace, agyQueuedMode }) {
-  /** In the order they are asked whose a session is. @type {readonly ComposedAgent[]} */
-  const agents = [
-    claudeInPanes({ herdr, readRecords }),
-    ...(agyPlace === undefined ? [] : [agyInPanes({ herdr, placeOf: agyPlace, queuedMode: agyQueuedMode })]),
-    codexInPanes({ herdr, placeOf: codexPlace, sideOf: codexSideOf, sideToggle: codexSideToggle }),
-  ];
+export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) {
+  /** @type {Readonly<Record<import('../public/model/composer.js').Agent, ComposedAgent>>} */
+  const agents = {
+    claude: claudeSession,
+    codex: codexSessions({ find, sideToggle: codexSideToggle }),
+    agy: agySessions({ queuedMode: agyQueuedMode }),
+  };
   /** Prompts the page typed into each session, newest last. */
   /** @type {Map<string, readonly string[]>} */
   const sentPrompts = new Map();
@@ -114,32 +103,13 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf, co
    */
   const turns = createTurns();
 
-  /** Whether herdr is installed is cached briefly: the page asks about the session every few seconds. */
-  /** @type {{ at: number, presence: Presence } | undefined} */
-  let presenceCache;
-
-  /** @returns {Promise<Presence>} */
-  async function herdrPresence() {
-    if (presenceCache !== undefined && Date.now() - presenceCache.at < presenceTtlMs) return presenceCache.presence;
-    const presence = presenceIn(await herdr(['pane', 'list']));
-    presenceCache = { at: Date.now(), presence };
-    return presence;
-  }
-
   /**
-   * Where the session is: without herdr it cannot be written to at all (and no input box is needed); one no agent has open
-   * is not running.
    * @param {string} sessionId
-   * @returns {Promise<Found | { kind: 'herdr-missing' | 'offline' }>}
+   * @returns {Promise<{ kind: 'live', session: PaneSession } | import('./session-panes.js').NoPlace>}
    */
   async function locate(sessionId) {
-    const presence = await herdrPresence();
-    if (presence === 'missing') return { kind: 'herdr-missing' };
-    for (const agent of agents) {
-      const found = await agent.find(sessionId, presence === 'present');
-      if (found !== undefined) return found;
-    }
-    return { kind: 'offline' };
+    const place = await find(sessionId);
+    return place.kind === 'pane' ? { kind: 'live', session: agents[place.agent](paneTerminal(herdr, place.pane), place) } : place;
   }
 
   /**
@@ -330,13 +300,4 @@ function createTurns() {
       return () => underWay || (taken.get(place) ?? 0) !== before;
     },
   };
-}
-
-/**
- * @param {HerdrReply} reply
- * @returns {Presence}
- */
-function presenceIn(reply) {
-  if (succeeded(reply)) return 'present';
-  return !reply.ok && reply.missing ? 'missing' : 'unreachable';
 }

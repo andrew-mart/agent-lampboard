@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
 import { dialogPrint } from '../public/model/dialog.js';
-import { simulatedAgy, simulatedClaude, simulatedCodex, simulatedPid } from '../test-support/simulated-agents.js';
+import { inPane } from '../test-support/session-place.js';
+import { simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 const side = '01a292ae-3e02-7252-9e03-e31e82094a06';
-const nowhere = /** @type {const} */ ({ found: 'none' });
 
 /**
  * @typedef {ReturnType<typeof createComposer>} Composer
@@ -15,28 +15,15 @@ const nowhere = /** @type {const} */ ({ found: 'none' });
  */
 
 /** @param {'busy' | 'idle'} status @returns {(agent: SimulatedAgent) => Composer} */
-const claudeIs = (status) => (agent) =>
-  createComposer({
-    readRecords: async () => [{ pid: simulatedPid, sessionId: session, kind: 'interactive', status, updatedAt: 1 }],
-    herdr: agent.run,
-    codexPlace: async () => nowhere,
-  });
+const claudeIs = (status) => (agent) => createComposer({ herdr: agent.run, find: inPane({ agent: 'claude', pane: 'w1:p1', status }) });
 /** @param {'busy' | 'idle'} status @returns {(agent: SimulatedAgent) => Composer} */
-const agyIs = (status) => (agent) =>
-  createComposer({
-    readRecords: async () => [],
-    herdr: agent.run,
-    codexPlace: async () => nowhere,
-    agyPlace: async () => ({ found: 'pane', pane: 'w1:p1', working: status === 'busy' }),
-  });
+const agyIs = (status) => (agent) => createComposer({ herdr: agent.run, find: inPane({ agent: 'agy', pane: 'w1:p1', status }) });
 /** @param {'busy' | 'idle'} status @returns {(agent: SimulatedAgent) => Composer} */
 const codexIs = (status) => (agent) =>
   createComposer({
-    readRecords: async () => [],
     herdr: agent.run,
     codexSideToggle: 'keys',
-    codexSideOf: async () => (agent.sent.includes('enter') ? side : undefined),
-    codexPlace: async (id) => ({ found: 'pane', pane: 'w1:p1', working: status === 'busy', ...(id === side ? { column: 'side' } : {}) }),
+    find: (id) => inPane({ agent: 'codex', pane: 'w1:p1', status, ...(id === side ? { column: 'side' } : agent.sent.includes('enter') ? { side } : {}) })(id),
   });
 
 /** An answer to what the page shows the session asks. @param {Parameters<Composer['answer']>[1]} steps */

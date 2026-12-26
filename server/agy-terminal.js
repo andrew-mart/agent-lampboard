@@ -1,6 +1,6 @@
 // @ts-check
 // Antigravity CLI (agy) in a herdr pane, as the page drives it.
-import { paneTerminal, settleOn, withoutStyles } from './agent-terminal.js';
+import { settleOn, withoutStyles } from './agent-terminal.js';
 import { driveAgyBtw, hasAgyBtwPanel, readAgyBtw, withAgyBtwClosed } from './agy-btw.js';
 import { driveAgyRewind } from './agy-rewind.js';
 import { agyBox, agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
@@ -16,25 +16,11 @@ import { stopByEsc } from './stop.js';
  */
 
 /**
- * @typedef {object} AgyPanesDeps
- * @property {import('./composer.js').RunHerdr} herdr
- * @property {(sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>} placeOf — where agy runs a conversation
- * @property {(() => Promise<QueuedMode>) | undefined} [queuedMode] - agy's own default, unless told
- */
-
-/**
- * @param {AgyPanesDeps} deps
+ * @param {{ queuedMode?: (() => Promise<QueuedMode>) | undefined }} deps — queuedMode: agy's own default, unless told
  * @returns {import('./composer.js').ComposedAgent}
  */
-export function agyInPanes({ herdr, placeOf, queuedMode = async () => 'queue' }) {
-  return {
-    async find(sessionId, herdrAnswers) {
-      const place = await placeOf(sessionId);
-      if (place.found === 'pane') return { kind: 'live', session: agySession(agyTerminal(paneTerminal(herdr, place.pane)), place.working, queuedMode) };
-      if (place.found === 'none') return undefined;
-      return { kind: herdrAnswers ? 'outside-herdr' : 'no-herdr', status: 'idle' };
-    },
-  };
+export function agySessions({ queuedMode = async () => 'queue' }) {
+  return (pane, { status }) => agySession(agyTerminal(pane), status, queuedMode);
 }
 
 /**
@@ -56,11 +42,12 @@ function agyTerminal(pane) {
 
 /**
  * @param {AgyTerminal} terminal
- * @param {boolean} working
+ * @param {string} status
  * @param {() => Promise<QueuedMode>} queuedMode
  * @returns {import('./composer.js').PaneSession}
  */
-function agySession(terminal, working, queuedMode) {
+function agySession(terminal, status, queuedMode) {
+  const working = status === 'busy';
   /**
    * The key that submits the box: Enter at rest; while agy works, the one its setting has for it.
    * @param {QueuedMode} byEnter — the setting with which Enter does it
@@ -71,7 +58,6 @@ function agySession(terminal, working, queuedMode) {
     pane: terminal.pane,
     async look() {
       const screen = await terminal.read();
-      const status = working ? 'busy' : 'idle';
       return screen === undefined ? { status, dialog: undefined, queued: [] } : { status, dialog: agyDialog(screen), queued: agyQueued(screen) };
     },
     send: async (prompt) => sendPrompt(terminal, prompt, await submitKey('queue')),

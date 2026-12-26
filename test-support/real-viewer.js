@@ -76,7 +76,7 @@ export async function startRealViewer(t, knows) {
   const server = await startServer({
     index,
     herdrView,
-    composer: createComposer({ readRecords, herdr: run, codexPlace: herdrView.codexPlace }),
+    composer: createComposer({ herdr: run, find: herdrView.find }),
     desks: createDesks({ registry: kept('desks.json'), files: createDeskFiles(), limit: 200, place }),
     bookmarks: state.bookmarks,
     checks: state.checks,

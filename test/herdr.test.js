@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDir } from '../test-support/temp-dir.js';
-import { findHerdr, foregroundPids, forkedFrom, paneIoOf, panesRunning, parseSavedHerdr, pasteAsTyped, toTerminalInput } from '../server/herdr.js';
+import { findHerdr, foregroundPids, forkedFrom, paneIoOf, parseSavedHerdr, pasteAsTyped, toTerminalInput } from '../server/herdr.js';
 import { openViewerState } from '../server/viewer-state.js';
 
 // herdr tells its program and its socket in the environment of its panes. The shortcut in the Start menu starts the viewer
@@ -27,22 +27,6 @@ test('parseSavedHerdr_Should_AcceptOnlyCompleteSettings', () => {
 
 test('toTerminalInput_Should_KeepLinesAsLineFeedsSoEnterDoesNotSubmitEarly', () => {
   assert.equal(toTerminalInput('first\r\nsecond\rthird\n\n'), 'first\nsecond\nthird');
-});
-
-test('panesRunning_Should_ListOnlyPanesOfTheAgent', () => {
-  const list = {
-    id: 'cli:pane:list',
-    result: {
-      panes: [
-        { agent: 'claude', agent_status: 'idle', pane_id: 'w2:p1', cwd: 'C:\\projects\\notes' },
-        { agent_status: 'unknown', pane_id: 'w2:p2', cwd: 'C:\\projects\\notes' },
-        { agent: 'codex', agent_status: 'idle', pane_id: 'w2:p3', cwd: 'C:\\projects\\notes' },
-        { agent: 'claude', agent_status: 'working', pane_id: 'w3D:p1', cwd: 'C:\\projects\\shop' },
-      ],
-    },
-  };
-
-  assert.deepEqual([panesRunning(list, 'claude'), panesRunning(list, 'codex')], [['w2:p1', 'w3D:p1'], ['w2:p3']]);
 });
 
 test('foregroundPids_Should_ReadProcessesInPane', () => {

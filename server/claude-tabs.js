@@ -5,7 +5,7 @@
 // The viewer may have two launchers for it, ordinary Claude Code and one through GPT: a session goes on in the one it ran
 // in, unless asked otherwise.
 import { setTimeout as delay } from 'node:timers/promises';
-import { foregroundPids, forkedFrom, succeeded } from './herdr.js';
+import { forkedFrom } from './herdr.js';
 import { shellStepMs } from './pane-shell.js';
 import { latestRecords, processKey } from './registry.js';
 
@@ -18,7 +18,6 @@ import { latestRecords, processKey } from './registry.js';
 
 /**
  * @typedef {object} ClaudeTabsDeps
- * @property {import('./composer.js').RunHerdr} herdr
  * @property {() => Promise<readonly unknown[]>} readRecords — contents of ~/.claude/sessions/*.json
  * @property {string} command
  * @property {string | undefined} gptCommand — what starts Claude Code through GPT; none: the viewer does not
@@ -34,26 +33,15 @@ import { latestRecords, processKey } from './registry.js';
  *   forkedFrom: the session this one goes on from as a fork of it, while it runs in a pane; until its first new message
  *   Claude Code keeps its conversation in that one's transcript alone
  */
-export function claudeInTabs({ herdr, readRecords, command, gptCommand, answerOf, history, restart, trustFolder }) {
+export function claudeInTabs({ readRecords, command, gptCommand, answerOf, history, restart, trustFolder }) {
+  /** The processes of Claude Code's registry at the last look at herdr, by their keys (registry.js). @type {ReadonlySet<string>} */
+  let processesSeen = new Set();
   /**
-   * A process stays in its terminal while it runs: process-info is asked once for each Claude process — by its key
-   * (registry.js): the number goes to another process once it is gone. By herdr's id of the terminal: the pane's changes
-   * when its tab is moved to another workspace, and another pane may have it then.
-   * @type {Map<string, string>}
+   * The sessions in the panes that go on from another as a fork — a tab duplicated from the page — with that one, as the
+   * command line of their process tells it.
+   * @type {ReadonlyMap<string, string>}
    */
-  const terminalByProcess = new Map();
-  /**
-   * The session a Claude process goes on from as a fork — a tab duplicated from the page — read off its command line as
-   * its pane is found, by the process's key.
-   * @type {Map<string, string>}
-   */
-  const forkedByProcess = new Map();
-  /**
-   * Claude Code processes in no pane — run in an IDE, a plain terminal: not looked for again on every look at herdr, only
-   * once herdr's Claude panes are other than those looked in — one told for Claude's later, as Claude starts in it.
-   * @type {Map<string, string>} — the Claude panes looked in, by process
-   */
-  const outsideHerdr = new Map();
+  let forks = new Map();
   /** New GPT panes not yet associated with a session in Claude Code's registry. @type {Set<string>} */
   const gptPanes = new Set();
   /**
@@ -67,67 +55,47 @@ export function claudeInTabs({ herdr, readRecords, command, gptCommand, answerOf
   const recordOf = async (session) => latestRecords(await readRecords()).get(session);
 
   /**
-   * Which session runs in which pane: the processes of Claude Code's registry, found in herdr's panes.
+   * Which session runs in which pane: that of the process in front of it, as Claude Code's registry has it. One suspended
+   * with Ctrl+Z is in no pane: its shell is in front, or another Claude Code started there since.
    * @param {readonly Pane[]} panes
+   * @param {import('./session-panes.js').Fronts} fronts
    * @returns {Promise<Map<string, string>>} — session ids by pane id
    */
-  async function sessionsIn(panes) {
+  async function sessionsIn(panes, fronts) {
     const records = [...latestRecords(await readRecords()).values()];
-    const claudePanes = panes.filter((pane) => pane.agent === 'claude');
-    const lookedIn = claudePanes.map((pane) => pane.paneId).join(' ');
-    const paneByTerminal = new Map(panes.map((pane) => [terminalOf(pane), pane.paneId]));
-    for (const [process, terminal] of terminalByProcess) if (!paneByTerminal.has(terminal)) terminalByProcess.delete(process);
-    const unknown = records.filter((record) => !terminalByProcess.has(processKey(record)) && outsideHerdr.get(processKey(record)) !== lookedIn);
-    if (unknown.length > 0 && (await findPanes(claudePanes, unknown))) {
-      for (const record of unknown) if (!terminalByProcess.has(processKey(record))) outsideHerdr.set(processKey(record), lookedIn);
-    }
+    /** @param {import('./session-panes.js').Front | undefined} front */
+    const recordIn = (front) => records.find(({ pid }) => front?.pids.includes(pid));
+    // a process come since the last look may be in front where another was before
+    if (records.some((record) => !processesSeen.has(processKey(record)))) fronts.doubt(panes);
+    processesSeen = new Set(records.map(processKey));
     /** @type {Map<string, string>} */
     const sessions = new Map();
-    for (const record of records) {
-      const pane = paneByTerminal.get(terminalByProcess.get(processKey(record)) ?? '');
-      if (pane !== undefined) sessions.set(pane, record.sessionId);
+    /** @type {Map<string, string>} */
+    const forked = new Map();
+    for (const pane of panes) {
+      const front = await fronts.of(pane, (told) => recordIn(told) !== undefined);
+      const record = recordIn(front);
+      if (record === undefined) continue;
+      sessions.set(pane.paneId, record.sessionId);
+      const parent = forkedFrom(front?.info, record.pid);
+      if (parent !== undefined) forked.set(record.sessionId, parent);
     }
+    forks = forked;
     return sessions;
-  }
-
-  /**
-   * The panes of these processes, among herdr's Claude panes.
-   * @param {readonly Pane[]} claudePanes
-   * @param {readonly import('./registry.js').LiveRecord[]} records
-   * @returns {Promise<boolean>} — whether every pane told its processes: one that did not may hold one of them
-   */
-  async function findPanes(claudePanes, records) {
-    let told = true;
-    for (const pane of claudePanes) {
-      const info = await herdr(['pane', 'process-info', '--pane', pane.paneId]);
-      if (!succeeded(info)) {
-        told = false;
-        continue;
-      }
-      for (const record of records.filter((one) => foregroundPids(info.json).includes(one.pid))) {
-        terminalByProcess.set(processKey(record), terminalOf(pane));
-        const parent = forkedFrom(info.json, record.pid);
-        if (parent !== undefined) forkedByProcess.set(processKey(record), parent);
-      }
-    }
-    return told;
   }
 
   /**
    * Which panes run Claude Code through GPT, and which do not: as the launch or the answer tells it. A pane where neither
    * does is left out, and so is each when the viewer has no such launcher.
-   * @param {readonly Pane[]} panes
-   * @param {ReadonlyMap<string, string>} sessions
+   * @param {ReadonlyMap<string, string>} sessions — by pane
    */
-  async function throughGptIn(panes, sessions) {
+  async function throughGptIn(sessions) {
     /** @type {Map<string, boolean>} */
     const throughGpt = new Map();
     if (gptCommand === undefined) return throughGpt;
-    await Promise.all(panes.map(async ({ paneId, agent }) => {
-      const session = sessions.get(paneId);
-      if (agent !== 'claude' || session === undefined) return;
-      const known = gptPanes.delete(paneId) || throughGptNow(await answerOf(session), launches.get(session));
-      if (known !== undefined) throughGpt.set(paneId, known);
+    await Promise.all([...sessions].map(async ([pane, session]) => {
+      const known = gptPanes.delete(pane) || throughGptNow(await answerOf(session), launches.get(session));
+      if (known !== undefined) throughGpt.set(pane, known);
     }));
     return throughGpt;
   }
@@ -146,11 +114,14 @@ export function claudeInTabs({ herdr, readRecords, command, gptCommand, answerOf
     launchers: gptCommand === undefined ? ['claude'] : ['claude', 'claude-gpt'],
     forks: true,
     titlesTerminal: true,
-    async look(panes) {
-      const sessions = await sessionsIn(panes);
-      return { sessions, throughGpt: await throughGptIn(panes, sessions) };
+    async look(panes, fronts) {
+      const sessions = await sessionsIn(panes.filter((pane) => pane.agent === 'claude'), fronts);
+      return { sessions, throughGpt: await throughGptIn(sessions) };
     },
-    hasOpen: async (session) => (await recordOf(session)) !== undefined,
+    tellsWhatIsOpen: true,
+    // its record names the process: /clear or /resume there, and that process's record has another session
+    stillIn: recordOf,
+    open: recordOf,
     async startOf({ goOn, launcher, variables }) {
       const answer = goOn === undefined ? undefined : await answerOf(goOn.session);
       const throughGpt = launcher === 'as-it-ran' ? goOn !== undefined && (await ranThroughGpt(goOn.session, answer)) : launcher === 'claude-gpt';
@@ -174,16 +145,8 @@ export function claudeInTabs({ herdr, readRecords, command, gptCommand, answerOf
       await delay(shellStepMs);
       return true;
     },
-    async forkedFrom(session) {
-      const record = await recordOf(session);
-      return record === undefined ? undefined : forkedByProcess.get(processKey(record));
-    },
+    forkedFrom: async (session) => forks.get(session),
   };
-}
-
-/** A pane's terminal, as herdr knows it; by the pane's own id where herdr tells none. @param {Pane} pane */
-function terminalOf(pane) {
-  return pane.terminal ?? pane.paneId;
 }
 
 /**

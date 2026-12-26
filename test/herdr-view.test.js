@@ -9,7 +9,6 @@ import { tempDir } from '../test-support/temp-dir.js';
 import { parseHerdrLayout, runningSessionFolder } from '../public/model/herdr.js';
 import { groupLamp, paneLamp, seeOpened } from '../public/model/lamps.js';
 import { createCodexThreads } from '../server/codex-live.js';
-import { createCodexScreenStatus } from '../server/codex-status.js';
 import { createSessionIndex } from '../server/sessions.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { createHerdrView } from '../server/herdr-view.js';
@@ -39,6 +38,7 @@ function fakeHerdr({ workspaces = [], tabs = [], panes = [], layouts = [], missi
       const shown = { workspaces: workspaces.map((workspace, at) => ({ number: at + 1, ...workspace })), tabs, panes: panes.map(({ pid, shell_pid, state_change_seq, argv, ...pane }) => pane), agents: panes.filter((pane) => pane.agent !== undefined).map(({ pid, shell_pid, argv, ...agent }) => agent), layouts };
       return { ok: true, json: { result: { type: 'session_snapshot', snapshot: shown } }, text: '' };
     }
+    if (subject === 'pane' && command === 'get') return { ok: true, json: { result: { pane: panes.find((one) => one.pane_id === args[2]) } }, text: '' };
     if (subject === 'pane' && command === 'process-info') {
       const known = panes.find((one) => one.pane_id === pane);
       const told = known?.pid === undefined ? [] : [{ pid: known.pid, ...(known.argv === undefined ? {} : { argv: known.argv }) }];
@@ -436,13 +436,13 @@ test('workspaces_Should_FindPaneAnew_When_ProcessNumberIsTakenByAnotherClaude', 
   const jobs = { pane_id: 'w2:p1', workspace_id: 'w2', cwd: 'D:\\trip_plans', agent: 'claude', pid: 101 };
   /** @type {FakePane} */
   const notebook = { pane_id: 'w3:p1', workspace_id: 'w3', cwd: 'D:\\notebook', agent: 'claude', pid: 555 };
-  const panes = [jobs, notebook];
+  const panes = [notebook, jobs];
   const records = [{ ...runningRecord, startedAt: 1000 }];
   const view = viewOf({ herdr: fakeHerdr({ workspaces: tripPlans.workspaces, panes }), records });
   const later = '9b1c2d30-1111-4222-8333-944455556666';
 
   await view.workspacesOf([]);
-  panes.splice(0, 2, { ...jobs, pid: 202 }, { ...notebook, pid: 101 });
+  panes.splice(0, 2, { ...notebook, pid: 101 }, { ...jobs, pid: 202 });
   records.splice(0, 1, { ...runningRecord, sessionId: later, startedAt: 2000 });
 
   assert.deepEqual(await view.workspacesOf([{ id: later, cwd: 'D:\\elsewhere' }]), { herdr: true, sessions: { [later]: 'notebook' }, icons: {} });
@@ -1203,7 +1203,7 @@ test('createWorkspace_Should_MakeFolderThatIsNotThere_WhenAsked', async () => {
   );
 });
 
-test('Checking a model outside a pane skips the Codex inventory while the composer still detects an external thread', async () => {
+test('A look for the pane a thread was last seen in skips the Codex inventory while a prompt to it still detects an external thread', async () => {
   let scans = 0;
   const view = viewOf({
     herdr: fakeHerdr(),
@@ -1213,11 +1213,10 @@ test('Checking a model outside a pane skips the Codex inventory while the compos
     },
     refreshMs: 3000,
   });
-  const statusOf = createCodexScreenStatus({ place: view.codexPlace, screenOf: async () => undefined, models: async () => [], now: Date.now, rereadMs: 2000 });
 
-  assert.equal(await statusOf('outside'), undefined);
+  assert.equal(await view.seenIn('outside'), undefined);
   assert.equal(scans, 0);
-  assert.deepEqual(await view.codexPlace('outside'), { found: 'elsewhere' });
+  assert.deepEqual(await view.find('outside'), { kind: 'outside-herdr', status: 'idle' });
 });
 
 // A pane with Codex runs the Codex thread open in its folder: herdr shows it as that session — its feed, not a
@@ -1229,7 +1228,7 @@ test('herdrView_Should_ShowCodexPaneAsItsThread_AndTellWhereCodexSessionRuns', a
   const herdr = fakeHerdr({
     workspaces: [{ workspace_id: 'w4', label: 'maptool', active_tab_id: 'w4:t1' }],
     tabs: [{ tab_id: 'w4:t1', workspace_id: 'w4', number: 1, label: 'game', agent_status: 'working' }],
-    panes: [{ pane_id: 'w4:p1', workspace_id: 'w4', tab_id: 'w4:t1', cwd: 'D:/gits/maptool', agent: 'codex', agent_status: 'working', terminal_title_stripped: 'Redraw the old map | maptool', state_change_seq: 9 }],
+    panes: [{ pane_id: 'w4:p1', workspace_id: 'w4', tab_id: 'w4:t1', cwd: 'D:/gits/maptool', agent: 'codex', agent_status: 'working', terminal_title_stripped: 'Redraw the old map | maptool', state_change_seq: 9, pid: 301 }],
   });
   const codex = [
     { id: decompile, cwd: 'D:/gits/maptool', name: 'Redraw the old map', activeAt: 2 },
@@ -1242,12 +1241,12 @@ test('herdrView_Should_ShowCodexPaneAsItsThread_AndTellWhereCodexSessionRuns', a
     {
       session: layout.workspaces[0]?.tabs[0]?.panes[0]?.session,
       workspaces: await view.workspacesOf([{ id: decompile, cwd: 'D:/gits/maptool' }]),
-      places: [await view.codexPlace(decompile), await view.codexPlace(outside), await view.codexPlace('01a13a19-7468-7bc1-ae3c-7dcdcbdb008d')],
+      places: [await view.find(decompile), await view.find(outside), await view.find('01a13a19-7468-7bc1-ae3c-7dcdcbdb008d')],
     },
     {
       session: decompile,
       workspaces: { herdr: true, sessions: { [decompile]: 'maptool' }, icons: {} },
-      places: [{ found: 'pane', pane: 'w4:p1', working: true }, { found: 'elsewhere' }, { found: 'none' }],
+      places: [{ kind: 'pane', session: decompile, agent: 'codex', pane: 'w4:p1', status: 'busy' }, { kind: 'outside-herdr', status: 'idle' }, { kind: 'offline' }],
     },
   );
 });
@@ -1260,7 +1259,7 @@ test('herdrView_Should_ShowSideConversationBesideItsThread_InThePanesRightColumn
   const herdr = fakeHerdr({
     workspaces: [{ workspace_id: 'w4', label: 'garden', active_tab_id: 'w4:t1' }],
     tabs: [{ tab_id: 'w4:t1', workspace_id: 'w4', number: 1, label: '1', agent_status: 'idle' }],
-    panes: [{ pane_id: 'w4:p1', workspace_id: 'w4', tab_id: 'w4:t1', cwd: 'D:/dev/garden', agent: 'codex', agent_status: 'idle', terminal_title_stripped: 'Answer tomato colour | garden', state_change_seq: 9 }],
+    panes: [{ pane_id: 'w4:p1', workspace_id: 'w4', tab_id: 'w4:t1', cwd: 'D:/dev/garden', agent: 'codex', agent_status: 'idle', terminal_title_stripped: 'Answer tomato colour | garden', state_change_seq: 9, pid: 301 }],
   });
   const codex = [
     { id: garden, cwd: 'D:/dev/garden', name: undefined, activeAt: 2 },
@@ -1270,15 +1269,22 @@ test('herdrView_Should_ShowSideConversationBesideItsThread_InThePanesRightColumn
 
   const pane = (await view.layout()).workspaces[0]?.tabs[0]?.panes[0];
   assert.deepEqual(
-    { session: pane?.session, side: pane?.side, places: [await view.codexPlace(garden), await view.codexPlace(tomato)], sides: [await view.codexSideOf(garden), await view.codexSideOf(tomato)] },
-    { session: garden, side: tomato, places: [{ found: 'pane', pane: 'w4:p1', working: false }, { found: 'pane', pane: 'w4:p1', working: false, column: 'side' }], sides: [tomato, undefined] },
+    { session: pane?.session, side: pane?.side, places: [await view.find(garden), await view.find(tomato)] },
+    {
+      session: garden,
+      side: tomato,
+      places: [
+        { kind: 'pane', session: garden, agent: 'codex', pane: 'w4:p1', status: 'idle', side: tomato },
+        { kind: 'pane', session: tomato, agent: 'codex', pane: 'w4:p1', status: 'idle', column: 'side' },
+      ],
+    },
   );
 });
 
 // An agy pane shows the conversation agy streams there — its run in the pane's folder — remembered in its workspace;
 // before its first message, its run by the run's own id, which no tab's history keeps: agy makes the conversation the
-// tab goes on with. agy tells where it runs a conversation: in that pane, elsewhere — a program's run — or nowhere. A
-// Codex session is not looked for in agy's panes. With a command that starts agy, the page is told a new tab may start it
+// tab goes on with. agy tells where it runs a conversation: in that pane, elsewhere — a program's run — or nowhere. With a
+// command that starts agy, the page is told a new tab may start it
 test('herdrView_Should_ShowAgyPaneAsItsConversation_AndTellWhereAgyRunsIt', async () => {
   const filter = 'c2da1db1-1271-4baa-aac2-0f4026b2453a';
   const printed = '9342f993-b892-4839-845d-ce2d261b092e';
@@ -1289,8 +1295,8 @@ test('herdrView_Should_ShowAgyPaneAsItsConversation_AndTellWhereAgyRunsIt', asyn
       { tab_id: 'w5:t2', workspace_id: 'w5', number: 2, label: 'maps', agent_status: 'idle' },
     ],
     panes: [
-      { pane_id: 'w5:p1', workspace_id: 'w5', tab_id: 'w5:t1', cwd: 'D:/dev/shop', agent: 'agy', agent_status: 'working', terminal_title_stripped: 'agy', state_change_seq: 4 },
-      { pane_id: 'w5:p2', workspace_id: 'w5', tab_id: 'w5:t2', cwd: 'D:/dev/maps', agent: 'agy', agent_status: 'idle', terminal_title_stripped: 'agy', state_change_seq: 2 },
+      { pane_id: 'w5:p1', workspace_id: 'w5', tab_id: 'w5:t1', cwd: 'D:/dev/shop', agent: 'agy', agent_status: 'working', terminal_title_stripped: 'agy', state_change_seq: 4, pid: 201 },
+      { pane_id: 'w5:p2', workspace_id: 'w5', tab_id: 'w5:t2', cwd: 'D:/dev/maps', agent: 'agy', agent_status: 'idle', terminal_title_stripped: 'agy', state_change_seq: 2, pid: 203 },
     ],
   });
   /** @type {import('../server/agy-live.js').AgyRun} */
@@ -1309,14 +1315,19 @@ test('herdrView_Should_ShowAgyPaneAsItsConversation_AndTellWhereAgyRunsIt', asyn
       sessions: layout.workspaces[0]?.tabs.map((tab) => tab.panes[0]?.session),
       workspaces: await view.workspacesOf([{ id: filter, cwd: 'D:/dev/shop' }]),
       kept: Object.keys(await view.history()),
-      places: [await view.agyPlace(filter), await view.agyPlace(agyStartedId(fresh)), await view.agyPlace(printed), await view.agyPlace('0569c158-6d1a-409e-9a15-6e92eaf4c4a1'), await view.codexPlace(filter)],
+      places: [await view.find(filter), await view.find(agyStartedId(fresh)), await view.find(printed), await view.find('0569c158-6d1a-409e-9a15-6e92eaf4c4a1')],
     },
     {
       agy: true,
       sessions: [filter, agyStartedId(fresh)],
       workspaces: { herdr: true, sessions: { [filter]: 'shop' }, icons: {} },
       kept: [filter],
-      places: [{ found: 'pane', pane: 'w5:p1', working: true }, { found: 'pane', pane: 'w5:p2', working: false }, { found: 'elsewhere' }, { found: 'none' }, { found: 'none' }],
+      places: [
+        { kind: 'pane', session: filter, agent: 'agy', pane: 'w5:p1', status: 'busy' },
+        { kind: 'pane', session: agyStartedId(fresh), agent: 'agy', pane: 'w5:p2', status: 'idle' },
+        { kind: 'outside-herdr', status: 'idle' },
+        { kind: 'offline' },
+      ],
     },
   );
 });
@@ -1345,14 +1356,14 @@ test('herdrView_Should_TellAgyPanesOfOneFolderApart_ByTheirProcesses', async () 
 
   const layout = await view.layout();
   assert.deepEqual(
-    { sessions: layout.workspaces[0]?.tabs.map((tab) => tab.panes[0]?.session), places: [await view.agyPlace(filter), await view.agyPlace(sort)] },
-    { sessions: [filter, sort], places: [{ found: 'pane', pane: 'w5:p1', working: false }, { found: 'pane', pane: 'w5:p2', working: true }] },
+    { sessions: layout.workspaces[0]?.tabs.map((tab) => tab.panes[0]?.session), places: [await view.find(filter), await view.find(sort)] },
+    { sessions: [filter, sort], places: [{ kind: 'pane', session: filter, agent: 'agy', pane: 'w5:p1', status: 'idle' }, { kind: 'pane', session: sort, agent: 'agy', pane: 'w5:p2', status: 'busy' }] },
   );
 });
 
 // The program herdr tells in an agy pane, when it is agy, vouches for its process: agy just started is agy's at once,
 // not once the system's slow list of processes says so; another program in the pane — the shell agy was typed in —
-// vouches for nothing
+// vouches for nothing. Nor does what herdr told before: the process may be another's by now
 test('herdrView_Should_VouchForTheAgyProcessHerdrTellsInAnAgyPane', async (t) => {
   const herdr = fakeHerdr({
     workspaces: [{ workspace_id: 'w5', label: 'shop', active_tab_id: 'w5:t1' }],
@@ -1367,8 +1378,10 @@ test('herdrView_Should_VouchForTheAgyProcessHerdrTellsInAnAgyPane', async (t) =>
   });
   /** @type {number[][]} */
   const vouched = [];
-  const view = viewOf({ herdr, agyCommand: 'agy', agySeen: (pids) => void vouched.push([...pids]) });
+  const agy = [{ serverPid: 104, folder: 'D:\\dev\\shop', conversation: undefined, print: false, ended: false, startedAt: 4000 }];
+  const view = viewOf({ herdr, agyRuns: async () => agy, agyCommand: 'agy', agySeen: (pids) => void vouched.push([...pids]) });
 
+  await view.layout();
   await view.layout();
 
   assert.deepEqual(vouched.flat(), [104]);
@@ -1707,6 +1720,16 @@ test('restart_Should_EndCodexAlone_ByItsProgramsName', async () => {
   );
 });
 
+// A side conversation is one of its thread's Codex: to end that for it would end the thread's turn too
+test('A side conversation is not quit or restarted by itself, nor is its thread for it', async () => {
+  const side = { ...codexThread, id: '01a13634-c4d9-7a00-8b57-13f9e1d02b11', side: codexThread.id };
+  const { view, ended, typed } = runningTab({ pane: { agent: 'codex' } }, { codexThreads: async () => [codexThread, side] });
+
+  const outcomes = [await view.exit(side.id), await view.restart(side.id, 'none', 'as-it-ran')];
+
+  assert.deepEqual({ outcomes, ended, typed: typed() }, { outcomes: [{ ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [], typed: [] });
+});
+
 // A session's id is typed into a shell: one that is no id — a record nobody but Claude Code should write — is not, nor is the
 // session told restarted when herdr took no keys
 test('restart_Should_TypeNoIdThatIsNone_AndTellKeysRefused', async () => {
@@ -1782,7 +1805,7 @@ test('layout_Should_KeepSessionOfClaude_When_ItsPaneHasANewId', async () => {
 // — goes on with the conversation that ran last in it: Claude Code resumes it there — through GPT when it ran so —
 // or Codex; a tab the history does not know goes on with its folder's latest Claude Code conversation, as
 // claude --continue would. Nothing is typed into a tab where something runs, nor is a conversation Claude Code runs now
-// — in another tab, in another terminal — started twice
+// — in another tab, in another terminal — started twice; a thread Codex has a lock of may be closed all the same
 test('continueTab_Should_ResumeTabsLatestConversationInItsShell_NeverOverWhatRuns', async () => {
   const id = (/** @type {string} */ n) => `a1b2c3d4-1111-4222-8333-9444555566${n}`;
   const [checkout, mail, limits, deploy, editor, notesLatest, notesEarlier, shop] = [id('01'), id('02'), id('03'), id('04'), id('05'), id('06'), id('07'), id('08')];
@@ -1799,6 +1822,7 @@ test('continueTab_Should_ResumeTabsLatestConversationInItsShell_NeverOverWhatRun
   const view = viewOf({
     herdr: herdr.run,
     readRecords: async () => records,
+    codexThreads: async () => [{ id: limits, cwd: 'D:/web', name: undefined, activeAt: 1 }],
     dir: folder,
     refreshMs: 60_000,
     claudeCommand: 'claude-fast',
@@ -1960,17 +1984,17 @@ test('restart_Should_EndAgyOverItsShell_AndResumeConversationOrStartFreshInItsTa
 
 test('After a viewer restart two empty Codex sessions keep their own model controls in their original terminals', async () => {
   const herdr = tabsHerdr({ panes: [
-    { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term_a', cwd: 'D:/web', agent: 'codex' },
-    { pane_id: 'w2:p2', workspace_id: 'w2', tab_id: 'w2:t2', terminal_id: 'term_b', cwd: 'D:/web', agent: 'codex' },
+    { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term_a', cwd: 'D:/web', agent: 'codex', pid: 301 },
+    { pane_id: 'w2:p2', workspace_id: 'w2', tab_id: 'w2:t2', terminal_id: 'term_b', cwd: 'D:/web', agent: 'codex', pid: 302 },
   ] });
   const threads = ['second', 'first', 'elsewhere'].map((id) => ({ id, cwd: undefined, name: undefined, activeAt: undefined }));
   const view = await viewWithHistory(herdr, {
     first: { workspace: 'web', terminal: 'term_a' },
     second: { workspace: 'web', terminal: 'term_b' },
   }, threads);
-  assert.deepEqual(await view.codexPlace('first'), { found: 'pane', pane: 'w2:p1', working: false });
-  assert.deepEqual(await view.codexPlace('second'), { found: 'pane', pane: 'w2:p2', working: false });
-  assert.deepEqual(await view.codexPlace('elsewhere'), { found: 'elsewhere' });
+  assert.deepEqual(await view.find('first'), { kind: 'pane', session: 'first', agent: 'codex', pane: 'w2:p1', status: 'idle' });
+  assert.deepEqual(await view.find('second'), { kind: 'pane', session: 'second', agent: 'codex', pane: 'w2:p2', status: 'idle' });
+  assert.deepEqual(await view.find('elsewhere'), { kind: 'outside-herdr', status: 'idle' });
 });
 
 test('The files button for a fresh Codex session uses its own pane even in a split tab', async () => {
@@ -1987,7 +2011,7 @@ test('The files button for a fresh Codex session uses its own pane even in a spl
 
 test('A Codex tab keeps its feed when the thread moves into a worktree and the shell stays in the original folder', async () => {
   const herdr = tabsHerdr({ panes: [
-    { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term_shop', cwd: 'D:/shop', agent: 'codex', terminal_title_stripped: 'List orders | shop' },
+    { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term_shop', cwd: 'D:/shop', agent: 'codex', terminal_title_stripped: 'List orders | shop', pid: 301 },
   ] });
   const view = await viewWithHistory(herdr, {
     older: { workspace: 'web', terminal: 'term_shop' },
@@ -2001,13 +2025,13 @@ test('A Codex tab keeps its feed when the thread moves into a worktree and the s
 
   const layout = await view.layout();
   assert.equal(layout.workspaces[0]?.tabs[0]?.panes[0]?.session, 'orders');
-  assert.deepEqual(await view.codexPlace('orders'), { found: 'pane', pane: 'w2:p1', working: false });
-  assert.deepEqual(await view.codexPlace('other'), { found: 'elsewhere' });
+  assert.deepEqual(await view.find('orders'), { kind: 'pane', session: 'orders', agent: 'codex', pane: 'w2:p1', status: 'idle' });
+  assert.deepEqual(await view.find('other'), { kind: 'outside-herdr', status: 'idle' });
 });
 
 test('Codex working over its prompt lights the session, tab and workspace and queues messages despite an idle snapshot', async () => {
   const herdr = tabsHerdr({
-    panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'codex', agent_status: 'idle' }],
+    panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'codex', agent_status: 'idle', pid: 301 }],
     screens: [[
       'Working (1m 15s • esc to interrupt) · 1 background terminal running · /ps to view · /stop to close',
       '  └ Tip: Use the keyboard', '', '────────────', '› Ask Codex to do anything', '────────────', '  shop · Context 36% used',
@@ -2017,7 +2041,7 @@ test('Codex working over its prompt lights the session, tab and workspace and qu
   const workspace = (await view.layout()).workspaces[0];
   const tab = workspace?.tabs[0];
   assert.deepEqual([tab?.panes[0]?.status, tab?.status, workspace?.status], ['working', 'working', 'working']);
-  assert.deepEqual(await view.codexPlace(running), { found: 'pane', pane: 'w2:p1', working: true });
+  assert.deepEqual(await view.find(running), { kind: 'pane', session: running, agent: 'codex', pane: 'w2:p1', status: 'busy' });
 });
 
 test('Restart resumes only the selected Codex thread in its own pane after the previous client exits', async () => {
