@@ -157,6 +157,30 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
       disconnect();
       build = ofBuild;
       const page = pages;
+      /** @param {string} address @param {RequestInit} init @returns {Promise<Response>} */
+      const ask = async (address, { method = 'GET', body, headers }) => {
+        const { pathname, searchParams } = new URL(address, origin);
+        const isTaken = method === 'GET' || isFromThePage(new Headers(headers));
+        /** @type {Asked} */
+        const one = {
+          request: `${method} ${pathname}`,
+          query: Object.fromEntries(searchParams),
+          body: body === undefined ? {} : JSON.parse(String(body)),
+        };
+        if (isInReach && isTaken) asked.push(one);
+        await onItsWay();
+        if (answeredInPlace !== undefined) return new Response('<!doctype html><title>Not the viewer</title>', { status: answeredInPlace });
+        if (!isInReach) throw new TypeError('Failed to fetch');
+        if (!isTaken) return new Response('Forbidden: request did not come from the viewer page', { status: 403 });
+        const ofViewer = { 'X-Viewer-Build': build };
+        if (one.request === 'GET /') return new Response(html, { headers: ofViewer });
+        const { json, status } = answerTo(one);
+        await letThrough(one.request);
+        await onItsWay(turnsOf(one.request));
+        if (page !== pages) return new Promise(() => undefined);
+        if (!isInReach) throw new TypeError('Failed to fetch');
+        return json === undefined ? new Response('Not found', { status: 404, headers: ofViewer }) : Response.json(json, { status, headers: ofViewer });
+      };
       return {
         EventSource: class extends Stream {
           /** @param {string} address */
@@ -167,29 +191,7 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
           }
         },
         /** @param {string} address @param {RequestInit} [init] */
-        async fetch(address, { method = 'GET', body, headers: sent } = {}) {
-          const { pathname, searchParams } = new URL(address, origin);
-          const isTaken = method === 'GET' || isFromThePage(new Headers(sent));
-          /** @type {Asked} */
-          const one = {
-            request: `${method} ${pathname}`,
-            query: Object.fromEntries(searchParams),
-            body: body === undefined ? {} : JSON.parse(String(body)),
-          };
-          if (isInReach && isTaken) asked.push(one);
-          await onItsWay();
-          if (answeredInPlace !== undefined) return new Response('<!doctype html><title>Not the viewer</title>', { status: answeredInPlace });
-          if (!isInReach) throw new TypeError('Failed to fetch');
-          if (!isTaken) return new Response('Forbidden: request did not come from the viewer page', { status: 403 });
-          const { json, status } = answerTo(one);
-          await letThrough(one.request);
-          await onItsWay(turnsOf(one.request));
-          if (page !== pages) return new Promise(() => undefined);
-          if (!isInReach) throw new TypeError('Failed to fetch');
-          const headers = { 'X-Viewer-Build': build };
-          if (one.request === 'GET /') return new Response(html, { headers });
-          return json === undefined ? new Response('Not found', { status: 404, headers }) : Response.json(json, { status, headers });
-        },
+        fetch: (address, init = {}) => unlessGivenUp(ask(address, init), init.signal),
       };
     },
     /** The page is gone: its streams are closed, nothing it asked for is answered any more. */
@@ -275,4 +277,20 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
 /** Whether a write comes from a page of the viewer's own: it takes no other (server/app.js: handleWrite). @param {Headers} headers */
 function isFromThePage(headers) {
   return headers.get('X-Viewer') === '1' && headers.get('Content-Type')?.startsWith('application/json') === true;
+}
+
+/**
+ * An answer waited for until the page gives the question up.
+ * @template T
+ * @param {Promise<T>} answer @param {AbortSignal | null | undefined} signal
+ * @returns {Promise<T>}
+ */
+function unlessGivenUp(answer, signal) {
+  if (signal === null || signal === undefined) return answer;
+  /** @type {Promise<never>} */
+  const givenUp = new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    signal.addEventListener('abort', () => reject(signal.reason));
+  });
+  return Promise.race([givenUp, answer]);
 }
