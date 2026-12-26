@@ -128,7 +128,7 @@ const commands = [
   codex('rewound', {
     status: 'idle',
     command: rewinding('Name the vegetable', 'conversation'),
-    sent: ['esc', 'esc', 'right×4', 'enter', 'backspace×20'],
+    sent: ['esc', 'esc', 'right×4', 'enter', 'backspace×18'],
   }),
   codex('stopped', { command: (c) => c.interrupt(session), sent: ['esc'] }),
 ];

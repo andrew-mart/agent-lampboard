@@ -75,7 +75,7 @@ function agySession(terminal, working, queuedMode) {
     send: async (prompt) => sendPrompt(terminal, prompt, await submitKey('queue')),
     sendNow: async (prompt) => (prompt === '' ? sendQueueNow(terminal) : sendPrompt(terminal, prompt, await submitKey('send-immediately'))),
     takeBackQueue: ({ sent }) => takeBackQueue(terminal, sent),
-    clearInput: () => clearDraft(terminal, { boxOf: agyInputBox, draftOf }),
+    clearInput: () => clearDraft(terminal, draftOf),
     btw: (question) => driveAgyBtw(terminal, question),
     resumeBtw: (question) => readAgyBtw(terminal, question),
     answer: ({ steps, shown }) => answerWhileShown(terminal, agyDialog, shown, () => typeAnswer(terminal, steps)),

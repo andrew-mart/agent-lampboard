@@ -3,12 +3,13 @@
 // the same terminal: two sessions, each with its column of the screen and its box, the keys going to one of them at a
 // time. So a command reads its session's column, and first moves the keys to its box.
 import { briefLooks, paneTerminal, settleOn, stepMs, withoutStyles } from './agent-terminal.js';
+import { clearCodexDraft } from './codex-box.js';
 import { driveCodexBtw } from './codex-btw.js';
-import { createCodexPrompts, editableDraft, lineEraseKeys } from './codex-prompt.js';
+import { createCodexPrompts } from './codex-prompt.js';
 import { sendLastNow, takeBackLast } from './codex-queue.js';
 import { driveCodexRewind } from './codex-rewind.js';
-import { codexColumns, codexDialog, codexInputBox, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
-import { answerWhileShown, clearDraft, typeAnswer } from './prompt-box.js';
+import { codexColumns, codexDialog, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
+import { answerWhileShown, typeAnswer } from './prompt-box.js';
 import { stopByEsc } from './stop.js';
 
 /**
@@ -55,13 +56,7 @@ export function codexInPanes({ herdr, placeOf, sideOf = async () => undefined, s
       takeBackQueue: (asked) => focused(terminal, 'asking', () => takeBackLast(terminal, asked)),
       clearInput() {
         prompts.forget(sessionId);
-        return clearDraft(terminal, {
-          boxOf: codexInputBox,
-          draftOf: (screen) => editableDraft(screen, column),
-          read: terminal.focus,
-          erased: (draft) => terminal.keys(...lineEraseKeys(draft, 'ctrl+u'), ...lineEraseKeys(draft, 'ctrl+k')),
-          isScrolled: (draft) => / {2,}[↑↓]$/m.test(draft),
-        });
+        return clearCodexDraft(terminal);
       },
       async btw(question) {
         // one side conversation at a time, and none in another

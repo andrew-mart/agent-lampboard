@@ -4,6 +4,7 @@
 // whole terminal over to it had the answer read off the screen, and the terminal switched back to the main thread: the
 // page's next prompt goes there, not into the side conversation.
 import { settleOn, squash } from './agent-terminal.js';
+import { takeOut } from './codex-box.js';
 import { codexInputBox, codexPlaceholder, showsSideConversation, showsWorking } from './codex-screen.js';
 
 /** A side answer takes as long as Codex thinks: up to a few minutes. */
@@ -39,9 +40,8 @@ export async function driveCodexBtw(terminal, { question, beside }) {
     await terminal.wait(answerStepMs);
   }
   if ((await settleOn(terminal, showsSideConversation)) === undefined) {
-    // a thread with nothing said yet opens none: Codex leaves the question in its box, where it is taken out
-    const left = codexInputBox((await terminal.read()) ?? '');
-    if (left !== undefined && left !== codexPlaceholder && squash(left).includes(squash(asked).slice(-24))) await terminal.keys(...Array.from({ length: [...left].length + 2 }, () => 'backspace'));
+    // a thread with nothing said yet opens none: Codex leaves the question in its box, its command taken or not
+    if (!(await takeOut(terminal, asked))) await takeOut(terminal, `/btw ${asked}`);
     return { ok: false, error: 'not-asked' };
   }
   /** @type {string | undefined} */

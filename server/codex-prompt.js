@@ -2,9 +2,10 @@
 // A prompt from the page into Codex's box, and in with the key that sends it. Codex may have a part of a paste alone, take
 // an early Enter for a line break, or a key for a list it opened over the box: the draft is checked whole before the key,
 // and looked for after it — one Codex did not take is taken back out, not left there to be joined by the next one.
-import { briefLooks, settleOn, settleWhileChanging, squash } from './agent-terminal.js';
-import { codexDraft, codexInputBox, isCodexPlaceholder, showsCodexStartup, showsQueuedQuestion, showsSideConversation, showsSubagent } from './codex-screen.js';
-import { boxHolds, erase, typeIntoBox } from './prompt-box.js';
+import { settleOn, squash } from './agent-terminal.js';
+import { draftIn, shows, takeOut } from './codex-box.js';
+import { codexDraft, codexInputBox, isCodexPlaceholder, showsCodexStartup } from './codex-screen.js';
+import { boxHolds, typeIntoBox } from './prompt-box.js';
 
 /**
  * @typedef {import('./codex-terminal.js').CodexTerminal} CodexTerminal
@@ -17,8 +18,6 @@ import { boxHolds, erase, typeIntoBox } from './prompt-box.js';
 const pasteRestMs = 220;
 /** How long the page can resume a paste that stopped before the submit key. */
 const retryMs = 120_000;
-/** The looks in all at a box Codex takes a refused draft out of: a busy terminal takes backspaces in batches. */
-const removedMost = 1200;
 
 /** The prompts typed into Codex sessions, the pastes that stopped on the way kept for the page to send again. */
 export function createCodexPrompts() {
@@ -69,7 +68,7 @@ export function createCodexPrompts() {
       const rest = remainder(session, terminal, held.text, draft);
       if (rest === undefined) return { ok: false, error: 'box-not-empty' };
       if (rest !== '') {
-        const typed = await typeIntoBox(terminal, rest, { boxOf: codexInputBox, mustShow: false, shown: (now) => holds(now, rest) });
+        const typed = await typeIntoBox(terminal, rest, { boxOf: codexInputBox, mustShow: false, shown: (now) => boxHolds(codexDraft(now), rest) });
         if (!typed.ok) return typed;
         await terminal.wait(pasteRestMs);
       }
@@ -79,47 +78,12 @@ export function createCodexPrompts() {
         interrupted.set(session, { pane: terminal.pane, column: terminal.column, draft, prefix: visible, until: Date.now() + retryMs });
         return { ok: false, error: 'partial-draft' };
       }
-      if (!isDraft(visible, draft)) return { ok: false, error: 'box-not-empty' };
+      if (!shows(visible, draft)) return { ok: false, error: 'box-not-empty' };
       if (!(await terminal.keys(key))) return { ok: false, error: 'send-failed' };
-      return (await tookPrompt(terminal, prompt)) ? { ok: true } : removeRefused(terminal, draft);
+      if (await tookPrompt(terminal, prompt)) return { ok: true };
+      return { ok: false, error: (await takeOut(terminal, draft)) ? 'not-taken' : 'not-sent' };
     },
   };
-}
-
-/**
- * The draft in the box of a column of Codex's screen; or why no key may go there: something takes the box's place, a
- * sub-agent's thread shows, whose input its parent controls, or a side conversation in the thread's place, which would take
- * a prompt for a follow-up question.
- * @param {string | undefined} screen
- * @param {'main' | 'side'} column
- * @returns {import('./prompt-box.js').Draft}
- */
-function draftIn(screen, column) {
-  const text = screen === undefined ? undefined : codexDraft(screen);
-  if (screen === undefined || text === undefined) return { ok: false, error: 'asking' };
-  if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
-  if (column === 'main' && showsSideConversation(screen)) return { ok: false, error: 'side' };
-  return { ok: true, text };
-}
-
-/**
- * The draft in the box, to be changed there: a question waiting in the queue owns the keys that would do it.
- * @param {string | undefined} screen
- * @param {'main' | 'side'} column
- * @returns {import('./prompt-box.js').Draft}
- */
-export function editableDraft(screen, column) {
-  return screen !== undefined && showsQueuedQuestion(screen) ? { ok: false, error: 'asking' } : draftIn(screen, column);
-}
-
-/**
- * Whether Codex's box holds the text typed into it, not its hint alone.
- * @param {string} screen
- * @param {string} text
- */
-export function holds(screen, text) {
-  const draft = codexDraft(screen);
-  return draft !== '' && boxHolds(draft, text);
 }
 
 /**
@@ -133,23 +97,10 @@ async function drawnDraft(terminal, draft) {
   const drawn = await settleOn(terminal, (now) => {
     const current = codexDraft(now);
     if (current === undefined || current === '') return false;
-    return isDraft(current, draft) || !squash(draft).startsWith(squash(current));
+    return shows(current, draft) || !squash(draft).startsWith(squash(current));
   });
   const screen = drawn ?? (await terminal.read());
   return screen === undefined ? undefined : codexDraft(screen);
-}
-
-/**
- * Before submitting or erasing, check the whole visible draft. Long drafts can scroll off the top
- * or collapse to a paste marker. A short fragment alone cannot identify a longer prompt.
- * @param {string} box
- * @param {string} draft
- */
-function isDraft(box, draft) {
-  if (/^\[Pasted (?:text|Content) \d+ chars\]$/.test(box.trimEnd())) return true;
-  const seen = squash(box);
-  const wanted = squash(draft);
-  return seen === wanted || (seen.length >= 24 && wanted.endsWith(seen));
 }
 
 /**
@@ -163,53 +114,8 @@ async function tookPrompt(terminal, prompt) {
   const taken = await settleOn(terminal, (now) => {
     if (isCodexPlaceholder(codexInputBox(now))) return true;
     const goneBefore = gone;
-    gone = !holds(now, prompt);
+    gone = !boxHolds(codexDraft(now), prompt);
     return goneBefore && gone;
   });
   return taken !== undefined;
-}
-
-/**
- * @param {CodexTerminal} terminal
- * @param {string} draft
- * @returns {Promise<Sent>} — not-sent: the terminal has the draft still; not-taken: it is out of the box
- */
-async function removeRefused(terminal, draft) {
-  await takeOut(terminal, codexDraft((await terminal.read()) ?? ''), draft);
-  const empty = await settleWhileChanging(terminal, (now) => codexDraft(now) === '', codexInputBox, { still: briefLooks, most: removedMost });
-  return { ok: false, error: empty === undefined ? 'not-sent' : 'not-taken' };
-}
-
-/**
- * A prompt Codex did not take, taken back out of its box: a long paste's mark — whole at one key, or the rest of it
- * key by key — or the prompt as typed, its end at the box's end — a long one scrolls the box, its start out of sight.
- * @param {CodexTerminal} terminal
- * @param {string | undefined} box — what Codex's box shows
- * @param {string} draft
- */
-export async function takeOut(terminal, box, draft) {
-  if (box === undefined || box === '' || !isDraft(box, draft)) return;
-  // Enter can become a newline during paste. Remove that extra character first, including after a paste marker.
-  if (box.endsWith('\n') && !(await terminal.keys('backspace'))) return;
-  const paste = /\[Pasted Content \d+ chars\]$/.exec(box.replace(/\n$/, ''));
-  if (paste === null) {
-    await erase(terminal, [...draft].length);
-    return;
-  }
-  await terminal.keys('backspace');
-  const left = codexDraft((await terminal.read()) ?? '');
-  if (left !== undefined && /\[Pasted Content \d+ chars$/.test(left)) await erase(terminal, [...paste[0]].length - 1);
-}
-
-/**
- * The keys that erase a box by its lines: one stroke per nonempty line and one per line break — Ctrl+U removes the text
- * before the cursor on its line, or the line break at its start, Ctrl+K what is after it.
- * @param {string} box
- * @param {'ctrl+u' | 'ctrl+k'} key
- * @returns {string[]}
- */
-export function lineEraseKeys(box, key) {
-  const lines = box.split('\n');
-  const strokes = lines.length - 1 + lines.filter((line) => line.length > 0).length;
-  return Array.from({ length: strokes }, () => key);
 }

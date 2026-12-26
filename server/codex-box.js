@@ -1,0 +1,125 @@
+// @ts-check
+// Codex's prompt box: what it holds, whether keys may go to it, and what is taken back out of it — a draft of the
+// terminal's own, a prompt Codex refused, a message out of its queue, one its rewind put back, a side question it did not
+// open.
+import { briefLooks, settleWhileChanging, squash } from './agent-terminal.js';
+import { codexDraft, showsQueuedQuestion, showsSideConversation, showsSubagent } from './codex-screen.js';
+import { emptied, erase, steadyDraft } from './prompt-box.js';
+
+/**
+ * @typedef {import('./codex-terminal.js').CodexTerminal} CodexTerminal
+ * @typedef {import('./prompt-box.js').Draft} Draft
+ */
+
+/** A text longer than this is erased by its lines: hundreds of backspaces take several seconds. */
+const backspacedAtMost = 100;
+/** The looks at a box a text is taken out of: a busy terminal takes the keys in batches, tens of seconds in all. */
+const removedLooks = { still: 20, most: 1200 };
+/** How many times a draft taller than its box is erased at most, a part of it in view each time. */
+const clearPasses = 3;
+/** The looks such a draft may stand still, before the lines that came into view are erased as well. */
+const scrolledStill = 4;
+
+/**
+ * The draft in the box of a column of Codex's screen; or why no key may go there: something takes the box's place, a
+ * sub-agent's thread shows, whose input its parent controls, or a side conversation in the thread's place, which would take
+ * a prompt for a follow-up question.
+ * @param {string | undefined} screen
+ * @param {'main' | 'side'} column
+ * @returns {Draft}
+ */
+export function draftIn(screen, column) {
+  const text = screen === undefined ? undefined : codexDraft(screen);
+  if (screen === undefined || text === undefined) return { ok: false, error: 'asking' };
+  if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
+  if (column === 'main' && showsSideConversation(screen)) return { ok: false, error: 'side' };
+  return { ok: true, text };
+}
+
+/**
+ * The draft in the box, to be changed there: a question waiting in the queue owns the keys that would do it.
+ * @param {string | undefined} screen
+ * @param {'main' | 'side'} column
+ * @returns {Draft}
+ */
+export function editableDraft(screen, column) {
+  return screen !== undefined && showsQueuedQuestion(screen) ? { ok: false, error: 'asking' } : draftIn(screen, column);
+}
+
+/**
+ * Whether what the box shows is this text and no other: all of it, its end alone — a long one scrolls the box — or the
+ * mark of a paste. A short fragment cannot tell a longer text.
+ * @param {string} shown
+ * @param {string} text
+ */
+export function shows(shown, text) {
+  if (/^\[Pasted (?:text|Content) \d+ chars\]$/.test(shown.trimEnd())) return true;
+  const seen = squash(shown);
+  const wanted = squash(text);
+  return seen === wanted || (seen.length >= 24 && wanted.endsWith(seen));
+}
+
+/**
+ * Takes a text back out of the box, where the box shows it and nothing else.
+ * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {string} text
+ * @returns {Promise<boolean>} — whether the box is empty
+ */
+export async function takeOut(terminal, text) {
+  const shown = codexDraft((await terminal.read()) ?? '');
+  if (shown === undefined || shown === '' || !shows(shown, text)) return shown === '';
+  await eraseShown(terminal, shown, text);
+  return (await settleWhileChanging(terminal, (screen) => codexDraft(screen) === '', codexDraft, removedLooks)) !== undefined;
+}
+
+/**
+ * The keys that erase a text at the box's end: a paste's mark goes whole at one backspace — or the rest of it key by key.
+ * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {string} shown — what the box shows of it
+ * @param {string} text
+ */
+async function eraseShown(terminal, shown, text) {
+  // Enter can become a newline during paste. Remove that extra character first, including after a paste marker.
+  if (shown.endsWith('\n') && !(await terminal.keys('backspace'))) return;
+  const mark = /\[Pasted Content \d+ chars\]$/.exec(shown.replace(/\n$/, ''))?.[0];
+  if (mark !== undefined) {
+    await terminal.keys('backspace');
+    const left = codexDraft((await terminal.read()) ?? '');
+    if (left !== undefined && /\[Pasted Content \d+ chars$/.test(left)) await erase(terminal, [...mark].length - 1);
+  } else if (shown.length > backspacedAtMost && squash(shown) === squash(text)) await terminal.keys(...lineErasers(shown, 'ctrl+u'));
+  else await erase(terminal, [...text].length);
+}
+
+/**
+ * Clears the box of a draft, nothing sent and no turn stopped, the keys brought over to the box before each look. A draft
+ * taller than the box shows a part alone, marked so: it is erased again as more of it comes into view.
+ * @param {CodexTerminal} terminal
+ * @returns {Promise<import('../public/model/composer.js').ClearInputOutcome>}
+ */
+export async function clearCodexDraft(terminal) {
+  /** @param {string | undefined} screen */
+  const draftOf = (screen) => editableDraft(screen, terminal.column);
+  for (let pass = 0; pass < clearPasses; pass++) {
+    const draft = await steadyDraft({ read: terminal.focus, wait: terminal.wait }, draftOf);
+    if (!draft.ok) return draft;
+    if (draft.text === '') return { ok: true, cleared: pass > 0 };
+    if (!(await terminal.keys(...lineErasers(draft.text, 'ctrl+u'), ...lineErasers(draft.text, 'ctrl+k')))) return { ok: false, error: 'send-failed' };
+    const taller = / {2,}[↑↓]$/m.test(draft.text);
+    if (await emptied(terminal, draftOf, taller ? scrolledStill : briefLooks)) return { ok: true, cleared: true };
+    if (!taller) break;
+  }
+  return { ok: false, error: 'box-not-cleared' };
+}
+
+/**
+ * The keys that erase a box by its lines: one stroke per nonempty line and one per line break — Ctrl+U removes the text
+ * before the cursor on its line, or the line break at its start, Ctrl+K what is after it.
+ * @param {string} shown
+ * @param {'ctrl+u' | 'ctrl+k'} key
+ * @returns {string[]}
+ */
+function lineErasers(shown, key) {
+  const lines = shown.split('\n');
+  const strokes = lines.length - 1 + lines.filter((line) => line.length > 0).length;
+  return Array.from({ length: strokes }, () => key);
+}

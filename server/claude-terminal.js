@@ -96,7 +96,7 @@ function claudeSession(terminal, status) {
     send: (prompt) => (prompt === '/model' ? openPicker(terminal) : sendPrompt(terminal, prompt)),
     sendNow: (prompt) => sendNow(terminal, prompt),
     takeBackQueue: ({ sent }) => takeBackQueue(terminal, sent),
-    clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, { boxOf: (styled) => inputBox(plainScreen(styled)), draftOf }),
+    clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, draftOf),
     btw: (question) => driveBtw(terminal, question),
     resumeBtw: (question) => readBtw(terminal, question),
     answer: (answer) => answerClaude(terminal, answer),

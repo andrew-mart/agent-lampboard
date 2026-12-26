@@ -4,7 +4,8 @@
 // puts it back into the box. The one browsed — drawn in reverse video — is checked by its text before Enter: on any
 // surprise Esc leaves, and nothing is reverted. Codex reverts the conversation alone: files stay as they are.
 import { settleOn, squash } from './agent-terminal.js';
-import { codexBrowsedPrompt, codexInputBox } from './codex-screen.js';
+import { takeOut } from './codex-box.js';
+import { codexBrowsedPrompt, codexDraft, codexInputBox } from './codex-screen.js';
 
 /** What Codex says after one Esc with an empty box, while it waits for a prompt. */
 const primedMarker = 'esc again to edit previous message';
@@ -40,10 +41,7 @@ export async function driveCodexRewind(terminal, { stepsUp, prompt }) {
   const after = await settleOn(terminal, (next) => next.includes(revertedMarker) && !browsingMarker.test(next));
   if (after === undefined) return { ok: false, error: 'not-finished' };
   // the prompt Codex put back into its box goes to the page's: it is taken out of Codex's box
-  const box = codexInputBox(after);
-  if (box === undefined || !sameStart(box, prompt)) return { ok: true, restoredPrompt: false };
-  await terminal.keys(...repeat('backspace', [...box].length + 2));
-  return { ok: true, restoredPrompt: true };
+  return { ok: true, restoredPrompt: (codexDraft(after) ?? '') !== '' && (await takeOut(terminal, prompt)) };
 }
 
 /**

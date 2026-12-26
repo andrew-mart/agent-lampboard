@@ -15,6 +15,7 @@ import { briefLooks, settleOn, settleWhileChanging, squash, stepMs } from './age
  * @typedef {{ ok: true } | { ok: false, error: SendRefusal }} Sent
  * @typedef {{ ok: true, text: string } | { ok: false, error: SendRefusal }} Draft — what the box holds not sent yet, empty
  *   without any; or why no key may go to the box now
+ * @typedef {(screen: string | undefined) => Draft} DraftOf
  */
 
 /**
@@ -32,10 +33,8 @@ const eraseChunk = 100;
 const eraseMore = 10;
 /** How many times a box is erased before it is let be. */
 const eraseTries = 3;
-/** The looks at a box being erased in all: while it changes, it is still emptying. */
+/** The looks at a box being erased in all. */
 const erasedMost = 40;
-/** The looks a draft scrolled out of its box may stand still, before the lines that came into view are erased as well. */
-const scrolledStill = 4;
 /** A pause between the keys of an answer to a dialog. */
 const answerStepMs = 150;
 
@@ -121,54 +120,48 @@ export async function erase(terminal, count, key = 'backspace') {
 }
 
 /**
- * @typedef {object} DraftBox — a box as its draft is cleared from it
- * @property {BoxOf} boxOf
- * @property {(screen: string | undefined) => Draft} draftOf
- * @property {() => Promise<string | undefined>} [read] - the screen before keys go there, when it takes more than to read
- *   it
- * @property {(draft: string) => Promise<boolean>} [erased] - the draft erased, true once herdr has the keys; unless told, by
- *   backspaces and deletes: the cursor may be in its middle
- * @property {(draft: string) => boolean} [isScrolled] - whether the box shows a part of the draft alone
- */
-
-/**
- * The draft erased from the box, nothing sent and no turn stopped. It is read twice before a key goes — one being typed in
- * the terminal is let be — and the box looked at after until it is empty. Only a draft scrolled out of its box permits
- * another pass, over the lines newly in view.
+ * The draft erased from the box, nothing sent and no turn stopped: by backspaces and deletes — the cursor may be in its
+ * middle — and the box looked at until it is empty.
  * @param {Terminal} terminal
- * @param {DraftBox} box
+ * @param {DraftOf} draftOf
  * @returns {Promise<import('../public/model/composer.js').ClearInputOutcome>}
  */
-export async function clearDraft(terminal, { boxOf, draftOf, read = terminal.read, erased = (draft) => eraseAround(terminal, draft), isScrolled = () => false }) {
-  for (let pass = 0; pass < eraseTries; pass++) {
-    const draft = draftOf(await read());
-    if (!draft.ok) return draft;
-    if (draft.text === '') return { ok: true, cleared: pass > 0 };
-    await terminal.wait(stepMs);
-    const again = draftOf(await read());
-    if (!again.ok) return again;
-    if (again.text !== draft.text) return { ok: false, error: 'input-changed' };
-    if (!(await erased(draft.text))) return { ok: false, error: 'send-failed' };
-    const scrolled = isScrolled(draft.text);
-    const empty = await settleWhileChanging(terminal, (screen) => isEmpty(draftOf(screen)), boxOf, { still: scrolled ? scrolledStill : briefLooks, most: erasedMost });
-    if (empty !== undefined) return { ok: true, cleared: true };
-    if (!scrolled) break;
-  }
-  return { ok: false, error: 'box-not-cleared' };
-}
-
-/** @param {Draft} draft */
-function isEmpty(draft) {
-  return draft.ok && draft.text === '';
+export async function clearDraft(terminal, draftOf) {
+  const draft = await steadyDraft(terminal, draftOf);
+  if (!draft.ok) return draft;
+  if (draft.text === '') return { ok: true, cleared: false };
+  const length = [...draft.text].length;
+  if (!(await erase(terminal, length)) || !(await erase(terminal, length, 'delete'))) return { ok: false, error: 'send-failed' };
+  return (await emptied(terminal, draftOf, briefLooks)) ? { ok: true, cleared: true } : { ok: false, error: 'box-not-cleared' };
 }
 
 /**
- * @param {Terminal} terminal
- * @param {string} draft
+ * The draft in the box, looked at twice before a key goes there: one being typed in the terminal is let be.
+ * @param {Pick<Terminal, 'read' | 'wait'>} terminal
+ * @param {DraftOf} draftOf
+ * @returns {Promise<Draft | { ok: false, error: 'input-changed' }>}
  */
-async function eraseAround(terminal, draft) {
-  const length = [...draft].length;
-  return (await erase(terminal, length)) && erase(terminal, length, 'delete');
+export async function steadyDraft(terminal, draftOf) {
+  const draft = draftOf(await terminal.read());
+  if (!draft.ok || draft.text === '') return draft;
+  await terminal.wait(stepMs);
+  const again = draftOf(await terminal.read());
+  return again.ok && again.text !== draft.text ? { ok: false, error: 'input-changed' } : again;
+}
+
+/**
+ * Whether the box empties once its text is being erased: while it changes, it is still emptying.
+ * @param {Pick<Terminal, 'read' | 'wait'>} terminal
+ * @param {DraftOf} draftOf
+ * @param {number} still — the looks it may stand still with text in it
+ * @returns {Promise<boolean>}
+ */
+export async function emptied(terminal, draftOf, still) {
+  const text = (/** @type {string} */ screen) => {
+    const draft = draftOf(screen);
+    return draft.ok ? draft.text : undefined;
+  };
+  return (await settleWhileChanging(terminal, (screen) => text(screen) === '', text, { still, most: erasedMost })) !== undefined;
 }
 
 /**
@@ -183,26 +176,26 @@ async function eraseAround(terminal, draft) {
  */
 export async function takeQueueOut(terminal, boxOf, { shown, sent }) {
   if (shown === undefined || shown === '') return { ok: false, error: 'not-taken' };
-  if (!(await emptied(terminal, boxOf, shown))) return { ok: false, error: 'box-not-cleared' };
+  if (!(await emptyBox(terminal, boxOf, shown))) return { ok: false, error: 'box-not-cleared' };
   return { ok: true, text: asSent(shown, sent) };
 }
 
 /**
- * The box emptied of what it shows: backspaces for each character of it and a few more — the box draws a long line
+ * Empties the box of what it shows: backspaces for each character of it and a few more — the box draws a long line
  * wrapped, a break more for each — until it shows nothing; a few tries.
  * @param {Terminal} terminal
  * @param {BoxOf} boxOf
  * @param {string} shown
  * @returns {Promise<boolean>} — whether it is empty
  */
-async function emptied(terminal, boxOf, shown) {
+async function emptyBox(terminal, boxOf, shown) {
   let left = shown;
   for (let tries = 0; tries < eraseTries && left !== ''; tries++) {
     await erase(terminal, [...left].length + eraseMore);
     const empty = await settleOn(terminal, (screen) => boxOf(screen) === '');
-    const box = empty === undefined ? boxOf((await terminal.read()) ?? '') : '';
-    if (box === undefined) return false;
-    left = box;
+    const now = empty === undefined ? boxOf((await terminal.read()) ?? '') : '';
+    if (now === undefined) return false;
+    left = now;
   }
   return left === '';
 }
