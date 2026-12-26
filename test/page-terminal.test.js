@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
+import { checkout } from '../test-support/sessions.js';
 
 const server = { screen: '$ npm start' };
 /**
@@ -25,21 +26,30 @@ test('The keys pressed while others are on their way to a terminal wait for them
   assert.deepEqual(told(page), [...meanwhile, { pane: 'w1:p1', data: '\u001b[A\r' }]);
 });
 
-// A phone loses requests under way as its browser is put away: such a one neither ends nor fails
-test('A key whose request is lost under way does not keep those pressed after it from their terminal', async (t) => {
-  const page = await openedAtTerminal(t);
-  page.viewer.hold('POST /api/pane/input', { times: 1 });
-  await page.press('Esc');
-
-  await page.press('Enter');
-  await page.passes(10_000);
-
-  assert.deepEqual(told(page).map(({ data }) => data), ['\u001b', '\r']);
-});
-
 /** What the terminal shows, and what is said under it. @param {Awaited<ReturnType<typeof openPage>>} page */
 const terminal = (page) => ({ screen: page.texts('.xterm-rows').join(), says: page.texts('.terminal-notice').join() });
-const isStill = 'The viewer is out of reach: the terminal stands still until it is back, and takes no keys.';
+const isStill = 'The viewer is out of reach: the terminal stands still until it is back.';
+const isUnsure = 'The last keys may not have reached the terminal: look before you go on.';
+
+// Without the key before them they would say something else: "s" and Enter in place of "ls" and Enter
+for (const { how, becomes } of [
+  // a phone loses requests under way as its browser is put away: such a one neither ends nor fails
+  { how: 'its request lost under way', becomes: (/** @type {Awaited<ReturnType<typeof openPage>>['viewer']} */ viewer) => viewer.hold('POST /api/pane/input', { times: 1 }) },
+  { how: 'its terminal not taking it', becomes: (/** @type {Awaited<ReturnType<typeof openPage>>['viewer']} */ viewer) => viewer.answers('POST /api/pane/input', { ok: false, error: 'herdr-missing' }, { times: 1 }) },
+]) {
+  test(`A key lost, ${how}, those that waited for it are dropped too, which is said; the ones pressed after go`, async (t) => {
+    const page = await openedAtTerminal(t);
+    becomes(page.viewer);
+    await Promise.all([page.press('Esc'), page.press('Enter')]);
+
+    await page.passes(11_000);
+    const lost = [told(page).map(({ data }) => data), terminal(page).says];
+    await page.press('Up');
+
+    assert.deepEqual(lost, [['\u001b'], isUnsure]);
+    assert.deepEqual([told(page).map(({ data }) => data), terminal(page).says], [['\u001b', '\u001b[A'], '']);
+  });
+}
 
 for (const { how, isBehindProxy } of [
   { how: 'Its viewer out of reach', isBehindProxy: false },
@@ -47,14 +57,13 @@ for (const { how, isBehindProxy } of [
 ]) {
   test(`${how}, a terminal says that it stands still; it goes on once the viewer is back`, async (t) => {
     const page = await openedAtTerminal(t);
-    page.viewer.answers('GET /api/system', { cpu: 35, memory: { used: 8, total: 32 } });
 
     await page.viewer.leaves({ isBehindProxy });
     await page.viewer.tab('server', { screen: '$ npm start ready' });
     await page.passes(60_000);
     const away = terminal(page);
     await page.viewer.comesBack();
-    await page.passes(3000);
+    await page.passes(5000);
 
     assert.deepEqual([away, terminal(page)], [{ screen: '$ npm start', says: isStill }, { screen: '$ npm start ready', says: '' }]);
   });
@@ -73,6 +82,21 @@ test('A terminal whose stream alone is refused opens it anew by itself, as soon 
   }
 
   assert.deepEqual(says, [isStill, '', isStill, '']);
+});
+
+test('The first terminal of a page, opened out of reach of the viewer, is there once that is back, and so are the ones after it', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout }, server, logs: { screen: '$ tail -f' } } } }, { at: `#/${checkout.id}` });
+  await page.viewer.leaves();
+  await page.press('server', { in: '.herdr-tab-bar' });
+  await page.passes(60_000);
+  const away = terminal(page);
+
+  await page.viewer.comesBack();
+  const back = terminal(page);
+  await page.press('logs', { in: '.herdr-tab-bar' });
+
+  assert.deepEqual([away, back], [{ screen: '', says: 'The terminal could not load: the viewer is out of reach.' }, { screen: '$ npm start', says: '' }]);
+  assert.deepEqual(terminal(page), { screen: '$ tail -f', says: '' });
 });
 
 test('A terminal whose pane is closed in herdr says so, its stream let go of', async (t) => {

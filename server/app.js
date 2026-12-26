@@ -47,7 +47,7 @@ import { createComputers, pinnableThere } from './computers.js';
 import { fileLinks } from './links.js';
 import { filesNamedIn } from './document-paths.js';
 import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from './project.js';
-import { createSentPrompts } from './sent-prompts.js';
+import { createToldOnce } from './told-once.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from './transfer.js';
 import { readBranch, workTreeOf } from './git.js';
 import { imageLinks, withImageLinks } from './images.js';
@@ -150,8 +150,8 @@ const contentTypes = {
   '.wasm': 'application/wasm',
 };
 
-/** How many prompts sent under an id are kept, to type each once. */
-const sentPromptsKept = 500;
+/** How many prompts, and how many changes, told under an id are kept, to type or to make each once. */
+const toldOnceKept = 500;
 /** How often a transcript is read for the prompt sent into it, and how long the prompt is waited for: Claude Code writes
  * one it queued only once it takes it. */
 const cutPollMs = 250;
@@ -265,7 +265,11 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   // a folder's date — the latest file in it — found for a repository at once, kept while the tree reads its folders
   const folderDates = createFolderDates({ now: () => Date.now(), keptMs: folderDatesKeptMs, forgetMs: folderDatesForgetMs, maxFiles: maxDatedFiles });
   /** The prompts sent under an id, so that one sent again — its reply lost on the way — is typed once. */
-  const sentPrompts = createSentPrompts(sentPromptsKept);
+  /** @type {import('./told-once.js').ToldOnce<import('../public/model/composer.js').SendOutcome>} */
+  const sentPrompts = createToldOnce(toldOnceKept);
+  /** The changes of what the viewer keeps, told under an id as well. */
+  /** @type {import('./told-once.js').ToldOnce<{ ok: boolean }>} */
+  const changesMade = createToldOnce(toldOnceKept);
   // a prompt Claude Code wrote down with a piece gone: Claude stopped, the prompt held whole for a page (prompt-cuts.js)
   /** @type {PromptCuts} */
   const promptCuts = createCutWatch({
@@ -284,7 +288,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
     kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, transcripts, feeds,
     palette, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage, agyUsage, power, codexModels,
     agyModels, phrases, agyCompact, sessionStatus, isRunning, editor, fileManager, commands, vscode, languageServers,
-    instance, fileIcons, folderDates, sentPrompts, promptCuts,
+    instance, fileIcons, folderDates, sentPrompts, changesMade, promptCuts,
     browse: createBrowse(browse, { home: homedir(), maxEntries: maxFolderEntries, dates: folderDates }),
     computers: createComputers(computers, askingOtherViewers),
   };
@@ -396,7 +400,8 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
  * @property {ViewerState['kept']} kept
  * @property {Diagnostics} diagnostics
  * @property {() => Promise<boolean>} codexInUse
- * @property {import('./sent-prompts.js').SentPrompts} sentPrompts
+ * @property {import('./told-once.js').ToldOnce<import('../public/model/composer.js').SendOutcome>} sentPrompts
+ * @property {import('./told-once.js').ToldOnce<{ ok: boolean }>} changesMade
  * @property {PromptCuts} promptCuts
  *
  * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'groupWorkspace' | 'renameGroup' | 'moveGroup' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
@@ -428,6 +433,16 @@ async function handle(deps, request, response) {
   }
   const there = deps.computers.holding(pathsAsked(url));
   if (there !== undefined) return passOn(there, request, response);
+  return answerQuestion(deps, url, request, response);
+}
+
+/**
+ * @param {Deps} deps
+ * @param {URL} url — what is asked for
+ * @param {http.IncomingMessage} request
+ * @param {http.ServerResponse} response
+ */
+async function answerQuestion(deps, url, request, response) {
   if (url.pathname.startsWith('/api/upload/')) return sendUpload(deps, decodeURIComponent(url.pathname.slice('/api/upload/'.length)), response);
   switch (url.pathname) {
     case '/api/health':
@@ -852,7 +867,13 @@ async function handleWrite(deps, url, request, response) {
     response.writeHead(403).end('Forbidden: request did not come from the viewer page');
     return;
   }
-  const body = await readJsonBody(request, url.pathname === '/api/send' ? maxSendBytes : url.pathname === '/api/file/save' || url.pathname === '/api/file/create' ? maxSaveBytes : maxBodyBytes);
+  const limit = url.pathname === '/api/send' ? maxSendBytes : url.pathname === '/api/file/save' || url.pathname === '/api/file/create' ? maxSaveBytes : maxBodyBytes;
+  const bytes = await readBody(request, limit);
+  if (bytes === undefined) {
+    response.writeHead(413).end(`Too long: the viewer takes ${limit / 1024} KB at once`);
+    return;
+  }
+  const body = parseJson(bytes);
   const there = deps.computers.holding(pathsTold(url.pathname, body));
   if (there !== undefined) return passOn(there, request, response, body);
   if (url.pathname === '/api/file/save') return saveFile(body, response);
@@ -899,6 +920,33 @@ async function handleWrite(deps, url, request, response) {
     response.writeHead(400).end('Bad session id');
     return;
   }
+  const write = () => writeOfSession(deps, sessionId, url, body, response);
+  // a change of what the viewer keeps comes under an id of the page's: told again, its answer lost on the way, or come late,
+  // after it was told again, it is not made again, for it would undo what was changed since
+  const id = request.headers['x-viewer-change'];
+  if (typeof id !== 'string') return write();
+  let isMadeNow = false;
+  const { ok } = await deps.changesMade.once(sessionId, id, async () => {
+    isMadeNow = true;
+    await write();
+    return { ok: response.statusCode === 200 };
+  });
+  if (isMadeNow) return;
+  if (!ok) return write();
+  // made before: what is kept by now is its answer, as to the question at the same address
+  url.searchParams.set('session', sessionId);
+  return answerQuestion(deps, url, request, response);
+}
+
+/**
+ * What a page tells of a session of its own accord: a prompt, a key, a change of what the viewer keeps of it.
+ * @param {Deps} deps
+ * @param {string} sessionId
+ * @param {URL} url
+ * @param {unknown} body
+ * @param {http.ServerResponse} response
+ */
+async function writeOfSession(deps, sessionId, url, body, response) {
   switch (url.pathname) {
     case '/api/send': {
       const attached = parseImages(isRecord(body) ? body.images : undefined);
@@ -1562,22 +1610,12 @@ const maxBodyBytes = 256 * 1024;
 const maxSendBytes = 48 * 1024 * 1024;
 
 /**
- * @param {http.IncomingMessage} request
- * @param {number} limit
- * @returns {Promise<unknown>} — undefined if the body is not JSON or is too large
+ * @param {Buffer} bytes — of a request's body
+ * @returns {unknown} — undefined if it is not JSON
  */
-async function readJsonBody(request, limit) {
-  /** @type {Buffer[]} */
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request) {
-    if (!(chunk instanceof Buffer)) continue;
-    size += chunk.length;
-    if (size > limit) return undefined;
-    chunks.push(chunk);
-  }
+function parseJson(bytes) {
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(bytes.toString('utf8'));
   } catch {
     return undefined; // malformed JSON — the request is rejected as bad
   }
@@ -2271,7 +2309,7 @@ async function receiveImageUpload(deps, url, request, response) {
     request.resume();
     return sendJson(response, { ok: false, error: tooLargeMessage }, 413);
   }
-  const bytes = await readBinaryBody(request, bodyLimit);
+  const bytes = await readBody(request, bodyLimit);
   if (!request.complete) return;
   if (bytes === undefined) {
     return sendJson(response, { ok: false, error: tooLargeMessage }, 413);
@@ -2294,9 +2332,10 @@ async function receiveImageUpload(deps, url, request, response) {
 /**
  * @param {http.IncomingMessage} request
  * @param {number} limit
- * @returns {Promise<Buffer | undefined>} — undefined if the body exceeds limit
+ * @returns {Promise<Buffer | undefined>} — undefined if the body exceeds limit; read to its end all the same, for the
+ *   answer to reach a page still sending it, and what the page asks next to come over the same connection
  */
-async function readBinaryBody(request, limit) {
+async function readBody(request, limit) {
   /** @type {Buffer[]} */
   const chunks = [];
   let size = 0;

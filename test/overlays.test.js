@@ -88,6 +88,25 @@ test('An Escape held down closes one thing', (t) => {
   ]);
 });
 
+// A terminal sends each press on to its program, where Escape stops the agent: what is held down was for the menu alone.
+// Pressed anew, with nothing open, it is the program's, held down or not
+test('The rest of an Escape held down is kept from what has the focus', (t) => {
+  const page = emptyPage(t);
+  const menu = put('div', { hidden: true });
+  const terminal = put('textarea');
+  let heard = 0;
+  terminal.addEventListener('keydown', () => void (heard += 1));
+  page.overlays.open(menu);
+  terminal.focus();
+  const hold = () => {
+    heard = 0;
+    for (const repeat of [false, true, true]) page.escape(terminal, { repeat });
+    return heard;
+  };
+
+  assert.deepEqual({ closingTheMenu: hold(), nothingOpen: hold() }, { closingTheMenu: 0, nothingOpen: 3 });
+});
+
 /** A press lands. @param {Element} element */
 const pointerDown = (element) => void element.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
 
@@ -151,6 +170,35 @@ test('A press in what was opened from a form in a menu leaves all three open', (
   assert.deepEqual([menu, form, picker].map((one) => !one.hidden), [true, true, true]);
 });
 
+// A question asked in a menu closes as another item of the menu is pressed, and its view draws the menu anew: what was pressed
+// is in the menu no more by then, but it was, and the menu stays
+test('A press in a menu leaves it open, though what it closes has the menu drawn anew', (t) => {
+  const { page, button, list: menu, item } = pageWithList(t);
+  const question = put('div', { hidden: true });
+  page.overlays.open(menu, { opener: button });
+  page.overlays.open(question, { opener: put('button', { into: menu }), onClose: () => menu.replaceChildren(put('button')) });
+
+  pointerDown(item);
+
+  assert.deepEqual({ menu: !menu.hidden, question: !question.hidden }, { menu: true, question: false });
+});
+
+// The question waits for the click, for what is pressed in the menu to be there still, and the menu waits with it: a press
+// outside the two closes both together
+test('A menu closes at a click outside with what closes on a click, opened from it', (t) => {
+  const { page, button, list: menu, item } = pageWithList(t);
+  const question = put('div', { hidden: true });
+  page.overlays.open(menu, { opener: button });
+  page.overlays.open(question, { opener: item, closesOn: 'click' });
+  const now = () => ({ menu: !menu.hidden, question: !question.hidden });
+
+  pointerDown(document.body);
+  const landed = now();
+  page.press(document.body);
+
+  assert.deepEqual({ landed, clicked: now() }, { landed: { menu: true, question: true }, clicked: { menu: false, question: false } });
+});
+
 // A question asked in a menu is answered, or left by Escape: a press outside leaves it, and the menu it stands in
 test('What Escape alone closes stays at a press outside, with the menu it was opened from', (t) => {
   const page = emptyPage(t);
@@ -168,6 +216,21 @@ test('What Escape alone closes stays at a press outside, with the menu it was op
   page.press(feed);
 
   assert.deepEqual({ pressed, escaped, pressedAgain: !menu.hidden, agentStopped: page.agentStopped() }, { pressed: true, escaped: true, pressedAgain: false, agentStopped: 0 });
+});
+
+// The menu on a name comes as the button goes down, by Ctrl and a click on a Mac: that click, let go of, is of the press that
+// opened it
+test('What opens as a press lands is open still at its click', (t) => {
+  const page = emptyPage(t);
+  const name = put('span');
+  const menu = put('div', { hidden: true });
+  const desks = put('div', { hidden: true });
+  page.overlays.open(desks, { closesOn: 'escape' });
+  name.addEventListener('mousedown', () => page.overlays.open(menu));
+
+  page.press(name);
+
+  assert.equal(menu.hidden, false);
 });
 
 // A form keeps what is typed in it while a scroll begins outside it — a finger put down, the scrollbar taken: a press that
@@ -200,6 +263,20 @@ test('A press drawn across the page leaves a form open', (t) => {
   assert.deepEqual({ drawn, pressed: !form.hidden }, { drawn: true, pressed: false });
 });
 
+// The hand slips in a click, and what was pressed does what it is for all the same: the page goes to another session, a head
+// folds. Its user has gone on to that
+test('A click that slipped on something that acts on it closes a form', (t) => {
+  const page = emptyPage(t);
+  const form = put('form', { hidden: true });
+  const isLeftOpenBy = (/** @type {'a' | 'button' | 'summary' | 'label'} */ tag) => {
+    page.overlays.open(form, { closesOn: 'click' });
+    page.press(put('span', { into: put(tag) }), { drawnBy: 12 });
+    return !form.hidden;
+  };
+
+  assert.deepEqual([isLeftOpenBy('a'), isLeftOpenBy('button'), isLeftOpenBy('summary'), isLeftOpenBy('label')], [false, false, false, false]);
+});
+
 // A phone gives a tap beside a link to the link: the click comes at some way from the finger
 test('A tap whose click comes at a link beside it closes a form', (t) => {
   const page = emptyPage(t);
@@ -228,7 +305,7 @@ test('A button elsewhere pressed by a key closes a form', (t) => {
 });
 
 // A shade over all the page is itself what is pressed beside the panel in it. It covers what is under it: the focus it
-// takes goes back. Text drawn out of the panel is let go of on the shade, and is no press there
+// takes goes back. Text drawn out of the panel is let go of on the shade, and is no press there; one that slips on the shade is
 test('A shade over the page closes at a press beside what it shows, the focus going back', (t) => {
   const page = emptyPage(t);
   const button = put('button');
@@ -236,18 +313,19 @@ test('A shade over the page closes at a press beside what it shows, the focus go
   const panel = put('section', { into: shade });
   const field = put('input', { into: panel });
   const now = () => ({ open: !shade.hidden, focus: document.activeElement === button });
-  /** @param {Element} from @param {Element} to */
-  const press = (from, to) => {
+  /** @param {Element} from @param {Element} to @param {number} [drawnBy] */
+  const press = (from, to, drawnBy = 0) => {
     button.focus();
     page.overlays.open(shade, { opener: button, closesOn: 'shade' });
     field.focus();
-    page.press(from, { letGoOn: to });
+    page.press(from, { letGoOn: to, drawnBy });
     return now();
   };
 
+  const [stays, closes] = [{ open: true, focus: false }, { open: false, focus: true }];
   assert.deepEqual(
-    { onPanel: press(panel, panel), drawnOut: press(field, shade), beside: press(shade, shade) },
-    { onPanel: { open: true, focus: false }, drawnOut: { open: true, focus: false }, beside: { open: false, focus: true } },
+    { onPanel: press(panel, panel), drawnOut: press(field, shade, 60), beside: press(shade, shade), slipped: press(shade, shade, 12) },
+    { onPanel: stays, drawnOut: stays, beside: closes, slipped: closes },
   );
 });
 
@@ -563,20 +641,23 @@ test('The focus stays where it went meanwhile, or where who opened it puts it', 
 });
 
 // A path half typed over the pins, scrolled away as the feed is read on; a question in a panel put away, a list in a drawer
-// slid off the screen: its user sees nothing to close, and Escape is the page's at once
+// slid off the screen: its user sees nothing to close, and Escape is the page's at once. So it is with the focus on the
+// button left behind: the desks go out of sight under it by the wheel alone
 test('What is open out of sight leaves Escape to the page', (t) => {
   const page = emptyPage(t);
+  const button = put('button');
   const form = put('div', { hidden: true });
-  page.overlays.open(form, { closesOn: 'escape' });
-  const now = () => ({ form: !form.hidden, agentStopped: page.agentStopped() });
+  page.overlays.open(form, { opener: button, closesOn: 'escape' });
+  const after = (/** @type {Element} */ focused) => {
+    page.escape(focused);
+    return { form: !form.hidden, agentStopped: page.agentStopped() };
+  };
 
   page.goesOutOfSight(form);
-  page.escape(document.body);
-  const away = now();
+  const away = [after(document.body), after(button)];
   page.comesIntoSight(form);
-  page.escape(document.body);
 
-  assert.deepEqual({ away, back: now() }, { away: { form: true, agentStopped: 1 }, back: { form: false, agentStopped: 1 } });
+  assert.deepEqual({ away, back: after(button) }, { away: [{ form: true, agentStopped: 1 }, { form: true, agentStopped: 2 }], back: { form: false, agentStopped: 2 } });
 });
 
 // The list a name is typed in may be scrolled under it, the cursor still in the name: Escape is the name's

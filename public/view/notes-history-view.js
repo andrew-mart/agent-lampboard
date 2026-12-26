@@ -19,6 +19,8 @@ import { noteName } from '../model/notes.js';
  */
 export function createNotesHistoryPanel({ steps, undo }) {
   const element = h('div', { className: 'notes-steps' });
+  /** How often the steps were asked for: what comes of an earlier time comes too late, without the latest change. */
+  let asked = 0;
 
   /**
    * @param {NoteStep} step
@@ -43,7 +45,10 @@ export function createNotesHistoryPanel({ steps, undo }) {
   return {
     element,
     async reload() {
+      asked += 1;
+      const turn = asked;
       const now = await steps();
+      if (turn < asked) return;
       if (now === undefined) element.replaceChildren(h('div', { className: 'outline-empty', text: 'Could not get the history from the viewer.' }));
       else if (now.length === 0) element.replaceChildren(h('div', { className: 'outline-empty', text: 'No changes of the notes yet.' }));
       else element.replaceChildren(...now.map(stepRow));
