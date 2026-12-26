@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { paneLamp } from '../public/model/lamps.js';
 import { createPageState } from '../public/view/page-state.js';
+import { stillHeld } from '../test-support/still-held.js';
 
 /**
  * A tab of herdr's with one agent, its session named after it.
@@ -124,6 +125,29 @@ test('A part let go of is drawn no more', () => {
   state.change({ search: 'api' });
 
   assert.equal(drawn, 1);
+});
+
+// Each visit to a session has parts of its own, and whoever could let go of them may be there as long as the page is
+test('A part let go of holds nothing of what it was drawn from', async () => {
+  const state = createPageState();
+  /** @type {(() => void)[]} */
+  const letGo = [];
+  /** @type {WeakRef<object>[]} */
+  const lists = [];
+  const visit = () => {
+    /** @type {import('../public/model/session-list.js').SessionInfo[]} */
+    const sessions = [];
+    lists.push(new WeakRef(sessions));
+    state.change({ sessions });
+    letGo.push(state.watch(['search'], () => undefined));
+    state.change({ sessions: [] });
+  };
+  for (let visits = 0; visits < 5; visits += 1) visit();
+
+  for (const one of letGo) one();
+
+  assert.equal(await stillHeld(lists), 0);
+  assert.equal(letGo.length, 5, 'who could let go of them is there still');
 });
 
 test('A part that cannot be drawn says so on the console, and keeps no other from being drawn', (t) => {

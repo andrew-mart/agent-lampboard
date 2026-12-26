@@ -210,7 +210,11 @@ export function createPageState(told = {}) {
       const part = { names, draw: draws, drawnFrom: undefined };
       parts.add(part);
       drawWhatChanged();
-      return () => void parts.delete(part);
+      return () => {
+        parts.delete(part);
+        // whoever could let go of it may be there as long as the page is: the lists it was drawn from are not to be
+        part.drawnFrom = undefined;
+      };
     },
   };
 }

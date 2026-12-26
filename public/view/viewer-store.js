@@ -79,16 +79,20 @@ export function createViewerStore(kept) {
   const known = /** @type {SharedValue<Value, Change> | undefined} */ (held.get(key));
   const shared = known ?? createHeld(key, kept);
   held.set(key, shared);
-  /** What ends here with the store. */
-  const stops = [shared.follow()];
+  /** What ends here with the store. @type {Set<() => void>} */
+  const stops = new Set([shared.follow()]);
   return {
     now: shared.now,
     change: shared.change,
     flush: shared.flush,
     reload: shared.reload,
     onChange(listener) {
-      const stop = shared.onChange(listener);
-      stops.push(stop);
+      const stopHearing = shared.onChange(listener);
+      const stop = () => {
+        stopHearing();
+        stops.delete(stop);
+      };
+      stops.add(stop);
       return stop;
     },
     dispose() {
