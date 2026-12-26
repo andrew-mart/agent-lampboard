@@ -160,16 +160,66 @@ const webWorkspace = {
 };
 
 /**
- * @param {import('node:test').TestContext} t
- * @param {{ takenBack?: string, refused?: string | ((text: string) => boolean), palette?: import('../public/model/palettes.js').Palette, publicAddresses?: readonly import('../server/app.js').PublicAddress[], sessionRunning?: boolean, editor?: 'set' | 'none', vscode?: import('../server/vscode.js').VsCode | undefined, languageServers?: import('../server/language-servers.js').LanguageServers | undefined, codexRoot?: string | undefined, codexInUse?: boolean, chatgptUsage?: import('../public/model/usage.js').Usage | undefined, agyUsage?: import('../public/model/usage.js').Usage | undefined, codexModels?: readonly import('../public/model/codex-models.js').CodexChoice[], agyModels?: readonly import('../public/model/agy-models.js').AgyModel[] | undefined, agy?: string | undefined, agyRewound?: { conversation: string, step: number, at: number } | undefined, sessionStatus?: import('../public/model/session-status.js').SessionStatus | undefined, statusRead?: Promise<unknown>, power?: import('../server/app.js').Power, connectVoice?: (() => WebSocket) | undefined, paneFolder?: string | undefined, browse?: readonly string[] | undefined }} [options] - takenBack: see
- *   fakeComposer; refused: a prompt the terminal does not take; palette, publicAddresses: what the viewer is started with; sessionRunning: whether Claude Code has the
- *   session open; editor: whether the viewer opens files in an editor — the files it is asked to open are recorded;
- *   vscode: VS Code's web server behind /vscode/; languageServers: what looks names up in files; codexRoot: Codex's sessions folder; codexInUse: whether Codex has a
- *   thread open; agyRewound: agy's latest rewind of a conversation, as its run's log tells; statusRead: the session's
- *   status is read once it settles — a slow read; paneFolder: the folder of w1:p1's tab in herdr; browse: the folders whose
- *   files open by their path
+ * What a viewer under test is started with, and what goes on around it.
+ * @typedef {object} ServerOptions
+ * @property {string} [takenBack] See fakeComposer.
+ * @property {string | ((text: string) => boolean)} [refused] A prompt that the terminal does not take.
+ * @property {import('../public/model/palettes.js').Palette} [palette]
+ * @property {readonly import('../server/app.js').PublicAddress[]} [publicAddresses]
+ * @property {boolean} [sessionRunning] Claude Code has the session open.
+ * @property {'set' | 'none'} [editor] Whether the viewer opens files in an editor. The files it is asked to open are
+ *   recorded.
+ * @property {import('../server/vscode.js').VsCode | undefined} [vscode] VS Code's web server behind /vscode/.
+ * @property {import('../server/language-servers.js').LanguageServers | undefined} [languageServers] It looks names up in
+ *   files.
+ * @property {readonly string[] | undefined} [browse] The folders whose files open by their path.
+ * @property {string | undefined} [codexRoot] Codex's sessions folder.
+ * @property {boolean} [codexInUse] Codex has a thread open.
+ * @property {import('../public/model/usage.js').Usage | undefined} [chatgptUsage]
+ * @property {import('../public/model/usage.js').Usage | undefined} [agyUsage]
+ * @property {readonly import('../public/model/codex-models.js').CodexChoice[]} [codexModels]
+ * @property {readonly import('../public/model/agy-models.js').AgyModel[] | undefined} [agyModels]
+ * @property {string | undefined} [agy] agy's home.
+ * @property {{ conversation: string, step: number, at: number } | undefined} [agyRewound] agy's latest rewind, from its
+ *   run's log.
+ * @property {import('../public/model/session-status.js').SessionStatus | undefined} [sessionStatus]
+ * @property {Promise<unknown>} [statusRead] The session's status is read once this settles: a slow read.
+ * @property {import('../server/app.js').Power} [power]
+ * @property {(() => WebSocket) | undefined} [connectVoice]
+ * @property {string | undefined} [paneFolder] The folder of w1:p1's tab in herdr.
  */
-async function withServer(t, { power, connectVoice, takenBack, refused, palette = 'clay', publicAddresses = [], sessionRunning = true, editor = 'set', vscode = undefined, languageServers = undefined, codexRoot = undefined, codexInUse = false, chatgptUsage = undefined, agyUsage = undefined, codexModels = [], agyModels = undefined, agy = undefined, agyRewound = undefined, sessionStatus = undefined, statusRead = Promise.resolve(), paneFolder = undefined, browse = undefined } = {}) {
+
+/**
+ * @param {import('node:test').TestContext} t
+ * @param {ServerOptions} [options]
+ */
+async function withServer(
+  t,
+  {
+    power,
+    connectVoice,
+    takenBack,
+    refused,
+    palette = 'clay',
+    publicAddresses = [],
+    sessionRunning = true,
+    editor = 'set',
+    vscode = undefined,
+    languageServers = undefined,
+    browse = undefined,
+    codexRoot = undefined,
+    codexInUse = false,
+    chatgptUsage = undefined,
+    agyUsage = undefined,
+    codexModels = [],
+    agyModels = undefined,
+    agy = undefined,
+    agyRewound = undefined,
+    sessionStatus = undefined,
+    statusRead = Promise.resolve(),
+    paneFolder = undefined,
+  } = {},
+) {
   const root = tempDir('csv-');
   // the folders the sessions started in, for their desks: the session and one beside it in x, another in y
   const work = tempDir('server-desks-');
@@ -332,11 +382,62 @@ async function withServer(t, { power, connectVoice, takenBack, refused, palette 
   // the file manager opens what is asked
   /** @type {import('../server/file-manager.js').FileManagerTarget[]} */
   const shownInFileManager = [];
+  const index = createSessionIndex(root, {
+    summaryBudgetMs: 1500,
+    missRetryMs: 0,
+    codexRoot,
+    agy: agy === undefined ? undefined : createAgyConversations(agy),
+  });
   const state = openViewerState(root);
-  const server = await startServer({ power, connectVoice, ...(browse === undefined ? {} : { browse }), meetingFile: connectVoice ? join(root,'meetings.sqlite') : undefined, index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: state.bookmarks, checks: state.checks, later: state.later, desks, pins: state.pins, seen: state.seen, kept: state.kept, diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, tabMemory: async (tabs) => Object.fromEntries(tabs.map(({ id, panes }) => [id, panes.length * 1024])), terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, languageServers, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, codexModels: async () => codexModels, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: state.phrases, agyCompact: state.agyCompact, agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
+  const server = await startServer({
+    power,
+    connectVoice,
+    meetingFile: connectVoice ? join(root, 'meetings.sqlite') : undefined,
+    index,
+    host: '127.0.0.1',
+    port: 0,
+    pollMs: 30,
+    changesEveryMs: 40,
+    composer,
+    bookmarks: state.bookmarks,
+    checks: state.checks,
+    later: state.later,
+    desks,
+    pins: state.pins,
+    seen: state.seen,
+    kept: state.kept,
+    diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }),
+    uploads: createUploads(join(root, 'uploads')),
+    promptFiles: createPromptFiles(join(root, 'prompts')),
+    about: { name: 'claude-code-webview', version: '9.9.9' },
+    palette,
+    publicAddresses,
+    herdrView,
+    tabMemory: async (tabs) => Object.fromEntries(tabs.map(({ id, panes }) => [id, panes.length * 1024])),
+    terminals,
+    usage: async () => accountUsage,
+    system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) },
+    processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] },
+    isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId,
+    editor: editor === 'set' ? openEditor : undefined,
+    fileManager: async (target) => (shownInFileManager.push(target), true),
+    commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }],
+    vscode,
+    languageServers,
+    ...(browse === undefined ? {} : { browse }),
+    codexInUse: async () => codexInUse,
+    chatgptUsage: async () => chatgptUsage,
+    agyUsage: async () => agyUsage,
+    codexModels: async () => codexModels,
+    ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }),
+    phrases: state.phrases,
+    agyCompact: state.agyCompact,
+    agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined),
+    sessionStatus: async (id) => {
       await statusRead;
       return id === sessionId ? sessionStatus : undefined;
-    } });
+    },
+  });
   t.after(() => server.close());
   return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, tabChanges, opened, shownInFileManager, deskLookups };
 }
