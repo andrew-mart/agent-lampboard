@@ -4,6 +4,15 @@
 import { createOverlays } from '../public/view/overlays.js';
 
 /**
+ * How an element is pressed.
+ * @typedef {object} Pressed
+ * @property {boolean} [takesFocus] it does, unless told
+ * @property {Element} [letGoOn] another element the click comes on
+ * @property {number} [drawnBy] how far from where the press landed the click comes, px
+ * @property {boolean} [byFinger] by a mouse, unless told
+ */
+
+/**
  * @param {import('jsdom').DOMWindow} window — the test's, its document set as the global one already
  */
 export function pageAround(window) {
@@ -26,6 +35,27 @@ export function pageAround(window) {
     if (event.key === 'Escape' && !overlays.handleEscape(event)) agentStopped += 1;
   };
   document.addEventListener('keydown', onKey);
+  /**
+   * An element pressed: the press, and the focus it takes. In Safari a button takes no focus, and what had it loses it, as it
+   * does to what takes none; a page that cancels the press keeps the focus where it is.
+   * @param {Element | null | undefined} element
+   * @param {Pressed} [how]
+   * @returns {() => void} lets it go: the click, but none on what was taken out of the page meanwhile
+   */
+  const land = (element, { takesFocus = true, letGoOn = element ?? undefined, drawnBy = 0, byFinger = false } = {}) => {
+    if (!(element instanceof window.HTMLElement) || letGoOn === undefined) throw new Error('nothing to press');
+    /** @param {Element} on @param {string} type @param {number} [clientX] */
+    const send = (on, type, clientX = 0) => on.dispatchEvent(new window.PointerEvent(type, { bubbles: true, cancelable: true, detail: 1, clientX, pointerType: byFinger ? 'touch' : 'mouse' }));
+    const { isConnected } = letGoOn;
+    send(element, 'pointerdown');
+    if (send(element, 'mousedown')) {
+      if (document.activeElement instanceof window.HTMLElement) document.activeElement.blur();
+      if (takesFocus) element.focus();
+    }
+    return () => {
+      if (letGoOn.isConnected === isConnected) send(letGoOn, 'click', drawnBy);
+    };
+  };
   return {
     overlays,
     /** The page left: another test's Escape is not its own. */
@@ -46,23 +76,16 @@ export function pageAround(window) {
       target?.dispatchEvent(event);
       return event;
     },
+    /** An element pressed and let go at once. @param {Element | null | undefined} element @param {Pressed} [how] */
+    press: (element, how) => land(element, how)(),
     /**
-     * An element pressed and let go: the press, the focus it takes, the click. In Safari a button takes no focus, and
-     * what had it loses it, as it does to what takes none; a page that cancels the press keeps the focus where it is.
+     * An element pressed by a hand, which takes a moment to let go: what the page does as the press lands is done by then.
      * @param {Element | null | undefined} element
-     * @param {{ takesFocus?: boolean, letGoOn?: Element, drawnBy?: number, byFinger?: boolean }} [how] letGoOn — another
-     *   element the click comes on; drawnBy — how far from where the press landed, px
      */
-    press(element, { takesFocus = true, letGoOn = element ?? undefined, drawnBy = 0, byFinger = false } = {}) {
-      if (!(element instanceof window.HTMLElement) || letGoOn === undefined) throw new Error('nothing to press');
-      /** @param {Element} on @param {string} type @param {number} [clientX] */
-      const send = (on, type, clientX = 0) => on.dispatchEvent(new window.PointerEvent(type, { bubbles: true, cancelable: true, detail: 1, clientX, pointerType: byFinger ? 'touch' : 'mouse' }));
-      send(element, 'pointerdown');
-      if (send(element, 'mousedown')) {
-        if (document.activeElement instanceof window.HTMLElement) document.activeElement.blur();
-        if (takesFocus) element.focus();
-      }
-      send(letGoOn, 'click', drawnBy);
+    async pressByHand(element) {
+      const letGo = land(element);
+      await new Promise((done) => setTimeout(done));
+      letGo();
     },
   };
 }

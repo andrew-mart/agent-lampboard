@@ -480,7 +480,7 @@ function withIcon(name, chosen) {
 
 /**
  * Opens a workspace's or a tab's icons to pick from at what they are opened by, over the page, the keys going to them.
- * @param {{ from: HTMLElement, hue: string, icons: readonly string[], lucide: Lucide | undefined, onChoose: (icon: string | undefined) => void, onAway: () => void }} options
+ * @param {{ from: HTMLElement, hue: string, icons: readonly string[], lucide: Lucide | undefined, onChoose: (icon: string | undefined) => void, onAway: (by: import('./overlays.js').ClosedBy) => void }} options
  *   — hue: the workspace's, Lucide's icons drawn in it as its row has it; icons: the emoji at hand; lucide: Lucide's
  *   icons — a workspace's, the viewer keeping the one picked — or none: a tab's name holds an emoji only; onAway: put
  *   away, nothing picked
@@ -498,8 +498,9 @@ function openIconPalette({ from, hue, icons, lucide, onChoose, onAway }, overlay
   palette.element.style.setProperty('--workspace-hue', hue);
   palette.element.tabIndex = -1;
   palette.open(from, {
+    closesOn: 'click',
     onClose: (by) => {
-      if (by !== 'view') onAway();
+      if (by !== 'view') onAway(by);
     },
   });
   palette.element.focus();
@@ -756,7 +757,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     });
     const pick = h('div', { className: 'herdr-group-pick' }, [...(given?.layout.groups ?? []).map((name) => choice(name, name)), ...(now === undefined ? [] : [choice('No group', undefined)]), box, failed]);
     dressed.after(pick);
-    overlays.open(pick, { onClose: redraw });
+    overlays.open(pick, { onClose: redraw, openerAnew: () => workspacesList.querySelector('.selected') });
     box.focus();
   };
 
@@ -1277,10 +1278,19 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     if (!popup.hidden) openPopup({ closesOn: 'press' });
   };
 
-  /** The bar follows herdr again: drawn anew only for what changed meanwhile. */
-  const goOn = () => {
-    busy = false;
+  /** Drawn as herdr was told last. */
+  const drawAgain = () => {
     if (given !== undefined) bar.render(given.layout, given.opened, given.seen);
+  };
+  /**
+   * The bar follows herdr again: drawn anew only for what changed meanwhile. What was pressed as something closed may be in
+   * it, and has its click first: the bar drawn anew has it no more.
+   * @param {import('./overlays.js').ClosedBy} [by]
+   */
+  const goOn = (by) => {
+    busy = false;
+    if (by === 'press') window.setTimeout(drawAgain);
+    else drawAgain();
   };
   /** The bar drawn anew whatever herdr has now: what took the place of the popup's buttons has ended. */
   const redraw = () => {
@@ -1434,7 +1444,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
         }
         // left meanwhile, there is no one to tell
         if (!asking.isConnected) return;
-        overlays.open(asking, { closesOn: 'press' });
+        overlays.open(asking, { closesOn: 'click' });
         yes.disabled = false;
         question.classList.add('failed');
         question.textContent = 'herdr did not close the tab.';
@@ -1442,7 +1452,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     });
     const asking = h('div', { className: 'herdr-tab-item herdr-tab-closing', attrs: { role: 'alertdialog', 'aria-label': 'Close the tab' } }, [icon('cross'), question, yes, no]);
     // the tab kept, the Close item is back in its place, the menu still open
-    overlays.open(asking, { insteadOf: item, onClose: goOn, openerAnew: () => popup.querySelector('.herdr-tab-close') });
+    overlays.open(asking, { insteadOf: item, closesOn: 'click', onClose: goOn, openerAnew: () => popup.querySelector('.herdr-tab-close') });
     yes.focus();
   };
 
@@ -1477,6 +1487,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
    * @param {import('../model/herdr.js').HerdrTab} tab
    */
   const startPickingIcon = (button, workspace, tab) => {
+    if (busy) return;
     busy = true;
     const named = givenName(workspace, tab);
     openIconPalette({
