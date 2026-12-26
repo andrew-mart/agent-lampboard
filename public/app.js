@@ -16,14 +16,14 @@ import { createVoiceDock } from './view/voice.js';
 import { createComposer } from './view/composer-view.js';
 import { createAsideStore } from './view/aside-store.js';
 import { foldUsageMeters } from './view/usage-folds.js';
-import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
+import { answerOf, askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
 import { createAttachmentStore } from './view/attachment-store.js';
 import { continueOffer, createContinueButton } from './view/continue-button.js';
 import { createSendingStore } from './view/sending-store.js';
 import { listenForCopies } from './view/markdown-copy.js';
 import { commandOf } from './view/command-mentions.js';
 import { pointText } from './view/point-replies.js';
-import { revalidatedPolls } from './view/revalidated-polls.js';
+import { revalidatedPoll } from './view/revalidated-polls.js';
 import { createDrawers } from './view/drawers.js';
 import { afterDrawing } from './view/after-drawing.js';
 import { pollWhileShown } from './view/polling.js';
@@ -131,8 +131,10 @@ import { lockPageZoom } from './view/zoom-lock.js';
  * unheard. They were asked about every three or four seconds, most of a page's requests at rest.
  */
 const toldEveryMs = 60_000;
-/** The polls the viewer answers 304 while nothing changed: herdr's layout, the workspaces, the history. */
-const pollReply = revalidatedPolls((url, init) => fetch(url, init));
+// What the viewer answers with nothing in it while nothing changed: each gives the same object then
+const askForLayout = revalidatedPoll('/api/herdr', parseHerdrLayout);
+const askForWorkspaces = revalidatedPoll('/api/workspaces', parseWorkspaces);
+const askForHistory = revalidatedPoll('/api/history', parseHistory);
 /** While the viewer answers, the copies of the latest sessions are brought up to date this often at most — what came
  * since each copy alone: little to ask for, but each copy is read from the browser's store and written back whole in
  * the page's own thread, which a phone or a tablet feels: there seldom… */
@@ -285,8 +287,8 @@ document.addEventListener(diagnosticsEvent, () => diagnostics.turn(settings.get(
 /** @type {import('./view/file-editor.js').NotesEngine} */
 const notesEngine = { title: () => actionLabel('notes', settings.get('notes')), switch: () => settings.set('notes', nextChoice('notes', settings.get('notes'))) };
 /** The answers seen, their agents' lamps out, and the agents kept lit to come back to. */
-const seenAnswers = createSeenAnswers((signal) => pollReply('/api/seen', signal), storageOrNone());
-const keptLamps = createKeptLamps((signal) => pollReply('/api/kept', signal));
+const seenAnswers = createSeenAnswers(storageOrNone());
+const keptLamps = createKeptLamps();
 for (const marks of [seenAnswers, keptLamps]) marks.onChange(() => page.renderHerdr());
 
 /**
@@ -547,11 +549,9 @@ function createPage() {
   /** The herdr workspace of each session (server/workspaces.js); none while herdr is not used or does not answer. */
   /** @type {Workspaces} */
   let workspaces = { herdr: false, of: new Map(), icons: new Map() };
-  let workspacesKnown = '';
   /** Where sessions ran in herdr, closed ones included: the list tells their tab and finds them by it. */
   /** @type {import('./model/history.js').History} */
   let history = {};
-  let historyKnown = '';
   /** Whether the page has anything of a session to show: the list has it — one with no transcript it has not. */
   const readable = (/** @type {string} */ id) => sessions.some((session) => session.id === id);
   /** A session as the list tells it, for the conversations of herdr's tabs. @param {string} id */
@@ -635,7 +635,6 @@ function createPage() {
   // on a phone, the strip under the box — the space it leaves there — slides the recent tabs up from the bottom
   const tabsGrip = h('button', { className: 'tabs-grip', title: 'Recent tabs', attrs: { type: 'button', 'aria-label': 'Recent tabs' } }, [h('span', { className: 'tabs-grip-bar' })]);
   tabsGrip.addEventListener('click', () => tabSwitcher.openFromBottom());
-  let herdrKnown = '';
   /** The words Lucide's icons are found by: asked for the first time its icons are, once. */
   /** @type {Promise<Readonly<Record<string, readonly string[]>>> | undefined} */
   let lucideWords;
@@ -1613,9 +1612,9 @@ function createPage() {
     const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: (signal) => fetchBranch(opened, signal), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [labelled(vscode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])], chips: sides.chips, details: [restart.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } }, overlays);
     headerRef = header;
     const tasks = createTasksView({
-      sessionId: id,
-      // the list asked with the tag of its last reply: the same list again comes back as 304, nothing in it
-      load: pollReply,
+      // the same list again comes back with nothing in it
+      askForTasks: revalidatedPoll(`/api/tasks?session=${id}`, (tasks) => tasks),
+      askForOutput: (task, from) => askViewer('/api/tasks/output', { session: id, task, from }),
       openSubagent: (toolUseId, holder, signal) => void openSubagentTranscript({ sessionId: id, toolUseId, holder, openFeed: feedHub.open, signal }),
     });
     followedTo = undefined;
@@ -1823,10 +1822,11 @@ function createPage() {
     async askForList(signal, observed) {
       const query = new URLSearchParams({ since: listVersion === undefined ? '' : String(listVersion) });
       if (listVersion !== undefined && observed !== undefined) query.set('observed', observed);
-      const response = await fetch(`/api/sessions?${query}`, { signal }).catch(() => undefined);
-      const reply = response?.ok ? await response.json().catch(() => undefined) : undefined;
-      if (response === undefined || !isRecord(reply) || typeof reply.version !== 'number' || typeof reply.total !== 'number') return undefined;
-      return { version: reply.version, total: reply.total, changed: parseSessions(reply.sessions), build: response.headers.get('x-viewer-build') };
+      return answerOf(`/api/sessions?${query}`, { signal }, async (response) => {
+        const reply = response.ok ? await response.json() : undefined;
+        if (!isRecord(reply) || typeof reply.version !== 'number' || typeof reply.total !== 'number') return undefined;
+        return { version: reply.version, total: reply.total, changed: parseSessions(reply.sessions), build: response.headers.get('x-viewer-build') };
+      });
     },
     /** @param {ListAnswer | undefined} answer */
     takeList(answer) {
@@ -1872,13 +1872,9 @@ function createPage() {
     },
     /** The herdr workspaces of the sessions: they group the list and are searched by. @param {AbortSignal} signal */
     async refreshWorkspaces(signal) {
-      const [reply] = await Promise.all([pollReply('/api/workspaces', signal), this.refreshHistory(signal)]);
+      const [next] = await Promise.all([askForWorkspaces(signal), this.refreshHistory(signal)]);
       // Out of the viewer's reach the page keeps what it knew.
-      if (reply === undefined) return;
-      const next = parseWorkspaces(reply);
-      const known = JSON.stringify([next.herdr, [...next.of], [...next.icons]]);
-      if (known === workspacesKnown) return;
-      workspacesKnown = known;
+      if (next === undefined || next === workspaces) return;
       workspaces = next;
       groupWorkspacesOption.hidden = !next.herdr;
       closedOnlyOption.hidden = !next.herdr;
@@ -1888,12 +1884,9 @@ function createPage() {
     },
     /** Where sessions ran in herdr: it changes as tabs open and close. @param {AbortSignal} [signal] */
     async refreshHistory(signal) {
-      const reply = await pollReply('/api/history', signal);
-      if (reply === undefined) return;
-      const known = JSON.stringify(reply);
-      if (known === historyKnown) return;
-      historyKnown = known;
-      history = parseHistory(reply);
+      const next = await askForHistory(signal);
+      if (next === undefined || next === history) return;
+      history = next;
       renderList();
       current?.showTab();
       // what a terminal's tab goes on with
@@ -1954,14 +1947,11 @@ function createPage() {
     },
     /** What herdr shows now: its workspaces, tabs, panes and their agents' status. @param {AbortSignal} signal */
     async refreshHerdr(signal) {
-      const [reply] = await Promise.all([pollReply('/api/herdr', signal), seenAnswers.look(signal), keptLamps.look(signal)]);
+      const [next] = await Promise.all([askForLayout(signal), seenAnswers.look(signal), keptLamps.look(signal)]);
       // Out of the viewer's reach the page keeps what it knew.
-      if (reply === undefined) return;
-      const known = JSON.stringify(reply);
-      if (known === herdrKnown) return;
-      herdrKnown = known;
+      if (next === undefined || next === herdrLayout) return;
       const before = herdrLayout;
-      herdrLayout = parseHerdrLayout(reply);
+      herdrLayout = next;
       voices.update(herdrLayout);
       // A direct link can open before the first layout. An empty Codex session has no transcript to correct the agent.
       if (current?.agent === 'claude' && agentOfSession(herdrLayout, current.id) === 'codex' && !sessions.some((one) => one.id === current?.id)) openAgain();

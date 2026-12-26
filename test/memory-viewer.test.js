@@ -55,6 +55,7 @@ const questions = [
   ['GET /api/live', nowhere],
   ['GET /api/live'],
   ['GET /api/tasks', there],
+  ['GET /api/tasks/output', { ...there, task: 'none' }],
   ['GET /api/subagents', there],
   ['GET /api/commands', there],
   ['GET /api/agy-compact', there],

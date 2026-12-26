@@ -39,11 +39,11 @@ const namedRunning = 3;
 const notKept = 'The output is no longer kept: Claude Code clears it after a while.';
 
 /**
- * @param {{ sessionId: string, load: (path: string) => Promise<unknown>, openSubagent: (toolUseId: string, holder: HTMLElement, signal: AbortSignal) => void }} deps —
- *   load: the viewer's JSON reply at a path, none if it did not answer; openSubagent: a subagent's live transcript into
- *   the holder, followed until the signal
+ * @param {{ askForTasks: () => Promise<unknown>, askForOutput: (task: string, from: number | undefined) => Promise<unknown>, openSubagent: (toolUseId: string, holder: HTMLElement, signal: AbortSignal) => void }} deps —
+ *   askForTasks, askForOutput: what the viewer replies, none if it did not answer; from: where a task's output was read to
+ *   last; openSubagent: a subagent's live transcript into the holder, followed until the signal
  */
-export function createTasksView({ sessionId, load, openSubagent }) {
+export function createTasksView({ askForTasks, askForOutput, openSubagent }) {
   const summary = h('span', { className: 'tasks-summary' });
   const chips = h('span', { className: 'tasks-chips' });
   const bar = h('button', { className: 'tasks-bar', attrs: { type: 'button', 'aria-expanded': 'false' } }, [icon('agent'), summary, chips, h('span', { className: 'chevron' }, [icon('chevron')])]);
@@ -76,7 +76,7 @@ export function createTasksView({ sessionId, load, openSubagent }) {
   const readOutput = async (row, output) => {
     output.reading = true;
     const from = output.size;
-    const reply = await load(`/api/tasks/output?session=${encodeURIComponent(sessionId)}&task=${encodeURIComponent(row.task.id)}${from === undefined ? '' : `&from=${from}`}`);
+    const reply = await askForOutput(row.task.id, from);
     if (row.life.signal.aborted) return;
     const chunk = isRecord(reply) && typeof reply.size === 'number' ? { text: text(reply.text) ?? '', size: reply.size } : undefined;
     if (chunk === undefined) {
@@ -176,7 +176,7 @@ export function createTasksView({ sessionId, load, openSubagent }) {
     }
     asking = true;
     clearTimeout(timer);
-    const reply = await load(`/api/tasks?session=${encodeURIComponent(sessionId)}`);
+    const reply = await askForTasks();
     asking = false;
     if (disposed) return;
     const tasks = parseTasks(reply);

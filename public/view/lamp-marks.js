@@ -5,6 +5,7 @@
 import { mergeSeen, parseMarks, sameMarks, withMark } from '../model/lamps.js';
 import { isRecord } from '../model/narrow.js';
 import { answerMs, tellViewer } from './ask-viewer.js';
+import { revalidatedPoll } from './revalidated-polls.js';
 import { createSharedValue } from './viewer-store.js';
 
 /**
@@ -17,12 +18,11 @@ const storageKey = 'viewer.seenPanes';
 
 /**
  * The answers seen. Out of the viewer's reach a lamp is out here, and lights up elsewhere until its answer is seen there.
- * @param {(signal?: AbortSignal) => Promise<unknown>} ask — what the viewer answers of them, undefined for no answer
  * @param {Storage | undefined} storage — none where the browser keeps nothing
  * @returns {LampMarks}
  */
-export function createSeenAnswers(ask, storage) {
-  const seen = createMarks('/api/seen', { ask, initial: marksStored(storage), take: mergeSeen });
+export function createSeenAnswers(storage) {
+  const seen = createMarks('/api/seen', { initial: marksStored(storage), take: mergeSeen });
   seen.onChange((marks) => {
     try {
       storage?.setItem(storageKey, JSON.stringify([...marks]));
@@ -33,25 +33,21 @@ export function createSeenAnswers(ask, storage) {
   return seen;
 }
 
-/**
- * The agents kept lit to come back to.
- * @param {(signal?: AbortSignal) => Promise<unknown>} ask — as of the answers seen
- * @returns {LampMarks}
- */
-export function createKeptLamps(ask) {
-  return createMarks('/api/kept', { ask, initial: new Map(), take: (_, told) => told });
+/** The agents kept lit to come back to. @returns {LampMarks} */
+export function createKeptLamps() {
+  return createMarks('/api/kept', { initial: new Map(), take: (_, told) => told });
 }
 
 /**
- * @param {string} address — where the viewer is told of a mark
- * @param {{ ask: (signal?: AbortSignal) => Promise<unknown>, initial: Marks, take: (now: Marks, told: Marks) => Marks }} how — take: the marks
- *   there are once the viewer has told its own
+ * @param {string} address — the viewer tells its marks there, and is told of one made
+ * @param {{ initial: Marks, take: (now: Marks, told: Marks) => Marks }} how — take: the marks there are once the viewer has
+ *   told its own
  * @returns {LampMarks}
  */
-function createMarks(address, { ask, initial, take }) {
+function createMarks(address, { initial, take }) {
   return createSharedValue({
     initial,
-    ask,
+    ask: revalidatedPoll(address, (marks) => marks),
     tell: ({ pane, count }) => tellViewer(address, { pane, count: count ?? null }, { withinMs: answerMs }),
     parse: (answer, now) => {
       // told of a mark, the viewer says no more than that it has it

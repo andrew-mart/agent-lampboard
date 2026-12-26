@@ -7,11 +7,15 @@ import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 test('The same marks told again are no news, nor is a mark the page made itself', async () => {
   const viewer = createViewerByHand();
   let news = 0;
-  const kept = createKeptLamps(async () => ({ 'w1:p1': 5, 'w1:p2': 3 }));
+  const kept = createKeptLamps();
   kept.onChange(() => (news += 1));
+  const look = async () => {
+    void kept.look();
+    await viewer.next('GET /api/kept').answer({ 'w1:p1': 5, 'w1:p2': 3 });
+  };
 
-  await kept.look();
-  await kept.look();
+  await look();
+  await look();
   const looked = news;
   const making = kept.change({ pane: 'w1:p2', count: undefined });
   const told = viewer.next('POST /api/kept');

@@ -77,6 +77,19 @@ for (const { what, request, change, shown, before, after } of askedFor) {
   });
 }
 
+test('The background work of a session is asked for anew once a request for it is lost under way', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] }, { at: `#/${checkout.id}` });
+  const task = { id: 'toolu_1', kind: 'agent', title: 'Look for the clock', startedAt: '2026-11-10T11:59:00.000Z', state: 'running' };
+  page.viewer.answers('GET /api/tasks', [task]);
+  page.viewer.hold('GET /api/tasks', { times: 1 });
+  await page.passes(60_000);
+  const lost = page.texts('.tasks-chip');
+
+  await page.passes(20_000 + 60_000);
+
+  assert.deepEqual([lost, page.texts('.tasks-chip')], [[], ['Look for the clock']]);
+});
+
 test('What was on its way as the page was put away is asked for anew at once as it is come back to', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons] });
   page.viewer.hold('GET /api/sessions', { times: 1 });
