@@ -298,7 +298,7 @@ window.addEventListener('storage', ({ key }) => {
 });
 // what the page shows its reader sees: the lamp of its finished agent goes out, before anything is drawn with it
 state.watch(['layout', 'opened', 'isInSight', 'seen'], ({ layout, opened, isInSight, seen }) => {
-  for (const mark of answersSeen(layout, isInSight ? opened : undefined, seen)) void seenAnswers.change(mark);
+  for (const mark of answersSeen(layout, isInSight ? opened : undefined, seen)) seenAnswers.change(mark);
 });
 
 /**
@@ -1708,7 +1708,7 @@ function createPage() {
      * @param {import('./model/herdr.js').HerdrPane} pane
      */
     toggleKept(pane) {
-      void keptLamps.change(keepToggled(pane, state.now().kept));
+      keptLamps.change(keepToggled(pane, state.now().kept));
     },
     /** Ctrl+Q: the agent of what the page shows — a session, a terminal — kept lit to come back to, or let go out. */
     toggleKeptOpen() {

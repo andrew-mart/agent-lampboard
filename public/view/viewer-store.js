@@ -1,7 +1,6 @@
 // @ts-check
-// What the viewer keeps for its pages, the same on every device, as the page shows and changes it. Of a session: its notes,
-// the files pinned beside it, the messages flagged, its desk (createViewerStore). Of herdr's agents: the answers seen, those
-// kept lit (lamp-marks.js). A change shows at once, and stays until the viewer has it or refuses
+// What the viewer keeps of a session, the same on every device — its notes, the files pinned beside it, the messages
+// flagged, its desk — as the page shows and changes it. A change shows at once, and stays until the viewer has it or refuses
 // it: changes are told one at a time, in their order, and one not answered is told again. The viewer's answer, all it keeps
 // with the change made, takes the place of what it told before. What is changed on another device shows as the window is
 // come back to. An answer to what was asked before the latest one answered comes too late, and is dropped. A session left
@@ -80,7 +79,6 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
   /** @type {SharedValue<Value, Change>} */
   const shared = left ?? createSharedValue({
     ...kind,
-    initial: kind.parse(undefined),
     ask: () => askViewer(address, { session }, { withinMs: answerMs }),
     async tell(change, id) {
       const answer = await tellViewer(address, { session, ...body(change) }, { withinMs: answerMs, changeId: id });
@@ -98,10 +96,9 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
       unsaved.toldAll();
     },
   });
-  const comeBack = () => void shared.look();
-  window.addEventListener('focus', comeBack);
+  window.addEventListener('focus', shared.look);
   window.addEventListener(viewerBackEvent, shared.lookAgain);
-  comeBack();
+  shared.look();
   /** @type {(() => void)[]} */
   const stops = [];
   return {
@@ -117,7 +114,7 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
       return stop;
     },
     dispose() {
-      window.removeEventListener('focus', comeBack);
+      window.removeEventListener('focus', shared.look);
       window.removeEventListener(viewerBackEvent, shared.lookAgain);
       for (const stop of stops) stop();
       shared.letGo();
@@ -154,29 +151,24 @@ function createUnsavedTeller(of, refusals) {
 
 /**
  * @template Value, Change
- * @typedef {object} Shared — how it is asked for and changed; apply, join: as in Kept
- * @property {Value} initial — until the viewer has answered
- * @property {(signal?: AbortSignal) => Promise<unknown>} ask — the viewer's answer, undefined for none; signal: it is
- *   waited for no more
+ * @typedef {object} Shared — how it is asked for and changed; parse, apply, join: as in Kept
+ * @property {() => Promise<unknown>} ask — the viewer's answer, undefined for none
  * @property {(change: Change, id: string) => Promise<unknown>} tell — its answer to a change; id: the change's own, by which
  *   the viewer makes it once, however often it is told (server/told-once.js)
- * @property {(answer: unknown, told: Value) => Value | undefined} parse — what an answer tells is kept, the same object as
- *   told last for no news; undefined: it does not tell, as when it says no more than that a change is made
+ * @property {(answer: unknown) => Value} parse
  * @property {(value: Value, change: Change) => Value} [apply]
  * @property {(earlier: Change, later: Change) => Change | undefined} [join]
- * @property {boolean} [isPolled] - looked at all the while by a poll of the page's: in its time a change not answered is told
- *   again, what was asked for in vain asked again, and what became of a change refused is told
- * @property {() => void} [onWaiting] - a change waits for the viewer's answer
- * @property {() => void} [onToldAll] - none does any more
+ * @property {() => void} onWaiting — a change waits for the viewer's answer
+ * @property {() => void} onToldAll — none does any more
  */
 
 /**
  * @template Value, Change
  * @typedef {Pick<ViewerStore<Value, Change>, 'now' | 'change' | 'flush' | 'reload' | 'onChange'> & {
- *   look: (signal?: AbortSignal) => Promise<void>,
+ *   look: () => void,
  *   lookAgain: () => void,
  *   letGo: () => void,
- * }} SharedValue — look: read again, until the signal says to wait no more, or a change that waits told at once; lookAgain: only if a change waits, or it was last
+ * }} SharedValue — look: read again, or a change that waits told at once; lookAgain: only if a change waits, or it was last
  *   read in vain; letGo: read no more, until it is looked at again
  */
 
@@ -211,9 +203,9 @@ function waitingOf(change) {
  * @param {Shared<Value, Change>} shared
  * @returns {SharedValue<Value, Change>}
  */
-export function createSharedValue({ initial, ask, tell, parse, apply, join, isPolled = false, onWaiting, onToldAll }) {
+function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll }) {
   /** What the viewer told last. */
-  let told = initial;
+  let told = parse(undefined);
   /** What was changed here since, in its order: the first is on its way, or waits to be told again. */
   /** @type {readonly Waiting<Change>[]} */
   let waiting = [];
@@ -232,24 +224,22 @@ export function createSharedValue({ initial, ask, tell, parse, apply, join, isPo
   let turns = 0;
   /** The turn of what it told last: an answer to an earlier one comes too late. */
   let toldTurn = 0;
-  /** @param {number} turn @param {unknown} answer @returns {boolean} — whether it comes in time, and tells what is kept */
+  /** @param {number} turn @param {unknown} answer @returns {boolean} — whether it comes in time */
   const take = (turn, answer) => {
-    const next = turn < toldTurn ? undefined : parse(answer, told);
-    if (next === undefined) return false;
+    if (turn < toldTurn) return false;
     toldTurn = turn;
-    told = next;
+    told = parse(answer);
     return true;
   };
   /** Whether it is read: until it is let go of. */
   let isFollowed = true;
-  /** @param {AbortSignal} [signal] */
-  const read = async (signal) => {
+  const read = async () => {
     turns += 1;
     const turn = turns;
-    const answer = await ask(signal);
+    const answer = await ask();
     if (refusalIn(answer) !== undefined) {
       // in vain, and nothing was asked or told since
-      if (turn === turns && isFollowed && !isPolled) retry.later();
+      if (turn === turns && isFollowed) retry.later();
     } else if (take(turn, answer)) show();
   };
 
@@ -267,9 +257,9 @@ export function createSharedValue({ initial, ask, tell, parse, apply, join, isPo
     const answer = await tell(change, id);
     return answer === undefined && apply === undefined ? tell(change, id) : answer;
   };
-  /** What waits is told, or else the list read. @param {AbortSignal} [signal] */
-  const goOn = (signal) => (waiting.length > 0 ? tellFirst() : read(signal));
-  const retry = createRetry(() => void goOn());
+  /** What waits is told, or else the list read. */
+  const goOn = () => void (waiting.length > 0 ? tellFirst() : read());
+  const retry = createRetry(goOn);
   let isTelling = false;
   /** The first change that waits told, and those after it in their turn. */
   const tellFirst = async () => {
@@ -283,33 +273,26 @@ export function createSharedValue({ initial, ask, tell, parse, apply, join, isPo
     const error = refusalIn(answer);
     if (error === 'no-answer' && apply !== undefined) {
       tellAsking(false);
-      if (!isPolled) retry.later();
-      return;
+      return retry.later();
     }
     // refused, it may be taken as it was before the latest change was joined to it
     const before = error === undefined ? undefined : first.before;
     waiting = before === undefined ? waiting.slice(1) : [before, ...waiting.slice(1)];
     const isToldAll = error === undefined && take(turn, answer);
-    // made, and answered too late, or with no word of what is kept: it stands until that is read. So does one refused where
-    // the page is to look in its time: it might make the change again at once, and so on
-    if (error === undefined && turn >= toldTurn && !isToldAll && apply !== undefined) {
-      toldTurn = turn;
-      told = waiting.length === 0 ? value : apply(told, first.change);
-    }
-    if (isToldAll || (error !== undefined && !isPolled)) show();
+    // made, and answered too late: it stands until the list is read, which has it
+    if (isToldAll || error !== undefined) show();
     if (before === undefined) first.answered(error === undefined ? { ok: true } : { ok: false, error });
     if (waiting.length > 0) return tellFirst();
-    if (!isToldAll && isFollowed && !isPolled) void read();
+    if (!isToldAll && isFollowed) void read();
     tellAsking(true);
-    onToldAll?.();
+    onToldAll();
   };
-  /** @param {AbortSignal} [signal] */
-  const look = async (signal) => {
+  const look = () => {
     isFollowed = true;
     // read before the viewer has made a change on its way, it would come without it; the answer to the change brings it all
     if (isTelling) return;
     retry.stop();
-    await goOn(signal);
+    goOn();
   };
 
   return {
@@ -320,7 +303,7 @@ export function createSharedValue({ initial, ask, tell, parse, apply, join, isPo
       const joined = last && join?.(last.change, change);
       const next = last && joined ? { ...last, id: newId(), change: joined, before: last } : waitingOf(change);
       waiting = [...(joined ? waiting.slice(0, -1) : waiting), next];
-      onWaiting?.();
+      onWaiting();
       show();
       // whatever waits to be told or asked again: this is told now, its reader being there, and its answer has the list
       retry.stop();
@@ -336,7 +319,7 @@ export function createSharedValue({ initial, ask, tell, parse, apply, join, isPo
     },
     look,
     lookAgain() {
-      if (waiting.length > 0 || toldTurn < turns) void look();
+      if (waiting.length > 0 || toldTurn < turns) look();
     },
     letGo() {
       isFollowed = false;

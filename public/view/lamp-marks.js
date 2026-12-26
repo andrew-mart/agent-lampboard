@@ -1,23 +1,30 @@
 // @ts-check
 // The marks by which an agent's lamp is out or stays lit (model/lamps.js), the same on every device: its answer seen — its
-// session or terminal opened in the page — and the agent kept lit to come back to. The viewer keeps them (viewer-store.js),
-// told at once of a mark made here. The browser keeps the answers seen too: the lamps stay out as the page opens anew.
+// session or terminal opened in the page — and the agent kept lit to come back to. The viewer keeps them, told at once of a
+// mark made here, and tells all it has with each look at herdr. The browser keeps the answers seen too: the lamps stay out as
+// the page opens anew.
 import { mergeSeen, parseMarks, sameMarks, withMark } from '../model/lamps.js';
-import { isRecord } from '../model/narrow.js';
 import { answerMs, tellViewer } from './ask-viewer.js';
 import { revalidatedPoll } from './revalidated-polls.js';
-import { createSharedValue } from './viewer-store.js';
 
 /**
+ * @typedef {import('../model/lamps.js').Mark} Mark
  * @typedef {ReadonlyMap<string, number>} Marks
- * @typedef {import('./viewer-store.js').SharedValue<Marks, import('../model/lamps.js').Mark>} LampMarks — the same object
- *   as long as the marks are the same
+ */
+
+/**
+ * @typedef {object} LampMarks
+ * @property {() => Marks} now — the same object as long as the marks are the same
+ * @property {(mark: Mark) => void} change — made here at once, and told to the viewer
+ * @property {(signal: AbortSignal) => Promise<void>} look — asks the viewer for those it has, until the signal says to wait
+ *   no more, and tells it again of those it did not answer
+ * @property {(listener: (marks: Marks) => void) => void} onChange — the listener called with them each time they are others
  */
 
 const storageKey = 'viewer.seenPanes';
 
 /**
- * The answers seen. Out of the viewer's reach a lamp is out here, and lights up elsewhere until its answer is seen there.
+ * The answers seen. Out of the viewer's reach a lamp goes out here at once, and elsewhere once the viewer is back.
  * @param {Storage | undefined} storage — none where the browser keeps nothing
  * @returns {LampMarks}
  */
@@ -39,26 +46,61 @@ export function createKeptLamps() {
 }
 
 /**
+ * Marks, with one rule: one made here stands until the viewer tells those it has, asked once it had answered that one. Told of
+ * a mark, it says no more than that it has it.
  * @param {string} address — the viewer tells its marks there, and is told of one made
  * @param {{ initial: Marks, take: (now: Marks, told: Marks) => Marks }} how — take: the marks there are once the viewer has
  *   told its own
  * @returns {LampMarks}
  */
 function createMarks(address, { initial, take }) {
-  return createSharedValue({
-    initial,
-    ask: revalidatedPoll(address, (marks) => marks),
-    tell: ({ pane, count }) => tellViewer(address, { pane, count: count ?? null }, { withinMs: answerMs }),
-    parse: (answer, now) => {
-      // told of a mark, the viewer says no more than that it has it
-      if (isRecord(answer) && answer.ok === true) return undefined;
-      const marks = take(now, parseMarks(answer));
-      return sameMarks(marks, now) ? now : marks;
+  const ask = revalidatedPoll(address, parseMarks);
+  let marks = initial;
+  /** Those made here that stand over what the viewer tells, the latest for each agent; isAnswered: told, and answered. */
+  /** @type {readonly { mark: Mark, isAnswered: boolean }[]} */
+  let made = [];
+  /** @type {((marks: Marks) => void)[]} */
+  const listeners = [];
+  /** @param {Marks} next */
+  const show = (next) => {
+    if (sameMarks(next, marks)) return;
+    marks = next;
+    for (const listener of listeners) listener(marks);
+  };
+
+  let isTelling = false;
+  /** Tells those not answered yet, one after another: of two for one agent the later is to last. */
+  const tellMade = async () => {
+    const next = made.find(({ isAnswered }) => !isAnswered);
+    if (isTelling || next === undefined) return;
+    isTelling = true;
+    const { pane, count } = next.mark;
+    const answer = await tellViewer(address, { pane, count: count ?? null }, { withinMs: answerMs });
+    isTelling = false;
+    // out of reach: told again with the next look
+    if (answer === undefined) return;
+    made = made.map((one) => (one === next ? { ...one, isAnswered: true } : one));
+    await tellMade();
+  };
+
+  return {
+    now: () => marks,
+    change(mark) {
+      made = [...made.filter((one) => one.mark.pane !== mark.pane), { mark, isAnswered: false }];
+      show(withMark(marks, mark));
+      void tellMade();
     },
-    apply: withMark,
-    // read at once after a mark the viewer does not take, the answer open in the page would be marked anew, and so on
-    isPolled: true,
-  });
+    async look(signal) {
+      void tellMade();
+      // what the viewer has answered by now is in what it tells next, or it does not keep it
+      const answered = made.filter(({ isAnswered }) => isAnswered);
+      const told = await ask(signal);
+      if (told === undefined) return;
+      made = made.filter((one) => !answered.includes(one));
+      show(made.reduce((all, { mark }) => withMark(all, mark), take(marks, told)));
+    },
+    onChange: (listener) => void listeners.push(listener),
+  };
 }
 
 /**
