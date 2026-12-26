@@ -107,8 +107,12 @@ function fakeComposer(takenBack, refused) {
         calls.push(['interrupt', id]);
         return { ok: true, pane: 'w3D:p1', prompt: takenBack };
       },
-      /** @param {string} id @param {readonly import('../public/model/dialog.js').DialogStep[]} steps @param {string} shown @returns {Promise<import('../public/model/dialog.js').DialogReply>} */
-      answer: async (id, steps, shown) => {
+      /**
+       * @param {string} id @param {readonly import('../public/model/dialog.js').DialogStep[]} steps @param {string} shown
+       * @param {() => Promise<readonly import('../server/rewind.js').MenuMessage[]>} _menu
+       * @returns {Promise<import('../server/composer.js').AnswerOutcome>}
+       */
+      answer: async (id, steps, shown, _menu) => {
         calls.push(['answer', id, JSON.stringify(steps), shown]);
         return { ok: true };
       },
@@ -2478,6 +2482,25 @@ test('rewind_Should_BeForgotten_When_ClaudeCodeOpensTheSessionAnew', async (t) =
 
   assert.deepEqual({ rewound, feed, startedOver }, { rewound: ['u1'], feed: [['u1', 'a1'], ['u1', 'a1', 'p2', 'a2', 'p3', 'a3']], startedOver: 'reset' });
   assert.deepEqual(calls.map(([, , request]) => JSON.parse(String(request)).stepsUp), [2, 3]);
+});
+
+// /rewind typed in the page's box opens Claude Code's own menu, which the page shows as a card. The message picked there goes
+// from the feed at once, as one rewound to by the feed's button does
+test('dialog_Should_TakeTheRewoundMessagesOffTheFeed_When_TheAnswerRewindsTheSession', async (t) => {
+  /** @type {Partial<ReturnType<typeof fakeComposer>['composer']>} */
+  const terminal = {
+    answer: async (_id, _steps, _shown, menu) => {
+      const message = (await menu()).find(({ prompt }) => prompt === 'Now test it');
+      assert.ok(message);
+      return { ok: true, prompt: message.prompt, rewind: message.rewind };
+    },
+  };
+  const { file, base, port } = await withServer(t, { terminal });
+  await appendFile(file, threeTurns);
+
+  const { body } = await post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, steps: [{ key: '1' }], shown: '[]' }));
+
+  assert.deepEqual({ reply: JSON.parse(body), shown: await shownPrompts(base) }, { reply: { ok: true, prompt: 'Now test it' }, shown: ['u1'] });
 });
 
 for (const [what, action, reply] of /** @type {const} */ ([

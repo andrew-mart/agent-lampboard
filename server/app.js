@@ -30,7 +30,7 @@ import { iconValue, parseIcon } from '../public/model/icon-choice.js';
 import { placeOf, runningSessionFolder } from '../public/model/herdr.js';
 import { endingOf } from '../public/model/open-tabs.js';
 import { isRecord, text } from '../public/model/narrow.js';
-import { latestPrompt, stoppedPrompt, unansweredPrompt } from './branch.js';
+import { stoppedPrompt, unansweredPrompt } from './branch.js';
 import { fileBlame, fileCommit } from './blame.js';
 import { branchChanges, branchFileDiff } from './branch-changes.js';
 import { subagentsWorkOn, withSubagentsAtWork } from './subagent-turns.js';
@@ -49,7 +49,7 @@ import { createSentPrompts } from './sent-prompts.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from './transfer.js';
 import { readBranch, workTreeOf } from './git.js';
 import { imageLinks, withImageLinks } from './images.js';
-import { menuPrompts, rewindTarget } from './rewind.js';
+import { menuMessages, rewindTarget } from './rewind.js';
 import { createFeedPages } from './feeds.js';
 import { earlierPrompts, openingPart, streamTranscript } from './stream.js';
 import { feedVersion } from './feed-version.js';
@@ -160,7 +160,20 @@ const agentIdPattern = /^[0-9a-z]{1,64}$/i;
 const paneIdPattern = /^[\w:-]{1,40}$/;
 
 /**
- * @typedef {{ liveState: (sessionId: string) => Promise<import('./composer.js').LiveState>, send: (sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>, sendNow: (sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>, interrupt: (sessionId: string) => Promise<import('./composer.js').StopReply>, archiveSide: (sessionId: string) => Promise<import('../public/model/composer.js').ArchiveReply>, clearInput: (sessionId: string) => Promise<import('../public/model/composer.js').ClearInputOutcome>, takeBackQueue: (sessionId: string, shown?: string) => Promise<import('../public/model/composer.js').TakeBackOutcome>, rewind: (sessionId: string, request: import('./composer.js').RewindRequest) => Promise<import('./composer.js').RewindReply>, btw: (sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>, resumeBtw: (sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>, answer: (sessionId: string, steps: readonly import('../public/model/dialog.js').DialogStep[], shown: string, sentPrompts: () => Promise<readonly string[]>) => Promise<import('../public/model/dialog.js').DialogReply> }} Composer
+ * What the page does in a session's terminal (composer.js).
+ * @typedef {object} Composer
+ * @property {(sessionId: string) => Promise<import('./composer.js').LiveState>} liveState
+ * @property {(sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>} send
+ * @property {(sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>} sendNow
+ * @property {(sessionId: string) => Promise<import('./composer.js').StopReply>} interrupt
+ * @property {(sessionId: string) => Promise<import('../public/model/composer.js').ArchiveReply>} archiveSide
+ * @property {(sessionId: string) => Promise<import('../public/model/composer.js').ClearInputOutcome>} clearInput
+ * @property {(sessionId: string, shown?: string) => Promise<import('../public/model/composer.js').TakeBackOutcome>} takeBackQueue
+ * @property {(sessionId: string, request: import('./composer.js').RewindRequest) => Promise<import('./composer.js').RewindReply>} rewind
+ * @property {(sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>} btw
+ * @property {(sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>} resumeBtw
+ * @property {(sessionId: string, steps: readonly import('../public/model/dialog.js').DialogStep[], shown: string, menu: () => Promise<readonly import('./rewind.js').MenuMessage[]>) => Promise<import('./composer.js').AnswerOutcome>} answer
+ *
  * @typedef {{ name: string, version: string }} About
  * @typedef {() => Promise<import('../public/model/usage.js').Usage | undefined>} ReadUsage — none until Claude Code has read it
  * @typedef {(sessionId: string) => Promise<import('../public/model/session-status.js').SessionStatus | undefined>} ReadSessionStatus
@@ -922,8 +935,11 @@ async function handleWrite(deps, url, request, response) {
         response.writeHead(400).end('Bad answer');
         return;
       }
-      // the rewind's confirmation answered — /rewind typed in the page's box — puts a message back: whole, from here
-      return sendJson(response, await deps.composer.answer(sessionId, steps, shown, async () => menuPrompts(await conversationOf(deps, sessionId))));
+      // the answer to /rewind, typed in the page's box, puts a message back: the page gets it whole, from the transcript
+      const outcome = await deps.composer.answer(sessionId, steps, shown, async () => menuMessages(await conversationOf(deps, sessionId)));
+      if (!outcome.ok) return sendJson(response, outcome);
+      if (outcome.rewind !== undefined) await deps.transcripts.of(sessionId).noteRewind(outcome.rewind);
+      return sendJson(response, { ok: true, prompt: outcome.prompt });
     }
     // A session closed in herdr, opened there again: in its folder, which the transcript names, by its agent — one the
     // list has no transcript of is known from herdr's history alone, which is Claude Code's.
@@ -1439,15 +1455,14 @@ async function rewind(deps, sessionId, body, response) {
     response.writeHead(400).end('Bad rewind request');
     return;
   }
-  const conversation = await conversationOf(deps, sessionId);
-  const target = rewindTarget(conversation, body.prompt);
-  // the latest prompt is looked up before the terminal is rewound: one sent meanwhile comes after the rewind
-  const lastPrompt = latestPrompt(conversation.entries);
+  // the message is looked up before the terminal is rewound: a prompt sent meanwhile comes after the rewind
+  const target = rewindTarget(await conversationOf(deps, sessionId), body.prompt);
   // A message sent while Claude was working joined that turn: the menu does not list it.
-  if (target === undefined || lastPrompt === undefined) return sendJson(response, { ok: false, error: 'not-listed' }, 404);
-  const reply = await deps.composer.rewind(sessionId, { ...target, action });
-  if (reply.ok && (action === 'both' || action === 'conversation')) await deps.transcripts.of(sessionId).noteRewind({ rewoundFrom: body.prompt, lastPrompt });
-  return sendJson(response, reply.ok ? { ok: true, ...(reply.restoredPrompt ? { prompt: target.prompt } : {}) } : reply);
+  if (target === undefined) return sendJson(response, { ok: false, error: 'not-listed' }, 404);
+  const { stepsUp, prompt, sentAt } = target;
+  const reply = await deps.composer.rewind(sessionId, { stepsUp, prompt, sentAt, action });
+  if (reply.ok && (action === 'both' || action === 'conversation')) await deps.transcripts.of(sessionId).noteRewind(target.rewind);
+  return sendJson(response, reply.ok ? { ok: true, ...(reply.restoredPrompt ? { prompt } : {}) } : reply);
 }
 
 /**

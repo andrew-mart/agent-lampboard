@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inputBox } from '../server/claude-screen.js';
-import { confirmShows, driveRewind, optionKey, rewindTarget } from '../server/rewind.js';
+import { confirmedMessage, driveRewind, optionKey, rewindTarget } from '../server/rewind.js';
 import { entriesOf } from '../test-support/transcripts.js';
 
 // Screens of Claude Code 2.1 in a narrow terminal, as `herdr pane read --source visible` returns them.
@@ -114,18 +114,27 @@ test('inputBox_Should_ReadPromptBoxAndNothingWhileMenuIsOpen', () => {
   assert.equal(inputBox(list), undefined);
 });
 
-test('confirmShows_Should_LookOnlyAtMessageInConfirmationNotAtConversationAbove', () => {
-  assert.equal(confirmShows(confirmNoCode, 'Reply with the single word OK.'), true);
-  assert.equal(confirmShows(confirmCode, 'Create a file note.txt containing the single word one. Do nothing else.'), true);
-  // the same words stand in the conversation above the menu, but the confirmation names another message
-  assert.equal(confirmShows(confirmCode, 'Reply with the single word OK.'), false);
-  assert.equal(confirmShows(list, 'Reply with the single word OK.'), false);
-});
+const now = Date.parse('2026-11-18T18:00:00Z');
+/**
+ * Tells which of the messages the confirmation on this screen is about, by its place among them.
+ * @param {string} screen
+ * @param {readonly (string | [text: string, minutesAgo: number])[]} sent In the menu's order.
+ */
+const confirmed = (screen, ...sent) => {
+  const messages = sent.map((one, n) => {
+    const [prompt, minutesAgo] = typeof one === 'string' ? [one, undefined] : one;
+    return { prompt, sentAt: minutesAgo === undefined ? undefined : now - minutesAgo * 60_000, rewind: { rewoundFrom: String(n), lastPrompt: 'latest' } };
+  });
+  const message = confirmedMessage(screen, messages, now);
+  return message === undefined ? undefined : Number(message.rewind.rewoundFrom);
+};
 
-test('confirmShows_Should_FindMessageInConfirmationAsClaudeCodeNowWordsIt', () => {
-  assert.equal(confirmShows(confirmNow, 'Create a file note.txt containing the word one. Reply with one word.'), true);
-  // the message above the menu is not the one the confirmation names
-  assert.equal(confirmShows(confirmNow, 'Reply with the single word OK'), false);
+// Every message is looked for in the confirmation's own frame. The conversation above the menu may show the same words
+test('confirmedMessage_Should_BeTheOneInTheConfirmation_NotInTheConversationAbove', () => {
+  const [create, reply] = ['Create a file note.txt containing the single word one. Do nothing else.', 'Reply with the single word OK.'];
+
+  assert.deepEqual([confirmed(confirmNoCode, create, reply), confirmed(confirmCode, create, reply), confirmed(list, create, reply)], [1, 0, undefined]);
+  assert.deepEqual([confirmed(confirmNow, 'Reply with the single word OK'), confirmed(confirmNow, 'Create a file note.txt containing the word one. Reply with one word.')], [undefined, 0]);
   assert.equal(optionKey(confirmNow, 'code'), '3');
 });
 
@@ -143,10 +152,32 @@ for (const [what, rows, message] of /** @type {const} */ ([
   ['that ends in an ellipsis', ['Wait…'], 'Wait…'],
   ['that ends as an age does', ['It broke', '(2h ago)'], 'It broke\n(2h ago)'],
 ])) {
-  test(`confirmShows_Should_KnowAMessageByTheRowsOfIt (${what})`, () => {
-    assert.deepEqual(['Go on', message, 'Publish it'].map((sent) => confirmShows(confirmationOf(rows), sent)), [false, true, false]);
+  test(`confirmedMessage_Should_KnowAMessageByTheRowsOfIt (${what})`, () => {
+    assert.equal(confirmed(confirmationOf(rows), 'Go on', message, 'Publish it'), 1);
   });
 }
+
+test('confirmedMessage_Should_GoByTheWordsAlone_When_NoAgeIsTold', () => {
+  assert.equal(confirmed(confirmationOf(['Go on']).replace(/.*ago\)\n/, ''), ['Go on', 20], ['Publish it', 5]), 0);
+});
+
+// What is told decides what leaves the feed. If the rows shown are how several messages begin, it cannot be told which it is
+test('confirmedMessage_Should_TellNone_When_MessagesOfDifferentWordsFit_OrNoneDoes', () => {
+  const template = 'Read the file\nand tell\nwhat is wrong\n';
+
+  assert.equal(confirmed(confirmationOf(['Read the file', 'and tell', 'what is wrong…']), `${template}in shop.js`, `${template}in cart.js`), undefined);
+  // the message is shown whole, so one that goes on after these words is another
+  assert.equal(confirmed(confirmationOf(['Go on']), 'Go on like this:\n- one thing', 'And go on'), undefined);
+  assert.equal(confirmed(confirmationOf(['Wait…']), 'Wait… for me'), undefined);
+});
+
+// The same words may have been sent several times, and the age is told in whole minutes or hours. Whichever of them was picked,
+// all from the latest on is gone
+test('confirmedMessage_Should_TellTheLatest_OfMessagesOfTheSameWords_ThatAreOldEnough', () => {
+  const messages = /** @type {[string, number][]} */ ([['Go on', 190], ['Show the result', 170], ['Go on', 130], ['Go on', 30]]);
+
+  assert.equal(confirmed(confirmationOf(['Go on'], '2h'), ...messages), 2);
+});
 
 test('optionKey_Should_FindNumberOfActionAsMenuNumbersIt', () => {
   assert.equal(optionKey(confirmCode, 'both'), '1');
@@ -406,8 +437,9 @@ test('rewindTarget_Should_CountMessagesTheMenuListsAfterChosenOne', () => {
   ];
 
   const conversation = { entries: entriesOf(records), rewoundFrom: undefined };
-  assert.deepEqual(rewindTarget(conversation, 'p2'), { stepsUp: 2, prompt: 'Now test it', sentAt: Date.parse('2026-11-18T18:00:08.250Z') });
-  assert.deepEqual(rewindTarget(conversation, 'p1'), { stepsUp: 3, prompt: 'Build it', sentAt: undefined });
+  const rewindTo = (/** @type {string} */ rewoundFrom) => ({ rewoundFrom, lastPrompt: 'p4' });
+  assert.deepEqual(rewindTarget(conversation, 'p2'), { stepsUp: 2, prompt: 'Now test it', sentAt: Date.parse('2026-11-18T18:00:08.250Z'), rewind: rewindTo('p2') });
+  assert.deepEqual(rewindTarget(conversation, 'p1'), { stepsUp: 3, prompt: 'Build it', sentAt: undefined, rewind: rewindTo('p1') });
   assert.equal(rewindTarget(conversation, 'p3'), undefined, 'a rewound message is no longer in the menu');
   assert.equal(rewindTarget(conversation, 'a1'), undefined);
 });

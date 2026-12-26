@@ -19,7 +19,7 @@ import { codexColumns, codexDialog, codexInputBox, codexQueued, isCodexPlacehold
 import { choiceDialog } from './dialog.js';
 import { claudePaneIds, foregroundPids, succeeded, toTerminalInput } from './herdr.js';
 import { latestRecords, processKey } from './registry.js';
-import { confirmShows, driveRewind, messagePutBackBy, takeBackPrompt } from './rewind.js';
+import { confirmedMessage, driveRewind, messagePutBackBy, takeBackPrompt } from './rewind.js';
 import { dialogPrint } from '../public/model/dialog.js';
 import { driveStop } from './stop.js';
 
@@ -35,6 +35,8 @@ import { driveStop } from './stop.js';
  * @typedef {import('./rewind.js').RewindOutcome | { ok: false, error: 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'busy' | 'subagent' }} RewindReply
  * @typedef {import('../public/model/composer.js').StopOutcome} StopReply
  * @typedef {import('../public/model/composer.js').BtwReply} BtwReply
+ * @typedef {import('../public/model/dialog.js').DialogReply & { rewind?: import('./branch.js').Rewind }} AnswerOutcome The
+ *   reply to the page. If the answer rewound the session, `rewind` is what the viewer has to note of it.
  * @typedef {'claude' | 'codex' | 'agy'} PaneAgent — whose session runs in the pane: Claude Code's, Codex's, agy's
  * @typedef {{ pane: string, agent: PaneAgent, status: string, forget: () => void, column?: 'side' }} Place — the pane a session
  *   runs in, whose agent, busy or not; forget: the pane may have closed — look for it again next time; column — side:
@@ -1010,11 +1012,11 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
      * @param {string} sessionId
      * @param {readonly import('../public/model/dialog.js').DialogStep[]} steps
      * @param {string} shown — the options the page showed (dialogPrint): the keys go only while the terminal shows them
-     * @param {() => Promise<readonly string[]>} sentPrompts — the messages the rewind menu lists, whole, as the
-     *   transcript has them: read only when an answer puts one back
-     * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
+     * @param {() => Promise<readonly import('./rewind.js').MenuMessage[]>} menu It gives the messages that the rewind menu
+     *   lists. It is asked only when the answer puts one of them back.
+     * @returns {Promise<AnswerOutcome>}
      */
-    async answer(sessionId, steps, shown, sentPrompts) {
+    async answer(sessionId, steps, shown, menu) {
       return inTurn(sessionId, async () => {
         const where = await locate(sessionId);
         if (where.kind !== 'live') return { ok: false, error: where.kind };
@@ -1027,15 +1029,18 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
         if (screen === undefined || dialog === undefined || dialogPrint(dialog) !== shown) return { ok: false, error: 'no-dialog' };
         if (dialog.sessionOnly) return answerClaudeModels(terminal, dialog, steps);
         const putBackBy = where.place.agent === 'claude' ? messagePutBackBy(screen, steps) : undefined;
+        // the message is looked up before the keys go: a fork that is rewound gets a transcript of its own without it
+        const message = putBackBy === undefined ? undefined : confirmedMessage(screen, await menu(), Date.now());
         for (const step of steps) {
           const done = 'key' in step ? await terminal.keys(step.key) : (await press(where.place, [[textCommand(where.place.agent, step.text), step.text]])).ok;
           if (!done) return { ok: false, error: 'send-failed' };
           // a digit opens "Type something" for the words that follow: the dialog redraws first
           await delay(answerStepMs);
         }
-        if (putBackBy === undefined) return { ok: true };
-        const prompt = (await sentPrompts()).findLast((sent) => confirmShows(screen, sent));
-        return prompt !== undefined && (await takeBackPrompt(terminal, prompt, { action: putBackBy, wait: (ms) => delay(ms) })) ? { ok: true, prompt } : { ok: true };
+        if (putBackBy === undefined || message === undefined) return { ok: true };
+        if (!(await takeBackPrompt(terminal, message.prompt, { action: putBackBy, wait: (ms) => delay(ms) }))) return { ok: true };
+        // Claude Code writes a summary into the transcript, so there is no rewind to note
+        return { ok: true, prompt: message.prompt, ...(putBackBy === 'summarize-from' ? {} : { rewind: message.rewind }) };
       });
     },
     /**

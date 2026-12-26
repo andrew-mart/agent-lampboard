@@ -2,7 +2,7 @@
 // Rewinding a live session from the page: Claude Code's /rewind menu, driven with keys in its terminal. Every step is
 // checked against the screen, the message by its full text on the confirmation; on any surprise the menu is closed and
 // nothing is restored.
-import { countedEntries, promptText } from './branch.js';
+import { countedEntries, latestPrompt, promptText } from './branch.js';
 import { inputBox, settleOn, settleWithin, squash, stepMs } from './claude-screen.js';
 
 /**
@@ -13,9 +13,9 @@ import { inputBox, settleOn, settleWithin, squash, stepMs } from './claude-scree
  *
  * A message that the rewind menu lists.
  * @typedef {object} MenuMessage
- * @property {string} uuid
  * @property {string} prompt Its text as the transcript has it, whole.
  * @property {number | undefined} sentAt When it was sent, in ms. The confirmation tells its age.
+ * @property {import('./branch.js').Rewind} rewind What is to be noted once the session is rewound to before it.
  */
 
 const listMarker = 'Restore the code and/or';
@@ -45,13 +45,32 @@ const pasteMark = /<\/?pasted_content\b[^>]*>/g;
 const tagWithText = /<([a-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
 
 /**
+ * Finds the message that the confirmation is about, among those that the menu lists.
+ *
+ * The confirmation shows how the message begins and how old it is. Of messages with the same words the latest that fits is
+ * given: whichever of them was picked, all from the latest on is gone once the conversation is restored.
+ * @param {string} screen
+ * @param {readonly MenuMessage[]} messages In the menu's order.
+ * @param {number} now ms
+ * @returns {MenuMessage | undefined} Nothing if no message fits, or if messages of different words do.
+ */
+export function confirmedMessage(screen, messages, now) {
+  // the age stands as it was when the confirmation opened, which may be long ago: only too young a message is ruled out by it
+  const least = ageShown(screen)?.least ?? -Infinity;
+  const isOldEnough = (/** @type {MenuMessage} */ { sentAt }) => sentAt === undefined || now - sentAt >= least;
+  const fitting = messages.filter((message) => isOldEnough(message) && confirmShows(screen, message.prompt));
+  const latest = fitting.at(-1);
+  return fitting.every(({ prompt }) => prompt === latest?.prompt) ? latest : undefined;
+}
+
+/**
  * Tells whether the confirmation shows this message: its rows are the message, or how it begins. The conversation above
  * the menu may show the same words, so only the rows in the confirmation's frame count.
  * @param {string} screen
  * @param {string} prompt
  * @returns {boolean}
  */
-export function confirmShows(screen, prompt) {
+function confirmShows(screen, prompt) {
   const lines = framedLines(screen);
   const rows = shownAge.test(lines.at(-1) ?? '') ? lines.slice(0, -1) : lines;
   const shown = squash(rows.join(''));
@@ -383,22 +402,14 @@ function repeat(key, times) {
  * the menu lists differently costs a step, not a wrong rewind.
  * @param {import('./branch.js').Recorded} conversation
  * @param {string} uuid
- * @returns {{ stepsUp: number, prompt: string, sentAt: number | undefined } | undefined} How far above "(current)" it stands,
- *   and what its confirmation shows. Nothing if the menu does not list it.
+ * @returns {MenuMessage & { stepsUp: number } | undefined} The message, and how far above "(current)" it stands. Nothing if
+ *   the menu does not list it.
  */
 export function rewindTarget(conversation, uuid) {
   const messages = menuMessages(conversation);
-  const index = messages.findIndex((message) => message.uuid === uuid);
-  const target = messages[index];
-  return target === undefined ? undefined : { stepsUp: messages.length - index, prompt: target.prompt, sentAt: target.sentAt };
-}
-
-/**
- * Gives the texts of the messages that the rewind menu lists, in its order. The page's box takes one back whole.
- * @param {import('./branch.js').Recorded} conversation
- */
-export function menuPrompts(conversation) {
-  return menuMessages(conversation).map(({ prompt }) => prompt);
+  const index = messages.findIndex(({ rewind }) => rewind.rewoundFrom === uuid);
+  const message = messages[index];
+  return message === undefined ? undefined : { ...message, stepsUp: messages.length - index };
 }
 
 /**
@@ -407,13 +418,15 @@ export function menuPrompts(conversation) {
  * @param {import('./branch.js').Recorded} conversation
  * @returns {MenuMessage[]}
  */
-function menuMessages(conversation) {
+export function menuMessages(conversation) {
   /** @type {MenuMessage[]} */
   const messages = [];
+  const lastPrompt = latestPrompt(conversation.entries);
+  if (lastPrompt === undefined) return messages;
   for (const { link, slim } of countedEntries(conversation)) {
     const prompt = link.turn && slim?.isCompactSummary !== true ? promptText(slim) : undefined;
     if (link.uuid === undefined || prompt === undefined || !isMenuPrompt(prompt)) continue;
-    messages.push({ uuid: link.uuid, prompt, sentAt: link.time });
+    messages.push({ prompt, sentAt: link.time, rewind: { rewoundFrom: link.uuid, lastPrompt } });
   }
   return messages;
 }
