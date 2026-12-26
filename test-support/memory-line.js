@@ -58,7 +58,7 @@ export class Stream {
 export function createMemoryLine({ reply, onConnected, settled }) {
   /** @type {Asked[]} */
   const asked = [];
-  /** The answers a test gives in place of the viewer's, by the request. @type {Map<string, unknown>} */
+  /** The answers a test gives in place of the viewer's, by the request. @type {Map<string, { answer: unknown, status: number }>} */
   const given = new Map();
   /**
    * The answers held back, by the request, and what lets them go; left: how many more are to be held.
@@ -69,6 +69,8 @@ export function createMemoryLine({ reply, onConnected, settled }) {
   const streams = new Set();
   /** Whether the viewer is in reach: its computer may be off. */
   let isInReach = true;
+  /** Whether a login in front of the viewer answers in its place, the page signed out. */
+  let isSignedOut = false;
   /** The pages connected so far: what one before the last asked for is answered no more. */
   let pages = 0;
   /** The build of the page the viewer serves. */
@@ -130,12 +132,13 @@ export function createMemoryLine({ reply, onConnected, settled }) {
           if (isInReach) asked.push(one);
           await onItsWay();
           if (!isInReach) throw new TypeError('Failed to fetch');
-          const answer = given.has(one.request) ? given.get(one.request) : reply(one);
+          const { answer, status } = given.get(one.request) ?? { answer: reply(one), status: 200 };
           await letThrough(one.request);
           if (page !== pages) return new Promise(() => undefined);
+          if (isSignedOut) return new Response('<!doctype html><title>Log in</title>');
           const headers = { 'X-Viewer-Build': build };
           if (one.request === 'GET /') return new Response(html, { headers });
-          return answer === undefined ? new Response('Not found', { status: 404, headers }) : Response.json(answer, { headers });
+          return answer === undefined ? new Response('Not found', { status: 404, headers }) : Response.json(answer, { status, headers });
         },
       };
     },
@@ -156,8 +159,11 @@ export function createMemoryLine({ reply, onConnected, settled }) {
       asked: (request) => asked.filter((one) => one.request === request),
       /** The streams the page has open to it, by their paths. */
       streams: () => [...streams].filter((stream) => stream.readyState === 1).map((stream) => stream.url.pathname),
-      /** A request answered so from now on, whatever the viewer knows. @param {string} request @param {unknown} answer */
-      answers: (request, answer) => void given.set(request, answer),
+      /**
+       * A request answered so from now on, whatever the viewer knows.
+       * @param {string} request @param {unknown} answer @param {{ status?: number }} [how]
+       */
+      answers: (request, answer, { status = 200 } = {}) => void given.set(request, { answer, status }),
       /**
        * The answers to a request held back from now on, as over a slow link: each tells what was so as it was asked.
        * @param {string} request @param {{ times?: number }} [how] - times: so many of them, those after coming at once
@@ -189,6 +195,8 @@ export function createMemoryLine({ reply, onConnected, settled }) {
         streams.forEach(connect);
         await settled();
       },
+      /** A login in front of the viewer has run out: whatever the page asks from now on, a page to log in comes for it. */
+      signsOut: () => void (isSignedOut = true),
       /** The streams open now go dead unnoticed, as a phone lets go of them with the page out of sight. */
       dropsStreams() {
         for (const stream of streams) stream.isDead = true;

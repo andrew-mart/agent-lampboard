@@ -5,6 +5,7 @@
 // unsaved when the panel shows something else are kept, and come back when the file is edited again. The name at the
 // cursor is looked up in the project: its definition, what implements it, its uses.
 import { isRecord, text } from '../model/narrow.js';
+import { askViewer, tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -19,7 +20,6 @@ import { icon } from './icons.js';
  * @typedef {{ text: string, path: string, line: number | undefined, onChange: () => void, onSave: () => void, onLook: (intent: NameIntent) => void }} EditorOptions
  *   — onSave: the editor's own key for it, Ctrl+S; onLook: its own keys for the name at the cursor
  * @typedef {(host: HTMLElement, options: EditorOptions) => Promise<CodeEditor>} MakeEditor
- * @typedef {(url: string, init?: RequestInit) => Promise<Response>} FetchFile
  * @typedef {{ path: string, editor: CodeEditor, version: string, saved: string }} Editing — version: the file's as the
  *   text was read or last saved; saved: the text the file holds at that version
  * @typedef {{ text: string, version: string, saved: string }} Draft — changes left unsaved, over the version they were made on
@@ -47,14 +47,14 @@ const saveRefusals = {
 };
 
 /**
- * @param {{ fetchFile: FetchFile, makeEditor: MakeEditor, onName: OnName, notesEngine: NotesEngine }} deps — makeEditor:
+ * @param {{ makeEditor: MakeEditor, onName: OnName, notesEngine: NotesEngine }} deps — makeEditor:
  *   CodeMirror in the page, a stand-in in tests; onName: the name at the cursor looked up in the project; notesEngine:
  *   switched over a markdown file, the page makes it anew (remake)
  * @returns {{ element: HTMLElement, open: (target: FileTarget) => Promise<void>, leave: () => void, remake: () => Promise<void>, changed: () => boolean, text: () => string | undefined }}
  *   — text: the text being edited, saved or not; none while no file is; remake: the markdown file being edited made anew
  *   in the notes' editor chosen now
  */
-export function createFileEditor({ fetchFile, makeEditor, onName, notesEngine }) {
+export function createFileEditor({ makeEditor, onName, notesEngine }) {
   const save = h('button', { className: 'code-edit-save', text: 'Save', title: 'Save (Ctrl+S)', attrs: { type: 'button' } });
   const undo = barButton('undo', 'Undo');
   const redo = barButton('redo', 'Redo');
@@ -111,7 +111,7 @@ export function createFileEditor({ fetchFile, makeEditor, onName, notesEngine })
     const turn = opens;
     status.textContent = 'Opening…';
     save.disabled = true;
-    const read = await readFile(fetchFile, target.path);
+    const read = await readFile(target.path);
     if (turn !== opens) return;
     if (!read.ok) {
       status.textContent = '';
@@ -172,7 +172,7 @@ export function createFileEditor({ fetchFile, makeEditor, onName, notesEngine })
     const content = at.editor.text();
     status.textContent = 'Saving…';
     save.disabled = true;
-    const reply = await writeFile(fetchFile, { path: at.path, content, version: at.version });
+    const reply = await writeFile({ path: at.path, content, version: at.version });
     if (editing !== at) return;
     if (reply.ok) {
       at.version = reply.version;
@@ -231,43 +231,37 @@ export function createFileEditor({ fetchFile, makeEditor, onName, notesEngine })
 
 /**
  * The file's text and version, or why it is not there.
- * @param {FetchFile} fetchFile
  * @param {string} path
  * @returns {Promise<{ ok: true, content: string, version: string } | { ok: false, message: string }>}
  */
-async function readFile(fetchFile, path) {
-  const json = await fetchFile(`/api/file?path=${encodeURIComponent(path)}`).then(
-    (response) => response.json(),
-    () => undefined,
-  );
-  const content = isRecord(json) && json.ok === true ? text(json.content) : undefined;
-  const version = isRecord(json) ? text(json.version) : undefined;
-  if (content !== undefined && version !== undefined) return { ok: true, content, version };
-  const reason = isRecord(json) ? text(json.error) : undefined;
+async function readFile(path) {
+  const { ok, content, version, error: reason } = fileIn(await askViewer('/api/file', { path }));
+  if (ok && content !== undefined && version !== undefined) return { ok, content, version };
   return { ok: false, message: (reason === undefined ? undefined : openRefusals[reason]) ?? 'Could not get the file from the viewer.' };
 }
 
 /**
- * @param {FetchFile} fetchFile
  * @param {{ path: string, content: string, version: string }} save
  * @returns {Promise<{ ok: true, version: string } | { ok: false, message: string, changed: { content: string, version: string } | undefined }>}
  *   — changed: what the file holds now, when it was written since it was read
  */
-async function writeFile(fetchFile, save) {
-  const json = await fetchFile('/api/file/save', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify(save) }).then(
-    (response) => response.json(),
-    () => undefined,
-  );
-  const version = isRecord(json) && json.ok === true ? text(json.version) : undefined;
-  if (version !== undefined) return { ok: true, version };
-  const reason = isRecord(json) ? text(json.error) : undefined;
-  const content = isRecord(json) && reason === 'changed' ? text(json.content) : undefined;
-  const now = isRecord(json) ? text(json.version) : undefined;
+async function writeFile(save) {
+  const { ok, content, version, error: reason } = fileIn(await tellViewer('/api/file/save', save));
+  if (ok && version !== undefined) return { ok, version };
   return {
     ok: false,
     message: (reason === undefined ? undefined : saveRefusals[reason]) ?? 'Not saved: the viewer did not answer.',
-    changed: content === undefined || now === undefined ? undefined : { content, version: now },
+    changed: reason === 'changed' && content !== undefined && version !== undefined ? { content, version } : undefined,
   };
+}
+
+/**
+ * What the viewer tells of a file read or saved, or why it was not.
+ * @param {unknown} answer
+ */
+function fileIn(answer) {
+  const told = isRecord(answer) ? answer : {};
+  return { ok: told.ok === true, content: text(told.content), version: text(told.version), error: text(told.error) };
 }
 
 /**

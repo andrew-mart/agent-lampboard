@@ -6,6 +6,7 @@
 // which has been let reach it.
 import { browserPlace, parseMachine } from '../model/machine.js';
 import { isRecord, text } from '../model/narrow.js';
+import { tellViewer } from './ask-viewer.js';
 
 /** What the browser found out last time: { instance, place } — kept per browser, the answer is the browser's. */
 const keptKey = 'viewer.browserPlace';
@@ -69,12 +70,7 @@ export function createEditorOpener(own, places = createPlaceFinder(own)) {
     reach: () => withEditor(places.known),
     check: () => withEditor(places.find),
     async open(path, line) {
-      const response = await fetch('/api/open-in-editor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-        body: JSON.stringify({ path, line }),
-      }).catch(() => undefined);
-      const reply = response?.ok ? await response.json().catch(() => undefined) : undefined;
+      const reply = await tellViewer('/api/open-in-editor', { path, line });
       if (isRecord(reply) && reply.ok === true) return { ok: true };
       return { ok: false, error: (isRecord(reply) ? text(reply.error) : undefined) ?? 'no-answer' };
     },

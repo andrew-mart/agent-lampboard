@@ -1,0 +1,53 @@
+// @ts-check
+// The page's requests to its viewer: something asked for, something told. What comes back is the viewer's answer or
+// nothing; what HTTP has to say of it ends here. A request that needs more — a status, a header, the bytes of a picture, how
+// much of an upload has gone — is made by fetch where it is needed.
+import { isRecord } from '../model/narrow.js';
+
+/**
+ * Asks the viewer for something.
+ * @param {string} address — "/api/branch", or a file of the page's own
+ * @param {Readonly<Record<string, string | number | undefined>>} [query] - what is undefined is left out
+ * @param {{ signal?: AbortSignal }} [how] - signal: once it is aborted, the question is given up
+ * @returns {Promise<unknown>} — the JSON the viewer answered, a refusal it explains too: { ok: false, error }; undefined —
+ *   no answer: the viewer is out of reach, a proxy or a login in front of it sent a page of its own, or the viewer refused
+ *   in plain words, the request not being one it knows
+ */
+export async function askViewer(address, query = {}, how = {}) {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) {
+    if (value !== undefined) params.set(name, String(value));
+  }
+  const asked = params.toString();
+  return answerTo(asked === '' ? address : `${address}?${asked}`, how);
+}
+
+/**
+ * Tells the viewer something: a change, an order, or a question too long for an address.
+ * @param {string} address
+ * @param {Readonly<Record<string, unknown>>} what
+ * @param {{ keepalive?: boolean }} [how] - keepalive: it goes though the page is closed meanwhile
+ * @returns {Promise<unknown>} — what the viewer answered, as askViewer gives it
+ */
+export async function tellViewer(address, what, how = {}) {
+  // the viewer takes these from its own page alone, and knows it by the headers (server/app.js: handleWrite)
+  const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1' };
+  return answerTo(address, { ...how, method: 'POST', headers, body: JSON.stringify(what) });
+}
+
+/**
+ * @param {string} address
+ * @param {RequestInit} init
+ * @returns {Promise<unknown>}
+ */
+async function answerTo(address, init) {
+  try {
+    const response = await fetch(address, init);
+    /** @type {unknown} */
+    const json = await response.json();
+    // JSON with an error's status may be a proxy's: the viewer's own says that it refuses
+    return response.ok || (isRecord(json) && json.ok === false) ? json : undefined;
+  } catch {
+    return undefined; // out of reach, given up, or a page in place of JSON
+  }
+}

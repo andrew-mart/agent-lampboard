@@ -175,6 +175,18 @@ test('A note moved to another desk leaves this one, and stands on that one', asy
   assert.deepEqual([left, desk(page).notes], [[['Ask Ben about the clock'], []], ['Freeze on Friday', 'A dark theme']]);
 });
 
+test('A note the viewer does not move stays on its desk, and says so', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.answers('POST /api/notes/move', { ok: false, error: 'no-desk' }, { status: 404 });
+
+  await page.press('Freeze on Friday');
+  await page.press('Move the note to another desk');
+  await page.press('/home/ann/.desks/Ideas.json', { in: '.note-desks' });
+
+  assert.deepEqual(page.texts('.note-desk-told'), ['The note was not moved: that desk may be gone.']);
+  assert.deepEqual(desk(page).notes, ['Ask Ben about the clock', 'Freeze on Friday']);
+});
+
 test('A change of the notes is undone from their history', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.press('Freeze on Friday');

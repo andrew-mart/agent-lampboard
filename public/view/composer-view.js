@@ -12,6 +12,7 @@ import { isRecord, text as textOf } from '../model/narrow.js';
 import { createPhraseCount } from '../model/phrases.js';
 import { answerBlocks, sideAnswerMarkdown } from '../model/side-answer.js';
 import { completeCommand, parseCommands } from '../model/command-suggest.js';
+import { askViewer, tellViewer } from './ask-viewer.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createAttachmentStore } from './attachment-store.js';
 import { createSendingStore } from './sending-store.js';
@@ -94,7 +95,7 @@ function tellClipboardRefused(error, pressed) {
   const refused = isRecord(error) ? textOf(error.name) : undefined;
   const message = isRecord(error) ? textOf(error.message) : undefined;
   const clipboard = { refused: refused ?? String(error), message, reading: typeof navigator.clipboard.read === 'function' ? 'read' : 'readText', afterMs: Math.round(performance.now() - at), ...page };
-  void fetch('/api/diagnostics', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ clipboard }), keepalive: true }).catch(() => undefined);
+  void tellViewer('/api/diagnostics', { clipboard }, { keepalive: true });
 }
 
 /** No phrases at hand: the row stays off. */
@@ -206,10 +207,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   let folded = false;
   // the session's commands and skills, asked of the viewer each time the list opens
   const commandMenu = createCommandMenu({
-    load: () =>
-      fetch(`/api/commands?session=${encodeURIComponent(sessionId)}`)
-        .then((response) => (response.ok ? response.json() : undefined))
-        .then(parseCommands, () => []),
+    load: async () => parseCommands(await askViewer('/api/commands', { session: sessionId })),
     onPick: (name) => {
       const done = completeCommand(input.value, input.selectionStart ?? input.value.length, name);
       input.value = done.text;
@@ -564,8 +562,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     const request = ++liveSeq;
     const givingUp = new AbortController();
     const giveUp = setTimeout(() => givingUp.abort(), liveAnswerMs);
-    const response = await fetch(`/api/live?session=${encodeURIComponent(sessionId)}`, { signal: givingUp.signal }).catch(() => undefined);
-    const json = response?.ok ? await response.json().catch(() => undefined) : undefined;
+    const json = await askViewer('/api/live', { session: sessionId }, { signal: givingUp.signal });
     clearTimeout(giveUp);
     if (disposed || request !== liveSeq) return;
     const live = parseLiveState(json);
@@ -630,19 +627,13 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
    *   Claude Code's queue; id: a prompt's, typed once however often it is sent; shown: the options of the dialog answered; resume: a side question's answer asked
    *   for again, the question not asked anew
    * @param {string} [session] - whose: the box's session unless another
-   * @returns {Promise<unknown>} — the reply's JSON; undefined if the server did not answer
+   * @returns {Promise<unknown>} — what the viewer answered, as tellViewer gives it
    */
-  const post = async (path, payload, session = sessionId) => {
-    const response = await fetch(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-      body: JSON.stringify({ session, ...payload }),
-    }).catch(() => undefined);
-    return response?.ok ? response.json().catch(() => undefined) : undefined;
-  };
+  const post = (path, payload, session = sessionId) => tellViewer(path, { session, ...payload });
   /**
    * Posts a prompt to /api/send, distinguishing terminal outcomes, missing pre-uploaded files (409), server refusals
-   * (4xx), and unreachable/5xx errors.
+   * (4xx), and unreachable/5xx errors. By its own fetch: a refusal in plain words is told apart from no answer by its
+   * status — taken for none, the prompt would wait and be sent again and again.
    * @param {{ text: string, uploads?: readonly string[], images?: readonly never[], id: string, now?: true, throughFile?: true }} payload
    * @returns {Promise<SendReply>}
    */

@@ -1,4 +1,5 @@
 // @ts-check
+import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { meetingJournal } from './meeting-journal.js';
 import { meetingLayout } from './meeting-layout.js';
@@ -246,13 +247,8 @@ export function meetingReader(session) {
 
   /** @param {string} [id] */
   async function fetchArchive(id) {
-    const query = new URLSearchParams({ session });
-    if (id) query.set('meeting', id);
-    const response = await fetch('/api/meetings?' + query, { cache: 'no-store' });
-    if (!response.ok) throw new Error('Cannot read meetings.');
-    /** @type {unknown} */
-    const data = await response.json();
-    if (!Array.isArray(data)) throw new Error('Invalid meeting data.');
+    const data = await askViewer('/api/meetings', { session, meeting: id });
+    if (!Array.isArray(data)) throw new Error('Cannot read meetings.');
     return data.filter(isRecord);
   }
   async function loadRecord() {

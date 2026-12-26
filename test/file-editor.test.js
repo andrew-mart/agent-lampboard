@@ -42,9 +42,8 @@ function editing(files, { writes, tools } = { writes: (same) => same, tools: 'co
   const named = [];
   /** @param {unknown} body @param {number} [status] */
   const reply = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-  /** @type {(url: string, init?: RequestInit) => Promise<Response>} */
-  const fetchFile = async (url, init) => {
-    const address = new URL(url, 'http://localhost/');
+  globalThis.fetch = async (url, init) => {
+    const address = new URL(String(url), 'http://localhost/');
     if (address.pathname === '/api/file') {
       const file = disk.get(address.searchParams.get('path') ?? '');
       return file === undefined ? reply({ ok: false, error: 'not-found' }, 404) : reply({ ok: true, content: file.text, version: `v${file.version}` });
@@ -66,7 +65,6 @@ function editing(files, { writes, tools } = { writes: (same) => same, tools: 'co
         void files_.remake();
       },
     },
-    fetchFile,
     makeEditor: async (_host, { text, line, onChange, onLook }) => {
       madeIn.push(notes);
       const made = {
@@ -158,17 +156,18 @@ test('fileEditor_Should_MakeProseAnewInNotesEditorSwitchedTo_KeepingWhatIsTypedA
   /** Milkdown writes a list's marks its own way. @param {string} taken @param {'live' | 'blocks'} notes */
   const writes = (taken, notes) => (notes === 'blocks' ? taken.replaceAll('* ', '- ') : taken);
   const typedInto = editing({ 'D:/dev/shop/plan.md': '* one\n' }, { writes, tools: 'prose' });
-  const untouched = editing({ 'D:/dev/shop/plan.md': '* one\n' }, { writes, tools: 'prose' });
   await typedInto.files.open({ path: 'D:/dev/shop/plan.md', line: undefined, endLine: undefined });
-  await untouched.files.open({ path: 'D:/dev/shop/plan.md', line: undefined, endLine: undefined });
   typedInto.editor()?.typed('* one\n* two\n');
 
   typedInto.press(switchTitles.live);
-  untouched.press(switchTitles.live);
   await typedInto.settle();
   const switched = { madeIn: typedInto.madeIn, firstLetGo: typedInto.editors()[0]?.disposed, text: typedInto.editor()?.text, status: typedInto.status() };
   typedInto.press('Save');
   await typedInto.settle();
+  const untouched = editing({ 'D:/dev/shop/plan.md': '* one\n' }, { writes, tools: 'prose' });
+  await untouched.files.open({ path: 'D:/dev/shop/plan.md', line: undefined, endLine: undefined });
+  untouched.press(switchTitles.live);
+  await untouched.settle();
   const save = [...untouched.files.element.querySelectorAll('button')].find((one) => one.textContent === 'Save');
 
   assert.deepEqual(
@@ -295,4 +294,21 @@ test('fileEditor_Should_TellTextBeingEdited_NoneOnceLeft', async () => {
   page.files.leave();
 
   assert.deepEqual([typed, page.files.text()], ['export const perSecond = 20;\n', undefined]);
+});
+
+// A login in front of the viewer has run out: its page comes in place of the viewer's answers
+test('A text that was not saved, and a file that did not open, say so when something else answers for the viewer', async () => {
+  const page = editing({ 'D:/dev/shop/limits.ts': 'export const perSecond = 10;\n' });
+  const said = () => page.files.element.querySelector('.code-edit-note')?.textContent;
+  await page.files.open({ path: 'D:/dev/shop/limits.ts', line: 1, endLine: undefined });
+  page.editor()?.typed('export const perSecond = 20;\n');
+  globalThis.fetch = async () => new Response('<!doctype html><title>Log in</title>');
+
+  page.press('Save');
+  await page.settle();
+  const saving = [page.status(), said()];
+  await page.files.open({ path: 'D:/dev/shop/clock.ts', line: 1, endLine: undefined });
+
+  assert.deepEqual(saving, ['Unsaved changes', 'Not saved: the viewer did not answer.']);
+  assert.deepEqual([page.status(), said()], ['', 'Could not get the file from the viewer.']);
 });

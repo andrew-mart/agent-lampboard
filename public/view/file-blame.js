@@ -3,6 +3,7 @@
 // numbers — for each run of lines one commit changed last, its author and when, as tall as those lines are.
 import { parseFileBlame } from '../model/blame.js';
 import { formatAgo, formatDate } from '../model/format.js';
+import { askViewer } from './ask-viewer.js';
 import { createBlameCard } from './blame-card.js';
 import { h } from './dom.js';
 import { keepLineInPlace, linePositions } from './file-wrap.js';
@@ -176,6 +177,5 @@ function uncommittedRun(run) {
  * @returns {Promise<import('../model/blame.js').FileBlame | undefined>} — none when the viewer did not answer
  */
 async function readBlame(path, signal) {
-  const response = await fetch(`/api/file/blame?path=${encodeURIComponent(path)}`, { signal }).catch(() => undefined);
-  return parseFileBlame(await response?.json().catch(() => undefined));
+  return parseFileBlame(await askViewer('/api/file/blame', { path }, { signal }));
 }

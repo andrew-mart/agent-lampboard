@@ -5,6 +5,7 @@
 // itself, a text, a blame — is for the file asked for last, or for none.
 import { folderAddress } from '../model/folder-address.js';
 import { isRecord, text } from '../model/narrow.js';
+import { askViewer } from './ask-viewer.js';
 import { createCodeNames } from './code-names.js';
 import { copyTicked } from './copy-ticked.js';
 import { h } from './dom.js';
@@ -209,7 +210,6 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
 
   /** The file's text edited in the panel, in place of the file drawn. */
   const editor = createFileEditor({
-    fetchFile: (url, init) => fetch(url, init),
     // a markdown file as a note is edited, any other as code
     makeEditor: async (host, options) => {
       if (/\.(?:md|markdown)$/i.test(options.path)) return markdownEditor(host, options);
@@ -444,11 +444,10 @@ function firstMode(kind, target) {
  * @returns {Promise<{ ok: true, text: string } | { ok: false, message: string, folder: boolean }>}
  */
 async function readText(path) {
-  const response = await fetch(`/api/file?path=${encodeURIComponent(path)}`).catch(() => undefined);
-  /** @type {unknown} */
-  const json = await response?.json().catch(() => undefined);
-  const content = isRecord(json) && json.ok === true ? text(json.content) : undefined;
+  const answer = await askViewer('/api/file', { path });
+  const file = isRecord(answer) ? answer : {};
+  const content = file.ok === true ? text(file.content) : undefined;
   if (content !== undefined) return { ok: true, text: content };
-  const reason = (isRecord(json) ? text(json.error) : undefined) ?? '';
+  const reason = text(file.error) ?? '';
   return { ok: false, message: refusals[reason] ?? 'Could not get the file from the server.', folder: reason === 'not-a-file' };
 }

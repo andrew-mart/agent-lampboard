@@ -5,6 +5,7 @@ import { anchorLabel, parseBookmarks, promptAnchor } from '../model/bookmarks.js
 import { interpretEntry } from '../model/entry.js';
 import { formatDuration, formatMoment, formatTokens } from '../model/format.js';
 import { isRecord, text } from '../model/narrow.js';
+import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { inlineImage } from './picture.js';
 import { icon } from './icons.js';
@@ -122,11 +123,9 @@ export function mountSession({ scroller, sessionId, agentId, bookmarks, checks, 
    * @returns {Promise<unknown>}
    */
   const loadEntry = async (full) => {
-    const query = new URLSearchParams({ session: sessionId, at: String(full) });
-    if (agentId !== undefined) query.set('agent', agentId);
-    const response = await fetch(`/api/entry?${query}`);
-    if (!response.ok) throw new Error(`The viewer server gave no entry at ${full} of session ${sessionId}: ${response.status}`);
-    return response.json();
+    const entry = await askViewer('/api/entry', { session: sessionId, at: full, agent: agentId });
+    if (entry === undefined) throw new Error(`The viewer server gave no entry at ${full} of session ${sessionId}`);
+    return entry;
   };
   const feed = createFeed({ thread, waitingBox }, sessionId, {
     loadEntry,
@@ -1345,9 +1344,8 @@ export async function openSubagentTranscript({ sessionId, toolUseId, holder, ope
  * @returns {Promise<readonly Record<string, unknown>[] | undefined>} — none when the viewer did not answer
  */
 async function fetchSubagents(sessionId) {
-  const response = await fetch(`/api/subagents?session=${encodeURIComponent(sessionId)}`).catch(() => undefined);
-  const json = await response?.json().catch(() => undefined);
-  return Array.isArray(json) ? json.filter(isRecord) : undefined;
+  const agents = await askViewer('/api/subagents', { session: sessionId });
+  return Array.isArray(agents) ? agents.filter(isRecord) : undefined;
 }
 
 /**
@@ -1357,8 +1355,6 @@ async function fetchSubagents(sessionId) {
  * @returns {Promise<readonly Anchor[] | undefined>} — none when the viewer did not answer
  */
 async function fetchEarlierPrompts(sessionId, first) {
-  const response = await fetch(`/api/prompts?${new URLSearchParams({ session: sessionId, first: String(first) })}`).catch(() => undefined);
-  if (response?.ok !== true) return undefined;
-  const json = await response.json().catch(() => undefined);
-  return isRecord(json) ? parseBookmarks(json.prompts) : undefined;
+  const answer = await askViewer('/api/prompts', { session: sessionId, first });
+  return isRecord(answer) ? parseBookmarks(answer.prompts) : undefined;
 }

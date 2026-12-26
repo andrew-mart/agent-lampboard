@@ -3,6 +3,7 @@
 // message, and what it changed in the file.
 import { parseFileCommit } from '../model/blame.js';
 import { formatDate } from '../model/format.js';
+import { askViewer } from './ask-viewer.js';
 import { copyTicked } from './copy-ticked.js';
 import { diffTable } from './diff-table.js';
 import { h } from './dom.js';
@@ -98,7 +99,5 @@ function message(text) {
  * @returns {Promise<import('../model/blame.js').FileCommit | undefined>} — none when the viewer did not answer
  */
 async function readCommit(file, { sha, path, oldPath }) {
-  const query = new URLSearchParams({ path: file, commit: sha, file: path, ...(oldPath === undefined ? {} : { old: oldPath }) });
-  const response = await fetch(`/api/file/commit?${query}`).catch(() => undefined);
-  return parseFileCommit(await response?.json().catch(() => undefined));
+  return parseFileCommit(await askViewer('/api/file/commit', { path: file, commit: sha, file: path, old: oldPath }));
 }

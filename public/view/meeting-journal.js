@@ -1,4 +1,5 @@
 // @ts-check
+import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { action } from './voice-settings.js';
 import { isRecord } from '../model/narrow.js';
@@ -166,13 +167,9 @@ export function meetingJournal(session, toggle) {
     summary.textContent = 'Loading…';
     try {
       while (current === generation && !panel.hidden) {
-        const params = new URLSearchParams({ session, meeting, journal: '1', after: String(after) });
-        const response = await fetch('/api/meetings?' + params, { cache: 'no-store' });
-        if (!response.ok) throw new Error('Cannot read journal');
-        /** @type {unknown} */
-        const rows = await response.json();
+        const rows = await askViewer('/api/meetings', { session, meeting, journal: 1, after });
         if (current !== generation) return;
-        if (!Array.isArray(rows)) throw new Error('Invalid journal');
+        if (!Array.isArray(rows)) throw new Error('Cannot read journal');
         const last = after;
         for (const row of rows) append(parseEvent(row));
         if (after === last || (rows.length < 100 && after >= latest)) {

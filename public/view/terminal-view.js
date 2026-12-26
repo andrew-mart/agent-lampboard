@@ -6,6 +6,7 @@
 // first time one is shown, not with the page.
 import { isRecord } from '../model/narrow.js';
 import { redraw } from '../model/terminal.js';
+import { tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { createKeyBar } from './key-bar.js';
 
@@ -121,11 +122,7 @@ function createKeySender(pane) {
     while (waiting !== '') {
       const data = waiting;
       waiting = '';
-      await fetch('/api/pane/input', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-viewer': '1' },
-        body: JSON.stringify({ pane, data }),
-      }).catch(() => undefined);
+      await tellViewer('/api/pane/input', { pane, data });
     }
     sending = false;
   };
