@@ -1730,6 +1730,16 @@ test('exit_Should_BeSeenAtTheNextLook', async () => {
   assert.deepEqual([before, await session()], [running, undefined]);
 });
 
+// A phone and a computer restart the session at once: its Claude Code is started once — a second command would be typed into
+// it as a prompt. One asked to start it another way meanwhile is refused
+test('restart_Should_StartTheSessionOnce_When_AskedTwiceAtOnce', async () => {
+  const { view, typed } = runningTab({}, { claudeGptCommand: 'claude-via-gpt' });
+
+  const outcomes = await Promise.all([view.restart(running, 'given', 'as-it-ran'), view.restart(running, 'given', 'as-it-ran'), view.restart(running, 'given', 'claude-gpt')]);
+
+  assert.deepEqual({ outcomes, typed: typed() }, { outcomes: [{ ok: true }, { ok: true }, { ok: false, error: 'failed' }], typed: [`pane send-text w2:p1 claude --resume ${running}`] });
+});
+
 // A tab with nothing running in it — its shell at its prompt, as herdr brings tabs back after a restart of the computer
 // — goes on with the conversation that ran last in it: Claude Code resumes it there — through GPT when it ran so —
 // or Codex; a tab the history does not know goes on with its folder's latest Claude Code conversation, as

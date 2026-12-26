@@ -138,6 +138,8 @@ export function createHerdrView({
   let lastWorkspaces;
   /** The last look at herdr; its view: none without herdr. @type {{ at: number, view: Promise<HerdrView | undefined> } | undefined} */
   let latest;
+  /** The sessions being restarted, and how. @type {Map<string, { how: string, outcome: Promise<import('../public/model/herdr.js').TabChange> }>} */
+  const restarts = new Map();
 
   /** @param {string} pane */
   const trustFolder = (pane) => void acceptTrust(herdr, pane, trust).catch(() => undefined); // herdr gone meanwhile: nothing to answer
@@ -254,6 +256,31 @@ export function createHerdrView({
     const workspace = snapshot.tabs.find((known) => known.id === from)?.workspaceId;
     const fromAt = snapshot.tabs.filter((known) => known.workspaceId === workspace).findIndex((known) => known.id === from);
     if (fromAt >= 0) await herdr(['tab', 'move', opened, String(fromAt + 1)]);
+  };
+
+  /**
+   * A session ended where it runs and started again there; not ended when there is nothing to start it with.
+   * @param {string} sessionId
+   * @param {'given' | 'none'} variables
+   * @param {import('../public/model/herdr.js').RestartLauncher} launcher
+   * @returns {Promise<import('../public/model/herdr.js').TabChange>}
+   */
+  const restartSession = async (sessionId, variables, launcher) => {
+    const view = await lookAtHerdr();
+    const pane = view?.snapshot.panes.find((one) => view.sessionByPane.get(one.paneId) === sessionId);
+    const agent = agentNamed(pane?.agent);
+    // a session's id is typed into a shell: one that is no id is not
+    if (view === undefined || pane === undefined || agent === undefined || !sessionIdPattern.test(sessionId)) return { ok: false, error: 'failed' };
+    if (launcher !== 'as-it-ran' && !agent.launchers.includes(launcher)) return { ok: false, error: 'failed' };
+    const start = await agent.startOf({
+      goOn: view.fresh.has(pane.paneId) ? undefined : { session: sessionId, as: 'resume' },
+      launcher,
+      variables: variables === 'given' ? restart.env : [],
+    });
+    if (start === undefined) return { ok: false, error: 'failed' };
+    const started = (await agent.end(pane.paneId, sessionId)) && (await startIn(pane.paneId, start));
+    latest = undefined;
+    return started ? { ok: true } : { ok: false, error: 'failed' };
   };
 
   /** Pages that ask at once, or within refreshMs, share one look at herdr. */
@@ -609,28 +636,20 @@ export function createHerdrView({
      * again in its tab, resuming it; one before its first message starts anew, with no conversation to go on with yet.
      * Claude Code starts with the variables given (--restart-env) set ahead of it, or none, and in the launcher it ran in,
      * or in the one asked. A session running in no herdr tab, one the viewer has nothing to start with, or whose agent did
-     * not end, is not restarted: nothing is typed over an agent still there.
+     * not end, is not restarted: nothing is typed over an agent still there. Asked again while it is being restarted — on
+     * another device — it is restarted once; one asked to start it another way is refused.
      * @param {string} sessionId
      * @param {'given' | 'none'} variables — those given set ahead of Claude Code, or none: a plain restart
      * @param {import('../public/model/herdr.js').RestartLauncher} launcher
      * @returns {Promise<import('../public/model/herdr.js').TabChange>}
      */
     async restart(sessionId, variables, launcher) {
-      const view = await lookAtHerdr();
-      const pane = view?.snapshot.panes.find((one) => view.sessionByPane.get(one.paneId) === sessionId);
-      const agent = agentNamed(pane?.agent);
-      // a session's id is typed into a shell: one that is no id is not
-      if (view === undefined || pane === undefined || agent === undefined || !sessionIdPattern.test(sessionId)) return { ok: false, error: 'failed' };
-      if (launcher !== 'as-it-ran' && !agent.launchers.includes(launcher)) return { ok: false, error: 'failed' };
-      const start = await agent.startOf({
-        goOn: view.fresh.has(pane.paneId) ? undefined : { session: sessionId, as: 'resume' },
-        launcher,
-        variables: variables === 'given' ? restart.env : [],
-      });
-      if (start === undefined) return { ok: false, error: 'failed' };
-      const started = (await agent.end(pane.paneId, sessionId)) && (await startIn(pane.paneId, start));
-      latest = undefined;
-      return started ? { ok: true } : { ok: false, error: 'failed' };
+      const how = `${variables} ${launcher}`;
+      const underWay = restarts.get(sessionId);
+      if (underWay !== undefined) return underWay.how === how ? underWay.outcome : { ok: false, error: 'failed' };
+      const outcome = restartSession(sessionId, variables, launcher).finally(() => restarts.delete(sessionId));
+      restarts.set(sessionId, { how, outcome });
+      return outcome;
     },
     /**
      * A session's agent quit to its tab's shell: what runs over the shell ends, its turn and its background commands with
