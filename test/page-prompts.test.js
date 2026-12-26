@@ -1,0 +1,112 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openPage } from '../test-support/page.js';
+import { answer, prompt, queued } from '../test-support/memory-viewer.js';
+import { checkout, icons } from '../test-support/sessions.js';
+
+const knows = { sessions: [checkout, icons], herdr: { shop: { tests: { session: checkout } }, site: { icons: { session: icons } } } };
+
+/** The prompts the viewer got, whose and what. @param {Awaited<ReturnType<typeof openPage>>} page */
+const sent = (page) => page.viewer.asked('POST /api/send').map(({ body }) => [body.session, body.text]);
+
+test('A prompt sent leaves the box and stands in the feed at once, and once only when the agent writes it down', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.type('Run the tests');
+  await page.key('Enter');
+  const after = { box: page.box().text, feed: page.feed() };
+  await page.viewer.writes(checkout, prompt('Run the tests'));
+
+  assert.deepEqual(sent(page), [[checkout.id, 'Run the tests']]);
+  assert.deepEqual(after, { box: '', feed: ['Why is it flaky?', 'It waits for a real clock.', 'Run the tests'] });
+  assert.deepEqual(page.feed(), after.feed);
+});
+
+test('A prompt the terminal does not take stays in the box, the reason under it', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.answers('POST /api/send', { ok: false, error: 'asking' });
+
+  await page.type('Run the tests');
+  await page.key('Enter');
+
+  assert.equal(page.box().text, 'Run the tests');
+  assert.match(page.texts('.composer-status').join(), /answer or close it there first/);
+  assert.deepEqual(page.feed(), ['Why is it flaky?', 'It waits for a real clock.']);
+});
+
+test('A prompt sent out of reach of the viewer waits over the box and goes once the viewer is back', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.viewer.leaves();
+
+  await page.type('Run the tests');
+  await page.key('Enter');
+  const [box, waits] = [page.box().text, page.texts('.composer-waiting-text')];
+  await page.viewer.comesBack();
+
+  assert.deepEqual([box, waits], ['', ['Run the tests']]);
+  assert.deepEqual([sent(page), page.texts('.composer-waiting-text')], [[[checkout.id, 'Run the tests']], []]);
+});
+
+test('What waits for a session goes with another one open, the page opened anew meanwhile', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.viewer.leaves();
+  await page.type('Run the tests');
+  await page.key('Enter');
+  await page.open(icons);
+  await page.reload();
+
+  await page.viewer.comesBack();
+  await page.passes(60_000);
+
+  assert.deepEqual([page.title(), sent(page)], [icons.title, [[checkout.id, 'Run the tests']]]);
+});
+
+test('A message waiting in the queue of the agent is sent at once or put back into the box from the feed, its session left meanwhile', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.viewer.writes(checkout, queued('Then commit'));
+  page.viewer.answers('POST /api/queue/back', { ok: true, text: 'Then commit' });
+  await page.open(icons);
+  await page.open(checkout);
+
+  await page.press('Send now');
+  const sentNow = page.viewer.asked('POST /api/send').map(({ body }) => [body.session, body.now]);
+  await page.press('Back into the box');
+
+  assert.deepEqual(sentNow, [[checkout.id, true]]);
+  assert.equal(page.box().text, 'Then commit');
+});
+
+test('Words typed and not sent are in the box again as their session is come back to', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.type('Run the');
+
+  await page.open(icons);
+  const elsewhere = page.box().text;
+  await page.open(checkout);
+  const back = page.box().text;
+  await page.reload();
+
+  assert.deepEqual([elsewhere, back, page.box().text], ['', 'Run the', 'Run the']);
+});
+
+test('The phrases sent most stand over the box once asked for, and go into it as they are pressed', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${icons.id}` });
+  page.viewer.answers('GET /api/phrases', [{ text: 'Commit it', count: 12 }]);
+
+  await page.press('Show the phrases you send most, over the box');
+  await page.open(checkout);
+  await page.press('Commit it');
+
+  assert.equal(page.box().text, 'Commit it');
+});
+
+test('What an answer asks and the command it names go into the box as they are pressed', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${icons.id}` });
+  await page.viewer.writes(icons, answer('👉 How large?\n\nOr start over with /clear.'));
+
+  await page.press('Answer this in the prompt box: it goes there, your answer under it');
+  await page.type('24 pixels.\n');
+  await page.press('/clear');
+
+  assert.equal(page.box().text, '👉 How large?\n\n24 pixels.\n/clear');
+});
