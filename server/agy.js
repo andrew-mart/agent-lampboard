@@ -32,7 +32,7 @@ const requestTags = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/;
  * @param {string} said — the step's content
  * @returns {string}
  */
-export function agyRequestOf(said) {
+function agyRequestOf(said) {
   return (requestTags.exec(said)?.[1] ?? said).trim();
 }
 
@@ -82,15 +82,37 @@ export function createAgyReading() {
 const recordStep = /^agy-(\d+)(?:-|$)/;
 
 /**
- * The first record agy took back when it rewound the conversation to a step — its run's log tells which, and when — of
- * the steps after it in the branch it was on then: agy writes nothing of the rewind until the next message, which goes
- * on from the step, so what was written since is not rewound. The transcript tells the second alone: what was written
- * in the second agy rewound in is taken for written since.
- * @param {readonly import('./branch.js').Link[]} links — the conversation's records', in file order
- * @param {{ step: number, at: number }} rewind — at: when, in ms
- * @returns {string | undefined} — none if no step came after it
+ * Finds what agy's rewinds of its conversations took away. It is asked again at every look at a conversation, and works the
+ * answer out anew only when the conversation has grown or agy has rewound it again.
  */
-export function agyRewoundFrom(links, { step, at }) {
+export function createAgyRewinds() {
+  /** @type {WeakMap<readonly { link: import('./branch.js').Link }[], { step: number, at: number, count: number, from: string | undefined }>} */
+  const known = new WeakMap();
+  /**
+   * @param {readonly { link: import('./branch.js').Link }[]} entries The conversation's. They are one array while it only
+   *   grows.
+   * @param {import('./agy-live.js').AgyRewind} rewind
+   * @returns {string | undefined} The first entry that the rewind took away. Nothing if no step came after the one that agy
+   *   went back to.
+   */
+  return (entries, { step, at }) => {
+    const before = known.get(entries);
+    if (before?.step === step && before.at === at && before.count === entries.length) return before.from;
+    const from = rewoundFrom(entries.map(({ link }) => link), { step, at });
+    known.set(entries, { step, at, count: entries.length, from });
+    return from;
+  };
+}
+
+/**
+ * Finds the first entry that a rewind took away: the first after the step agy went back to, in the branch agy was on then.
+ * agy writes nothing of a rewind until the next message, which goes on from that step, so what was written since is not
+ * rewound. The transcript tells the second alone: what was written in the second of the rewind is taken for written since.
+ * @param {readonly import('./branch.js').Link[]} links
+ * @param {import('./agy-live.js').AgyRewind} rewind
+ * @returns {string | undefined}
+ */
+function rewoundFrom(links, { step, at }) {
   const second = Math.floor(at / 1000) * 1000;
   const then = links.filter((link) => link.time !== undefined && link.time < second);
   const off = rewoundEntries(then, undefined);
@@ -297,35 +319,4 @@ function usageOf(raw) {
 function timeOf(timestamp) {
   const time = timestamp === undefined ? Number.NaN : Date.parse(timestamp);
   return Number.isFinite(time) ? time : undefined;
-}
-
-/**
- * A line of an agy transcript read alone — the page asks for an entry in full — as it was read in turn: a tool's output
- * names no call, the lines before it tell which it answers. The model's response is the line's first record.
- * @param {Buffer} content — the transcript
- * @param {number} lineStart — where the line starts, in bytes
- * @returns {AgyRecord | undefined} — none where no line starts
- */
-export function agyRecordAt(content, lineStart) {
-  const reading = createAgyReading();
-  for (let start = 0; start < content.length && start <= lineStart; ) {
-    const end = content.indexOf(0x0a, start);
-    const stop = end < 0 ? content.length : end;
-    const records = reading.translate(parsedLine(content.subarray(start, stop).toString('utf8')));
-    if (start === lineStart) return records[0];
-    start = stop + 1;
-  }
-  return undefined;
-}
-
-/**
- * @param {string} line
- * @returns {unknown}
- */
-function parsedLine(line) {
-  try {
-    return JSON.parse(line);
-  } catch {
-    return undefined; // a line agy is still writing
-  }
 }

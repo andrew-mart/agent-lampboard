@@ -231,6 +231,12 @@ function claudeBox(text, name) {
   return [out > 0 ? `─── ↑ ${out} more ${'─'.repeat(37)}` : top, marked.trimEnd(), ...rest.map((line) => `  ${line}`), rule, shell ? '  ! for shell mode' : '  ⏵⏵ auto mode on'];
 }
 
+/** How the rewind's confirmation shows a message: three rows of it at most. @param {string} message */
+function beginning(message) {
+  const lines = message.split('\n');
+  return lines.length > 3 ? [...lines.slice(0, 2), `${lines[2]}…`] : lines;
+}
+
 /**
  * Claude Code at work, a message waiting to be rewound to. What it asks stands in its box's place.
  * @param {object} [start]
@@ -241,10 +247,10 @@ function claudeBox(text, name) {
  *   answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
  *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in
  * @param {string} [start.stopped] - the prompt it puts back into its box when it is stopped
+ * @param {string} [start.message] - the one waiting to be rewound to
  * @param {Trouble} [start.trouble]
  */
-export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', stopped, trouble } = {}) {
-  const message = 'Add a price filter';
+export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', stopped, message = 'Add a price filter', trouble } = {}) {
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
   let box = draft;
@@ -268,8 +274,8 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
     question: () => asking(own),
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
     panel: () => ['● Working on it', '▔'.repeat(20), `    /btw ${aside}`, '      It is in src/config.ts.', '    ↑/↓ to scroll · c to copy · f to fork · Esc to close'],
-    messages: () => ['▔'.repeat(40), '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', `  ${cursor === 1 ? '❯' : ' '} ${message}`, '', `  ${cursor === 0 ? '❯' : ' '} (current)`, '', '  Enter to continue · Esc to cancel'],
-    confirmation: () => ['▔'.repeat(40), '  Rewind', '', '  Restore to the point before you sent this message:', '', `  │ ${message}`, '  │ (3m ago)', '', '  ❯ 1. Restore conversation', '    2. Summarize from here', '    3. Never mind'],
+    messages: () => ['▔'.repeat(40), '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', `  ${cursor === 1 ? '❯' : ' '} ${message.split('\n')[0]}`, '', `  ${cursor === 0 ? '❯' : ' '} (current)`, '', '  Enter to continue · Esc to cancel'],
+    confirmation: () => ['▔'.repeat(40), '  Rewind', '', '  Restore to the point before you sent this message:', '', ...beginning(message).map((row) => `  │ ${row}`), '  │ (3m ago)', '', '  ❯ 1. Restore conversation', '    2. Summarize from here', '    3. Never mind'],
   };
   const presses = {
     /** @param {string} key */
@@ -290,7 +296,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
       if (key !== 'esc') return;
       // Esc stops the turn and gives the prompt back; twice, it empties the box
       if (back !== undefined) [box, back] = [back, undefined];
-      else if (escaped) box = '';
+      else if (escaped) [box, pasted] = ['', false];
       escaped = !escaped;
     },
     /** @param {string} key */
@@ -321,7 +327,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
     },
     /** @param {string} key */
     confirmation(key) {
-      if (key === '1') [box, view] = [message, 'box'];
+      if (key === '1') [box, pasted, view] = [message, message.length > typedAtMost, 'box'];
       if (key === 'esc') view = 'messages';
     },
   };

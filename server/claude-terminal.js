@@ -5,9 +5,9 @@ import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from '
 import { answerModelPicker, openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
 import { choiceDialog, claudeBox } from './dialog.js';
-import { answerWhileShown, typeAnswer } from './dialog-answer.js';
+import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
 import { clearDraft, putIntoBox, sendTyped, takeOutOneOf, takeQueueOut } from './prompt-box.js';
-import { confirmShows, driveRewind, messagePutBackBy, takeBackPrompt } from './rewind.js';
+import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
 import { driveStop } from './stop.js';
 
 /**
@@ -192,15 +192,20 @@ async function takeBackQueue(terminal, sent) {
  * gives it.
  * @param {ClaudeTerminal} terminal
  * @param {import('./composer.js').DialogAnswer} answer
- * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
+ * @returns {Promise<import('./composer.js').AnswerOutcome>}
  */
 function answerClaude(terminal, { steps, shown, messages }) {
   return answerWhileShown(terminal, shown, async (dialog, screen) => {
     if (dialog.sessionOnly) return answerModelPicker(terminal, dialog, steps);
     const putBackBy = messagePutBackBy(screen, steps);
-    const typed = await typeAnswer(terminal, dialog, steps);
-    if (!typed.ok || putBackBy === undefined) return typed;
-    const prompt = (await messages()).findLast((message) => confirmShows(screen, message));
-    return prompt !== undefined && (await takeBackPrompt(terminal, prompt, putBackBy)) ? { ok: true, prompt } : { ok: true };
+    if (putBackBy === undefined) return typeAnswer(terminal, dialog, steps);
+    // the message is looked up before the key goes: a fork that is rewound gets a transcript of its own without it
+    const message = confirmedMessage(screen, await messages(), Date.now());
+    // a long transcript takes a while to read, so the terminal is looked at once more
+    const typed = await answerDialog(terminal, { steps, shown });
+    if (!typed.ok || message === undefined || !(await isPutBack(terminal, message.prompt, putBackBy))) return typed;
+    // Claude Code writes a summary into the transcript, so there is no rewind to note
+    const outcome = putBackBy === 'summarize-from' ? typed : { ...typed, rewind: message.rewind };
+    return (await clearBox(terminal)) ? { ...outcome, prompt: message.prompt } : outcome;
   });
 }
