@@ -11,11 +11,7 @@ import { createCodexScreenStatus } from '../server/codex-status.js';
 import { createSessionIndex } from '../server/sessions.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { createHerdrView } from '../server/herdr-view.js';
-import { createWorkspaceGroups } from '../server/workspace-groups.js';
-import { createHiddenPanes } from '../server/hidden-panes.js';
-import { createHiddenWorkspaces } from '../server/hidden-workspaces.js';
-import { createRecentIconsFile } from '../server/recent-icons.js';
-import { createUnlitTabs } from '../server/unlit-tabs.js';
+import { openViewerState } from '../server/viewer-state.js';
 
 const running = '7d4e1b20-2222-4333-8444-955566667777';
 
@@ -59,27 +55,36 @@ const tripPlans = {
   panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', cwd: 'D:\\trip_plans', agent: 'claude', pid: 101 }],
 };
 const runningRecord = { pid: 101, sessionId: running, kind: 'interactive', status: 'idle', updatedAt: 1 };
-/** Workspaces with no icons: their own test gives them some. */
-const noIcons = { iconsOf: async () => new Map(), setIcon: async () => undefined };
-/** No pane hidden from the page: hiding's own tests hide some. */
-const noHidden = { hide: async () => undefined, showAll: async () => undefined, hiddenAmong: async () => new Set() };
-/** No workspace hidden from the page: hiding's own test hides some. */
-const noHiddenWorkspaces = { hide: async () => undefined, show: async () => undefined, hiddenAmong: async () => new Set() };
+/**
+ * What a viewer keeps in this folder. The workspaces have no icons, which would be picked at random, unless a test gives
+ * them some.
+ * @param {string} folder
+ * @param {import('../server/viewer-state.js').ViewerState['workspaceIcons']} [workspaceIcons]
+ */
+const stateIn = (folder, workspaceIcons = { iconsOf: async () => new Map(), setIcon: async () => undefined }) => ({ ...openViewerState(folder), workspaceIcons });
+
+/** @typedef {import('../server/herdr-view.js').HerdrViewParts} HerdrViewParts */
 
 /**
- * @param {import('node:test').TestContext} t
- * @param {{ herdr: ReturnType<typeof fakeHerdr>, records: readonly unknown[], dir?: string, codex?: readonly import('../server/codex-live.js').LiveThread[], agy?: readonly import('../server/agy-live.js').AgyRun[], agyCommand?: string, listed?: readonly { id: string, title: string | undefined }[], agySeen?: (pids: readonly number[]) => void }} setup
- *   — dir: where the remembered workspaces are kept, to share it between two viewer runs; codex: the threads Codex has
- *   open; agy: agy's processes alive; agyCommand: what starts agy — none, no agy; listed: the sessions listed, with
- *   their titles
+ * A view of a herdr, as most tests need it: nothing runs in its panes but what they give, herdr is asked at every look, and
+ * what the viewer keeps is in a new folder.
+ * @param {Pick<HerdrViewParts, 'herdr'> & Partial<HerdrViewParts> & { records?: readonly unknown[], dir?: string }} varied
+ *   records: what Claude Code tells of its sessions that run; dir: the folder with what the viewer keeps
  */
-async function workspacesOf(t, { herdr, records, dir, codex = [], agy = [], agyCommand, listed = [], agySeen = () => undefined }) {
-  const folder = dir ?? tempDir('ccw-workspaces-');
-  return createHerdrView({ herdr, readRecords: async () => records, codexThreads: async () => codex, agyRuns: async () => agy, listed: async () => listed, agySeen, icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex', agyCommand });
-}
+const viewOf = ({ records = [], dir = tempDir('ccw-herdr-view-'), ...parts }) =>
+  createHerdrView({
+    readRecords: async () => records,
+    codexThreads: async () => [],
+    state: stateIn(dir),
+    refreshMs: 0,
+    trust: { looks: 3, stepMs: 1 },
+    claudeCommand: 'claude',
+    codexCommand: 'codex',
+    ...parts,
+  });
 
-test('layout_Should_SkipSessionTitlesWhenOnlyTerminalTitlesAreUsed', async (t) => {
-  const view = await workspacesOf(t, { herdr: fakeHerdr(tripPlans), records: [runningRecord] });
+test('layout_Should_SkipSessionTitlesWhenOnlyTerminalTitlesAreUsed', async () => {
+  const view = viewOf({ herdr: fakeHerdr(tripPlans), records: [runningRecord] });
   let reads = 0;
   await view.layout(async () => {
     reads++;
@@ -88,8 +93,8 @@ test('layout_Should_SkipSessionTitlesWhenOnlyTerminalTitlesAreUsed', async (t) =
   assert.equal(reads, 0);
 });
 
-test('workspaces keep the same response when only session activity changes their order', async (t) => {
-  const view = await workspacesOf(t, { herdr: fakeHerdr(tripPlans), records: [runningRecord] });
+test('workspaces keep the same response when only session activity changes their order', async () => {
+  const view = viewOf({ herdr: fakeHerdr(tripPlans), records: [runningRecord] });
   const first = { id: running, cwd: undefined };
   const second = { id: 'later', cwd: 'D:/trip_plans' };
   const before = await view.workspacesOf([first, second]);
@@ -99,8 +104,8 @@ test('workspaces keep the same response when only session activity changes their
   assert.deepEqual((await view.workspacesOf([first])).sessions, { [running]: 'trip_plans' });
 });
 
-test('a desk lookup for one session cannot change the tag of the whole workspace list', async (t) => {
-  const view = await workspacesOf(t, { herdr: fakeHerdr(tripPlans), records: [runningRecord] });
+test('a desk lookup for one session cannot change the tag of the whole workspace list', async () => {
+  const view = viewOf({ herdr: fakeHerdr(tripPlans), records: [runningRecord] });
   const first = { id: running, cwd: undefined };
   const second = { id: 'later', cwd: 'D:/trip_plans' };
   const before = await view.workspacesOf([first, second]);
@@ -109,24 +114,24 @@ test('a desk lookup for one session cannot change the tag of the whole workspace
   assert.equal(JSON.stringify(after), JSON.stringify(before));
 });
 
-test('workspaces_Should_PutRunningSessionIntoWorkspaceOfItsPane', async (t) => {
-  const workspaces = await workspacesOf(t, { herdr: fakeHerdr(tripPlans), records: [runningRecord] });
+test('workspaces_Should_PutRunningSessionIntoWorkspaceOfItsPane', async () => {
+  const workspaces = viewOf({ herdr: fakeHerdr(tripPlans), records: [runningRecord] });
 
   assert.deepEqual(await workspaces.workspacesOf([{ id: running, cwd: 'D:\\elsewhere' }]), { herdr: true, sessions: { [running]: 'trip_plans' }, icons: {} });
 });
 
 // Once seen running, a session stays in its workspace after it ends — the pane closed, the viewer restarted
-test('workspaces_Should_KeepWorkspaceOfSessionSeenRunning_AfterItEnds', async (t) => {
+test('workspaces_Should_KeepWorkspaceOfSessionSeenRunning_AfterItEnds', async () => {
   const dir = tempDir('ccw-workspaces-');
-  await (await workspacesOf(t, { herdr: fakeHerdr(tripPlans), records: [runningRecord], dir })).workspacesOf([{ id: running, cwd: 'D:\\elsewhere' }]);
+  await viewOf({ herdr: fakeHerdr(tripPlans), records: [runningRecord], dir }).workspacesOf([{ id: running, cwd: 'D:\\elsewhere' }]);
 
-  const afterRestart = await workspacesOf(t, { herdr: fakeHerdr({ workspaces: tripPlans.workspaces }), records: [], dir });
+  const afterRestart = viewOf({ herdr: fakeHerdr({ workspaces: tripPlans.workspaces }), dir });
 
   assert.deepEqual(await afterRestart.workspacesOf([{ id: running, cwd: 'D:\\elsewhere' }]), { herdr: true, sessions: { [running]: 'trip_plans' }, icons: {} });
 });
 
 // A session never seen running belongs to the workspace whose panes are open in its folder — when there is just one
-test('workspaces_Should_PutOldSessionIntoTheOnlyWorkspaceWithPaneInItsFolder', async (t) => {
+test('workspaces_Should_PutOldSessionIntoTheOnlyWorkspaceWithPaneInItsFolder', async () => {
   const herdr = fakeHerdr({
     workspaces: [
       { workspace_id: 'w2', label: 'trip_plans' },
@@ -140,7 +145,7 @@ test('workspaces_Should_PutOldSessionIntoTheOnlyWorkspaceWithPaneInItsFolder', a
       { pane_id: 'w4:p1', workspace_id: 'w4', cwd: 'D:\\dev' },
     ],
   });
-  const workspaces = await workspacesOf(t, { herdr, records: [runningRecord] });
+  const workspaces = viewOf({ herdr, records: [runningRecord] });
 
   const found = await workspaces.workspacesOf([
     { id: running, cwd: 'D:\\notebook' },
@@ -153,11 +158,11 @@ test('workspaces_Should_PutOldSessionIntoTheOnlyWorkspaceWithPaneInItsFolder', a
 });
 
 // Without herdr the page shows no workspaces at all
-test('workspaces_Should_TellThereIsNoHerdr_When_ItIsNotInstalledOrDoesNotAnswer', async (t) => {
+test('workspaces_Should_TellThereIsNoHerdr_When_ItIsNotInstalledOrDoesNotAnswer', async () => {
   const sessions = [{ id: running, cwd: 'D:\\trip_plans' }];
 
   const replies = await Promise.all(
-    [fakeHerdr({ ...tripPlans, missing: true }), fakeHerdr({ ...tripPlans, fail: true })].map(async (herdr) => (await workspacesOf(t, { herdr, records: [runningRecord] })).workspacesOf(sessions)),
+    [fakeHerdr({ ...tripPlans, missing: true }), fakeHerdr({ ...tripPlans, fail: true })].map((herdr) => viewOf({ herdr, records: [runningRecord] }).workspacesOf(sessions)),
   );
 
   assert.deepEqual(replies, [
@@ -167,7 +172,7 @@ test('workspaces_Should_TellThereIsNoHerdr_When_ItIsNotInstalledOrDoesNotAnswer'
 });
 
 // The page asks every few seconds, and every herdr call starts a process
-test('workspaces_Should_AskHerdrAtMostOncePerRefreshPeriod', async (t) => {
+test('workspaces_Should_AskHerdrAtMostOncePerRefreshPeriod', async () => {
   /** @type {string[]} */
   const asked = [];
   const herdr = fakeHerdr(tripPlans);
@@ -176,8 +181,7 @@ test('workspaces_Should_AskHerdrAtMostOncePerRefreshPeriod', async (t) => {
     asked.push(args.slice(0, 2).join(' '));
     return herdr(args);
   };
-  const folder = tempDir('ccw-workspaces-');
-  const workspaces = createHerdrView({ herdr: counting, readRecords: async () => [runningRecord], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const workspaces = viewOf({ herdr: counting, records: [runningRecord], refreshMs: 60_000 });
 
   await Promise.all([workspaces.workspacesOf([]), workspaces.workspacesOf([])]);
   await workspaces.workspacesOf([{ id: running, cwd: undefined }]);
@@ -188,7 +192,7 @@ test('workspaces_Should_AskHerdrAtMostOncePerRefreshPeriod', async (t) => {
 // The sidebar and the session header show herdr as it is: workspaces in herdr's order, the tabs as herdr lists them — a
 // tab moved keeps the number it was opened with — each tab's folder, its first pane's, the panes in each tab, and which
 // session runs in a pane with Claude Code
-test('herdrView_Should_LayOutWorkspacesTabsAndPanes_WithSessionOfClaudePane', async (t) => {
+test('herdrView_Should_LayOutWorkspacesTabsAndPanes_WithSessionOfClaudePane', async () => {
   const herdr = fakeHerdr({
     workspaces: [
       { workspace_id: 'w3', label: 'notebook', number: 2, agent_status: 'idle', active_tab_id: 'w3:t1' },
@@ -209,7 +213,7 @@ test('herdrView_Should_LayOutWorkspacesTabsAndPanes_WithSessionOfClaudePane', as
       { tab_id: 'w3:t1', workspace_id: 'w3', panes: [{ pane_id: 'w3:p1', rect: { x: 0, y: 0, width: 100, height: 30 } }] },
     ],
   });
-  const view = await workspacesOf(t, { herdr, records: [runningRecord] });
+  const view = viewOf({ herdr, records: [runningRecord] });
 
   assert.deepEqual(await view.layout(), {
     herdr: true,
@@ -240,7 +244,7 @@ test('herdrView_Should_LayOutWorkspacesTabsAndPanes_WithSessionOfClaudePane', as
 // A Claude Code process outside herdr — in an IDE, a plain terminal — is in no pane. herdr is asked about its panes'
 // processes once for it, not on every look: each round is a request per pane, and herdr answers a terminal's keys
 // after them
-test('herdrView_Should_LookForPaneOfProcessOnce_WhenItRunsOutsideHerdr', async (t) => {
+test('herdrView_Should_LookForPaneOfProcessOnce_WhenItRunsOutsideHerdr', async () => {
   /** @type {string[]} */
   const asked = [];
   const herdr = fakeHerdr(tripPlans);
@@ -250,8 +254,7 @@ test('herdrView_Should_LookForPaneOfProcessOnce_WhenItRunsOutsideHerdr', async (
     return herdr(args);
   };
   const outside = { pid: 777, sessionId: '0b1c2d3e-4444-4555-8666-977788899900', kind: 'interactive', status: 'idle', updatedAt: 2 };
-  const folder = tempDir('ccw-workspaces-');
-  const view = createHerdrView({ herdr: counting, codexThreads: async () => [], readRecords: async () => [runningRecord, outside], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const view = viewOf({ herdr: counting, records: [runningRecord, outside] });
 
   await view.workspacesOf([]);
   await view.workspacesOf([]);
@@ -268,7 +271,7 @@ test('herdrView_Should_TellSessionPaneForkedFrom', async () => {
   const fork = { pane_id: 'w2:p2', workspace_id: 'w2', cwd: 'D:\\trip_plans', agent: 'claude', pid: 102, argv: ['claude.exe', '--resume', running, '--fork-session'] };
   const herdr = fakeHerdr({ ...tripPlans, panes: [...tripPlans.panes, fork] });
   const forkRecord = { pid: 102, sessionId: forked, kind: 'interactive', status: 'idle', updatedAt: 2 };
-  const view = createHerdrView({ herdr, codexThreads: async () => [], readRecords: async () => [runningRecord, forkRecord], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-workspaces-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const view = viewOf({ herdr, records: [runningRecord, forkRecord] });
 
   await view.workspacesOf([]);
 
@@ -277,7 +280,7 @@ test('herdrView_Should_TellSessionPaneForkedFrom', async () => {
 
 // Each workspace has its icon (workspace-icons.js), told its name and folder — its first tab's pane's: in herdr's layout,
 // and in the session list by each session of it
-test('herdrView_Should_GiveEachWorkspaceItsIcon_InTheLayoutAndBySessionsOfIt', async (t) => {
+test('herdrView_Should_GiveEachWorkspaceItsIcon_InTheLayoutAndBySessionsOfIt', async () => {
   /** @type {import('../server/workspace-icons.js').IconedWorkspace[][]} */
   const asked = [];
   const icons = {
@@ -289,7 +292,7 @@ test('herdrView_Should_GiveEachWorkspaceItsIcon_InTheLayoutAndBySessionsOfIt', a
     setIcon: async () => undefined,
   };
   const folder = tempDir('ccw-workspaces-');
-  const view = createHerdrView({ herdr: fakeHerdr(tripPlans), readRecords: async () => [runningRecord], codexThreads: async () => [], icons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const view = viewOf({ herdr: fakeHerdr(tripPlans), records: [runningRecord], state: stateIn(folder, icons) });
 
   const layout = await view.layout();
   const listed = await view.workspacesOf([{ id: running, cwd: 'D:\\elsewhere' }]);
@@ -310,8 +313,7 @@ test('herdrView_Should_GiveEachWorkspaceItsIcon_InTheLayoutAndBySessionsOfIt', a
 test('workspaces notice an icon change or removal with no change of session or label', async () => {
   const current = new Map([['w2', '🌳']]);
   const icons = { iconsOf: async () => current, setIcon: async () => undefined };
-  const file = join(tempDir('ccw-workspaces-'), 'workspaces.json');
-  const view = createHerdrView({ herdr: fakeHerdr(tripPlans), readRecords: async () => [runningRecord], codexThreads: async () => [], icons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file, refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const view = viewOf({ herdr: fakeHerdr(tripPlans), records: [runningRecord], state: stateIn(tempDir('ccw-workspaces-'), icons) });
   const sessions = [{ id: running, cwd: undefined }];
   const first = await view.workspacesOf(sessions);
   current.set('w2', '🌻');
@@ -323,7 +325,7 @@ test('workspaces notice an icon change or removal with no change of session or l
 
 // A workspace's folder, which its icon is remembered for, is the one most of its panes are in — not its first tab's,
 // opened elsewhere by the way; even, its first tab's
-test('herdrView_Should_TellIconsTheFolderMostOfAWorkspacesPanesAreIn', async (t) => {
+test('herdrView_Should_TellIconsTheFolderMostOfAWorkspacesPanesAreIn', async () => {
   /** @type {string[]} */
   const told = [];
   const icons = {
@@ -355,7 +357,7 @@ test('herdrView_Should_TellIconsTheFolderMostOfAWorkspacesPanesAreIn', async (t)
     ],
   });
   const folder = tempDir('ccw-workspaces-');
-  const view = createHerdrView({ herdr, readRecords: async () => [], codexThreads: async () => [], icons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const view = viewOf({ herdr, state: stateIn(folder, icons) });
 
   await view.layout();
 
@@ -364,12 +366,12 @@ test('herdrView_Should_TellIconsTheFolderMostOfAWorkspacesPanesAreIn', async (t)
 
 // An icon picked by hand for a workspace — one its name cannot hold — is kept for the workspace's folder; for no
 // workspace herdr has, nothing is kept
-test('setWorkspaceIcon_Should_KeepIconForWorkspacesFolder', async (t) => {
+test('setWorkspaceIcon_Should_KeepIconForWorkspacesFolder', async () => {
   /** @type {string[]} */
   const kept = [];
   const icons = { iconsOf: async () => new Map(), setIcon: async (/** @type {string} */ folder, /** @type {string | undefined} */ icon) => void kept.push(`${folder}: ${icon}`) };
   const folder = tempDir('ccw-workspaces-');
-  const view = createHerdrView({ herdr: fakeHerdr(tripPlans), readRecords: async () => [], codexThreads: async () => [], icons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const view = viewOf({ herdr: fakeHerdr(tripPlans), state: stateIn(folder, icons) });
 
   const outcomes = [await view.setWorkspaceIcon('w2', 'lucide:wallet@green'), await view.setWorkspaceIcon('w2', undefined), await view.setWorkspaceIcon('w9', 'lucide:wallet')];
 
@@ -378,10 +380,10 @@ test('setWorkspaceIcon_Should_KeepIconForWorkspacesFolder', async (t) => {
 
 // A Claude Code process looked for before herdr tells its pane for Claude's is found once herdr does: it is not taken
 // for one outside herdr for good
-test('workspaces_Should_FindPaneOfSession_When_HerdrTellsItsAgentAfterTheFirstLook', async (t) => {
+test('workspaces_Should_FindPaneOfSession_When_HerdrTellsItsAgentAfterTheFirstLook', async () => {
   /** @type {FakePane} */
   const pane = { pane_id: 'w2:p1', workspace_id: 'w2', cwd: 'D:\\trip_plans', pid: 101 };
-  const view = await workspacesOf(t, { herdr: fakeHerdr({ workspaces: tripPlans.workspaces, panes: [pane] }), records: [runningRecord] });
+  const view = viewOf({ herdr: fakeHerdr({ workspaces: tripPlans.workspaces, panes: [pane] }), records: [runningRecord] });
   const sessions = [{ id: running, cwd: 'D:\\elsewhere' }];
 
   const before = await view.workspacesOf(sessions);
@@ -393,14 +395,14 @@ test('workspaces_Should_FindPaneOfSession_When_HerdrTellsItsAgentAfterTheFirstLo
 
 // A process's number goes to another once it is gone: a new Claude under an old one's number is looked for anew, its
 // session put into its own pane's workspace
-test('workspaces_Should_FindPaneAnew_When_ProcessNumberIsTakenByAnotherClaude', async (t) => {
+test('workspaces_Should_FindPaneAnew_When_ProcessNumberIsTakenByAnotherClaude', async () => {
   /** @type {FakePane} */
   const jobs = { pane_id: 'w2:p1', workspace_id: 'w2', cwd: 'D:\\trip_plans', agent: 'claude', pid: 101 };
   /** @type {FakePane} */
   const notebook = { pane_id: 'w3:p1', workspace_id: 'w3', cwd: 'D:\\notebook', agent: 'claude', pid: 555 };
   const panes = [jobs, notebook];
   const records = [{ ...runningRecord, startedAt: 1000 }];
-  const view = await workspacesOf(t, { herdr: fakeHerdr({ workspaces: tripPlans.workspaces, panes }), records });
+  const view = viewOf({ herdr: fakeHerdr({ workspaces: tripPlans.workspaces, panes }), records });
   const later = '9b1c2d30-1111-4222-8333-944455556666';
 
   await view.workspacesOf([]);
@@ -477,8 +479,7 @@ function tabsHerdr({
  * @param {string} [claudeCommand] - what starts Claude Code in a new tab
  */
 async function tabsView(herdr, claudeCommand = 'claude') {
-  const folder = tempDir('ccw-workspaces-');
-  return createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand, codexCommand: 'codex-yolo' });
+  return viewOf({ herdr: herdr.run, refreshMs: 60_000, claudeCommand, codexCommand: 'codex-yolo' });
 }
 
 // A session restarted where it runs: its Claude Code ended, then started again in its tab resuming it, the variables
@@ -495,7 +496,7 @@ test('restart_Should_EndClaudeInItsTab_AndResumeSessionThere_WithVariablesSet', 
   ];
   /** @param {'powershell' | 'posix'} shell @param {boolean} ends */
   const viewer = (shell, ends) =>
-    createHerdrView({ herdr: herdr.run, readRecords: async () => [runningRecord], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-restart-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'my-claude', codexCommand: 'codex', restart: { env, shell, endProcess: async (pid) => (ended.push(pid), ends) } });
+    viewOf({ herdr: herdr.run, records: [runningRecord], claudeCommand: 'my-claude', restart: { env, shell, endProcess: async (pid) => (ended.push(pid), ends) } });
 
   const told = (await viewer('posix', true).layout()).restartEnv;
   const outcomes = [
@@ -521,8 +522,7 @@ test('restart_Should_EndClaudeInItsTab_AndResumeSessionThere_WithVariablesSet', 
 
 test('createTab_Should_StartClaudeGptSeparatelyFromOrdinaryClaude', async () => {
   const herdr = tabsHerdr();
-  const folder = tempDir('ccw-gpt-');
-  const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-normal', claudeGptCommand: 'claude-via-gpt', codexCommand: 'codex' });
+  const view = viewOf({ herdr: herdr.run, claudeCommand: 'claude-normal', claudeGptCommand: 'claude-via-gpt' });
 
   const outcomes = [await view.createTab('w2:t1', 'claude-gpt', undefined, undefined), await view.createTab('w2:t1', 'claude', undefined, undefined)];
 
@@ -537,7 +537,7 @@ test('createTab_Should_StartClaudeGptSeparatelyFromOrdinaryClaude', async () => 
 test('createTab_Should_StartAgy_AndReopenItsConversationByItsId', async () => {
   const herdr = tabsHerdr();
   const conversation = '9342f993-b892-4839-845d-ce2d261b092e';
-  const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-agy-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy-yolo' });
+  const view = viewOf({ herdr: herdr.run, agyCommand: 'agy-yolo' });
 
   const outcomes = [await view.createTab('w2:t1', 'agy', undefined, undefined), await view.reopen(conversation, 'D:/shop', 'agy')];
 
@@ -553,12 +553,12 @@ test('createTab_Should_StartAgy_AndReopenItsConversationByItsId', async () => {
 test('reopen_Should_ResumeAgyConversationWithItsThreshold_ForThatStartAlone', async () => {
   const conversation = '9342f993-b892-4839-845d-ce2d261b092e';
   const other = '5b1d7c2e-8a3f-4e6d-9c0b-2a1e3f4d5c6b';
-  /** @type {import('../server/agy-compact.js').AgyCompact} */
-  const agyCompact = { get: async (session) => (session === conversation ? '800K' : undefined), set: async () => undefined };
+  const state = stateIn(tempDir('ccw-agy-compact-'));
+  await state.agyCompact.set(conversation, '800K');
   /** @param {'posix' | 'powershell'} shell */
   const commandsIn = async (shell) => {
     const herdr = tabsHerdr();
-    const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-agy-compact-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy-yolo', agyCompact, restart: { env: [], shell, endProcess: async () => true } });
+    const view = viewOf({ herdr: herdr.run, state, agyCommand: 'agy-yolo', restart: { env: [], shell, endProcess: async () => true } });
     await view.reopen(conversation, 'D:/shop', 'agy');
     await view.reopen(other, 'D:/shop', 'agy');
     return herdr.changes.filter((change) => change.startsWith('pane send-text'));
@@ -578,8 +578,12 @@ test('reopen_Should_ResumeAgyConversationWithItsThreshold_ForThatStartAlone', as
 
 test('reopen_Should_KeepGptLauncherAndModel_ForSessionStartedOutsideViewer', async () => {
   const herdr = tabsHerdr();
-  const folder = tempDir('ccw-gpt-');
-  const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-normal', claudeGptCommand: 'claude-via-gpt', claudeModelOf: async () => ({ model: 'gpt-6.1-sol', at: Date.parse('2026-10-31T10:00:00Z') }), codexCommand: 'codex' });
+  const view = viewOf({
+    herdr: herdr.run,
+    claudeCommand: 'claude-normal',
+    claudeGptCommand: 'claude-via-gpt',
+    claudeModelOf: async () => ({ model: 'gpt-6.1-sol', at: Date.parse('2026-10-31T10:00:00Z') }),
+  });
 
   const outcome = await view.reopen(running, 'D:/shop', 'claude');
 
@@ -595,8 +599,8 @@ test('reopen_Should_KeepGptLauncherAfterRestart_WhenSessionHasNotAnsweredYet', a
   /** @type {unknown[]} */
   const records = [];
   const herdr = tabsHerdr({ panes });
-  const folder = tempDir('ccw-gpt-');
-  const startViewer = () => createHerdrView({ herdr: herdr.run, readRecords: async () => records, codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-normal', claudeGptCommand: 'claude-via-gpt', codexCommand: 'codex' });
+  const dir = tempDir('ccw-gpt-');
+  const startViewer = () => viewOf({ herdr: herdr.run, readRecords: async () => records, dir, claudeCommand: 'claude-normal', claudeGptCommand: 'claude-via-gpt' });
   const view = startViewer();
   await view.createTab('w2:t1', 'claude-gpt', undefined, undefined);
   panes.push({ pane_id: 'w2:p3', workspace_id: 'w2', tab_id: 'w2:t3', cwd: 'D:/shop', agent: 'claude', pid: 101 });
@@ -632,8 +636,8 @@ test('renameTab_Should_NameTabInHerdr_And_ShowNameAtOnce', async () => {
 // over a restart; a name changed with its icon as it was, or one with no icon, uses none
 test('recentIcons_Should_KeepIconsPutOnTabsAndWorkspaces_TheLatestFirst', async () => {
   const herdr = tabsHerdr();
-  const file = join(tempDir('ccw-recent-icons-'), 'recent-icons.json');
-  const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-workspaces-'), 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex', recentIcons: createRecentIconsFile(file) });
+  const folder = tempDir('ccw-recent-icons-');
+  const view = viewOf({ herdr: herdr.run, dir: folder, refreshMs: 60_000 });
   const none = (await view.layout()).recentIcons;
 
   await view.renameTab('w2:t1', '🧪 checkout');
@@ -643,7 +647,7 @@ test('recentIcons_Should_KeepIconsPutOnTabsAndWorkspaces_TheLatestFirst', async 
   await view.renameWorkspace('w2', 'web');
 
   assert.deepEqual(
-    { none, told: (await view.layout()).recentIcons, kept: await createRecentIconsFile(file).all() },
+    { none, told: (await view.layout()).recentIcons, kept: await openViewerState(folder).recentIcons.all() },
     { none: undefined, told: ['🐞', 'lucide:wallet@green', '🧪'], kept: ['🐞', 'lucide:wallet@green', '🧪'] },
   );
 });
@@ -671,9 +675,9 @@ test('moveWorkspace_Should_MoveWorkspaceInHerdr', async () => {
 // one, a group renamed or moved seen at once; a name is one line, and of no words it is refused
 test('groups_Should_ComeWithLayout_AsWorkspacesArePutInThem', async () => {
   const run = fakeHerdr({ workspaces: ['w1', 'w2', 'w3'].map((id) => ({ workspace_id: id, label: id })) });
-  const workspaceGroups = createWorkspaceGroups(join(tempDir('ccw-groups-'), 'workspace-groups.json'));
-  await workspaceGroups.put('closed', 'Closed');
-  const view = createHerdrView({ herdr: run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, workspaceGroups, file: join(tempDir('ccw-workspaces-'), 'workspaces.json'), refreshMs: 60_000, trust: { looks: 1, stepMs: 0 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const state = stateIn(tempDir('ccw-groups-'));
+  await state.workspaceGroups.put('closed', 'Closed');
+  const view = viewOf({ herdr: run, state, refreshMs: 60_000, trust: { looks: 1, stepMs: 0 } });
   const told = async () => {
     const { groups, workspaces } = await view.layout();
     return [groups, workspaces.map((workspace) => workspace.group)];
@@ -719,8 +723,7 @@ test('moveTabToWorkspace_Should_MoveItsPanesIntoNewTabThere_NamedAsItWas', async
     panesThere += 1;
     return { ok: true, json: { result: { type: 'pane_moved', move_result: { changed: true, created_tab: args.includes('--new-tab') ? { tab_id: `w3:t${made}` } : null, pane: { pane_id: `w3:p${panesThere}` } } } }, text: '' };
   };
-  const folder = tempDir('ccw-move-');
-  const view = createHerdrView({ herdr: run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const view = viewOf({ herdr: run });
 
   const outcomes = [await view.moveTabToWorkspace('w2:t1', 'w3'), await view.moveTabToWorkspace('w2:t2', 'w3'), await view.moveTabToWorkspace('w3:t1', 'w3'), await view.moveTabToWorkspace('w2:t9', 'w3'), await view.moveTabToWorkspace('w2:t1', 'w9')];
 
@@ -781,11 +784,10 @@ test('createTab_Should_AnswerYes_When_ClaudeOrAgyStartedInItAsksToTrustFolder', 
   const question = (/** @type {'no' | 'yes'} */ cursor) => ` Is this a project you created or one you trust?\n\n ${cursor === 'no' ? '❯' : ' '} No, exit\n ${cursor === 'yes' ? '❯' : ' '} Yes, I trust this folder\n`;
   const claudeHerdr = tabsHerdr({ screens: ['ann@box:~$ ', question('no'), question('yes')] });
   const agyHerdr = tabsHerdr({ screens: ['ann@box:~$ ', 'Do you trust the contents of this project?\n\n> Yes, I trust this folder\n  No, exit\n\n  ↑/↓ Navigate · enter Confirm'] });
-  /** @param {ReturnType<typeof tabsHerdr>} herdr */
-  const viewOf = (herdr) => createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-trust-'), 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo', agyCommand: 'agy-yolo' });
+  const commands = { claudeCommand: 'claude-fast', agyCommand: 'agy-yolo' };
 
-  await viewOf(claudeHerdr).createTab('w2:t1', 'claude', undefined, undefined);
-  await viewOf(agyHerdr).createTab('w2:t1', 'agy', undefined, undefined);
+  await viewOf({ herdr: claudeHerdr.run, ...commands }).createTab('w2:t1', 'claude', undefined, undefined);
+  await viewOf({ herdr: agyHerdr.run, ...commands }).createTab('w2:t1', 'agy', undefined, undefined);
   for (let wait = 0; wait < 50 && (!claudeHerdr.changes.includes('pane send-keys w2:p3 down') || agyHerdr.changes.filter((change) => change === 'pane send-keys w2:p3 enter').length < 2); wait++) {
     await new Promise((done) => setTimeout(done, 5));
   }
@@ -863,7 +865,7 @@ test('createTab_Should_OpenTabInFolderAskedFor_AndRefuseOneNotThere', async () =
 
 // Every session seen in a herdr pane is kept with its tab; once its pane is gone — the viewer restarted meanwhile — it
 // is closed, and still there to be found
-test('history_Should_KeepSessionWithItsTab_AndCloseItOnceItsPaneIsGone', async (t) => {
+test('history_Should_KeepSessionWithItsTab_AndCloseItOnceItsPaneIsGone', async () => {
   const dir = tempDir('ccw-workspaces-');
   const inTab = fakeHerdr({
     workspaces: tripPlans.workspaces,
@@ -873,8 +875,8 @@ test('history_Should_KeepSessionWithItsTab_AndCloseItOnceItsPaneIsGone', async (
   /** @param {import('../public/model/history.js').Place | undefined} place */
   const where = (place) => (place === undefined ? undefined : { workspace: place.workspace, tab: place.tab, folder: place.folder, open: place.open });
 
-  const whileOpen = where((await (await workspacesOf(t, { herdr: inTab, records: [runningRecord], dir })).history())[running]);
-  const afterClose = where((await (await workspacesOf(t, { herdr: fakeHerdr({ workspaces: tripPlans.workspaces }), records: [], dir })).history())[running]);
+  const whileOpen = where((await viewOf({ herdr: inTab, records: [runningRecord], dir }).history())[running]);
+  const afterClose = where((await viewOf({ herdr: fakeHerdr({ workspaces: tripPlans.workspaces }), dir }).history())[running]);
 
   assert.deepEqual([whileOpen, afterClose], [
     { workspace: 'trip_plans', tab: 'hotels', folder: 'D:\trip_plans', open: true },
@@ -884,7 +886,7 @@ test('history_Should_KeepSessionWithItsTab_AndCloseItOnceItsPaneIsGone', async (
 
 // /clear, /new, /resume: the process in a tab's pane goes on with another session — the two are the tab's conversations,
 // one after the other, kept with its terminal
-test('history_Should_KeepConversationsOfOneTab_WithItsTerminal_When_ItsProcessGoesOnWithAnotherSession', async (t) => {
+test('history_Should_KeepConversationsOfOneTab_WithItsTerminal_When_ItsProcessGoesOnWithAnotherSession', async () => {
   const cleared = '5b0e8d14-3333-4444-8555-a66677778888';
   const records = [runningRecord];
   const inTab = fakeHerdr({
@@ -892,7 +894,7 @@ test('history_Should_KeepConversationsOfOneTab_WithItsTerminal_When_ItsProcessGo
     tabs: [{ tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'hotels', agent_status: 'idle' }],
     panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term_65cd672d541fe1d', cwd: 'D:\\trip_plans', agent: 'claude', pid: 101 }],
   });
-  const view = await workspacesOf(t, { herdr: inTab, records });
+  const view = viewOf({ herdr: inTab, records });
   await view.history();
   records[0] = { ...runningRecord, sessionId: cleared, updatedAt: 2 };
 
@@ -906,13 +908,13 @@ test('history_Should_KeepConversationsOfOneTab_WithItsTerminal_When_ItsProcessGo
 
 // The page asks for the history every few seconds and is told "not changed" while nothing has: an open session's place
 // does not carry when it was last seen — it is seen now
-test('history_Should_StayTheSame_WhileNothingChanges', async (t) => {
+test('history_Should_StayTheSame_WhileNothingChanges', async () => {
   const inTab = fakeHerdr({
     workspaces: tripPlans.workspaces,
     tabs: [{ tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'hotels', agent_status: 'idle' }],
     panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:\trip_plans', agent: 'claude', pid: 101 }],
   });
-  const view = await workspacesOf(t, { herdr: inTab, records: [runningRecord] });
+  const view = viewOf({ herdr: inTab, records: [runningRecord] });
 
   const first = JSON.stringify(await view.history());
   await new Promise((done) => setTimeout(done, 5));
@@ -931,7 +933,7 @@ async function viewWithHistory(herdr, closed, threads = []) {
   const folder = tempDir('ccw-workspaces-');
   const kept = Object.fromEntries(Object.entries(closed).map(([session, place]) => [session, { earlierTabs: [], open: false, firstSeen: 1, lastSeen: 2, ...place }]));
   await writeFile(join(folder, 'workspaces.json'), JSON.stringify(kept));
-  return createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => threads, icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo' });
+  return viewOf({ herdr: herdr.run, codexThreads: async () => threads, dir: folder, refreshMs: 60_000, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo' });
 }
 
 // A closed session opens where it was: a new tab of its workspace, named as before, in its folder, Claude Code resuming
@@ -993,7 +995,7 @@ test('createTab_Should_ShowCodexStartedThere_ByTheFirstThreadMadeAfterItStarted'
   const herdr = tabsHerdr({ panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop' }, { pane_id: 'w2:p3', workspace_id: 'w2', tab_id: 'w2:t3', cwd: 'D:/shop', agent: 'codex' }] });
   /** @type {import('../server/codex-live.js').LiveThread[]} */
   const threads = [older, other];
-  const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => threads, icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-codex-start-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const view = viewOf({ herdr: herdr.run, codexThreads: async () => threads });
   const sessionOf = async () => (await view.layout()).workspaces.flatMap((workspace) => workspace.tabs.flatMap((tab) => tab.panes)).find((pane) => pane.id === 'w2:p3')?.session;
 
   const before = await sessionOf();
@@ -1021,17 +1023,11 @@ test('duplicateTab_Should_OpenTabInItsFolder_ForkingItsSession', async () => {
       { pane_id: 'w2:p4', workspace_id: 'w2', tab_id: 'w2:t4', cwd: 'D:/notes' },
     ],
   });
-  const folder = tempDir('ccw-workspaces-');
-  const view = createHerdrView({
+  const view = viewOf({
     herdr: herdr.run,
-    readRecords: async () => [runningRecord, { ...runningRecord, pid: 202, sessionId: copied }],
+    records: [runningRecord, { ...runningRecord, pid: 202, sessionId: copied }],
     codexThreads: async () => [{ id: thread, cwd: 'D:/web', name: 'Limits', activeAt: 1 }],
-    icons: noIcons,
-    hidden: noHidden,
-    hiddenWorkspaces: noHiddenWorkspaces,
-    file: join(folder, 'workspaces.json'),
     refreshMs: 60_000,
-    trust: { looks: 3, stepMs: 1 },
     claudeCommand: 'claude-fast',
     codexCommand: 'codex-yolo',
   });
@@ -1079,8 +1075,13 @@ test('duplicateTab_Should_OpenNothing_When_SessionIdIsNoId', async () => {
     opened: [{ tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'checkout fix', agent_status: 'idle' }],
     panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'claude', pid: 101 }],
   });
-  const folder = tempDir('ccw-workspaces-');
-  const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [{ ...runningRecord, sessionId: `${running} & exit` }], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo' });
+  const view = viewOf({
+    herdr: herdr.run,
+    records: [{ ...runningRecord, sessionId: `${running} & exit` }],
+    refreshMs: 60_000,
+    claudeCommand: 'claude-fast',
+    codexCommand: 'codex-yolo',
+  });
 
   assert.deepEqual({ outcome: await view.duplicateTab('w2:t1'), changes: herdr.changes }, { outcome: { ok: false, error: 'failed' }, changes: [] });
 });
@@ -1148,15 +1149,13 @@ test('createWorkspace_Should_MakeFolderThatIsNotThere_WhenAsked', async () => {
 
 test('Checking a model outside a pane skips the Codex inventory while the composer still detects an external thread', async () => {
   let scans = 0;
-  const view = createHerdrView({
-    herdr: fakeHerdr(), readRecords: async () => [], listed: async () => [],
+  const view = viewOf({
+    herdr: fakeHerdr(),
     codexThreads: async () => {
       scans++;
       return [{ id: 'outside', cwd: '/shop', name: 'Orders', activeAt: 100 }];
     },
-    icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces,
-    file: join(tempDir('ccw-workspaces-'), 'workspaces.json'), refreshMs: 3000,
-    trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex',
+    refreshMs: 3000,
   });
   const statusOf = createCodexScreenStatus({ place: view.codexPlace, screenOf: async () => undefined, models: async () => [], now: Date.now, rereadMs: 2000 });
 
@@ -1168,7 +1167,7 @@ test('Checking a model outside a pane skips the Codex inventory while the compos
 // A pane with Codex runs the Codex thread open in its folder: herdr shows it as that session — its feed, not a
 // terminal — the session goes into the pane's workspace, and the composer finds it there, at work or not; a thread
 // Codex has open outside herdr is elsewhere, one it has not, nowhere
-test('herdrView_Should_ShowCodexPaneAsItsThread_AndTellWhereCodexSessionRuns', async (t) => {
+test('herdrView_Should_ShowCodexPaneAsItsThread_AndTellWhereCodexSessionRuns', async () => {
   const decompile = '01a13a06-5376-7481-9aa7-ec19297d2f7c';
   const outside = '01a13a0c-abb5-7b01-9fd2-27db36461cc1';
   const herdr = fakeHerdr({
@@ -1180,7 +1179,7 @@ test('herdrView_Should_ShowCodexPaneAsItsThread_AndTellWhereCodexSessionRuns', a
     { id: decompile, cwd: 'D:/gits/maptool', name: 'Redraw the old map', activeAt: 2 },
     { id: outside, cwd: 'D:/gits/other', name: undefined, activeAt: 1 },
   ];
-  const view = await workspacesOf(t, { herdr, records: [], codex });
+  const view = viewOf({ herdr, codexThreads: async () => codex });
 
   const layout = await view.layout();
   assert.deepEqual(
@@ -1199,7 +1198,7 @@ test('herdrView_Should_ShowCodexPaneAsItsThread_AndTellWhereCodexSessionRuns', a
 
 // A side conversation Codex holds open — its /btw — runs in the pane of the thread it forks: the pane shows that thread,
 // telling the side conversation beside it, and the side conversation is written to in that pane's right column
-test('herdrView_Should_ShowSideConversationBesideItsThread_InThePanesRightColumn', async (t) => {
+test('herdrView_Should_ShowSideConversationBesideItsThread_InThePanesRightColumn', async () => {
   const garden = '01a292aa-45b0-73c3-a69b-ba3e41adc40a';
   const tomato = '01a292ae-3e02-7252-9e03-e31e82094a06';
   const herdr = fakeHerdr({
@@ -1211,7 +1210,7 @@ test('herdrView_Should_ShowSideConversationBesideItsThread_InThePanesRightColumn
     { id: garden, cwd: 'D:/dev/garden', name: undefined, activeAt: 2 },
     { id: tomato, cwd: 'D:/dev/garden', name: 'Answer tomato colour', activeAt: 3, side: garden },
   ];
-  const view = await workspacesOf(t, { herdr, records: [], codex });
+  const view = viewOf({ herdr, codexThreads: async () => codex });
 
   const pane = (await view.layout()).workspaces[0]?.tabs[0]?.panes[0];
   assert.deepEqual(
@@ -1224,7 +1223,7 @@ test('herdrView_Should_ShowSideConversationBesideItsThread_InThePanesRightColumn
 // before its first message, its run by the run's own id, which no tab's history keeps: agy makes the conversation the
 // tab goes on with. agy tells where it runs a conversation: in that pane, elsewhere — a program's run — or nowhere. A
 // Codex session is not looked for in agy's panes. With a command that starts agy, the page is told a new tab may start it
-test('herdrView_Should_ShowAgyPaneAsItsConversation_AndTellWhereAgyRunsIt', async (t) => {
+test('herdrView_Should_ShowAgyPaneAsItsConversation_AndTellWhereAgyRunsIt', async () => {
   const filter = 'c2da1db1-1271-4baa-aac2-0f4026b2453a';
   const printed = '9342f993-b892-4839-845d-ce2d261b092e';
   const herdr = fakeHerdr({
@@ -1245,7 +1244,7 @@ test('herdrView_Should_ShowAgyPaneAsItsConversation_AndTellWhereAgyRunsIt', asyn
     { serverPid: 102, folder: 'D:\\dev\\notes', conversation: printed, print: true, ended: false, startedAt: 2000 },
     fresh,
   ];
-  const view = await workspacesOf(t, { herdr, records: [], agy, agyCommand: 'agy' });
+  const view = viewOf({ herdr, agyRuns: async () => agy, agyCommand: 'agy' });
 
   const layout = await view.layout();
   assert.deepEqual(
@@ -1268,7 +1267,7 @@ test('herdrView_Should_ShowAgyPaneAsItsConversation_AndTellWhereAgyRunsIt', asyn
 
 // Two agy panes in one folder: each shows the conversation of the agy run whose process herdr tells in it — the run's
 // process as agy's log tells it — and the composer types into the pane of each
-test('herdrView_Should_TellAgyPanesOfOneFolderApart_ByTheirProcesses', async (t) => {
+test('herdrView_Should_TellAgyPanesOfOneFolderApart_ByTheirProcesses', async () => {
   const filter = 'c2da1db1-1271-4baa-aac2-0f4026b2453a';
   const sort = '9342f993-b892-4839-845d-ce2d261b092e';
   const herdr = fakeHerdr({
@@ -1286,7 +1285,7 @@ test('herdrView_Should_TellAgyPanesOfOneFolderApart_ByTheirProcesses', async (t)
     { serverPid: 101, folder: 'D:\\dev\\shop', conversation: sort, print: false, ended: false, startedAt: 1000 },
     { serverPid: 104, folder: 'D:\\dev\\shop', conversation: filter, print: false, ended: false, startedAt: 4000 },
   ];
-  const view = await workspacesOf(t, { herdr, records: [], agy, agyCommand: 'agy' });
+  const view = viewOf({ herdr, agyRuns: async () => agy, agyCommand: 'agy' });
 
   const layout = await view.layout();
   assert.deepEqual(
@@ -1312,7 +1311,7 @@ test('herdrView_Should_VouchForTheAgyProcessHerdrTellsInAnAgyPane', async (t) =>
   });
   /** @type {number[][]} */
   const vouched = [];
-  const view = await workspacesOf(t, { herdr, records: [], agyCommand: 'agy', agySeen: (pids) => void vouched.push([...pids]) });
+  const view = viewOf({ herdr, agyCommand: 'agy', agySeen: (pids) => void vouched.push([...pids]) });
 
   await view.layout();
 
@@ -1322,7 +1321,7 @@ test('herdrView_Should_VouchForTheAgyProcessHerdrTellsInAnAgyPane', async (t) =>
 // agy titles no terminal: what its pane's title holds is its shell's — a program's path. An agy pane is titled by the
 // conversation it runs, as the sessions list names it; before its first message, or one the list does not name yet, it
 // has no title — its tab's name shows. Claude Code's and Codex's panes keep the titles they give their terminals
-test('herdrView_Should_TitleAgyPanesByTheirConversations_NotByTheirShells', async (t) => {
+test('herdrView_Should_TitleAgyPanesByTheirConversations_NotByTheirShells', async () => {
   const filter = 'c2da1db1-1271-4baa-aac2-0f4026b2453a';
   const herdr = fakeHerdr({
     workspaces: [{ workspace_id: 'w5', label: 'shop', active_tab_id: 'w5:t1' }],
@@ -1343,7 +1342,7 @@ test('herdrView_Should_TitleAgyPanesByTheirConversations_NotByTheirShells', asyn
     { serverPid: 105, folder: 'D:\\dev\\maps', conversation: undefined, print: false, ended: false, startedAt: 5000 },
   ];
   const listed = [{ id: filter, title: 'Add the price filter' }, { id: running, title: 'Plan the trip to Tbilisi' }];
-  const view = await workspacesOf(t, { herdr, records: [runningRecord], agy, agyCommand: 'agy', listed });
+  const view = viewOf({ herdr, records: [runningRecord], agyRuns: async () => agy, agyCommand: 'agy', listed: async () => listed });
 
   const layout = await view.layout();
   assert.deepEqual(
@@ -1360,7 +1359,7 @@ test('herdrView_Should_TitleAgyPanesByTheirConversations_NotByTheirShells', asyn
  */
 function hidingView(folder, pane) {
   const herdr = fakeHerdr({ workspaces: tripPlans.workspaces, tabs: [{ tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'search', agent_status: 'done' }], panes: [pane] });
-  return createHerdrView({ herdr, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: createHiddenPanes(join(folder, 'hidden-panes.json')), hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  return viewOf({ herdr, dir: folder });
 }
 
 /**
@@ -1386,7 +1385,7 @@ function workspacesView(folder) {
       { pane_id: 'w4:p1', workspace_id: 'w4', tab_id: 'w4:t1', cwd: 'D:\\web' },
     ],
   });
-  return createHerdrView({ herdr, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: createHiddenWorkspaces(join(folder, 'hidden-workspaces.json')), file: join(folder, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  return viewOf({ herdr, dir: folder });
 }
 
 /** @param {import('../public/model/herdr.js').HerdrLayout} layout */
@@ -1415,7 +1414,6 @@ test('hideWorkspace_Should_HideThatWorkspaceAlone_UntilShownAgain', async () => 
  * them there.
  */
 function gardenWithLamps() {
-  const folder = tempDir('ccw-unlit-tabs-');
   const tabs = [
     { tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'seeds', agent_status: 'working' },
     { tab_id: 'w2:t2', workspace_id: 'w2', number: 2, label: 'pruning', agent_status: 'idle' },
@@ -1432,7 +1430,8 @@ function gardenWithLamps() {
     panes.splice(0, 1, { pane_id: 'w3:p2', workspace_id: 'w3', tab_id: 'w3:t2', cwd: 'D:/dev/garden' });
     return { ok: true, json: { result: { type: 'pane_moved', move_result: { changed: true, created_tab: { tab_id: 'w3:t2' }, pane: { pane_id: 'w3:p2' } } } }, text: '' };
   };
-  return () => createHerdrView({ herdr, readRecords: async () => [], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, unlitTabs: createUnlitTabs(join(folder, 'unlit-tabs.json')), file: join(folder, 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex' });
+  const dir = tempDir('ccw-unlit-');
+  return () => viewOf({ herdr, dir, refreshMs: 60_000 });
 }
 
 /** @param {import('../public/model/herdr.js').HerdrLayout} layout */
@@ -1524,7 +1523,7 @@ test('hidePane_Should_ShowPaneAgainOnceItsAgentWorks_When_HerdrTellsNoCount', as
 test('restart_Should_ResumeSessionWithNoVariables_When_RestartedPlainly', async () => {
   const herdr = tabsHerdr({ panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'claude', pid: 101 }] });
   const env = [{ name: 'CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP', value: '1' }];
-  const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [runningRecord], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-restart-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'my-claude', codexCommand: 'codex', restart: { env, shell: 'powershell', endProcess: async () => true } });
+  const view = viewOf({ herdr: herdr.run, records: [runningRecord], claudeCommand: 'my-claude', restart: { env, shell: 'powershell', endProcess: async () => true } });
 
   const outcome = await view.restart(running, 'none', 'as-it-ran');
 
@@ -1545,7 +1544,14 @@ test('restart_Should_ResumeSessionInLauncherAsked_AndKeepItThere_BeforeAndAfterI
   for (const [before, launcher, after] of switches) {
     const herdr = tabsHerdr({ panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'claude', pid: 101 }] });
     let answer = { model: before, at: Date.now() - 60_000 };
-    const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [runningRecord], codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-restart-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-normal', claudeGptCommand: 'claude-via-gpt', claudeModelOf: async () => answer, codexCommand: 'codex', restart: { env: [], shell: 'posix', endProcess: async () => true } });
+    const view = viewOf({
+      herdr: herdr.run,
+      records: [runningRecord],
+      claudeCommand: 'claude-normal',
+      claudeGptCommand: 'claude-via-gpt',
+      claudeModelOf: async () => answer,
+      restart: { env: [], shell: 'posix', endProcess: async () => true },
+    });
     const throughGpt = async () => (await view.history())[running]?.claudeGpt === true;
 
     const ranThroughGpt = await throughGpt();
@@ -1580,7 +1586,15 @@ test('continueTab_Should_ResumeTabsLatestConversationInItsShell_NeverOverWhatRun
   await writeFile(join(folder, 'workspaces.json'), JSON.stringify({ [checkout]: ran('checkout'), [mail]: ran('mail', { claudeGpt: true }), [limits]: ran('limits'), [deploy]: ran('deploy'), [editor]: ran('editor') }));
   // the deploy tab's conversation runs now in a terminal of its own
   const records = [{ pid: 900, sessionId: deploy, kind: 'interactive', status: 'idle', updatedAt: 1 }];
-  const view = createHerdrView({ herdr: herdr.run, readRecords: async () => records, codexThreads: async () => [], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude-fast', claudeGptCommand: 'claude-via-gpt', codexCommand: 'codex-yolo' });
+  const view = viewOf({
+    herdr: herdr.run,
+    readRecords: async () => records,
+    dir: folder,
+    refreshMs: 60_000,
+    claudeCommand: 'claude-fast',
+    claudeGptCommand: 'claude-via-gpt',
+    codexCommand: 'codex-yolo',
+  });
   /** @param {string} id @param {Partial<import('../server/sessions.js').SessionInfo>} [more] */
   const listed = (id, more = {}) => ({ id, agent: /** @type {import('../server/sessions.js').Agent} */ ('claude'), cwd: 'D:\\web', kind: /** @type {import('../server/sessions.js').SessionKind} */ ('interactive'), modifiedAt: 1, ...more });
   const sessions = [listed(limits, { agent: 'codex', modifiedAt: 20 }), listed(notesEarlier, { modifiedAt: 5 }), listed(notesLatest, { modifiedAt: 9 }), listed(shop, { cwd: 'D:\\shop', modifiedAt: 30 })];
@@ -1607,7 +1621,13 @@ test('continueTab_Should_ResumeAgysConversationInAgy_UnlessAgyHoldsItNow', async
   const folder = tempDir('ccw-continue-agy-');
   const ran = (/** @type {string} */ tab) => ({ workspace: 'web', tab, folder: 'D:/shop', earlierTabs: [], firstSeen: 1, lastSeen: 2, open: false });
   await writeFile(join(folder, 'workspaces.json'), JSON.stringify({ [filters]: ran('filters'), [search]: ran('search') }));
-  const view = createHerdrView({ herdr: herdr.run, readRecords: async () => [], codexThreads: async () => [], agyRuns: async () => [{ serverPid: 51520, folder: 'D:\\shop', conversation: search, print: true, ended: false, startedAt: 1000 }], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(folder, 'workspaces.json'), refreshMs: 60_000, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy' });
+  const view = viewOf({
+    herdr: herdr.run,
+    agyRuns: async () => [{ serverPid: 51520, folder: 'D:\\shop', conversation: search, print: true, ended: false, startedAt: 1000 }],
+    dir: folder,
+    refreshMs: 60_000,
+    agyCommand: 'agy',
+  });
   const listed = (/** @type {string} */ id) => ({ id, agent: /** @type {import('../server/sessions.js').Agent} */ ('agy'), cwd: 'D:\\shop', kind: /** @type {import('../server/sessions.js').SessionKind} */ ('interactive'), modifiedAt: 1 });
 
   const outcomes = [await view.continueTab('w2:t1', [listed(filters), listed(search)]), await view.continueTab('w2:t2', [listed(filters), listed(search)])];
@@ -1633,7 +1653,12 @@ test('exit_Should_EndWhatRunsOverTabsShell_ForClaudeAndCodex_LeavingTheShell', a
   /** @type {number[]} */
   const ended = [];
   const records = [runningRecord, { pid: 301, sessionId: unknownShell, kind: 'interactive', status: 'idle', updatedAt: 1 }];
-  const view = createHerdrView({ herdr, readRecords: async () => records, codexThreads: async () => [{ id: thread, cwd: 'D:/maps', name: 'Draw the old map', activeAt: 2 }], icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces, file: join(tempDir('ccw-exit-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 }, claudeCommand: 'claude', codexCommand: 'codex', restart: { env: [], shell: 'posix', endProcess: async (pid) => (ended.push(pid), true) } });
+  const view = viewOf({
+    herdr,
+    readRecords: async () => records,
+    codexThreads: async () => [{ id: thread, cwd: 'D:/maps', name: 'Draw the old map', activeAt: 2 }],
+    restart: { env: [], shell: 'posix', endProcess: async (pid) => (ended.push(pid), true) },
+  });
 
   const outcomes = [await view.exit(running), await view.exit(thread), await view.exit(unknownShell), await view.exit('9a1c2a10-1111-4222-8333-000000000999')];
 
@@ -1674,20 +1699,11 @@ test('restart_Should_EndAgyOverItsShell_AndResumeConversationOrStartFreshInItsTa
   const env = [{ name: 'CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP', value: '1' }];
   /** @param {{ hasAgy?: boolean, ends?: boolean, refreshMs?: number }} [setup] */
   const viewer = ({ hasAgy = true, ends = true, refreshMs = 0 } = {}) =>
-    createHerdrView({
+    viewOf({
       herdr: herdr.run,
-      readRecords: async () => [],
-      codexThreads: async () => [],
       agyRuns: async () => runs,
       agySeen: (pids) => vouched.push(...pids),
-      icons: noIcons,
-      hidden: noHidden,
-      hiddenWorkspaces: noHiddenWorkspaces,
-      file: join(tempDir('ccw-restart-agy-'), 'workspaces.json'),
       refreshMs,
-      trust: { looks: 3, stepMs: 1 },
-      claudeCommand: 'claude',
-      codexCommand: 'codex',
       agyCommand: hasAgy ? 'my-agy' : undefined,
       restart: { env, shell: 'powershell', endProcess: async (pid) => (ended.push(pid), ends) },
     });
@@ -1805,12 +1821,11 @@ test('Restart resumes only the selected Codex thread in its own pane after the p
   const ended = [];
   let ends = false;
   let foreground = 201;
-  const view = createHerdrView({
-    herdr: herdr.run, readRecords: async () => [runningRecord],
+  const view = viewOf({
+    herdr: herdr.run,
+    records: [runningRecord],
     codexThreads: async () => [{ id: thread, cwd: 'D:/maps', name: 'Draw the old map', activeAt: 2 }],
-    icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces,
-    file: join(tempDir('ccw-restart-'), 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 },
-    claudeCommand: 'claude', codexCommand: 'my-codex',
+    codexCommand: 'my-codex',
     restart: { env: [{ name: 'CLAUDE_ONLY', value: '1' }], shell: 'powershell', endProcess: async (pid) => {
       ended.push(pid);
       pane.pid = foreground;
@@ -1847,12 +1862,7 @@ test('A finished Codex answer lights its pane, tab and workspace even when Herdr
   const threads = createCodexThreads({ home, summaryOf: index.summaryOf, held: async () => true });
   const pane = { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'codex', agent_status: 'idle', state_change_seq: 42 };
   const herdr = tabsHerdr({ panes: [pane] });
-  const view = createHerdrView({
-    herdr: herdr.run, readRecords: async () => [], codexThreads: threads.open,
-    icons: noIcons, hidden: noHidden, hiddenWorkspaces: noHiddenWorkspaces,
-    file: join(home, 'workspaces.json'), refreshMs: 0, trust: { looks: 3, stepMs: 1 },
-    claudeCommand: 'claude', codexCommand: 'codex',
-  });
+  const view = viewOf({ herdr: herdr.run, codexThreads: threads.open, dir: home });
   /** @type {import('../public/model/lamps.js').SeenPanes} */
   let seen = new Map();
   const layout = async () => parseHerdrLayout(await view.layout());

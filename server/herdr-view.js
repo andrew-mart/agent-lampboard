@@ -22,7 +22,6 @@ import { latestRecords, processKey } from './registry.js';
 import { acceptTrust } from './trust.js';
 import { tabToContinue } from '../public/model/history.js';
 import { splitTabIcon } from '../public/model/tab-icon.js';
-import { createSessionHistory } from './session-history.js';
 
 /**
  * @typedef {{ id: string, cwd: string | undefined }} ListedSession
@@ -50,34 +49,51 @@ import { createSessionHistory } from './session-history.js';
 /** A viewer told nothing of restarting: no process of its is ended, so no session restarts. */
 /** @type {Restarting} */
 const noRestarting = { env: [], shell: 'posix', endProcess: async () => false };
-/** A viewer that keeps no icons used last: the pickers' usual ones are at hand. */
-const noRecentIcons = { all: async () => [], use: async () => undefined };
-/** A viewer that keeps no tab's lamps off: each is lit. */
-const noUnlitTabs = { turnOff: async () => undefined, turnOn: async () => undefined, among: async () => new Set() };
-/** A viewer that keeps no groups of workspaces: they are in none. */
-/** @type {ReturnType<typeof import('./workspace-groups.js').createWorkspaceGroups>} */
-const noWorkspaceGroups = { all: async () => [], put: async () => undefined, rename: async () => undefined, move: async () => undefined };
-/** A viewer that keeps no thresholds for agy sessions: each compacts as agy itself has it. */
-/** @type {import('./agy-compact.js').AgyCompact} */
-const noAgyCompact = { get: async () => undefined, set: async () => undefined };
 
 /**
- * @param {{ herdr: import('./composer.js').RunHerdr, readRecords: () => Promise<readonly unknown[]>, codexThreads: () => Promise<readonly import('./codex-live.js').LiveThread[]>, icons: { iconsOf: (workspaces: readonly import('./workspace-icons.js').IconedWorkspace[]) => Promise<ReadonlyMap<string, string>>, setIcon: (folder: string, icon: string | undefined) => Promise<void> }, hidden: ReturnType<typeof import('./hidden-panes.js').createHiddenPanes>, hiddenWorkspaces: ReturnType<typeof import('./hidden-workspaces.js').createHiddenWorkspaces>, file: string, refreshMs: number, claudeCommand: string, claudeGptCommand?: string | undefined, claudeModelOf?: ((session: string) => Promise<import('./claude-model.js').LastAnswer | undefined>) | undefined, codexCommand: string, agyCommand?: string | undefined, agyRuns?: () => Promise<readonly import('./agy-live.js').AgyRun[]>, listed?: () => Promise<readonly { id: string, title: string | undefined }[]>, agySeen?: (pids: readonly number[]) => void, trust: { looks: number, stepMs: number }, restart?: Restarting, recentIcons?: { all: () => Promise<string[]>, use: (icon: string) => Promise<void> }, agyCompact?: import('./agy-compact.js').AgyCompact, unlitTabs?: ReturnType<typeof import('./unlit-tabs.js').createUnlitTabs>, workspaceGroups?: ReturnType<typeof import('./workspace-groups.js').createWorkspaceGroups> }} deps
- *   readRecords — contents of ~/.claude/sessions/*.json; codexThreads — the threads Codex has open now; agyRuns — agy's
- *   processes alive now (agy-live.js), none told — no agy; listed — the sessions listed, with their titles: an agy
- *   pane is titled by its conversation's; agySeen — told the processes herdr names agy in agy panes: they are agy's,
- *   though the system's list of processes has not said so yet (agy-live.js createAgyCheck); icons — each
- *   workspace's (workspace-icons.js); hidden — the panes hidden from the page's list (hidden-panes.js);
- *   hiddenWorkspaces — the workspaces hidden from it, by their ids (hidden-workspaces.js); workspaceGroups — the groups
- *   they are listed in (workspace-groups.js), none told: they are in none; file — where the
- *   workspaces of sessions seen running are kept; refreshMs — herdr is asked at most this often; claudeCommand,
- *   codexCommand, agyCommand — what starts Claude Code, Codex and Antigravity CLI in a new tab — none, no agy;
- *   restart — how a session is restarted where it runs; recentIcons — the icons put on tabs and workspaces last
- *   (recent-icons.js); agyCompact — where each agy session compacts, set in the page (agy-compact.js): an agy
- *   conversation the viewer resumes goes on so — none kept, as agy itself has it; unlitTabs — the tabs whose lamps
- *   their user turned off (unlit-tabs.js)
+ * @typedef {object} HerdrViewParts
+ * @property {import('./composer.js').RunHerdr} herdr
+ * @property {() => Promise<readonly unknown[]>} readRecords — tells what ~/.claude/sessions/*.json hold
+ * @property {() => Promise<readonly import('./codex-live.js').LiveThread[]>} codexThreads — tells the threads that Codex
+ *   has open now
+ * @property {import('./viewer-state.js').ViewerState} state — is what the viewer keeps itself, some of it for herdr's
+ *   panes, tabs and workspaces
+ * @property {number} refreshMs — herdr is asked at most this often
+ * @property {{ looks: number, stepMs: number }} trust — tells how long the question whether to trust a folder is waited for
+ * @property {string} claudeCommand — starts Claude Code in a new tab
+ * @property {string | undefined} [claudeGptCommand] - starts it through GPT, which is offered only when this is given
+ * @property {((session: string) => Promise<import('./claude-model.js').LastAnswer | undefined>) | undefined} [claudeModelOf] -
+ *   tells a session's last answer, for the model that it came from
+ * @property {string} codexCommand — starts Codex in a new tab
+ * @property {string | undefined} [agyCommand] - starts Antigravity CLI in a new tab, which is offered only when this is
+ *   given
+ * @property {() => Promise<readonly import('./agy-live.js').AgyRun[]>} [agyRuns] - tells agy's processes that are alive now
+ *   (agy-live.js)
+ * @property {(pids: readonly number[]) => void} [agySeen] - is told the processes that herdr names agy in agy panes. They
+ *   are agy's, though the system's list of processes has not said so yet (agy-live.js createAgyCheck)
+ * @property {() => Promise<readonly { id: string, title: string | undefined }[]>} [listed] - tells the sessions listed. An
+ *   agy pane is titled by its conversation's title there
+ * @property {Restarting} [restart] - tells how a session is restarted where it runs
  */
-export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidden, hiddenWorkspaces, file, refreshMs, claudeCommand, claudeGptCommand, claudeModelOf = async () => undefined, codexCommand, agyCommand, agyRuns = async () => [], listed = async () => [], agySeen = () => undefined, trust, restart = noRestarting, recentIcons = noRecentIcons, agyCompact = noAgyCompact, unlitTabs = noUnlitTabs, workspaceGroups = noWorkspaceGroups }) {
+
+/** @param {HerdrViewParts} parts */
+export function createHerdrView({
+  herdr,
+  readRecords,
+  codexThreads,
+  state,
+  refreshMs,
+  trust,
+  claudeCommand,
+  claudeGptCommand,
+  claudeModelOf = async () => undefined,
+  codexCommand,
+  agyCommand,
+  agyRuns = async () => [],
+  agySeen = () => undefined,
+  listed = async () => [],
+  restart = noRestarting,
+}) {
   /**
    * A process's pane does not change while it runs: process-info is asked once for each Claude process — by its key
    * (registry.js): the number goes to another process once it is gone.
@@ -112,8 +128,6 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
    * @type {Map<string, number>}
    */
   const codexStarts = new Map();
-  /** Where every session seen running was. */
-  const history = createSessionHistory(file, { startsOver: true });
   /** @type {{ at: number, view: Promise<HerdrView> } | undefined} */
   let latest;
 
@@ -156,7 +170,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       const gpt = pane.agent !== 'claude' || claudeGptCommand === undefined ? undefined : gptPanes.delete(pane.paneId) ? true : throughGptNow(await claudeModelOf(session), launches.get(session));
       return { session, workspace, tab, terminal: pane.terminal, folder: pane.cwd, ...(gpt === undefined ? {} : { claudeGpt: gpt }) };
     }));
-    await history.saw(sightings.filter((sighting) => sighting !== undefined));
+    await state.history.saw(sightings.filter((sighting) => sighting !== undefined));
   };
 
   /**
@@ -262,7 +276,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     // a pane gone forgets when Codex was started in it
     for (const pane of codexStarts.keys()) if (!raw.panes.some((one) => one.paneId === pane)) codexStarts.delete(pane);
     const threads = raw.panes.some((pane) => pane.agent === 'codex') ? await codexThreads() : [];
-    const codex = threads.length ? codexPanes(raw.panes, threads, codexStarts, await history.all()) : new Map();
+    const codex = threads.length ? codexPanes(raw.panes, threads, codexStarts, await state.history.all()) : new Map();
     // a side conversation open — /btw — runs in the pane of the thread it forks
     const sideByPane = new Map(threads.flatMap((thread) => {
       const pane = thread.side === undefined ? undefined : [...codex].find(([, id]) => id === thread.side)?.[0];
@@ -281,9 +295,18 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     // an agy run before its first message shows by its own id, which no tab goes on with: agy makes the conversation
     await rememberRunning(snapshot, sessions);
     const sessionByPane = new Map([...sessions, ...agy.started]);
-    const iconed = await icons.iconsOf(snapshot.workspaces.map((workspace) => ({ id: workspace.id, label: workspace.label, folder: workspaceFolder(snapshot, workspace.id) })));
-    const hiddenIds = await hiddenWorkspaces.hiddenAmong(snapshot.workspaces.map((workspace) => workspace.id));
-    return { snapshot, sessionByPane, sideByPane, agyStarted: new Set(agy.started.keys()), byFolder: workspaceByFolder(snapshot.panes, workspaceLabels(snapshot)), icons: iconed, hidden: await hidden.hiddenAmong(snapshot.panes), hiddenWorkspaces: hiddenIds, unlitTabs: await unlitTabs.among(snapshot.tabs.map((tab) => tab.id)), groups: groupsOpen(await workspaceGroups.all(), snapshot) };
+    return {
+      snapshot,
+      sessionByPane,
+      sideByPane,
+      agyStarted: new Set(agy.started.keys()),
+      byFolder: workspaceByFolder(snapshot.panes, workspaceLabels(snapshot)),
+      icons: await state.workspaceIcons.iconsOf(snapshot.workspaces.map(({ id, label }) => ({ id, label, folder: workspaceFolder(snapshot, id) }))),
+      hidden: await state.hiddenPanes.hiddenAmong(snapshot.panes),
+      hiddenWorkspaces: await state.hiddenWorkspaces.hiddenAmong(snapshot.workspaces.map((workspace) => workspace.id)),
+      unlitTabs: await state.unlitTabs.among(snapshot.tabs.map((tab) => tab.id)),
+      groups: groupsOpen(await state.workspaceGroups.all(), snapshot),
+    };
   };
 
   /**
@@ -315,7 +338,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     const gptModel = answer !== undefined && isGptModel(answer.model) ? answer.model : undefined;
     // the session it goes on with ran through GPT as its launch or its answer tells — neither telling, as the history does
     const told = goOn === undefined ? undefined : throughGptNow(answer, launches.get(goOn.session));
-    const ranThroughGpt = told === undefined ? goOn !== undefined && (await history.all())[goOn.session]?.claudeGpt === true : told;
+    const ranThroughGpt = told === undefined ? goOn !== undefined && (await state.history.all())[goOn.session]?.claudeGpt === true : told;
     const gpt = agent === 'claude-gpt' || (agent === 'claude' && launcher === 'as-it-ran' && ranThroughGpt);
     const startCommand = agent === 'codex' ? codexCommand : agent === 'agy' ? agyCommand : gpt ? claudeGptCommand : claudeCommand;
     if (startCommand === undefined) return false;
@@ -327,7 +350,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     const goingOn = agent === 'codex' ? codexGoingOn(goOn) : agent === 'agy' ? agyGoingOn(goOn) : claudeGoingOn(goOn);
     const command = [startCommand, ...goingOn, ...(gpt && gptModel !== undefined ? ['--model', gptModel] : [])];
     // an agy conversation goes on compacting where it was set to, for this start alone
-    const compactAt = agent === 'agy' && goOn?.as === 'resume' ? await agyCompact.get(goOn.session) : undefined;
+    const compactAt = agent === 'agy' && goOn?.as === 'resume' ? await state.agyCompact.get(goOn.session) : undefined;
     const around = compactAt === undefined ? { before: '', after: '' } : compactingAt(compactAt, restart.shell);
     const startedAt = Date.now();
     const started = succeeded(await herdr(['pane', 'send-text', pane, `${ahead}${around.before}${command.join(' ')}${around.after}`])) && succeeded(await herdr(['pane', 'send-keys', pane, 'enter']));
@@ -345,7 +368,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
    */
   const iconUsed = async (before, name) => {
     const icon = splitTabIcon(name).icon;
-    if (icon !== undefined && icon !== (before === undefined ? undefined : splitTabIcon(before).icon)) await recentIcons.use(icon);
+    if (icon !== undefined && icon !== (before === undefined ? undefined : splitTabIcon(before).icon)) await state.recentIcons.use(icon);
   };
 
   /**
@@ -401,7 +424,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     async workspacesOf(sessions) {
       const view = await currentView();
       if (view === undefined) return { herdr: false, sessions: {}, icons: {} };
-      const places = await history.all();
+      const places = await state.history.all();
       /** @param {ListedSession} session */
       const labelOf = ({ id, cwd }) => places[id]?.workspace ?? (cwd === undefined ? undefined : view.byFolder.get(folderKey(cwd)));
       // a session's icon is its workspace's, while the workspace is open
@@ -550,7 +573,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       if (created === undefined) return { ok: false, error: 'failed' };
       // its lamps stay off under the id herdr gives it there; a look at herdr meanwhile had them on
       if (view.unlitTabs.has(tabId)) {
-        await unlitTabs.turnOff(created);
+        await state.unlitTabs.turnOff(created);
         latest = undefined;
       }
       const panes = [...paneMovedOf(first.paneId, told)];
@@ -587,8 +610,8 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       const view = await currentView();
       const folder = view === undefined ? undefined : workspaceFolder(view.snapshot, workspaceId);
       if (folder === undefined) return { ok: false, error: 'failed' };
-      await icons.setIcon(folder, icon);
-      if (icon !== undefined) await recentIcons.use(icon);
+      await state.workspaceIcons.setIcon(folder, icon);
+      if (icon !== undefined) await state.recentIcons.use(icon);
       latest = undefined;
       return { ok: true };
     },
@@ -600,7 +623,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     async hideWorkspace(workspaceId) {
       const view = await currentView();
       if (view?.snapshot.workspaces.some((workspace) => workspace.id === workspaceId) !== true) return { ok: false, error: 'failed' };
-      await hiddenWorkspaces.hide(workspaceId);
+      await state.hiddenWorkspaces.hide(workspaceId);
       latest = undefined;
       return { ok: true };
     },
@@ -612,7 +635,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     async showWorkspace(workspaceId) {
       const view = await currentView();
       if (view?.snapshot.workspaces.some((workspace) => workspace.id === workspaceId) !== true) return { ok: false, error: 'failed' };
-      await hiddenWorkspaces.show(workspaceId);
+      await state.hiddenWorkspaces.show(workspaceId);
       latest = undefined;
       return { ok: true };
     },
@@ -627,7 +650,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       if (group === '') return { ok: false, error: 'empty' };
       const view = await currentView();
       if (view?.snapshot.workspaces.some((workspace) => workspace.id === workspaceId) !== true) return { ok: false, error: 'failed' };
-      await workspaceGroups.put(workspaceId, group);
+      await state.workspaceGroups.put(workspaceId, group);
       latest = undefined;
       return { ok: true };
     },
@@ -640,7 +663,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     async renameGroup(name, to) {
       const renamed = onOneLine(to);
       if (renamed === '') return { ok: false, error: 'empty' };
-      await workspaceGroups.rename(name, renamed);
+      await state.workspaceGroups.rename(name, renamed);
       latest = undefined;
       return { ok: true };
     },
@@ -651,7 +674,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
      * @returns {Promise<import('../public/model/herdr.js').TabChange>}
      */
     async moveGroup(name, before) {
-      await workspaceGroups.move(name, before);
+      await state.workspaceGroups.move(name, before);
       latest = undefined;
       return { ok: true };
     },
@@ -664,7 +687,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     async setTabLamps(tabId, lamps) {
       const view = await currentView();
       if (view?.snapshot.tabs.some((tab) => tab.id === tabId) !== true) return { ok: false, error: 'failed' };
-      await (lamps === 'off' ? unlitTabs.turnOff(tabId) : unlitTabs.turnOn(tabId));
+      await (lamps === 'off' ? state.unlitTabs.turnOff(tabId) : state.unlitTabs.turnOn(tabId));
       latest = undefined;
       return { ok: true };
     },
@@ -677,7 +700,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       const view = await currentView();
       const pane = view?.snapshot.panes.find((one) => one.paneId === paneId);
       if (pane === undefined) return { ok: false, error: 'failed' };
-      await hidden.hide(pane.paneId, pane.activity);
+      await state.hiddenPanes.hide(pane.paneId, pane.activity);
       latest = undefined;
       return { ok: true };
     },
@@ -686,7 +709,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
      * @returns {Promise<import('../public/model/herdr.js').TabChange>}
      */
     async showHidden() {
-      await hidden.showAll();
+      await state.hiddenPanes.showAll();
       latest = undefined;
       return { ok: true };
     },
@@ -786,7 +809,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
      */
     async reopen(sessionId, cwd, agent) {
       const view = await currentView();
-      const place = (await history.all())[sessionId];
+      const place = (await state.history.all())[sessionId];
       const folder = place?.folder ?? cwd;
       const label = place?.workspace ?? (folder === undefined ? undefined : folderName(folder));
       if (view === undefined || folder === undefined || label === undefined) return { ok: false, error: 'failed' };
@@ -822,7 +845,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       const panes = view.snapshot.panes.filter((pane) => pane.tabId === tabId);
       const [pane] = panes;
       if (tab === undefined || workspace === undefined || pane === undefined) return { ok: false, error: 'failed' };
-      const next = tabToContinue(await history.all(), sessions, { workspace, tab: tab.label, folder: pane.cwd });
+      const next = tabToContinue(await state.history.all(), sessions, { workspace, tab: tab.label, folder: pane.cwd });
       if (next.kind === 'running' || next.kind === 'none') return { ok: false, error: 'failed' };
       const session = next.session;
       // a session's id is typed into a shell: one that is no id is not
@@ -844,7 +867,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
      */
     async history() {
       await currentView();
-      return Object.fromEntries(Object.entries(await history.all()).map(([session, place]) => [session, place.open ? { ...place, lastSeen: undefined } : place]));
+      return Object.fromEntries(Object.entries(await state.history.all()).map(([session, place]) => [session, place.open ? { ...place, lastSeen: undefined } : place]));
     },
     /**
      * Where a Codex session runs, for the composer to type into it.
@@ -899,7 +922,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
           if (title !== undefined && conversations.has(id)) titles.set(id, title);
         }
       }
-      const recent = await recentIcons.all();
+      const recent = await state.recentIcons.all();
       return { herdr: true, ...(claudeGptCommand === undefined ? {} : { claudeGpt: /** @type {const} */ (true) }), ...agy, ...(restart.env.length === 0 ? {} : { restartEnv: restart.env.map(({ name, value }) => `${name}=${value}`) }), ...(recent.length === 0 ? {} : { recentIcons: recent }), ...(view.groups.length === 0 ? {} : { groups: view.groups.map((group) => group.name) }), workspaces: layoutOf(view.snapshot, { groups: view.groups, sessionByPane: view.sessionByPane, sideByPane: view.sideByPane, icons: view.icons, hidden: view.hidden, hiddenWorkspaces: view.hiddenWorkspaces, unlitTabs: view.unlitTabs, titles }) };
     },
   };
