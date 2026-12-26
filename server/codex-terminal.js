@@ -16,14 +16,23 @@ import { stopByEsc } from './stop.js';
  * @typedef {'keys' | 'win32'} SideToggle — how Codex's Ctrl+/ reaches it, moving its keys between the thread and a side
  *   conversation: a key herdr names, or — on Windows, where the key herdr sends does not come through — as Windows Terminal
  *   hands it on, win32-input-mode
+ * @typedef {import('./herdr-view.js').AgentPlace} AgentPlace
+ */
+
+/**
+ * @typedef {object} CodexPanesDeps
+ * @property {import('./composer.js').RunHerdr} herdr
+ * @property {(sessionId: string) => Promise<AgentPlace>} placeOf — where a Codex session runs
+ * @property {((sessionId: string) => Promise<string | undefined>) | undefined} [sideOf] - the side conversation open beside
+ *   a thread; without this Codex is taken to open none
+ * @property {SideToggle | undefined} [sideToggle] - this computer's own, unless told
  */
 
 /** Ctrl+/ — down, then up — as Windows Terminal hands it to ConPTY: win32-input-mode records of the / key with Ctrl. */
 const win32CtrlSlash = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
 
 /**
- * @param {{ herdr: import('./composer.js').RunHerdr, placeOf: (sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>, sideOf?: ((sessionId: string) => Promise<string | undefined>) | undefined, sideToggle?: SideToggle | undefined }} deps
- *   placeOf — where a Codex session runs; sideOf — the side conversation open beside a thread, none told: none
+ * @param {CodexPanesDeps} deps
  * @returns {import('./composer.js').ComposedAgent}
  */
 export function codexInPanes({ herdr, placeOf, sideOf = async () => undefined, sideToggle = process.platform === 'win32' ? 'win32' : 'keys' }) {
@@ -31,7 +40,7 @@ export function codexInPanes({ herdr, placeOf, sideOf = async () => undefined, s
 
   /**
    * @param {string} sessionId
-   * @param {Extract<import('./herdr-view.js').AgentPlace, { found: 'pane' }>} place
+   * @param {Extract<AgentPlace, { found: 'pane' }>} place
    * @returns {import('./composer.js').PaneSession}
    */
   function sessionIn(sessionId, { pane, working, column: asSide }) {

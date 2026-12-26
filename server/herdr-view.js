@@ -1,24 +1,20 @@
 // @ts-check
-// What herdr shows, as the page needs it: which herdr workspace each session belongs to, for grouping and searching the
-// session list.
-//   ~/.claude/sessions/<pid>.json  → the process that has the session open
-//   herdr pane process-info        → the pane that runs that process
-//   Codex's threads open now       → the Codex pane that runs each (codex-live.js)
-//   herdr api snapshot             → workspaces, their tabs and panes
+// What herdr shows, as the page needs it: its workspaces, their tabs and panes, the session each pane runs — and which herdr
+// workspace each session belongs to, for grouping and searching the session list. Which session a pane runs, and how one is
+// started, gone on with and ended in a tab, is each agent's own: claude-tabs.js, codex-tabs.js, agy-tabs.js.
 // A session seen running keeps its workspace in a file after it ends; one never seen running is put into the workspace
 // whose panes are open in its folder, if just one workspace has panes there.
 import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { onOneLine } from '../public/model/herdr.js';
 import { isRecord, text } from '../public/model/narrow.js';
-import { agyPanes, isAgyProgram } from './agy-live.js';
-import { showsWorking } from './codex-screen.js';
-import { codexPanes } from './codex-live.js';
+import { agyInTabs } from './agy-tabs.js';
+import { claudeInTabs } from './claude-tabs.js';
+import { codexInTabs } from './codex-tabs.js';
 import { folderKey } from './folders.js';
-import { foregroundPids, foregroundPrograms, forkedFrom, overShell, shellAtPrompt, snapshotOf, succeeded } from './herdr.js';
-import { latestRecords, processKey } from './registry.js';
+import { snapshotOf, succeeded } from './herdr.js';
+import { paneShell } from './pane-shell.js';
 import { acceptTrust } from './trust.js';
 import { tabToContinue } from '../public/model/history.js';
 import { splitTabIcon } from '../public/model/tab-icon.js';
@@ -28,22 +24,66 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  * @typedef {{ herdr: boolean, sessions: Readonly<Record<string, string>>, icons: Readonly<Record<string, string>> }} SessionWorkspaces — the
  *   /api/workspaces reply.
  *   herdr: whether herdr answers; without it the page shows no workspaces. sessions: the workspace's name, by session id
- * @typedef {{ snapshot: import('./herdr.js').HerdrSnapshot, sessionByPane: ReadonlyMap<string, string>, sideByPane: ReadonlyMap<string, string>, agyStarted: ReadonlySet<string>, byFolder: ReadonlyMap<string, string>, icons: ReadonlyMap<string, string>, hidden: ReadonlySet<string>, hiddenWorkspaces: ReadonlySet<string>, unlitTabs: ReadonlySet<string>, groups: readonly import('./workspace-groups.js').WorkspaceGroup[] } | undefined} HerdrView
- *   what herdr showed, the sessions running in its panes, the agy panes before their first message (whose session id is
- *   made up until agy creates a conversation), the workspace of each folder, and each workspace's icon by its id; the
- *   panes hidden from the page's list, and the workspaces, by their ids; the tabs whose lamps are off, by theirs;
- *   undefined: no herdr
  * @typedef {import('./herdr.js').Pane} Pane
  * @typedef {{ found: 'pane', pane: string, working: boolean, column?: 'side' } | { found: 'elsewhere' | 'none' }} AgentPlace — where a
  *   Codex session runs, an agy conversation: in a herdr pane, its agent at work or not; elsewhere — the agent has it
  *   open outside herdr, or in a pane not told apart; none — closed
  * @typedef {{ name: string, value: string }} ShellVariable — set for a command typed into a shell: a name and value
  *   no shell reads otherwise than as written
- * @typedef {{ env: readonly ShellVariable[], shell: 'powershell' | 'posix', endProcess: (pid: number, client?: 'codex') => Promise<boolean> }} Restarting
- *   — how a session is restarted: env — the variables its agent starts again with; shell — the panes' shell, which
- *   sets them its way; endProcess — a process ended, true once it is gone
- * @typedef {{ launcher: 'claude' | 'claude-gpt', at: number }} Launch — a Claude Code session started by the viewer: in
- *   ordinary Claude Code or through GPT, and when, in ms
+ * @typedef {{ env: readonly ShellVariable[], shell: 'powershell' | 'posix', endProcess: (pid: number, program?: string) => Promise<boolean> }} Restarting
+ *   — how a session is restarted: env — the variables Claude Code starts again with; shell — the panes' shell, which
+ *   sets them its way; endProcess — a process ended (end-process.js), true once it is gone
+ */
+
+/**
+ * @typedef {object} HerdrView — what herdr showed, and what the page is told with it
+ * @property {import('./herdr.js').HerdrSnapshot} snapshot
+ * @property {ReadonlyMap<string, string>} sessionByPane
+ * @property {ReadonlyMap<string, string>} sideByPane — the side conversation open beside a pane's session
+ * @property {ReadonlySet<string>} fresh — the panes whose session has no message yet, and an id the viewer made up
+ * @property {ReadonlyMap<string, string>} byFolder — the workspace of each folder
+ * @property {ReadonlyMap<string, string>} icons — by workspace id
+ * @property {ReadonlySet<string>} hidden — the panes hidden from the page's list
+ * @property {ReadonlySet<string>} hiddenWorkspaces — the workspaces hidden from it, by id
+ * @property {ReadonlySet<string>} unlitTabs — the tabs whose lamps are off, by id
+ * @property {readonly import('./workspace-groups.js').WorkspaceGroup[]} groups — those with a workspace open
+ */
+
+/**
+ * An agent in herdr's tabs, as the view needs it. There is one adapter for each agent, and all that is that agent's own is
+ * in it.
+ * @typedef {object} TabAgent
+ * @property {string} name — as herdr names it in a pane
+ * @property {readonly Exclude<import('../public/model/herdr.js').TabStart, 'shell'>[]} launchers — the starts of a new tab
+ *   that start it; an empty list: this viewer cannot
+ * @property {boolean} forks — whether its sessions can be forked; a copy of the tab has a shell otherwise
+ * @property {boolean} titlesTerminal — whether its terminal's title is the conversation's
+ * @property {(panes: readonly Pane[]) => Promise<PanesRun>} look
+ * @property {(session: string) => Promise<boolean>} [hasOpen] - whether it has the session open now, in a pane or not; left
+ *   out by an agent that cannot tell
+ * @property {(asked: StartAsked) => Promise<AgentStart | undefined>} startOf — none: this viewer cannot start it so
+ * @property {(pane: string, session: string) => Promise<boolean>} end — the session's agent ended in its pane, the shell
+ *   there back to take a command
+ */
+
+/**
+ * @typedef {object} PanesRun — what an agent's panes run, each told by its pane's id
+ * @property {ReadonlyMap<string, string>} sessions
+ * @property {ReadonlyMap<string, string>} [fresh] - sessions before their first message, for an agent that gives them no id
+ *   until then: the viewer makes one up. A tab is never resumed by it
+ * @property {ReadonlyMap<string, string>} [sides] - the side conversation open beside a pane's session
+ * @property {ReadonlySet<string>} [working] - the panes at work though herdr has them at rest
+ * @property {ReadonlyMap<string, number>} [done] - those herdr has at rest whose answer is finished, and when, ms
+ * @property {ReadonlyMap<string, boolean>} [throughGpt] - whether Claude Code runs through GPT, where that is known
+ *
+ * @typedef {{ session: string, as: 'resume' | 'fork' }} GoOn — a session an agent goes on with: resumed, or forked into
+ *   a new session of its own
+ * @typedef {object} StartAsked
+ * @property {GoOn | undefined} goOn — none: a new session
+ * @property {TabAgent['launchers'][number] | 'as-it-ran'} launcher — one of the agent's; as it ran: the session's own
+ * @property {readonly ShellVariable[]} variables — to be set ahead of an agent that is started with any
+ * @typedef {{ line: string, started: (pane: string, at: number) => void }} AgentStart — line: what starts the agent, typed
+ *   into a shell; started: to be called once it is typed, at — when, ms
  */
 
 /** A viewer told nothing of restarting: no process of its is ended, so no session restarts. */
@@ -94,212 +134,60 @@ export function createHerdrView({
   listed = async () => [],
   restart = noRestarting,
 }) {
-  /**
-   * A process's pane does not change while it runs: process-info is asked once for each Claude process — by its key
-   * (registry.js): the number goes to another process once it is gone.
-   * @type {Map<string, string>}
-   */
-  const paneByProcess = new Map();
   /** @type {{ count: number, reply: SessionWorkspaces } | undefined} */
   let lastWorkspaces;
-  /**
-   * The session a Claude process goes on from as a fork — a tab duplicated from the page — read off its command line as
-   * its pane is found, by the process's key.
-   * @type {Map<string, string>}
-   */
-  const forkedByProcess = new Map();
-  /**
-   * Claude Code processes in no pane — run in an IDE, a plain terminal: not looked for again on every look at herdr, only
-   * once herdr's Claude panes are other than those looked in — one told for Claude's later, as Claude starts in it.
-   * @type {Map<string, string>} — the Claude panes looked in, by process
-   */
-  const outsideHerdr = new Map();
-  /** New GPT panes not yet associated with a session in Claude Code's registry. @type {Set<string>} */
-  const gptPanes = new Set();
-  /**
-   * The launcher each session the viewer resumed was last started in, and when: it runs there — until it answers again,
-   * which tells it anew.
-   * @type {Map<string, Launch>}
-   */
-  const launches = new Map();
-  /**
-   * When the page started Codex in a pane, ms, by pane id: before its first message Codex's thread names no folder,
-   * and the pane runs the first one made after it started (codex-live.js).
-   * @type {Map<string, number>}
-   */
-  const codexStarts = new Map();
-  /** @type {{ at: number, view: Promise<HerdrView> } | undefined} */
+  /** The last look at herdr; its view: none without herdr. @type {{ at: number, view: Promise<HerdrView | undefined> } | undefined} */
   let latest;
 
-  /**
-   * Which session runs in which pane: the processes of Claude Code's registry, found in herdr's panes.
-   * @param {readonly Pane[]} panes
-   * @returns {Promise<Map<string, string>>} — session ids by pane id
-   */
-  const runningSessions = async (panes) => {
-    const records = [...latestRecords(await readRecords()).values()];
-    const claudePanes = panes.filter((pane) => pane.agent === 'claude');
-    const lookedIn = claudePanes.map((pane) => pane.paneId).join(' ');
-    const unknown = records.filter((record) => !paneByProcess.has(processKey(record)) && outsideHerdr.get(processKey(record)) !== lookedIn);
-    if (unknown.length > 0 && (await findPanes(claudePanes, unknown))) {
-      for (const record of unknown) if (!paneByProcess.has(processKey(record))) outsideHerdr.set(processKey(record), lookedIn);
-    }
-    const shown = new Set(panes.map((pane) => pane.paneId));
-    return new Map(
-      records.flatMap((record) => {
-        const pane = paneByProcess.get(processKey(record));
-        return pane !== undefined && shown.has(pane) ? [/** @type {const} */ ([pane, record.sessionId])] : [];
-      }),
-    );
-  };
+  /** @param {string} pane */
+  const trustFolder = (pane) => void acceptTrust(herdr, pane, trust).catch(() => undefined); // herdr gone meanwhile: nothing to answer
+  const claude = claudeInTabs({ herdr, readRecords, command: claudeCommand, gptCommand: claudeGptCommand, answerOf: claudeModelOf, history: state.history.all, restart, trustFolder });
+  const codex = codexInTabs({ herdr, threads: codexThreads, command: codexCommand, history: state.history.all, restart });
+  const agy = agyInTabs({ herdr, runs: agyRuns, seen: agySeen, command: agyCommand, compact: state.agyCompact, restart, trustFolder });
+  /** @type {readonly TabAgent[]} */
+  const agents = [claude, codex, agy];
+  /** @param {string | undefined} name — as herdr names it; none for a shell, or an agent the viewer knows nothing of */
+  const agentNamed = (name) => agents.find((agent) => agent.name === name);
 
   /**
    * The workspaces of the sessions running now are remembered.
    * @param {import('./herdr.js').HerdrSnapshot} snapshot
    * @param {ReadonlyMap<string, string>} sessionByPane
+   * @param {ReadonlyMap<string, boolean>} throughGpt — by pane; where it is not told, the history keeps what it knew
    */
-  const rememberRunning = async (snapshot, sessionByPane) => {
+  const rememberRunning = async (snapshot, sessionByPane, throughGpt) => {
     const labels = workspaceLabels(snapshot);
     const tabLabels = new Map(snapshot.tabs.map((tab) => [tab.id, tab.label]));
-    const sightings = await Promise.all(snapshot.panes.map(async (pane) => {
+    const running = snapshot.panes.flatMap((pane) => {
       const session = sessionByPane.get(pane.paneId);
       const workspace = labels.get(pane.workspaceId);
       const tab = pane.tabId === undefined ? undefined : tabLabels.get(pane.tabId);
-      if (session === undefined || workspace === undefined) return undefined;
-      // through GPT or not as the launch or the answer tells it; neither telling, the history keeps what it knew
-      const gpt = pane.agent !== 'claude' || claudeGptCommand === undefined ? undefined : gptPanes.delete(pane.paneId) ? true : throughGptNow(await claudeModelOf(session), launches.get(session));
-      return { session, workspace, tab, terminal: pane.terminal, folder: pane.cwd, ...(gpt === undefined ? {} : { claudeGpt: gpt }) };
-    }));
-    await state.history.saw(sightings.filter((sighting) => sighting !== undefined));
+      const gpt = throughGpt.get(pane.paneId);
+      if (session === undefined || workspace === undefined) return [];
+      return [{ session, workspace, tab, terminal: pane.terminal, folder: pane.cwd, ...(gpt === undefined ? {} : { claudeGpt: gpt }) }];
+    });
+    await state.history.saw(running);
   };
 
-  /**
-   * The panes of these processes, among herdr's Claude panes.
-   * @param {readonly Pane[]} claudePanes
-   * @param {readonly import('./registry.js').LiveRecord[]} records
-   * @returns {Promise<boolean>} — whether every pane told its processes: one that did not may hold one of them
-   */
-  const findPanes = async (claudePanes, records) => {
-    let told = true;
-    for (const pane of claudePanes) {
-      const info = await herdr(['pane', 'process-info', '--pane', pane.paneId]);
-      if (!succeeded(info)) told = false;
-      else {
-        for (const record of records.filter((one) => foregroundPids(info.json).includes(one.pid))) {
-          paneByProcess.set(processKey(record), pane.paneId);
-          const parent = forkedFrom(info.json, record.pid);
-          if (parent !== undefined) forkedByProcess.set(processKey(record), parent);
-        }
-      }
-    }
-    return told;
-  };
-
-  /**
-   * The processes herdr told in each agy pane, by pane id: asked once for a pane while they hold an agy run's process —
-   * a pane's process does not change while it runs — and asked again once they hold none: agy not logged its run yet,
-   * quit there, or started anew.
-   * @type {Map<string, readonly number[]>}
-   */
-  const agyProcessesTold = new Map();
-
-  /**
-   * The processes in the agy panes, for agy's runs to be told apart by them (agy-live.js agyPanes).
-   * @param {readonly Pane[]} panes
-   * @param {readonly import('./agy-live.js').AgyRun[]} runs
-   * @returns {Promise<ReadonlyMap<string, readonly number[]>>}
-   */
-  const agyProcessesIn = async (panes, runs) => {
-    const agyOnes = panes.filter((pane) => pane.agent === 'agy');
-    for (const pane of agyProcessesTold.keys()) if (!agyOnes.some((one) => one.paneId === pane)) agyProcessesTold.delete(pane);
-    for (const pane of agyOnes) {
-      const known = agyProcessesTold.get(pane.paneId);
-      if (known !== undefined && runs.some((run) => known.includes(run.serverPid))) continue;
-      const info = await herdr(['pane', 'process-info', '--pane', pane.paneId]);
-      if (!succeeded(info)) continue;
-      agyProcessesTold.set(pane.paneId, foregroundPids(info.json));
-      // herdr's word that agy runs there: the system's list of processes is slow to say so on Windows
-      agySeen(foregroundPrograms(info.json).flatMap(({ pid, program }) => (isAgyProgram(program) ? [pid] : [])));
-    }
-    return agyProcessesTold;
-  };
-
-  /**
-   * What the agy panes run, told apart by their processes.
-   * @param {readonly Pane[]} panes
-   */
-  const agyPanesNow = async (panes) => {
-    const runs = await agyRuns();
-    return agyPanes(panes, runs, await agyProcessesIn(panes, runs));
-  };
-
-  /**
-   * Herdr can report idle while Codex still offers to interrupt a turn. Check the bottom of the terminal
-   * even when scrolled up. A question waiting for the user keeps priority over background work.
-   * @param {import('./herdr.js').HerdrSnapshot} snapshot
-   * @param {ReadonlyMap<string, number>} completed — Codex answer timestamps by pane
-   * @returns {Promise<import('./herdr.js').HerdrSnapshot>}
-   */
-  const withCodexActivity = async (snapshot, completed) => {
-    const candidates = snapshot.panes.filter((pane) => pane.agent === 'codex' && pane.status !== 'working' && pane.status !== 'blocked');
-    const readings = await Promise.all(candidates.map(async (pane) => {
-      const result = await herdr(['pane', 'read', pane.paneId, '--source', 'detection', '--format', 'text']);
-      return result.ok && showsWorking(result.text) ? pane : undefined;
-    }));
-    const working = readings.filter((pane) => pane !== undefined);
-    const done = candidates.filter((pane) => completed.has(pane.paneId));
-    if (working.length === 0 && done.length === 0) return snapshot;
-    /** @param {import('./herdr.js').AgentStatus} status @param {(pane: Pane) => boolean} contains @returns {import('./herdr.js').AgentStatus} */
-    const statusOf = (status, contains) => {
-      if (status === 'blocked' || status === 'working') return status;
-      if (working.some(contains)) return 'working';
-      return done.some(contains) ? 'done' : status;
-    };
-    return {
-      panes: snapshot.panes.map((pane) => {
-        const status = statusOf(pane.status, (one) => one === pane);
-        const completedAt = completed.get(pane.paneId);
-        return status === 'done' && completedAt !== undefined ? { ...pane, status, completedAt } : { ...pane, status };
-      }),
-      tabs: snapshot.tabs.map((tab) => ({ ...tab, status: statusOf(tab.status, (pane) => pane.tabId === tab.id) })),
-      workspaces: snapshot.workspaces.map((workspace) => ({ ...workspace, status: statusOf(workspace.status, (pane) => pane.workspaceId === workspace.id) })),
-    };
-  };
-
-  /** @returns {Promise<HerdrView>} */
+  /** @returns {Promise<HerdrView | undefined>} — none: no herdr */
   const lookAtHerdr = async () => {
     const reply = await herdr(['api', 'snapshot']);
-    const raw = succeeded(reply) ? snapshotOf(reply.json) : undefined;
-    if (raw === undefined) return undefined;
-    const claude = await runningSessions(raw.panes);
-    // Codex's threads are looked at only while a pane runs Codex; agy's runs, while one runs agy
-    // a pane gone forgets when Codex was started in it
-    for (const pane of codexStarts.keys()) if (!raw.panes.some((one) => one.paneId === pane)) codexStarts.delete(pane);
-    const threads = raw.panes.some((pane) => pane.agent === 'codex') ? await codexThreads() : [];
-    const codex = threads.length ? codexPanes(raw.panes, threads, codexStarts, await state.history.all()) : new Map();
-    // a side conversation open — /btw — runs in the pane of the thread it forks
-    const sideByPane = new Map(threads.flatMap((thread) => {
-      const pane = thread.side === undefined ? undefined : [...codex].find(([, id]) => id === thread.side)?.[0];
-      return pane === undefined ? [] : [/** @type {const} */ ([pane, thread.id])];
-    }));
-    const finished = new Map(threads.map((thread) => [thread.id, thread.completedAt]));
-    /** @type {Map<string, number>} */
-    const completed = new Map();
-    for (const [pane, id] of codex) {
-      const at = finished.get(id);
-      if (at !== undefined) completed.set(pane, at);
-    }
-    const snapshot = await withCodexActivity(raw, completed);
-    const agy = snapshot.panes.some((pane) => pane.agent === 'agy') ? await agyPanesNow(snapshot.panes) : { conversations: new Map(), started: new Map() };
-    const sessions = new Map([...claude, ...codex, ...agy.conversations]);
-    // an agy run before its first message shows by its own id, which no tab goes on with: agy makes the conversation
-    await rememberRunning(snapshot, sessions);
-    const sessionByPane = new Map([...sessions, ...agy.started]);
+    const told = succeeded(reply) ? snapshotOf(reply.json) : undefined;
+    if (told === undefined) return undefined;
+    /** @type {PanesRun[]} */
+    const runs = [];
+    for (const agent of agents) runs.push(await agent.look(told.panes));
+    const snapshot = withActivity(told, { working: new Set(runs.flatMap((run) => [...(run.working ?? [])])), done: merged(runs.map((run) => run.done)) });
+    const sessions = merged(runs.map((run) => run.sessions));
+    await rememberRunning(snapshot, sessions, merged(runs.map((run) => run.throughGpt)));
+    const fresh = merged(runs.map((run) => run.fresh));
+    const sessionByPane = new Map([...sessions, ...fresh]);
+    const sideByPane = merged(runs.map((run) => run.sides));
     return {
       snapshot,
       sessionByPane,
       sideByPane,
-      agyStarted: new Set(agy.started.keys()),
+      fresh: new Set(fresh.keys()),
       byFolder: workspaceByFolder(snapshot.panes, workspaceLabels(snapshot)),
       icons: await state.workspaceIcons.iconsOf(snapshot.workspaces.map(({ id, label }) => ({ id, label, folder: workspaceFolder(snapshot, id) }))),
       hidden: stillHidden(snapshot.panes, await state.hiddenPanes.all()),
@@ -321,51 +209,30 @@ export function createHerdrView({
   };
 
   /**
-   * Whether a Claude Code session ran through GPT: as its launch or its last answer tells — neither telling, as the
-   * history does.
-   * @param {string} session
-   * @param {import('./claude-model.js').LastAnswer | undefined} answer
-   * @returns {Promise<boolean>}
-   */
-  const ranThroughGpt = async (session, answer) => throughGptNow(answer, launches.get(session)) ?? (await state.history.all())[session]?.claudeGpt === true;
-
-  /**
-   * Claude Code, Codex or Antigravity CLI in a new tab's shell: its command typed once the shell shows its prompt — what is typed before
-   * it may be lost. Claude Code or Antigravity CLI asked whether to trust the folder the user chose for it is answered
-   * yes, out of the reply's way.
+   * An agent started in a pane's shell.
    * @param {string} pane
-   * @param {Exclude<import('../public/model/herdr.js').TabStart, 'shell'>} agent
-   * @param {GoOn | undefined} goOn — the session it goes on with: resumed, or forked into a new one; none for a new session
-   * @param {string} [ahead] - typed ahead of the command in the same line: the variables it starts with
-   * @param {'as-it-ran' | 'as-asked'} [launcher] - as-it-ran: ordinary Claude Code starts through GPT if the session it
-   *   goes on with ran so; as-asked: it starts in ordinary Claude Code all the same
+   * @param {AgentStart | undefined} start — none: there is nothing to start it with
    * @returns {Promise<boolean>} — whether herdr took the keys
    */
-  const startAgent = async (pane, agent, goOn, ahead = '', launcher = 'as-it-ran') => {
-    const claude = agent === 'claude' || agent === 'claude-gpt';
-    const answer = claude && goOn !== undefined ? await claudeModelOf(goOn.session) : undefined;
-    const gptModel = answer !== undefined && isGptModel(answer.model) ? answer.model : undefined;
-    const gpt = agent === 'claude-gpt' || (agent === 'claude' && launcher === 'as-it-ran' && goOn !== undefined && (await ranThroughGpt(goOn.session, answer)));
-    const startCommand = agent === 'codex' ? codexCommand : agent === 'agy' ? agyCommand : gpt ? claudeGptCommand : claudeCommand;
-    if (startCommand === undefined) return false;
-    for (let look = 0; look < shellLooks; look++) {
-      const screen = await herdr(['pane', 'read', pane, '--source', 'visible', '--format', 'text']);
-      if (screen.ok && screen.text.trim() !== '') break;
-      await delay(shellStepMs);
-    }
-    const goingOn = agent === 'codex' ? codexGoingOn(goOn) : agent === 'agy' ? agyGoingOn(goOn) : claudeGoingOn(goOn);
-    const command = [startCommand, ...goingOn, ...(gpt && gptModel !== undefined ? ['--model', gptModel] : [])];
-    // an agy conversation goes on compacting where it was set to, for this start alone
-    const compactAt = agent === 'agy' && goOn?.as === 'resume' ? await state.agyCompact.get(goOn.session) : undefined;
-    const around = compactAt === undefined ? { before: '', after: '' } : compactingAt(compactAt, restart.shell);
-    const startedAt = Date.now();
-    const started = succeeded(await herdr(['pane', 'send-text', pane, `${ahead}${around.before}${command.join(' ')}${around.after}`])) && succeeded(await herdr(['pane', 'send-keys', pane, 'enter']));
-    if (started && gpt) gptPanes.add(pane);
-    if (started && agent === 'codex') codexStarts.set(pane, startedAt);
-    if (started && claude && goOn?.as === 'resume') launches.set(goOn.session, { launcher: gpt ? 'claude-gpt' : 'claude', at: Date.now() });
-    if (started && (claude || agent === 'agy')) void acceptTrust(herdr, pane, trust).catch(() => undefined); // herdr gone meanwhile: nothing to answer
-    return started;
+  const startIn = async (pane, start) => {
+    const at = start === undefined ? undefined : await paneShell(herdr, pane).run(start.line);
+    if (start === undefined || at === undefined) return false;
+    start.started(pane, at);
+    return true;
   };
+
+  /**
+   * A new session, by the launcher the page asks for.
+   * @param {TabAgent['launchers'][number]} launcher
+   */
+  const newSession = async (launcher) => agents.find((agent) => agent.launchers.includes(launcher))?.startOf({ goOn: undefined, launcher, variables: [] });
+
+  /**
+   * A session gone on with as it ran.
+   * @param {TabAgent | undefined} agent — none: no agent of the viewer's
+   * @param {GoOn} goOn
+   */
+  const goingOn = async (agent, goOn) => agent?.startOf({ goOn, launcher: 'as-it-ran', variables: [] });
 
   /**
    * The emoji leading a tab's or a workspace's name, used now if it was not there before: a name changed alone uses none.
@@ -389,23 +256,6 @@ export function createHerdrView({
     if (fromAt >= 0) await herdr(['tab', 'move', opened, String(fromAt + 1)]);
   };
 
-  /**
-   * Ends what runs in a pane over its shell — leaving the shell there; false if herdr does not tell the shell, nothing
-   * runs over it, or a process did not end.
-   * @param {string} paneId
-   * @param {'codex'} [client]
-   * @returns {Promise<boolean>}
-   */
-  const endOverShell = async (paneId, client) => {
-    const info = await herdr(['pane', 'process-info', '--pane', paneId]);
-    const running = succeeded(info) ? overShell(info.json) : [];
-    if (running.length === 0 || (client === 'codex' && running.length !== 1)) return false;
-    latest = undefined;
-    agyProcessesTold.delete(paneId);
-    for (const pid of running) if (!(await restart.endProcess(pid, client))) return false;
-    return true;
-  };
-
   /** Pages that ask at once, or within refreshMs, share one look at herdr. */
   const currentView = () => {
     const now = performance.now(); // unlike the clock of the computer, it is never set back
@@ -413,17 +263,24 @@ export function createHerdrView({
     return latest.view;
   };
 
+  /**
+   * The panes' titles on the page: the one its terminal has — Claude Code and Codex title theirs by the conversation — but
+   * for an agent that titles none, the title of the conversation the pane runs; none before its first message, or while the
+   * list names none — its tab's name shows then.
+   * @param {HerdrView} view
+   * @param {typeof listed} readSessions — read only for the titles of such panes
+   * @returns {Promise<Map<string, string | undefined>>} — by pane id
+   */
+  const titlesOf = async ({ snapshot, sessionByPane }, readSessions) => {
+    const untitled = snapshot.panes.filter((pane) => agentNamed(pane.agent)?.titlesTerminal === false);
+    const sessions = untitled.some((pane) => sessionByPane.has(pane.paneId)) ? await readSessions() : [];
+    /** @param {Pane} pane */
+    const conversationOf = (pane) => sessions.find(({ id }) => id === sessionByPane.get(pane.paneId));
+    return new Map(snapshot.panes.map((pane) => [pane.paneId, untitled.includes(pane) ? conversationOf(pane)?.title : pane.title]));
+  };
+
   return {
-    /**
-     * The session this one goes on from as a fork of it, while it runs in a pane — a tab duplicated from the page: until
-     * its first new message Claude Code keeps its conversation in that one's transcript alone. None for any other session.
-     * @param {string} sessionId
-     * @returns {Promise<string | undefined>}
-     */
-    async forkedFrom(sessionId) {
-      const record = latestRecords(await readRecords()).get(sessionId);
-      return record === undefined ? undefined : forkedByProcess.get(processKey(record));
-    },
+    forkedFrom: claude.forkedFrom,
     /**
      * @param {readonly ListedSession[]} sessions — the session list
      * @returns {Promise<SessionWorkspaces>}
@@ -471,7 +328,7 @@ export function createHerdrView({
         await herdr(['tab', 'rename', tab, name]);
         await iconUsed(undefined, name);
       }
-      if (start !== 'shell' && !(await startAgent(pane, start, undefined))) return { ok: false, error: 'failed' };
+      if (start !== 'shell' && !(await startIn(pane, await newSession(start)))) return { ok: false, error: 'failed' };
       return { ok: true, target: `#/pane/${pane}` };
     },
     /**
@@ -487,9 +344,10 @@ export function createHerdrView({
       const panes = view?.snapshot.panes.filter((pane) => pane.tabId === tabId) ?? [];
       const source = panes.find((pane) => view?.sessionByPane.has(pane.paneId)) ?? panes[0];
       if (view === undefined || tab === undefined || source === undefined) return { ok: false, error: 'failed' };
-      const forked = forkOf(source, view.sessionByPane.get(source.paneId));
+      const agent = agentNamed(source.agent);
+      const session = agent?.forks === true ? view.sessionByPane.get(source.paneId) : undefined;
       // a session's id is typed into a shell: one that is no id is not
-      if (forked === 'not-an-id') return { ok: false, error: 'failed' };
+      if (session !== undefined && !sessionIdPattern.test(session)) return { ok: false, error: 'failed' };
       const reply = await herdr(['tab', 'create', '--workspace', source.workspaceId, ...(source.cwd === undefined ? [] : ['--cwd', source.cwd])]);
       const pane = succeeded(reply) ? rootPaneOf(reply.json) : undefined;
       if (pane === undefined) return { ok: false, error: 'failed' };
@@ -498,7 +356,7 @@ export function createHerdrView({
       if (created !== undefined) await moveRightAfter(view.snapshot, created, tabId);
       const names = view.snapshot.tabs.filter((known) => known.workspaceId === source.workspaceId).map((known) => known.label);
       if (created !== undefined) await herdr(['tab', 'rename', created, copyName(tab.label, names)]);
-      if (forked !== undefined && !(await startAgent(pane, forked.agent, { session: forked.session, as: 'fork' }))) return { ok: false, error: 'failed' };
+      if (session !== undefined && !(await startIn(pane, await goingOn(agent, { session, as: 'fork' })))) return { ok: false, error: 'failed' };
       return { ok: true, target: `#/pane/${pane}` };
     },
     /**
@@ -521,7 +379,7 @@ export function createHerdrView({
       const pane = succeeded(reply) ? rootPaneOf(reply.json) : undefined;
       if (pane === undefined) return { ok: false, error: 'failed' };
       latest = undefined;
-      if (start !== 'shell' && !(await startAgent(pane, start, undefined))) return { ok: false, error: 'failed' };
+      if (start !== 'shell' && !(await startIn(pane, await newSession(start)))) return { ok: false, error: 'failed' };
       return { ok: true, target: `#/pane/${pane}` };
     },
     /**
@@ -747,11 +605,11 @@ export function createHerdrView({
       return changed(await herdr(['tab', 'focus', tabId]));
     },
     /**
-     * A Claude Code, Codex or Antigravity CLI session restarted where it runs: its process ended — its turn and its background
-     * commands with it — and the agent started again in its tab resuming it; for Claude Code, the variables given
-     * (--restart-env) set ahead of it, or none, and in the launcher it ran in, or in the one asked — ordinary Claude
-     * Code, or Claude Code through GPT; for agy before its first message, started anew with no conversation id yet. A
-     * session running in no herdr tab, or whose process did not end, is not: nothing is typed over an agent still there.
+     * A session restarted where it runs: its agent ended — its turn and its background commands with it — and started
+     * again in its tab, resuming it; one before its first message starts anew, with no conversation to go on with yet.
+     * Claude Code starts with the variables given (--restart-env) set ahead of it, or none, and in the launcher it ran in,
+     * or in the one asked. A session running in no herdr tab, one the viewer has nothing to start with, or whose agent did
+     * not end, is not restarted: nothing is typed over an agent still there.
      * @param {string} sessionId
      * @param {'given' | 'none'} variables — those given set ahead of Claude Code, or none: a plain restart
      * @param {import('../public/model/herdr.js').RestartLauncher} launcher
@@ -759,47 +617,25 @@ export function createHerdrView({
      */
     async restart(sessionId, variables, launcher) {
       const view = await lookAtHerdr();
-      const pane = view?.snapshot.panes.find((one) => (one.agent === 'claude' || one.agent === 'codex' || one.agent === 'agy') && view.sessionByPane.get(one.paneId) === sessionId);
+      const pane = view?.snapshot.panes.find((one) => view.sessionByPane.get(one.paneId) === sessionId);
+      const agent = agentNamed(pane?.agent);
       // a session's id is typed into a shell: one that is no id is not
-      if (view === undefined || pane === undefined || !sessionIdPattern.test(sessionId)) return { ok: false, error: 'failed' };
-      if (pane.agent === 'codex') {
-        if (launcher !== 'as-it-ran' || !(await endOverShell(pane.paneId, 'codex'))) return { ok: false, error: 'failed' };
-        // A launcher may still own the terminal while its Codex client is exiting.
-        for (let look = 0; look < shellLooks; look++) {
-          await delay(shellStepMs);
-          const info = await herdr(['pane', 'process-info', '--pane', pane.paneId]);
-          if (!succeeded(info)) break;
-          if (!shellAtPrompt(info.json)) continue;
-          if (await startAgent(pane.paneId, 'codex', { session: sessionId, as: 'resume' })) return { ok: true };
-          break;
-        }
-        return { ok: false, error: 'failed' };
-      }
-      if (pane.agent === 'agy') {
-        if (agyCommand === undefined || launcher !== 'as-it-ran') return { ok: false, error: 'failed' };
-        if (!(await endOverShell(pane.paneId))) return { ok: false, error: 'failed' };
-        // Give the pane's shell a moment to take input again.
-        await delay(shellStepMs);
-        const started = await startAgent(pane.paneId, 'agy', view.agyStarted.has(pane.paneId) ? undefined : { session: sessionId, as: 'resume' });
-        return started ? { ok: true } : { ok: false, error: 'failed' };
-      }
-      const record = latestRecords(await readRecords()).get(sessionId);
-      if (record === undefined) return { ok: false, error: 'failed' };
-      // a session the viewer has no command to start again stays as it is
-      const gpt = launcher === 'claude-gpt' || (launcher === 'as-it-ran' && (await ranThroughGpt(sessionId, await claudeModelOf(sessionId))));
-      if (gpt && claudeGptCommand === undefined) return { ok: false, error: 'failed' };
-      if (!(await restart.endProcess(record.pid))) return { ok: false, error: 'failed' };
+      if (view === undefined || pane === undefined || agent === undefined || !sessionIdPattern.test(sessionId)) return { ok: false, error: 'failed' };
+      if (launcher !== 'as-it-ran' && !agent.launchers.includes(launcher)) return { ok: false, error: 'failed' };
+      const start = await agent.startOf({
+        goOn: view.fresh.has(pane.paneId) ? undefined : { session: sessionId, as: 'resume' },
+        launcher,
+        variables: variables === 'given' ? restart.env : [],
+      });
+      if (start === undefined) return { ok: false, error: 'failed' };
+      const started = (await agent.end(pane.paneId, sessionId)) && (await startIn(pane.paneId, start));
       latest = undefined;
-      // the shell is back once Claude Code is gone: what is typed meanwhile waits for it
-      await delay(shellStepMs);
-      const ahead = shellVariables(variables === 'given' ? restart.env : [], restart.shell);
-      const started = await startAgent(pane.paneId, launcher === 'claude-gpt' ? 'claude-gpt' : 'claude', { session: sessionId, as: 'resume' }, ahead, launcher === 'as-it-ran' ? 'as-it-ran' : 'as-asked');
       return started ? { ok: true } : { ok: false, error: 'failed' };
     },
     /**
-     * A session's agent quit to its tab's shell: what runs over the shell — Claude Code, Codex, or Antigravity CLI —
-     * ends, its turn and its background commands with it; the tab stays, at its shell's prompt. A session in no herdr
-     * tab, or a pane whose shell herdr does not tell, is not touched.
+     * A session's agent quit to its tab's shell: what runs over the shell ends, its turn and its background commands with
+     * it; the tab stays, at its shell's prompt. A session in no herdr tab, or a pane whose shell herdr does not tell, is
+     * not touched.
      * @param {string} sessionId
      * @returns {Promise<import('../public/model/herdr.js').TabChange>}
      */
@@ -807,7 +643,9 @@ export function createHerdrView({
       const view = await currentView();
       const pane = view?.snapshot.panes.find((one) => view.sessionByPane.get(one.paneId) === sessionId);
       if (pane === undefined) return { ok: false, error: 'failed' };
-      return (await endOverShell(pane.paneId)) ? { ok: true } : { ok: false, error: 'failed' };
+      const ended = await paneShell(herdr, pane.paneId).clear(restart.endProcess);
+      latest = undefined;
+      return ended ? { ok: true } : { ok: false, error: 'failed' };
     },
     /**
      * A closed session opened again where it ran: a new tab of its workspace — the workspace opened again if it is gone,
@@ -834,7 +672,7 @@ export function createHerdrView({
       // a tab nobody named went by its number, which the new tab has a new one of; one still open — another conversation
       // going on in it — is copied
       if (tab !== undefined && place?.tab !== undefined && !/^\d+$/.test(place.tab)) await herdr(['tab', 'rename', tab, names.includes(place.tab) ? copyName(place.tab, names) : place.tab]);
-      if (!(await startAgent(pane, agent, { session: sessionId, as: 'resume' }))) return { ok: false, error: 'failed' };
+      if (!(await startIn(pane, await goingOn(agentNamed(agent), { session: sessionId, as: 'resume' })))) return { ok: false, error: 'failed' };
       return { ok: true, target: `#/${sessionId}` };
     },
     /**
@@ -860,15 +698,12 @@ export function createHerdrView({
       if (next.kind === 'running' || next.kind === 'none') return { ok: false, error: 'failed' };
       const session = next.session;
       // a session's id is typed into a shell: one that is no id is not
-      if (!sessionIdPattern.test(session) || latestRecords(await readRecords()).has(session)) return { ok: false, error: 'failed' };
-      if ((await agyRuns()).some((run) => run.conversation === session)) return { ok: false, error: 'failed' };
-      for (const one of panes) {
-        const info = await herdr(['pane', 'process-info', '--pane', one.paneId]);
-        if (!succeeded(info) || !shellAtPrompt(info.json)) return { ok: false, error: 'failed' };
-      }
+      if (!sessionIdPattern.test(session)) return { ok: false, error: 'failed' };
+      for (const agent of agents) if (await agent.hasOpen?.(session)) return { ok: false, error: 'failed' };
+      for (const one of panes) if ((await paneShell(herdr, one.paneId).isAtPrompt()) !== true) return { ok: false, error: 'failed' };
       latest = undefined;
-      const agent = sessions.find((listed) => listed.id === session)?.agent ?? 'claude';
-      return (await startAgent(pane.paneId, agent, { session, as: 'resume' })) ? { ok: true } : { ok: false, error: 'failed' };
+      const whose = sessions.find((listed) => listed.id === session)?.agent ?? 'claude';
+      return (await startIn(pane.paneId, await goingOn(agentNamed(whose), { session, as: 'resume' }))) ? { ok: true } : { ok: false, error: 'failed' };
     },
     /**
      * Where the sessions ran in herdr, the ones closed since included. An open session's place leaves out when it was
@@ -888,8 +723,8 @@ export function createHerdrView({
      */
     async codexPlace(sessionId, scope = 'all') {
       const view = await currentView();
-      const pane = view?.snapshot.panes.find((one) => one.agent === 'codex' && view.sessionByPane.get(one.paneId) === sessionId);
-      if (pane !== undefined) return { found: 'pane', pane: pane.paneId, working: pane.status === 'working' };
+      const place = placeIn(view, codex, sessionId);
+      if (place !== undefined) return place;
       // a side conversation: in its thread's pane, the right column
       const beside = view?.snapshot.panes.find((one) => view.sideByPane.get(one.paneId) === sessionId);
       if (beside !== undefined) return { found: 'pane', pane: beside.paneId, working: beside.status === 'working', column: 'side' };
@@ -913,28 +748,23 @@ export function createHerdrView({
      * @returns {Promise<AgentPlace>}
      */
     async agyPlace(sessionId) {
-      const view = await currentView();
-      const pane = view?.snapshot.panes.find((one) => one.agent === 'agy' && view.sessionByPane.get(one.paneId) === sessionId);
-      if (pane !== undefined) return { found: 'pane', pane: pane.paneId, working: pane.status === 'working' };
-      return (await agyRuns()).some((run) => run.conversation === sessionId) ? { found: 'elsewhere' } : { found: 'none' };
+      return placeIn(await currentView(), agy, sessionId) ?? { found: (await agy.hasOpen?.(sessionId)) === true ? 'elsewhere' : 'none' };
     },
     /** @returns {Promise<import('../public/model/herdr.js').HerdrLayout>} */
     async layout(readSessions = listed) {
       const view = await currentView();
-      /** @type {{ agy?: true }} */
-      const agy = agyCommand === undefined ? {} : { agy: true };
       if (view === undefined) return { herdr: false, workspaces: [] };
-      const conversations = new Set(view.snapshot.panes.filter((pane) => pane.agent === 'agy')
-        .map((pane) => view.sessionByPane.get(pane.paneId)).filter((id) => id !== undefined));
-      /** @type {Map<string, string>} */
-      const titles = new Map();
-      if (conversations.size > 0) {
-        for (const { id, title } of await readSessions()) {
-          if (title !== undefined && conversations.has(id)) titles.set(id, title);
-        }
-      }
+      const titles = await titlesOf(view, readSessions);
       const recent = await state.recentIcons.all();
-      return { herdr: true, ...(claudeGptCommand === undefined ? {} : { claudeGpt: /** @type {const} */ (true) }), ...agy, ...(restart.env.length === 0 ? {} : { restartEnv: restart.env.map(({ name, value }) => `${name}=${value}`) }), ...(recent.length === 0 ? {} : { recentIcons: recent }), ...(view.groups.length === 0 ? {} : { groups: view.groups.map((group) => group.name) }), workspaces: layoutOf(view.snapshot, { groups: view.groups, sessionByPane: view.sessionByPane, sideByPane: view.sideByPane, icons: view.icons, hidden: view.hidden, hiddenWorkspaces: view.hiddenWorkspaces, unlitTabs: view.unlitTabs, titles }) };
+      return {
+        herdr: true,
+        ...(claude.launchers.includes('claude-gpt') ? { claudeGpt: true } : {}),
+        ...(agy.launchers.includes('agy') ? { agy: true } : {}),
+        ...(restart.env.length === 0 ? {} : { restartEnv: restart.env.map(({ name, value }) => `${name}=${value}`) }),
+        ...(recent.length === 0 ? {} : { recentIcons: recent }),
+        ...(view.groups.length === 0 ? {} : { groups: view.groups.map((group) => group.name) }),
+        workspaces: layoutOf(view, titles),
+      };
     },
   };
 }
@@ -977,21 +807,52 @@ function sameWorkspaces(previous, sessions, labelOf, iconByLabel) {
   return count === previous.count;
 }
 
-/** @param {string | undefined} model @returns {boolean} */
-function isGptModel(model) {
-  return model !== undefined && /^gpt-[a-z0-9.-]+(?:\[1m\])?$/.test(model);
+/**
+ * The pane an agent runs a session in; none when it runs it in no pane told apart.
+ * @param {HerdrView | undefined} view
+ * @param {TabAgent} agent
+ * @param {string} sessionId
+ * @returns {AgentPlace | undefined}
+ */
+function placeIn(view, agent, sessionId) {
+  const pane = view?.snapshot.panes.find((one) => one.agent === agent.name && view.sessionByPane.get(one.paneId) === sessionId);
+  return pane === undefined ? undefined : { found: 'pane', pane: pane.paneId, working: pane.status === 'working' };
 }
 
 /**
- * Whether a Claude Code session runs through GPT now: as the viewer last started it — unless it has answered since —
- * else as its last answer came; unknown while neither tells.
- * @param {import('./claude-model.js').LastAnswer | undefined} answer
- * @param {Launch | undefined} launch
- * @returns {boolean | undefined}
+ * What several maps hold, as one; a later one's words on a key stand.
+ * @template T
+ * @param {readonly (ReadonlyMap<string, T> | undefined)[]} maps
+ * @returns {Map<string, T>}
  */
-function throughGptNow(answer, launch) {
-  if (launch !== undefined && (answer === undefined || answer.at < launch.at)) return launch.launcher === 'claude-gpt';
-  return answer === undefined ? undefined : isGptModel(answer.model);
+function merged(maps) {
+  return new Map(maps.flatMap((map) => [...(map ?? [])]));
+}
+
+/**
+ * herdr's snapshot with what it has at rest as its agent has it — at work, or done — the pane, its tab and its workspace. A
+ * question waiting for the user keeps priority over background work.
+ * @param {import('./herdr.js').HerdrSnapshot} snapshot
+ * @param {{ working: ReadonlySet<string>, done: ReadonlyMap<string, number> }} activity — by pane; done: when, ms
+ * @returns {import('./herdr.js').HerdrSnapshot}
+ */
+function withActivity(snapshot, { working, done }) {
+  if (working.size === 0 && done.size === 0) return snapshot;
+  /** @param {import('./herdr.js').AgentStatus} status @param {readonly Pane[]} panes @returns {import('./herdr.js').AgentStatus} */
+  const statusOf = (status, panes) => {
+    if (status === 'blocked' || status === 'working') return status;
+    if (panes.some((pane) => working.has(pane.paneId))) return 'working';
+    return panes.some((pane) => done.has(pane.paneId)) ? 'done' : status;
+  };
+  return {
+    panes: snapshot.panes.map((pane) => {
+      const status = statusOf(pane.status, [pane]);
+      const completedAt = done.get(pane.paneId);
+      return status === 'done' && completedAt !== undefined ? { ...pane, status, completedAt } : { ...pane, status };
+    }),
+    tabs: snapshot.tabs.map((tab) => ({ ...tab, status: statusOf(tab.status, snapshot.panes.filter((pane) => pane.tabId === tab.id)) })),
+    workspaces: snapshot.workspaces.map((workspace) => ({ ...workspace, status: statusOf(workspace.status, snapshot.panes.filter((pane) => pane.workspaceId === workspace.id)) })),
+  };
 }
 
 /**
@@ -1031,15 +892,12 @@ function groupedIn(groups, workspaceId) {
 /**
  * herdr's workspaces and tabs in its own order — the workspaces by their numbers, the tabs as herdr lists them: a tab
  * keeps the number it was opened with when it is moved — with the panes in each tab.
- * @param {import('./herdr.js').HerdrSnapshot} snapshot
- * @param {{ sessionByPane: ReadonlyMap<string, string>, sideByPane: ReadonlyMap<string, string>, icons: ReadonlyMap<string, string>, hidden: ReadonlySet<string>, hiddenWorkspaces: ReadonlySet<string>, unlitTabs: ReadonlySet<string>, titles: ReadonlyMap<string, string>, groups: readonly import('./workspace-groups.js').WorkspaceGroup[] }} shown
- *   sideByPane — the side conversation open beside a Codex pane's thread, by the pane's id;
- *   icons — by workspace id; hidden — the panes hidden from the page's list; hiddenWorkspaces — the workspaces hidden
- *   from it, by id; unlitTabs — the tabs whose lamps are off, by id; titles — the sessions' titles, by their ids;
- *   groups — the workspaces' groups
+ * @param {HerdrView} view
+ * @param {ReadonlyMap<string, string | undefined>} titles — the panes', by id
  * @returns {import('../public/model/herdr.js').HerdrWorkspace[]}
  */
-function layoutOf(snapshot, { sessionByPane, sideByPane, icons, hidden, hiddenWorkspaces, unlitTabs, titles, groups }) {
+function layoutOf(view, titles) {
+  const { snapshot, icons, hiddenWorkspaces, unlitTabs, groups } = view;
   const byNumber = (/** @type {{ number: number }} */ a, /** @type {{ number: number }} */ b) => a.number - b.number;
   return [...snapshot.workspaces].sort(byNumber).map((workspace) => ({
     id: workspace.id,
@@ -1062,35 +920,35 @@ function layoutOf(snapshot, { sessionByPane, sideByPane, icons, hidden, hiddenWo
           status: tab.status,
           ...(folder === undefined ? {} : { folder }),
           ...(unlitTabs.has(tab.id) ? { lamps: 'off' } : {}),
-          panes: panes.map((pane, index) => ({ id: pane.paneId, ...(index > 0 && pane.cwd !== undefined ? { folder: pane.cwd } : {}), agent: pane.agent, status: pane.status, title: paneTitle(pane, sessionByPane.get(pane.paneId), titles), session: sessionByPane.get(pane.paneId), size: pane.size, activity: pane.activity, ...(pane.completedAt === undefined ? {} : { completedAt: pane.completedAt }), ...(hidden.has(pane.paneId) ? { hidden: true } : {}), ...sideBeside(sideByPane, pane.paneId) })),
+          // the first pane's folder is told as its tab's
+          panes: panes.map((pane, index) => shownPane(view, pane, { title: titles.get(pane.paneId), folder: index === 0 ? undefined : pane.cwd })),
         };
       }),
   }));
 }
 
 /**
- * The side conversation open beside a pane's thread, for its pane on the page.
- * @param {ReadonlyMap<string, string>} sideByPane
- * @param {string} pane
- * @returns {{ side?: string }}
- */
-function sideBeside(sideByPane, pane) {
-  const side = sideByPane.get(pane);
-  return side === undefined ? {} : { side };
-}
-
-/**
- * A pane's title on the page: the one its terminal has — Claude Code and Codex title theirs by the conversation — but an
- * agy pane's, the title of the conversation it runs: agy titles no terminal, and what its pane's title holds is its
- * shell's, a program's path; none before its first message, or while the list names none — its tab's name shows then.
+ * A pane as the page is told of it.
+ * @param {HerdrView} view
  * @param {Pane} pane
- * @param {string | undefined} session — the one it runs
- * @param {ReadonlyMap<string, string>} titles — the sessions' titles, by their ids
- * @returns {string | undefined}
+ * @param {{ title: string | undefined, folder: string | undefined }} told
+ * @returns {import('../public/model/herdr.js').HerdrPane}
  */
-function paneTitle(pane, session, titles) {
-  if (pane.agent !== 'agy') return pane.title;
-  return session === undefined ? undefined : titles.get(session);
+function shownPane({ sessionByPane, sideByPane, hidden }, pane, { title, folder }) {
+  const side = sideByPane.get(pane.paneId);
+  return {
+    id: pane.paneId,
+    ...(folder === undefined ? {} : { folder }),
+    agent: pane.agent,
+    status: pane.status,
+    title,
+    session: sessionByPane.get(pane.paneId),
+    size: pane.size,
+    activity: pane.activity,
+    ...(pane.completedAt === undefined ? {} : { completedAt: pane.completedAt }),
+    ...(hidden.has(pane.paneId) ? { hidden: true } : {}),
+    ...(side === undefined ? {} : { side }),
+  };
 }
 
 /**
@@ -1143,9 +1001,6 @@ function workspaceByFolder(panes, labels) {
   return new Map([...byFolder].flatMap(([folder, found]) => (found.size === 1 ? [...found].map((label) => /** @type {const} */ ([folder, label])) : [])));
 }
 
-/** A new tab's shell shows its prompt within a few seconds. */
-const shellStepMs = 150;
-const shellLooks = 30;
 
 /**
  * The pane a new tab opened with, as herdr's tab.create tells it.
@@ -1215,80 +1070,8 @@ function folderName(folder) {
   return folder.split(/[\\/]/).filter((part) => part !== '').at(-1);
 }
 
-/**
- * @typedef {{ session: string, as: 'resume' | 'fork' }} GoOn — a session an agent goes on with: resumed, or forked into
- *   a new session of its own
- */
-
-/**
- * Variables set ahead of a command typed into a shell, as the shell sets them: PowerShell's for the rest of the shell's
- * life, a POSIX shell's for the command alone.
- * @param {readonly ShellVariable[]} env
- * @param {'powershell' | 'posix'} shell
- * @returns {string}
- */
-function shellVariables(env, shell) {
-  return env.map(({ name, value }) => (shell === 'powershell' ? `$env:${name}='${value}'; ` : `${name}=${value} `)).join('');
-}
-
-/** The variable agy reads where to compact a conversation at (agy 1.5.15). */
-const agyCompactVariable = 'AGY_CLI_AUTO_COMPACT_OVERRIDE';
-
-/**
- * What goes around agy's command for it to compact at a threshold, for that start alone: in a POSIX shell the variable
- * ahead of the command; in PowerShell set ahead and taken away once agy is done — the tab's shell left as it was.
- * @param {string} at — a threshold (public/model/agy-compact.js): nothing a shell reads otherwise than as written
- * @param {'powershell' | 'posix'} shell
- * @returns {{ before: string, after: string }}
- */
-function compactingAt(at, shell) {
-  return shell === 'powershell' ? { before: `$env:${agyCompactVariable}='${at}'; `, after: `; Remove-Item Env:${agyCompactVariable}` } : { before: `${agyCompactVariable}=${at} `, after: '' };
-}
-
-/**
- * What follows Claude Code's command to go on with a session.
- * @param {GoOn | undefined} goOn
- * @returns {string[]}
- */
-function claudeGoingOn(goOn) {
-  if (goOn === undefined) return [];
-  return goOn.as === 'resume' ? ['--resume', goOn.session] : ['--resume', goOn.session, '--fork-session'];
-}
-
-/**
- * What follows Codex's command to go on with a thread.
- * @param {GoOn | undefined} goOn
- * @returns {string[]}
- */
-function codexGoingOn(goOn) {
-  if (goOn === undefined) return [];
-  return goOn.as === 'resume' ? ['resume', goOn.session] : ['fork', goOn.session];
-}
-
-/**
- * What follows Antigravity CLI's command to go on with a conversation: agy goes on with it by its id; it makes no copy of
- * one, and a copy goes on with it as well.
- * @param {GoOn | undefined} goOn
- * @returns {string[]}
- */
-function agyGoingOn(goOn) {
-  return goOn === undefined ? [] : ['--conversation', goOn.session];
-}
-
 /** A session's id, as Claude Code, Codex and Antigravity CLI make them. */
 const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/**
- * What a copy of a pane forks: the session its agent runs — none for a shell; not-an-id for a session whose id is not
- * one, as it would be typed into a shell.
- * @param {import('./herdr.js').Pane} pane
- * @param {string | undefined} session
- * @returns {{ agent: import('../public/model/composer.js').Agent, session: string } | 'not-an-id' | undefined}
- */
-function forkOf(pane, session) {
-  if (session === undefined || (pane.agent !== 'claude' && pane.agent !== 'codex')) return undefined;
-  return sessionIdPattern.test(session) ? { agent: pane.agent, session } : 'not-an-id';
-}
 
 /**
  * The name of a tab's copy: "<its name>::<n>", n the first number the workspace's tabs leave free; a copy of a copy is

@@ -875,6 +875,26 @@ test('createTab_Should_OpenTabRightAfterOne_And_StartClaudeWithItsCommand', asyn
   );
 });
 
+// What is typed into a new tab before its shell shows its prompt may be lost: the command waits for it
+test('createTab_Should_TypeItsCommand_OnceTheShellShowsItsPrompt', async () => {
+  const herdr = tabsHerdr({ screens: ['', '', 'PS D:\\shop> '] });
+  /** @type {string[]} */
+  const order = [];
+  const view = await tabsView({
+    ...herdr,
+    run: async (args) => {
+      const reply = await herdr.run(args);
+      if (args[1] === 'read') order.push(reply.ok ? reply.text : 'unread');
+      if (args[1] === 'send-text') order.push('typed');
+      return reply;
+    },
+  });
+
+  await view.createTab('w2:t1', 'codex', undefined, undefined);
+
+  assert.deepEqual(order, ['', '', 'PS D:\\shop> ', 'typed']);
+});
+
 // A new tab asked for in a folder of its own opens there — spaces around it dropped, ~ for the home folder; a folder
 // that is not there opens nothing
 test('createTab_Should_OpenTabInFolderAskedFor_AndRefuseOneNotThere', async () => {
@@ -1638,6 +1658,76 @@ test('restart_Should_LeaveSessionRunning_When_ViewerCannotStartItThroughGpt', as
   const outcomes = [await view.restart(running, 'none', 'claude-gpt'), await view.restart(running, 'none', 'as-it-ran')];
 
   assert.deepEqual({ outcomes, ended, typed: herdr.changes }, { outcomes: [{ ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [], typed: [] });
+});
+
+/**
+ * A tab where Claude Code runs the session — or the agent told — until it is ended, and a view of it, asked anew each time.
+ * @param {{ pane?: Partial<FakePane>, herdr?: (run: ReturnType<typeof fakeHerdr>) => ReturnType<typeof fakeHerdr> }} [tab] - herdr:
+ *   changes what herdr answers
+ * @param {Partial<Parameters<typeof createHerdrView>[0]>} [deps]
+ */
+function runningTab({ pane = {}, herdr: change = (run) => run } = {}, deps = {}) {
+  const shellPid = 7;
+  /** @type {FakePane} */
+  const only = { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'claude', pid: 101, shell_pid: shellPid, ...pane };
+  const panes = [only];
+  const herdr = tabsHerdr({ panes });
+  /** The processes ended, with the program told. @type {string[]} */
+  const ended = [];
+  /** @type {import('../server/herdr-view.js').Restarting} */
+  const restart = {
+    env: [],
+    shell: 'posix',
+    async endProcess(pid, program) {
+      ended.push(program === undefined ? String(pid) : `${pid} ${program}`);
+      only.pid = shellPid;
+      return true;
+    },
+  };
+  const view = viewOf({ herdr: change(herdr.run), records: [runningRecord], trust: { looks: 1, stepMs: 1 }, restart, ...deps });
+  return { view, panes, ended, typed: () => herdr.changes.filter((one) => one.startsWith('pane send-text')), changes: herdr.changes };
+}
+/** A Codex thread running in the tab's folder. */
+const codexThread = { id: '01a13634-a2b7-7c90-ae35-9f11f984db97', cwd: 'D:/shop', name: undefined, activeAt: 1 };
+
+// Codex is ended by its own program's name — on Windows npm's launcher is in front of it — and only when nothing else runs
+// over the shell: what that is, nobody asked to end
+test('restart_Should_EndCodexAlone_ByItsProgramsName', async () => {
+  const deps = { codexThreads: async () => [codexThread] };
+  const alone = runningTab({ pane: { agent: 'codex' } }, deps);
+  const twoRunning = { ok: /** @type {const} */ (true), json: { result: { process_info: { shell_pid: 7, foreground_processes: [{ pid: 101 }, { pid: 102 }] } } }, text: '' };
+  const beside = runningTab({ pane: { agent: 'codex' }, herdr: (run) => async (args) => (args[1] === 'process-info' ? twoRunning : run(args)) }, deps);
+
+  const outcomes = [await alone.view.restart(codexThread.id, 'given', 'as-it-ran'), await beside.view.restart(codexThread.id, 'given', 'as-it-ran')];
+
+  assert.deepEqual(
+    { outcomes, ended: [alone.ended, beside.ended], typed: [alone.typed(), beside.typed()] },
+    { outcomes: [{ ok: true }, { ok: false, error: 'failed' }], ended: [['101 codex'], []], typed: [[`pane send-text w2:p1 codex resume ${codexThread.id}`], []] },
+  );
+});
+
+// A session's id is typed into a shell: one that is no id — a record nobody but Claude Code should write — is not, nor is the
+// session told restarted when herdr took no keys
+test('restart_Should_TypeNoIdThatIsNone_AndTellKeysRefused', async () => {
+  const strange = 'x; rm -rf ~';
+  const odd = runningTab({}, { readRecords: async () => [{ ...runningRecord, sessionId: strange }] });
+  const refused = runningTab({ herdr: (run) => async (args) => (args[1]?.startsWith('send-') ? { ok: false, error: 'pane_not_found', missing: false } : run(args)) });
+
+  const outcomes = [await odd.view.restart(strange, 'given', 'as-it-ran'), await refused.view.restart(running, 'given', 'as-it-ran')];
+
+  assert.deepEqual({ outcomes, ended: odd.ended, typed: odd.typed() }, { outcomes: [{ ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [], typed: [] });
+});
+
+// Once a session is quit the page is told so at its next look, though pages share a look at herdr for a while
+test('exit_Should_BeSeenAtTheNextLook', async () => {
+  const { view, panes } = runningTab({}, { refreshMs: 60_000 });
+  const session = async () => (await view.layout()).workspaces[0]?.tabs[0]?.panes[0]?.session;
+  const before = await session();
+
+  await view.exit(running);
+  panes.splice(0, 1);
+
+  assert.deepEqual([before, await session()], [running, undefined]);
 });
 
 // A tab with nothing running in it — its shell at its prompt, as herdr brings tabs back after a restart of the computer

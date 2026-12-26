@@ -15,8 +15,14 @@ import { stopByEsc } from './stop.js';
  */
 
 /**
- * @param {{ herdr: import('./composer.js').RunHerdr, placeOf: (sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>, queuedMode?: (() => Promise<QueuedMode>) | undefined }} deps
- *   placeOf — where agy runs a conversation
+ * @typedef {object} AgyPanesDeps
+ * @property {import('./composer.js').RunHerdr} herdr
+ * @property {(sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>} placeOf — where agy runs a conversation
+ * @property {(() => Promise<QueuedMode>) | undefined} [queuedMode] - agy's own default, unless told
+ */
+
+/**
+ * @param {AgyPanesDeps} deps
  * @returns {import('./composer.js').ComposedAgent}
  */
 export function agyInPanes({ herdr, placeOf, queuedMode = async () => 'queue' }) {
