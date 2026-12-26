@@ -19,7 +19,7 @@ import { openViewerState } from '../server/viewer-state.js';
 import { createPromptFiles } from '../server/prompt-files.js';
 import { createComposer } from '../server/composer.js';
 import { latestRecords, readSessionRecords, runningRecords, startedSessions } from '../server/registry.js';
-import { createHerdrRunner, herdrTurnedOff, paneIoOf, pasteAsTyped, readSavedHerdr, resolveHerdr, saveHerdr } from '../server/herdr.js';
+import { createHerdrRunner, findHerdr, herdrTurnedOff, paneIoOf, pasteAsTyped } from '../server/herdr.js';
 import { createHerdrSocket, socketRunner } from '../server/herdr-socket.js';
 import { createHerdrView } from '../server/herdr-view.js';
 import { createCodexThreads, lockHeld } from '../server/codex-live.js';
@@ -57,9 +57,9 @@ export function chooseStateDir(home, hasFolder) {
 
 /**
  * The folder with the viewer's settings and logs. It holds what the viewer keeps over its restarts (viewer-state.js), the
- * remembered herdr (herdr.json), the desks chosen (desks.json), the images attached to prompts (uploads/), the log of the
- * background server (server.log), and what statuslines drop in, as the README tells: the account's usage (rate-limits.json)
- * and what Antigravity CLI gave its own last (agy-statusline.json).
+ * desks chosen (desks.json), the images attached to prompts (uploads/), the log of the background server (server.log), and
+ * what statuslines drop in, as the README tells: the account's usage (rate-limits.json) and what Antigravity CLI gave its
+ * own last (agy-statusline.json).
  */
 export const stateDir = chooseStateDir(homedir(), existsSync);
 
@@ -106,7 +106,7 @@ const claudeEndPace = { waitMs: 10_000, stepMs: 100 };
 export async function serve({ port, about, power, palette, publicAddresses, herdr, claudeCommand, claudeGptCommand, chatgptUsageFile, codexCommand, agyCommand, restartEnv, editor, vscode, csharpServer }) {
   await mkdir(stateDir, { recursive: true });
   const state = openViewerState(stateDir);
-  const { run, via, note } = await herdrToUse(herdr);
+  const { run, via, note } = await herdrToUse(herdr, state.savedHerdr);
   const claude = claudeDir(process.env);
   // a record left behind by a Claude Code ended with the computer, or killed, is no session open
   const bootedAt = Date.now() - uptime() * 1000;
@@ -302,14 +302,13 @@ async function everySummary(index) {
 /**
  * The herdr the viewer types prompts and finds workspaces through, and the log line about it.
  * @param {'on' | 'off'} use
+ * @param {import('../server/viewer-state.js').ViewerState['savedHerdr']} saved
  * @returns {Promise<{ run: import('../server/composer.js').RunHerdr, via: 'socket' | 'program', note: string }>} — via: how
  *   herdr is reached: its socket, when known — a millisecond or two a call — or its program, a tenth of a second
  */
-async function herdrToUse(use) {
+async function herdrToUse(use, saved) {
   if (use === 'off') return { run: herdrTurnedOff, via: 'program', note: 'herdr: off (--no-herdr) — the viewer only reads sessions.' };
-  const herdrFile = join(stateDir, 'herdr.json');
-  const herdr = resolveHerdr(process.env, await readSavedHerdr(herdrFile));
-  if (herdr.source === 'env' && herdr.socketPath !== undefined) await saveHerdr(herdrFile, { binPath: herdr.bin, socketPath: herdr.socketPath });
+  const herdr = await findHerdr(process.env, saved);
   // the program pastes nothing: without the socket a text to paste goes in typed
   const program = pasteAsTyped(createHerdrRunner(herdr));
   const note = `herdr: ${herdr.bin} — ${herdrSources[herdr.source]}. Without herdr the viewer only reads sessions.`;

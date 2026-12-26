@@ -7,14 +7,15 @@
 // Which desk is chosen for what is kept on this computer: { workspaces: { <label>: <desk> }, folders: { <folder>: <desk> },
 // recent: [<desk>, …] }.
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { basename, dirname, parse } from 'node:path';
-import { isRecord } from '../public/model/narrow.js';
+import { isRecord, recordOf, text } from '../public/model/narrow.js';
 import { recordStep, stepOf } from '../public/model/notes-history.js';
 import { changeNotes } from '../public/model/notes.js';
 import { changePins } from '../public/model/pins.js';
 import { deskFolder, deskPathIn } from './desk-files.js';
 import { folderKey } from './folders.js';
+import { createStateFile } from './state-file.js';
 
 /**
  * @typedef {import('../public/model/notes.js').Note} Note
@@ -41,19 +42,7 @@ const keptRecent = 20;
  *   session's, none for a session not known
  */
 export function createDesks({ registry, files, limit, place }) {
-  // The choices changed one after another, each on what the one before wrote.
-  /** @type {Promise<unknown>} */
-  let queue = Promise.resolve();
-  /** @param {(chosen: Chosen) => Chosen} change @returns {Promise<Chosen>} */
-  const choose = (change) => {
-    const done = queue.then(async () => {
-      const next = change(await readChosen(registry));
-      await writeAtomically(registry, next);
-      return next;
-    });
-    queue = done.catch(() => undefined);
-    return done;
-  };
+  const choices = createStateFile(registry, { what: 'desks chosen', empty: { workspaces: {}, folders: {}, recent: [] }, parse: chosenIn, startsOver: false });
   /** @param {string} path @returns {Promise<DeskRef | undefined>} — none where there is no desk */
   const refOf = async (path) => {
     const desk = await files.read(path);
@@ -81,7 +70,7 @@ export function createDesks({ registry, files, limit, place }) {
   /** @param {string} sessionId @returns {Promise<string | undefined>} */
   const currentPath = async (sessionId) => {
     const where = await place(sessionId);
-    return where === undefined ? undefined : deskAt(where, await readChosen(registry));
+    return where === undefined ? undefined : deskAt(where, await choices.read());
   };
   /**
    * Current and offered desks as of one lookup, including an explicit choice outside the folder.
@@ -91,7 +80,7 @@ export function createDesks({ registry, files, limit, place }) {
   const state = async (sessionId) => {
     const where = await place(sessionId);
     if (where === undefined) return { current: undefined, offered: [] };
-    const chosen = await readChosen(registry);
+    const chosen = await choices.read();
     const current = await deskAt(where, chosen);
     const around = where.startedIn === undefined ? [] : (await Promise.all(upward(where.startedIn).map((folder) => files.inFolder(folder)))).flat();
     const forWorkspace = where.workspace === undefined ? undefined : chosen.workspaces[where.workspace];
@@ -105,7 +94,7 @@ export function createDesks({ registry, files, limit, place }) {
    * @param {string} path
    */
   const takeUp = (where, path) =>
-    choose((chosen) => ({
+    choices.change((chosen) => ({
       workspaces: where.workspace === undefined ? chosen.workspaces : { ...chosen.workspaces, [where.workspace]: path },
       folders: where.workspace !== undefined || where.startedIn === undefined ? chosen.folders : { ...chosen.folders, [folderKey(where.startedIn)]: path },
       recent: [path, ...chosen.recent.filter((one) => one !== path)].slice(0, keptRecent),
@@ -119,7 +108,7 @@ export function createDesks({ registry, files, limit, place }) {
   const deskToChange = async (sessionId) => {
     const where = await place(sessionId);
     if (where === undefined) return undefined;
-    const at = await deskAt(where, await readChosen(registry));
+    const at = await deskAt(where, await choices.read());
     if (at !== undefined) return { path: at, name: basename(at, '.json') };
     if (where.startedIn === undefined || !(await isFolder(where.startedIn))) return undefined;
     const name = where.workspace ?? basename(where.startedIn);
@@ -156,7 +145,7 @@ export function createDesks({ registry, files, limit, place }) {
      * @param {Chosen} more
      */
     adopt: (more) =>
-      choose((chosen) => ({
+      choices.change((chosen) => ({
         workspaces: { ...more.workspaces, ...chosen.workspaces },
         folders: { ...more.folders, ...chosen.folders },
         recent: [...new Set([...chosen.recent, ...more.recent])],
@@ -229,7 +218,7 @@ export function createDesks({ registry, files, limit, place }) {
       if (!moved.ok) return moved;
       /** @param {string} path */
       const renamed = (path) => (path === from ? moved.path : path);
-      await choose((chosen) => ({
+      await choices.change((chosen) => ({
         workspaces: Object.fromEntries(Object.entries(chosen.workspaces).map(([label, path]) => [label, renamed(path)])),
         folders: Object.fromEntries(Object.entries(chosen.folders).map(([key, path]) => [key, renamed(path)])),
         recent: chosen.recent.map(renamed),
@@ -281,43 +270,11 @@ function upward(folder) {
 }
 
 /**
- * No file — nothing chosen yet; a file of another shape is an error rather than nothing chosen: the next choice would
- * write over it.
- * @param {string} file
- * @returns {Promise<Chosen>}
+ * @param {unknown} json
+ * @returns {Chosen | undefined}
  */
-async function readChosen(file) {
-  /** @type {string} */
-  let source;
-  try {
-    source = await readFile(file, 'utf8');
-  } catch (error) {
-    if (isRecord(error) && error.code === 'ENOENT') return { workspaces: {}, folders: {}, recent: [] };
-    throw new Error(`Cannot read the desks chosen in ${file}`, { cause: error });
-  }
-  /** @type {unknown} */
-  let json;
-  try {
-    json = JSON.parse(source);
-  } catch (error) {
-    throw new Error(`The desks chosen in ${file} are not valid JSON; fix or remove the file`, { cause: error });
-  }
-  if (!isRecord(json)) throw new Error(`The desks chosen in ${file} are not a JSON object; fix or remove the file`);
-  return { workspaces: texts(json.workspaces), folders: texts(json.folders), recent: Array.isArray(json.recent) ? json.recent.filter((path) => typeof path === 'string') : [] };
-}
-
-/** @param {unknown} value @returns {Record<string, string>} */
-function texts(value) {
-  return isRecord(value) ? Object.fromEntries(Object.entries(value).flatMap(([key, path]) => (typeof path === 'string' ? [/** @type {const} */ ([key, path])] : []))) : {};
-}
-
-/**
- * @param {string} file
- * @param {unknown} value
- */
-async function writeAtomically(file, value) {
-  await mkdir(dirname(file), { recursive: true });
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`);
-  await rename(temporary, file);
+function chosenIn(json) {
+  if (!isRecord(json)) return undefined;
+  const recent = Array.isArray(json.recent) ? json.recent.filter((path) => typeof path === 'string') : [];
+  return { workspaces: recordOf(json.workspaces, text) ?? {}, folders: recordOf(json.folders, text) ?? {}, recent };
 }

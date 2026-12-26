@@ -5,7 +5,7 @@
 // where it belongs. Each folder is taken up by its desk, and a herdr workspace by the desk of its sessions with most on
 // it. The old files are left as they are; the report of what went where is written beside them, and while it is there
 // the move does not run again. Cut short and run again, the move adds to a desk only what is not on it yet.
-import { readFile, stat, writeFile } from 'node:fs/promises';
+import { stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { isRecord } from '../public/model/narrow.js';
 import { parseSteps } from '../public/model/notes-history.js';
@@ -13,6 +13,7 @@ import { notesFolderOf, parseNotes } from '../public/model/notes.js';
 import { parsePins, pinKey } from '../public/model/pins.js';
 import { deskPathIn } from './desk-files.js';
 import { folderKey } from './folders.js';
+import { createStateFile } from './state-file.js';
 
 /**
  * @typedef {{ id: string, agent: 'claude' | 'codex' | 'agy', project: string, cwd: string | undefined, startedIn: string | undefined }} KnownSession
@@ -30,7 +31,7 @@ import { folderKey } from './folders.js';
  */
 export async function moveToDesks({ notes, history, pins, report, orphans, files, desks, sessions, workspaceOf }) {
   if (await stat(report).then(() => true, () => false)) return { moved: false };
-  const kept = { notes: await readKept(notes), history: await readKept(history), pins: await readKept(pins) };
+  const kept = { notes: await keptIn(notes, 'notes'), history: await keptIn(history, 'history of the notes'), pins: await keptIn(pins, 'pinned files') };
   const pinnedFolders = Object.keys(kept.pins).flatMap((key) => (key.startsWith('folder:') ? [key.slice('folder:'.length)] : []));
   /** @type {MovedDesk[]} */
   const moved = [];
@@ -109,22 +110,13 @@ function workspaceDesks(moved, sessions, workspaceOf) {
 }
 
 /**
- * One of the old files: no file — nothing in it; a file of another shape is an error, so that nothing is taken for
- * moved that was not.
+ * One of the old files: no file — nothing in it; one that cannot be read, or is broken, is an error, so that nothing is
+ * taken for moved that was not.
  * @param {string} file
- * @returns {Promise<Record<string, unknown>>}
+ * @param {string} what
  */
-async function readKept(file) {
-  /** @type {string} */
-  let source;
-  try {
-    source = await readFile(file, 'utf8');
-  } catch (error) {
-    if (isRecord(error) && error.code === 'ENOENT') return {};
-    throw new Error(`Cannot read ${file} to move it onto desks`, { cause: error });
-  }
-  /** @type {unknown} */
-  const json = JSON.parse(source);
-  if (!isRecord(json)) throw new Error(`${file} is not a JSON object: nothing in it is moved onto desks`);
-  return json;
+function keptIn(file, what) {
+  /** @type {import('./state-file.js').StateFile<Readonly<Record<string, unknown>>>} */
+  const kept = createStateFile(file, { what, empty: {}, parse: (json) => (isRecord(json) ? json : undefined), startsOver: false });
+  return kept.read();
 }

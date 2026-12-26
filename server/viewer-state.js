@@ -4,15 +4,18 @@
 // The desks are not here: they are kept beside the work that they are for (desks.js).
 import { join } from 'node:path';
 import { compactAtOf } from '../public/model/agy-compact.js';
+import { changeBookmarks, parseBookmarks } from '../public/model/bookmarks.js';
+import { changeChecks, parseChecks } from '../public/model/checks.js';
+import { changeLaterPrompts, parseLaterPrompts } from '../public/model/later.js';
 import { count } from '../public/model/narrow.js';
-import { createBookmarkFile } from './bookmarks.js';
-import { createCheckFile } from './checks.js';
-import { createLaterFile } from './later.js';
+import { changePins, parsePins } from '../public/model/pins.js';
+import { parseSavedHerdr } from './herdr.js';
 import { createPhrasesFile } from './phrases.js';
-import { createPinsFile } from './pins.js';
 import { createRecentIconsFile } from './recent-icons.js';
 import { createSessionHistory } from './session-history.js';
+import { createSessionLists } from './session-lists.js';
 import { createStateMap, createStateSet } from './state-collections.js';
+import { createStateFile } from './state-file.js';
 import { createWorkspaceGroups } from './workspace-groups.js';
 import { createWorkspaceIcons } from './workspace-icons.js';
 
@@ -24,11 +27,12 @@ export function openViewerState(folder) {
   const at = (name) => join(folder, name);
   return {
     // The user made these by hand. A broken file waits for them to fix or remove it, and is not changed until then.
-    bookmarks: createBookmarkFile(at('bookmarks.json')),
+    bookmarks: createSessionLists(at('bookmarks.json'), { what: 'bookmarks', parse: parseBookmarks, apply: changeBookmarks, startsOver: false }),
     /** The green checks on messages. */
-    checks: createCheckFile(at('checks.json')),
-    later: createLaterFile(at('later.json')),
-    pins: createPinsFile(at('pins.json')),
+    checks: createSessionLists(at('checks.json'), { what: 'checks', parse: parseChecks, apply: changeChecks, startsOver: false }),
+    later: createSessionLists(at('later.json'), { what: 'prompts set aside for later', parse: parseLaterPrompts, apply: changeLaterPrompts, startsOver: false }),
+    /** The files pinned beside one session. The file held those pinned to a folder too, before there were desks. */
+    pins: createSessionLists(at('pins.json'), { what: 'pinned files', parse: parsePins, apply: changePins, prefix: 'session:', startsOver: false }),
     workspaceGroups: createWorkspaceGroups(at('workspace-groups.json'), { startsOver: false }),
     /** Most workspaces got their icons at random, but some were picked by hand. */
     workspaceIcons: createWorkspaceIcons(at('workspace-icons.json'), { random: Math.random, startsOver: false }),
@@ -68,5 +72,7 @@ export function openViewerState(folder) {
      * restarts, and gives a closed tab's to no other.
      */
     unlitTabs: createStateSet(at('unlit-tabs.json'), { what: 'tabs with their lamps off', startsOver: true }),
+    /** The herdr that the viewer was started in last (findHerdr in herdr.js). */
+    savedHerdr: createStateFile(at('herdr.json'), { what: 'remembered herdr', empty: undefined, parse: parseSavedHerdr, startsOver: true }),
   };
 }

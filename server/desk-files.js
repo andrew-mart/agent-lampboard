@@ -3,13 +3,13 @@
 // lives with the work: every herdr workspace, session and device that takes the desk up sees the same notes and files.
 // The pinned files' paths are kept relative to the desk's folder, so the desk goes on naming them when the folder moves;
 // here, read, they are whole. The file: { name, notes, pins, history } — the notes' changes, to undo them.
-import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
 import { parseSteps } from '../public/model/notes-history.js';
 import { parseNotes } from '../public/model/notes.js';
 import { parsePins } from '../public/model/pins.js';
+import { createStateFile } from './state-file.js';
 
 /**
  * @typedef {import('../public/model/notes.js').Note} Note
@@ -58,28 +58,33 @@ function fileNameOf(name) {
 
 /** @returns {DeskFiles} */
 export function createDeskFiles() {
-  // A desk's changes one after another, each on the file the one before wrote: two devices cannot lose each other's.
-  /** @type {Map<string, Promise<unknown>>} */
-  const queues = new Map();
-  /**
-   * @template T
-   * @param {string} path
-   * @param {() => Promise<T>} work
-   * @returns {Promise<T>}
-   */
-  const inTurn = (path, work) => {
-    const done = (queues.get(path) ?? Promise.resolve()).then(work);
-    queues.set(path, done.catch(() => undefined));
-    return done;
+  /** Each desk's file by its path, its changes made one after another there. The pins' paths are relative in it. */
+  /** @type {Map<string, import('./state-file.js').StateFile<Desk | undefined>>} */
+  const files = new Map();
+  /** @param {string} path */
+  const fileAt = (path) => {
+    const known = files.get(path);
+    if (known !== undefined) return known;
+    const file = createStateFile(path, { what: 'desk', empty: undefined, parse: (json) => deskIn(json, basename(path, '.json')), startsOver: false });
+    files.set(path, file);
+    return file;
   };
+
   return {
-    read: readDesk,
-    change: (path, change, name) =>
-      inTurn(path, async () => {
-        const changed = change((await readDesk(path)) ?? { name, notes: [], pins: [], history: [] });
-        await writeAtomically(path, stored(changed, deskFolder(path)));
-        return changed;
-      }),
+    async read(path) {
+      const held = await fileAt(path).read();
+      return held === undefined ? undefined : withWholePaths(held, deskFolder(path));
+    },
+    async change(path, change, name) {
+      const folder = deskFolder(path);
+      /** @type {Desk} */
+      let changed = { name, notes: [], pins: [], history: [] };
+      await fileAt(path).change((held) => {
+        changed = change(held === undefined ? changed : withWholePaths(held, folder));
+        return withPathsWithin(changed, folder);
+      });
+      return changed;
+    },
     async inFolder(folder) {
       const names = await readdir(join(folder, desksFolder)).catch((error) => {
         if (isRecord(error) && error.code === 'ENOENT') return [];
@@ -90,68 +95,57 @@ export function createDeskFiles() {
         .sort()
         .map((name) => join(folder, desksFolder, name));
     },
-    move: (path, folder) =>
-      inTurn(path, async () => {
-        const desk = await readDesk(path);
-        if (desk === undefined) throw new Error(`No desk to move at ${path}`);
-        const target = join(folder, desksFolder, basename(path));
-        if (await stat(target).then(() => true, () => false)) return { ok: false, error: 'exists' };
-        await writeAtomically(target, stored(desk, folder));
-        await rm(path);
-        return { ok: true, path: target };
-      }),
+    async move(path, folder) {
+      const target = join(folder, desksFolder, basename(path));
+      if (await isThere(target)) return { ok: false, error: 'exists' };
+      await fileAt(path).change(async (held) => {
+        if (held === undefined) throw new Error(`No desk to move at ${path}`);
+        await fileAt(target).change((other) => {
+          if (other !== undefined) throw new Error(`Another desk was put at ${target} meanwhile`);
+          return withPathsWithin(withWholePaths(held, deskFolder(path)), folder);
+        });
+        return undefined; // gone from here once it is there
+      });
+      return { ok: true, path: target };
+    },
   };
 }
 
+/** @param {string} path */
+function isThere(path) {
+  return stat(path).then(
+    () => true,
+    () => false,
+  );
+}
+
 /**
- * @param {string} path
- * @returns {Promise<Desk | undefined>} — none for no file there; a file that is not a desk is an error, so that the next
- *   change does not write over what is in it
+ * @param {unknown} json
+ * @param {string} name — for a file that tells none
+ * @returns {Desk | undefined}
  */
-async function readDesk(path) {
-  /** @type {string} */
-  let source;
-  try {
-    source = await readFile(path, 'utf8');
-  } catch (error) {
-    if (isRecord(error) && error.code === 'ENOENT') return undefined;
-    throw new Error(`Cannot read the desk ${path}`, { cause: error });
-  }
-  /** @type {unknown} */
-  let json;
-  try {
-    json = JSON.parse(source);
-  } catch (error) {
-    throw new Error(`The desk ${path} is not valid JSON; fix or remove it`, { cause: error });
-  }
-  if (!isRecord(json)) throw new Error(`The desk ${path} is not a JSON object; fix or remove it`);
-  const folder = deskFolder(path);
-  return {
-    name: text(json.name) ?? basename(path, '.json'),
-    notes: parseNotes(json.notes),
-    pins: parsePins(json.pins).map((pin) => ({ ...pin, path: resolve(folder, pin.path) })),
-    history: parseSteps(json.history),
-  };
+function deskIn(json, name) {
+  if (!isRecord(json)) return undefined;
+  return { name: text(json.name) ?? name, notes: parseNotes(json.notes), pins: parsePins(json.pins), history: parseSteps(json.history) };
 }
 
 /**
- * The desk as its file holds it: the pins' paths relative to its folder, with forward slashes, so that the file reads
+ * A desk as its file has it, its pins' paths made whole.
+ * @param {Desk} desk
+ * @param {string} folder — the desk's
+ * @returns {Desk}
+ */
+function withWholePaths(desk, folder) {
+  return { ...desk, pins: desk.pins.map((pin) => ({ ...pin, path: resolve(folder, pin.path) })) };
+}
+
+/**
+ * A desk as its file is to have it: the pins' paths relative to its folder, with forward slashes, so that the file reads
  * alike on any computer — a file on another drive kept whole.
  * @param {Desk} desk
  * @param {string} folder
+ * @returns {Desk}
  */
-function stored(desk, folder) {
+function withPathsWithin(desk, folder) {
   return { ...desk, pins: desk.pins.map((pin) => ({ ...pin, path: relative(folder, pin.path).split(sep).join('/') })) };
-}
-
-/**
- * A reader never sees a half-written desk: the new content is written beside it and then renamed over it.
- * @param {string} path
- * @param {unknown} value
- */
-async function writeAtomically(path, value) {
-  await mkdir(dirname(path), { recursive: true });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`);
-  await rename(temporary, path);
 }

@@ -4,6 +4,7 @@ import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { lockForReading } from '../test-support/file-system.js';
 import { tempDir } from '../test-support/temp-dir.js';
+import { findHerdr } from '../server/herdr.js';
 import { openViewerState } from '../server/viewer-state.js';
 
 const now = Date.UTC(2026, 9, 12, 10);
@@ -54,7 +55,7 @@ const files = {
   // the pins of folders were kept here before there were desks, and stay as they are
   'pins.json': {
     held: { 'folder:D--dev-shop': [{ path: 'D:/dev/shop/spec.md', at }], 'session:s9': [{ path: 'D:/dev/old.md', at }] },
-    change: (state, n) => state.pins.change({ folder: undefined, session: 's1' }, 'session', { action: 'add', pin: { path: `D:/dev/${n}.md`, at } }),
+    change: (state, n) => state.pins.change('s1', { action: 'add', pin: { path: `D:/dev/${n}.md`, at } }),
     changed: { 'folder:D--dev-shop': [{ path: 'D:/dev/shop/spec.md', at }], 'session:s9': [{ path: 'D:/dev/old.md', at }], 'session:s1': [{ path: 'D:/dev/3.md', at }, { path: 'D:/dev/2.md', at }, { path: 'D:/dev/1.md', at }] },
     overBroken: 'refused',
     overLocked: 'refused',
@@ -149,6 +150,16 @@ const files = {
     overLocked: 'let go',
     show: (state) => state.phrases.top(10),
     shown: [{ text: '/clear', count: 40, at: 1 }],
+  },
+  // the viewer is started in a pane of another herdr each time
+  'herdr.json': {
+    held: { binPath: 'D:/old/herdr.exe', socketPath: 'D:/old/herdr.sock' },
+    change: (state, n) => findHerdr({ HERDR_BIN_PATH: `D:/${n}/herdr.exe`, HERDR_SOCKET_PATH: `D:/${n}/herdr.sock` }, state.savedHerdr),
+    changed: { binPath: 'D:/3/herdr.exe', socketPath: 'D:/3/herdr.sock' },
+    overBroken: { startsOver: { binPath: 'D:/1/herdr.exe', socketPath: 'D:/1/herdr.sock' } },
+    overLocked: 'let go',
+    show: (state) => findHerdr({}, state.savedHerdr),
+    shown: { bin: 'D:/old/herdr.exe', socketPath: 'D:/old/herdr.sock', source: 'saved' },
   },
   'workspaces.json': {
     held: { s9: { workspace: 'shop', earlierTabs: [], open: false } },
