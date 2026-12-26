@@ -158,12 +158,14 @@ test('A session rewound to a prompt goes on from before it, the prompt back in t
   const before = shows();
 
   await page.press('Rewind to before this message', { of: 'Then use a fake one' });
+  // so that Enter, pressed too soon, restores nothing
+  const atHand = page.texts('.rewind-dialog :focus');
   await page.key('Escape');
   const left = [...shows(), page.texts('.rewind-dialog')];
   await page.press('Rewind to before this message', { of: 'Then use a fake one' });
   await page.press('Restore conversation');
 
-  assert.deepEqual(left, [...before, []]);
+  assert.deepEqual([atHand, left], [['Never mind'], [...before, []]]);
   assert.deepEqual(shows(), [['Why is it flaky?', 'It waits for a real clock.'], ['Why is it flaky?'], 'Then use a fake one']);
   assert.match(page.texts('.composer-status').join(), /Rewound/);
 });

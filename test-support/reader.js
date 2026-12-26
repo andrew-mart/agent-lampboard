@@ -35,14 +35,22 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     const { PointerEvent } = windowNow();
     target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, pointerType, clientX: at, clientY: at }));
   };
+  /** The cursor goes where a mouse is put down: into what takes it, or out of where it was. @param {HTMLElement} element */
+  const takeCursor = (element) => {
+    const { document, HTMLElement } = windowNow();
+    const before = document.activeElement;
+    element.focus();
+    if (document.activeElement === before && before !== element && before instanceof HTMLElement) before.blur();
+  };
   /** @param {Element} element */
   const press = async (element) => {
+    const { HTMLElement, MouseEvent } = windowNow();
     pointer('pointerdown', element);
+    // a page keeps the cursor where it is by having the mouse down for its own
+    const isLeft = element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    if (isLeft && element instanceof HTMLElement) takeCursor(element);
     pointer('pointerup', element);
-    if (element instanceof windowNow().HTMLElement) {
-      element.focus();
-      element.click();
-    }
+    if (element instanceof HTMLElement) element.click();
     await settled();
   };
   /**
@@ -130,13 +138,13 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     },
     /** A key pressed and let go of, where the cursor is: "Enter", "F2", "Ctrl+Q". @param {string} name */
     async key(name) {
-      const { document, KeyboardEvent, HTMLDialogElement } = windowNow();
+      const { document, Event, KeyboardEvent, HTMLDialogElement } = windowNow();
       const cursor = document.activeElement ?? document.body;
       const { held, ...pressed } = keyOf(name);
       const isLeft = cursor.dispatchEvent(new KeyboardEvent('keydown', { ...pressed, bubbles: true, cancelable: true }));
-      // a key the page leaves to the browser: Escape closes a dialog there
+      // a key the page leaves to the browser: Escape closes a dialog there, unless the page would not have it
       const dialog = shown('dialog').at(-1);
-      if (name === 'Escape' && isLeft && dialog instanceof HTMLDialogElement) dialog.close();
+      if (name === 'Escape' && isLeft && dialog instanceof HTMLDialogElement && dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
       for (const key of [pressed.key, ...held]) cursor.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
       await settled();
     },

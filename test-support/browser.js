@@ -99,15 +99,24 @@ export function createBrowser(device, kept = {}) {
       layOutFeeds(window);
       Object.assign(window.Element.prototype, { scrollIntoView: nothing, setPointerCapture: nothing });
       Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new window.DOMRect() });
-      // a dialog opened and closed, without the page behind it held back
+      // a dialog takes the cursor as it opens and gives it back as it closes; the page behind it is not held back
+      /** What had the cursor before each dialog open. @type {WeakMap<HTMLDialogElement, Element | null>} */
+      const before = new WeakMap();
       Object.assign(window.HTMLDialogElement.prototype, {
         /** @this {HTMLDialogElement} */
         showModal() {
+          before.set(this, window.document.activeElement);
           this.open = true;
+          const first = this.querySelector('[autofocus]') ?? this.querySelector('button, input, select, textarea');
+          if (first instanceof window.HTMLElement) first.focus();
         },
         /** @this {HTMLDialogElement} */
         close() {
+          if (!this.open) return;
           this.open = false;
+          const cursor = before.get(this);
+          if (cursor instanceof window.HTMLElement) cursor.focus();
+          window.setTimeout(() => this.dispatchEvent(new window.Event('close')));
         },
       });
       // a canvas that draws nothing: a terminal measures its letters some other way

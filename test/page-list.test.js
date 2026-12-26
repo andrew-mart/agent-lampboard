@@ -116,22 +116,25 @@ test('A session a program drives is listed only once asked for', async (t) => {
   assert.deepEqual([before, page.list()], [[checkout.title], [driven.title, checkout.title]]);
 });
 
-test('The list put away at its divider stays away over a reload, until its button brings it back', async (t) => {
-  const page = await openPage(t, { sessions: [checkout] });
-  const beside = () => page.texts('.layout:not(.sidebar-collapsed) .session-title');
+/** @type {import('../test-support/memory-herdr.js').Workspaces} */
+const herdr = { store: { tests: { session: checkout } }, site: { icons: { session: icons } } };
+
+test('The list put away at its divider stays away over a reload, until its button brings it back, the cursor left in the box', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr }, { at: `#/${checkout.id}` });
+  /** What stands beside the session, and where the cursor is. */
+  const state = () => [page.texts('.layout:not(.sidebar-collapsed) .herdr-tab-title').length > 0 ? 'the list' : 'nothing', page.cursor()];
 
   await page.press('Session list width');
   await page.key('Enter');
-  const putAway = beside();
+  const putAway = state();
   await page.reload();
-  const reloaded = beside();
+  const reloaded = state();
   await page.press('Show session list');
 
-  assert.deepEqual([putAway, reloaded, beside()], [[], [], [checkout.title]]);
+  const box = 'Prompt for Claude';
+  assert.deepEqual([putAway, reloaded, state()], [['nothing', 'Show session list'], ['nothing', box], ['the list', box]]);
 });
 
-/** @type {import('../test-support/memory-herdr.js').Workspaces} */
-const herdr = { store: { tests: { session: checkout } }, site: { icons: { session: icons } } };
 /** The way from herdr's own list, which the sidebar opens with, to the list of every session. */
 const everySession = 'Every session, latest first';
 const quit = { session: undefined, agent: undefined, status: /** @type {const} */ ('unknown') };
