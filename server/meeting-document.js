@@ -198,8 +198,8 @@ export function createMeetingDocument(write, publish, record) {
   const topicHistory = new Map();
   let isClosed = false;
 
-  /** @param {Section} section */
-  function save(section) {
+  /** @param {Section} section - as it is from now on */
+  function show(section) {
     sections.set(section.id, section);
     publish(section);
   }
@@ -221,7 +221,7 @@ export function createMeetingDocument(write, publish, record) {
     const { question, image } = job.input;
     const context = contextFor(job);
     remember(id, question);
-    const round = startRound(job, { show: save, isOvertaken: () => waiting.has(id), record });
+    const round = startRound(job, { show, isOvertaken: () => waiting.has(id), record });
     /** Whether what the writer sends still counts: not once the round has ended, nor once the meeting is closed. */
     const isUnderWay = () => underWay.get(id) === job;
     /** @param {() => void} end */
@@ -290,7 +290,7 @@ export function createMeetingDocument(write, publish, record) {
     /** @type {Section} */
     const section = { ...(existing ?? { text: '' }), id, title, revision, status: 'waiting', draft: '', line: input.id };
     record?.note({ kind: 'assignment', ...named(section), text: route.task, lines: input.lines, durationMs });
-    save(section);
+    show(section);
     queue({ section, task: route.task, input });
     return true;
   }
@@ -317,7 +317,7 @@ export function createMeetingDocument(write, publish, record) {
         const id = sections.size + 1;
         const revision = record ? record.reserve(id, title) : 1;
         if (record && !record.commit(id, revision, text, layout)) throw new Error('Cannot seed meeting section ' + id);
-        save({ id, title, text, ...(layout ? { layout } : {}), draft: '', line: 0, status: 'ready', revision });
+        show({ id, title, text, ...(layout ? { layout } : {}), draft: '', line: 0, status: 'ready', revision });
       }
     },
     /** What the dispatcher is told of the sections. */
