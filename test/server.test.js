@@ -3932,7 +3932,8 @@ async function voiceViewer(t, {meeting = false, trigger = 'manual', frames = fal
       });
     });
   };
-  return { call, stopped, methods, base, images, watchUrl: base.replace('http:', 'ws:') + '/api/voice?session=' + emptyThread + '&watch=1' };
+  const loseDaemon = () => { for (const client of daemon.clients) client.terminate(); };
+  return { call, stopped, methods, base, images, loseDaemon, watchUrl: base.replace('http:', 'ws:') + '/api/voice?session=' + emptyThread + '&watch=1' };
 }
 
 test('Voice readers follow existing captions without owning the microphone or stopping its call', { timeout: 5000 }, async (t) => {
@@ -4237,6 +4238,16 @@ test('Live voice captions follow the selected thread without a late user final c
     { speaker: 'assistant', caption: 'Blue lantern' },
   ]);
 });
+
+for (const meeting of [false, true]) {
+  test(`Who began a ${meeting ? 'meeting' : 'voice call'} is told why it broke off`, { timeout: 5000 }, async (t) => {
+    const viewer = await voiceViewer(t, { meeting });
+    const { socket } = await viewer.call();
+    const closed = new Promise((resolve) => socket.on('close', (/** @type {number} */ code, /** @type {Buffer} */ reason) => resolve([code, String(reason)])));
+    viewer.loseDaemon();
+    assert.deepEqual(await closed, [4010, 'Codex app-server disconnected.']);
+  });
+}
 
 // The open tabs summed up: how the last answer of each one's session ends, and the memory each holds
 test('The viewer tells how the open tabs\' sessions end and what memory the tabs hold', async (t) => {
