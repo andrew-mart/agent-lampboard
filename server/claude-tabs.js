@@ -36,11 +36,12 @@ import { latestRecords, processKey } from './registry.js';
  */
 export function claudeInTabs({ herdr, readRecords, command, gptCommand, answerOf, history, restart, trustFolder }) {
   /**
-   * A process's pane does not change while it runs: process-info is asked once for each Claude process — by its key
-   * (registry.js): the number goes to another process once it is gone.
+   * A process stays in its terminal while it runs: process-info is asked once for each Claude process — by its key
+   * (registry.js): the number goes to another process once it is gone. By herdr's id of the terminal: the pane's changes
+   * when its tab is moved to another workspace, and another pane may have it then.
    * @type {Map<string, string>}
    */
-  const paneByProcess = new Map();
+  const terminalByProcess = new Map();
   /**
    * The session a Claude process goes on from as a fork — a tab duplicated from the page — read off its command line as
    * its pane is found, by the process's key.
@@ -74,16 +75,17 @@ export function claudeInTabs({ herdr, readRecords, command, gptCommand, answerOf
     const records = [...latestRecords(await readRecords()).values()];
     const claudePanes = panes.filter((pane) => pane.agent === 'claude');
     const lookedIn = claudePanes.map((pane) => pane.paneId).join(' ');
-    const unknown = records.filter((record) => !paneByProcess.has(processKey(record)) && outsideHerdr.get(processKey(record)) !== lookedIn);
+    const paneByTerminal = new Map(panes.map((pane) => [terminalOf(pane), pane.paneId]));
+    for (const [process, terminal] of terminalByProcess) if (!paneByTerminal.has(terminal)) terminalByProcess.delete(process);
+    const unknown = records.filter((record) => !terminalByProcess.has(processKey(record)) && outsideHerdr.get(processKey(record)) !== lookedIn);
     if (unknown.length > 0 && (await findPanes(claudePanes, unknown))) {
-      for (const record of unknown) if (!paneByProcess.has(processKey(record))) outsideHerdr.set(processKey(record), lookedIn);
+      for (const record of unknown) if (!terminalByProcess.has(processKey(record))) outsideHerdr.set(processKey(record), lookedIn);
     }
-    const shown = new Set(panes.map((pane) => pane.paneId));
     /** @type {Map<string, string>} */
     const sessions = new Map();
     for (const record of records) {
-      const pane = paneByProcess.get(processKey(record));
-      if (pane !== undefined && shown.has(pane)) sessions.set(pane, record.sessionId);
+      const pane = paneByTerminal.get(terminalByProcess.get(processKey(record)) ?? '');
+      if (pane !== undefined) sessions.set(pane, record.sessionId);
     }
     return sessions;
   }
@@ -103,7 +105,7 @@ export function claudeInTabs({ herdr, readRecords, command, gptCommand, answerOf
         continue;
       }
       for (const record of records.filter((one) => foregroundPids(info.json).includes(one.pid))) {
-        paneByProcess.set(processKey(record), pane.paneId);
+        terminalByProcess.set(processKey(record), terminalOf(pane));
         const parent = forkedFrom(info.json, record.pid);
         if (parent !== undefined) forkedByProcess.set(processKey(record), parent);
       }
@@ -177,6 +179,11 @@ export function claudeInTabs({ herdr, readRecords, command, gptCommand, answerOf
       return record === undefined ? undefined : forkedByProcess.get(processKey(record));
     },
   };
+}
+
+/** A pane's terminal, as herdr knows it; by the pane's own id where herdr tells none. @param {Pane} pane */
+function terminalOf(pane) {
+  return pane.terminal ?? pane.paneId;
 }
 
 /**

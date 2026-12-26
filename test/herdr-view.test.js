@@ -1762,6 +1762,22 @@ test('A tab or workspace is not opened for an agent the viewer cannot start', as
   assert.deepEqual({ outcomes, changes, folderMade: existsSync(folder) }, { outcomes: outcomes.map(() => ({ ok: false, error: 'failed' })), changes: [], folderMade: false });
 });
 
+// A tab moved to another workspace has a new pane as herdr tells it, its Claude Code going on in it: the session stays with
+// the tab, to be told, quit and restarted there — and does not pass to a tab opened since, should its pane have the old id
+test('layout_Should_KeepSessionOfClaude_When_ItsPaneHasANewId', async () => {
+  const claudeIn = (/** @type {string} */ pane, /** @type {string} */ tab, /** @type {string} */ terminal, /** @type {number} */ pid) => ({ pane_id: pane, workspace_id: 'w2', tab_id: tab, terminal_id: terminal, cwd: 'D:/shop', agent: 'claude', pid, shell_pid: 7 });
+  const { view, panes, ended } = runningTab({ pane: { terminal_id: 'term-1' } });
+  await view.layout();
+  panes.splice(0, 1, claudeIn('w3:p9', 'w2:t1', 'term-1', 101), claudeIn('w2:p1', 'w2:t2', 'term-2', 555));
+
+  const tabs = (await view.layout()).workspaces[0]?.tabs ?? [];
+
+  assert.deepEqual(
+    { sessions: tabs.map((tab) => tab.panes.map((pane) => [pane.id, pane.session])), exited: await view.exit(running), ended },
+    { sessions: [[['w3:p9', running]], [['w2:p1', undefined]]], exited: { ok: true }, ended: ['101'] },
+  );
+});
+
 // A tab with nothing running in it — its shell at its prompt, as herdr brings tabs back after a restart of the computer
 // — goes on with the conversation that ran last in it: Claude Code resumes it there — through GPT when it ran so —
 // or Codex; a tab the history does not know goes on with its folder's latest Claude Code conversation, as
