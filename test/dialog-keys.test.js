@@ -78,6 +78,9 @@ const bedsAndChat = ({ cursor }) => {
   return [rule, '←  ☐ Beds  ☐ When  ✔ Submit  →', '', 'Which beds need water?', '', ...rows.map((row) => (row === rule ? row : `${row.endsWith(cursor) ? '❯' : ' '} ${row}`)), '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'];
 };
 
+/** Claude Code's /memory. @param {'enter to select' | 'space to toggle'} key */
+const memory = (key) => [edge, '  Memory', '', '  ❯ Auto-memory  on', '', '  ❯ User instructions      Saved in ~/.claude/CLAUDE.md', '    Project instructions   Saved in ./CLAUDE.md', '', '  Learn more: https://code.claude.com/docs/en/memory', '', `  ↑/↓ to navigate · ${key} · esc to close`];
+
 /** How far the arrows took a cursor. @param {readonly string[]} sent @param {string} ahead @param {string} back */
 const moved = (sent, ahead, back) => sent.filter((key) => key === ahead).length - sent.filter((key) => key === back).length;
 
@@ -231,6 +234,39 @@ const questions = [
     agent: 'claude',
     screen: [edge, '   Manage MCP servers', '   3 servers', '', '     User MCPs (/home/ann/.claude.json)', '     ✔ weather                      3 tools', '   ❯ ✘ tickets', '     ✔ browser                      12 tools', '', '   ↑/↓ to navigate · Enter to confirm · Esc to cancel'],
     keys: { '✔ weather': 'up enter', '✘ tickets': 'enter', '✔ browser': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  // the theme in use has a mark before its name, the others a gap
+  {
+    what: 'Claude Code: /theme, the cursor beside the theme in use',
+    agent: 'claude',
+    screen: [edge, '  Theme', '  Choose the text style that looks best with your terminal', '', '      Auto (match terminal)', '    ✔ Dark mode', '  ❯   Light mode', '      New custom theme…', '', '   Syntax theme: Monokai Extended (ctrl+t to disable)', '', '  ↑/↓ to navigate · enter to select · esc to cancel'],
+    keys: { 'Auto (match terminal)': 'up up enter', '✔ Dark mode': 'up enter', 'Light mode': 'enter', 'New custom theme…': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: /theme, the cursor on the theme in use',
+    agent: 'claude',
+    screen: [edge, '  Theme', '  Choose the text style that looks best with your terminal', '', '      Auto (match terminal)', '  ❯ ✔ Dark mode', '      Light mode', '', '   Syntax theme: Monokai Extended (ctrl+t to disable)', '', '  ↑/↓ to navigate · enter to select · esc to cancel'],
+    keys: { 'Auto (match terminal)': 'up enter', '✔ Dark mode': 'enter', 'Light mode': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  // the search over the list has its mark, too, and is none of its rows
+  {
+    what: 'Claude Code: /release-notes',
+    agent: 'claude',
+    screen: [edge, '  Changelog', '', '  ⌕ type to search', '', '    2.1.353   14 features · 90 fixes', '  ❯ 2.1.352   15 features · 73 fixes', '    2.1.351   bug fixes', '', '  Some versions may be missing.', '', '  ↑/↓ to navigate · enter to view · esc to close'],
+    keys: { '2.1.353': 'up enter', '2.1.352': 'enter', '2.1.351': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  // its switch is marked as the list under it is: the keys told tell which of them has the cursor
+  {
+    what: 'Claude Code: /memory, the cursor in its list',
+    agent: 'claude',
+    screen: memory('enter to select'),
+    keys: { 'Auto-memory': 'up enter', 'User instructions': 'enter', 'Project instructions': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: /memory, the cursor on its switch',
+    agent: 'claude',
+    screen: memory('space to toggle'),
+    keys: { 'Auto-memory': 'enter', 'User instructions': 'down enter', 'Project instructions': 'down down enter', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: whether to move to another folder',

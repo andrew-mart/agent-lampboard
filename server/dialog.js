@@ -31,10 +31,14 @@ const optionLine = /^\s*(❯)?\s*(\d+)\.\s+(?:\[([ ✔])\]\s+)?(.*\S)\s*$/;
 const questionTabs = /^(?:←|Ask\s{2,}\S)/;
 /** A list with no digits — /mcp's, /cd's yes or no — goes along with the arrows; its footer tells them, or Enter alone. */
 const listFooter = /↑\/↓ to navigate|Enter to confirm/i;
-/** The row under the cursor, up to where its text starts; and that text. */
-const cursorRow = /^(\s*❯\s+)(\S.*)$/;
-/** A row's text opening with a mark — ✔ ✘ … ⚠, a server's state — before its name. */
-const marked = /^[^\p{L}\p{N}\s]\s/u;
+/** The row under the cursor, up to where its text starts. */
+const cursorRow = /^\s*❯\s+(?=\S)/;
+/** A row up to its name: the cursor, and a mark — ✔ ✘ … ⚠, a server's state — where it has them. */
+const beforeName = /^\s*(?:❯\s+)?(?:([^\p{L}\p{N}\s])\s+)?/u;
+/** The mark of the one in use: in a list without marks, too, one row may have it. */
+const inUse = '✔';
+/** The keys told while the cursor is on a switch. */
+const switchKeys = /space to toggle/i;
 /** A screen with nothing to choose — a tool opened in /mcp — has this alone under it. */
 const backOnly = /^\s*Esc to go back\s*$/i;
 /** How far from the terminal's edge a line may end and still have been broken there: a word that did not fit. */
@@ -238,10 +242,9 @@ function modelOf(line) {
 }
 
 /**
- * A list with no digits, gone along with the arrows under the cursor ❯ — /mcp's servers, a server's tools, /cd's yes or
- * no: what it is above the rows, each row its name and, after a gap, what it has. Where the cursor's row opens with a mark — a server's
- * state — the rows without one are headings, not choices; what is under the rows is help. A numbered list is not one,
- * nor a question of several answers, the cursor on the row under them.
+ * A list with no digits, gone along with the arrows under the cursor ❯ — /mcp's servers, a server's tools, the themes, /cd's
+ * yes or no: what it is above the rows, each row its name and, after a gap, what it has. A numbered list is not one, nor a
+ * question of several answers, the cursor on the row under them.
  * @param {string} screen
  * @returns {TerminalDialog | undefined}
  */
@@ -250,22 +253,38 @@ function cursorList(screen) {
   const footer = lines.findLastIndex((_, at) => listFooter.test(withNext(lines, at)));
   const top = lines.findLastIndex((line, at) => at < footer && rule.test(line));
   const body = lines.slice(top + 1, footer);
-  const cursor = body.flatMap((line) => {
-    const match = cursorRow.exec(line);
-    return match === null || optionLine.test(line) ? [] : [{ column: (match[1] ?? '').length, mark: marked.test(match[2] ?? '') }];
-  })[0];
-  if (footer < 0 || top < 0 || cursor === undefined || body.some(hasBox)) return undefined;
-  /** @param {string} line */
-  const textOf = (line) => line.slice(cursor.column).trim();
-  /** @param {string} line */
-  const isRow = (line) => (cursorRow.test(line) || indentOf(line) === cursor.column) && marked.test(textOf(line)) === cursor.mark;
-  const first = body.findIndex(isRow);
-  const options = body.filter(isRow).map((line) => {
-    const [label = '', ...rest] = textOf(line).split(/\s{2,}/);
-    return { number: '', label, detail: rest.length === 0 ? undefined : rest.join(' '), checked: undefined, current: cursorRow.test(line) };
+  const chosen = chosenRow(body, withNext(lines, footer));
+  if (footer < 0 || top < 0 || chosen === undefined || body.some(hasBox)) return undefined;
+  const rows = body.filter((line) => isRowBeside(chosen, line));
+  const options = rows.map((line) => {
+    const [label = '', ...rest] = line.replace('❯', ' ').trim().split(/\s{2,}/);
+    return { number: '', label, detail: rest.length === 0 ? undefined : rest.join(' '), checked: undefined, current: line === chosen };
   });
-  const head = body.slice(0, first).filter((line) => line.trim() !== '' && indentOf(line) < cursor.column).map((line) => line.trim());
-  return { lines: head, options: byArrows(options), ways: [wayOut(withNext(lines, footer))] };
+  const start = cursorRow.exec(chosen)?.[0].length ?? 0;
+  const said = body.slice(0, body.indexOf(rows[0] ?? chosen)).filter((line) => line.trim() !== '' && indentOf(line) < start);
+  return { lines: said.map((line) => line.trim()), options: byArrows(options), ways: [wayOut(withNext(lines, footer))] };
+}
+
+/**
+ * The row under the cursor. /memory marks the switch over its list as well: the keys told tell which of the two has it.
+ * @param {readonly string[]} body — what the list's screen has over them
+ * @param {string} keys
+ */
+function chosenRow(body, keys) {
+  const marked = body.filter((line) => cursorRow.test(line) && !optionLine.test(line));
+  return switchKeys.test(keys) ? marked[0] : marked.at(-1);
+}
+
+/**
+ * Whether a line is a row of the list the chosen one is in. Their names start in one column, all of them with a mark before,
+ * or none but the one in use; what else there is — a heading, the search ⌕, help — is no choice.
+ * @param {string} chosen
+ * @param {string} line
+ */
+function isRowBeside(chosen, line) {
+  const [upToChosen = '', markOfChosen] = beforeName.exec(chosen) ?? [];
+  const [upToName = '', mark] = beforeName.exec(line) ?? [];
+  return upToName.length === upToChosen.length && (mark === undefined || mark === inUse || markOfChosen !== undefined);
 }
 
 /**
