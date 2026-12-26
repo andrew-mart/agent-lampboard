@@ -1490,10 +1490,10 @@ function createPage() {
     const deskView = createDeskView({
       change: async (what) => {
         const outcome = await desk.change(what);
-        if (!outcome.ok) return { ok: false, error: deskRefusalOf(outcome.error) };
+        // whatever came of it: one the viewer did not answer may have been made all the same
         notes.reload();
         pins.reload();
-        return { ok: true, desk: desk.now() };
+        return outcome.ok ? { ok: true, desk: desk.now() } : { ok: false, error: deskRefusalOf(outcome.error) };
       },
       foldersOnDisk: pathsOnDisk,
     });
