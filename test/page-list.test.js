@@ -1,0 +1,115 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openPage } from '../test-support/page.js';
+import { answer, session } from '../test-support/memory-viewer.js';
+import { checkout, icons } from '../test-support/sessions.js';
+
+/**
+ * How the page asked for the list, each time.
+ * @param {Awaited<ReturnType<typeof openPage>>} page
+ */
+const timesAsked = (page) => page.viewer.asked('GET /api/sessions').map(({ query }) => (query.since === '' ? 'whole' : 'what changed'));
+
+test('A session written to goes to the top of the list, it alone sent anew', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  const before = page.list();
+
+  await page.viewer.writes(icons, answer('Drawn.'));
+
+  assert.deepEqual([before, page.list()], [[checkout.title, icons.title], [icons.title, checkout.title]]);
+  assert.deepEqual(timesAsked(page), ['whole', 'what changed']);
+});
+
+test('The list the browser saved shows at once, before the viewer answers; what changed since is asked for', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  page.viewer.hold('GET /api/sessions');
+  await page.viewer.writes(icons, answer('Drawn.'));
+
+  await page.reload();
+  const saved = page.list();
+  await page.viewer.release('GET /api/sessions');
+
+  assert.deepEqual([saved, page.list()], [[checkout.title, icons.title], [icons.title, checkout.title]]);
+  assert.equal(timesAsked(page).filter((how) => how === 'whole').length, 1);
+});
+
+test('A session deleted leaves the list: the count tells one is gone, and the whole list is asked for', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+
+  await page.viewer.forgets(checkout);
+
+  assert.deepEqual(page.list(), [icons.title]);
+  assert.deepEqual(timesAsked(page), ['whole', 'what changed', 'whole']);
+});
+
+test('Out of reach of the viewer the page says so and marks the sessions it has no copy of; back in reach it catches up', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  /** What the page says of being out of reach, and the sessions marked. */
+  const outOfReach = () => [page.texts('.offline-notice'), page.texts('.session-item.unavailable .session-title')];
+  await page.open(checkout);
+
+  await page.viewer.leaves();
+  await page.passes(60_000);
+  const away = outOfReach();
+  await page.viewer.writes(icons, answer('Drawn.'));
+  await page.viewer.comesBack();
+
+  assert.deepEqual([away, outOfReach()], [[['Offline · reading saved copies'], [icons.title]], [[], []]]);
+  assert.deepEqual(page.list(), [icons.title, checkout.title]);
+});
+
+test('A session a program drives is listed only once asked for', async (t) => {
+  const driven = session({ title: 'Nightly triage', cwd: '/home/ann/shop', minutesAgo: 1, kind: 'sdk' });
+  const page = await openPage(t, { sessions: [checkout, driven] });
+  const before = page.list();
+
+  await page.press('Options of the list');
+  await page.press('Show SDK sessions');
+
+  assert.deepEqual([before, page.list()], [[checkout.title], [driven.title, checkout.title]]);
+});
+
+test('The list put away at its divider stays away over a reload, until its button brings it back', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+  const beside = () => page.texts('.layout:not(.sidebar-collapsed) .session-title');
+
+  await page.press('Session list width');
+  await page.key('Enter');
+  const putAway = beside();
+  await page.reload();
+  const reloaded = beside();
+  await page.press('Show session list');
+
+  assert.deepEqual([putAway, reloaded, beside()], [[], [], [checkout.title]]);
+});
+
+/** @type {import('../test-support/memory-herdr.js').Workspaces} */
+const herdr = { store: { tests: { session: checkout } }, site: { icons: { session: icons } } };
+/** The way from herdr's own list, which the sidebar opens with, to the list of every session. */
+const everySession = 'Every session, latest first';
+const quit = { session: undefined, agent: undefined, status: /** @type {const} */ ('unknown') };
+
+test('A row of the list tells where its session ran, when it was worked on, and that its tab is closed', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons], herdr });
+  await page.press(everySession);
+  const running = page.texts('.session-sub');
+
+  await page.viewer.tab('icons', quit);
+
+  assert.deepEqual(running, ['store tests shop 5m', 'icons site 1h']);
+  assert.deepEqual(page.texts('.session-sub'), ['store tests shop 5m', 'icons site closed · 1h']);
+});
+
+test('The list of every session goes by workspaces, or holds the closed ones alone, as asked', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons], herdr });
+  await page.viewer.tab('icons', quit);
+  await page.press(everySession);
+  await page.press('Options of the list');
+
+  await page.press('Group by herdr workspace');
+  const groups = page.texts('.session-group-name');
+  await page.press('Closed in herdr');
+
+  assert.deepEqual(groups, ['store', 'site']);
+  assert.deepEqual([page.texts('.session-group-name'), page.list()], [['site'], [icons.title]]);
+});

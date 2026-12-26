@@ -1,0 +1,225 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openPage } from '../test-support/page.js';
+import { checkout, icons } from '../test-support/sessions.js';
+
+const herdr = { shop: { tests: { session: checkout }, server: {}, logs: {} }, site: { icons: { session: icons } } };
+const knows = { sessions: [checkout, icons], herdr };
+
+test('A tab with a shell in it opens as its terminal, with what its screen shows, as large as it is in herdr', async (t) => {
+  const page = await openPage(t, { herdr: { shop: { server: { screen: '$ npm start' } } } }, { at: '#/pane/w1:p1' });
+
+  assert.equal(page.title(), 'shop · server');
+  assert.deepEqual([page.texts('.xterm-rows'), page.texts('.xterm-rows > div').length], [['$ npm start'], 30]);
+});
+
+test('Over a terminal stand its tab, its folder and branch, and that its agent works; left, it lets go of its stream', async (t) => {
+  /** @type {Record<string, import('../test-support/memory-herdr.js').TabKnown>} */
+  const tabs = { tests: { session: checkout }, review: { agent: 'codex', status: 'working', folder: '/home/ann/shop/api' } };
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: tabs } }, { at: `#/${checkout.id}` });
+  page.viewer.answers('GET /api/branch', { branch: 'fake-clock' });
+
+  await page.press('review', { in: '.herdr-tab-bar' });
+  const over = page.texts('.pane-head > .title, .pane-head .fact');
+  const working = page.texts('.pane-head [data-status="working"]').length;
+  const opened = page.viewer.streams();
+  await page.press('tests');
+
+  assert.deepEqual([over, working], [['shop · review', 'api', 'fake-clock'], 1]);
+  assert.ok(page.viewer.asked('GET /api/branch').some(({ query }) => query.pane === 'w1:p2'), 'another branch told');
+  assert.deepEqual([opened, page.viewer.streams()], [['/api/feeds', '/api/pane/stream'], ['/api/feeds']]);
+});
+
+test('A tab named by F2 stands in the bar under its new name', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  const before = page.tabs();
+
+  await page.key('F2');
+  await page.type('checkout');
+  await page.key('Enter');
+
+  assert.deepEqual([before, page.tabs()], [['tests', 'server', 'logs'], ['checkout', 'server', 'logs']]);
+});
+
+test('A tab closed leaves the bar, the page going on to the one beside it', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.press('tests');
+  await page.press('Close this tab');
+  await page.press('Close');
+
+  assert.deepEqual([page.tabs(), page.address()], [['server', 'logs'], '#/pane/w1:p2']);
+});
+
+test('A tab herdr does not close stays open, the page saying so', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.answers('POST /api/tab/close', { ok: false, error: 'failed' });
+
+  await page.press('tests');
+  await page.press('Close this tab');
+  await page.press('Close');
+
+  assert.match(page.texts('[role="alertdialog"]').join(), /herdr did not close the tab/);
+  assert.deepEqual([page.tabs(), page.address()], [['tests', 'server', 'logs'], `#/${checkout.id}`]);
+});
+
+test('A tab dragged along the bar goes to the place it is let go at', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.dragTab('tests', { after: 'logs' });
+
+  assert.deepEqual(page.tabs(), ['server', 'logs', 'tests']);
+  assert.deepEqual(page.viewer.asked('POST /api/tab/move').at(-1)?.body, { tab: 'w1:t1', place: 3 });
+});
+
+test('A tab dragged onto another workspace goes there, the page following its terminal to the new id', async (t) => {
+  const page = await openPage(t, knows, { at: '#/pane/w1:p2' });
+
+  await page.dragTab('server', { ontoWorkspace: 'site' });
+
+  assert.deepEqual([page.address(), page.title(), page.tabs()], ['#/pane/w2:p2', 'site · server', ['icons', 'server']]);
+});
+
+test('A tab opened by Alt+T stands beside the open one, Claude Code in it, and the page goes to it', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.key('Alt+T');
+  await page.type('review');
+  await page.key('Enter');
+
+  const [asked] = page.viewer.asked('POST /api/tab/new');
+  assert.deepEqual(asked?.body, { tab: 'w1:t1', start: 'claude', label: 'review' });
+  assert.deepEqual([page.tabs(), page.address()], [['tests', 'review', 'server', 'logs'], '#/pane/w1:p4']);
+});
+
+test('A tab duplicated has its copy beside it, and the page goes to the copy', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.press('tests');
+  await page.press('Duplicate this tab');
+
+  assert.deepEqual([page.tabs(), page.address()], [['tests', 'tests copy', 'server', 'logs'], '#/pane/w1:p4']);
+});
+
+test('An agent is restarted from the page once a second press confirms it', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  const asked = () => page.viewer.asked('POST /api/session/restart').map(({ body }) => body);
+
+  await page.press('Show session details');
+  await page.press('Restart the session');
+  const pressedOnce = asked();
+  await page.press('Press again to restart');
+
+  assert.deepEqual([pressedOnce, asked()], [[], [{ session: checkout.id, variables: 'none', launcher: 'as-it-ran' }]]);
+});
+
+test('A tab with nothing running in it goes on with the conversation that ran there last', async (t) => {
+  const page = await openPage(t, knows, { at: '#/pane/w1:p1' });
+  // its agent gone with a restart of the computer, herdr bringing the tab back
+  await page.viewer.tab('tests', { session: undefined, agent: undefined, status: 'unknown' });
+  await page.reload();
+  const terminal = page.title();
+
+  await page.press('Claude Code resumes “Fix the flaky checkout test”, the conversation that ran here last');
+
+  assert.deepEqual([terminal, page.address()], ['shop · tests', `#/${checkout.id}`]);
+});
+
+test('A tab closed opens again from the history, its conversation going on in it', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('tests');
+  await page.press('Close this tab');
+  await page.press('Close');
+  const closed = page.tabs();
+  await page.passes(1000);
+
+  await page.press("The tab's conversations, and the tabs closed");
+  await page.press('Restore: open the tab again in herdr, its latest conversation resumed — the others along');
+
+  assert.deepEqual([closed, page.tabs(), page.address()], [['server', 'logs'], ['server', 'logs', 'tests'], `#/${checkout.id}`]);
+});
+
+test('The open tabs are summed up in a table, what each ended with and the memory it takes, and one pressed there opens', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.answers('GET /api/tabs/endings', { [checkout.id]: { words: 'Shall I commit?', asks: true } });
+  page.viewer.answers('GET /api/tabs/memory', { 'w1:t1': 512 * 2 ** 20, 'w2:t1': 256 * 2 ** 20 });
+
+  await page.press('Sum up the open tabs');
+  const rows = page.texts('.open-tabs-row');
+  await page.press(icons.title, { in: '.open-tabs-table' });
+
+  assert.deepEqual(rows, [
+    'Fix the flaky checkout test shop · tests Shall I commit? /home/ann/shop 5m 512 MB',
+    'Draw the icons anew site · icons /home/ann/site 1h 256 MB',
+    'server shop /home/ann',
+    'logs shop /home/ann',
+  ]);
+  assert.deepEqual([page.title(), page.texts('.open-tabs-table')], [icons.title, []]);
+});
+
+test('The button over a session takes herdr to its tab', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${icons.id}` });
+
+  await page.press("Open the session's tab in herdr");
+
+  assert.deepEqual(page.viewer.asked('POST /api/tab/focus').map(({ body }) => body), [{ tab: 'w2:t1' }]);
+});
+
+test('The history in the side panel follows the tabs as they close; a conversation chosen there opens', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  const history = () => page.texts('.history-heading, .history-conversation .herdr-tab-title');
+
+  await page.press("The tab's conversations, and the tabs closed");
+  const opened = history();
+  await page.viewer.tab('icons', { session: undefined, agent: undefined, status: 'unknown' });
+  const closed = history();
+  await page.press(icons.title, { in: '.history' });
+
+  assert.deepEqual([opened, closed], [['This tab', checkout.title], ['This tab', checkout.title, 'Closed tabs', icons.title]]);
+  assert.equal(page.title(), icons.title);
+});
+
+test('Ctrl+Tab goes back to the tab opened before', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.open(icons);
+  const second = page.title();
+
+  await page.key('Ctrl+Tab');
+
+  assert.deepEqual([second, page.title()], [icons.title, checkout.title]);
+});
+
+test('An agent quit from the page leaves its tab at the shell, and the page goes on to it', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.press('Show session details');
+  await page.press('Exit to the terminal');
+  await page.press('Press again to exit');
+
+  assert.deepEqual([page.address(), page.title(), page.tabs()], ['#/pane/w1:p1', 'shop · tests', ['tests', 'server', 'logs']]);
+});
+
+test('The folders worked in lately are offered for a new workspace, the one opened last first, those gone left out', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.answers('POST /api/folders/existing', { existing: ['/home/ann/blog', '/home/ann/shop'] });
+
+  await page.press('New workspace');
+  const offered = page.texts('.herdr-new-folders button');
+  await page.type('/home/ann/blog');
+  await page.key('Enter');
+  await page.press('New workspace');
+
+  assert.deepEqual([offered, page.texts('.herdr-new-folders button')], [['/home/ann/shop'], ['/home/ann/blog', '/home/ann/shop']]);
+});
+
+test('A workspace opened from the sidebar stands among the others, and the page goes to it', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.press('New workspace');
+  await page.type('/home/ann/blog');
+  await page.key('Enter');
+
+  const [asked] = page.viewer.asked('POST /api/workspace/new');
+  assert.deepEqual(asked?.body, { label: 'blog', folder: '/home/ann/blog', start: 'claude', create: false });
+  assert.deepEqual([page.texts('.herdr-name'), page.address()], [['shop', 'site', 'blog'], '#/pane/w3:p1']);
+});

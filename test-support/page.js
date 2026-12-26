@@ -1,0 +1,145 @@
+// The whole page under test: public/index.html in jsdom and public/app.js as it is, against a viewer that answers in memory
+// (memory-viewer.js). A test says what the viewer knows and what changes; it presses, types and looks as the page's reader
+// does (reader.js), and at what the page asked of the viewer:
+//
+//   const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout } } } });
+//   await page.open(checkout);
+//   await page.type('Run the tests');
+//   await page.key('Enter');
+//   await page.viewer.writes(checkout, prompt('Run the tests'), answer('All green.'));
+//   assert.deepEqual(page.feed(), ['Run the tests', 'All green.']);
+//
+// Whatever is done to the page or the viewer returns once the page has done with it: nothing is waited for by the clock.
+import { readFileSync } from 'node:fs';
+import { JSDOM, VirtualConsole } from 'jsdom';
+import { createBrowser } from './browser.js';
+import { createClock } from './clock.js';
+import { createMemoryViewer } from './memory-viewer.js';
+import { lendNames, runScript } from './page-modules.js';
+import { createReader } from './reader.js';
+
+/** The page as the viewer sends it (server/app.js: servePage), but for the files a browser would load by its head. */
+const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').replace(/\{\{\w+\}\}/g, '');
+/** What is due this soon is part of what the page does at once: its next frames, what it puts off until they are drawn. */
+const soonMs = 50;
+/** So many turns of the event loop with nothing asked for and nothing due, and the page is done. */
+const quietTurns = 3;
+/** So many turns, and it never will be: something in it is due again and again. A page takes a dozen. */
+const turnsAtMost = 1000;
+
+let pagesOpened = 0;
+
+/**
+ * A page opened in a browser of its own, closed as the test ends: its timers, streams and listeners end with it. An error
+ * in the page — thrown, or told on its console — fails the test.
+ * @param {import('node:test').TestContext} t
+ * @param {import('./memory-viewer.js').Knows} knows — what the viewer knows
+ * @param {{ at?: string, device?: import('./browser.js').Device }} [how] - at: the address it is opened at, a session's
+ */
+export async function openPage(t, knows, { at = '', device = 'computer' } = {}) {
+  const clock = createClock();
+  const browser = createBrowser(device);
+  /** @type {unknown[]} */
+  const errors = [];
+
+  const settled = async () => {
+    let quiet = 0;
+    for (let turns = 0; quiet < quietTurns; turns += 1) {
+      if (turns === turnsAtMost) throw new Error('The page never comes to rest: something in it is due again and again');
+      await new Promise((resolve) => setImmediate(resolve));
+      const isBusy = viewer.line.isAnswering() || clock.runNext(clock.now() + soonMs);
+      quiet = isBusy ? 0 : quiet + 1;
+    }
+  };
+  const viewer = createMemoryViewer(knows, { now: clock.now, settled });
+
+  /** @param {string} hash */
+  const open = async (hash) => {
+    pagesOpened += 1;
+    const build = pagesOpened.toString(16);
+    const { window } = new JSDOM(html, { url: `http://localhost/${hash}`, pretendToBeVisual: true, virtualConsole: consoleTelling(errors) });
+    browser.open(window, { files: ['app.js', 'style.css'].map((name) => `/b/${build}/${name}`), now: clock.now });
+    Object.assign(window, clock.globals, viewer.line.connect({ html, ofBuild: build }));
+    const giveNamesBack = lendNames(window);
+    const close = () => {
+      browser.keep(window);
+      viewer.line.disconnect();
+      clock.stop();
+      window.close();
+      giveNamesBack();
+    };
+    try {
+      await runScript(build);
+      await settled();
+    } catch (error) {
+      close();
+      throw error;
+    }
+    return { window, close };
+  };
+  let opened = await open(at);
+  t.after(() => {
+    opened.close();
+    if (errors.length > 0) throw new AggregateError(errors, `The page went wrong: ${errors.map(String).join('; ')}`);
+  });
+
+  /** Time goes by, what the page does meanwhile done; the viewer looks for what changed, as it does every so often. @param {number} ms */
+  const passes = async (ms) => {
+    const until = clock.now() + ms;
+    do await settled();
+    while (clock.runNext(until));
+    clock.goTo(until);
+    viewer.look();
+    await settled();
+  };
+  /** @param {DocumentVisibilityState} visibility */
+  const becomes = async (visibility) => {
+    const { document, Event } = opened.window;
+    Object.defineProperties(document, {
+      visibilityState: { configurable: true, value: visibility },
+      hidden: { configurable: true, value: visibility === 'hidden' },
+    });
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settled();
+  };
+
+  return {
+    ...createReader({ window: () => opened.window, device, settled, passes }),
+    /** The viewer the page is of: what a test sees it asked, and does with it. */
+    viewer: viewer.byTest,
+    passes,
+    /** The page closed and opened again in the same browser. */
+    async reload() {
+      const { hash } = opened.window.location;
+      opened.close();
+      opened = await open(hash);
+    },
+    /** The browser's Back. */
+    async back() {
+      opened.window.history.back();
+      await settled();
+    },
+    /** Another tab, another app comes over the page. */
+    goesOutOfSight: () => becomes('hidden'),
+    comesIntoSight: () => becomes('visible'),
+    /** The window is come back to from another one, the page in sight all along. */
+    async isComeBackTo() {
+      const { window } = opened;
+      window.dispatchEvent(new window.Event('focus'));
+      await settled();
+    },
+    /** How many sounds the page has made. */
+    sounds: browser.sounds,
+    /** What the browser holds to open the page with, the viewer out of reach. */
+    leftToOpenOffline: browser.cached,
+  };
+}
+
+/** The page's console: what is told there goes on to the test's own, and what is wrong into the errors. @param {unknown[]} errors */
+function consoleTelling(errors) {
+  const told = new VirtualConsole().forwardTo(console, { jsdomErrors: 'none' });
+  told.on('jsdomError', (error) => errors.push(error.cause ?? error));
+  told.on('error', (...given) => errors.push(...given));
+  told.on('warn', (...given) => errors.push(...given));
+  return told;
+}
