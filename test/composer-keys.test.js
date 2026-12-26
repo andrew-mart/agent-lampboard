@@ -1,3 +1,4 @@
+import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
