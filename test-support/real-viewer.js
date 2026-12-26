@@ -64,6 +64,7 @@ export async function startRealViewer(t, knows) {
     claudeCommand: 'claude',
     codexCommand: 'codex',
     listed: () => index.list(),
+    hasTranscript: async (session) => (await index.find(session)) !== undefined,
     restart: { env: [], shell: 'posix', endProcess: async () => false },
   });
   /** @param {string} id @returns {Promise<import('../server/desks.js').SessionPlace | undefined>} */

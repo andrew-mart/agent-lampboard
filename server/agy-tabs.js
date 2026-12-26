@@ -63,6 +63,16 @@ export function agyInTabs({ herdr, runs, seen, command, compact, restart, trustF
     return told;
   }
 
+  /**
+   * The conversation a session is: a run goes by an id of its own till its first message, and there is none to go on with yet.
+   * @param {string} session
+   * @returns {Promise<string | undefined>}
+   */
+  async function conversationOf(session) {
+    const run = (await runs()).find((one) => agyStartedId(one) === session);
+    return run === undefined ? session : run.conversation;
+  }
+
   return {
     name: 'agy',
     launchers: command === undefined ? [] : ['agy'],
@@ -84,8 +94,9 @@ export function agyInTabs({ herdr, runs, seen, command, compact, restart, trustF
     open: async (session) => ((await runs()).some((run) => run.conversation === session) ? {} : undefined),
     async startOf({ goOn }) {
       if (command === undefined) return undefined;
-      const line = goOn === undefined ? command : `${command} --conversation ${goOn.session}`;
-      const compactAt = goOn === undefined ? undefined : await compact.get(goOn.session);
+      const conversation = goOn === undefined ? undefined : await conversationOf(goOn.session);
+      const line = conversation === undefined ? command : `${command} --conversation ${conversation}`;
+      const compactAt = conversation === undefined ? undefined : await compact.get(conversation);
       return { line: compactAt === undefined ? line : compactingAt(compactAt, line, restart.shell), started: trustFolder };
     },
     async end(pane) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { appendFile, mkdir, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -625,7 +625,7 @@ test('reopen_Should_KeepGptLauncherAndModel_ForSessionStartedOutsideViewer', asy
 
   assert.deepEqual({ outcome, commands: herdr.changes.filter((change) => change.startsWith('pane send-text')) }, {
     outcome: { ok: true, target: `#/${running}` },
-    commands: [`pane send-text w5:p1 claude-via-gpt --resume ${running} --model gpt-6.1-sol`],
+    commands: [`pane send-text w5:p1 claude-via-gpt --resume ${running} --model 'gpt-6.1-sol'`],
   });
 });
 
@@ -1682,7 +1682,7 @@ test('restart_Should_LeaveSessionRunning_When_ViewerCannotStartItThroughGpt', as
  * A tab where Claude Code runs the session — or the agent told — until it is ended, and a view of it, asked anew each time.
  * @param {{ pane?: Partial<FakePane>, herdr?: (run: ReturnType<typeof fakeHerdr>) => ReturnType<typeof fakeHerdr> }} [tab] - herdr:
  *   changes what herdr answers
- * @param {Partial<Parameters<typeof createHerdrView>[0]>} [deps]
+ * @param {Partial<HerdrViewParts> & { dir?: string }} [deps]
  */
 function runningTab({ pane = {}, herdr: change = (run) => run } = {}, deps = {}) {
   const shellPid = 7;
@@ -1704,6 +1704,12 @@ function runningTab({ pane = {}, herdr: change = (run) => run } = {}, deps = {})
   };
   const view = viewOf({ herdr: change(herdr.run), records: [runningRecord], trust: { looks: 1, stepMs: 1 }, restart, ...deps });
   return { view, panes, ended, typed: () => herdr.changes.filter((one) => one.startsWith('pane send-text')), changes: herdr.changes };
+}
+/** A folder of what the viewer keeps, that has a session through GPT in the tab. @param {string} session */
+function ranThroughGpt(session) {
+  const folder = tempDir('ccw-through-gpt-');
+  writeFileSync(join(folder, 'workspaces.json'), JSON.stringify({ [session]: { workspace: 'web', tab: '1', folder: 'D:/shop', earlierTabs: [], firstSeen: 1, lastSeen: 2, open: true, claudeGpt: true } }));
+  return folder;
 }
 /** A Codex thread running in the tab's folder. */
 const codexThread = { id: '01a13634-a2b7-7c90-ae35-9f11f984db97', cwd: 'D:/shop', name: undefined, activeAt: 1 };
@@ -1800,6 +1806,26 @@ test('continueTab_Should_ResumeTheSessionOnce_When_AskedTwiceAtOnce', async () =
 
   assert.deepEqual({ outcomes, typed: typed() }, { outcomes: [{ ok: true }, { ok: true }], typed: [`pane send-text w2:p1 claude --resume ${running}`] });
 });
+
+// Before its first message a session is saved nowhere, and there is none to resume or to copy by its id: its agent starts anew,
+// through GPT where it ran so; and a copy of a Claude Code session is made of that one again
+const parent = '5a5e2a10-1111-4222-8333-944455556607';
+for (const { what, pane, deps, line } of [
+  { what: 'Claude Code', pane: {}, deps: { hasTranscript: async () => false }, line: 'claude' },
+  { what: 'Claude Code through GPT', pane: {}, deps: { hasTranscript: async () => false, claudeGptCommand: 'claude-via-gpt', claudeModelOf: async () => undefined, dir: ranThroughGpt(running) }, line: 'claude-via-gpt' },
+  { what: 'a copy of a Claude Code session', pane: { argv: ['claude', '--resume', parent, '--fork-session'] }, deps: { hasTranscript: async (/** @type {string} */ session) => session === parent }, line: `claude --resume ${parent} --fork-session` },
+  { what: 'Codex', pane: { agent: 'codex' }, deps: { codexThreads: async () => [{ ...codexThread, cwd: undefined }] }, line: 'codex' },
+]) {
+  test(`${what}: a session before its first message is restarted, and copied, by starting anew`, async () => {
+    const session = pane.agent === 'codex' ? codexThread.id : running;
+    const restarted = runningTab({ pane }, deps);
+    const copied = runningTab({ pane }, deps);
+
+    const outcomes = [await restarted.view.restart(session, 'none', 'as-it-ran'), await copied.view.duplicateTab('w2:t1')];
+
+    assert.deepEqual({ outcomes, typed: [restarted.typed(), copied.typed()] }, { outcomes: [{ ok: true }, { ok: true, target: '#/pane/w2:p3' }], typed: [[`pane send-text w2:p1 ${line}`], [`pane send-text w2:p3 ${line}`]] });
+  });
+}
 
 // A model's name may hold brackets, which zsh takes for a pattern: it finds no such file and starts nothing
 test('restart_Should_QuoteAModelsName_ForTheShell', async () => {

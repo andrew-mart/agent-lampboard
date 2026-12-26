@@ -150,6 +150,7 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     claudeCommand,
     claudeGptCommand,
     claudeModelOf: createClaudeModels(index.find),
+    hasTranscript: async (session) => (await index.find(session)) !== undefined,
     codexCommand,
     agyCommand: agyHere ? agyCommand : undefined,
     agyRuns: agyProcesses.open,

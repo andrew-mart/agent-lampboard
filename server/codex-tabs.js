@@ -93,12 +93,16 @@ export function codexInTabs({ herdr, threads, command, history, restart }) {
       return succeeded(now) && paneTitle(now.json) === pane.title ? {} : undefined;
     },
     open: async (session) => ((await threads()).some((thread) => thread.id === session) ? {} : undefined),
-    startOf: async ({ goOn }) => ({
-      line: [command, ...goingOn(goOn)].join(' '),
-      started(pane, at) {
-        justStarted.set(pane, at);
-      },
-    }),
+    async startOf({ goOn }) {
+      // a thread names no folder before its first message, and Codex keeps nothing of it to go on with
+      const isNew = goOn !== undefined && (await threads()).some((thread) => thread.id === goOn.session && thread.cwd === undefined);
+      return {
+        line: [command, ...goingOn(isNew ? undefined : goOn)].join(' '),
+        started(pane, at) {
+          justStarted.set(pane, at);
+        },
+      };
+    },
     async end(pane) {
       const shell = paneShell(herdr, pane);
       const [client, ...others] = await shell.running();

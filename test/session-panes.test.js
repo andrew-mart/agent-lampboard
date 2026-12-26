@@ -479,11 +479,11 @@ test('A prompt sent right after agy\'s first message reaches it by the id the pa
   assert.deepEqual([await composer.send(id, 'And the peas'), sentTo(tab)], [{ ok: true, pane: 'w1:p1' }, ['And the peas', 'enter']]);
 });
 
-test('agy is not started anew by the id it had before its first message', async () => {
-  const { view, id, says, ended } = await agyBeforeItsFirstMessage();
+test('agy restarted by the id it had before its first message goes on with its conversation', async () => {
+  const { view, tab, id, says } = await agyBeforeItsFirstMessage();
   says();
 
-  assert.deepEqual([await view.restart(id, 'none', 'as-it-ran'), ended], [{ ok: false, error: 'failed' }, []]);
+  assert.deepEqual([await view.restart(id, 'none', 'as-it-ran'), tab.typed], [{ ok: true }, [`agy --conversation ${beansId}`, 'enter']]);
 });
 
 /** The id Codex gives a thread it makes at a time. @param {number} ms @param {number} which */

@@ -22,6 +22,7 @@ import { latestRecords, processKey } from './registry.js';
  * @property {string} command
  * @property {string | undefined} gptCommand — what starts Claude Code through GPT; none: the viewer does not
  * @property {(session: string) => Promise<LastAnswer | undefined>} answerOf — a session's last answer: its model, when
+ * @property {(session: string) => Promise<boolean>} hasTranscript
  * @property {() => Promise<import('../public/model/history.js').History>} history
  * @property {import('./herdr-view.js').Restarting} restart
  * @property {(pane: string) => void} trustFolder — the question whether to trust the folder answered yes, if it is asked
@@ -33,7 +34,7 @@ import { latestRecords, processKey } from './registry.js';
  *   forkedFrom: the session this one goes on from as a fork of it, while it runs in a pane; until its first new message
  *   Claude Code keeps its conversation in that one's transcript alone
  */
-export function claudeInTabs({ readRecords, command, gptCommand, answerOf, history, restart, trustFolder }) {
+export function claudeInTabs({ readRecords, command, gptCommand, answerOf, hasTranscript, history, restart, trustFolder }) {
   /** The processes of Claude Code's registry at the last look at herdr, by their keys (registry.js). @type {ReadonlySet<string>} */
   let processesSeen = new Set();
   /**
@@ -110,6 +111,18 @@ export function claudeInTabs({ readRecords, command, gptCommand, answerOf, histo
     return throughGptNow(answer, launches.get(session)) ?? (await history())[session]?.claudeGpt === true;
   }
 
+  /**
+   * What a session is gone on with from. Before its first message there is nothing of it to go on with: a copy of another one
+   * is made of that one again, and a new one starts anew.
+   * @param {import('./herdr-view.js').GoOn} goOn
+   * @returns {Promise<import('./herdr-view.js').GoOn | undefined>}
+   */
+  async function goneOnFrom(goOn) {
+    if (await hasTranscript(goOn.session)) return goOn;
+    const parent = forks.get(goOn.session);
+    return parent === undefined ? undefined : { session: parent, as: 'fork' };
+  }
+
   return {
     name: 'claude',
     launchers: gptCommand === undefined ? ['claude'] : ['claude', 'claude-gpt'],
@@ -127,17 +140,18 @@ export function claudeInTabs({ readRecords, command, gptCommand, answerOf, histo
     },
     open: recordOf,
     async startOf({ goOn, launcher, variables }) {
-      const answer = goOn === undefined ? undefined : await answerOf(goOn.session);
+      const from = goOn === undefined ? undefined : await goneOnFrom(goOn);
+      const answer = from === undefined ? undefined : await answerOf(from.session);
       const throughGpt = launcher === 'as-it-ran' ? goOn !== undefined && (await ranThroughGpt(goOn.session, answer)) : launcher === 'claude-gpt';
       const program = throughGpt ? gptCommand : command;
       if (program === undefined) return undefined;
       // quoted: zsh takes the brackets of gpt-6-sol[1m] for a pattern
-      const model = throughGpt && answer !== undefined && isGptModel(answer.model) ? ['--model', answer.model.includes('[') ? `'${answer.model}'` : answer.model] : [];
+      const model = throughGpt && answer !== undefined && isGptModel(answer.model) ? ['--model', `'${answer.model}'`] : [];
       return {
-        line: `${shellVariables(variables, restart.shell)}${[program, ...goingOn(goOn), ...model].join(' ')}`,
+        line: `${shellVariables(variables, restart.shell)}${[program, ...goingOn(from), ...model].join(' ')}`,
         started(pane, at) {
           if (throughGpt) gptPanes.add(pane);
-          if (goOn?.as === 'resume') launches.set(goOn.session, { launcher: throughGpt ? 'claude-gpt' : 'claude', at });
+          if (from?.as === 'resume') launches.set(from.session, { launcher: throughGpt ? 'claude-gpt' : 'claude', at });
           trustFolder(pane);
         },
       };

@@ -59,7 +59,8 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  * @property {boolean} titlesTerminal — whether its terminal's title is the conversation's
  * @property {boolean} tellsWhatIsOpen — whether a session it tells open is open: one that cannot tell for certain may take a
  *   closed one for open
- * @property {(asked: StartAsked) => Promise<AgentStart | undefined>} startOf — none: this viewer cannot start it so
+ * @property {(asked: StartAsked) => Promise<AgentStart | undefined>} startOf — none: this viewer cannot start it so. A session
+ *   before its first message, of which nothing is kept to go on with, is started anew
  * @property {(pane: string, session: string) => Promise<boolean>} end — the session's agent ended in its pane, the shell
  *   there back to take a command
  */
@@ -93,6 +94,8 @@ const noRestarting = { env: [], shell: 'posix', endProcess: async () => false };
  * @property {string | undefined} [claudeGptCommand] - starts it through GPT, which is offered only when this is given
  * @property {((session: string) => Promise<import('./claude-model.js').LastAnswer | undefined>) | undefined} [claudeModelOf] -
  *   tells a session's last answer, for the model that it came from
+ * @property {(session: string) => Promise<boolean>} [hasTranscript] - tells whether a Claude Code session has a transcript to
+ *   go on with, which it has none of before its first message
  * @property {string} codexCommand — starts Codex in a new tab
  * @property {string | undefined} [agyCommand] - starts Antigravity CLI in a new tab, which is offered only when this is
  *   given
@@ -116,6 +119,7 @@ export function createHerdrView({
   claudeCommand,
   claudeGptCommand,
   claudeModelOf = async () => undefined,
+  hasTranscript = async () => true,
   codexCommand,
   agyCommand,
   agyRuns = async () => [],
@@ -135,7 +139,7 @@ export function createHerdrView({
 
   /** @param {string} pane */
   const trustFolder = (pane) => void acceptTrust(herdr, pane, trust).catch(() => undefined); // herdr gone meanwhile: nothing to answer
-  const claude = claudeInTabs({ readRecords, command: claudeCommand, gptCommand: claudeGptCommand, answerOf: claudeModelOf, history: state.history.all, restart, trustFolder });
+  const claude = claudeInTabs({ readRecords, command: claudeCommand, gptCommand: claudeGptCommand, answerOf: claudeModelOf, hasTranscript, history: state.history.all, restart, trustFolder });
   const codex = codexInTabs({ herdr, threads: codexThreads, command: codexCommand, history: state.history.all, restart });
   const agy = agyInTabs({ herdr, runs: agyRuns, seen: agySeen, command: agyCommand, compact: state.agyCompact, restart, trustFolder });
   /** @type {readonly TabAgent[]} */
@@ -310,14 +314,12 @@ export function createHerdrView({
    * @returns {Promise<boolean>}
    */
   const restartSession = async (sessionId, variables, launcher) => {
-    // looked at afresh: a session may have had its first message since, and an id of its agent's own with it
-    const fresh = (await sessionPanes.look())?.fresh ?? new Map();
     const place = await ownPlace(sessionId);
     if (place === undefined) return false;
     const agent = agentNamed(place.agent);
     if (agent === undefined || (launcher !== 'as-it-ran' && !agent.launchers.includes(launcher))) return false;
     const start = await agent.startOf({
-      goOn: fresh.has(place.pane) ? undefined : { session: sessionId, as: 'resume' },
+      goOn: { session: sessionId, as: 'resume' },
       launcher,
       variables: variables === 'given' ? restart.env : [],
     });
