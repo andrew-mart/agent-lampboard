@@ -184,8 +184,8 @@ test('fileEditor_Should_MakeProseAnewInNotesEditorSwitchedTo_KeepingWhatIsTypedA
 // definitions or uses to look for; its Save, ↶ and ↷ stay, and the notes' editor's switch is there — not over code
 test('fileEditor_Should_LeaveCodesToolsOut_ForProse_AndOfferNotesEditorsSwitch', async () => {
   const code = editing({ 'D:/dev/shop/limits.ts': 'export const perSecond = 10;\n' });
-  const prose = editing({ 'D:/dev/shop/plan.md': '- one\n' }, { writes: (same) => same, tools: 'prose' });
   await code.files.open({ path: 'D:/dev/shop/limits.ts', line: undefined, endLine: undefined });
+  const prose = editing({ 'D:/dev/shop/plan.md': '- one\n' }, { writes: (same) => same, tools: 'prose' });
   await prose.files.open({ path: 'D:/dev/shop/plan.md', line: undefined, endLine: undefined });
   /** @param {ReturnType<typeof editing>} page */
   const tools = (page) => [...page.files.element.querySelectorAll('.code-edit-bar button')].flatMap((one) => (one instanceof window.HTMLButtonElement && !one.hidden ? [one.title] : []));

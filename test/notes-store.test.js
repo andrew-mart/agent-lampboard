@@ -46,7 +46,7 @@ test('notesStore_Should_AddNoteTheWayAsked_UndoStepAtOnce_AndReadHistory', async
   await list.answer([]);
 
   const id = store.add('# Ideas', 'panel', '');
-  const added = nextChange().note;
+  const added = nextChange();
   store.undo({ ...removed, action: 'remove', after: undefined });
   const undone = nextChange();
   const reading = store.history();
@@ -55,7 +55,7 @@ test('notesStore_Should_AddNoteTheWayAsked_UndoStepAtOnce_AndReadHistory', async
   assert.deepEqual(
     { added, undone, shown: shown.slice(1), history: (await reading)?.map((step) => step.id) },
     {
-      added: { id, text: '# Ideas', at: isoOf(added), shown: 'panel' },
+      added: { action: 'add', note: { id, text: '# Ideas', at: isoOf(added.note), shown: 'panel' } },
       undone: { action: 'put', note: plan },
       shown: [['# Ideas'], ['# Ideas', '# Plan']],
       history: ['s1'],
@@ -78,9 +78,10 @@ test('notesStore_Should_SendNoteName_WithNoteWrittenOrEdited', async () => {
   const added = nextChange().note;
   store.edit(id, '# Ideas\n- more', 'Ideas backlog');
   const edited = nextChange();
-  store.add('# Plan', 'panel', ' ');
+  const other = store.add('# Plan', 'panel', ' ');
   const unnamed = nextChange().note;
 
+  assert.notEqual(other, id);
   assert.deepEqual(
     { added, edited, unnamed: unnamed !== null && typeof unnamed === 'object' && 'name' in unnamed },
     { added: { id, text: '# Ideas', at: isoOf(added), shown: 'panel', name: 'Backlog' }, edited: { action: 'edit', id, text: '# Ideas\n- more', name: 'Ideas backlog' }, unnamed: false },
