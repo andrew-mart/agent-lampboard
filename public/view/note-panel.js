@@ -182,7 +182,7 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
       remove(id);
     });
     no.addEventListener('click', answered);
-    overlays.open(actions, { closesOn: 'escape', onClose: showButtons });
+    overlays.open(actions, { onClose: showButtons });
     actions.replaceChildren(yes, no);
     yes.focus();
   });
