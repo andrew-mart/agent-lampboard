@@ -18,7 +18,7 @@ const answerStepMs = 150;
 /**
  * An answer to what the agent asks, all of it by keys and words.
  * @param {AgentTerminal} terminal
- * @param {{ steps: readonly DialogStep[], shown: string }} answer — shown: the options the page showed (dialogPrint)
+ * @param {{ steps: readonly DialogStep[], shown: string }} answer — shown: what the page showed (dialogPrint)
  * @returns {Promise<DialogReply>}
  */
 export function answerDialog(terminal, { steps, shown }) {
@@ -29,7 +29,7 @@ export function answerDialog(terminal, { steps, shown }) {
  * An answer given only while the terminal shows the same as the page did: in the prompt box its keys would be typed as
  * text, and a card clicked again once its keys opened the next screen answers nothing there.
  * @param {AgentTerminal} terminal
- * @param {string} shown — the options the page showed (dialogPrint)
+ * @param {string} shown — what the page showed (dialogPrint)
  * @param {(asked: Dialog, screen: string) => Promise<DialogReply>} answer
  * @returns {Promise<DialogReply>}
  */

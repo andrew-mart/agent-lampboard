@@ -12,14 +12,16 @@ const ownWords = /^(?:Type something|Type your answer$|Other(?:\s*\(write an ans
 
 /**
  * @param {{ asker: string, answer: (steps: readonly import('../model/dialog.js').DialogStep[], shown: string) => Promise<import('../model/dialog.js').DialogReply> }} actions —
- *   asker: the agent that asks, by name; answer resolves once the terminal has the keys — shown: the options the card
- *   shows (dialogPrint), the keys going only while the terminal shows them
+ *   asker: the agent that asks, by name; answer resolves once the terminal has the keys — shown: what the card shows
+ *   (dialogPrint), the keys going only while the terminal shows the same
  */
 export function createDialogCard({ asker, answer }) {
   const element = h('section', { className: 'dialog-card', attrs: { hidden: '', 'aria-label': `${asker} asks`, 'aria-live': 'polite' } });
   let shown = '';
-  /** The options shown, as the answer names them. */
+  /** What is shown, as the answer names it. */
   let asked = '';
+  /** Whether an answer is on its way to the terminal. */
+  let answering = false;
   /** Whether the card shows its head alone: kept while something is asked. */
   let folded = false;
   const status = h('div', { className: 'dialog-card-status', attrs: { role: 'status' } });
@@ -50,13 +52,22 @@ export function createDialogCard({ asker, answer }) {
     return made;
   };
 
+  /** @param {boolean} areUsable */
+  const setButtons = (areUsable) => {
+    for (const button of element.querySelectorAll('button')) button.disabled = !areUsable;
+  };
+
   /** @param {readonly import('../model/dialog.js').DialogStep[]} steps */
   const send = (steps) => {
-    for (const button of element.querySelectorAll('button')) button.disabled = true;
+    answering = true;
+    setButtons(false);
     status.textContent = '';
     void answer(steps, asked).then((reply) => {
-      for (const button of element.querySelectorAll('button')) button.disabled = false;
-      if (!reply.ok) status.textContent = reply.error === 'no-dialog' ? 'The question is no longer in the terminal.' : 'The answer did not reach the terminal.';
+      answering = false;
+      // what the agent asks next may read word for word the same: the next look at the terminal (show) opens the card again
+      if (reply.ok) return;
+      setButtons(true);
+      status.textContent = reply.error === 'no-dialog' ? 'The question is no longer in the terminal.' : 'The answer did not reach the terminal.';
     });
   };
 
@@ -134,7 +145,7 @@ export function createDialogCard({ asker, answer }) {
     const go = h('button', { className: 'dialog-own-send', text: option.checked === undefined ? 'Answer' : 'Add', attrs: { type: 'button' } });
     const submit = () => {
       const text = words.value.replace(/\s+/g, ' ').trim();
-      if (text === '') return;
+      if (text === '' || go.disabled) return;
       send(ownSteps(dialog, option, text));
     };
     go.addEventListener('click', submit);
@@ -176,7 +187,10 @@ export function createDialogCard({ asker, answer }) {
     /** @param {import('../model/dialog.js').Dialog | undefined} dialog — none: nothing is asked */
     show(dialog) {
       const look = JSON.stringify(dialog ?? null);
-      if (look === shown) return;
+      if (look === shown) {
+        if (!answering) setButtons(true);
+        return;
+      }
       shown = look;
       element.hidden = dialog === undefined;
       element.classList.toggle('claude-model-dialog', dialog?.sessionOnly === true);

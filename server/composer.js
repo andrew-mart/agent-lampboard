@@ -67,7 +67,7 @@ import { toTerminalInput } from './herdr.js';
  * @typedef {{ sent: readonly string[], offered: string | undefined }} QueueAsked — sent: the prompts the page sent the
  *   session, the latest last; offered: the message the page offered to edit, where it is one
  * @typedef {{ steps: readonly import('../public/model/dialog.js').DialogStep[], shown: string, messages: () => Promise<readonly string[]> }} DialogAnswer
- *   — shown: the options the page showed (dialogPrint): the keys go only while the terminal shows them; messages: those the
+ *   — shown: what the page showed (dialogPrint): the keys go only while the terminal shows the same; messages: those the
  *   rewind menu lists, whole, as the transcript has them — read only when an answer puts one back
  */
 

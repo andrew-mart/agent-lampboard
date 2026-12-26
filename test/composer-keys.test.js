@@ -178,6 +178,28 @@ test('A question drawn only after the look at what was typed is left as it came'
   assert.deepEqual(touched.flat(), []);
 });
 
+// An agent asks about one command after another, each with the same answers: the page's card of the first, tapped once more
+// or after that was answered in the terminal, is no answer to the next, which the page has not shown yet
+for (const { agent, terminal, over } of [
+  { agent: 'Claude Code', terminal: simulatedClaude(), over: claudeIs('busy') },
+  { agent: 'Codex', terminal: simulatedCodex(), over: codexIs('busy') },
+  { agent: 'agy', terminal: simulatedAgy(), over: agyIs('busy') },
+]) {
+  test(`${agent}: an answer to one question is not given to the next that has the same answers`, async () => {
+    const composer = over(terminal);
+    terminal.asks('npm test');
+    const live = await composer.liveState(session);
+    const card = live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : '';
+    const answer = () => composer.answer(session, [{ key: 'enter' }], card, async () => []);
+
+    const first = await answer();
+    terminal.asks('rm -rf build');
+    const again = await answer();
+
+    assert.deepEqual({ first, again, answered: terminal.answer() }, { first: { ok: true }, again: { ok: false, error: 'no-dialog' }, answered: undefined });
+  });
+}
+
 // herdr refuses a key — the pane closed, its program gone: what would follow it makes sense only after it. An answer's ↓
 // refused and its Enter sent would pick another answer
 test('A key herdr refuses stops the command, and the page is told', async () => {

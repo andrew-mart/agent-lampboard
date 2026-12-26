@@ -54,16 +54,15 @@ export function parseDialog(json) {
 }
 
 /**
- * The options a dialog shows and where the cursor is, as the page sends them with its answer: the viewer sends its keys
- * only while the terminal shows the same — the arrows are counted from the cursor, and a card clicked again once its
- * keys opened the next screen would answer that one. Only async questions use the question text too. Their answers can all be the same text box.
+ * What a dialog asks, its options and where the cursor is, as the page sends them with its answer: the viewer sends its
+ * keys only while the terminal shows the same. The arrows are counted from the cursor; and a card clicked again once it
+ * was answered would answer what the agent asks next — with the same Yes and No, about another command.
  * @param {Dialog} dialog
  * @returns {string}
  */
 export function dialogPrint(dialog) {
   const choices = dialog.options.map((option) => [option.key, option.label, option.detail, option.checked, option.current]);
-  const level = dialog.picker === undefined ? null : dialog.picker.chosen;
-  return JSON.stringify(dialog.asyncQuestion === undefined ? [choices, level] : [choices, level, dialog.lines, dialog.asyncQuestion]);
+  return JSON.stringify([dialog.lines, choices, dialog.picker?.chosen, dialog.asyncQuestion]);
 }
 
 /**

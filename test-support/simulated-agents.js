@@ -14,7 +14,8 @@
  * @typedef {object} SimulatedAgent
  * @property {(args: readonly string[]) => Promise<HerdrReply>} run — herdr's commands to its pane
  * @property {string[]} sent — all that was sent into the pane, in order: text typed or pasted, keys; ✗ — refused
- * @property {() => string | undefined} answer — what was answered to the question that came as trouble; "moved" — nothing
+ * @property {(command: string) => void} asks — asks whether to run a command, as trouble has it do
+ * @property {() => string | undefined} answer — what was answered to that, the last one if it asked several; "moved" — nothing
  *   yet, but its cursor is no longer on the first answer
  * @property {() => string} box — the text in the agent's prompt box
  */
@@ -65,8 +66,8 @@ function createQuestion(words, answers) {
 
 /** @typedef {ReturnType<typeof createQuestion>} Question */
 
-/** The question that comes as trouble: its first answer is the one nobody gave. */
-const commandQuestion = () => createQuestion('Run npm test?', ['Yes', 'No']);
+/** Whether to run a command: the first answer is the one nobody gave. @param {string} command */
+const commandQuestion = (command) => createQuestion(`Run ${command}?`, ['Yes', 'No']);
 
 /**
  * The pane of an agent, as herdr reads it and types into it.
@@ -94,11 +95,12 @@ function paneWith({ screen, press, type, box }, trouble) {
     if (comes === 'refused') return { ok: false, error: 'refused', missing: false };
     if (comes === 'asked, drawn late') earlier = { text: screen(open(), true), until: Date.now() + 100 };
     take();
-    if (comes === 'asked' || comes === 'asked, drawn late') question = commandQuestion();
+    if (comes === 'asked' || comes === 'asked, drawn late') question = commandQuestion('npm test');
     return { ok: true, json: { result: { type: 'ok' } }, text: '' };
   };
   return {
     sent,
+    asks: (command) => void (question = commandQuestion(command)),
     answer: () => question?.answer(),
     box,
     async run(args) {
