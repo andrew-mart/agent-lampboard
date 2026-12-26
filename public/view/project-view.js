@@ -14,7 +14,7 @@
 // The clock over the tree lists every folder in it by date modified, the latest first — the folders first still — or,
 // pressed again, by name; the page keeps the choice.
 import { formatBytes } from '../model/format.js';
-import { builtFolders } from '../model/project.js';
+import { builtFolders, pathFrom } from '../model/project.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -152,7 +152,7 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
   /** The folder files are picked for. */
   let pickingFor = root;
   /** @param {string} path — a folder or a file in the project, as the panel names it: from the project's name */
-  const pathLabel = (path) => (path === root ? rootName : `${rootName}/${relativeTo(root, path).replaceAll('\\', '/')}`);
+  const pathLabel = (path) => (path === root ? rootName : `${rootName}/${pathFrom(root, path).replaceAll('\\', '/')}`);
   /** Whether a path is the project's folder or under it, either kind of slashes. @param {string} path */
   const inProject = (path) => {
     const plain = (/** @type {string} */ one) => one.replaceAll('\\', '/').replace(/\/$/, '');
@@ -444,7 +444,7 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
     for (const match of matches) byFile.set(match.path, [...(byFile.get(match.path) ?? []), match]);
     const files = [...byFile].map(([path, matches]) =>
       h('section', { className: 'project-file' }, [
-        h('button', { className: 'project-file-name', title: path, attrs: { type: 'button' } }, [iconOf(path.split(/[\\/]/).pop() ?? path, 'file', false), relativeTo(from, path)]),
+        h('button', { className: 'project-file-name', title: path, attrs: { type: 'button' } }, [iconOf(path.split(/[\\/]/).pop() ?? path, 'file', false), pathFrom(from, path)]),
         ...matches.map((match) => {
           const line = h('button', { className: 'project-match', title: `${path}:${match.line}`, attrs: { type: 'button' } }, [h('span', { className: 'project-line', text: String(match.line) }), lineWithMatch(match.text, marker)]);
           line.addEventListener('click', () => openFile({ path, line: match.line, endLine: undefined }));
@@ -639,14 +639,6 @@ function fill(bar, done, total) {
   }
   bar.max = total;
   bar.value = done;
-}
-
-/**
- * @param {string} root
- * @param {string} path
- */
-function relativeTo(root, path) {
-  return path.startsWith(root) ? path.slice(root.length).replace(/^[\\/]/, '') : path;
 }
 
 /**
