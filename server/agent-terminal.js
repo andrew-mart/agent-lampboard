@@ -22,7 +22,8 @@ import { succeeded } from './herdr.js';
  * @property {(screen: string) => boolean} asks — whether it asks anything there, a question too tall for the screen to be read
  *   included
  *
- * @typedef {Terminal & { pane: string, box: PromptBox }} AgentTerminal — with the agent's prompt box, to type into
+ * @typedef {Terminal & { pane: string, box: PromptBox, isInFront: () => Promise<boolean> }} AgentTerminal — with the agent's prompt
+ *   box, to type into; isInFront: whether the agent has the pane's keys still, as herdr tells
  */
 
 /**
@@ -47,9 +48,10 @@ export const briefLooks = 8;
  * comes in whole; typed all the same where herdr is reached by its program alone (herdr.js).
  * @param {import('./composer.js').RunHerdr} herdr
  * @param {string} pane
+ * @param {() => Promise<boolean>} isInFront — whether the agent has the pane's keys still
  * @typedef {ReturnType<typeof paneTerminal>} PaneTerminal
  */
-export function paneTerminal(herdr, pane) {
+export function paneTerminal(herdr, pane, isInFront) {
   /** @param {readonly string[]} source */
   const shown = async (...source) => {
     const reply = await herdr(['pane', 'read', pane, '--source', ...source]);
@@ -59,6 +61,7 @@ export function paneTerminal(herdr, pane) {
   const sent = async (command, ...what) => succeeded(await herdr(['pane', command, pane, ...what]));
   return {
     pane,
+    isInFront,
     styled: () => shown('visible', '--format', 'ansi'),
     lastLines: () => shown('detection', '--format', 'text'),
     recent: () => shown('recent', '--lines', String(recentLines), '--format', 'text'),

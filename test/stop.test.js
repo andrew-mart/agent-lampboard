@@ -26,6 +26,7 @@ function fakeClaude({ prompt, started, typed = '', stuck = false }) {
     terminal: {
       pane: 'w1:p1',
       box: claudeBox,
+      isInFront: async () => true,
       read: async () => screen(),
       text: async () => true,
       wait: async () => undefined,

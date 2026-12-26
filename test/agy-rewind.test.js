@@ -48,6 +48,7 @@ function fakeAgy(prompts, typed = '', keysALook = Number.POSITIVE_INFINITY) {
     terminal: {
       pane: 'w2:p1',
       box: agyBox,
+      isInFront: async () => true,
       async read() {
         for (const key of coming.splice(0, keysALook)) take(key);
         return screen();

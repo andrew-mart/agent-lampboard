@@ -546,6 +546,19 @@ test('A prompt is not typed into what Claude Code asks, however it shows', async
   assert.deepEqual(outcomes, outcomes.map(() => ({ sent: asking, now: asking, typed: [] })));
 });
 
+// Its agent is suspended with Ctrl+Z, or ended, just as a prompt comes: the text stands on the line of a shell, which Enter would
+// have run it
+for (const [agent, name] of /** @type {const} */ ([['Claude Code', 'claude'], ['Codex', 'codex'], ['agy', 'agy']])) {
+  test(`${agent}: a prompt that came to a shell is not entered there`, async () => {
+    const terminal = atWork[agent].starts();
+    const shell = showing(terminal, ({ sent }) => (sent > 0 ? ['$ touch the beans'] : undefined));
+    const inItsPane = inPane({ agent: name, pane: 'w1:p1', status: 'busy' });
+    const composer = createComposer({ herdr: shell.run, find: async (id) => (terminal.sent.length === 0 ? inItsPane(id) : { kind: 'outside-herdr', status: 'busy' }) });
+
+    assert.deepEqual([await composer.send(session, 'touch the beans'), terminal.sent], [{ ok: false, error: 'outside-herdr' }, ['touch the beans']]);
+  });
+}
+
 // An Enter the agent took for none is pressed again a second later: not into a question that came up by then. Here the first
 // Enter is lost, and the question comes a second later, with a key pressed in the terminal
 test('Enter is not pressed again once the agent asks something', async () => {

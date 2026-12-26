@@ -41,6 +41,7 @@ function fakeCodex(prompts) {
   const terminal = {
     pane: 'w4:p1',
     box: codexBox,
+    isInFront: async () => true,
     read: async () => screen(false),
     styled: async () => screen(true),
     wait: async () => undefined,

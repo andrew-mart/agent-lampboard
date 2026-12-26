@@ -40,6 +40,7 @@ function fakeClaude({ answer, height = 5, answeringLooks = 2, box = '', asks = t
   const terminal = {
     pane: 'w3:p1',
     box: claudeBox,
+    isInFront: async () => true,
     read: async () => screen(),
     wait: noWait,
     text: async (text) => {

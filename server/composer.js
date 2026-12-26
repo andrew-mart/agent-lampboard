@@ -113,7 +113,9 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode, tu
    */
   async function locate(sessionId) {
     const place = await find(sessionId);
-    return place.kind === 'pane' ? { kind: 'live', session: agents[place.agent](paneTerminal(herdr, place.pane), place) } : place;
+    if (place.kind !== 'pane') return place;
+    const isInFront = async () => (await find(sessionId)).kind === 'pane';
+    return { kind: 'live', session: agents[place.agent](paneTerminal(herdr, place.pane, isInFront), place) };
   }
 
   /**
