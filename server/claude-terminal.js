@@ -68,6 +68,7 @@ export function claudeInPanes({ herdr, readRecords }) {
 
 /**
  * Claude Code's screen is read with its styles: a reply it suggests in its empty box is drawn as typed text is, only dim.
+ * With its pane scrolled up in herdr what is in view leaves out its box, and what it asks there: its last lines tell then.
  * @param {import('./agent-terminal.js').PaneTerminal} pane
  */
 function claudeTerminal(pane) {
@@ -75,11 +76,21 @@ function claudeTerminal(pane) {
     ...pane,
     async read() {
       const styled = await pane.styled();
-      return styled === undefined ? undefined : plainScreen(styled);
+      if (styled === undefined) return undefined;
+      const inView = plainScreen(styled);
+      return takesKeysOn(inView) ? inView : (await pane.lastLines()) ?? inView;
     },
     text: pane.type,
     box: claudeBox,
   };
+}
+
+/**
+ * Whether the screen shows what takes Claude Code's keys: its box, something it asks, a side question's panel.
+ * @param {string} screen
+ */
+function takesKeysOn(screen) {
+  return shownInBox(screen) !== undefined || choiceDialog(screen) !== undefined || hasBtwPanel(screen);
 }
 
 /**

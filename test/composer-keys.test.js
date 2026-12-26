@@ -280,12 +280,15 @@ test('A prompt given back to the box by a question is sent', async () => {
   assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: true, pane: 'w1:p1' }, ['fix the flaky test', 'enter']]);
 });
 
-// Claude Code asks already: in view; or with more to tell than the screen has lines for, its top out of view
+// Claude Code asks already: in view; under a pane scrolled up in herdr, where what is in view tells nothing, its last lines do; or
+// with more to tell than the screen has lines for, its top out of view
 test('A prompt is not typed into what Claude Code asks, however it shows', async () => {
   /** @typedef {(args: readonly string[]) => string | undefined} Shown — what is read instead of its screen */
   /** @type {Shown} */
+  const scrolledUp = (args) => (args.includes('visible') ? '● An earlier answer' : undefined);
+  /** @type {Shown} */
   const tooTall = (args) => (args[1] === 'read' ? ['  and the last of its forty lines', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'].join('\n') : undefined);
-  const outcomes = await Promise.all([() => undefined, tooTall].map(async (/** @type {Shown} */ shown) => {
+  const outcomes = await Promise.all([() => undefined, scrolledUp, tooTall].map(async (/** @type {Shown} */ shown) => {
     const terminal = simulatedClaude({ shows: 'question' });
     const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
       const instead = shown(args);
