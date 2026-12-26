@@ -2,8 +2,8 @@
 // The follow-ups Codex queued while it works — Tab in its box — reached one at a time, the last first: Shift+Left takes it
 // out of the queue into the empty box. From there it goes back to the page, or into the turn under way.
 import { settleOn } from './agent-terminal.js';
-import { editableDraft, takeOut } from './codex-box.js';
-import { codexDraft, codexQueued } from './codex-screen.js';
+import { draftIn, takeOut } from './codex-box.js';
+import { codexDraft, codexQueued, showsQueuedQuestion } from './codex-screen.js';
 import { boxHolds } from './prompt-box.js';
 
 /**
@@ -19,8 +19,9 @@ import { boxHolds } from './prompt-box.js';
  */
 export async function takeBackLast(terminal, { offered, sent }) {
   const screen = await terminal.read();
-  if (screen === undefined) return { ok: false, error: 'asking' };
-  const draft = editableDraft(screen, terminal.column);
+  // Shift+Left opens a question that waits there first
+  if (screen === undefined || showsQueuedQuestion(screen)) return { ok: false, error: 'asking' };
+  const draft = draftIn(screen, terminal.column);
   if (!draft.ok) return draft;
   if (draft.text !== '') return { ok: false, error: 'box-not-empty' };
   const queue = codexQueued(screen);

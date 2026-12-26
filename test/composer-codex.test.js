@@ -10,6 +10,8 @@ const thread = '01a13a06-5376-7481-9aa7-ec19297d2f7c';
 const footer = ['', '  D:\\gits\\shop · main · No changes · GPT-6-Astra xhigh', '  ← for agents · ? for shortcuts'];
 /** @param {string} box */
 const codexScreen = (box) => ['› Add a rate limit', '', '• Added.', '', '', `› ${box}`, ...footer].join('\n');
+/** What Codex shows over its box while a question waits in its queue. */
+const waitingQuestion = ['• Queued follow-up inputs', '  ? 1 question', '    shift+← to answer', ''];
 /** What Codex shows a sub-agent's thread with, once something was typed into it. */
 const subagentBanner = ['■ This sub-agent is controlled by its parent. Direct input is', 'disabled.', ''];
 
@@ -339,7 +341,7 @@ test('Clearing a scrolled Codex draft also removes lines above the visible promp
   assert.deepEqual(terminal.state, { queue: ['Keep queued'], box: '' });
 });
 
-test('A changing draft, a question or a subagent never receives clear keys', async () => {
+test('A changing draft or a subagent never receives clear keys', async () => {
   const changing = queuedHerdr([]);
   changing.state.box = 'Old draft';
   const composer = createComposer({
@@ -352,11 +354,31 @@ test('A changing draft, a question or a subagent never receives clear keys', asy
   });
   assert.deepEqual(await composer.clearInput(thread), { ok: false, error: 'input-changed' });
   assert.deepEqual(changing.changes, []);
-  const question = fakeHerdr({ picker: ['• Queued follow-up inputs', '  ? 1 question', '  shift+← to answer', '', '› Draft', ...footer].join('\n') });
   const subagent = fakeHerdr({ picker: [...subagentBanner, '› Draft', ...footer].join('\n') });
-  assert.deepEqual(await composerOf(atWork, question).clearInput(thread), { ok: false, error: 'asking' });
   assert.deepEqual(await composerOf(atWork, subagent).clearInput(thread), { ok: false, error: 'subagent' });
-  assert.deepEqual([...question.changes, ...subagent.changes], []);
+  assert.deepEqual(subagent.changes, []);
+});
+
+// A question waits in Codex's queue till it is opened, not over a draft: someone may be writing it in the terminal, and the words
+// that follow would answer. The page can clear the draft, and gets the question then
+test('A question waiting in the queue is opened once the box is empty', async () => {
+  const terminal = queuedHerdr([]);
+  terminal.state.box = 'half a thought';
+  const composer = createComposer({
+    find: atWork,
+    herdr: async (args) => {
+      const reply = await terminal.run(args);
+      return args[1] === 'read' && reply.ok ? { ...reply, text: `${waitingQuestion.join('\n')}\n${reply.text}` } : reply;
+    },
+  });
+
+  await composer.liveState(thread);
+  const overDraft = [...terminal.changes];
+  const cleared = await composer.clearInput(thread);
+  const before = terminal.changes.length;
+  await composer.liveState(thread);
+
+  assert.deepEqual({ overDraft, cleared, box: terminal.state.box, then: terminal.changes.slice(before) }, { overDraft: [], cleared: { ok: true, cleared: true }, box: '', then: ['send-keys w4:p1 shift+left'] });
 });
 
 test('Clearing a failed paste revokes permission to resume over the same words later typed in the CLI', async () => {

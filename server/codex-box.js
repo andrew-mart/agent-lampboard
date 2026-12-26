@@ -3,7 +3,7 @@
 // terminal's own, a prompt Codex refused, a message out of its queue, one its rewind put back, a side question it did not
 // open.
 import { briefLooks, settleWhileChanging, squash } from './agent-terminal.js';
-import { codexDialog, codexDraft, showsQueuedQuestion, showsSideConversation, showsSubagent } from './codex-screen.js';
+import { codexDialog, codexDraft, showsSideConversation, showsSubagent } from './codex-screen.js';
 import { emptied, erase, steadyDraft } from './prompt-box.js';
 
 /**
@@ -47,16 +47,6 @@ export function draftIn(screen, column) {
   if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
   if (column === 'main' && showsSideConversation(screen)) return { ok: false, error: 'side' };
   return { ok: true, text };
-}
-
-/**
- * The draft in the box, to be changed there: a question waiting in the queue owns the keys that would do it.
- * @param {string | undefined} screen
- * @param {'main' | 'side'} column
- * @returns {Draft}
- */
-export function editableDraft(screen, column) {
-  return screen !== undefined && showsQueuedQuestion(screen) ? { ok: false, error: 'asking' } : draftIn(screen, column);
 }
 
 /**
@@ -111,7 +101,7 @@ async function eraseShown(terminal, shown, text) {
  */
 export async function clearCodexDraft(terminal) {
   /** @param {string | undefined} screen */
-  const draftOf = (screen) => editableDraft(screen, terminal.column);
+  const draftOf = (screen) => draftIn(screen, terminal.column);
   for (let pass = 0; pass < clearPasses; pass++) {
     const draft = await steadyDraft({ read: terminal.focus, wait: terminal.wait }, draftOf);
     if (!draft.ok) return draft;
