@@ -1,6 +1,5 @@
 // @ts-check
 // Viewer page: session list on the left, the selected session on the right. Session address is #/<id>.
-import { formatAgo } from './model/format.js';
 import { isRecord, text } from './model/narrow.js';
 import { compactAtOf } from './model/agy-compact.js';
 import { parseSkills } from './model/command-suggest.js';
@@ -53,10 +52,6 @@ import { createChime } from './view/chime.js';
 import { lookUpName } from './model/name-lookup.js';
 import { noteFilePath, parseFileCreated } from './model/notes.js';
 import { createKeptLamps, createSeenAnswers } from './view/lamp-marks.js';
-import { workingRobots } from './view/robot.js';
-import { storyAt, storyOf } from './model/stories.js';
-import { createWorkClock } from './view/work-clock.js';
-import { tintByWorkspace } from './view/workspace-tint.js';
 import { mountTerminal } from './view/terminal-view.js';
 import { openOfflineStore } from './view/offline-store.js';
 import { createRewindDialog } from './view/rewind-dialog.js';
@@ -93,9 +88,6 @@ import { createFileIcons } from './view/file-icons.js';
 import { parseMachine } from './model/machine.js';
 import { asListing, parseBrowsed } from './model/browse.js';
 import { parseComputersNow } from './model/computers.js';
-import { splitTabIcon } from './model/tab-icon.js';
-import { waverInOwnTime } from './view/lamp-time.js';
-import { workspaceIconOf } from './view/workspace-icon.js';
 import { vscodeAddress } from './model/vscode.js';
 import { createEditorOpener, createPlaceFinder } from './view/editor-opener.js';
 import { createVsCodeOpener } from './view/vscode-opener.js';
@@ -109,6 +101,7 @@ import { createFeedKeeper } from './view/feed-keeper.js';
 import { createSessionRelay } from './view/session-relay.js';
 import { createWarmSessions } from './view/warm-sessions.js';
 import { createDiagnostics } from './view/diagnostics.js';
+import { createSessionList } from './view/session-list.js';
 import { createSidebarHead } from './view/sidebar-head.js';
 import { createTasksView } from './view/tasks-view.js';
 import { createHistoryView, earlierLink } from './view/history-view.js';
@@ -136,8 +129,6 @@ const toldEveryMs = 60_000;
 const askForLayout = revalidatedPoll('/api/herdr', parseHerdrLayout);
 const askForWorkspaces = revalidatedPoll('/api/workspaces', parseWorkspaces);
 const askForHistory = revalidatedPoll('/api/history', parseHistory);
-/** A session written to within this many milliseconds is marked as active in the list. */
-const activeMs = 2 * 60_000;
 /** The account's usage is asked about this often: it is read anew at most with every reply of Claude. */
 const usageEveryMs = 60_000;
 /** How busy the viewer's computer is, asked this often. */
@@ -456,7 +447,7 @@ window.addEventListener('hashchange', () => {
   afterDrawing(window, () => page.openFromHash());
 });
 // Each is asked about again a while after its answer, and only while the page is in sight (polling.js)
-const sessionList = createListCatchUp({
+const listCatchUp = createListCatchUp({
   page: window,
   everyMs: toldEveryMs,
   saved: offline,
@@ -504,11 +495,11 @@ void navigator.storage?.persist?.().catch(() => false);
 async function start() {
   // the bookmarks the browser kept before they moved to the server go there before a session opens
   await moveLocalBookmarksToServer();
-  if (await sessionList.restore()) page.openFromHash();
+  if (await listCatchUp.restore()) page.openFromHash();
   feedHub.onChanged((topics, observed) => {
-    if (topics === 'all' || topics.includes('sessions')) sessionList.changed(observed);
+    if (topics === 'all' || topics.includes('sessions')) listCatchUp.changed(observed);
   });
-  await sessionList.look();
+  await listCatchUp.look();
   page.openFromHash();
 }
 
@@ -530,8 +521,6 @@ function createPage() {
   /** The session the feed was swiped to, until it is shown. */
   /** @type {string | undefined} */
   let swipedTo;
-  /** How long each session has been written to: its robots' story goes on as its row is drawn again. */
-  const workClock = createWorkClock(() => Date.now());
   /** Where the reader left each session opened in this tab: coming back returns there. */
   /** @type {Map<string, import('./view/session-view.js').ReadingPlace>} */
   const places = new Map();
@@ -818,120 +807,12 @@ function createPage() {
     powerButtons(machine),
   ];
 
-  // The list is drawn again every time a session changes — every few seconds while Claude works. A session that shows
-  // the same as before keeps its element, and the list is touched only when something in it changed.
-  /** @type {Map<string, { look: string, element: HTMLAnchorElement }>} */
-  const items = new Map();
-  /** @type {Map<string, { look: string, element: HTMLElement }>} */
-  const groupHeads = new Map();
-  /** What the list is drawn from: its rows, and what each of them tells of its session. */
-  const listFrom = /** @type {const} */ (['listing', 'rowsAtOnce', 'shown', 'workspaces', 'history', 'layout', 'copies', 'minute']);
-  /** @typedef {Pick<import('./view/page-state.js').PageNow, typeof listFrom[number]>} ListNow */
-  /**
-   * A session's robots' story: its herdr workspace's, by the workspace's number — else by its workspace's name or its
-   * folder.
-   * @param {import('./model/herdr.js').HerdrLayout} layout
-   * @param {string | undefined} workspace
-   * @param {string} folder
-   */
-  const storyOfSession = (layout, workspace, folder) => {
-    const known = workspace === undefined ? undefined : layout.workspaces.find((one) => one.label === workspace);
-    return known === undefined ? storyOf(workspace ?? folder) : storyAt(known.number);
-  };
-  /**
-   * @param {SessionInfo} session
-   * @param {ListNow} now
-   * @param {number} at — what time it is
-   */
-  const itemOf = (session, { listing, shown, workspaces, history, layout, copies }, at) => {
-    const title = session.title ?? 'Untitled';
-    const folder = folderName(session.cwd ?? session.project);
-    const ago = formatAgo(session.activeAt, at);
-    // its robot is a lamp too: out while its tab's lamps are off
-    const active = at - session.activeAt < activeMs && placeOf(layout, { kind: 'session', id: session.id })?.tab.lamps !== 'off';
-    // Offline, a session with no saved copy cannot be read.
-    const unavailable = copies !== undefined && !copies.has(session.id);
-    const selected = shown?.kind === 'session' && shown.id === session.id;
-    const workspace = workspaces.of.get(session.id);
-    // A workspace named as the folder is not repeated, nor one its group's head names.
-    const named = workspace !== undefined && listing?.isGrouped !== true && workspace.toLowerCase() !== folder.toLowerCase() ? workspace : '';
-    // the tab it ran in, when it had a name — a number says little — and whether it is closed now
-    const place = history[session.id];
-    const tab = place?.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : '';
-    const closed = place?.tab !== undefined && !place.open;
-    const note = place?.note ?? '';
-    // the workspace it runs or ran in colours the row, named on it or not
-    const tint = workspace ?? place?.workspace;
-    // its workspace's icon, left of its title, while the workspace is open
-    const icon = workspaces.icons.get(session.id);
-    const look = [session.agent, title, folder, named, tab, closed, note, ago, active, selected, unavailable, tint, icon].join('\u0000');
-    const known = items.get(session.id);
-    if (known !== undefined && known.look === look) return known.element;
-    const where = h('span', { className: 'session-place' }, [h('span', { className: 'session-folder', text: folder })]);
-    if (tab !== '') where.prepend(h('span', { className: 'session-tab', text: tab }));
-    if (named !== '') where.prepend(h('span', { className: 'session-workspace', text: splitTabIcon(named).name }));
-    // Codex's sessions and agy's conversations among Claude Code's
-    if (session.agent !== 'claude') where.prepend(h('span', { className: 'session-agent', text: session.agent }));
-    const link = h('a', { className: 'session-item', attrs: { href: `#/${session.id}` } }, [
-      h('span', { className: 'session-title' }, [...workspaceIconOf(icon), title]),
-      h('span', { className: 'session-sub' }, [where, h('span', { text: closed ? `closed · ${ago}` : ago })]),
-    ]);
-    // being written to: a robot putting itself together
-    const elapsed = workClock.elapsed(session.id, active);
-    if (active) {
-      const robot = h('span', { className: 'session-robot', title: 'Being written to' }, [workingRobots(storyOfSession(layout, tint, folder), elapsed)]);
-      // as a lamp, it wavers in its own time
-      waverInOwnTime(robot, session.id);
-      link.append(robot);
-    }
-    // what the session is for, in the user's words: on hover — the search finds it too
-    if (note !== '') link.title = `${title}\n${note}`;
-    link.classList.toggle('active', active);
-    link.classList.toggle('selected', selected);
-    link.classList.toggle('unavailable', unavailable);
-    tintByWorkspace(link, tint);
-    items.set(session.id, { look, element: link });
-    return link;
-  };
-  /**
-   * @param {string | undefined} workspace — none: the sessions outside herdr's workspaces
-   * @param {number} count
-   */
-  const headOf = (workspace, count) => {
-    const look = `${workspace ?? ''}\u0000${count}`;
-    const known = groupHeads.get(workspace ?? '');
-    if (known !== undefined && known.look === look) return known.element;
-    const head = h('div', { className: workspace === undefined ? 'session-group outside' : 'session-group' }, [
-      h('span', { className: 'session-group-name', text: workspace ?? 'No workspace' }),
-      h('span', { className: 'session-group-count', text: String(count) }),
-    ]);
-    tintByWorkspace(head, workspace);
-    groupHeads.set(workspace ?? '', { look, element: head });
-    return head;
-  };
-  /** Draws more of a long list. */
-  const more = h('button', { className: 'session-more', attrs: { type: 'button' } });
-  const drawMore = () => {
-    const { rowsAtMost, rowsAtOnce } = state.now();
-    state.change({ rowsAtMost: rowsAtMost + rowsAtOnce });
-  };
-  more.addEventListener('click', drawMore);
-  // drawn as the reader scrolls to it too
-  new IntersectionObserver((entries) => {
-    if (entries.some((entry) => entry.isIntersecting)) drawMore();
-  }).observe(more);
-  /** @param {ListNow} now */
-  const drawList = (now) => {
-    const { listing, rowsAtOnce } = now;
-    if (listing === undefined) return; // herdr's list stands in its place
-    const { rows, left } = listing;
-    const at = Date.now();
-    const elements = rows.map((row) => (row.kind === 'head' ? headOf(row.workspace, row.count) : itemOf(row.session, now, at)));
-    more.textContent = left > rowsAtOnce ? `Show ${rowsAtOnce} more of ${left.toLocaleString('en-US')} sessions` : `Show ${left} more sessions`;
-    if (left > 0) elements.push(more);
-    const unchanged = elements.length === list.children.length && elements.every((element, index) => list.children[index] === element);
-    if (!unchanged) list.replaceChildren(...elements);
-  };
+  const sessionList = createSessionList(list, {
+    more() {
+      const { rowsAtMost, rowsAtOnce } = state.now();
+      state.change({ rowsAtMost: rowsAtMost + rowsAtOnce });
+    },
+  });
 
   /**
    * The terminal of a herdr pane — a shell, nvim, another agent — in place of a session.
@@ -1730,7 +1611,8 @@ function createPage() {
   });
   state.watch(['lit', 'seen', 'sessions', 'minute'], openTabs.show);
   state.watch(['history', 'sessions', 'layout', 'shown', 'minute'], historyView.show);
-  state.watch(listFrom, drawList);
+  // how long ago each was worked on goes on with the minutes
+  state.watch(['listing', 'rowsAtOnce', 'shown', 'workspaces', 'history', 'layout', 'copies', 'minute'], sessionList.show);
   state.watch(['layout'], ({ layout }) => voices.update(layout));
   // what follows from what herdr and the list tell now (model/after-look.js)
   state.watch(['layout', 'sessions', 'shown'], (now, before) => {
@@ -2730,11 +2612,6 @@ function openFromNote(target, origin) {
   const file = fileRefFromHref(target.href) ?? (whole !== undefined && whole.index === 0 && whole.text === target.href ? whole : undefined);
   if (file !== undefined) openFile({ path: file.path, line: file.line, endLine: undefined });
   else if (/^(?:https?:|mailto:)/i.test(target.href)) window.open(target.href, '_blank', 'noopener,noreferrer');
-}
-
-/** @param {string} path */
-function folderName(path) {
-  return path.split(/[\\/]/).filter((part) => part !== '').pop() ?? path;
 }
 
 /**
