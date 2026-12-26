@@ -159,6 +159,18 @@ test('Sessions worked on lately can be read out of reach though never opened', a
   assert.deepEqual(page.feed(), ['Draw the icons', 'Which size?']);
 });
 
+test('A session open, and one left that goes on out of sight, save their own copies: they are asked for no second time', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${icons.id}` });
+  await page.open(checkout);
+  await page.passes(30_000);
+
+  await page.viewer.writes(checkout, answer('Fixed.'));
+  await page.passes(60_000);
+  await page.viewer.writes(icons, answer('Drawn.'));
+
+  assert.deepEqual(page.viewer.asked('POST /api/feeds/watch').map(({ body }) => body.session), [icons.id, checkout.id]);
+});
+
 test('A session goes on with what was written meanwhile soon after the viewer is back, a proxy having answered for it', async (t) => {
   const page = await openPage(t, { sessions: [checkout] }, { at: `#/${checkout.id}` });
   page.viewer.answers('GET /api/system', { cpu: 35, memory: { used: 8, total: 32 } });

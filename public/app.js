@@ -5,7 +5,6 @@ import { isRecord, text } from './model/narrow.js';
 import { compactAtOf } from './model/agy-compact.js';
 import { parseSkills } from './model/command-suggest.js';
 import { currentIndex, stepTarget } from './model/outline.js';
-import { keepingDue, keptEntries, sessionsToSave } from './model/offline.js';
 import { leftOut } from './model/folder-filter.js';
 import { leftOutOfGroups, parseGroupsShown, withGroupRenamed } from './model/group-filter.js';
 import { parseWorkspaces } from './model/session-list.js';
@@ -135,16 +134,6 @@ const toldEveryMs = 60_000;
 const askForLayout = revalidatedPoll('/api/herdr', parseHerdrLayout);
 const askForWorkspaces = revalidatedPoll('/api/workspaces', parseWorkspaces);
 const askForHistory = revalidatedPoll('/api/history', parseHistory);
-/** While the viewer answers, the copies of the latest sessions are brought up to date this often at most — what came
- * since each copy alone: little to ask for, but each copy is read from the browser's store and written back whole in
- * the page's own thread, which a phone or a tablet feels: there seldom… */
-const keepEveryMs = matchMedia('(pointer: coarse)').matches ? 5 * 60_000 : 60_000;
-/** …and not until this long after the page started: the session opened then has the link to itself. */
-const keepAfterStartMs = 30_000;
-/** …that many of the latest ones worked on, within this stretch of time, their latest entries. */
-const keptSessions = 8;
-const keptWithinMs = 3 * 24 * 3600_000;
-const keptTail = 800;
 /** A session written to within this many milliseconds is marked as active in the list. */
 const activeMs = 2 * 60_000;
 /** The account's usage is asked about this often: it is read anew at most with every reply of Claude. */
@@ -207,15 +196,6 @@ const feedHub = createFeedHub({
   now: () => Date.now(),
   // the viewer pings every 15 s
   silentMs: 25_000,
-});
-// The copies kept of sessions not open, brought up to date in the background (view/feed-keeper.js).
-const feedKeeper = createFeedKeeper({
-  open: feedHub.open,
-  read: (sessionId) => offline.readFeed(sessionId),
-  save: (sessionId, feed) => offline.saveFeed(sessionId, feed),
-  tail: keptTail,
-  keep: keptEntries,
-  waitMs: 30_000,
 });
 const offlineNotice = createOfflineNotice();
 
@@ -478,6 +458,14 @@ const sessionList = createListCatchUp({
   saved: offline,
   tell: state.change,
   caughtUp: () => page.caughtUp(),
+});
+// The copies of the sessions' feeds, to show at once and to read out of reach of the viewer
+const feedKeeper = createFeedKeeper({
+  open: feedHub.open,
+  store: offline,
+  // on a phone or a tablet seldom: each copy is read from the browser's store and written back whole in the page's own thread
+  everyMs: matchMedia('(pointer: coarse)').matches ? 5 * 60_000 : 60_000,
+  tell: state.change,
 });
 const workspacesPoll = pollWhileShown(window, { ask: (signal) => Promise.all([refreshWorkspaces(signal), refreshHistory(signal)]), everyMs: toldEveryMs, first: 'now' });
 // herdr's layout comes with the answers seen and kept: told any of them changed, the three are asked for
@@ -940,33 +928,6 @@ function createPage() {
     if (!unchanged) list.replaceChildren(...elements);
   };
 
-  /** Looks up which sessions have a feed saved to read offline. */
-  const refreshMarks = async () => state.change({ saved: await offline.marks() });
-  void refreshMarks();
-  // While the viewer answers, the copies of the latest sessions worked on are brought up to date now and then — even
-  // ones this browser has not opened, and with the page put away: a session opened shows what is current at once, and
-  // a session read offline is not long out of date.
-  const startedAt = Date.now();
-  /** @type {number | undefined} */
-  let keptAt;
-  let keepingUp = false;
-  const keepRecent = async () => {
-    if (!state.now().isInReach || keepingUp || !keepingDue(Date.now(), { startedAt, keptAt }, { everyMs: keepEveryMs, afterStartMs: keepAfterStartMs })) return;
-    keptAt = Date.now();
-    keepingUp = true;
-    try {
-      const marks = await offline.marks();
-      for (const id of sessionsToSave(state.now().sessions, marks, { now: Date.now(), limit: keptSessions, withinMs: keptWithinMs })) {
-        // The open session keeps its own copy, and so does one kept as it was shown: its feed goes on out of sight.
-        if (id === current?.id || warm.has(id)) continue;
-        if ((await feedKeeper.catchUp(id)) === 'no-answer') break;
-      }
-      await refreshMarks();
-    } finally {
-      keepingUp = false;
-    }
-  };
-
   /**
    * The terminal of a herdr pane — a shell, nvim, another agent — in place of a session.
    * @param {string} paneId
@@ -1277,10 +1238,8 @@ function createPage() {
       // the session's (server/commands.js)
       ...(agent === 'codex' ? { skills: askViewer('/api/commands', { session: id }).then(parseSkills) } : {}),
       keeping: {
-        load: () => offline.readFeed(id),
-        save: (feed) => {
-          void offline.saveFeed(id, feed).then(refreshMarks);
-        },
+        load: () => feedKeeper.read(id),
+        save: (feed) => void feedKeeper.save(id, feed),
         online: () => state.now().isInReach,
       },
       listener: relay.listener,
@@ -1817,7 +1776,7 @@ function createPage() {
     },
     /** The list of sessions is as the viewer has it now. */
     caughtUp() {
-      void keepRecent();
+      void feedKeeper.keepUp(state.now().sessions, (id) => id === current?.id || warm.has(id));
       this.followLatest();
     },
     followLatest() {
