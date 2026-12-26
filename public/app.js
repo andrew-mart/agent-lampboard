@@ -47,7 +47,7 @@ import { createPathOpener } from './view/path-opener.js';
 import { createSystemMeters } from './view/system-meters.js';
 import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js';
 import { afterLook, agentTold } from './model/after-look.js';
-import { answersSeen, keepToggled, keptNow } from './model/lamps.js';
+import { answersSeen, keepToggled } from './model/lamps.js';
 import { createChime } from './view/chime.js';
 import { lookUpName } from './model/name-lookup.js';
 import { noteFilePath, parseFileCreated } from './model/notes.js';
@@ -261,16 +261,19 @@ const notesEngine = { title: () => actionLabel('notes', settings.get('notes')), 
 /** The sessions and terminals opened lately, the latest first, as the browser keeps them for Ctrl+Tab. */
 const recentTabsKey = 'viewer.recentTabs';
 const recentTabsKept = 40;
+/** The order the herdr sidebar lists the sessions in: their lamps lit first, or the latest change first. */
+const sessionOrderKey = 'viewer.sessionOrder';
 /** The folder the sidebar's lists are narrowed to (model/folder-filter.js), empty once it is let go. */
 const folderFilterKey = 'viewer.folderFilter';
 /** The groups of workspaces the lists show (group-filter.js): none kept — every one. */
 const groupFilterKey = 'viewer.groupFilter';
 /**
- * Which list the sidebar shows and what it is narrowed to, as this browser keeps it for all its windows.
+ * Which list the sidebar shows, in what order and what it is narrowed to, as this browser keeps it for all its windows.
  * @returns {Partial<import('./view/page-state.js').Told>}
  */
 const listsKept = () => ({
   listChosen: settings.get('sidebar') === 'sessions' ? 'sessions' : 'herdr',
+  sessionOrder: readStorage(sessionOrderKey) === 'activity' ? 'activity' : 'lamps',
   folder: readStorage(folderFilterKey) || undefined,
   groupsChosen: parseGroupsShown(readStorage(groupFilterKey)),
 });
@@ -296,8 +299,14 @@ seenAnswers.onChange((seen) => state.change({ seen }));
 keptLamps.onChange((kept) => state.change({ kept }));
 document.addEventListener('visibilitychange', () => state.change({ isInSight: document.visibilityState === 'visible' }));
 window.addEventListener('storage', ({ key }) => {
-  if (key === folderFilterKey || key === groupFilterKey || key === 'viewer.sidebar') state.change(listsKept());
+  if (key === folderFilterKey || key === groupFilterKey || key === sessionOrderKey || key === 'viewer.sidebar') state.change(listsKept());
 });
+/**
+ * An agent kept lit to come back to, or its mark taken off: at once on the page, then told to the viewer for the other
+ * devices.
+ * @param {import('./model/herdr.js').HerdrPane} pane
+ */
+const toggleKept = (pane) => keptLamps.change(keepToggled(pane, state.now().kept));
 // what the page shows its reader sees: the lamp of its finished agent goes out, before anything is drawn with it
 state.watch(['layout', 'opened', 'isInSight', 'seen'], ({ layout, opened, isInSight, seen }) => {
   for (const mark of answersSeen(layout, isInSight ? opened : undefined, seen)) seenAnswers.change(mark);
@@ -419,7 +428,7 @@ document.addEventListener('keydown', (event) => {
   // the key's place: Ctrl+Й too
   if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.code === 'KeyQ' && !(event.target instanceof Element && event.target.closest('.terminal-view') !== null)) {
     event.preventDefault();
-    page.toggleKeptOpen();
+    toggleKeptOpen();
   }
 });
 follow.checked = settings.get('follow') === 'on';
@@ -635,28 +644,19 @@ function createPage() {
     separator: () => pathSeparator,
     remember: (folder) => writeStorage(foldersKey, JSON.stringify(rememberFolder(typedFolders(), folder))),
   };
-  /** @type {import('./view/icon-picker.js').Icons} */
-  const icons = { recent: () => state.now().layout.recentIcons ?? [], lucideTags };
-  /** @type {import('./view/herdr-lamps.js').KeptLamps} */
-  const lampsKept = { isLit: (pane) => keptNow(pane, state.now().kept), toggle: (pane) => page.toggleKept(pane) };
   const herdrSidebar = createHerdrSidebar(herdrPanel, {
     carryOut,
     open: address.go,
     folders,
-    icons,
-    keptLamps: lampsKept,
+    lucideTags,
+    toggleKept,
     lists: {
-      recentTabs: () => state.now().recentTabs,
-      // their lamps lit first until another order is chosen
-      sessionOrder: {
-        value: () => (readStorage(sessionOrderKey) === 'activity' ? 'activity' : 'lamps'),
-        choose: (order) => writeStorage(sessionOrderKey, order),
+      chooseOrder: (sessionOrder) => {
+        writeStorage(sessionOrderKey, sessionOrder);
+        state.change({ sessionOrder });
       },
-      groupsShown: {
-        value: () => state.now().groups,
-        choose: showGroups,
-        rename: (names) => showGroups(withGroupRenamed(state.now().groupsChosen, names)),
-      },
+      chooseGroups: showGroups,
+      renameGroup: (names) => showGroups(withGroupRenamed(state.now().groupsChosen, names)),
     },
   }, overlays);
   const openTabs = createOpenTabs({
@@ -664,7 +664,7 @@ function createPage() {
     readMemory: async () => parseMemory(await askViewer('/api/tabs/memory')),
     now: () => Date.now(),
     // drawn as the session list draws its rows, its robots going on from where the list's are
-    rowOf: (tab) => herdrSidebar.rowOf(tab, state.now().seen),
+    rowOf: herdrSidebar.rowOf,
     open: (target) => {
       address.go(target);
     },
@@ -714,7 +714,7 @@ function createPage() {
     if (next.kind === 'latest-in-folder') return { title: `Claude Code resumes ${named}, the latest conversation of this tab's folder, as claude --continue does` };
     return { title: `${info === undefined ? askerNames.claude : askerNames[info.agent]} resumes ${named}, the conversation that ran here last` };
   };
-  const tabBar = createTabBar({ carryOut, open: address.go, folders, icons, keptLamps: lampsKept, corner: systemMeters.element }, overlays);
+  const tabBar = createTabBar({ carryOut, open: address.go, folders, lucideTags, toggleKept, corner: systemMeters.element }, overlays);
   /** The side questions (/btw) of the sessions opened: an answer outlives the session's box. */
   const asides = createAsideStore();
   /** The images attached in the sessions' boxes: in a box again when its session is opened again. */
@@ -820,9 +820,9 @@ function createPage() {
         if (size !== undefined) terminal.resize(size);
         header.update(told);
       }),
-      state.watch(['layout', 'kept'], ({ layout, kept }) => {
-        herdrTab.show(layout);
-        keepLit.show(layout, kept);
+      state.watch(['lit'], ({ lit }) => {
+        herdrTab.show(lit);
+        keepLit.show(lit);
       }),
       state.watch(['layout', 'history', 'sessions'], (now) => going.show(continueOffer(now.layout, opened, continuing(now)))),
     ];
@@ -1470,9 +1470,9 @@ function createPage() {
         header.updatePlace(sessionPlace(id, now));
         sides.show(now.layout, listedSession(id, now)?.side);
       }),
-      state.watch(['layout', 'kept'], ({ layout, kept }) => {
-        herdrTab.show(layout);
-        keepLit.show(layout, kept);
+      state.watch(['lit'], ({ lit }) => {
+        herdrTab.show(lit);
+        keepLit.show(lit);
       }),
       // the history tells which launcher it runs in, for the restart in the other
       state.watch(['layout', 'history'], ({ layout, history }) => restart.show(layout, history[id]?.claudeGpt === true)),
@@ -1564,14 +1564,13 @@ function createPage() {
   });
   state.watch(['folder', 'lit', 'seen'], ({ lit, seen }) => folderFilter.show(leftOut(lit, seen)));
   state.watch(['groups', 'lit', 'seen'], ({ groups, lit, seen }) => groupFilter.show(groups, leftOutOfGroups(lit, seen)));
-  state.watch(['mode', 'lit', 'groups', 'opened', 'recentTabs', 'search', 'seen'], ({ mode, lit, opened, search, seen }) => {
-    // with its groups shown, and its workspaces leading to the tabs opened last
-    if (mode === 'herdr') herdrSidebar.render(lit, opened, search, seen);
+  state.watch(['mode', 'lit', 'groups', 'opened', 'recentTabs', 'search', 'sessionOrder', 'seen'], (now) => {
+    if (now.mode === 'herdr') herdrSidebar.show(now);
   });
   state.watch(['lit', 'opened', 'seen'], ({ lit, opened, seen }) => {
     // a Codex side conversation open in its thread's tab shows that tab's row, as the thread does
     const beside = opened?.kind === 'session' ? sideLinks(lit, opened.id, undefined) : undefined;
-    tabBar.render(lit, beside?.open === true && beside.thread !== undefined ? { kind: 'session', id: beside.thread } : opened, seen);
+    tabBar.show({ lit, seen, opened: beside?.open === true && beside.thread !== undefined ? { kind: 'session', id: beside.thread } : opened });
   });
   state.watch(['lit', 'seen', 'sessions', 'minute'], openTabs.show);
   state.watch(['history', 'sessions', 'layout', 'shown', 'minute'], historyView.show);
@@ -1660,21 +1659,6 @@ function createPage() {
       const { recentTabs } = state.now();
       state.change({ opened, ...(opened && { recentTabs: noteOpened(recentTabs, opened, recentTabsKept) }) });
       if (opened !== undefined) writeStorage(recentTabsKey, JSON.stringify(state.now().recentTabs));
-    },
-    /**
-     * An agent kept lit to come back to, or its mark taken off: at once on the page, then told to the viewer for the
-     * other devices.
-     * @param {import('./model/herdr.js').HerdrPane} pane
-     */
-    toggleKept(pane) {
-      keptLamps.change(keepToggled(pane, state.now().kept));
-    },
-    /** Ctrl+Q: the agent of what the page shows — a session, a terminal — kept lit to come back to, or let go out. */
-    toggleKeptOpen() {
-      const { opened, layout } = state.now();
-      const place = opened === undefined ? undefined : placeOf(layout, opened);
-      // a tab whose lamps are off has none to keep lit
-      if (place !== undefined && place.tab.lamps !== 'off') this.toggleKept(place.pane);
     },
     /**
      * A note kept in the dock from before a reload, opened again: in the session open now if its desk holds it, else in
@@ -2486,14 +2470,22 @@ async function readAgyCompact(sessionId) {
  * The button over a session or terminal that keeps its agent's lamp lit to come back to — pressed while it is — and
  * lets it go out; there while an agent runs it in herdr.
  * @param {import('./model/herdr.js').Opened} opened
- * @returns {{ button: HTMLButtonElement, show: (layout: import('./model/herdr.js').HerdrLayout, kept: import('./model/lamps.js').KeptPanes) => void }}
+ * @returns {{ button: HTMLButtonElement, show: (lit: import('./model/herdr.js').HerdrLayout) => void }}
  */
 function keepLitButtonFor(opened) {
   const button = iconButton('later');
   button.classList.add('head-keep-lit');
   button.title = 'Keep its lamp lit, to come back to later — again to let it go out (Ctrl+Q)';
   button.setAttribute('aria-label', button.title);
-  return { button, show: keepLitButton(button, opened, (pane) => page.toggleKept(pane)) };
+  return { button, show: keepLitButton(button, opened, toggleKept) };
+}
+
+/** Ctrl+Q: the agent of what the page shows — a session, a terminal — kept lit to come back to, or let go out. */
+function toggleKeptOpen() {
+  const { opened, layout } = state.now();
+  const place = opened === undefined ? undefined : placeOf(layout, opened);
+  // a tab whose lamps are off has none to keep lit
+  if (place !== undefined && place.tab.lamps !== 'off') toggleKept(place.pane);
 }
 
 /**
@@ -2654,8 +2646,6 @@ function writeStorage(key, value) {
 
 /** Folders new workspaces were opened in, the latest first: offered when the next one's folder is typed. */
 const foldersKey = 'viewer.workspaceFolders';
-/** The order the herdr sidebar lists the sessions in: their lamps lit first, or the latest change first. */
-const sessionOrderKey = 'viewer.sessionOrder';
 /** How the projects' trees in the side panel are listed: by name, or by date modified (project-view.js). */
 const folderOrderKey = 'viewer.folderOrder';
 

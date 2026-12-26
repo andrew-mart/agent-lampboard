@@ -55,19 +55,25 @@ export const failed = { ok: false, error: 'failed' };
  * @property {Partial<Record<CommandName, unknown>>} [replies] - herdr's to a command, or what gives one by its parts; any
  *   other is done, and what it opens is the pane w2:p9
  * @property {Partial<import('../public/view/folder-offers.js').Folders>} [folders] - none worked in, unless told
- * @property {readonly string[]} [recent] - the icons put on tabs and workspaces last
- * @property {Partial<import('../public/view/herdr-sidebar.js').ListsKept>} [lists]
+ * @property {Partial<import('../public/view/herdr-sidebar.js').ListsChosen>} [lists] - what follows a choice at a list's head:
+ *   nothing, unless told
  */
+
+/**
+ * What the views are drawn from: nothing is opened, searched for, seen or chosen, unless told.
+ * @param {import('../public/model/herdr.js').HerdrLayout} lit
+ * @param {Partial<import('../public/view/herdr-sidebar.js').SidebarNow>} [told]
+ * @returns {import('../public/view/herdr-sidebar.js').SidebarNow}
+ */
+export const drawnFrom = (lit, told) => ({ lit, groups: { kind: 'all' }, opened: undefined, recentTabs: [], search: '', sessionOrder: 'lamps', seen: new Map(), ...told });
 
 /**
  * What the views are given by the page, and all that they ask of it.
  * @param {Told} [told]
  */
-export function partsOfViews({ replies = {}, folders = {}, recent = [], lists = {} } = {}) {
+export function partsOfViews({ replies = {}, folders = {}, lists = {} } = {}) {
   /** @type {Asked[]} */
   const asked = [];
-  /** The panes whose agents are kept lit. */
-  const kept = new Set();
   /** @type {import('../public/model/herdr-commands.js').CarryOut} */
   const carryOut = async (name, parts) => {
     const sent = JSON.parse(JSON.stringify(parts));
@@ -88,22 +94,10 @@ export function partsOfViews({ replies = {}, folders = {}, recent = [], lists = 
       remember: (folder) => void asked.push(['remember', folder]),
       ...folders,
     },
-    icons: { recent: () => recent, lucideTags: async () => lucideTags },
-    /** @type {import('../public/view/herdr-lamps.js').KeptLamps} */
-    keptLamps: {
-      isLit: ({ id }) => kept.has(id),
-      toggle({ id }) {
-        asked.push(['keep', id]);
-        if (!kept.delete(id)) kept.add(id);
-      },
-    },
-    /** @type {import('../public/view/herdr-sidebar.js').ListsKept} */
-    lists: {
-      recentTabs: () => [],
-      sessionOrder: { value: () => 'lamps', choose: () => undefined },
-      groupsShown: { value: () => ({ kind: 'all' }), choose: () => undefined, rename: () => undefined },
-      ...lists,
-    },
+    lucideTags: async () => lucideTags,
+    toggleKept: (/** @type {import('../public/model/herdr.js').HerdrPane} */ { id }) => void asked.push(['keep', id]),
+    /** @type {import('../public/view/herdr-sidebar.js').ListsChosen} */
+    lists: { chooseOrder: () => undefined, chooseGroups: () => undefined, renameGroup: () => undefined, ...lists },
   };
 }
 
@@ -150,7 +144,7 @@ export function barAboveSession(session = 's1', workspace = web, { corner = docu
   const { asked, ...parts } = partsOfViews(told);
   const bar = createTabBar({ ...parts, corner }, page.overlays);
   window.document.body.append(bar.element);
-  bar.render({ herdr: true, workspaces: [workspace] }, { kind: 'session', id: session }, new Map());
+  bar.show(drawnFrom({ herdr: true, workspaces: [workspace] }, { opened: { kind: 'session', id: session } }));
   /** @param {string} selector */
   const click = (selector) => {
     const button = bar.element.querySelector(selector);
@@ -181,7 +175,7 @@ export function changingSidebar(told) {
   window.document.body.append(element);
   const { asked, ...parts } = partsOfViews(told);
   const sidebar = createHerdrSidebar(element, parts, page.overlays);
-  sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.show(drawnFrom({ herdr: true, workspaces: [web] }));
   return { element, sidebar, asked };
 }
 
@@ -237,22 +231,21 @@ export function groupedSidebar(replies = {}) {
   window.document.body.replaceChildren(element);
   /** @type {import('../public/model/group-filter.js').GroupsShown} */
   let shown = { kind: 'all' };
-  /** @type {import('../public/view/herdr-sidebar.js').GroupsKept} */
-  const groupsShown = {
-    value: () => shown,
-    choose(next) {
+  /** @type {Told['lists']} */
+  const lists = {
+    chooseGroups(next) {
       shown = next;
       draw();
     },
-    rename: (names) => void asked.push(['rename the group shown', names]),
+    renameGroup: (names) => void asked.push(['rename the group shown', names]),
   };
-  const { asked, ...parts } = partsOfViews({ replies, lists: { groupsShown } });
+  const { asked, ...parts } = partsOfViews({ replies, lists });
   const sidebar = createHerdrSidebar(element, parts, page.overlays);
   /** @param {string} id @param {string} [group] */
   const workspace = (id, group) => ({ ...web, id, label: id, ...(group === undefined ? {} : { group }), tabs: [{ id: `${id}:t1`, number: 1, label: 'one', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: `${id}:p1` })] }] });
   const layout = { herdr: true, groups: ['Home', 'Work'], workspaces: [workspace('api', 'Work'), workspace('notes'), workspace('trips', 'Home'), workspace('web', 'Work')] };
   /** @param {string} [openedPane] */
-  const draw = (openedPane) => sidebar.render(markHiddenGroups(layout, shown), openedPane === undefined ? undefined : { kind: 'pane', id: openedPane }, '', new Map());
+  const draw = (openedPane) => sidebar.show(drawnFrom(markHiddenGroups(layout, shown), { groups: shown, opened: openedPane === undefined ? undefined : { kind: 'pane', id: openedPane } }));
   draw();
   const rows = () => [...element.querySelectorAll('.herdr-group, .herdr-workspace')].filter((row) => row instanceof window.HTMLElement);
   const names = () => rows().map((row) => (row.classList.contains('herdr-group') ? `[${row.textContent}]` : String(row.dataset.workspace)));
@@ -279,7 +272,7 @@ export function groupedSidebar(replies = {}) {
   };
   /** Presses a button of a group's head. @param {string} head @param {string} selector */
   const pressOn = (head, selector) => pressIn(rows()[names().indexOf(head)] ?? element, selector);
-  return { element, asked, draw, names, drag, type, pressOn, shown: groupsShown.value };
+  return { element, asked, draw, names, drag, type, pressOn, shown: () => shown };
 }
 
 /** What stands open of herdr's, wherever it is in the page. */

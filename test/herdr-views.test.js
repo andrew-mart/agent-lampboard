@@ -1,6 +1,6 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { barAboveSession, changingSidebar, clickOn, createHerdrSidebar, escapes, failed, groupedSidebar, moved, nameIn, openOfHerdrs, page, paneOf, partsOfViews, pressIn, settled, shownIn, web, webWithIdOf, window } from '../test-support/herdr-views.js';
+import { barAboveSession, changingSidebar, clickOn, createHerdrSidebar, drawnFrom, escapes, failed, groupedSidebar, moved, nameIn, openOfHerdrs, page, paneOf, partsOfViews, pressIn, settled, shownIn, web, webWithIdOf, window } from '../test-support/herdr-views.js';
 
 const { icon } = await import('../public/view/icons.js');
 const { workspaceHue } = await import('../public/model/workspace-color.js');
@@ -8,7 +8,7 @@ beforeEach(() => window.document.body.replaceChildren());
 
 test('herdrSidebar_Should_StartWorkspaceWithGpt_WhenConfigured', async () => {
   const { element, sidebar, asked } = changingSidebar();
-  sidebar.render({ herdr: true, claudeGpt: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.show(drawnFrom({ herdr: true, claudeGpt: true, workspaces: [web] }));
   sidebar.newButton.click();
   const gpt = element.querySelector('.herdr-new-gpt');
   assert.ok(gpt instanceof window.HTMLButtonElement);
@@ -23,13 +23,13 @@ test('tabBar_And_herdrSidebar_Should_OfferAgyStart_OnlyWhereAgyIs', async () => 
   click('.herdr-tab-new');
   const before = bar.element.querySelector('.herdr-tab-new-agy');
   click('.herdr-tab-new-cancel');
-  bar.render({ herdr: true, agy: true, workspaces: [web] }, { kind: 'session', id: 's1' }, new Map());
+  bar.show(drawnFrom({ herdr: true, agy: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
   click('.herdr-tab-new');
   const agy = bar.element.querySelector('.herdr-tab-new-agy');
   const mark = agy?.querySelector('svg[role="img"]')?.getAttribute('aria-label');
   if (agy instanceof window.HTMLButtonElement) agy.click();
   const { element, sidebar, asked: ofSidebar } = changingSidebar();
-  sidebar.render({ herdr: true, agy: true, workspaces: [web] }, undefined, '', new Map());
+  sidebar.show(drawnFrom({ herdr: true, agy: true, workspaces: [web] }));
   sidebar.newButton.click();
   const workspaceAgy = element.querySelector('.herdr-new-agy');
   if (workspaceAgy instanceof window.HTMLButtonElement) workspaceAgy.click();
@@ -101,7 +101,7 @@ test('tabNaming_Should_StartFromEmptyBox_ForUnnamedTabMovedElsewhere', () => {
   click('.herdr-tab-rename');
   const aboveSession = valueOf(bar.element, 'input.herdr-tab-name');
   const { element, sidebar } = changingSidebar();
-  sidebar.render({ herdr: true, workspaces: [moved] }, { kind: 'session', id: 's1' }, '', new Map());
+  sidebar.show(drawnFrom({ herdr: true, workspaces: [moved] }, { opened: { kind: 'session', id: 's1' } }));
   clickOn(element, '.herdr-tab.selected');
   pressIn(element, '.herdr-row-rename');
 
@@ -111,13 +111,14 @@ test('tabNaming_Should_StartFromEmptyBox_ForUnnamedTabMovedElsewhere', () => {
 // The emoji at hand are those put on tabs and workspaces last, the latest first, ahead of the usual ones — a
 // workspace's in the sidebar, a new tab's in the tab bar; Lucide's icons stay in their own tab
 test('iconPickers_Should_HaveIconsUsedLastAtHand_TheLatestFirst', () => {
-  const recent = ['🍉', 'lucide:wallet@green', '🦊'];
+  const now = drawnFrom({ herdr: true, recentIcons: ['🍉', 'lucide:wallet@green', '🦊'], workspaces: [web] }, { opened: { kind: 'session', id: 's1' } });
   const element = window.document.createElement('div');
-  createHerdrSidebar(element, partsOfViews({ recent }), page.overlays).render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+  createHerdrSidebar(element, partsOfViews(), page.overlays).show(now);
   clickOn(element, '.herdr-workspace.selected');
   pressIn(element, '.herdr-row-rename');
   pressIn(element, '.herdr-icon-picker > button');
-  const { bar, click } = barAboveSession('s1', web, { recent });
+  const { bar, click } = barAboveSession();
+  bar.show(now);
   click('.herdr-tab-new');
   click('.herdr-icon-picker > button');
   /** The first ones at hand. @param {Element} root */
@@ -136,8 +137,8 @@ test('Session rows show the active or muted microphone alongside the agent statu
     const workspace = { ...web, tabs: [tab] };
     const layout = { herdr: true, workspaces: [workspace] };
     const opened = { kind: /** @type {const} */ ('session'), id: 's1' };
-    list.render(layout, opened, '', new Map());
-    bar.render(layout, opened, new Map());
+    list.show(drawnFrom(layout, { opened }));
+    bar.show(drawnFrom(layout, { opened }));
     const switcher = list.rowOf({ workspace, tab, pane }, new Map());
     const glyph = icon(voice === 'live' ? 'mic' : 'micOff');
     for (const row of [sidebar.querySelector('.herdr-tab'), switcher, bar.element.querySelector('.herdr-chip'), sidebar.querySelector('.herdr-workspace')]) {
@@ -161,8 +162,8 @@ test('Tabs keep their agent lamp and show a separate voice lamp for each connect
         ...(enabled && index < 2 ? { voice: index === 0 ? /** @type {const} */ ('muted') : /** @type {const} */ ('live') } : {}) })),
     }));
     const layout = { herdr: true, workspaces: [{ ...web, tabs }] };
-    bar.render(layout, opened, new Map());
-    list.render(layout, opened, '', new Map());
+    bar.show(drawnFrom(layout, { opened }));
+    list.show(drawnFrom(layout, { opened }));
   };
   show(true);
   const chips = [...bar.element.querySelectorAll('.herdr-chip')];
@@ -179,7 +180,7 @@ test('Tabs keep their agent lamp and show a separate voice lamp for each connect
 for (const [what, open] of /** @type {readonly [string, () => { view: HTMLElement, name: string }][]} */ ([
   ["a workspace's name", () => {
     const { element, sidebar } = changingSidebar();
-    sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+    sidebar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
     clickOn(element, '.herdr-workspace.selected');
     pressIn(element, '.herdr-row-rename');
     return { view: element, name: '.herdr-row-name' };
@@ -216,7 +217,7 @@ const namings = /** @type {readonly { what: string, start: () => { view: HTMLEle
     what: "a workspace's name",
     start: () => {
       const { element, sidebar, asked } = changingSidebar();
-      sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+      sidebar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
       clickOn(element, '.herdr-workspace.selected');
       pressIn(element, '.herdr-row-rename');
       return { view: element, box: '.herdr-row-name', renamed: () => asked };
@@ -294,7 +295,7 @@ function namingAtSlowHerdr() {
   /** @type {(outcome: import('../public/model/herdr-commands.js').Done) => void} */
   let answer = () => undefined;
   const { element, sidebar, asked } = changingSidebar({ replies: { renameWorkspace: () => new Promise((resolve) => (answer = resolve)) } });
-  sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+  sidebar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
   clickOn(element, '.herdr-workspace.selected');
   pressIn(element, '.herdr-row-rename');
   return {
@@ -366,7 +367,7 @@ const tabNamings = {
   },
   'in the sidebar': (/** @type {string} */ label) => {
     const { element, sidebar, asked } = changingSidebar();
-    sidebar.render({ herdr: true, workspaces: [webWithIdOf(label)] }, { kind: 'session', id: '7d4e1b20-2222-4333-8444-955566667777' }, '', new Map());
+    sidebar.show(drawnFrom({ herdr: true, workspaces: [webWithIdOf(label)] }, { opened: { kind: 'session', id: '7d4e1b20-2222-4333-8444-955566667777' } }));
     clickOn(element, '.herdr-tab.selected');
     pressIn(element, '.herdr-row-rename');
     return { view: element, box: '.herdr-row-name', id: '.herdr-row-id-prefix', named: () => asked.map(([, parts]) => Reflect.get(Object(parts), 'label')) };
@@ -415,7 +416,7 @@ const workspaceIconsOpened = {
     const { bar, asked, click } = barAboveSession('s1', { ...web, label, icon: '🐙' }, told);
     click('.herdr-chip-icon');
     const name = () => {
-      bar.render({ herdr: true, workspaces: [{ ...web, label: 'shop' }] }, { kind: 'session', id: 's1' }, new Map());
+      bar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, label: 'shop' }] }, { opened: { kind: 'session', id: 's1' } }));
       // after its icon
       return bar.element.querySelector('.herdr-chip-workspace')?.lastChild?.textContent;
     };
@@ -423,7 +424,7 @@ const workspaceIconsOpened = {
   },
   'in its row': (/** @type {string} */ label, /** @type {import('../test-support/herdr-views.js').Told} */ told) => {
     const { element, sidebar, asked } = changingSidebar(told);
-    const draw = (/** @type {import('../public/model/herdr.js').HerdrWorkspace} */ workspace) => sidebar.render({ herdr: true, workspaces: [workspace] }, { kind: 'session', id: 's1' }, '', new Map());
+    const draw = (/** @type {import('../public/model/herdr.js').HerdrWorkspace} */ workspace) => sidebar.show(drawnFrom({ herdr: true, workspaces: [workspace] }, { opened: { kind: 'session', id: 's1' } }));
     draw({ ...web, label, icon: '🐙' });
     clickOn(element, '.herdr-workspace.selected .workspace-icon');
     const name = () => {
@@ -467,7 +468,7 @@ const tabClosings = {
   },
   'in the sidebar': (/** @type {import('../test-support/herdr-views.js').Told} */ told) => {
     const { element, sidebar, asked } = changingSidebar(told);
-    sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's3' }, '', new Map());
+    sidebar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's3' } }));
     clickOn(element, '.herdr-tab.selected');
     pressIn(element, '.herdr-row-close');
     return { view: element, yes: '.herdr-row-confirm-close', refused: 'herdr did not close it.', asked };

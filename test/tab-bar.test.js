@@ -1,6 +1,6 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { barAboveSession, escapes, failed, moved, narrowedShop, openOfHerdrs, page, paneOf, settled, shownIn, web, webNotesUnlit, webWithIcon, webWithIdOf, window } from '../test-support/herdr-views.js';
+import { barAboveSession, drawnFrom, escapes, failed, moved, narrowedShop, openOfHerdrs, page, paneOf, settled, shownIn, web, webNotesUnlit, webWithIcon, webWithIdOf, window } from '../test-support/herdr-views.js';
 
 beforeEach(() => window.document.body.replaceChildren());
 
@@ -12,7 +12,7 @@ test('tabBar_Should_OfferSeparateGptStartOnlyWhenConfigured', async () => {
   click('.herdr-tab-new');
   assert.equal(bar.element.querySelector('.herdr-tab-new-gpt'), null);
   click('.herdr-tab-new-cancel');
-  bar.render({ herdr: true, claudeGpt: true, workspaces: [web] }, { kind: 'session', id: 's1' }, new Map());
+  bar.show(drawnFrom({ herdr: true, claudeGpt: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
   click('.herdr-tab-new');
   const gpt = bar.element.querySelector('.herdr-tab-new-gpt');
   assert.ok(gpt instanceof window.HTMLButtonElement);
@@ -79,7 +79,7 @@ test('tabBar_Should_PutSessionsIdAheadOfName_WhileItsButtonIsPressed', async () 
     return { opened, asked };
   };
   const plain = barAboveSession('s1', web);
-  plain.bar.render({ herdr: true, workspaces: [web] }, { kind: 'pane', id: 'w2:p2' }, new Map());
+  plain.bar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'pane', id: 'w2:p2' } }));
   plain.click('.herdr-chip.selected');
   plain.click('.herdr-tab-rename');
 
@@ -167,7 +167,7 @@ for (const { what, ask, told } of [
     for (const selector of ['.herdr-chip.selected', ...ask]) page.press(window.document.querySelector(selector));
 
     page.press(window.document.body);
-    bar.render({ herdr: true, workspaces: [{ ...web, label: 'shop' }] }, { kind: 'session', id: 's3' }, new Map());
+    bar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, label: 'shop' }] }, { opened: { kind: 'session', id: 's3' } }));
     const meanwhile = !popup.hidden;
     await settled();
     const said = popup.querySelector('.herdr-tab-failed, .failed')?.textContent;
@@ -190,7 +190,7 @@ for (const [over, asked, items] of /** @type {readonly [string, readonly string[
       const button = () => [...bar.element.querySelectorAll('.herdr-tab-item')].find((one) => one.querySelector('.herdr-tab-item-name')?.textContent === item);
       for (const selector of ['.herdr-chip.selected', ...asked]) page.press(bar.element.querySelector(selector));
       await settled();
-      bar.render({ herdr: true, workspaces: [{ ...web, label: 'shop' }] }, { kind: 'session', id: 's3' }, new Map());
+      bar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, label: 'shop' }] }, { opened: { kind: 'session', id: 's3' } }));
 
       await page.pressByHand(button());
       await settled();
@@ -222,7 +222,7 @@ test('tabBar_Should_OpenNewTabForm_FromOpenTabsButtons_BesideDuplicate', async (
 test('tabBar_Should_PutCornerAtItsEnd_BesideTheStripOfTabsAndNewTab', () => {
   const corner = document.createElement('div');
   const { bar } = barAboveSession('s1', web, { corner });
-  bar.render({ herdr: true, workspaces: [moved] }, { kind: 'session', id: 's1' }, new Map());
+  bar.show(drawnFrom({ herdr: true, workspaces: [moved] }, { opened: { kind: 'session', id: 's1' } }));
   const strip = bar.element.querySelector('.herdr-tab-strip');
 
   assert.deepEqual(
@@ -288,7 +288,7 @@ test('tabBar_Should_PutCloseItemBack_OnKeepOrEscape_TheMenuStillOpen', () => {
   click('.herdr-chip.selected');
   click('.herdr-tab-close');
   // herdr has news meanwhile: the bar is drawn anew with them once the question is answered
-  bar.render({ herdr: true, workspaces: [{ ...web, label: 'web shop' }] }, { kind: 'session', id: 's3' }, new Map());
+  bar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, label: 'web shop' }] }, { opened: { kind: 'session', id: 's3' } }));
   click('.herdr-tab-confirm-cancel');
   const afterKeep = menu();
   const focus = window.document.activeElement === bar.element.querySelector('.herdr-tab-close');
@@ -357,7 +357,7 @@ test('tabBar_Should_KeepNameBeingTyped_When_TabsComeAgain', async () => {
   assert.ok(box instanceof window.HTMLInputElement);
   box.value = 'check';
 
-  bar.render({ herdr: true, workspaces: [{ ...web, status: 'working' }] }, { kind: 'session', id: 's1' }, new Map());
+  bar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, status: 'working' }] }, { opened: { kind: 'session', id: 's1' } }));
   const stillShown = bar.element.contains(box);
   box.value += 'out';
   box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
@@ -448,7 +448,7 @@ test('tabBar_Should_KeepOpenTabsAgentLit_FromItsButtons', () => {
   click('.herdr-tab-keep');
   const out = keep()?.getAttribute('aria-pressed');
   const shell = { ...web, id: 'w5', activeTab: 'w5:t1', tabs: [{ id: 'w5:t1', number: 1, label: 'shell', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: 'w5:p1', agent: undefined })] }] };
-  bar.render({ herdr: true, workspaces: [shell] }, { kind: 'pane', id: 'w5:p1' }, new Map());
+  bar.show(drawnFrom({ herdr: true, workspaces: [shell] }, { opened: { kind: 'pane', id: 'w5:p1' } }));
   click('.herdr-chip.selected');
 
   assert.deepEqual({ asked, lit, out, inShell: keep() }, { asked: [['keep', 'w2:p3'], ['keep', 'w2:p3']], lit: 'true', out: 'false', inShell: null });
@@ -464,12 +464,12 @@ test('tabBar_Should_TurnOpenTabsLampsOffAndOn_FromItsButtons', async () => {
   const lit = named();
   click('.herdr-tab-lamps');
   await settled();
-  bar.render(webNotesUnlit, { kind: 'session', id: 's3' }, new Map());
+  bar.show(drawnFrom(webNotesUnlit, { opened: { kind: 'session', id: 's3' } }));
   const off = { named: named(), keep: bar.element.querySelector('.herdr-tab-keep'), lamp: bar.element.querySelector('.herdr-chip.selected .herdr-status')?.getAttribute('data-status') };
   click('.herdr-tab-lamps');
   await settled();
   const shell = { ...web, id: 'w5', activeTab: 'w5:t1', tabs: [{ id: 'w5:t1', number: 1, label: 'shell', status: /** @type {const} */ ('unknown'), panes: [paneOf({ id: 'w5:p1', agent: undefined, status: 'unknown' })] }] };
-  bar.render({ herdr: true, workspaces: [shell] }, { kind: 'pane', id: 'w5:p1' }, new Map());
+  bar.show(drawnFrom({ herdr: true, workspaces: [shell] }, { opened: { kind: 'pane', id: 'w5:p1' } }));
 
   assert.deepEqual({ lit, off, inShell: named(), asked }, { lit: 'Turn its lamps off', off: { named: 'Turn its lamps on', keep: null, lamp: 'idle' }, inShell: 'Turn its lamps off', asked: [['setTabLamps', { tab: 'w2:t3', lamps: 'off' }], ['setTabLamps', { tab: 'w2:t3', lamps: 'on' }]] });
 });
@@ -1056,7 +1056,7 @@ for (const [what, by, item, leave] of /** @type {const} */ ([
     click('.herdr-chip.selected');
     click(item);
 
-    bar.render({ herdr: true, workspaces: [{ ...web, tabs: web.tabs.slice(1) }] }, { kind: 'session', id: 's3' }, new Map());
+    bar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, tabs: web.tabs.slice(1) }] }, { opened: { kind: 'session', id: 's3' } }));
     const meanwhile = tabs();
     leave();
     await settled();
@@ -1070,7 +1070,7 @@ test("What herdr did not do for one tab is not told in another tab's menu", asyn
   click('.herdr-chip.selected');
   click('.herdr-tab-lamps');
 
-  bar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, new Map());
+  bar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
   await settled();
 
   assert.equal(bar.element.querySelector('.herdr-tab-failed'), null);
@@ -1139,7 +1139,7 @@ test("The open tab's menu stays open as the bar is drawn anew, and goes with the
   const now = () => ({ shown: shownIn(bar.element, '.herdr-tab-actions'), told: chip()?.getAttribute('aria-expanded') ?? 'false' });
   /** @param {string} session */
   const drawnAnew = (session) => {
-    bar.render({ herdr: true, workspaces: [{ ...web, status: 'working', label: `web ${session}` }] }, { kind: 'session', id: session }, new Map());
+    bar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, status: 'working', label: `web ${session}` }] }, { opened: { kind: 'session', id: session } }));
     return now();
   };
 

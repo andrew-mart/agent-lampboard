@@ -1,6 +1,6 @@
 // @ts-check
 // What the page knows and what its user has chosen, in one place and apart from the page itself: what the viewer tells, what
-// is open, what the lists are narrowed to. What follows from it is told with it: which list the sidebar shows, herdr's layout
+// is open, how the lists are ordered and narrowed. What follows from it is told with it: which list the sidebar shows, herdr's layout
 // with its lamps, the sessions to list. Whoever learns something changes it here, and need not know what shows it: each part of
 // the page names what it is drawn from, and is drawn anew once any of that is another.
 import { markOutside } from '../model/folder-filter.js';
@@ -38,6 +38,7 @@ import { groupedSessions, latestSession, listedSessions, rowsToDraw } from '../m
  * @property {boolean} isInSight — the page is not behind another tab, nor put away
  * @property {string} search — the words in the search box
  * @property {SidebarMode} listChosen — the list to show in the sidebar where herdr is there
+ * @property {import('../model/herdr.js').SessionOrder} sessionOrder — how the sessions stand in herdr's list
  * @property {string | undefined} folder — the one the lists are narrowed to
  * @property {GroupsShown} groupsChosen — the groups of workspaces to show in herdr's list
  * @property {boolean} withSdk — whether the sessions a program drives are listed too
@@ -87,6 +88,7 @@ const nothingTold = {
   isInSight: true,
   search: '',
   listChosen: 'herdr',
+  sessionOrder: 'lamps',
   folder: undefined,
   groupsChosen: everyGroup,
   withSdk: false,

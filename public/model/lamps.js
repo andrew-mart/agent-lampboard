@@ -139,7 +139,7 @@ export function sameMarks(one, other) {
  * @param {import('./herdr.js').HerdrPane} pane
  * @param {KeptPanes} kept
  */
-export function keptNow(pane, kept) {
+function keptNow(pane, kept) {
   const marked = kept.get(pane.id);
   return marked !== undefined && marked === (pane.activity ?? uncounted);
 }

@@ -27,7 +27,7 @@ import { startButtons } from './start-buttons.js';
  */
 export function createNewTabForm({ within, beside, installed, carryOut, folders, icons, open }, overlays) {
   const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
-  const picker = createIconPicker(undefined, name, { icons: iconsAtHand(icons.recent(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
+  const picker = createIconPicker(undefined, name, { icons: iconsAtHand(icons.recent, tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
   const folder = createFolderChoice({ beside: beside.folder, folders, onDropped: () => name.focus(), onEnter: () => void add('claude') }, overlays);
   const cancel = iconButton('herdr-tab-new-cancel', 'cross', 'Cancel (Esc)');
   const message = h('span', { className: 'herdr-tab-new-failed', attrs: { hidden: '' } });

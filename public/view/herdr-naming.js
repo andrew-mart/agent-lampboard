@@ -113,7 +113,7 @@ export function pickWorkspaceIcon(from, workspace, { carryOut, icons, onDone, on
   openIconPalette({
     from,
     hue: String(workspaceHue(workspace.label)),
-    icons: iconsAtHand(icons.recent(), workspaceIcons),
+    icons: iconsAtHand(icons.recent, workspaceIcons),
     lucide: { tags: icons.lucideTags },
     onChoose: (icon) => void mark(icon),
     onAway,

@@ -34,7 +34,7 @@ const groupWords = {
  *   readEndings: () => Promise<ReadonlyMap<string, import('../model/open-tabs.js').Ending> | undefined>,
  *   readMemory: () => Promise<TabMemory | undefined>,
  *   now: () => number,
- *   rowOf: (tab: OpenTab) => HTMLElement,
+ *   rowOf: (tab: OpenTab, seen: import('../model/lamps.js').SeenPanes) => HTMLElement,
  *   open: (target: string) => void,
  * }} source — readEndings, readMemory: asked each time the summary opens, none when the viewer does not tell; rowOf: a tab as
  *   the sidebar draws it; open: goes to a page address
@@ -115,7 +115,7 @@ export function createOpenTabs({ readEndings, readMemory, now, rowOf, open }, ov
   /** @param {OpenTab} tab @param {TabMemory | 'counting'} memory */
   const tabRow = (tab, memory) => {
     const { target, activeAt, ending } = tab;
-    const about = [rowOf(tab), ...(ending === undefined || ending.words === '' ? [] : [h('span', { className: 'open-tabs-ending', text: ending.words, title: ending.words })])];
+    const about = [rowOf(tab, given.seen), ...(ending === undefined || ending.words === '' ? [] : [h('span', { className: 'open-tabs-ending', text: ending.words, title: ending.words })])];
     const folder = tab.tab.folder ?? '';
     const row = h('tr', { className: 'open-tabs-row' }, [
       h('td', { className: 'open-tabs-about' }, [target === undefined ? h('span', {}, about) : h('a', { attrs: { href: target } }, about)]),
