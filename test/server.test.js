@@ -274,9 +274,8 @@ async function withServer(
     if (paneFolder !== undefined) return withPane({ folder: paneFolder }, { agent: 'codex', session: emptyThread });
     return resting === undefined ? webWorkspace : withPane({}, { status: 'done', session: resting });
   };
-  /** @type {import('../server/app.js').ServerParts['herdrView'] & Pick<import('../server/herdr-view.js').HerdrView, 'forkedFrom'>} */
+  /** @type {import('../server/app.js').ServerParts['herdrView']} */
   const herdrView = {
-    forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
     workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
     layout: async () => ({ herdr: true, workspaces: [workspaceShown()] }),
     history: async () => ({ [sessionId]: closedPlace }),
@@ -320,7 +319,7 @@ async function withServer(
   });
   /** @param {string} agent @returns {import('../server/agents.js').Agent['commands']} */
   const commandsOf = (agent) => async (folder) => [{ name: `/${agent}`, hint: '', about: folder ?? 'nowhere', source: 'built-in' }];
-  /** @type {import('../server/agents.js').Agents} */
+  /** @type {import('../server/app.js').ServerParts['agents']} */
   const agents = {
     claude: {
       holds: async (id) => sessionRunning && id === sessionId,
@@ -350,7 +349,7 @@ async function withServer(
     agents,
     transcripts: createTranscripts({
       index: sessions,
-      forkedFrom: herdrView.forkedFrom,
+      forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
       agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined),
     }),
     herdrView,
@@ -376,7 +375,7 @@ async function withServer(
   });
   t.after(() => {
     server.close();
-    state.meetings.close();
+    state.close();
   });
   return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, carriedOut, opened, shownInFileManager, deskLookups };
 }

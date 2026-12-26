@@ -146,7 +146,7 @@ async function serveHere(command, about, computers, power) {
     return 0;
   }
   if (found.kind === 'other') return portTaken(command.port);
-  const server = await serve({ port: command.port, about, power, palette: command.palette, publicAddresses: command.publicAddresses, herdr: command.herdr, claudeCommand: command.claudeCommand, claudeGptCommand: command.claudeGptCommand, chatgptUsageFile: command.chatgptUsageFile, codexCommand: command.codexCommand, agyCommand: command.agyCommand, restartEnv: command.restartEnv, editor: command.editor?.command, vscode: command.vscode, csharpServer: command.csharpServer, browse: command.browse, computers });
+  const server = await serve(command, { about, computers, power });
   if (command.open) openBrowser(server.url);
   console.log('Press Ctrl+C to stop.');
   const shutdown = () => {

@@ -7,6 +7,7 @@ import { stat } from 'node:fs/promises';
 import { dirname, extname, win32 } from 'node:path';
 import { projectOf } from './editor.js';
 import { workTreeOf } from './git.js';
+import { bringForward } from './window-front.js';
 
 /**
  * @typedef {{ open: string | undefined, edit: string | undefined }} Handlers — the programs Windows opens and edits a kind
@@ -44,13 +45,13 @@ export function systemLaunch(file) {
 }
 
 /**
- * @param {{ handlersOf: (kind: string) => Promise<Handlers>, run: (program: string, args: readonly string[]) => Promise<boolean>, openAsShell: (path: string) => Promise<boolean>, bringForward: (name: string) => void }} parts —
+ * @param {{ handlersOf: (kind: string) => Promise<Handlers>, run: (program: string, args: readonly string[]) => Promise<boolean>, shellOpen: (path: string) => Promise<boolean>, bringForward: (name: string) => void }} parts —
  *   handlersOf: the programs set for a kind of file, by its extension in lower case; run: a program started apart from
- *   the viewer, whether it started; openAsShell: the file opened as a double click opens it; bringForward: a program's
+ *   the viewer, whether it started; shellOpen: the file opened as a double click opens it; bringForward: a program's
  *   window brought before its user, by its process's name
  * @returns {import('./editor.js').OpenEditor}
  */
-export function createSystemEditor({ handlersOf, run, openAsShell, bringForward }) {
+export function createSystemEditor({ handlersOf, run, shellOpen, bringForward }) {
   /** @param {string} program @param {boolean} started @returns {import('./editor.js').EditorOutcome} */
   const shown = (program, started) => {
     if (!started) return { ok: false, error: 'not-started' };
@@ -67,7 +68,7 @@ export function createSystemEditor({ handlersOf, run, openAsShell, bringForward 
       case 'ask':
         return shown('OpenWith.exe', await run('OpenWith.exe', [path]));
       case 'shell':
-        return shown(launch.program, await openAsShell(path));
+        return shown(launch.program, await shellOpen(path));
       case 'run':
         return shown(launch.program, await run(launch.program, launch.args));
       default:
@@ -91,13 +92,18 @@ function editorArgs(program, { path, line, project, workTree }) {
   return undefined;
 }
 
+/** The editor of this computer: none but on Windows, which alone is asked for its programs. */
+export function createLocalSystemEditor() {
+  return process.platform === 'win32' ? createSystemEditor({ handlersOf: windowsHandlers, run: startApart, shellOpen, bringForward }) : undefined;
+}
+
 /**
  * The programs Windows opens and edits a kind of file with, as Explorer would: asked of the shell (AssocQueryString,
  * the program's path for the open and edit verbs).
  * @param {string} kind — the extension, its dot first, in lower case
  * @returns {Promise<Handlers>}
  */
-export async function windowsHandlers(kind) {
+async function windowsHandlers(kind) {
   if (!/^\.[\w+-]{1,20}$/.test(kind)) return { open: undefined, edit: undefined };
   const script = `$ProgressPreference = 'SilentlyContinue'
 Add-Type -Namespace Viewer -Name Assoc -MemberDefinition '[DllImport("Shlwapi.dll", CharSet = CharSet.Unicode)] public static extern uint AssocQueryString(int flags, int str, string assoc, string extra, System.Text.StringBuilder outText, ref uint outLength);'
@@ -118,7 +124,7 @@ foreach ($verb in @('open', 'edit')) {
  * @param {string} path
  * @returns {Promise<boolean>} — whether Windows took it
  */
-export async function shellOpen(path) {
+async function shellOpen(path) {
   const literal = `'${path.replaceAll("'", "''")}'`;
   const output = await powershell(`$start = New-Object System.Diagnostics.ProcessStartInfo
 $start.FileName = ${literal}
@@ -134,7 +140,7 @@ $start.UseShellExecute = $true
  * @param {readonly string[]} args
  * @returns {Promise<boolean>} — whether it started
  */
-export function startApart(program, args) {
+function startApart(program, args) {
   return new Promise((done) => {
     const child = spawn(program, args, { detached: true, stdio: 'ignore' });
     child.once('spawn', () => {

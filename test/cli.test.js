@@ -242,7 +242,7 @@ test('A mistake in the settings of the other computers starts no viewer, and sto
  * @param {import('node:test').TestContext} t
  * @param {string} home
  * @param {readonly string[]} options
- * @returns {Promise<(address: string) => Promise<any>>} — the JSON it answers with
+ * @returns {Promise<string>} — its address
  */
 async function startedFor(t, home, options) {
   const free = http.createServer();
@@ -254,7 +254,7 @@ async function startedFor(t, home, options) {
   const viewer = spawn(process.execPath, [fileURLToPath(new URL('../bin/agent-lampboard.js', import.meta.url)), '--no-open', '--port', port, ...options], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => viewer.kill());
   for await (const said of viewer.stdout.iterator({ destroyOnReturn: false })) if (String(said).includes('Press Ctrl+C')) break;
-  return async (asked) => (await fetch(`http://127.0.0.1:${port}${asked}`)).json();
+  return `http://127.0.0.1:${port}`;
 }
 
 test('The viewer started by its command finds what each agent keeps, where that agent keeps it', async (t) => {
@@ -273,12 +273,14 @@ test('The viewer started by its command finds what each agent keeps, where that 
   await put('codex/models_cache.json', { models: [{ slug: 'gpt-6-luna', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }], default_reasoning_level: 'low' }] });
   await cp(await agyHome({ conversations: [{ id: agy, request: 'Pick the apples', summary: { title: 'Apples', folder: 'file:///home/ann/garden' } }], typedIn: [agy] }), join(home, '.gemini', 'antigravity-cli'), { recursive: true });
   await put('.gemini/config/skills/graft/SKILL.md', '---\nname: graft\n---\n');
-  await put('.agent-lampboard/rate-limits.json', { five_hour: { used_percentage: 41 } });
+  await put('claude/.claude.json', { cachedUsageUtilization: { fetchedAtMs: 1, utilization: { five_hour: { utilization: 41 } } } });
   await put('.agent-lampboard/agy-statusline.json', { model: { id: 'gemini-4' }, quota: { 'gemini-5h': { remaining_fraction: 0.65, reset_time: '2099-01-01T00:00:00.000Z' } } });
   await put('.agent-lampboard/agy-models.txt', 'gemini-4\tGemini 4\n');
   await put('quota.json', { at: 1, status: 200, limits: { five_hour: { used_percentage: 28, resets_at: 4_070_908_800 } } });
 
-  const ask = await startedFor(t, home, ['--no-herdr', '--agy-command', 'no-such-program', '--chatgpt-usage-file', join(home, 'quota.json')]);
+  const origin = await startedFor(t, home, ['--no-herdr', '--agy-command', 'no-such-program', '--chatgpt-usage-file', join(home, 'quota.json')]);
+  /** @param {string} address */
+  const ask = async (address) => (await fetch(origin + address)).json();
 
   const sessions = await ask('/api/sessions');
   assert.deepEqual(Object.fromEntries(sessions.map((/** @type {{ agent: string, id: string }} */ { agent, id }) => [agent, id])), { claude, codex, agy });
@@ -287,4 +289,19 @@ test('The viewer started by its command finds what each agent keeps, where that 
   const used = await Promise.all(['/api/usage', '/api/usage/codex', '/api/usage/agy'].map(async (address) => (await ask(address)).fiveHour?.percent));
   assert.deepEqual(used, [41, 28, 35]);
   assert.deepEqual([(await ask('/api/codex/models')).models.length, (await ask('/api/agy/models')).models.length], [1, 1]);
+});
+
+test('The viewer started by its command has what the command line tells of it', async (t) => {
+  const home = tempDir('cli-home-');
+  const others = join(home, 'others.json');
+  await writeFile(others, JSON.stringify([{ name: 'Laptop', folders: ['/home/ben'], viewer: 'http://127.0.0.1:1' }]));
+
+  const origin = await startedFor(t, home, ['--no-herdr', '--palette', 'moss', '--browse', home, '--computers', others, '--editor-command', 'no-such-editor {path}', '--public-url', 'https://garden.example.com']);
+
+  const { browse, computers, editor } = await (await fetch(`${origin}/api/machine`)).json();
+  assert.deepEqual({ browse, names: computers.map((/** @type {{ name: string }} */ { name }) => name), editor }, { browse: [home], names: ['Laptop'], editor: true });
+  assert.match(await (await fetch(origin)).text(), /data-palette="moss"/);
+  /** @type {http.IncomingMessage} */
+  const outside = await new Promise((done) => http.get(origin, { headers: { Host: 'garden.example.com' } }, done));
+  assert.equal(outside.resume().statusCode, 200);
 });

@@ -22,7 +22,7 @@ import { readTaskOutput, seenTasks } from '../tasks.js';
  * @typedef {object} FeedsDeps
  * @property {import('../transcripts.js').Transcripts} transcripts
  * @property {Pick<import('../sessions.js').SessionIndex, 'snapshot'>} sessions
- * @property {Readonly<Record<string, Pick<import('../agents.js').Agent, 'holds' | 'statusOf'>>>} agents
+ * @property {Readonly<Record<import('../../public/model/composer.js').Agent, Pick<import('../agents.js').Agent, 'holds' | 'statusOf'>>>} agents
  * @property {Pick<import('../herdr-view.js').HerdrView, 'layout' | 'workspacesOf' | 'history'>} herdrView
  * @property {Pick<ViewerState, 'seen' | 'kept' | 'statusTold'>} state
  * @property {number} pollMs How often a transcript that a page follows is read.

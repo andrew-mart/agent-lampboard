@@ -57,7 +57,6 @@ const questions = [
   ['GET /api/live'],
   ['GET /api/tasks', there],
   ['GET /api/subagents', there],
-  ['GET /api/commands', there],
   ['GET /api/agy-compact', there],
   ['GET /api/branch', there],
   ['GET /api/branch', { pane: 'w1:p2' }],
@@ -205,8 +204,8 @@ test('The viewer in memory answers what the page asks as the server does', { ski
   }
   assert.deepEqual(differing, {});
   const notAsked = line.requests.filter((request) => !questions.some(([asked]) => asked === request));
-  // the icons are those of a package, and a tab opens again once an agent has started in it
-  assert.deepEqual(notAsked, ['GET /vendor/file-icons/theme.json', 'POST /api/herdr/reopenSession']);
+  // the commands are Claude Code's own, the icons are those of a package, and a tab opens again once an agent has started in it
+  assert.deepEqual(notAsked, ['GET /api/commands', 'GET /vendor/file-icons/theme.json', 'POST /api/herdr/reopenSession']);
 });
 
 /** Where two answers differ. @param {unknown} own @param {unknown} real @param {string} [way] @returns {string[]} */

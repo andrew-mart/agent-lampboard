@@ -7,6 +7,7 @@
 import { connect } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isRecord } from '../public/model/narrow.js';
+import { createHerdrRunner, pasteAsTyped } from './herdr.js';
 
 /** A request that has not been answered by then is given up: herdr answers in milliseconds. */
 const replyTimeoutMs = 5000;
@@ -24,7 +25,22 @@ export function socketAddress(socketPath) {
 
 /**
  * @typedef {{ ok: true, result: unknown } | { ok: false, error: string }} SocketReply
+ *
+ * @typedef {{ run: import('./composer.js').RunHerdr, isQuick: boolean }} ReachedHerdr — isQuick: through its socket
  */
+
+/**
+ * herdr reached through its socket, where that is known — a millisecond or two a call — and through its program for the rest:
+ * a tenth of a second.
+ * @param {import('./herdr.js').HerdrTarget} target
+ * @returns {ReachedHerdr}
+ */
+export function reachHerdr(target) {
+  // the program pastes nothing: without the socket a text to paste goes in typed
+  const program = pasteAsTyped(createHerdrRunner(target));
+  if (target.socketPath === undefined) return { run: program, isQuick: false };
+  return { run: socketRunner(createHerdrSocket(target.socketPath), program), isQuick: true };
+}
 
 /**
  * What a terminal on the page and its prompts wait for — a prompt first for whether its session is still in the pane: asked

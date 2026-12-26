@@ -7,12 +7,13 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
-import { dirname, win32 } from 'node:path';
+import { basename, dirname, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { workTreeOf } from './git.js';
+import { bringForward } from './window-front.js';
 
 /**
  * @typedef {{ port: number, token: string }} VsCodeTarget — where the server answers, and its token
@@ -310,6 +311,24 @@ function escaped(text) {
  */
 export async function vscodeFolderOf(path) {
   return (await workTreeOf(dirname(path))) ?? dirname(path);
+}
+
+/**
+ * VS Code as it is on this computer.
+ * @param {string} cli — its command line
+ * @param {string} tokenFile
+ */
+export function createLocalVsCode(cli, tokenFile) {
+  const program = desktopVsCode(cli, process.platform);
+  return createVsCode({
+    command: [cli],
+    desktop: program === undefined ? undefined : [program],
+    tokenFile,
+    // opened by the viewer in the background, on Windows it stays behind the browser
+    bringForward() {
+      if (process.platform === 'win32' && program !== undefined) bringForward(basename(program).replace(/\.exe$/i, ''));
+    },
+  });
 }
 
 /**

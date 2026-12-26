@@ -21,6 +21,12 @@ import { vscodeBasePath, vscodeFolderOf } from '../vscode.js';
  * @returns {import('../http.js').Addresses}
  */
 export function vscodeAddresses({ computer: { vscode }, isFromPage }) {
+  return {
+    get: { '/api/vscode/open': openInBrowser },
+    any: { [vscodeBasePath]: passOn, [`${vscodeBasePath}/*`]: passOn },
+    sockets: { [vscodeBasePath]: joinSocket, [`${vscodeBasePath}/*`]: joinSocket },
+  };
+
   /**
    * A file opened in VS Code at its project's folder, at its line: the browser is sent on to VS Code's address for it.
    * @param {import('../http.js').Asked} asked — ?path=<the file>&line=<n>
@@ -76,12 +82,6 @@ export function vscodeAddresses({ computer: { vscode }, isFromPage }) {
     upstream.on('error', () => socket.destroy());
     socket.on('error', () => upstream.destroy());
   }
-
-  return {
-    get: { '/api/vscode/open': openInBrowser },
-    any: { [vscodeBasePath]: passOn, [`${vscodeBasePath}/*`]: passOn },
-    sockets: { [vscodeBasePath]: joinSocket, [`${vscodeBasePath}/*`]: joinSocket },
-  };
 }
 
 const noVsCode = 'The viewer runs no VS Code: start it with --vscode';

@@ -30,6 +30,7 @@ import { createWorkspaceIcons } from './workspace-icons.js';
 export function openViewerState(folder) {
   /** @param {string} name */
   const at = (name) => join(folder, name);
+  const meetings = meetingStore(at('meetings.sqlite'));
   return {
     // The user made these by hand. A broken file waits for them to fix or remove it, and is not changed until then.
     bookmarks: createSessionLists(at('bookmarks.json'), { what: 'bookmarks', parse: parseBookmarks, apply: changeBookmarks, startsOver: false }),
@@ -87,8 +88,8 @@ export function openViewerState(folder) {
     promptFiles: createPromptFiles(at('prompts')),
     /** What the pages told of how they fare. */
     diagnostics: createDiagnosticsLog(at('diagnostics.jsonl'), { maxBytes: 5_000_000 }),
-    /** The notes and the journals of meetings, in a database. It is opened once it is asked, and to be closed at the end. */
-    meetings: meetingStore(at('meetings.sqlite')),
+    /** The notes and the journals of meetings, in a database, which is opened once it is asked. */
+    meetings,
 
     /**
      * The model, the effort and the context of a session, as its status line dropped them here (the README tells how). The
@@ -96,5 +97,9 @@ export function openViewerState(folder) {
      * @param {string} session
      */
     statusTold: (session) => readSessionStatus(at('session-status'), session),
+    /** Where something else of this name is in the folder, which is looked after elsewhere. */
+    at,
+    /** Lets go of what is open. */
+    close: () => meetings.close(),
   };
 }

@@ -49,6 +49,44 @@ export function computerAddresses({ about, computer, browse, computersOf, state,
   /** It tells this run of the viewer from any other. */
   const instance = randomUUID();
 
+  return {
+    get: {
+      // this reply tells the CLI that the port is held by the viewer itself, and which process to stop
+      '/api/health': ({ response }) => sendJson(response, { ...about, pid: process.pid }),
+      '/api/machine': sendMachine,
+      // which of the other computers whose files open here answer now
+      '/api/computers': async ({ request, response }) => sendJson(response, await computersOf(request).now()),
+      // for the page's corner
+      '/api/system': async ({ response }) => sendJson(response, await system.read()),
+      // a meter of the page's pressed: the computer's processes, the busiest with its resource first
+      '/api/system/processes': async ({ url, response }) => {
+        const by = url.searchParams.get('by');
+        if (by !== 'cpu' && by !== 'memory' && by !== 'gpu') return refuse(response, 400, 'Bad resource');
+        return sendJson(response, { by, processes: await processes.read(by) });
+      },
+    },
+    post: {
+      // a file of the file panel, opened at its line
+      '/api/open-in-editor': async ({ body, response }) => {
+        const { path, line: at } = fieldsOf(body);
+        const line = lineIn(at);
+        if (typeof path !== 'string' || line === undefined) return refuse(response, 400, 'Bad file or line');
+        return sendJson(response, openInEditor === undefined ? { ok: false, error: 'no-editor' } : await openInEditor(path, line));
+      },
+      // a file is picked out in its folder
+      '/api/folder/open': (told) => openHere(told, openInFileManager),
+      '/api/vscode/desktop': openInVsCode,
+      '/api/sleep': changePower('sleep'),
+      '/api/hibernate': changePower('hibernate'),
+      // how a page fares — its frames, its keys' waits, its requests — written down with the browser that told it
+      '/api/diagnostics': async ({ body, request, response }) => {
+        if (!isRecord(body)) return refuse(response, 400, 'Bad diagnostics');
+        await state.diagnostics.record(body, { at: Date.now(), agent: text(request.headers['user-agent']) ?? 'unknown' });
+        return sendJson(response, { ok: true });
+      },
+    },
+  };
+
   /**
    * Which run of the viewer answers, at which port, and what it has for a page. A page opened through a tunnel asks the
    * viewer at 127.0.0.1 on that port: the same run answering there means the browser is on the viewer's computer, where
@@ -105,51 +143,15 @@ export function computerAddresses({ about, computer, browse, computersOf, state,
    * @param {'sleep' | 'hibernate'} action
    * @returns {(told: Told) => Promise<void>} — told: { instance, confirm }
    */
-  const changePower = (action) => async ({ body, response }) => {
-    if (power === undefined) return sendJson(response, { ok: false }, 404);
-    const told = fieldsOf(body);
-    if (told.confirm !== true || told.instance !== instance) return sendJson(response, { ok: false }, 400);
-    const ok = await power[action]();
-    return sendJson(response, { ok }, ok ? 200 : 503);
-  };
-
-  return {
-    get: {
-      // this reply tells the CLI that the port is held by the viewer itself, and which process to stop
-      '/api/health': ({ response }) => sendJson(response, { ...about, pid: process.pid }),
-      '/api/machine': sendMachine,
-      // which of the other computers whose files open here answer now
-      '/api/computers': async ({ request, response }) => sendJson(response, await computersOf(request).now()),
-      // for the page's corner
-      '/api/system': async ({ response }) => sendJson(response, await system.read()),
-      // a meter of the page's pressed: the computer's processes, the busiest with its resource first
-      '/api/system/processes': async ({ url, response }) => {
-        const by = url.searchParams.get('by');
-        if (by !== 'cpu' && by !== 'memory' && by !== 'gpu') return refuse(response, 400, 'Bad resource');
-        return sendJson(response, { by, processes: await processes.read(by) });
-      },
-    },
-    post: {
-      // a file of the file panel, opened at its line
-      '/api/open-in-editor': async ({ body, response }) => {
-        const { path, line: at } = fieldsOf(body);
-        const line = lineIn(at);
-        if (typeof path !== 'string' || line === undefined) return refuse(response, 400, 'Bad file or line');
-        return sendJson(response, openInEditor === undefined ? { ok: false, error: 'no-editor' } : await openInEditor(path, line));
-      },
-      // a file is picked out in its folder
-      '/api/folder/open': (told) => openHere(told, openInFileManager),
-      '/api/vscode/desktop': openInVsCode,
-      '/api/sleep': changePower('sleep'),
-      '/api/hibernate': changePower('hibernate'),
-      // how a page fares — its frames, its keys' waits, its requests — written down with the browser that told it
-      '/api/diagnostics': async ({ body, request, response }) => {
-        if (!isRecord(body)) return refuse(response, 400, 'Bad diagnostics');
-        await state.diagnostics.record(body, { at: Date.now(), agent: text(request.headers['user-agent']) ?? 'unknown' });
-        return sendJson(response, { ok: true });
-      },
-    },
-  };
+  function changePower(action) {
+    return async ({ body, response }) => {
+      if (power === undefined) return sendJson(response, { ok: false }, 404);
+      const told = fieldsOf(body);
+      if (told.confirm !== true || told.instance !== instance) return sendJson(response, { ok: false }, 400);
+      const ok = await power[action]();
+      return sendJson(response, { ok }, ok ? 200 : 503);
+    };
+  }
 }
 
 /** The number of a line in a file, counted from 1. @param {unknown} value @returns {number | undefined} */
