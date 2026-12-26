@@ -542,6 +542,7 @@ test('Escape puts away the question whether to close a tab before the prompt box
 // The open tab is the button of what opens under it, whatever that is by now: pressed, it puts it away, and pressed again it
 // shows its buttons
 for (const [what, open] of /** @type {readonly [string, (bar: ReturnType<typeof barAboveSession>) => void][]} */ ([
+  ['its name being typed', ({ bar }) => bar.nameOpenTab()],
   ["a new tab's form", ({ bar }) => bar.addTabBeside()],
   ['the question whether to close it', ({ click }) => ['.herdr-chip.selected', '.herdr-tab-close'].forEach(click)],
 ])) {
@@ -1699,23 +1700,6 @@ test('herdrSidebar_Should_PutIconsOpenedFromWorkspacesIconAway_OnEscapeOrPressEl
   );
 });
 
-// The icon picker has a search of its own: the focus going there from the name's box does not end the naming
-test('herdrSidebar_Should_KeepNaming_When_FocusGoesIntoTheIconPicker', () => {
-  const { element, sidebar } = changingSidebar();
-  // in the page: a box out of it is let go of without a look
-  window.document.body.append(element);
-  sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
-  clickOn(element, '.herdr-workspace.selected');
-  pressIn(element, '.herdr-row-rename');
-  pressIn(element, '.herdr-icon-picker > button');
-  const box = element.querySelector('input.herdr-row-name');
-  const palette = element.querySelector('.herdr-icon-palette');
-
-  box?.dispatchEvent(new window.FocusEvent('blur', { relatedTarget: palette }));
-
-  assert.equal(element.querySelector('input.herdr-row-name'), box);
-});
-
 // Lamps at work waver each in its own time — its own pace and moment, the same for it each time it is drawn — not all
 // at once
 test('herdrSidebar_Should_GiveEachLampAtWorkItsOwnTime', () => {
@@ -2534,6 +2518,236 @@ for (const [what, open] of /** @type {readonly [string, () => { view: HTMLElemen
       { opened, escaped },
       { opened: { icons: true, box: true, focus: true }, escaped: { seen: [{ icons: false, box: true, focus: true }, { icons: false, box: false, focus: false }], leftToPage: 0 } },
     );
+  });
+}
+
+/** A name being typed in the sidebar or over the session: how it is started, its box, and what it asks once kept. */
+const namings = /** @type {readonly { what: string, start: () => { view: HTMLElement, box: string, renamed: () => unknown[] } }[]} */ ([
+  {
+    what: "a workspace's name",
+    start: () => {
+      const { element, sidebar, changes } = changingSidebar();
+      sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+      clickOn(element, '.herdr-workspace.selected');
+      pressIn(element, '.herdr-row-rename');
+      return { view: element, box: '.herdr-row-name', renamed: () => changes };
+    },
+  },
+  {
+    what: "a tab's name",
+    start: () => {
+      const { bar, asked } = barAboveSession('s3');
+      bar.nameOpenTab();
+      return { view: bar.element, box: '.herdr-tab-name', renamed: () => asked };
+    },
+  },
+  {
+    what: "a group's name",
+    start: () => {
+      const { element, changes } = groupedSidebar();
+      pressIn(element, '.herdr-group-label');
+      return { view: element, box: '.herdr-group-name', renamed: () => changes };
+    },
+  },
+]);
+
+for (const { what, start } of namings) {
+  test(`${what[0]?.toUpperCase()}${what.slice(1)} is typed at once, over the one it had`, () => {
+    const { view, box } = start();
+    const field = view.querySelector(box);
+    assert.ok(field instanceof window.HTMLInputElement);
+
+    assert.deepEqual({ cursor: window.document.activeElement === field, selected: [field.selectionStart, field.selectionEnd] }, { cursor: true, selected: [0, field.value.length] });
+  });
+}
+
+// A click elsewhere leaves a name as it was. A scroll begun there — a finger put down, the scrollbar taken — comes to no
+// click, and what is typed stays; so it does when the focus alone goes: to another window, or in Safari to nothing as a
+// button is pressed
+for (const { what, start } of namings) {
+  test(`A click elsewhere leaves ${what} as it was, a scroll or the focus lost does not`, () => {
+    const { view, box, renamed } = start();
+    const field = view.querySelector(box);
+    assert.ok(field instanceof window.HTMLInputElement);
+    field.value = 'half typed';
+
+    window.document.body.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
+    field.blur();
+    const kept = view.querySelector(box) === field ? field.value : 'gone';
+    page.press(window.document.body);
+
+    assert.deepEqual({ kept, after: view.querySelector(box), renamed: renamed() }, { kept: 'half typed', after: null, renamed: [] });
+  });
+}
+
+/** What stands open of herdr's, wherever it is in the page. */
+const openOfHerdrs = () => [...window.document.querySelectorAll('.herdr-row-dressed, .herdr-group-name, .herdr-tab-name, .herdr-icon-palette')].filter((one) => one.closest('[hidden]') === null).length;
+
+// The click that leaves a name has its list drawn anew on the way down, and goes on to a row, an icon or a group's name that
+// is no more: nothing opens from it, the next Escape is the page's, and the lists follow herdr again
+for (const [what, open, presses] of /** @type {const} */ ([
+  ["a session's name", ['.herdr-tab.selected', '.herdr-row-rename'], { "the open workspace's row": '.herdr-workspace.selected', 'its icon': '.herdr-workspace.selected .workspace-icon', "a group's name": '.herdr-group-label' }],
+  ["a workspace's name", ['.herdr-workspace.selected', '.herdr-row-rename'], { "the open session's row": '.herdr-tab.selected', "a group's name": '.herdr-group-label' }],
+  ["a group's name", ['.herdr-group-label'], { "the open workspace's row": '.herdr-workspace.selected', 'its icon': '.herdr-workspace.selected .workspace-icon', "another group's name": '.herdr-group-label' }],
+])) {
+  for (const [on, pressed] of Object.entries(presses)) {
+    test(`A press on ${on} leaves ${what}, and nothing opens`, () => {
+      const element = window.document.createElement('div');
+      window.document.body.append(element);
+      const sidebar = createHerdrSidebar(element, noActions, page.overlays);
+      const draw = (/** @type {string} */ label) => sidebar.render({ herdr: true, groups: ['Home', 'Work'], workspaces: [{ ...webWithIcon, label, group: 'Work' }, { ...web, id: 'w3', label: 'trips', tabs: [], group: 'Home' }] }, { kind: 'session', id: 's1' }, '', new Map());
+      draw('🐙 web');
+      for (const step of open) page.press(element.querySelector(step));
+      const naming = openOfHerdrs();
+      const before = page.agentStopped();
+
+      page.press(element.querySelector(pressed));
+      const left = openOfHerdrs();
+      page.escape(window.document.body);
+      draw('🐙 shop');
+
+      assert.deepEqual(
+        { naming, left, leftToPage: page.agentStopped() - before, follows: element.querySelector('.herdr-workspace.selected .herdr-name')?.textContent },
+        { naming: 1, left: 0, leftToPage: 1, follows: 'shop' },
+      );
+    });
+  }
+}
+
+test("A press on the bar's icon of the workspace leaves a tab's name and opens nothing", () => {
+  const { bar } = barAboveSession('s1', webWithIcon);
+  bar.nameOpenTab();
+  const naming = openOfHerdrs();
+  const before = page.agentStopped();
+
+  page.press(bar.element.querySelector('.herdr-chip-icon'));
+  const left = openOfHerdrs();
+  page.escape(window.document.body);
+  const leftToPage = page.agentStopped() - before;
+  page.press(bar.element.querySelector('.herdr-chip-icon'));
+
+  assert.deepEqual({ naming, left, leftToPage, pressedAgain: openOfHerdrs() }, { naming: 1, left: 0, leftToPage: 1, pressedAgain: 1 });
+});
+
+// The icon picker opened from a name's box is no elsewhere, wherever in it the press lands: on its tabs, in its search, on
+// the ground between them — nor is the row or the popup the box stands in
+for (const { what, start } of namings.slice(0, 2)) {
+  test(`A press in the icon picker goes on with ${what}`, () => {
+    const { view, box } = start();
+    page.press(view.querySelector('.herdr-icon-picker > button'), { takesFocus: false });
+    const palette = view.querySelector('.herdr-icon-palette');
+    assert.ok(palette instanceof window.HTMLElement);
+
+    for (const inIt of [palette, ...palette.querySelectorAll('.herdr-icon-tab')]) page.press(inIt, { takesFocus: false });
+    const inPicker = { naming: view.querySelector(box) !== null, icons: !palette.hidden };
+    page.press(view.querySelector(box)?.parentElement);
+
+    assert.deepEqual(
+      { inPicker, besideBox: { naming: view.querySelector(box) !== null, icons: !palette.hidden } },
+      { inPicker: { naming: true, icons: true }, besideBox: { naming: true, icons: false } },
+    );
+  });
+}
+
+/** The open workspace being named, herdr answering when it is told to. */
+function namingAtSlowHerdr() {
+  /** @type {string[]} */
+  const asked = [];
+  /** @type {(outcome: import('../public/model/herdr.js').TabChange) => void} */
+  let answer = () => undefined;
+  const element = window.document.createElement('div');
+  window.document.body.append(element);
+  const renameWorkspace = (/** @type {string} */ _id, /** @type {string} */ label) => {
+    asked.push(label);
+    return new Promise((resolve) => (answer = resolve));
+  };
+  const sidebar = createHerdrSidebar(element, { ...noActions, renameWorkspace }, page.overlays);
+  sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+  clickOn(element, '.herdr-workspace.selected');
+  pressIn(element, '.herdr-row-rename');
+  return {
+    element,
+    asked,
+    box: () => element.querySelector('.herdr-row-name'),
+    /** @param {import('../public/model/herdr.js').TabChange} outcome */
+    herdrAnswers: async (outcome) => {
+      answer(outcome);
+      await settled();
+    },
+  };
+}
+
+// herdr takes a moment to rename: a click elsewhere meanwhile leaves the box, and Enter asks no second time. The box tells
+// that the name was not taken, and it is typed on there, or left by a click as before
+test('A name on its way to herdr stays to tell that it was not taken, and is sent anew', async () => {
+  const { element, asked, box, herdrAnswers } = namingAtSlowHerdr();
+  const elsewhere = window.document.createElement('button');
+  window.document.body.append(elsewhere);
+
+  nameIn(element, 'shop');
+  nameIn(element, 'shop');
+  page.press(elsewhere);
+  const onItsWay = box() !== null;
+  await herdrAnswers({ ok: false, error: 'failed' });
+  const refused = { told: box()?.getAttribute('title'), marked: box()?.classList.contains('failed'), cursor: window.document.activeElement === box() };
+  nameIn(element, 'web shop');
+  await herdrAnswers({ ok: false, error: 'failed' });
+  page.press(window.document.body);
+
+  assert.deepEqual({ onItsWay, refused, asked, left: box() }, { onItsWay: true, refused: { told: 'herdr did not rename it.', marked: true, cursor: true }, asked: ['shop', 'web shop'], left: null });
+});
+
+test('A name left on its way to herdr is not come back to when herdr does not take it', async () => {
+  const { element, box, herdrAnswers } = namingAtSlowHerdr();
+  nameIn(element, 'shop');
+  page.escape();
+  const before = page.agentStopped();
+
+  await herdrAnswers({ ok: false, error: 'failed' });
+  page.escape();
+
+  assert.deepEqual({ box: box(), open: openOfHerdrs(), page: [...window.document.body.children], leftToPage: page.agentStopped() - before }, { box: null, open: 0, page: [element], leftToPage: 1 });
+});
+
+// The open session s1 is in a tab nobody named: its box is empty
+const namingUnnamedTab = () => {
+  const { bar, asked } = barAboveSession('s1');
+  bar.nameOpenTab();
+  return { view: bar.element, box: '.herdr-tab-name', renamed: () => asked };
+};
+for (const { what, start } of [...namings.filter(({ what }) => what !== "a tab's name"), { what: 'the empty name of a tab', start: namingUnnamedTab }]) {
+  test(`Enter on ${what} left as it was leaves it, herdr not asked`, () => {
+    const { view, box, renamed } = start();
+
+    view.querySelector(box)?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+
+    assert.deepEqual({ box: view.querySelector(box), renamed: renamed() }, { box: null, renamed: [] });
+  });
+}
+
+// An icon picked, or the button pressed again, puts the icons away, and the name is typed on, wherever the cursor was. A
+// scroll begun beside them, a finger put down, leaves them
+for (const { what, start } of namings.slice(0, 2)) {
+  test(`The icons beside ${what} are put away by a pick or by their button, the cursor in the name`, () => {
+    const { view, box } = start();
+    const button = view.querySelector('.herdr-icon-picker > button');
+    const now = () => ({ icons: shownIn(view, '.herdr-icon-palette'), told: button?.getAttribute('aria-expanded'), cursor: window.document.activeElement === view.querySelector(box) });
+    /** Pressed with the cursor in none of it, as in Safari. @param {Element | null} element */
+    const press = (element) => {
+      if (window.document.activeElement instanceof window.HTMLElement) window.document.activeElement.blur();
+      page.press(element);
+    };
+
+    press(button);
+    window.document.body.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
+    const opened = now();
+    press(view.querySelector('.herdr-icon-at-hand button'));
+    const picked = now();
+    press(button);
+    press(button);
+
+    const away = { icons: false, told: 'false', cursor: true };
+    assert.deepEqual({ opened, picked, pressedAgain: now() }, { opened: { icons: true, told: 'true', cursor: true }, picked: away, pressedAgain: away });
   });
 }
 

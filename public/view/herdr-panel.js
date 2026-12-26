@@ -145,6 +145,46 @@ function idPrefixToggle({ prefix, pressed, className }) {
 }
 
 /**
+ * What a name is asked with (askName).
+ * @typedef {object} NameAsked
+ * @property {HTMLElement} within what the box stands in, open over the page until a click elsewhere (overlays.js)
+ * @property {() => Promise<{ ok: boolean }> | undefined} send sends the name typed; none when it is as it was
+ * @property {string} refused told by the box when the name was not taken
+ */
+
+/**
+ * Asks for a name in a box put in the page: the name it holds is selected, to be typed over. Enter sends it; Escape or a
+ * click elsewhere leaves it as it was — but not a click while it is on its way: the box stays to tell when it was not
+ * taken.
+ * @param {HTMLInputElement} box
+ * @param {NameAsked} asked
+ * @param {import('./overlays.js').Overlays} overlays
+ */
+function askName(box, { within, send, refused }, overlays) {
+  const close = () => overlays.close(within);
+  box.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || box.disabled) return;
+    event.preventDefault();
+    const sent = send();
+    if (sent === undefined) return close();
+    box.disabled = true;
+    overlays.open(within, { closesOn: 'escape' });
+    void sent.then(({ ok }) => {
+      if (ok) return close();
+      // left meanwhile, there is no one to tell
+      if (!box.isConnected) return;
+      overlays.open(within, { closesOn: 'click' });
+      box.classList.add('failed');
+      box.title = refused;
+      box.disabled = false;
+      box.focus();
+    });
+  });
+  box.focus();
+  box.select();
+}
+
+/**
  * Lucide's icons, to pick from beside the emoji: the words each of them is found by.
  * @typedef {{ tags: () => Promise<Readonly<Record<string, readonly string[]>>> }} Lucide
  */
@@ -159,7 +199,6 @@ const everyEmoji = { picker: new URL('../vendor/emoji-picker/picker.js', import.
  * name or among its kind, the latest picked first — as md-keeper picks them — loaded the first time it opens; out of the
  * viewer's reach, the ones at hand only. A workspace's icon may be one of Lucide's too — a tab of its own beside the
  * emoji: found by name or by its words, in a colour of the palette, or the workspace's own.
- * Pressing one at hand moves no focus: a name's box being typed in stays focused.
  * @param {{ icons: readonly string[], lucide: Lucide | undefined, onChoose: (icon: string | undefined) => void }} options
  *   — the emoji at hand; Lucide's icons, or none; what an icon picked does — none: no icon
  * @param {import('./overlays.js').Overlays} overlays
@@ -264,6 +303,7 @@ function createIconPalette({ icons, lucide, onChoose }, overlays) {
       picker.classList.toggle('light', !dark);
     }
   };
+  // the focus stays in the name's box, for the name to be typed on
   atHand.addEventListener('mousedown', (event) => event.preventDefault());
   return {
     element: palette,
@@ -282,16 +322,15 @@ function createIconPalette({ icons, lucide, onChoose }, overlays) {
 
 /**
  * The button that picks a tab's or a workspace's icon as it is named — an emoji kept ahead of its name — and the icons
- * it opens under it (createIconPalette). Picking one keeps the name's box focused: pressing there is no click elsewhere,
- * which ends the naming; a search takes the focus — holds tells it, for the naming to go on — and the focus going out of
- * the picker elsewhere ends the naming as the box's would (onLeave).
+ * it opens under it (createIconPalette). The focus stays in the name's box, or comes back to it, but while the icons are
+ * searched.
  * @param {string | undefined} initial — as kept (model/icon-choice.js)
  * @param {HTMLElement} nameBox
- * @param {{ icons: readonly string[], title: string, onLeave: () => void, lucide: Lucide | undefined }} options — the emoji
- *   at hand; the button's name; what the focus going elsewhere does; Lucide's icons, or none
+ * @param {{ icons: readonly string[], title: string, lucide: Lucide | undefined }} options — the emoji at hand; the
+ *   button's name; Lucide's icons, or none
  * @param {import('./overlays.js').Overlays} overlays
  */
-function createIconPicker(initial, nameBox, { icons, title, onLeave, lucide }, overlays) {
+function createIconPicker(initial, nameBox, { icons, title, lucide }, overlays) {
   let icon = initial;
   let picked = false;
   const button = h('button', { className: 'herdr-tab-icon', title, attrs: { type: 'button', 'aria-label': title } });
@@ -312,19 +351,14 @@ function createIconPicker(initial, nameBox, { icons, title, onLeave, lucide }, o
     },
   }, overlays);
   const element = h('span', { className: 'herdr-icon-picker' }, [button, palette.element]);
-  /** @param {EventTarget | null} target */
-  const holds = (target) => target instanceof window.Node && element.contains(target);
   button.addEventListener('click', () => {
     if (palette.element.hidden) palette.open(button, { closesOn: 'click' });
     else overlays.close(palette.element);
     nameBox.focus();
   });
-  element.addEventListener('focusout', (event) => {
-    if (!holds(event.relatedTarget) && event.relatedTarget !== nameBox) onLeave();
-  });
   button.addEventListener('mousedown', (event) => event.preventDefault());
   show();
-  return { element, icon: () => icon, picked: () => picked, holds };
+  return { element, icon: () => icon, picked: () => picked };
 }
 
 /**
@@ -645,7 +679,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     const split = prefix === undefined ? undefined : splitIdPrefix(iconed.name, prefix);
     if (split !== undefined) box.value = labelWithIcon(iconed.icon, split.name);
     const idToggle = prefix === undefined || split === undefined ? undefined : idPrefixToggle({ prefix, pressed: split.prefixed, className: 'herdr-row-id-prefix' });
-    const picker = rowIcon === undefined ? undefined : createIconPicker(rowIcon.current, box, { icons: rowIcon.atHand, title: 'Icon of the workspace', onLeave: () => leave(), lucide: { tags: rowIcon.tags } }, overlays);
+    const picker = rowIcon === undefined ? undefined : createIconPicker(rowIcon.current, box, { icons: rowIcon.atHand, title: 'Icon of the workspace', lucide: { tags: rowIcon.tags } }, overlays);
     /** @returns {Naming} — the name typed, with the icon picked — or the one it had while none is */
     const typed = () => {
       if (prefix !== undefined && idToggle !== undefined) {
@@ -655,34 +689,17 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       if (picker === undefined) return { label: box.value, keeps: false, icon: undefined };
       return picker.picked() ? withIcon(box.value, picker.icon()) : { label: labelWithIcon(named.icon, box.value), keeps: false, icon: undefined };
     };
-    let sending = false;
-    box.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' || sending) return;
-      event.preventDefault();
-      const naming = typed();
-      if (box.value.trim() === '' || (naming.label === subject.label && !naming.keeps)) return overlays.close(dressed); // nothing new: the name stays
-      sending = true;
-      box.disabled = true;
-      void renameWith(subject, naming).then((outcome) => {
-        sending = false;
-        if (outcome.ok) return overlays.close(dressed);
-        box.disabled = false;
-        box.classList.add('failed');
-        box.title = 'herdr did not rename it.';
-        box.focus();
-      });
-    });
-    // clicking elsewhere leaves the name as it was; into the icon picker, the naming goes on
-    const leave = () => {
-      if (busy && !sending && box.isConnected) overlays.close(dressed);
-    };
-    box.addEventListener('blur', (event) => {
-      if (!(picker?.holds(event.relatedTarget) ?? false) && event.relatedTarget !== idToggle?.element) leave();
-    });
     text.replaceWith(...(picker === undefined ? [] : [picker.element]), ...(idToggle === undefined ? [] : [idToggle.element]), box);
     dressed.querySelector('.herdr-row-actions')?.remove();
-    box.focus();
-    box.select();
+    overlays.open(dressed, { closesOn: 'click' });
+    askName(box, {
+      within: dressed,
+      send: () => {
+        const naming = typed();
+        return box.value.trim() === '' || (naming.label === subject.label && !naming.keeps) ? undefined : renameWith(subject, naming);
+      },
+      refused: 'herdr did not rename it.',
+    }, overlays);
   };
 
   /**
@@ -776,25 +793,13 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       busy = true;
       const box = h('input', { className: 'herdr-group-name', attrs: { type: 'text', maxlength: '60', 'aria-label': 'Name of the group' } });
       box.value = name;
-      let sending = false;
-      box.addEventListener('keydown', (event) => {
-        if (event.key !== 'Enter' || sending) return;
-        event.preventDefault();
-        if (box.value.trim() === '' || box.value === name) return overlays.close(box);
-        sending = true;
-        void renameGroup(name, box.value).then((outcome) => {
-          sending = false;
-          if (outcome.ok) overlays.close(box);
-          else box.classList.add('failed');
-        });
-      });
-      box.addEventListener('blur', () => {
-        if (!sending && box.isConnected) overlays.close(box);
-      });
       const labelAnew = () => [...workspacesList.querySelectorAll('.herdr-group-label')].find((one) => one.textContent === name);
-      overlays.open(box, { insteadOf: head, closesOn: 'escape', onClose: redraw, openerAnew: labelAnew });
-      box.focus();
-      box.select();
+      overlays.open(box, { insteadOf: head, closesOn: 'click', onClose: redraw, openerAnew: labelAnew });
+      askName(box, {
+        within: box,
+        send: () => (box.value.trim() === '' || box.value === name ? undefined : renameGroup(name, box.value)),
+        refused: 'The group stayed as it was.',
+      }, overlays);
     });
     return head;
   };
@@ -1388,35 +1393,17 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     const split = prefix === undefined ? { prefixed: false, name: named.name } : splitIdPrefix(named.name, prefix);
     box.value = split.name;
     const idToggle = prefix === undefined ? undefined : idPrefixToggle({ prefix, pressed: split.prefixed, className: 'herdr-tab-id-prefix' });
-    const picker = createIconPicker(named.icon, box, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', onLeave: () => leave(), lucide: undefined }, overlays);
-    let sending = false;
-    box.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' || sending) return;
-      event.preventDefault();
-      const label = labelWithIcon(picker.icon(), prefix !== undefined && idToggle?.on() === true ? withIdPrefix(prefix, box.value) : box.value);
-      if (label === '') return overlays.close(popup);
-      sending = true;
-      box.disabled = true;
-      void rename(tab.id, label).then((outcome) => {
-        sending = false;
-        if (outcome.ok) return overlays.close(popup);
-        box.disabled = false;
-        box.classList.add('failed');
-        box.title = 'herdr did not rename the tab.';
-        box.focus();
-      });
-    });
-    // clicking elsewhere leaves the name as it was; into the icon picker, the naming goes on
-    const leave = () => {
-      if (busy && !sending && box.isConnected) overlays.close(popup);
-    };
-    box.addEventListener('blur', (event) => {
-      if (!picker.holds(event.relatedTarget) && event.relatedTarget !== idToggle?.element) leave();
-    });
+    const picker = createIconPicker(named.icon, box, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
     popup.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...(idToggle === undefined ? [] : [idToggle.element]), box]));
-    openPopup({ closesOn: 'escape', onClose: redraw });
-    box.focus();
-    box.select();
+    openPopup({ closesOn: 'click', onClose: redraw });
+    askName(box, {
+      within: popup,
+      send: () => {
+        const label = labelWithIcon(picker.icon(), prefix !== undefined && idToggle?.on() === true ? withIdPrefix(prefix, box.value) : box.value);
+        return label === '' ? undefined : rename(tab.id, label);
+      },
+      refused: 'herdr did not rename the tab.',
+    }, overlays);
   };
 
   /**
@@ -1547,8 +1534,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     busy = true;
     const message = h('span', { className: 'herdr-tab-new-failed', attrs: { hidden: '' } });
     const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
-    // Focus can move to the folder box or icon picker without cancelling the form.
-    const picker = createIconPicker(undefined, name, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', onLeave: () => undefined, lucide: undefined }, overlays);
+    const picker = createIconPicker(undefined, name, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
     // the folder it opens in, as typed: none — the open tab's, the box left as it opened or emptied
     /** @type {string | undefined} */
     let folder;

@@ -203,13 +203,18 @@ export function createOverlays() {
      *
      * An Escape pressed in the element has to come to the page, which asks handleEscape: a field in it that keeps its keys
      * from the page lets that one by, or nothing closes the element.
+     *
+     * What is to stand at a button, or in the place of another element, does not open once that is gone from the page. The
+     * click that asks for it may have closed a name on its way, and had the name's list drawn anew: the row clicked is no
+     * more, and what it opens would come out at the end of the page. That click closes it then as well.
      * @param {HTMLElement} element
      * @param {Opening} [opening]
      */
     open(element, opening = {}) {
       const known = overlayOf.get(element);
-      if (known === undefined) add(element, opening);
-      else tellAnew(known, opening);
+      if (known !== undefined) tellAnew(known, opening);
+      else if (hasPlace(element, opening)) add(element, opening);
+      else return opening.onClose?.('press');
       opening.opener?.setAttribute('aria-expanded', 'true');
       // all of them: a question asked in a menu makes the menu wider
       for (const overlay of inPage()) overlay.how.place?.(overlay.element);
@@ -241,6 +246,12 @@ export function createOverlays() {
 /** What an element is opened from: its button, what it stands in the place of. @param {Opening} opening */
 function openedFrom({ opener, insteadOf }) {
   return [opener, insteadOf].filter((one) => one !== undefined);
+}
+
+/** Whether an element has where to open: where it is, or, in no page yet, where it is to be put. @param {HTMLElement} element @param {Opening} opening */
+function hasPlace(element, { opener, insteadOf }) {
+  if (insteadOf !== undefined) return insteadOf.parentNode !== null;
+  return element.parentNode !== null || opener?.isConnected !== false;
 }
 
 /**

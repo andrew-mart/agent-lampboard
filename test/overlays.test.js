@@ -339,6 +339,25 @@ test('What opens in the place of another element gives the place back as it clos
   assert.deepEqual({ opened, closed: [...list.children], focus: document.activeElement === row }, { opened: [before, box, after], closed: [before, row, after], focus: true });
 });
 
+// A click may close a name on its way to what it is for, and the name's list be drawn anew: the row clicked, or the button,
+// is gone from the page as it hears of the click. What it opens would come out where no one looks for it, and take the next
+// Escape
+test('What is opened from a button or a row gone from the page does not open, and who opened it is told', (t) => {
+  const page = emptyPage(t);
+  const [button, row] = [put('button'), put('div')];
+  button.remove();
+  row.remove();
+  const [list, box] = [document.createElement('div'), document.createElement('input')];
+  /** @type {string[]} */
+  const told = [];
+
+  page.overlays.open(list, { opener: button, onClose: (by) => told.push(`list by ${by}`) });
+  page.overlays.open(box, { insteadOf: row, onClose: (by) => told.push(`box by ${by}`) });
+  page.escape(document.body);
+
+  assert.deepEqual({ inPage: [list, box].map((one) => one.isConnected), told, agentStopped: page.agentStopped() }, { inPage: [false, false], told: ['list by press', 'box by press'], agentStopped: 1 });
+});
+
 // The one who opened it is told once it is closed, and by whom: a form drops what was typed on Escape and keeps it on a
 // press outside. What was opened from it closes first
 test('Who opened it is told by whom it was closed, what was opened from it closing first', (t) => {
