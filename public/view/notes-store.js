@@ -46,12 +46,15 @@ export function createNotesStore(sessionId, onChange, onDeskWrite = () => undefi
       }
     });
   };
-  const reload = () => void load();
-  window.addEventListener('focus', reload);
-  reload();
+  const comeBack = () => void load();
+  window.addEventListener('focus', comeBack);
+  comeBack();
   return {
-    /** The notes read anew: another desk taken up. */
-    reload,
+    /** The notes read anew, another desk taken up: a reply asked for on the one before is dropped, as before a change. */
+    reload() {
+      changes += 1;
+      void load();
+    },
     /**
      * A note written, shown the way asked from the start, under a name — a blank one none: its id, to open it by.
      * @param {string} text @param {import('../model/notes.js').NoteShown} shown @param {string} name
@@ -106,7 +109,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite = () => undefi
       return response?.ok ? parseSteps(await response.json()) : undefined;
     },
     dispose() {
-      window.removeEventListener('focus', reload);
+      window.removeEventListener('focus', comeBack);
     },
   };
 }

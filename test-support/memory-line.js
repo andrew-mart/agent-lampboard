@@ -60,7 +60,10 @@ export function createMemoryLine({ reply, onConnected, settled }) {
   const asked = [];
   /** The answers a test gives in place of the viewer's, by the request. @type {Map<string, unknown>} */
   const given = new Map();
-  /** The answers held back, by the request, and what lets them go. @type {Map<string, { released: Promise<void>, letGo: () => void }>} */
+  /**
+   * The answers held back, by the request, and what lets them go; left: how many more are to be held.
+   * @type {Map<string, { released: Promise<void>, letGo: () => void, left: number }>}
+   */
   const held = new Map();
   /** The page's streams, connecting and open. @type {Set<Stream>} */
   const streams = new Set();
@@ -77,6 +80,13 @@ export function createMemoryLine({ reply, onConnected, settled }) {
     answersOnTheirWay += 1;
     await new Promise((resolve) => setImmediate(resolve));
     answersOnTheirWay -= 1;
+  };
+  /** Until an answer is let through: at once, unless a test holds it back. @param {string} request */
+  const letThrough = async (request) => {
+    const holding = held.get(request);
+    if (holding === undefined || holding.left === 0) return;
+    holding.left -= 1;
+    await holding.released;
   };
   /** @param {Stream} stream */
   const connect = (stream) => {
@@ -121,7 +131,7 @@ export function createMemoryLine({ reply, onConnected, settled }) {
           await onItsWay();
           if (!isInReach) throw new TypeError('Failed to fetch');
           const answer = given.has(one.request) ? given.get(one.request) : reply(one);
-          await held.get(one.request)?.released;
+          await letThrough(one.request);
           if (page !== pages) return new Promise(() => undefined);
           const headers = { 'X-Viewer-Build': build };
           if (one.request === 'GET /') return new Response(html, { headers });
@@ -148,15 +158,18 @@ export function createMemoryLine({ reply, onConnected, settled }) {
       streams: () => [...streams].filter((stream) => stream.readyState === 1).map((stream) => stream.url.pathname),
       /** A request answered so from now on, whatever the viewer knows. @param {string} request @param {unknown} answer */
       answers: (request, answer) => void given.set(request, answer),
-      /** The answers to a request held back from now on, as over a slow link: each tells what was so as it was asked. @param {string} request */
-      hold(request) {
+      /**
+       * The answers to a request held back from now on, as over a slow link: each tells what was so as it was asked.
+       * @param {string} request @param {{ times?: number }} [how] - times: so many of them, those after coming at once
+       */
+      hold(request, { times = Number.POSITIVE_INFINITY } = {}) {
         /** @type {() => void} */
         let letGo = () => undefined;
         /** @type {Promise<void>} */
         const released = new Promise((resolve) => {
           letGo = resolve;
         });
-        held.set(request, { released, letGo });
+        held.set(request, { released, letGo, left: times });
       },
       /** The answers held back come, and those after them at once. @param {string} request */
       async release(request) {

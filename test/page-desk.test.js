@@ -44,6 +44,22 @@ test('A desk read before another was taken up, told late, does not come back', a
   assert.equal(desk(page).name, 'Ideas');
 });
 
+test('Notes and pins of the desk before, told late, do not come back once another is taken up', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.hold('GET /api/notes', { times: 1 });
+  page.viewer.hold('GET /api/pins', { times: 1 });
+  await page.isComeBackTo();
+  await page.press('Release');
+  await page.press('/home/ann/.desks/Ideas.json');
+  const taken = desk(page);
+
+  await page.viewer.release('GET /api/notes');
+  await page.viewer.release('GET /api/pins');
+
+  const theOther = { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] };
+  assert.deepEqual([taken, desk(page)], [theOther, theOther]);
+});
+
 test('Notes and pins read before a change, told late, do not undo it', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   page.viewer.hold('GET /api/notes');

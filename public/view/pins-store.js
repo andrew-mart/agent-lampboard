@@ -55,14 +55,17 @@ export function createPinsStore(sessionId, onChange, onDeskWrite = () => undefin
     }
     return saved.ok ? 'pinned' : saved.error;
   };
-  const reload = () => void load();
-  window.addEventListener('focus', reload);
-  reload();
+  const comeBack = () => void load();
+  window.addEventListener('focus', comeBack);
+  comeBack();
   return {
     /** The pins as they stand now. */
     now: () => pins,
-    /** The pins read anew: another desk taken up. */
-    reload,
+    /** The pins read anew, another desk taken up: a reply asked for on the one before is dropped, as before a change. */
+    reload() {
+      changes += 1;
+      void load();
+    },
     /**
      * A file pinned to the session's project folder, or to the session alone: shown at once, gone again if the viewer
      * finds no file at the path — a path typed by hand.
@@ -88,7 +91,7 @@ export function createPinsStore(sessionId, onChange, onDeskWrite = () => undefin
       for (const { scope, change: made } of pinMoves(pins, path, place)) void change(scope, made);
     },
     dispose() {
-      window.removeEventListener('focus', reload);
+      window.removeEventListener('focus', comeBack);
     },
   };
 }
