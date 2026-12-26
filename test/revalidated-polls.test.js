@@ -20,7 +20,8 @@ function viewerGiving(replies) {
 // the tag in the viewer's own header: Cloudflare does not pass ETag on to Safari
 /** @param {unknown} json @param {string} tag */
 const tagged = (json, tag) => Response.json(json, { headers: { 'X-Viewer-Tag': tag } });
-const unchanged = () => new Response(null, { status: 304 });
+/** As Chrome has it: it comes with no body, and yet has one to read. */
+const unchanged = () => Object.defineProperty(new Response(null, { status: 304 }), 'body', { value: new ReadableStream() });
 /** What the poll makes of a reply here: another object each time it reads one. @param {unknown} json */
 const read = (json) => ({ read: json });
 

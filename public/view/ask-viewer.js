@@ -110,7 +110,8 @@ async function readTold(response) {
  * @param {Response} response @param {() => void} onPiece
  */
 function heardAs(response, onPiece) {
-  if (response.body === null) return response;
+  // Chrome has a body to read for what comes without one, an unchanged reply (304), and no response can be made with both
+  if (response.body === null || response.status === 304) return response;
   /** @type {Transformer<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>} */
   const telling = {
     transform(piece, onward) {

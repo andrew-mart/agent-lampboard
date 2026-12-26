@@ -9,15 +9,17 @@ import { answerMs, answerOf } from './ask-viewer.js';
  * @template Value
  * @param {string} address
  * @param {(json: unknown) => Value} parse
- * @returns {(signal?: AbortSignal) => Promise<Value | undefined>} — a poll of the address, given up in a while, or once the
- *   signal says so: its reply as parsed, the very same as before when it has not changed; undefined — no answer, a failed one
- *   or not JSON
+ * @returns {(signal?: AbortSignal) => Promise<Value | undefined>} — a poll of the address, given up once the signal says so, or
+ *   without one in a while: its reply as parsed, the very same as before when it has not changed; undefined — no answer, a
+ *   failed one or not JSON
  */
 export function revalidatedPoll(address, parse) {
   /** The last reply, and the tag it came with: a proxy may have dropped it. @type {{ tag: string | null, text: string, value: Value } | undefined} */
   let last;
-  return (signal) =>
-    answerOf(address, { signal, withinMs: answerMs, ...(last?.tag && { headers: { 'If-None-Match': last.tag } }) }, async (response) => {
+  return (signal) => {
+    const givenUp = signal === undefined ? { withinMs: answerMs } : { signal };
+    const asked = last?.tag ? { headers: { 'If-None-Match': last.tag } } : {};
+    return answerOf(address, { ...givenUp, ...asked }, async (response) => {
       if (response.status === 304) return last?.value;
       if (!response.ok) return undefined;
       const text = await response.text();
@@ -25,4 +27,5 @@ export function revalidatedPoll(address, parse) {
       last = { tag, text, value: last?.text === text ? last.value : parse(JSON.parse(text)) };
       return last.value;
     });
+  };
 }
