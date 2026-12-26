@@ -282,6 +282,18 @@ test('Another desk is taken up only once the viewer has the note written at this
   assert.deepEqual(desk(page).notes, ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday']);
 });
 
+test('Words written in a note removed meanwhile on another device are said not to be saved', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.press('Freeze on Friday', { in: '.note-panel' });
+  page.viewer.answers('POST /api/notes', []);
+
+  await page.type('And tell Ann. ');
+  await page.passes(2000);
+
+  assert.deepEqual(page.texts('.unsaved-notice'), ['Not saved: The note is not on this desk any more.']);
+});
+
 test('A note named in the side panel is listed by that name, and removed there leaves the list and the panel', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
 

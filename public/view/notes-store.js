@@ -22,7 +22,15 @@ import { createViewerStore } from './viewer-store.js';
  * @param {() => void} onDeskWrite — a change was written to the desk: the first one makes it
  */
 export function createNotesStore(sessionId, onChange, onDeskWrite) {
-  const notes = createViewerStore({ address: '/api/notes', session: sessionId, parse: parseNotes, apply: changeNotes, join: joinNoteChanges });
+  const notes = createViewerStore({
+    address: '/api/notes',
+    session: sessionId,
+    parse: parseNotes,
+    apply: changeNotes,
+    join: joinNoteChanges,
+    // removed on another device, or another desk taken up there: the viewer keeps nothing of what is written in it
+    lost: (list, change) => (change.action === 'edit' && !list.some(({ id }) => id === change.id) ? 'The note is not on this desk any more.' : undefined),
+  });
   notes.onChange(onChange);
   /** @param {NoteChange} change */
   const change = async (change) => {

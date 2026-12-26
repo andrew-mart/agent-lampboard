@@ -33,6 +33,8 @@ export const unsavedEvent = 'viewer:unsaved';
  *   given
  * @property {Readonly<Record<string, string>>} [refusals] - why the viewer may refuse a change, by its own word: whoever made
  *   it says so where it was made. Any other refusal is said on the page, and so are these once the change was told in vain
+ * @property {(told: Value, change: Change) => string | undefined} [lost] - why what was changed is not in what the viewer
+ *   keeps after it, said on the page as a refusal is; undefined: it is there
  */
 
 /**
@@ -67,7 +69,7 @@ const untold = new Map();
  * @param {Kept<Value, Change>} kept
  * @returns {ViewerStore<Value, Change>}
  */
-export function createViewerStore({ address, session, body = (change) => ({ change }), refusals = {}, ...kind }) {
+export function createViewerStore({ address, session, body = (change) => ({ change }), refusals = {}, lost, ...kind }) {
   const key = `${address} ${session}`;
   // of one kind with this: what the viewer keeps at an address is changed by one module alone
   const left = /** @type {SharedValue<Value, Change> | undefined} */ (untold.get(key));
@@ -81,7 +83,7 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
     async tell(change, id) {
       const answer = await tellViewer(address, { session, ...body(change) }, { withinMs: answerMs, changeId: id });
       // a change that does not show until it is made is its maker's to speak of
-      if (kind.apply !== undefined) unsaved.answered(refusalIn(answer));
+      if (kind.apply !== undefined) unsaved.answered(refusalIn(answer) ?? lost?.(kind.parse(answer), change));
       return answer;
     },
     onWaiting() {
