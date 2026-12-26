@@ -10,8 +10,8 @@ import { basename, join } from 'node:path';
 import { isRecord } from '../public/model/narrow.js';
 import { parseSteps } from '../public/model/notes-history.js';
 import { notesFolderOf, parseNotes } from '../public/model/notes.js';
-import { parsePins, pinKey } from '../public/model/pins.js';
-import { deskPathIn } from './desk-files.js';
+import { parsePins } from '../public/model/pins.js';
+import { deskPathIn, withAdded } from './desk-files.js';
 import { folderKey } from './folders.js';
 import { createStateFile } from './state-file.js';
 
@@ -24,15 +24,26 @@ import { createStateFile } from './state-file.js';
  */
 
 /**
- * @param {{ notes: string, history: string, pins: string, report: string, orphans: string, files: import('./desk-files.js').DeskFiles, desks: { adopt: (chosen: import('./desks.js').Chosen) => Promise<unknown> }, sessions: readonly KnownSession[], workspaceOf: (sessionId: string) => string | undefined }} sources
- *   — notes, history, pins: the old files; report: where what went is written; orphans: the folder that keeps the desks of
- *   folders not known; workspaceOf: the herdr workspace a session runs or ran in
+ * @typedef {object} Migration
+ * @property {string} notes - is the old file of the notes
+ * @property {string} history - is the old file of their changes
+ * @property {string} pins - is the old file of the pinned files
+ * @property {string} report - is the file that tells what went where
+ * @property {string} orphans - is the folder for the desks of folders not known
+ * @property {import('./desk-files.js').DeskFiles} files
+ * @property {Pick<import('./desks.js').Desks, 'adopt'>} desks
+ * @property {readonly KnownSession[]} sessions
+ * @property {(sessionId: string) => string | undefined} workspaceOf - tells the herdr workspace a session runs or ran in
+ */
+
+/**
+ * @param {Migration} migration
  * @returns {Promise<DeskMoveReport>}
  */
 export async function moveToDesks({ notes, history, pins, report, orphans, files, desks, sessions, workspaceOf }) {
   if (await stat(report).then(() => true, () => false)) return { moved: false };
   const kept = { notes: await keptIn(notes, 'notes'), history: await keptIn(history, 'history of the notes'), pins: await keptIn(pins, 'pinned files') };
-  const pinnedFolders = Object.keys(kept.pins).flatMap((key) => (key.startsWith('folder:') ? [key.slice('folder:'.length)] : []));
+  const pinnedFolders = Object.keys(kept.pins).filter((key) => key.startsWith('folder:')).map((key) => key.slice('folder:'.length));
   /** @type {MovedDesk[]} */
   const moved = [];
   for (const key of new Set([...Object.keys(kept.notes), ...Object.keys(kept.history), ...pinnedFolders])) {
@@ -40,28 +51,17 @@ export async function moveToDesks({ notes, history, pins, report, orphans, files
     const folder = found ?? join(orphans, key);
     const name = found === undefined ? key : basename(found);
     const path = deskPathIn(folder, name);
-    const notesThere = parseNotes(kept.notes[key]);
-    const pinsThere = parsePins(kept.pins[`folder:${key}`]);
-    const stepsThere = parseSteps(kept.history[key]);
-    await files.change(
-      path,
-      (desk) => ({
-        ...desk,
-        notes: [...desk.notes, ...notesThere.filter((one) => !desk.notes.some((on) => on.id === one.id))],
-        pins: [...desk.pins, ...pinsThere.filter((one) => !desk.pins.some((on) => pinKey(on.path) === pinKey(one.path)))],
-        history: [...desk.history, ...stepsThere.filter((one) => !desk.history.some((on) => on.id === one.id))],
-      }),
-      name,
-    );
-    moved.push({ key, folder, path, notes: notesThere.length, pins: pinsThere.length, steps: stepsThere.length, orphaned: found === undefined });
+    const there = { notes: parseNotes(kept.notes[key]), pins: parsePins(kept.pins[`folder:${key}`]), history: parseSteps(kept.history[key]) };
+    await files.make(path, name);
+    await files.change(path, (desk) => withAdded(desk, there));
+    moved.push({ key, folder, path, notes: there.notes.length, pins: there.pins.length, steps: there.history.length, orphaned: found === undefined });
   }
+  /** @type {Record<string, string>} */
+  const folders = {};
+  for (const desk of moved) if (!desk.orphaned) folders[folderKey(desk.folder)] = desk.path;
   const workspaces = workspaceDesks(moved, sessions, workspaceOf);
-  await desks.adopt({
-    workspaces,
-    folders: Object.fromEntries(moved.flatMap((desk) => (desk.orphaned ? [] : [/** @type {const} */ ([folderKey(desk.folder), desk.path])]))),
-    // the desks kept by the viewer offered as if taken up lately, to be found and moved: the others are in their folders
-    recent: moved.filter((desk) => desk.orphaned).map((desk) => desk.path),
-  });
+  // The desks kept by the viewer are in no session's folder. They are offered as if taken up lately, to be found and moved
+  await desks.adopt({ workspaces, folders, recent: moved.filter((desk) => desk.orphaned).map((desk) => desk.path) });
   await writeFile(report, `${JSON.stringify({ at: new Date().toISOString(), desks: moved, workspaces }, null, 2)}\n`);
   return { moved: true, desks: moved, workspaces };
 }
@@ -94,24 +94,26 @@ async function folderOf(key, sessions) {
  */
 function workspaceDesks(moved, sessions, workspaceOf) {
   const byKey = new Map(moved.map((desk) => [desk.key, desk]));
-  /** @type {Map<string, MovedDesk[]>} */
-  const byWorkspace = new Map();
+  const weight = (/** @type {MovedDesk} */ desk) => desk.notes + desk.pins;
+  /** @type {Map<string, MovedDesk>} */
+  const heaviest = new Map();
   for (const session of sessions) {
     const label = workspaceOf(session.id);
     const key = notesFolderOf(session);
     const desk = key === undefined ? undefined : byKey.get(key);
-    if (label !== undefined && desk !== undefined) byWorkspace.set(label, [...(byWorkspace.get(label) ?? []), desk]);
+    if (label === undefined || desk === undefined) continue;
+    const other = heaviest.get(label);
+    if (other === undefined || weight(desk) > weight(other)) heaviest.set(label, desk);
   }
-  const weight = (/** @type {MovedDesk} */ desk) => desk.notes + desk.pins;
-  return Object.fromEntries([...byWorkspace].flatMap(([label, found]) => {
-    const [most] = [...found].sort((one, other) => weight(other) - weight(one));
-    return most === undefined ? [] : [/** @type {const} */ ([label, most.path])];
-  }));
+  /** @type {Record<string, string>} */
+  const paths = {};
+  for (const [label, desk] of heaviest) paths[label] = desk.path;
+  return paths;
 }
 
 /**
- * One of the old files: no file — nothing in it; one that cannot be read, or is broken, is an error, so that nothing is
- * taken for moved that was not.
+ * Reads one of the old files. One that cannot be read, or is broken, stops the move: nothing is to be taken for moved that
+ * was not.
  * @param {string} file
  * @param {string} what
  */

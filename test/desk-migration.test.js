@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
@@ -15,7 +16,7 @@ const pin = (path) => ({ path, at: '2026-10-20T09:01:00.000Z' });
 /**
  * The viewer's files as they were before desks — notes.json, notes-history.json, pins.json in its state folder — under
  * the keys of these folders: shop, its Claude Code project; blog, a Codex session's folder; and a project whose sessions
- * are gone. Shop's sessions run in herdr's "shop" workspace, beside one started in shop's parent.
+ * are gone. Shop's sessions run in herdr's "shop" workspace, beside one started in shop's parent. Codex's ran there too.
  */
 async function before() {
   const root = tempDir('desk-move-');
@@ -39,13 +40,14 @@ async function before() {
   await writeFile(files.pins, JSON.stringify(kept.pins));
   /** @type {readonly import('../server/desk-migration.js').KnownSession[]} */
   const sessions = [
+    { id: 'e', agent: 'codex', project: 'codex', cwd: blog, startedIn: blog },
     { id: 'a', agent: 'claude', project: shopKey, cwd: join(shop, 'src'), startedIn: shop },
     { id: 'b', agent: 'claude', project: shopKey, cwd: shop, startedIn: shop },
     { id: 'c', agent: 'codex', project: 'codex', cwd: blog, startedIn: blog },
     { id: 'd', agent: 'claude', project: 'D--dev', cwd: join(root, 'dev'), startedIn: join(root, 'dev') },
   ];
   /** @type {Record<string, string>} */
-  const workspaces = { a: 'shop', b: 'shop', d: 'shop' };
+  const workspaces = { a: 'shop', b: 'shop', c: 'shop', d: 'shop', e: 'shop' };
   const deskFiles = createDeskFiles();
   /** @type {Record<string, import('../server/desks.js').SessionPlace>} */
   const places = { a: { startedIn: shop, workspace: 'shop' }, d: { startedIn: join(root, 'dev'), workspace: 'shop' }, c: { startedIn: blog, workspace: undefined } };
@@ -103,14 +105,31 @@ test('moveToDesks_Should_PutSessionsAtTheirDesks_AndMoveOnceWithoutDoubling', as
 
   assert.deepEqual(
     {
-      shopSession: (await desks.current('a'))?.path,
-      aboveInWorkspace: (await desks.current('d'))?.path,
-      codex: (await desks.current('c'))?.path,
-      codexOffered: (await desks.offered('c')).map((desk) => desk.name),
+      shopSession: (await desks.state('a')).current?.path,
+      aboveInWorkspace: (await desks.state('d')).current?.path,
+      codex: (await desks.state('c')).current?.path,
+      codexOffered: (await desks.state('c')).offered.map((desk) => desk.name),
       again: again.moved,
       notOnceMore: (await deskFiles.read(deskPathIn(shop, 'shop')))?.notes.length,
       pinsNotOnceMore: (await deskFiles.read(deskPathIn(shop, 'shop')))?.pins.length,
     },
     { shopSession: deskPathIn(shop, 'shop'), aboveInWorkspace: deskPathIn(shop, 'shop'), codex: deskPathIn(blog, 'blog'), codexOffered: ['blog', 'D--dev-gone'], again: false, notOnceMore: 2, pinsNotOnceMore: 1 },
   );
+});
+
+// Once the report is there, the move does not run again. What it had left out would never get onto a desk.
+test('Nothing is moved onto desks while one of the old files is broken, and all of it once that is mended', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  for (const broken of /** @type {const} */ (['notes', 'history', 'pins'])) {
+    const { state, shop, files, kept, desks, deskFiles, move } = await before();
+    await writeFile(files[broken], '{"D--dev-shop":[');
+
+    await assert.rejects(move(), /it is not valid JSON; fix or remove the file/);
+    const left = { report: existsSync(join(state, 'desks-moved.json')), desk: (await desks.state('a')).current };
+    await writeFile(files[broken], JSON.stringify(kept[broken]));
+    await move();
+
+    const desk = await deskFiles.read(deskPathIn(shop, 'shop'));
+    assert.deepEqual({ left, moved: [desk?.notes.length, desk?.history.length, desk?.pins.length] }, { left: { report: false, desk: undefined }, moved: [2, 1, 1] }, broken);
+  }
 });
