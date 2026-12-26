@@ -77,6 +77,7 @@ import { createShownFile } from './shown-file.js';
  * @property {() => { path: string, kind: 'file' | 'folder' }} [pinned] what the pin over it pins: of a project's files,
  *   what is chosen in the tree
  * @property {ProjectFiles} [files] the project's files, when it is those
+ * @property {() => void} [onBack] what is done as Back leaves it
  * @typedef {ShownList & ListingParts} Listing
  */
 
@@ -458,11 +459,11 @@ export function createFilePanel(parts) {
     }
     const isKnown = projectShown?.root === source.root;
     const files = projectFiles(source);
-    const list = filesListing(files, 'Back to what was found');
-    trail.jump({ kind: 'list', list }, place.line);
     // a project shown before keeps its tree; a new one reads it
-    if (!isKnown) void read(list);
-    files.view.showName({ place, intent }, found);
+    if (!isKnown) void files.view.reload();
+    // the files may stand beside the code: Back leads to them as they were before the name was looked up
+    const onBack = files.view.showName({ place, intent }, found);
+    trail.jump({ kind: 'list', list: { ...filesListing(files, 'Back to what was found'), onBack } }, place.line);
   };
 
   /** @type {FilePanel} */
@@ -522,7 +523,11 @@ export function createFilePanel(parts) {
     if (shown?.kind === 'file') file.reload();
     else if (shown !== undefined) void read(shown.list);
   });
-  back.addEventListener('click', trail.back);
+  back.addEventListener('click', () => {
+    const { shown } = trail.now();
+    trail.back();
+    if (shown?.kind === 'list') shown.list.onBack?.();
+  });
   copyPath.addEventListener('click', () => {
     const { shown } = trail.now();
     if (shown?.kind === 'file') void copyTicked(copyPath, shown.target.path);

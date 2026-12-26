@@ -2028,10 +2028,11 @@ test("Back from a name's uses to the code it was in leads to it as it was, besid
   const uses = standing(page);
   await press(page.panel, '.panel-back');
   const code = standing(page);
+  const files = { searched: page.panel.querySelector('.panel-side .project-found')?.closest('[hidden]') === null, tree: page.panel.querySelector('.panel-side .project-tree')?.hasAttribute('hidden') === false };
 
   assert.deepEqual(
-    { uses: [uses.title, uses.back, uses.beside], code: [code.title, code.back, code.beside] },
-    { uses: ['Files', '← app.ts', false], code: ['app.ts', '← Files', true] },
+    { uses: [uses.title, uses.back, uses.beside], code: [code.title, code.back, code.beside], files },
+    { uses: ['Files', '← app.ts', false], code: ['app.ts', '← Files', true], files: { searched: false, tree: true } },
   );
 });
 
