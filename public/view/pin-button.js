@@ -6,6 +6,7 @@
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { pinRefusals } from './pins-store.js';
+import { underButton } from './placing.js';
 
 /**
  * @typedef {import('../model/pins.js').PinScope} PinScope
@@ -17,18 +18,19 @@ import { pinRefusals } from './pins-store.js';
 
 /**
  * @param {PinFiles} pins
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, show: (path: string | undefined, what?: 'file' | 'folder') => void, refresh: () => void }}
  *   — show: the file the panel shows now — or the folder whose files it lists — none for another list; refresh: drawn
  *   again for the pins as they stand
  */
-export function createPinButton(pins) {
+export function createPinButton(pins, overlays) {
   const button = h('button', { className: 'icon-button panel-pin', attrs: { type: 'button' } }, [icon('pin')]);
   /** @param {PinScope} scope @param {string} words @param {string} title */
   const toward = (scope, words, title) => {
     const made = h('button', { className: `panel-pin-to-${scope}`, text: words, title, attrs: { type: 'button' } });
     made.addEventListener('click', () => {
       if (path !== undefined) void pins.pin(path, scope).then(tell);
-      choice.hidden = true;
+      overlays.close(choice);
       draw();
     });
     return made;
@@ -41,31 +43,15 @@ export function createPinButton(pins) {
   const told = h('div', { className: 'panel-pin-choice panel-pin-told', attrs: { hidden: '', role: 'status' } });
   const element = h('span', { className: 'panel-pin-slot', attrs: { hidden: '' } }, [button, choice, told]);
   /**
-   * What comes under the pin shown — the choice, why it was not pinned — hung leftward from it, or, where that would
-   * take it off the screen's left edge, rightward: on a phone the pin stands at the left of the head's second row.
-   * Placed on the screen by the pin's edges rather than inside the head: on a phone the head's buttons scroll
-   * sideways, and a row that scrolls cuts off whatever hangs below it.
+   * The choice, or why the file was not pinned, under the pin: leftward from it, as it stands at the panel's right.
    * @param {HTMLElement} under
    */
-  const unfold = (under) => {
-    const pin = button.getBoundingClientRect();
-    under.style.setProperty('--pin-bottom', `${pin.bottom}px`);
-    under.style.setProperty('--pin-left', `${pin.left}px`);
-    under.style.setProperty('--pin-right', `${pin.right}px`);
-    under.classList.remove('rightward');
-    under.hidden = false;
-    under.classList.toggle('rightward', under.getBoundingClientRect().left < 0);
-  };
+  const unfold = (under) => overlays.open(under, underButton(button, { byRightEdge: true }));
   /** @param {PinOutcome} outcome */
   const tell = (outcome) => {
     if (outcome === 'pinned') return;
     told.textContent = pinRefusals[outcome];
     unfold(told);
-  };
-  /** What is under the pin gone: the choice, and why it was not pinned. */
-  const fold = () => {
-    choice.hidden = true;
-    told.hidden = true;
   };
   /** The file shown in the panel, or the folder whose files it lists. */
   /** @type {string | undefined} */
@@ -81,24 +67,22 @@ export function createPinButton(pins) {
     button.title = pinned ? `Unpin the ${what} ${name} — pinned to ${where}` : `Pin the ${what} ${name} beside the session, in its outline`;
     button.setAttribute('aria-label', button.title);
     button.setAttribute('aria-pressed', String(pinned));
-    if (element.hidden || pinned) choice.hidden = true;
+    if (element.hidden || pinned) overlays.close(choice);
+  };
+  const fold = () => {
+    overlays.close(choice);
+    overlays.close(told);
   };
   button.addEventListener('click', () => {
     if (path === undefined) return;
     if (button.getAttribute('aria-pressed') === 'true') {
       pins.unpin(path);
       draw();
-    } else if (choice.hidden) {
-      told.hidden = true;
-      unfold(choice);
-    } else choice.hidden = true;
-  });
-  // what is under the pin goes on a press elsewhere, or Escape
-  document.addEventListener('pointerdown', (event) => {
-    if (event.target instanceof window.Node && !element.contains(event.target)) fold();
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') fold();
+      return;
+    }
+    const again = !choice.hidden;
+    fold();
+    if (!again) unfold(choice);
   });
   draw();
   return {

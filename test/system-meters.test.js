@@ -6,6 +6,8 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
 const { createSystemMeters } = await import('../public/view/system-meters.js');
 const { parseSystemProcesses, parseSystemUsage } = await import('../public/model/system-usage.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const page = pageAround(window);
 
 const gib = 1024 ** 3;
 const mib = 1024 ** 2;
@@ -38,7 +40,7 @@ test('parseSystemUsage_Should_ReadProcessorsMemoryAndCard_OrNothing', () => {
 // alone — the card its load — for the tabs to have room; a computer with no card shows none, and nothing heard from the
 // viewer shows nothing at all
 test('systemMeters_Should_ShowProcessorsMemoryAndCard_DetailsOnHover', () => {
-  const meters = createSystemMeters(noProcesses);
+  const meters = createSystemMeters(noProcesses, page.overlays);
   /** @param {Element} meter @param {string} part */
   const said = (meter, part) => meter.querySelector(`.system-meter-${part}`)?.textContent;
   /** @param {HTMLElement} element */
@@ -70,7 +72,7 @@ test('systemMeters_Should_ShowProcessorsMemoryAndCard_DetailsOnHover', () => {
 // A document in the side panel takes the corner's room: the meters give way while it is shown — a reading meanwhile
 // leaves them away — and come back once it is put away or a list shows in its place
 test('systemMeters_Should_GiveWayToDocumentInSidePanel_AndComeBack', () => {
-  const meters = createSystemMeters(noProcesses);
+  const meters = createSystemMeters(noProcesses, page.overlays);
   const usage = { cpu: 31, memory: { used: 12 * gib, total: 32 * gib }, gpu: undefined };
   meters.show(usage);
 
@@ -111,7 +113,7 @@ test('systemMeters_Should_ListTheProcessesByTheMetersResource_WhenPressed', asyn
           ]
         : [{ pid: 77, name: 'chrome.exe', cpu: 10, memory: 300 * mib, gpu: undefined }];
     },
-  });
+  }, page.overlays);
   window.document.body.append(meters.element);
   meters.show({ cpu: 31, memory: { used: 24 * gib, total: 32 * gib }, gpu: undefined });
   /** @param {string} name */
@@ -146,6 +148,43 @@ test('systemMeters_Should_ListTheProcessesByTheMetersResource_WhenPressed', asyn
       ],
       byMemory: [['chrome.exe', '300 MB', '10%']],
       pressedAgain: undefined,
+    },
+  );
+});
+
+// Escape closes the list, the agent at work going on, and so does a press outside; one in the list leaves it open. The
+// meter pressed tells whether it is open
+test('Escape or a press outside closes the list of processes, the agent going on', async () => {
+  const meters = createSystemMeters({ readProcesses: async () => [{ pid: 41, name: 'node', cpu: 50, memory: gib, gpu: undefined }] }, page.overlays);
+  window.document.body.append(meters.element);
+  meters.show({ cpu: 31, memory: { used: 24 * gib, total: 32 * gib }, gpu: undefined });
+  const [cpu, ram] = meters.element.querySelectorAll('.system-meter');
+  const list = meters.element.querySelector('.system-processes');
+  assert.ok(list instanceof window.HTMLElement);
+  const now = () => ({ open: !list.hidden, told: [cpu, ram].map((meter) => meter?.getAttribute('aria-expanded')), agentStopped: page.agentStopped() });
+
+  page.press(cpu);
+  await settle();
+  page.press(list);
+  const opened = now();
+  page.escape();
+  const escaped = now();
+  page.press(cpu);
+  const again = now();
+  page.press(ram);
+  const byMemory = now();
+  page.press(window.document.body);
+  const pressed = now();
+  meters.element.remove();
+
+  assert.deepEqual(
+    { opened, escaped, again, byMemory, pressed },
+    {
+      opened: { open: true, told: ['true', 'false'], agentStopped: 0 },
+      escaped: { open: false, told: ['false', 'false'], agentStopped: 0 },
+      again: { open: true, told: ['true', 'false'], agentStopped: 0 },
+      byMemory: { open: true, told: ['false', 'true'], agentStopped: 0 },
+      pressed: { open: false, told: ['false', 'false'], agentStopped: 0 },
     },
   );
 });

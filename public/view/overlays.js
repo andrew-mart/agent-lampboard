@@ -1,0 +1,275 @@
+// @ts-check
+// What is open over the page — menus, lists, small forms, questions, a picture — and in what order. A view opens an
+// element here and says what to do once it is closed; the rest is done here: Escape closes the one opened last and that
+// one alone, a press outside closes it, it is kept in its place, and the focus goes back where it came from. The page
+// asks handleEscape before it does anything of its own on Escape: there the key stops the agent.
+
+/** @typedef {ReturnType<typeof createOverlays>} Overlays */
+
+/**
+ * What closes an element, besides the view that opened it.
+ * - press: Escape, or a press outside the moment it lands;
+ * - click: Escape, or a press outside once it has come to a click. A form keeps what is typed in it while a scroll
+ *   begins outside it, an answer's words are selected or a panel's edge is dragged;
+ * - escape: Escape alone. It stays while its user works elsewhere on the page, and a field there keeps its own Escape.
+ * @typedef {'press' | 'click' | 'escape'} ClosesOn
+ */
+
+/**
+ * By whom an element was closed: by Escape, by a press outside, or by the view that opened it.
+ * @typedef {'escape' | 'press' | 'view'} ClosedBy
+ */
+
+/**
+ * How an element is opened. Told anew while it is open, it takes what it is told and keeps the rest.
+ * @typedef {object} Opening
+ * @property {HTMLElement} [opener] the button that opened it, told by aria-expanded whether it is open. A press on it is
+ *   not one outside: the button closes what it opened itself
+ * @property {import('./placing.js').Placing} [place] puts it in its place, now and again as the page moves or something
+ *   opens in it; an element opened without one stands where the stylesheet has it
+ * @property {ClosesOn} [closesOn] a press, unless told
+ * @property {(by: ClosedBy) => void} [onClose] called once it is closed, whoever closed it
+ */
+
+/**
+ * @typedef {object} Overlay
+ * @property {HTMLElement} element
+ * @property {Opening} how what it was opened with, and told since
+ * @property {Overlay | undefined} parent what it was opened from: its button, or itself, is inside that one
+ * @property {() => void} putBack leaves the element as it was before it opened
+ * @property {Element | null} focusBefore
+ * @property {boolean} isLeft whether the last press landed elsewhere: its user has gone on to something else
+ */
+
+/**
+ * Where a press landed.
+ * @typedef {{ target: EventTarget | null, isTouch: boolean, x: number, y: number }} Landing
+ */
+
+/** A mouse let go of so far from where it was pressed, px, was drawn across the page. */
+const drawnPx = 8;
+
+export function createOverlays() {
+  /**
+   * What is open, by its element, which alone holds it: a view out of the page for a while — a note, a document shown in
+   * its place — comes back with what was open in it, and a view let go of takes that along.
+   * @type {WeakMap<HTMLElement, Overlay>}
+   */
+  const overlayOf = new WeakMap();
+  /** The same, the one opened last at the end. */
+  /** @type {WeakRef<Overlay>[]} */
+  let order = [];
+  const opened = () => order.map((one) => one.deref()).filter((overlay) => overlay !== undefined);
+  /** What is open in the page: the rest neither closes nor moves while its view is out of it. */
+  const inPage = () => opened().filter(({ element }) => element.isConnected);
+  /**
+   * What is open and out of sight: scrolled away with the list it is in, in a drawer slid off the screen or a panel put
+   * away. The browser tells of it, a moment after.
+   * @type {WeakSet<Element>}
+   */
+  const unseen = new WeakSet();
+  const sight = new window.IntersectionObserver((changes) => {
+    for (const { target, isIntersecting } of changes) {
+      if (isIntersecting) unseen.delete(target);
+      else unseen.add(target);
+    }
+  });
+  /** The listeners below, there only while something is open. */
+  let listening = new window.AbortController();
+  /** Where the press landed that the next click comes of. */
+  /** @type {Landing | undefined} */
+  let landed;
+
+  /** @param {Overlay} overlay @param {ClosedBy} by */
+  const shut = (overlay, by) => {
+    for (const child of opened().filter(({ parent }) => parent === overlay).reverse()) shut(child, by);
+    // closing a child may have closed this one too
+    if (!opened().includes(overlay)) return;
+    forget(overlay);
+    overlay.putBack();
+    overlay.how.opener?.setAttribute('aria-expanded', 'false');
+    overlay.how.onClose?.(by);
+    // a press takes the focus where it lands
+    if (by !== 'press') giveFocusBack(overlay);
+  };
+  /** @param {Overlay} overlay */
+  const forget = (overlay) => {
+    overlayOf.delete(overlay.element);
+    unseen.delete(overlay.element);
+    sight.unobserve(overlay.element);
+    const left = opened().filter((one) => one !== overlay);
+    order = left.map((one) => new WeakRef(one));
+    if (left.length === 0) listening.abort();
+  };
+
+  /** What an Escape is for: the one opened last of those its user sees, or has the cursor in. @param {KeyboardEvent} event */
+  const topmost = ({ target }) => inPage().findLast((overlay) => holds(overlay, target) || !unseen.has(overlay.element));
+  /** @param {Overlay} overlay @param {KeyboardEvent} event */
+  const shutByEscape = (overlay, event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    shut(overlay, 'escape');
+  };
+  /**
+   * An Escape pressed outside the topmost one closes it before whatever has the focus hears the key: the prompt's box
+   * would stop the agent. Pressed inside, it goes first to what is there — a list of its own may be open in it — and
+   * then to the page, which asks handleEscape.
+   * @param {KeyboardEvent} event
+   */
+  const onKey = (event) => {
+    if (event.key !== 'Escape' || isBrowsersDialogOpen()) return;
+    const overlay = topmost(event);
+    if (overlay === undefined || overlay.how.closesOn === 'escape' || holds(overlay, event.target)) return;
+    shutByEscape(overlay, event);
+  };
+  /** @param {PointerEvent} event */
+  const onPointerDown = ({ target, pointerType, clientX, clientY }) => {
+    landed = { target, isTouch: pointerType === 'touch', x: clientX, y: clientY };
+    /** @type {Set<Overlay | undefined>} */
+    const pressed = new Set();
+    for (const overlay of opened().reverse()) {
+      if (pressed.has(overlay) || holds(overlay, target)) pressed.add(overlay).add(overlay.parent);
+      overlay.isLeft = !pressed.has(overlay);
+    }
+    onPress('press', target);
+  };
+  /** @param {MouseEvent} event */
+  const onClick = ({ target, detail, clientX: x, clientY: y }) => {
+    // a key presses a button with no press landing before
+    const from = detail === 0 || landed === undefined ? { target, isTouch: false, x, y } : landed;
+    // a finger's click comes where the finger was, or at a link beside it: drawn across the page, it scrolls
+    const isDrawn = !from.isTouch && Math.hypot(x - from.x, y - from.y) > drawnPx;
+    if (!isDrawn) onPress('click', from.target);
+  };
+  /**
+   * Closes what a press closes, the one opened last first. One that stays keeps what it was opened from open too.
+   * @param {'press' | 'click'} kind the press as it lands, or once it has come to a click
+   * @param {EventTarget | null} target where it landed, wherever it was let go: a name is selected by drawing out of its box
+   */
+  const onPress = (kind, target) => {
+    /** @type {Set<Overlay | undefined>} */
+    const staying = new Set();
+    for (const overlay of inPage().reverse()) {
+      const { closesOn = 'press' } = overlay.how;
+      if (staying.has(overlay) || closesOn !== kind || holds(overlay, target)) staying.add(overlay.parent);
+      else shut(overlay, 'press');
+    }
+  };
+  /** All in their places again, the page having moved — but for a long list scrolled inside. @param {Event} event */
+  const onMove = ({ target }) => {
+    for (const overlay of inPage()) if (!holds(overlay, target)) overlay.how.place?.(overlay.element);
+  };
+  const listen = () => {
+    // those of before may be left: what was open was let go of with its view
+    listening.abort();
+    listening = new window.AbortController();
+    landed = undefined;
+    const early = { capture: true, signal: listening.signal };
+    window.addEventListener('keydown', onKey, early);
+    window.addEventListener('pointerdown', onPointerDown, early);
+    // heard at the document: an iPhone makes no click of a tap on plain text unless something in the page, or the document
+    // itself, listens for one
+    document.addEventListener('click', onClick, early);
+    window.addEventListener('resize', onMove, early);
+    window.addEventListener('scroll', onMove, early);
+  };
+
+  /** @param {HTMLElement} element @param {Opening} opening */
+  const add = (element, opening) => {
+    const before = opened();
+    if (before.length === 0) listen();
+    const { opener = element } = opening;
+    const parent = before.findLast((overlay) => overlay.element.contains(element) || overlay.element.contains(opener));
+    /** @type {Overlay} */
+    const overlay = { element, how: opening, parent, focusBefore: document.activeElement, isLeft: false, putBack: show(element) };
+    overlayOf.set(element, overlay);
+    order.push(new WeakRef(overlay));
+    sight.observe(element);
+  };
+  /** @param {Overlay} overlay @param {Opening} opening */
+  const tellAnew = (overlay, opening) => {
+    if (opening.opener !== undefined) overlay.how.opener?.setAttribute('aria-expanded', 'false');
+    overlay.how = { ...overlay.how, ...opening };
+  };
+
+  return {
+    /**
+     * Opens an element: hidden, it is shown; in no page yet, it is put at the end of this one. Closed, it is as it was.
+     * One open already takes what it is told anew — its button drawn again, what closes it now — and keeps the rest, its
+     * place in the order too.
+     *
+     * An Escape pressed in the element has to come to the page, which asks handleEscape: a field in it that keeps its keys
+     * from the page lets that one by, or nothing closes the element.
+     * @param {HTMLElement} element
+     * @param {Opening} [opening]
+     */
+    open(element, opening = {}) {
+      const known = overlayOf.get(element);
+      if (known === undefined) add(element, opening);
+      else tellAnew(known, opening);
+      opening.opener?.setAttribute('aria-expanded', 'true');
+      // all of them: a question asked in a menu makes the menu wider
+      for (const overlay of inPage()) overlay.how.place?.(overlay.element);
+    },
+    /**
+     * Closes an element if it is open, and what was opened from it first.
+     * @param {HTMLElement} element
+     */
+    close(element) {
+      const overlay = overlayOf.get(element);
+      if (overlay !== undefined) shut(overlay, 'view');
+    },
+    /**
+     * An Escape that has come to the page: the one opened last is closed by it.
+     * @param {KeyboardEvent} event
+     * @returns {boolean} whether the page has nothing left to do on it — so too with a dialog of the browser's own open,
+     *   which the browser closes once the page has heard the key
+     */
+    handleEscape(event) {
+      if (isBrowsersDialogOpen()) return true;
+      const overlay = topmost(event);
+      if (overlay !== undefined) shutByEscape(overlay, event);
+      return overlay !== undefined;
+    },
+  };
+}
+
+/**
+ * @param {HTMLElement} element
+ * @returns {() => void} puts it back as it was
+ */
+function show(element) {
+  const { hidden, parentNode } = element;
+  if (parentNode === null) document.body.append(element);
+  element.hidden = false;
+  return () => {
+    element.hidden = hidden;
+    if (parentNode === null) element.remove();
+  };
+}
+
+/** @param {Overlay} overlay @param {EventTarget | null} target @returns {boolean} whether it is in the element, or on its button */
+function holds({ element, how: { opener } }, target) {
+  return target instanceof window.Node && (element.contains(target) || opener?.contains(target) === true);
+}
+
+/**
+ * The focus goes back if what closed had it, or if nothing has: Safari gives a pressed button none, and what had it before
+ * loses it. But one who has pressed elsewhere since reads or scrolls there by now, and the focus is left where it is.
+ * @param {Overlay} overlay
+ */
+function giveFocusBack({ element, how, focusBefore, isLeft }) {
+  const now = document.activeElement;
+  const isNowhere = now === null || now === document.body;
+  if (isNowhere ? isLeft : !element.contains(now)) return;
+  const back = [focusBefore, how.opener].filter((one) => one instanceof window.HTMLElement).find((one) => one !== document.body && one.isConnected);
+  back?.focus({ preventScroll: true });
+}
+
+/**
+ * A dialog opened with showModal, closed by the browser once the page has heard the key; one standing open in an answer's
+ * text is no more than text.
+ */
+function isBrowsersDialogOpen() {
+  return [...document.querySelectorAll('dialog[open]')].some((dialog) => dialog.matches(':modal'));
+}

@@ -14,10 +14,11 @@ import { createSystemMeters } from './system-meters.js';
  * @param {{ page: SystemRowPage, read: () => Promise<import('../model/system-usage.js').SystemUsage | undefined>, readProcesses: (by: import('../model/system-usage.js').Resource) => Promise<import('../model/system-usage.js').ProcessUse[] | undefined>, everyMs: number }} options
  *   read — how busy the computer is now, nothing while the viewer does not tell; readProcesses — its processes, a meter
  *   pressed; everyMs — how often it is asked again while the row is in view
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ row: HTMLElement, dispose: () => void }}
  */
-export function createSystemRow({ page, read, readProcesses, everyMs }) {
-  const meters = createSystemMeters({ readProcesses });
+export function createSystemRow({ page, read, readProcesses, everyMs }, overlays) {
+  const meters = createSystemMeters({ readProcesses }, overlays);
   const name = h('dt', { text: 'Computer' });
   const row = h('div', { className: 'head-system' }, [name, h('dd', {}, [meters.element])]);
   /** @type {{ stop: () => void } | undefined} */

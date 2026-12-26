@@ -7,6 +7,8 @@ Object.assign(globalThis, { window, document: window.document, Node: window.Node
 const { createAgyModelPicker } = await import('../public/view/agy-model-picker.js');
 
 const { createSessionModelPicker } = await import('../public/view/session-model-picker.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const page = pageAround(window);
 
 const session = '6f1c2a3b-5d4e-4f60-8a7b-9c0d1e2f3a4b';
 
@@ -83,7 +85,7 @@ function pickerOf({ takes = true, models = catalog } = {}) {
     onOpen: () => {
       opens += 1;
     },
-  });
+  }, page.overlays);
   host.append(picker.trigger, picker.panel);
   window.document.body.append(host);
   const effortButtons = () => [...picker.panel.querySelectorAll('.agy-effort-section button.segment')];
@@ -213,7 +215,7 @@ test('agyModelPicker_Should_RevertOnRefusal_AndIgnoreStaleRefusalAfterNewerPick'
       if (call === 1) return new Promise((resolve) => { finishFirst = resolve; });
       return Promise.resolve(true);
     },
-  });
+  }, page.overlays);
   host.append(race.trigger, race.panel);
   window.document.body.append(host);
   t.after(() => {
@@ -253,35 +255,36 @@ test('agyModelPicker_Should_RevertOnRefusal_AndIgnoreStaleRefusalAfterNewerPick'
   );
 });
 
-// Clicking inside the popover keeps it open so the user can change both model and effort in one go; clicking outside
-// or pressing Escape closes it, and switching off agy hides and closes it
+// A press in the popover keeps it open so the user can change both model and effort in one go; a press outside or Escape
+// closes it — Escape alone, the agent going on, the focus back on the trigger — and so does the session's agent changing
 test('agyModelPicker_Should_StayOpenOnInsideClick_AndCloseOnOutsidePointerDownOrEscape', async (t) => {
   const ctx = pickerOf();
   t.after(ctx.cleanup);
   ctx.picker.show(runningIn('agy'));
   ctx.picker.showCurrent('Gemini 4 Hydrogen', 'high');
+  const now = () => ({ open: !ctx.picker.panel.hidden, told: ctx.picker.trigger.getAttribute('aria-expanded') });
+  const open = async () => {
+    page.press(ctx.picker.trigger);
+    await settled();
+    return now();
+  };
 
-  ctx.picker.trigger.click();
-  await settled();
-  const openAfterTrigger = !ctx.picker.panel.hidden && ctx.picker.trigger.getAttribute('aria-expanded') === 'true';
-
-  ctx.picker.panel.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
-  const openAfterInside = !ctx.picker.panel.hidden;
-
-  window.document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
-  const openAfterOutside = !ctx.picker.panel.hidden;
-
-  ctx.picker.trigger.click();
-  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  const openAfterEscape = !ctx.picker.panel.hidden;
-
-  ctx.picker.trigger.click();
+  const opened = await open();
+  page.press(ctx.picker.panel.querySelector('button.agy-model-option'));
+  const pressedInside = now();
+  page.press(window.document.body);
+  const pressedOutside = now();
+  await open();
+  page.press(ctx.picker.panel.querySelector('button.segment'));
+  page.escape();
+  const escaped = { ...now(), agentStopped: page.agentStopped(), focus: window.document.activeElement === ctx.picker.trigger };
+  await open();
   ctx.picker.show(runningIn('claude'));
-  const openAfterLeavingAgy = !ctx.picker.panel.hidden;
 
+  const closed = { open: false, told: 'false' };
   assert.deepEqual(
-    { openAfterTrigger, openAfterInside, openAfterOutside, openAfterEscape, openAfterLeavingAgy },
-    { openAfterTrigger: true, openAfterInside: true, openAfterOutside: false, openAfterEscape: false, openAfterLeavingAgy: false },
+    { opened, pressedInside, pressedOutside, escaped, leftAgy: now() },
+    { opened: { open: true, told: 'true' }, pressedInside: { open: true, told: 'true' }, pressedOutside: closed, escaped: { ...closed, agentStopped: 0, focus: true }, leftAgy: closed },
   );
 });
 
@@ -294,7 +297,7 @@ test('Clicking the live Claude model opens the session picker without naming a n
     loadCodex: async () => { actions.push('codex'); return {}; },
     send: async (command) => { actions.push(command); return true; },
     onActiveChange: () => {}, onOpen: () => {},
-  });
+  }, page.overlays);
   t.after(picker.dispose);
   picker.show(runningIn('claude'));
   assert.equal(picker.trigger.hidden, false);
@@ -307,6 +310,40 @@ test('Clicking the live Claude model opens the session picker without naming a n
   assert.deepEqual(actions, ['/model']);
   picker.show({ herdr: false, workspaces: [] });
   assert.equal(picker.trigger.hidden, true);
+});
+
+// While Claude Code opens its models in the terminal the header says so: a press elsewhere leaves the word there, Escape
+// closes it alone, and it goes by itself once they are open
+test('The word that Claude Code opens its models closes on Escape, the agent going on', async (t) => {
+  /** @type {((sent: boolean) => void)[]} */
+  const answers = [];
+  const picker = createSessionModelPicker(session, { agent: 'claude', loadAgy: async () => [], loadCodex: async () => ({}), send: () => new Promise((resolve) => void answers.push(resolve)), onActiveChange: () => {}, onOpen: () => {} }, page.overlays);
+  const host = window.document.createElement('header');
+  host.append(picker.trigger, picker.panel);
+  window.document.body.append(host);
+  t.after(() => {
+    picker.dispose();
+    host.remove();
+  });
+  picker.show(runningIn('claude'));
+  const said = () => (picker.panel.hidden ? '' : picker.panel.textContent);
+  const before = page.agentStopped();
+
+  page.press(picker.trigger);
+  page.press(window.document.body);
+  const pressedElsewhere = said();
+  page.escape(window.document.body);
+  const escaped = said();
+  answers.shift()?.(true);
+  await settled();
+  page.press(picker.trigger);
+  answers.shift()?.(true);
+  await settled();
+
+  assert.deepEqual(
+    { pressedElsewhere, escaped, opened: said(), agentStopped: page.agentStopped() - before },
+    { pressedElsewhere: 'Opening Claude Code models…', escaped: '', opened: '', agentStopped: 0 },
+  );
 });
 
 test('A live Codex session can change reasoning without leaving the header or switching model', async (t) => {
@@ -335,7 +372,7 @@ function codexPicker() {
     ] }),
     send: async (command) => { sent.push(command); return true; },
     onOpen: () => {}, onActiveChange: () => {},
-  });
+  }, page.overlays);
   /** @param {string} label */
   function click(label) {
     const button = [...picker.panel.querySelectorAll('button')].find((one) => one.textContent.startsWith(label));
@@ -364,14 +401,21 @@ test('The open Codex menu stays inside the header when the window narrows', asyn
   const { picker } = codexPicker();
   const host = document.createElement('header');
   host.append(picker.trigger, picker.panel);
-  t.after(picker.dispose);
+  window.document.body.append(host);
+  t.after(() => {
+    picker.dispose();
+    host.remove();
+  });
   let width = 1100;
   host.getBoundingClientRect = () => new window.DOMRect(0, 0, width, 80);
   picker.trigger.getBoundingClientRect = () => new window.DOMRect(180, 10, 100, 20);
+  picker.panel.getBoundingClientRect = () => new window.DOMRect(0, 80, 340, 300);
   picker.show(runningIn('codex'));
   picker.trigger.click();
   await settled();
+  const wide = picker.panel.style.left;
   width = 390;
   window.dispatchEvent(new window.Event('resize'));
-  assert.ok(Number.parseInt(picker.panel.style.left) + 340 <= width);
+
+  assert.deepEqual([wide, picker.panel.style.left], ['180px', '42px']);
 });

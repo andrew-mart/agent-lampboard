@@ -61,6 +61,7 @@ import { createTextSizeControl } from './view/text-size.js';
 import { createDocDock } from './view/doc-dock.js';
 import { rewindMessage } from './model/rewind.js';
 import { createOutline } from './view/outline-view.js';
+import { createOverlays } from './view/overlays.js';
 import { createNotesStore } from './view/notes-store.js';
 import { createPinsStore } from './view/pins-store.js';
 import { createPinsView } from './view/pins-view.js';
@@ -165,8 +166,10 @@ const agyUsageBadge = byId('usage-agy', HTMLElement);
 const usageFoldsKey = 'viewer.usageFolds';
 // a window's lines folded to their percent by a click on one of its meters, and back by another (view/usage-folds.js)
 foldUsageMeters(byId('usage-rows', HTMLElement), { read: () => readStorage(usageFoldsKey), write: (value) => writeStorage(usageFoldsKey, value) });
+/** What is open over the page, and in what order: Escape closes the one opened last (view/overlays.js). */
+const overlays = createOverlays();
 /** How busy the viewer's computer is, in the corner of the tabs' row (view/system-meters.js). */
-const systemMeters = createSystemMeters({ readProcesses });
+const systemMeters = createSystemMeters({ readProcesses }, overlays);
 const updateNotice = createUpdateNotice();
 // Out of the viewer's reach — the computer is off — the page shows what it saved: the session list and the sessions'
 // feeds (view/offline-store.js); it reconnects by itself.
@@ -320,7 +323,7 @@ const mountNotesEditor = async (host, options) =>
     : (await import('./view/note-editor-cm.js')).mountNoteEditor(host, options);
 /** The documents the side panel showed, put away under the feed as cards to open again, in any session (doc-dock.js). */
 const dock = createDocDock({ docs: () => filePanel.docs(), open: (key) => filePanel.showDoc(key), close: (key) => filePanel.forgetDoc(key), iconOf: (name) => iconOf(name, 'file', false) });
-const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor: async (host, options) => (await import('./view/markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount: mountNotesEditor, onOpen: (target) => openFromNote(target, 'panel') }), notesEngine, keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) }, openKeptNote: (noteId, sessionId) => page.openNote(noteId, sessionId), panel: byId('file-panel', HTMLElement), layout, editor: createEditorOpener(machine, places), fileManager: { places, show: (path) => void openFileManager({ path }) }, vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)), project: (path) => projectSource(projectOfFile(path, page.folder())), folder: projectSource, iconOf, pins: { scopesOf: (path) => { const pins = page.pins(); return pins === undefined ? undefined : scopesOf(pins.now(), path); }, pin: async (path, scope) => { const pins = page.pins(); return pins === undefined ? 'failed' : pins.pin(scope, path); }, unpin: (path) => page.pins()?.unpin(path) }, folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) } });
+const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor: async (host, options) => (await import('./view/markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount: mountNotesEditor, onOpen: (target) => openFromNote(target, 'panel') }), notesEngine, keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) }, openKeptNote: (noteId, sessionId) => page.openNote(noteId, sessionId), panel: byId('file-panel', HTMLElement), layout, editor: createEditorOpener(machine, places), fileManager: { places, show: (path) => void openFileManager({ path }) }, vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)), project: (path) => projectSource(projectOfFile(path, page.folder())), folder: projectSource, iconOf, pins: { scopesOf: (path) => { const pins = page.pins(); return pins === undefined ? undefined : scopesOf(pins.now(), path); }, pin: async (path, scope) => { const pins = page.pins(); return pins === undefined ? 'failed' : pins.pin(scope, path); }, unpin: (path) => page.pins()?.unpin(path) }, folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) } }, overlays);
 // the documents put away before a reload, kept by this browser: in the dock as the page opens
 docsChanged();
 // the notes' editor switched — behind ⋯, over a note, over a markdown file: the file being edited goes over to it
@@ -370,10 +373,13 @@ document.addEventListener('click', (event) => {
   if (command !== undefined) page.putCommand(command);
 });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && drawers.isOpen()) drawers.close();
-  else if (event.key === 'Escape' && filePanel.isOpen()) filePanel.escape();
-  // with nothing else to close, Esc stops Claude, as in its terminal; a field of its own keeps its Esc
-  else if (event.key === 'Escape' && !(event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]') !== null)) page.stop();
+  // Esc closes one thing at a press: what is open over the page, a drawer, the side panel. With nothing else to close it
+  // stops Claude, as in its terminal; a field of its own keeps its Esc
+  if (event.key === 'Escape' && !overlays.handleEscape(event)) {
+    if (drawers.isOpen()) drawers.close();
+    else if (filePanel.isOpen()) filePanel.escape();
+    else if (!(event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]') !== null)) page.stop();
+  }
   if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
     event.preventDefault();
     page.step(event.key === 'ArrowUp' ? 'previous' : 'next');
@@ -599,7 +605,7 @@ function createPage() {
       page.renderHerdr();
       renderList();
     },
-  });
+  }, overlays);
   const groupFilter = createGroupFilter({ choose: showGroups });
   list.before(groupFilter.now, folderFilter.now);
   /** The sessions and terminals opened, the latest first, kept by the browser: Ctrl+Tab switches among their tabs. */
@@ -740,7 +746,7 @@ function createPage() {
       settings.set('sidebar', mode);
       page.renderHerdr();
     },
-  });
+  }, overlays);
   sidebarHead.show({ mode: 'sessions', herdr: false });
   /**
    * What a tab with nothing running in it goes on with — the conversation that ran there last, or its folder's latest —
@@ -1031,7 +1037,7 @@ function createPage() {
     const keepLit = keepLitButtonFor(opened);
     // a tab with nothing running in it offers to go on with its conversation, under the terminal's name
     const going = createContinueButton((tab) => changeTab('/api/tab/continue', { tab }));
-    const system = createSystemRow({ page: window, read: readSystem, readProcesses, everyMs: systemEveryMs });
+    const system = createSystemRow({ page: window, read: readSystem, readProcesses, everyMs: systemEveryMs }, overlays);
     const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
     const navigation = [headGroup([tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, fileManager])];
@@ -1049,7 +1055,7 @@ function createPage() {
       rareOpeners: [labelled(vscode)],
       details: [system.row],
       going: going.element,
-    });
+    }, overlays);
     showPaneParts(header.element, terminal.element);
     currentPane = {
       id: paneId,
@@ -1384,9 +1390,9 @@ function createPage() {
       send: (command) => agent === 'claude' ? composer.openClaudeModels() : typeIntoSession(id, command),
       onActiveChange: () => headerRef?.refresh(),
       onOpen: () => headerRef?.closeDetails(),
-    });
+    }, overlays);
     // how busy the viewer's computer is, on a phone: the tabs' row there has no room for it
-    const system = createSystemRow({ page: window, read: readSystem, readProcesses, everyMs: systemEveryMs });
+    const system = createSystemRow({ page: window, read: readSystem, readProcesses, everyMs: systemEveryMs }, overlays);
     const keepLit = keepLitButtonFor(opened);
     const folder = () => sessionPlace(id).cwd;
     // from the conversation outward: the side panels of this conversation, its tab, its branch, its project; then where
@@ -1512,7 +1518,7 @@ function createPage() {
         return changed;
       },
       foldersOnDisk: pathsOnDisk,
-    });
+    }, overlays);
     const readDesk = async () => {
       const request = ++deskRequest;
       const response = await fetch(`/api/desk?session=${id}`).catch(() => undefined);
@@ -1627,7 +1633,7 @@ function createPage() {
         return { workspace: place.workspace, tab: place.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined, runningNow: runningNow === undefined ? undefined : { id: runningNow.id, title: info?.title ?? 'a new conversation', agent: info?.agent ?? 'claude' } };
       },
     });
-    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [labelled(vscode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])], chips: sides.chips, details: [restart.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } });
+    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [labelled(vscode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])], chips: sides.chips, details: [restart.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } }, overlays);
     headerRef = header;
     const tasks = createTasksView({
       sessionId: id,

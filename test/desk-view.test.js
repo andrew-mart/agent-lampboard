@@ -5,6 +5,8 @@ import { JSDOM } from 'jsdom';
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
 const { createDeskView } = await import('../public/view/desk-view.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const page = pageAround(window);
 const { parseDeskChanged, parseDeskState } = await import('../public/model/desks.js');
 
 /** @typedef {import('../public/model/desks.js').DeskState} DeskState */
@@ -27,7 +29,7 @@ function deskShown(replies) {
       return left.shift() ?? { ok: false, error: 'failed' };
     },
     foldersOnDisk: async (typed) => (typed === 'D:\\dev\\acme\\' ? [{ path: 'D:\\dev\\acme\\billing-fix\\', name: 'billing-fix', kind: 'folder' }] : []),
-  });
+  }, page.overlays);
   window.document.body.replaceChildren(view.label, view.panel);
   const settled = () => new Promise((done) => setTimeout(done, 0));
   /** @param {string} selector */
@@ -96,9 +98,16 @@ test('deskView_Should_MakeDeskByName_AndMoveDeskToFolderTyped_TellingWhyNot', as
   const picked = folder.value;
   type('.desk-move-folder', picked);
   await settled();
+  const refused = { told: element('.desk-told').textContent, kept: folder.value };
+  folder.value = 'D:\\dev\\acme\\';
+  folder.dispatchEvent(new window.Event('input', { bubbles: true }));
+  await settled();
+  page.press(view.label);
+  page.press(view.label);
+  const openedAgain = [element('.desk-told').textContent, element('.desk-offers').childElementCount];
 
   assert.deepEqual(
-    { asked, offered, picked, told: element('.desk-told').textContent, kept: folder.value },
+    { asked, offered, picked, refused, openedAgain },
     {
       asked: [
         { action: 'create', name: 'Next task' },
@@ -106,9 +115,37 @@ test('deskView_Should_MakeDeskByName_AndMoveDeskToFolderTyped_TellingWhyNot', as
       ],
       offered: ['billing-fix'],
       picked: 'D:\\dev\\acme\\billing-fix\\',
-      told: 'That folder has a desk of this name already.',
-      kept: 'D:\\dev\\acme\\billing-fix\\',
+      refused: { told: 'That folder has a desk of this name already.', kept: 'D:\\dev\\acme\\billing-fix\\' },
+      openedAgain: ['', 0],
     },
+  );
+});
+
+// Escape closes the desks wherever on the page it is pressed, them alone, the agent at work going on; a press outside
+// leaves them open. What was typed in their fields is there as they open again
+test('Escape closes the desks and nothing else, a press outside leaves them', () => {
+  const { view, element } = deskShown([]);
+  view.show({ current: orders, offered: [orders, next] });
+  const now = () => ({ open: !view.panel.hidden, told: view.label.getAttribute('aria-expanded'), agentStopped: page.agentStopped() });
+  const name = element('.desk-new-name');
+  assert.ok(name instanceof window.HTMLInputElement);
+
+  page.press(view.label);
+  page.press(window.document.body);
+  const pressedOutside = now();
+  page.escape();
+  const onThePage = now();
+  page.press(view.label, { takesFocus: false });
+  name.focus();
+  name.value = 'Next';
+  page.escape();
+  const inAField = now();
+  page.press(view.label);
+
+  const closed = { open: false, told: 'false', agentStopped: 0 };
+  assert.deepEqual(
+    { pressedOutside, onThePage, inAField, typed: name.value },
+    { pressedOutside: { open: true, told: 'true', agentStopped: 0 }, onThePage: closed, inAField: closed, typed: 'Next' },
   );
 });
 

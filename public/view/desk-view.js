@@ -18,10 +18,11 @@ import { icon } from './icons.js';
  * @param {{ change: (what: DeskChange) => Promise<DeskChanged>, foldersOnDisk: (typed: string) => Promise<readonly PathOffer[]> }} parts
  *   — change: another desk taken up, one made, the desk moved — the desk after it, or why not; foldersOnDisk: what is on
  *   the disk for a path typed
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ label: HTMLButtonElement, panel: HTMLElement, show: (state: DeskState) => void }} — label: for the notes'
  *   title; panel: under it; show: the desk as it is now
  */
-export function createDeskView({ change, foldersOnDisk }) {
+export function createDeskView({ change, foldersOnDisk }, overlays) {
   const name = h('span', { className: 'desk-label-name' });
   const label = h('button', { className: 'desk-label', attrs: { type: 'button', 'aria-expanded': 'false' } }, [icon('desk'), name]);
   const list = h('div', { className: 'desk-list' });
@@ -35,12 +36,6 @@ export function createDeskView({ change, foldersOnDisk }) {
   let sending = false;
   let looks = 0;
 
-  const close = () => {
-    panel.hidden = true;
-    label.setAttribute('aria-expanded', 'false');
-    told.textContent = '';
-    offers.replaceChildren();
-  };
   /** @param {DeskRef} desk */
   const rowOf = (desk) => {
     const current = desk.path === shown.current?.path;
@@ -75,7 +70,7 @@ export function createDeskView({ change, foldersOnDisk }) {
     newName.value = '';
     moveFolder.value = '';
     draw();
-    close();
+    overlays.close(panel);
   };
   /** what is on the disk for the folder typed: a folder picked goes into the field, and on into it */
   const lookOnDisk = () => {
@@ -100,13 +95,17 @@ export function createDeskView({ change, foldersOnDisk }) {
   };
 
   label.addEventListener('click', () => {
-    if (!panel.hidden) {
-      close();
-      return;
-    }
+    if (!panel.hidden) return overlays.close(panel);
     draw();
-    panel.hidden = false;
-    label.setAttribute('aria-expanded', 'true');
+    overlays.open(panel, {
+      opener: label,
+      // under the notes' title, not over anything: it stays while its user works elsewhere on the page
+      closesOn: 'escape',
+      onClose: () => {
+        told.textContent = '';
+        offers.replaceChildren();
+      },
+    });
   });
   newName.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' || newName.value.trim() === '') return;
@@ -120,12 +119,6 @@ export function createDeskView({ change, foldersOnDisk }) {
     if (event.key !== 'Enter' || folder === '') return;
     event.preventDefault();
     void send({ action: 'move', folder });
-  });
-  panel.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    close();
   });
   return {
     label,

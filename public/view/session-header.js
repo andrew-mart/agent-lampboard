@@ -42,8 +42,9 @@ const branchRefreshMs = 60_000;
  * Shared frame for a session's and a terminal pane's header: title, facts toggle, collapsible details, status badge,
  * navigation groups that fold into the view menu on narrow screens, rare tools behind ⋯, and periodic branch polling.
  * @param {{ className: string, detailsTitle: string, currentBranch: () => Promise<string | undefined>, onBranch: (branch: string | undefined) => void, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[] }} parts
+ * @param {import('./overlays.js').Overlays} overlays
  */
-function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, leading, navigation, folds, tools, rare, rareOpeners }) {
+function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, leading, navigation, folds, tools, rare, rareOpeners }, overlays) {
   const title = h('h1', { className: 'title' });
   const facts = h('div', { className: 'head-facts', title: detailsTitle });
   const detailsToggle = h('button', { className: 'facts-toggle', title: detailsTitle, attrs: { type: 'button', 'aria-expanded': 'false', 'aria-label': detailsTitle } }, [icon('chevron')]);
@@ -55,9 +56,8 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
   const actions = h('div', { className: 'head-actions' }, [status, ...navigation, toolbox, more]);
   const element = h('header', { className }, [leading, title, facts, actions, details]);
 
-  const setOpen = (/** @type {HTMLButtonElement} */ button, /** @type {boolean} */ open) => button.setAttribute('aria-expanded', String(open));
   const setDetailsOpen = (/** @type {boolean} */ open) => {
-    setOpen(detailsToggle, open);
+    detailsToggle.setAttribute('aria-expanded', String(open));
     facts.dataset.expanded = String(open);
     details.hidden = !open;
   };
@@ -66,25 +66,13 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
     if (pressed !== null && pressed !== detailsToggle) return;
     setDetailsOpen(details.hidden);
   });
+  // a click on one of the menu's buttons keeps it open: the theme or the font is often toggled more than once
+  const closeMenu = () => overlays.close(toolbox);
   more.addEventListener('click', () => {
-    const open = more.getAttribute('aria-expanded') !== 'true';
-    setOpen(more, open);
-    toolbox.classList.toggle('open', open);
+    if (toolbox.classList.contains('open')) return closeMenu();
+    toolbox.classList.add('open');
+    overlays.open(toolbox, { opener: more, onClose: () => toolbox.classList.remove('open') });
   });
-  // The menu closes on a click elsewhere or Esc; a click on one of its buttons keeps it open — the theme or the font
-  // is often toggled more than once.
-  const closeMenu = () => {
-    setOpen(more, false);
-    toolbox.classList.remove('open');
-  };
-  const onPointer = (/** @type {PointerEvent} */ event) => {
-    if (event.target instanceof Node && !toolbox.contains(event.target) && !more.contains(event.target)) closeMenu();
-  };
-  const onKey = (/** @type {KeyboardEvent} */ event) => {
-    if (event.key === 'Escape') closeMenu();
-  };
-  document.addEventListener('pointerdown', onPointer);
-  document.addEventListener('keydown', onKey);
   // where each button that folds stands on a wide screen: put back there the last first, each before what followed it
   const homes = folds.map((button) => ({ button, parent: button.parentNode, next: button.nextSibling }));
   const narrowScreen = window.matchMedia('(max-width: 820px)');
@@ -138,8 +126,7 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
     pokeBranch: () => branchPoll.poke(),
     dispose() {
       branchPoll.stop();
-      document.removeEventListener('pointerdown', onPointer);
-      document.removeEventListener('keydown', onKey);
+      closeMenu();
       narrowScreen.removeEventListener('change', fold);
     },
   };
@@ -158,8 +145,9 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
  *   away once one is pressed; chips — the page's own among the facts, first: in view on a phone too; details — rows of the page's own at the end of the details, each a dt and its dd in one element, the same
  *   ones as the details are drawn anew; modelControl — interactive model & effort trigger and popover (agy or Codex), replacing
  *   the read-only model chip while active
+ * @param {import('./overlays.js').Overlays} overlays
  */
-export function createSessionHeader({ sessionId, agent, place, currentBranch, tables, leading, navigation, folds, tools, rare, rareOpeners, chips = [], details: ownRows, modelControl }) {
+export function createSessionHeader({ sessionId, agent, place, currentBranch, tables, leading, navigation, folds, tools, rare, rareOpeners, chips = [], details: ownRows, modelControl }, overlays) {
   /** @type {SessionMeta} */
   let meta = {};
   let where = place;
@@ -188,7 +176,7 @@ export function createSessionHeader({ sessionId, agent, place, currentBranch, ta
     tools,
     rare,
     rareOpeners,
-  });
+  }, overlays);
   if (modelControl !== undefined) frame.element.append(modelControl.panel);
   render();
 
@@ -228,8 +216,9 @@ export function createSessionHeader({ sessionId, agent, place, currentBranch, ta
  * @param {{ paneId: string, title: string, folder: string | undefined, status: import('../model/herdr.js').AgentStatus, currentBranch: () => Promise<string | undefined>, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], details: readonly HTMLElement[], going: HTMLElement }} parts
  *   — going: what the page offers to go on with in the tab — Continue (continue-button.js) — in the line of the facts,
  *   after them
+ * @param {import('./overlays.js').Overlays} overlays
  */
-export function createPaneHeader({ paneId, title: initialTitle, folder: initialFolder, status: initialStatus, currentBranch, leading, navigation, folds, tools, rare, rareOpeners, details: ownRows, going }) {
+export function createPaneHeader({ paneId, title: initialTitle, folder: initialFolder, status: initialStatus, currentBranch, leading, navigation, folds, tools, rare, rareOpeners, details: ownRows, going }, overlays) {
   let heading = initialTitle;
   let cwd = initialFolder;
   /** @type {string | undefined} */
@@ -268,7 +257,7 @@ export function createPaneHeader({ paneId, title: initialTitle, folder: initialF
     tools,
     rare,
     rareOpeners,
-  });
+  }, overlays);
   frame.showStatus(statusOf(initialStatus));
   render();
 

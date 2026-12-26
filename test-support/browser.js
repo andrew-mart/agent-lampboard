@@ -88,15 +88,23 @@ export function createBrowser(device) {
       layOutFeeds(window);
       Object.assign(window.Element.prototype, { scrollIntoView: nothing, setPointerCapture: nothing });
       Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new window.DOMRect() });
-      // a dialog opened and closed, without the page behind it held back
+      // a dialog opened and closed, told from one standing open in the page, without the page behind it held back
+      /** @type {WeakSet<HTMLDialogElement>} */
+      const modals = new WeakSet();
       Object.assign(window.HTMLDialogElement.prototype, {
         /** @this {HTMLDialogElement} */
         showModal() {
           this.open = true;
+          modals.add(this);
         },
         /** @this {HTMLDialogElement} */
         close() {
           this.open = false;
+          modals.delete(this);
+        },
+        /** @this {HTMLDialogElement} @param {string} selector */
+        matches(selector) {
+          return selector === ':modal' ? modals.has(this) : window.Element.prototype.matches.call(this, selector);
         },
       });
       // a canvas that draws nothing: a terminal measures its letters some other way

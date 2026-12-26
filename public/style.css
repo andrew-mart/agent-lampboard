@@ -7550,10 +7550,8 @@ table.diff tr.gap td {
 }
 
 /* The pin over a file in the side panel (pin-button.js): pressed while the file is pinned; the choice of where to pin
-   it opens under it — fixed on the screen by the pin's edges, which pin-button.js gives it: on a phone the head's
-   buttons scroll sideways, and their row would cut off a choice hung below it inside the row. Hung leftward, its
-   right edge is the pin's: shifted by its own width, not placed from the screen's width, which a zoomed page can make
-   other than the width it is fixed in. */
+   it opens under it, fixed on the screen: on a phone the head's buttons scroll sideways, and their row would cut off a
+   choice hung below it inside the row. */
 .panel-pin-slot {
   display: inline-flex;
 }
@@ -7564,9 +7562,6 @@ table.diff tr.gap td {
 
 .panel-pin-choice {
   position: fixed;
-  top: calc(var(--pin-bottom) + 4px);
-  left: var(--pin-right);
-  transform: translateX(-100%);
   z-index: 5;
   display: flex;
   flex-direction: column;
@@ -7577,12 +7572,6 @@ table.diff tr.gap td {
   background: var(--bg-elev);
   box-shadow: var(--shadow);
   white-space: nowrap;
-}
-
-/* the pin at the left of the head — its second row, on a phone: the choice opens rightward from it, on the screen */
-.panel-pin-choice.rightward {
-  left: var(--pin-left);
-  transform: none;
 }
 
 .panel-pin-choice button {

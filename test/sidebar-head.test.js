@@ -6,6 +6,8 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 // The icons are drawn when their module loads: the DOM is set up before it.
 Object.assign(globalThis, { window, document: window.document });
 const { createSidebarHead } = await import('../public/view/sidebar-head.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const around = pageAround(window);
 
 /**
  * The sidebar's head as the page has it — its row, the search's row under it, the sessions list's options, herdr's ＋ —
@@ -25,7 +27,7 @@ function sidebarHead() {
   const told = [];
   search.addEventListener('input', () => told.push(`search: ${search.value}`));
   const summary = Object.assign(document.createElement('button'), { className: 'icon-button summary' });
-  const head = createSidebarHead({ row, searchRow, search, options, newWorkspace, tools: [summary], onMode: (mode) => told.push(`list: ${mode}`) });
+  const head = createSidebarHead({ row, searchRow, search, options, newWorkspace, tools: [summary], onMode: (mode) => told.push(`list: ${mode}`) }, around.overlays);
   const buttons = row.nextElementSibling;
   assert.ok(buttons instanceof window.HTMLElement);
   /** @param {string} selector */
@@ -94,27 +96,43 @@ test('sidebarHead_Should_SwitchToTheOtherList_NamedForWhereItGoes', () => {
   );
 });
 
-// Each list's own button ends the row: the sessions list's ⚙ opens its options over it — a press in them, a box
-// ticked, keeps them; a press elsewhere or Escape puts them away — herdr's ＋ opens a new workspace
-test('sidebarHead_Should_OpenSessionsOptionsOverTheList_AndGiveHerdrItsNewWorkspace', () => {
+// Each list's own button ends the row: the sessions list's ⚙, or herdr's ＋ for a new workspace
+test('sidebarHead_Should_GiveEachListItsOwnButton', () => {
   const page = sidebarHead();
-  const options = () => page.buttons.querySelector('.sidebar-options');
+  const own = () => ({ options: !page.buttons.querySelector('.sidebar-options')?.hasAttribute('hidden'), newWorkspace: !page.newWorkspace.hidden });
+
   page.head.show({ mode: 'herdr', herdr: true });
-  const inHerdr = { options: options()?.hasAttribute('hidden'), newWorkspace: page.newWorkspace.hidden };
+  const inHerdr = own();
   page.head.show({ mode: 'sessions', herdr: true });
-  const inSessions = { options: options()?.hasAttribute('hidden'), newWorkspace: page.newWorkspace.hidden, open: !page.options.hidden };
 
-  page.press('.sidebar-options');
-  const opened = !page.options.hidden;
-  page.options.querySelector('input')?.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
-  const keptByPressInside = !page.options.hidden;
-  window.document.body.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
-  const awayOnPressElsewhere = page.options.hidden;
-  page.press('.sidebar-options');
-  page.options.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.deepEqual({ inHerdr, inSessions: own() }, { inHerdr: { options: false, newWorkspace: true }, inSessions: { options: true, newWorkspace: false } });
+});
 
+// ⚙ opens the sessions list's options over it: a box ticked in them leaves them open; a press outside closes them, and so
+// does Escape — them alone, the agent at work going on — and the other list shown in this one's place
+test('The options of the sessions list close on Escape, a press outside or the other list', () => {
+  const page = sidebarHead();
+  const opening = page.buttons.querySelector('.sidebar-options');
+  const now = () => ({ open: !page.options.hidden, told: opening?.getAttribute('aria-expanded') });
+  page.head.show({ mode: 'sessions', herdr: true });
+  const atFirst = now();
+  /** @param {() => void} act */
+  const openedThen = (act) => {
+    if (page.options.hidden) around.press(opening);
+    act();
+    return now();
+  };
+
+  const seen = {
+    boxTicked: openedThen(() => around.press(page.options.querySelector('input'))),
+    pressedOutside: openedThen(() => around.press(window.document.body)),
+    escaped: openedThen(() => void around.escape()),
+    otherList: openedThen(() => page.head.show({ mode: 'herdr', herdr: true })),
+  };
+
+  const closed = { open: false, told: 'false' };
   assert.deepEqual(
-    { inHerdr, inSessions, opened, keptByPressInside, awayOnPressElsewhere, awayOnEscape: page.options.hidden },
-    { inHerdr: { options: true, newWorkspace: false }, inSessions: { options: false, newWorkspace: true, open: false }, opened: true, keptByPressInside: true, awayOnPressElsewhere: true, awayOnEscape: true },
+    { atFirst, ...seen, agentStopped: around.agentStopped() },
+    { atFirst: closed, boxTicked: { open: true, told: 'true' }, pressedOutside: closed, escaped: closed, otherList: closed, agentStopped: 0 },
   );
 });

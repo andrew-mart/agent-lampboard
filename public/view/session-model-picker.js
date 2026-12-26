@@ -12,12 +12,13 @@ import { createAgyModelPicker } from './agy-model-picker.js';
  * @param {{ agent: import('../model/composer.js').Agent, loadAgy: () => Promise<readonly import('../model/agy-models.js').AgyModel[]>,
  *   loadCodex: () => Promise<unknown>, send: (command: string) => Promise<boolean>,
  *   onActiveChange: () => void, onOpen: () => void }} options
+ * @param {import('./overlays.js').Overlays} overlays
  */
-export function createSessionModelPicker(id, { agent, loadAgy, loadCodex, send, onActiveChange, onOpen }) {
-  if (agent === 'claude') return claudePicker(id, { send, onActiveChange, onOpen });
+export function createSessionModelPicker(id, { agent, loadAgy, loadCodex, send, onActiveChange, onOpen }, overlays) {
+  if (agent === 'claude') return claudePicker(id, { send, onActiveChange, onOpen }, overlays);
   /** @param {string} args */
   const set = (args) => send(`/model ${args}`);
-  if (agent === 'agy') return createAgyModelPicker(id, { load: loadAgy, set, onActiveChange, onOpen });
+  if (agent === 'agy') return createAgyModelPicker(id, { load: loadAgy, set, onActiveChange, onOpen }, overlays);
   return createModelPicker(id, {
     agent, set, onActiveChange, onOpen,
     load: async () => codexPickerModels(await loadCodex()),
@@ -32,7 +33,7 @@ export function createSessionModelPicker(id, { agent, loadAgy, loadCodex, send, 
       const variant = model.efforts.find((one) => one.level === level);
       return variant === undefined ? undefined : { id: variant.id, model: model.name, effort: level };
     },
-  });
+  }, overlays);
 }
 
 /**
@@ -40,8 +41,9 @@ export function createSessionModelPicker(id, { agent, loadAgy, loadCodex, send, 
  * and the key for a session-only switch. Sending a model name, or /effort, would also save a default.
  * @param {string} id
  * @param {{ send: (command: string) => Promise<boolean>, onActiveChange: () => void, onOpen: () => void }} actions
+ * @param {import('./overlays.js').Overlays} overlays
  */
-function claudePicker(id, { send, onActiveChange, onOpen }) {
+function claudePicker(id, { send, onActiveChange, onOpen }, overlays) {
   const trigger = h('button', {
     className: 'fact fact-model fact-model-pick', title: 'Choose model and effort for this session',
     attrs: { type: 'button', hidden: '' },
@@ -53,14 +55,15 @@ function claudePicker(id, { send, onActiveChange, onOpen }) {
       ...(effort === undefined ? [] : [h('span', { className: 'fact-dim', text: effort })]),
       h('span', { className: 'fact-caret' }, [icon('chevron')]));
   };
-  const close = () => { panel.hidden = true; };
+  const close = () => overlays.close(panel);
   trigger.addEventListener('click', (event) => {
     event.stopPropagation();
     if (trigger.hidden || trigger.disabled) return;
     onOpen();
     trigger.disabled = true;
     panel.textContent = 'Opening Claude Code models…';
-    panel.hidden = false;
+    // it goes by itself once the terminal shows them: a press elsewhere leaves it
+    overlays.open(panel, { closesOn: 'escape' });
     void send('/model').catch(() => false).then(() => {
       trigger.disabled = false;
       close();

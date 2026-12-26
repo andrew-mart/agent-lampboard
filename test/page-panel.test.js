@@ -32,6 +32,20 @@ test('A file shown in the side panel is pinned beside the session by its pin', a
   assert.deepEqual(page.texts('.pin-name'), ['limits.ts']);
 });
 
+test('Escape closes the choice of where to pin a file, and the next one puts the side panel away', async (t) => {
+  const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
+  await page.press('/home/ann/shop/src/limits.ts:2');
+  await page.press('Pin the file limits.ts beside the session, in its outline');
+  const shown = () => [page.texts('.panel-pin-choice').length, page.texts('.panel-name')];
+  const choosing = shown();
+
+  await page.key('Escape');
+  const closed = shown();
+  await page.key('Escape');
+
+  assert.deepEqual([choosing, closed, shown()], [[1, ['limits.ts']], [0, ['limits.ts']], [0, []]]);
+});
+
 test('The project is searched from its files, open in the side panel, and a line found opens its file', async (t) => {
   const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
   const match = { path: '/home/ann/shop/src/limits.ts', line: 2, column: 14, text: 'export const perHour = 900;' };

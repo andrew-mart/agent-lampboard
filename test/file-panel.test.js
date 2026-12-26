@@ -14,6 +14,8 @@ Reflect.set(globalThis, 'ResizeObserver', noResizes);
 const noScroll = () => undefined;
 window.Element.prototype.scrollIntoView = noScroll;
 const { createFilePanel } = await import('../public/view/file-panel.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const around = pageAround(window);
 const { icon } = await import('../public/view/icons.js');
 const { lookUpName } = await import('../public/model/name-lookup.js');
 const { nameAt } = await import('../public/model/code-name.js');
@@ -127,7 +129,7 @@ function filePanel({
         more: false,
       }),
     }),
-  });
+  }, around.overlays);
   /** Opens the file a link in the feed points at. @param {string} path */
   const open = (path) => files.open({ path, line: undefined, endLine: undefined });
   /** The path of the picture the panel shows. */

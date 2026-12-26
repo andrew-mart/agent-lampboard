@@ -3,6 +3,7 @@
 import { placeOf } from '../model/herdr.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { alongBar } from './placing.js';
 
 /**
  * @typedef {Readonly<{ name: string, efforts: readonly Readonly<{ level: string, id: string }>[] }>} Model
@@ -30,9 +31,10 @@ function effortHint(model) {
  *   parseEffort: (value: string | undefined) => string | undefined,
  *   choose: (model: M, preferred: string | undefined) => Selection,
  *   chooseEffort: (model: M, level: string) => Selection | undefined }} deps
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ trigger: HTMLButtonElement, panel: HTMLElement, show: (layout: import('../model/herdr.js').HerdrLayout) => void, showCurrent: (model: string | undefined, effort: string | undefined) => void, close: () => void, dispose: () => void }}
  */
-export function createModelPicker(sessionId, { agent, find, parseEffort, choose, chooseEffort, load, set, onActiveChange, onOpen }) {
+export function createModelPicker(sessionId, { agent, find, parseEffort, choose, chooseEffort, load, set, onActiveChange, onOpen }, overlays) {
   /** What the session currently runs on, as reported by its status. @type {{ model: string | undefined, effort: string | undefined }} */
   let current = { model: undefined, effort: undefined };
   /** Optimistic target sent to the terminal, until confirmed or rejected. @type {Selection | undefined} */
@@ -150,19 +152,6 @@ export function createModelPicker(sessionId, { agent, find, parseEffort, choose,
     drawPanel();
   };
 
-  /** Align the floating popover beneath the trigger chip inside its header container without overflowing. */
-  const alignPanel = () => {
-    const host = panel.parentElement;
-    if (host === null) return;
-    const hostRect = host.getBoundingClientRect();
-    const triggerRect = trigger.getBoundingClientRect();
-    if (hostRect.width <= 0) return;
-    const panelWidth = panel.offsetWidth || Math.min(340, hostRect.width - 16);
-    const wantedLeft = triggerRect.left - hostRect.left;
-    const maxLeft = Math.max(8, hostRect.width - panelWidth - 8);
-    panel.style.left = `${Math.round(Math.min(Math.max(8, wantedLeft), maxLeft))}px`;
-  };
-
   const ensureLoaded = () => {
     if (catalog.length > 0 || loading) return;
     loading = true;
@@ -176,46 +165,17 @@ export function createModelPicker(sessionId, { agent, find, parseEffort, choose,
         loading = false;
         loadedOnce = true;
         drawPanel();
-        if (!panel.hidden) alignPanel();
       });
   };
 
-  const close = () => {
-    if (panel.hidden) return;
-    window.removeEventListener('resize', alignPanel);
-    panel.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
-  };
-
-  const open = () => {
-    onOpen?.();
-    panel.hidden = false;
-    window.addEventListener('resize', alignPanel);
-    trigger.setAttribute('aria-expanded', 'true');
-    ensureLoaded();
-    alignPanel();
-  };
-
+  const close = () => overlays.close(panel);
   trigger.addEventListener('click', (event) => {
     event.stopPropagation();
-    if (panel.hidden) open();
-    else close();
+    if (!panel.hidden) return close();
+    onOpen?.();
+    overlays.open(panel, alongBar(trigger));
+    ensureLoaded();
   });
-
-  /** @param {PointerEvent} event */
-  const onPointerDown = (event) => {
-    if (panel.hidden) return;
-    if (event.target instanceof window.Node && !panel.contains(event.target) && !trigger.contains(event.target)) close();
-  };
-  /** @param {KeyboardEvent} event */
-  const onKeyDown = (event) => {
-    if (!panel.hidden && event.key === 'Escape') {
-      close();
-      trigger.focus();
-    }
-  };
-  document.addEventListener('pointerdown', onPointerDown);
-  document.addEventListener('keydown', onKeyDown);
 
   draw();
 
@@ -239,10 +199,6 @@ export function createModelPicker(sessionId, { agent, find, parseEffort, choose,
       draw();
     },
     close,
-    dispose() {
-      close();
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    },
+    dispose: close,
   };
 }
