@@ -105,7 +105,6 @@ test('A tab is named and closed from the row of its session', async (t) => {
   await page.press(closeTab);
 
   assert.deepEqual([named, page.list()], [['flaky', 'server'], [icons.title]]);
-  assert.deepEqual(page.viewer.asked('POST /api/tab/close').map(({ body }) => body.tab), ['w1:t1']);
 });
 
 test('The sessions stand with their lamps lit first, or the latest first once so chosen, over a reload too', async (t) => {

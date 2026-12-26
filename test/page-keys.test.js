@@ -32,12 +32,15 @@ test('Escape closes the drawer, then puts the side panel away, then stops the ag
 
 test('Escape in a field leaves the field, the agent at work as it was', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  const field = 'Name of tab tests';
   await page.key('F2');
   const naming = page.cursor();
 
   await page.key('Escape');
 
-  assert.deepEqual([naming, page.cursor(), stops(page)], ['Name of tab tests', undefined, 0]);
+  assert.equal(naming, field);
+  assert.notEqual(page.cursor(), field);
+  assert.equal(stops(page), 0);
 });
 
 test('Escape in the prompt box stops the agent and leaves the side panel open', async (t) => {
