@@ -118,10 +118,14 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
   let busy = false;
   /** Whether the workspaces hidden from the list are shown at its end, from its button. */
   let hiddenOpen = false;
+  /** Drawn as herdr was told last, but for what is as it was. */
+  const drawAgain = () => {
+    if (given !== undefined) sidebar.render(given.layout, given.opened, given.search, given.seen);
+  };
   /** The lists follow herdr again: drawn anew only for what changed meanwhile. */
   const goOn = () => {
     busy = false;
-    if (given !== undefined) sidebar.render(given.layout, given.opened, given.search, given.seen);
+    drawAgain();
   };
   /** The lists drawn anew, what a row gave way to put back. */
   const redraw = () => {
@@ -209,13 +213,22 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
       pickWorkspaceIcon(shown, workspace, { carryOut, icons, onDone: redraw, onAway: goOn }, overlays);
     });
   };
-  /** @param {import('../model/herdr.js').HerdrWorkspace} workspace @returns {import('./row-buttons.js').RowSubject['naming']} — its icon to be picked beside its name */
+  /**
+   * Its icon is picked beside its name.
+   * @param {import('../model/herdr.js').HerdrWorkspace} workspace
+   * @returns {import('./row-buttons.js').RowSubject['naming']}
+   */
   const workspaceNaming = (workspace) => (box) => {
     box.value = workspaceName(workspace);
     const picker = createIconPicker(workspace.icon, box, { icons: iconsAtHand(icons.recent(), workspaceIcons), title: 'Icon of the workspace', lucide: { tags: icons.lucideTags } }, overlays);
     return { beside: [picker.element], send: () => (box.value.trim() === '' ? undefined : nameWorkspace(carryOut, workspace, box.value, picker.picked())) };
   };
-  /** @param {import('../model/herdr.js').HerdrWorkspace} workspace @param {import('../model/herdr.js').HerdrTab} tab @returns {import('./row-buttons.js').RowSubject['naming']} — its icon in the box, an emoji ahead of its name */
+  /**
+   * Its icon stands in the box, an emoji ahead of its name.
+   * @param {import('../model/herdr.js').HerdrWorkspace} workspace
+   * @param {import('../model/herdr.js').HerdrTab} tab
+   * @returns {import('./row-buttons.js').RowSubject['naming']}
+   */
   const tabNamingInRow = (workspace, tab) => (box) => {
     const naming = tabNaming(workspace, tab);
     box.value = labelWithIcon(naming.now.icon, naming.now.words);
@@ -319,11 +332,12 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
    */
   const hiddenAtEnd = (hidden, rowOf) => {
     if (hidden.length === 0) return [];
-    const button = h('button', { className: 'herdr-workspaces-hidden', text: `${hidden.length} hidden`, title: hiddenOpen ? 'Put the hidden workspaces away' : 'Show the workspaces hidden from the list', attrs: { type: 'button', 'aria-expanded': String(hiddenOpen) } });
+    const title = hiddenOpen ? 'Put the hidden workspaces away' : 'Show the workspaces hidden from the list';
+    const button = h('button', { className: 'herdr-workspaces-hidden', text: `${hidden.length} hidden`, title, attrs: { type: 'button', 'aria-expanded': String(hiddenOpen) } });
     button.addEventListener('click', () => {
       hiddenOpen = !hiddenOpen;
       shown = '';
-      if (given !== undefined) sidebar.render(given.layout, given.opened, given.search, given.seen);
+      drawAgain();
     });
     const rows = hiddenOpen ? hidden.map(rowOf) : [];
     for (const row of rows) row.classList.add('herdr-workspace-hidden');
@@ -340,7 +354,7 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
     button.addEventListener('click', () => {
       sessionOrder.choose(now === 'lamps' ? 'activity' : 'lamps');
       shown = '';
-      if (given !== undefined) sidebar.render(given.layout, given.opened, given.search, given.seen);
+      drawAgain();
     });
     return button;
   };

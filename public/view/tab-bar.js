@@ -335,18 +335,62 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
    */
   const buttonsOf = (workspace, tab, inBar) => {
     const isUnlit = tab.lamps === 'off';
-    const lampsTitle = isUnlit ? 'Turn its lamps and its chime on again' : 'Turn all its lamps off, whatever its agent does: out here, in the lists and for its workspace, and no chime as it finishes, until turned on again';
+    const lampsTitle = isUnlit
+      ? 'Turn its lamps and its chime on again'
+      : 'Turn all its lamps off, whatever its agent does: out here, in the lists and for its workspace, and no chime as it finishes, until turned on again';
     const tabIcon = tabNaming(workspace, tab).now.icon;
     // its agent kept lit to come back to — none for a tab with no agent in it, or with its lamps off
     const agent = isUnlit ? undefined : agentPaneOf(tab);
     return [
       ...(agent === undefined ? [] : [keepButton(agent)]),
-      menuItem({ className: 'herdr-tab-lamps', glyph: icon(isUnlit ? 'lamp' : 'lamp-off'), name: isUnlit ? 'Turn its lamps on' : 'Turn its lamps off', label: lampsTitle, onPress: (item) => turnLamps(item, tab) }),
-      menuItem({ className: `herdr-tab-icon-pick${tabIcon === undefined ? ' empty' : ''}`, glyph: tabIcon === undefined ? icon('smile') : emojiIcon(tabIcon), name: 'Icon', label: 'Icon of this tab', onPress: (item) => startPickingIcon(item, workspace, tab) }),
-      menuItem({ className: 'herdr-tab-rename', glyph: icon('edit'), name: 'Rename', label: 'Name this tab', title: 'Name this tab (F2)', key: 'F2', onPress: () => startNaming(workspace, tab) }),
-      menuItem({ className: 'herdr-tab-duplicate', glyph: icon('duplicate'), name: 'Duplicate', label: 'Duplicate this tab', title: 'Duplicate this tab: its session forked into a new one', onPress: (item) => startDuplicating(item, tab) }),
-      menuItem({ className: 'herdr-tab-add', glyph: icon('plus'), name: 'New tab beside', label: 'New tab beside this one', title: 'New tab beside this one (Alt+T)', key: 'Alt+T', onPress: () => startAdding(tab) }),
-      menuItem({ className: 'herdr-tab-close', glyph: icon('cross'), name: 'Close', label: 'Close this tab', title: 'Close this tab: what runs in it stops, once confirmed', onPress: (item) => startClosing(item, tab, inBar) }),
+      menuItem({
+        className: 'herdr-tab-lamps',
+        glyph: icon(isUnlit ? 'lamp' : 'lamp-off'),
+        name: isUnlit ? 'Turn its lamps on' : 'Turn its lamps off',
+        label: lampsTitle,
+        onPress: (item) => turnLamps(item, tab),
+      }),
+      menuItem({
+        className: tabIcon === undefined ? 'herdr-tab-icon-pick empty' : 'herdr-tab-icon-pick',
+        glyph: tabIcon === undefined ? icon('smile') : emojiIcon(tabIcon),
+        name: 'Icon',
+        label: 'Icon of this tab',
+        onPress: (item) => startPickingIcon(item, workspace, tab),
+      }),
+      menuItem({
+        className: 'herdr-tab-rename',
+        glyph: icon('edit'),
+        name: 'Rename',
+        label: 'Name this tab',
+        title: 'Name this tab (F2)',
+        key: 'F2',
+        onPress: () => startNaming(workspace, tab),
+      }),
+      menuItem({
+        className: 'herdr-tab-duplicate',
+        glyph: icon('duplicate'),
+        name: 'Duplicate',
+        label: 'Duplicate this tab',
+        title: 'Duplicate this tab: its session forked into a new one',
+        onPress: (item) => startDuplicating(item, tab),
+      }),
+      menuItem({
+        className: 'herdr-tab-add',
+        glyph: icon('plus'),
+        name: 'New tab beside',
+        label: 'New tab beside this one',
+        title: 'New tab beside this one (Alt+T)',
+        key: 'Alt+T',
+        onPress: () => startAdding(tab),
+      }),
+      menuItem({
+        className: 'herdr-tab-close',
+        glyph: icon('cross'),
+        name: 'Close',
+        label: 'Close this tab',
+        title: 'Close this tab: what runs in it stops, once confirmed',
+        onPress: (item) => startClosing(item, tab, inBar),
+      }),
     ];
   };
 
@@ -441,8 +485,9 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
  * @returns {HTMLButtonElement}
  */
 function menuItem({ className, glyph, name, label, title = label, key, onPress }) {
-  const keyShown = key === undefined ? [] : [h('kbd', { className: 'herdr-tab-item-key', text: key })];
-  const button = h('button', { className: `herdr-tab-item ${className}`, title, attrs: { type: 'button', role: 'menuitem', 'aria-label': label } }, [glyph, h('span', { className: 'herdr-tab-item-name', text: name }), ...keyShown]);
+  const shown = [glyph, h('span', { className: 'herdr-tab-item-name', text: name })];
+  if (key !== undefined) shown.push(h('kbd', { className: 'herdr-tab-item-key', text: key }));
+  const button = h('button', { className: `herdr-tab-item ${className}`, title, attrs: { type: 'button', role: 'menuitem', 'aria-label': label } }, shown);
   button.addEventListener('click', () => onPress(button));
   return button;
 }
