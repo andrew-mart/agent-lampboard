@@ -104,24 +104,28 @@ test('What is kept of a session is asked for once as it opens', async (t) => {
   assert.deepEqual(kept.map((request) => page.viewer.asked(request).length), [1, 1, 1, 1, 1]);
 });
 
-test('The model of an answer stands over its session, and how much of its context is taken', async (t) => {
-  const page = await openPage(t, { sessions: [checkout] }, { at: `#/${checkout.id}` });
-  const message = { role: 'assistant', model: 'claude-sonnet-4-5', content: [], usage: { input_tokens: 50_000 } };
+// While its agent runs in herdr the model can be chosen there
+for (const [where, herdr] of /** @type {const} */ ([['run in herdr', { shop: { tests: { session: checkout } } }], ['run elsewhere', undefined]])) {
+  test(`The model of an answer stands over a session ${where}, and how much of its context is taken`, async (t) => {
+    const page = await openPage(t, { sessions: [checkout], ...(herdr && { herdr }) }, { at: `#/${checkout.id}` });
+    const message = { role: 'assistant', model: 'claude-sonnet-4-5', content: [], usage: { input_tokens: 50_000 } };
 
-  await page.viewer.writes(checkout, { type: 'assistant', message });
+    await page.viewer.writes(checkout, { type: 'assistant', message });
 
-  assert.match(page.texts('.session-head .fact').join(), /Sonnet 4\.5,50k \/200k/);
-});
+    assert.match(page.texts('.session-head .fact').join(), /Sonnet 4\.5,50k \/200k/);
+  });
+}
 
-test('The branch over a session is looked at again as its agent ends a turn', async (t) => {
+test('Over a session stands that its agent works, until it ends the turn: the branch is looked at again then', async (t) => {
   const asked = session({ title: 'Move the clock out', cwd: '/home/ann/shop', minutesAgo: 1, said: [prompt('Move it out')] });
   const page = await openPage(t, { sessions: [asked] }, { at: `#/${asked.id}` });
   page.viewer.answers('GET /api/branch', { branch: 'fake-clock' });
-  const before = page.texts('.fact-branch');
+  const over = () => [page.texts('.session-head [data-status="working"]').length, page.texts('.fact-branch')];
+  const before = over();
 
   await page.viewer.writes(asked, answer('Done, on a branch.'), turnEnd());
 
-  assert.deepEqual([before, page.texts('.fact-branch')], [[], ['fake-clock']]);
+  assert.deepEqual([before, over()], [[1, []], [0, ['fake-clock']]]);
   assert.deepEqual(page.viewer.asked('GET /api/branch').at(-1)?.query, { session: asked.id });
 });
 

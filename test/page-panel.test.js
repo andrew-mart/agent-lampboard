@@ -22,14 +22,18 @@ test('A file an answer names opens in the side panel, and put away stands under 
   assert.deepEqual([opened, putAway, where()], [[['limits.ts'], []], [[], ['limits.ts']], [['limits.ts'], []]]);
 });
 
-test('A file shown in the side panel is pinned beside the session by its pin', async (t) => {
+test('A file shown in the side panel is pinned beside the session by its pin, which tells it unpinned there too', async (t) => {
   const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
   await page.press('/home/ann/shop/src/limits.ts:2');
 
+  /** The files pinned beside the session, and whether the pin of the one shown stands pressed. */
+  const pins = () => [page.texts('.pin-name'), page.texts('.panel-pin[aria-pressed="true"]').length === 1];
   await page.press('Pin the file limits.ts beside the session, in its outline');
   await page.press('To the desk');
+  const pinned = pins();
+  await page.press('Unpin limits.ts', { in: '.pins' });
 
-  assert.deepEqual(page.texts('.pin-name'), ['limits.ts']);
+  assert.deepEqual([pinned, pins()], [[['limits.ts'], true], [[], false]]);
 });
 
 test('The project is searched from its files, open in the side panel, and a line found opens its file', async (t) => {
