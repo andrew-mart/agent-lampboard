@@ -982,3 +982,201 @@ test('mountSession_Should_LetGoOfPromptSent_When_AnotherIsWrittenDownInItsPlace'
 
   assert.deepEqual({ laidAnew, after }, { laidAnew: ['Check the limits'], after: [] });
 });
+
+/** The call of a subagent. @type {{ type: string } & Record<string, unknown>} */
+const agentCall = { type: 'assistant', uuid: 'a1', timestamp: at, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Agent', input: { description: 'Look', prompt: 'Look into it', subagent_type: 'Explore' } }] } };
+/** Its result, what it reports. @param {Record<string, unknown>} [block] */
+const agentResult = (block = { content: 'Done looking' }) => ({ type: 'user', uuid: 'u2', timestamp: at, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', ...block }] }, toolUseResult: { status: 'completed' } });
+
+/**
+ * The viewer's answers for a test: the session's subagents, and an entry asked for whole.
+ * @param {import('node:test').TestContext} t
+ * @param {Record<string, () => Promise<unknown>>} replies — by the address's path
+ */
+function serve(t, replies) {
+  const before = globalThis.fetch;
+  Object.assign(globalThis, { fetch: async (/** @type {string} */ url) => new Response(JSON.stringify((await replies[new URL(url, 'http://localhost').pathname]?.()) ?? {})) });
+  t.after(() => Object.assign(globalThis, { fetch: before }));
+}
+const subagentsListed = { '/api/subagents': async () => [{ toolUseId: 'toolu_1', agentId: 'a1' }] };
+
+/**
+ * The transcript of the subagent called, asked for in the call's row.
+ * @param {HTMLElement} shown — where the call is shown
+ */
+async function askForTranscript(shown) {
+  const header = shown.querySelector('.activity-header');
+  const row = shown.querySelector('details.tool');
+  assert.ok(header instanceof window.HTMLElement && row instanceof window.HTMLDetailsElement);
+  header.click();
+  row.open = true;
+  row.dispatchEvent(new window.Event('toggle'));
+  const button = row.querySelector('.open-subagent');
+  assert.ok(button instanceof window.HTMLButtonElement, 'no transcript to ask for');
+  button.click();
+  await settled();
+  return row;
+}
+
+/** A session at work, the transcript of a subagent it called opened in the call's row. @param {import('node:test').TestContext} t */
+async function withTranscriptOpened(t) {
+  const session = await mounted(t, undefined);
+  session.source.emit('open');
+  session.source.emit('entries', [prompt('u1', 'Look into it'), agentCall]);
+  session.source.emit('ready');
+  const row = await askForTranscript(session.view.element);
+  const feed = session.feeds.find((one) => one.wanted.agent === 'a1');
+  const transcript = row.querySelector('.subagent');
+  assert.ok(feed && transcript, 'the transcript not opened');
+  feed.emit('open');
+  feed.emit('entries', [answer('s1', 'Looking')]);
+  feed.emit('ready');
+  /** How the row stands: the transcript in it, never taken out of the page — put back, it would be at its beginning. */
+  let taken = 0;
+  new window.MutationObserver((changes) => {
+    taken += changes.filter((change) => [...change.removedNodes].some((node) => node.contains(transcript))).length;
+  }).observe(row, { childList: true, subtree: true });
+  const textOf = (/** @type {string} */ part) => row.querySelector(part)?.textContent?.trim();
+  const standing = () => ({ transcript: textOf('.subagent .md.answer'), taken, followed: !feed.letGo, report: textOf('.agent-report'), told: textOf('.tool-loading'), offered: row.querySelector('.open-subagent') !== null });
+  return { ...session, feed, standing };
+}
+
+// The result of a subagent's call draws the call's row anew: the transcript opened in it is what its reader reads. That of
+// one sent to the background is no report, only word that it was launched
+test("A subagent's transcript opened in its call's row stays in its place there as the call's result comes", async (t) => {
+  serve(t, subagentsListed);
+  const done = await withTranscriptOpened(t);
+  const launched = await withTranscriptOpened(t);
+
+  done.source.emit('entries', [agentResult()]);
+  launched.source.emit('entries', [{ ...agentResult({ content: 'Async agent launched successfully.' }), toolUseResult: { status: 'async_launched' } }]);
+  await settled();
+
+  const stays = { transcript: 'Looking', taken: 0, followed: true, told: undefined, offered: false };
+  assert.deepEqual([done.standing(), launched.standing()], [{ ...stays, report: 'Done looking' }, { ...stays, report: undefined }]);
+});
+
+// A long report is left out of the stream, and asked for as the row shows it: the transcript stays meanwhile, and stays
+// if the viewer does not answer
+test("A subagent's transcript stays in its place while the report left out of the stream is asked for, and if it is not got", async (t) => {
+  /** @type {((entry: unknown) => void)[]} */
+  const answers = [];
+  const refused = { entry: false };
+  serve(t, {
+    ...subagentsListed,
+    '/api/entry': () => {
+      if (refused.entry) throw new Error('out of reach');
+      return new Promise((resolve) => answers.push(resolve));
+    },
+  });
+  const leftOut = { ...agentResult({ deferred: {} }), full: 7 };
+  const { source, standing } = await withTranscriptOpened(t);
+  const lost = await withTranscriptOpened(t);
+
+  source.emit('entries', [leftOut]);
+  await settled();
+  const meanwhile = standing();
+  answers[0]?.(agentResult());
+  await settled();
+  refused.entry = true;
+  lost.source.emit('entries', [leftOut]);
+  await settled();
+
+  const stays = { transcript: 'Looking', taken: 0, followed: true, offered: false };
+  assert.deepEqual(
+    { meanwhile, got: standing(), lost: lost.standing() },
+    {
+      meanwhile: { ...stays, report: undefined, told: 'Loading…' },
+      got: { ...stays, report: 'Done looking', told: undefined },
+      lost: { ...stays, report: undefined, told: 'Could not load the output — the viewer server did not answer.' },
+    },
+  );
+});
+
+test("A subagent's transcript is followed no longer than the session it was opened in", async (t) => {
+  /** @type {((agents: unknown) => void)[]} */
+  const answers = [];
+  serve(t, { '/api/subagents': () => (answers.length === 0 ? new Promise((resolve) => answers.push(resolve)) : subagentsListed['/api/subagents']()) });
+  // one let go of before the viewer said which transcript it is
+  const early = await mounted(t, undefined);
+  early.source.emit('open');
+  early.source.emit('entries', [agentCall]);
+  early.source.emit('ready');
+  await askForTranscript(early.view.element);
+  early.view.dispose();
+  answers[0]?.(await subagentsListed['/api/subagents']());
+  await settled();
+
+  const { view, feed } = await withTranscriptOpened(t);
+  const open = feed.letGo;
+  view.dispose();
+
+  assert.deepEqual({ early: early.feeds.filter((one) => one.wanted.agent !== undefined).length, open, letGo: feed.letGo }, { early: 0, open: false, letGo: true });
+});
+
+// The stream back with nothing to go on from, the session comes whole again, its rows made anew: there the transcript is
+// to be asked for again
+test("A subagent's transcript is followed no longer than the row it was opened in", async (t) => {
+  serve(t, subagentsListed);
+  const { view, source, feeds, feed } = await withTranscriptOpened(t);
+
+  source.emit('open');
+  const gone = feed.letGo;
+  source.emit('entries', [prompt('u1', 'Look into it'), agentCall]);
+  source.emit('ready');
+  await askForTranscript(view.element);
+  const again = feeds.filter((one) => one.wanted.agent === 'a1').map((one) => one.letGo);
+
+  assert.deepEqual({ gone, again }, { gone: true, again: [true, false] });
+});
+
+// What was shown stays in sight until the session has come again: its rows are gone already as a transcript is asked for
+test('A transcript asked for in a row about to go is not followed', async (t) => {
+  serve(t, subagentsListed);
+  const { view, source, feeds } = await mounted(t, undefined);
+  source.emit('open');
+  source.emit('entries', [prompt('u1', 'Look into it'), agentCall]);
+  source.emit('ready');
+  source.emit('open');
+
+  await askForTranscript(view.element);
+
+  assert.equal(feeds.filter((one) => one.wanted.agent !== undefined).length, 0);
+});
+
+test("A subagent's transcript opened in the copy kept from before goes with the copy, as the session comes or is let go of", async (t) => {
+  serve(t, subagentsListed);
+  const openedInCopy = async () => {
+    const session = await mounted(t, { entries: [prompt('u1', 'Look into it'), agentCall], earlier: 0, lastActivity: undefined, savedAt: 1 });
+    await askForTranscript(session.view.element);
+    const feed = session.feeds.find((one) => one.wanted.agent === 'a1');
+    assert.ok(feed, 'the transcript not opened');
+    return { ...session, feed };
+  };
+  const come = await openedInCopy();
+  const left = await openedInCopy();
+  const inCopy = [come.feed.letGo, left.feed.letGo];
+
+  come.source.emit('open');
+  come.source.emit('entries', [prompt('u1', 'Look into it'), agentCall]);
+  come.source.emit('ready');
+  left.view.dispose();
+
+  assert.deepEqual({ inCopy, after: [come.feed.letGo, left.feed.letGo] }, { inCopy: [false, false], after: [true, true] });
+});
+
+test("A subagent's transcript the viewer does not give is told of in its place", async (t) => {
+  serve(t, {
+    '/api/subagents': () => {
+      throw new Error('out of reach');
+    },
+  });
+  const { view, source } = await mounted(t, undefined);
+  source.emit('open');
+  source.emit('entries', [agentCall]);
+  source.emit('ready');
+
+  const row = await askForTranscript(view.element);
+
+  assert.match(row.querySelector('.notice')?.textContent ?? 'nothing said', /the viewer did not answer/);
+});

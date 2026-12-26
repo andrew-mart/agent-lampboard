@@ -132,3 +132,91 @@ test('tasksView_Should_AskAtOnceWhenTheSessionWrote_OnceMoreIfToldSoMeanwhile', 
 
   assert.deepEqual({ atStart, whileAsking, afterThatAnswer, beforeItsTime, atItsTime: asked }, { atStart: 1, whileAsking: 2, afterThatAnswer: 3, beforeItsTime: 3, atItsTime: 4 });
 });
+
+/** The row of a task, opened. @param {HTMLElement} shown @param {string} title */
+function openRow(shown, title) {
+  const row = [...shown.querySelectorAll('.task-row')].find((one) => one.querySelector('.task-title')?.textContent === title);
+  assert.ok(row instanceof window.HTMLDetailsElement, `no task ${title}`);
+  row.open = true;
+  row.dispatchEvent(new window.Event('toggle'));
+}
+
+// A session rewound before a task was started has the task no longer: its row goes, and what was followed in it — a
+// subagent's transcript, a command's output, one being asked for just then too — with it; the others go on until the
+// list of the tasks itself goes
+test('What a task shows is followed until its row goes, or the view of the tasks', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const flush = () => new Promise((done) => setImmediate(done));
+  const other = { ...routes, id: 'toolu_tests', title: 'Find the tests' };
+  const slow = { ...dev, id: 'toolu_slow', title: 'Build it all' };
+  let listed = [routes, other, dev, slow];
+  let outputs = 0;
+  /** @type {(output: unknown) => void} */
+  let answerSlow = () => undefined;
+  /** @type {Record<string, AbortSignal>} */
+  const followed = {};
+  const view = createTasksView({
+    sessionId: session,
+    load: async (path) => {
+      if (!path.startsWith('/api/tasks/output')) return listed;
+      outputs++;
+      const output = { text: 'ready on :3000\n', from: 0, size: 15 };
+      return path.includes('toolu_slow') ? new Promise((resolve) => (answerSlow = () => resolve(output))) : output;
+    },
+    openSubagent: (toolUseId, _holder, signal) => void (followed[toolUseId] = signal),
+  });
+  await flush();
+  for (const { title } of listed) openRow(view.element, title);
+  await flush();
+  const letGo = () => Object.entries(followed).filter(([, signal]) => signal.aborted).map(([id]) => id);
+  const opened = letGo();
+
+  listed = [other];
+  view.poke();
+  await flush();
+  const rewound = { rows: view.element.querySelectorAll('.task-row').length, letGo: letGo() };
+  const read = outputs;
+  answerSlow(undefined);
+  await flush();
+  t.mock.timers.tick(5000);
+  await flush();
+  const readOn = outputs - read;
+  view.dispose();
+
+  assert.deepEqual({ opened, rewound, readOn, disposed: letGo() }, { opened: [], rewound: { rows: 1, letGo: ['toolu_routes'] }, readOn: 0, disposed: ['toolu_routes', 'toolu_tests'] });
+});
+
+// A row out of its place is taken out of the list and put back, and a browser shows what was scrolled in it from its
+// beginning then; jsdom does not, so the transcripts here do it themselves
+test("What is read in a task's row stays at its place as tasks start and end around it", async () => {
+  window.customElements.define(
+    'read-transcript',
+    class extends window.HTMLElement {
+      disconnectedCallback() {
+        this.scrollTop = 0;
+      }
+    },
+  );
+  /** @param {string} title @param {number} minute @param {string} [state] */
+  const task = (title, minute, state = 'running') => ({ ...routes, id: `toolu_${title}`, title, startedAt: `2026-10-12T10:0${minute}:00.000Z`, state });
+  const [first, second, third] = [task('first', 1), task('second', 2), task('third', 3)];
+  /** @type {object[]} */
+  let listed = [first, second, third];
+  const view = createTasksView({ sessionId: session, load: async () => listed, openSubagent: (_toolUseId, holder) => holder.append(Object.assign(window.document.createElement('read-transcript'), { scrollTop: 600 })) });
+  window.document.body.append(view.element);
+  await settle();
+  for (const { title } of [first, second, third]) openRow(view.element, title);
+  /** @param {object[]} tasks */
+  const listedNow = async (tasks) => {
+    listed = tasks;
+    view.poke();
+    await settle();
+    return [...view.element.querySelectorAll('.task-row')].map((row) => `${row.querySelector('.task-title')?.textContent} ${row.querySelector('read-transcript')?.scrollTop ?? 'closed'}`);
+  };
+
+  const started = await listedNow([first, second, third, task('fourth', 4)]);
+  const ended = await listedNow([first, second, task('third', 3, 'completed'), task('fourth', 4)]);
+  view.dispose();
+
+  assert.deepEqual({ started, ended }, { started: ['fourth closed', 'third 600', 'second 600', 'first 600'], ended: ['fourth closed', 'second 600', 'first 600', 'third 600'] });
+});

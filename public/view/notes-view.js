@@ -8,7 +8,7 @@
 // once ✓ confirms. A note is moved among the others by its grip — one set apart by its whole row (drag-order.js). The
 // notes coming again from the server
 // leave each note still there its editor: what is typed is not taken away; while a note is moved, they wait.
-import { h } from './dom.js';
+import { arrange, h } from './dom.js';
 import { icon } from './icons.js';
 import { noteName } from '../model/notes.js';
 import { allowDragging } from './drag-order.js';
@@ -55,7 +55,7 @@ export function createNotesView({ add, edit, remove, open, setShown, showHistory
       list.replaceChildren(h('div', { className: 'outline-empty', text: "Notes on this project's folder, in markdown: + writes one." }));
       return;
     }
-    placeInOrder(list, items);
+    arrange(list, items);
   };
 
   /**
@@ -145,21 +145,6 @@ export function createNotesView({ add, edit, remove, open, setShown, showHistory
       if (!dragging) draw();
     },
   };
-}
-
-/**
- * The list's children put in the order given: those no longer there taken out first — a row drawn anew is a new one —
- * then each moved only when out of its place: a note being typed in is not taken out of the page, which would take its
- * focus.
- * @param {HTMLElement} list
- * @param {readonly HTMLElement[]} items
- */
-function placeInOrder(list, items) {
-  const kept = new Set(items);
-  for (const child of [...list.children]) if (!(child instanceof window.HTMLElement && kept.has(child))) child.remove();
-  items.forEach((item, at) => {
-    if (list.children[at] !== item) list.insertBefore(item, list.children[at] ?? null);
-  });
 }
 
 /**
