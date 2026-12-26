@@ -38,7 +38,6 @@ import { recall, remember } from './remembered.js';
  *   while it is not drawn, and while its text is edited
  * @property {() => void} remakeEditor — a markdown file being edited made anew in the notes' editor chosen now, its text
  *   kept
- * @property {() => boolean} closeCommit — the commit behind a line put away; whether one was shown
  */
 
 /**
@@ -147,7 +146,7 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
     remember(wrapKey, isWrapped ? 'on' : '');
   });
 
-  const blameBeside = createFileBlame({ body });
+  const blameBeside = createFileBlame({ body }, overlays);
   const pressBlame = (/** @type {boolean} */ on) => {
     blame.setAttribute('aria-pressed', String(on));
     blame.title = on ? 'Hide who last changed each line' : 'Blame: who last changed each line';
@@ -419,7 +418,6 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
     },
     reader: () => ({ place: drawing.place?.(), isEdited }),
     remakeEditor: () => void editor.remake(),
-    closeCommit: blameBeside.closeCommit,
   };
 }
 

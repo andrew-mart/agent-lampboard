@@ -6,6 +6,8 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 // DOMPurify and the icons look for the DOM as their modules load: it is set up first
 Object.assign(globalThis, { window, document: window.document, NodeFilter: window.NodeFilter, Text: window.Text });
 const { createNotePanel } = await import('../public/view/note-panel.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const page = pageAround(window);
 const { icon } = await import('../public/view/icons.js');
 
 /** @typedef {import('../public/model/notes.js').Note} Note */
@@ -92,7 +94,7 @@ function noteOpen() {
       editor.save = save;
       return editor;
     },
-  });
+  }, page.overlays);
   // its buttons in the side panel's head, above it
   window.document.body.replaceChildren(panel.actions, panel.element);
   /** @param {string} selector */
@@ -267,7 +269,23 @@ test('notePanel_Should_SaveNoteToFile_ReplacingOneThereOnlyWhenTold', async () =
   );
 });
 
-// The bin — not the panel's × — asks first: ✕ keeps the note, ✓ removes it
+test('The path to save the note to is put away by its cross, or by its button again', () => {
+  const { asked, element } = noteOpen();
+  const button = element('.note-to-file');
+  const now = () => ({ open: element('.note-file').closest('[hidden]') === null, told: button.getAttribute('aria-expanded') });
+
+  page.press(button);
+  const opened = now();
+  page.press(element('.note-file-cancel'));
+  const crossed = now();
+  page.press(button);
+  page.press(button);
+
+  const away = { open: false, told: 'false' };
+  assert.deepEqual({ opened, crossed, pressedAgain: now(), asked }, { opened: { open: true, told: 'true' }, crossed: away, pressedAgain: away, asked: [] });
+});
+
+// The bin — not the panel's × — asks first: ✕ keeps the note, ✓ removes it, and either way there is nothing more to ask
 test('notePanel_Should_RemoveNoteOnceConfirmed', () => {
   const { asked, element } = noteOpen();
   const bin = element('.note-panel-remove').innerHTML === icon('trash').outerHTML;
@@ -277,7 +295,7 @@ test('notePanel_Should_RemoveNoteOnceConfirmed', () => {
   element('.note-panel-remove').click();
   element('.note-confirm-remove').click();
 
-  assert.deepEqual({ bin, asked }, { bin: true, asked: [['remove', 'n3']] });
+  assert.deepEqual({ bin, asked, asks: window.document.querySelector('.note-confirm-remove') }, { bin: true, asked: [['remove', 'n3']], asks: null });
 });
 
 // A note goes to another desk from its buttons: the desks around but the session's listed under its name, the one
@@ -309,3 +327,37 @@ test('notePanel_Should_MoveNoteToAnotherDesk_PickedAmongThoseAround', async () =
     },
   );
 });
+
+// What a button of the note opens — the file to save it to, the desks to move it to, the question whether to remove it —
+// Escape closes alone, wherever the focus is: the note stays open in the panel, which the page would put away. A press
+// elsewhere, in the note's text, leaves it
+for (const [what, button, inIt, told] of /** @type {const} */ ([
+  ['the file to save the note to', '.note-to-file', '.note-file-path', 'true'],
+  ['the desks to move the note to', '.note-to-desk', '.note-desk-row', 'true'],
+  // the question takes the place of its button
+  ['the question whether to remove the note', '.note-panel-remove', '.note-confirm-remove', undefined],
+])) {
+  test(`Escape closes ${what} and leaves the note open`, () => {
+    const { asked, element, editor } = noteOpen();
+    const before = page.agentStopped();
+    const isOpen = () => {
+      const found = window.document.querySelector(inIt);
+      return found !== null && found.closest('[hidden]') === null;
+    };
+
+    page.press(element(button));
+    const expanded = window.document.querySelector(button)?.getAttribute('aria-expanded');
+    page.press(editor.element);
+    const pressedElsewhere = isOpen();
+    page.escape(window.document.body);
+    const onPage = isOpen();
+    page.press(element(button));
+    element(inIt).focus();
+    page.escape();
+
+    assert.deepEqual(
+      { expanded, pressedElsewhere, onPage, inIt: isOpen(), focus: window.document.activeElement === element(button), leftToPage: page.agentStopped() - before, asked },
+      { expanded: told, pressedElsewhere: true, onPage: false, inIt: false, focus: true, leftToPage: 0, asked: [] },
+    );
+  });
+}

@@ -29,9 +29,10 @@ const maxOffers = 30;
  *   in the list, a blank name giving back its own; move: a pin let go at another place — between the pins as listed,
  *   0 before the first; iconOf: a file's icon; startPath: where the path to pin starts — the
  *   session's project folder, ending with its separator; none while the session's folder is not known
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, show: (pins: SessionPins) => void }} — show: the pins as they stand now
  */
-export function createPinsView({ open, openFolder, unpin, pinPath, rename, move, pathsOnDisk, iconOf, startPath }) {
+export function createPinsView({ open, openFolder, unpin, pinPath, rename, move, pathsOnDisk, iconOf, startPath }, overlays) {
   const count = h('span', { className: 'outline-count' });
   const adding = h('button', { className: 'icon-button pins-add', title: 'Pin a file or folder by its path', attrs: { type: 'button', 'aria-label': 'Pin a file or folder by its path' } }, [icon('plus')]);
   const asking = h('div', { className: 'pins-asking', attrs: { hidden: '' } });
@@ -90,19 +91,11 @@ export function createPinsView({ open, openFolder, unpin, pinPath, rename, move,
       if (outcome === 'pinned') close();
       else told.textContent = pinRefusals[outcome];
     };
-    const close = () => {
-      asking.hidden = true;
-      asking.replaceChildren();
-    };
+    const close = () => overlays.close(asking);
     field.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        void pinTo('folder');
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-      }
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      void pinTo('folder');
     });
     leaving.addEventListener('click', close);
     // the path starts at the session's project folder, what is in it offered at once
@@ -111,8 +104,8 @@ export function createPinsView({ open, openFolder, unpin, pinPath, rename, move,
       field.value = start;
       lookOnDisk();
     }
-    asking.hidden = false;
     asking.replaceChildren(h('div', { className: 'pins-path-row' }, [field, leaving]), offers, h('div', { className: 'pins-choice' }, [toward('folder', 'To the desk', "Pin it on the session's desk: every session at the desk shows it (Enter)"), toward('session', 'To this session', 'Pin it beside this session alone')]), told);
+    overlays.open(asking, { opener: adding, closesOn: 'escape', onClose: () => asking.replaceChildren() });
     field.focus();
     // typed on after the folder
     field.setSelectionRange(field.value.length, field.value.length);
@@ -129,30 +122,30 @@ export function createPinsView({ open, openFolder, unpin, pinPath, rename, move,
     const field = h('input', { className: 'pin-name-field', attrs: { type: 'text', placeholder: fileName, 'aria-label': `A name for ${fileName} in the list`, autocomplete: 'off', spellcheck: 'false' } });
     field.value = name ?? '';
     let over = false;
+    const leave = () => overlays.close(row);
     const keep = () => {
       if (over) return;
-      over = true;
       if (field.value.trim() !== (name ?? '')) rename(path, field.value);
-      naming = false;
-      draw();
-    };
-    const leave = () => {
-      over = true;
-      naming = false;
-      draw();
+      leave();
     };
     field.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        keep();
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        leave();
-      }
+      if (event.key !== 'Enter') return;
+      event.preventDefault();
+      keep();
     });
     field.addEventListener('blur', keep);
     row.replaceChildren(field, ...keepOrLeave({ keep, leave, keepTitle: 'Keep the name (Enter)', leaveTitle: 'Leave it as it was (Esc)' }));
+    const pencilAnew = () => [...list.querySelectorAll('.pin-row')].find((one) => one.getAttribute('data-path') === path)?.querySelector('.pin-rename');
+    overlays.open(row, {
+      closesOn: 'escape',
+      onClose: () => {
+        // the field loses the focus as its row is drawn anew: that keeps nothing more
+        over = true;
+        naming = false;
+        draw();
+      },
+      openerAnew: pencilAnew,
+    });
     field.focus();
   };
 

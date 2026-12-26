@@ -39,7 +39,6 @@ import { createShownFile } from './shown-file.js';
  * @property {() => void} notesEditorChanged — the notes' editor chosen anew, here or elsewhere: a markdown file being
  *   edited is made anew in it, its text kept
  * @property {() => void} close — put away, its documents kept
- * @property {() => void} escape — Escape pressed: what came last put away — the commit behind a line, or the panel
  * @property {() => boolean} isOpen
  * @property {() => boolean} reopen — the document shown last shown again after the panel was put away, a phone's second
  *   swipe from the right edge; whether there was one
@@ -494,9 +493,6 @@ export function createFilePanel(parts, overlays) {
     pinsChanged: () => pin.refresh(),
     notesEditorChanged: file.remakeEditor,
     close: () => trail.putAway(),
-    escape() {
-      if (!file.closeCommit()) api.close();
-    },
     isOpen: () => trail.now().shown !== undefined,
     reopen() {
       const [latest] = trail.docs();

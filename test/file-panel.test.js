@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 
@@ -16,6 +16,8 @@ window.Element.prototype.scrollIntoView = noScroll;
 const { createFilePanel } = await import('../public/view/file-panel.js');
 const { pageAround } = await import('../test-support/around-view.js');
 const around = pageAround(window);
+// what a test before left open goes with its panel
+beforeEach(() => window.document.body.replaceChildren());
 const { icon } = await import('../public/view/icons.js');
 const { lookUpName } = await import('../public/model/name-lookup.js');
 const { nameAt } = await import('../public/model/code-name.js');
@@ -638,6 +640,24 @@ test('filePanel_Should_ShowCommitBehindLines_WhenTheyArePressed_AndPutItAwayOnTh
   });
 });
 
+test('The commit behind lines goes with their file', async (t) => {
+  serveBlamed({ 'D:/dev/x/cart.js': { content: 'one\n', runs: [{ line: 1, count: 1, commit: rounding.sha }] }, 'D:/dev/x/tax.js': { content: 'two\n', runs: [] } }, { [rounding.sha]: { message: 'Round the total', rows: [] } });
+  const { panel, files, open } = filePanel();
+  t.after(files.close);
+  open('D:/dev/x/cart.js');
+  await settled();
+  blameButton(panel).click();
+  await settled();
+  pressLinesOf(panel, 'Ben');
+  await settled();
+  const shown = shownCommit(panel)?.subject;
+
+  open('D:/dev/x/tax.js');
+  await settled();
+
+  assert.deepEqual([shown, shownCommit(panel)], ['Round the total', undefined]);
+});
+
 // The commit takes the panel's bottom, where the lines pressed may be: they are brought back in sight once it is drawn
 test('filePanel_Should_KeepLinesPressedInSight_WhenCommitComesUnderThem', async (t) => {
   serveBlamed({ 'D:/dev/x/cart.js': { content: 'one\ntwo\n', runs: [{ line: 1, count: 1, commit: adding.sha }, { line: 2, count: 1, commit: rounding.sha }] } }, { [rounding.sha]: { message: 'Round the total', rows: [] } });
@@ -657,24 +677,32 @@ test('filePanel_Should_KeepLinesPressedInSight_WhenCommitComesUnderThem', async 
   assert.deepEqual(shownAgain, ['Ben, the commit under them: Round the total']);
 });
 
-// Escape takes away what came last: the commit under the code first, then the panel
-test('filePanel_Should_PutAwayCommitFirst_ThenPanel_OnEscape', async () => {
+// Escape puts the commit under the code away and leaves the file open: the page, which would close the panel, has something
+// to do only at the next one. A press elsewhere — on the code the commit is about — leaves the commit
+test('filePanel_Should_PutAwayCommitAlone_OnEscape', async (t) => {
   serveBlamed({ 'D:/dev/x/cart.js': { content: 'one\n', runs: [{ line: 1, count: 1, commit: rounding.sha }] } }, { [rounding.sha]: { message: 'Round the total', rows: [] } });
   const { panel, files, open } = filePanel();
+  t.after(files.close);
   open('D:/dev/x/cart.js');
   await settled();
   blameButton(panel).click();
   await settled();
   pressLinesOf(panel, 'Ben');
   await settled();
-  const now = () => ({ commit: shownCommit(panel)?.subject, panel: files.isOpen() });
-  const before = now();
+  const before = around.agentStopped();
+  const now = () => ({ commit: shownCommit(panel)?.subject, lit: panel.querySelector('.blame-run.chosen') !== null, panel: files.isOpen(), leftToPage: around.agentStopped() - before });
 
-  files.escape();
+  around.press(panel.querySelector('.fv-code'));
+  const pressedElsewhere = now();
+  around.escape(window.document.body);
   const once = now();
-  files.escape();
+  around.escape(window.document.body);
 
-  assert.deepEqual({ before, once, twice: now() }, { before: { commit: 'Round the total', panel: true }, once: { commit: undefined, panel: true }, twice: { commit: undefined, panel: false } });
+  const shown = { commit: 'Round the total', lit: true, panel: true, leftToPage: 0 };
+  assert.deepEqual(
+    { pressedElsewhere, once, twice: now() },
+    { pressedElsewhere: shown, once: { ...shown, commit: undefined, lit: false }, twice: { ...shown, commit: undefined, lit: false, leftToPage: 1 } },
+  );
 });
 
 // git takes seconds over a long history: the column is there meanwhile, saying so — a quick answer comes without it

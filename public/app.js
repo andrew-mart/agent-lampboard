@@ -380,7 +380,7 @@ document.addEventListener('keydown', (event) => {
   // stops Claude, as in its terminal; a field of its own keeps its Esc
   if (event.key === 'Escape' && !overlays.handleEscape(event)) {
     if (drawers.isOpen()) drawers.close();
-    else if (filePanel.isOpen()) filePanel.escape();
+    else if (filePanel.isOpen()) filePanel.close();
     else if (!(event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]') !== null)) page.stop();
   }
   if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
@@ -1489,7 +1489,7 @@ function createPage() {
           },
         },
         editorOf: noteEditorOf('panel'),
-      });
+      }, overlays);
       noteShown = panel;
       drawers.close();
       filePanel.showNote({ ...panel, id: noteId, session: id });
@@ -1552,7 +1552,7 @@ function createPage() {
         drawers.close();
         filePanel.showNotesHistory(history);
       },
-    });
+    }, overlays);
     const notes = createNotesStore(id, (list) => {
       notesNow = list;
       // a note kept in the dock from before a reload, its session opened for it: shown once the notes are read
@@ -1588,7 +1588,7 @@ function createPage() {
         const where = deskNow.current === undefined ? folder() : deskNow.current.folder;
         return where === undefined ? undefined : `${where.replace(/[\\/]+$/, '')}${pathSeparator}`;
       },
-    });
+    }, overlays);
     const pins = createPinsStore(id, (now) => {
       pinsView.show(now);
       filePanel.pinsChanged();

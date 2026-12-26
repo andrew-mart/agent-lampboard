@@ -17,19 +17,17 @@ import { languageOfPath } from './markdown.js';
 const drawnRows = 3000;
 
 /**
- * @param {{ onClose: () => void }} parts — onClose: its × pressed
+ * @param {{ onClosed: () => void }} parts — onClosed: the commit was put away
+ * @param {import('./overlays.js').Overlays} overlays
  */
-export function createBlameCard({ onClose }) {
+export function createBlameCard({ onClosed }, overlays) {
   const element = h('section', { className: 'blame-card', attrs: { 'aria-label': 'Commit', hidden: '' } });
   /** What it was asked to show last: the answer about a commit shown before is not put under this one. */
   let asked = 0;
+  const hide = () => overlays.close(element);
   return {
     element,
-    hide() {
-      asked++;
-      element.hidden = true;
-      element.replaceChildren();
-    },
+    hide,
     /**
      * @param {string} path — of the file shown
      * @param {BlamedCommit} commit
@@ -39,8 +37,16 @@ export function createBlameCard({ onClose }) {
       // what the blame told, at once; the whole message and the diff once they come
       const rest = h('div', { className: 'blame-card-rest', attrs: { hidden: '' } });
       const change = h('div', { className: 'blame-card-change' }, [message('Loading…')]);
-      element.replaceChildren(head(commit, onClose), h('div', { className: 'blame-card-body' }, [h('div', { className: 'blame-card-subject', text: commit.subject }), rest, change]));
-      element.hidden = false;
+      element.replaceChildren(head(commit, hide), h('div', { className: 'blame-card-body' }, [h('div', { className: 'blame-card-subject', text: commit.subject }), rest, change]));
+      overlays.open(element, {
+        // it is read with the code over it
+        closesOn: 'escape',
+        onClose: () => {
+          asked++;
+          element.replaceChildren();
+          onClosed();
+        },
+      });
       const told = await readCommit(path, commit);
       if (now !== asked) return;
       if (told?.ok !== true) {
