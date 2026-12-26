@@ -82,7 +82,7 @@ import { createShownFile } from './shown-file.js';
  */
 
 /**
- * @typedef {{ root: string, view: ReturnType<typeof createProjectView> }} ProjectFiles
+ * @typedef {{ key: string, view: ReturnType<typeof createProjectView> }} ProjectFiles
  * @typedef {import('./panel-trail.js').Step<Listing>} Step
  * @typedef {import('./panel-trail.js').ListStep<Listing>} ListStep
  * @typedef {import('./panel-trail.js').ReadingPlace} ReadingPlace
@@ -107,6 +107,11 @@ function wayBackTo(step) {
   if (step.kind === 'file') return { label: `← ${docName(step)}`, title: `Back to ${step.target.path}` };
   const { name, back } = step.list;
   return back ?? { label: `← ${name()}`, title: `Back to ${name()}` };
+}
+
+/** What tells a project from another: its folder, and how its files are listed. @param {ProjectSource} source */
+function keyOf({ root, key = '' }) {
+  return `${key}:${root}`;
 }
 
 /** Why a name was not looked up. */
@@ -252,7 +257,7 @@ export function createFilePanel(parts) {
     },
     changed: () => draw(),
   });
-  /** The project's files shown last: shown again as they were left for a project of the same folder. */
+  /** The project's files shown last: shown again as they were left for the same project. */
   /** @type {ProjectFiles | undefined} */
   let projectShown;
 
@@ -395,13 +400,14 @@ export function createFilePanel(parts) {
    * @returns {ProjectFiles}
    */
   const projectFiles = (source) => {
-    if (projectShown?.root === source.root) return projectShown;
+    const key = keyOf(source);
+    if (projectShown?.key === key) return projectShown;
     const view = createProjectView({ ...source, openFile: openFromList, iconOf, order: folderOrder }, () => {
       // the pin over the tree pins what is chosen in it
       const { shown } = trail.now();
       if (shown?.kind === 'list' && shown.list.element === view.element) drawPinOf(shown.list);
     });
-    return { root: source.root, view };
+    return { key, view };
   };
   /** @param {ProjectFiles} files @param {string} [backTitle] @returns {Listing} */
   const filesListing = (files, backTitle = "Back to the project's files") => {
@@ -457,7 +463,7 @@ export function createFilePanel(parts) {
       trail.jump({ kind: 'file', target: { path, line: only.line, endLine: undefined } }, place.line);
       return;
     }
-    const isKnown = projectShown?.root === source.root;
+    const isKnown = projectShown?.key === keyOf(source);
     const files = projectFiles(source);
     // a project shown before keeps its tree; a new one reads it
     if (!isKnown) void files.view.reload();

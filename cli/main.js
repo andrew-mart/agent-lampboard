@@ -58,6 +58,8 @@ Usage: agent-lampboard [options]
                         roslyn-language-server --prerelease", then roslyn-language-server here.
                         It reads a solution as a build does, running what its project files say, and
                         so only where a session has worked. TypeScript and JavaScript need no option
+      --browse <folder> open any file or folder in this one by its path, from a button over the
+                        session list; nothing outside it opens there (repeat for more folders)
       --install-shortcut  create a desktop shortcut that starts the viewer (Windows);
                         add --start-menu to put it into the Start menu instead
   -h, --help            show this help
@@ -122,7 +124,7 @@ async function serveHere(command, about, power) {
     return 0;
   }
   if (found.kind === 'other') return portTaken(command.port);
-  const server = await serve({ port: command.port, about, power, palette: command.palette, publicAddresses: command.publicAddresses, herdr: command.herdr, claudeCommand: command.claudeCommand, claudeGptCommand: command.claudeGptCommand, chatgptUsageFile: command.chatgptUsageFile, codexCommand: command.codexCommand, agyCommand: command.agyCommand, restartEnv: command.restartEnv, editor: command.editor?.command, vscode: command.vscode, csharpServer: command.csharpServer });
+  const server = await serve({ port: command.port, about, power, palette: command.palette, publicAddresses: command.publicAddresses, herdr: command.herdr, claudeCommand: command.claudeCommand, claudeGptCommand: command.claudeGptCommand, chatgptUsageFile: command.chatgptUsageFile, codexCommand: command.codexCommand, agyCommand: command.agyCommand, restartEnv: command.restartEnv, editor: command.editor?.command, vscode: command.vscode, csharpServer: command.csharpServer, browse: command.browse });
   if (command.open) openBrowser(server.url);
   console.log('Press Ctrl+C to stop.');
   const shutdown = () => {
@@ -148,7 +150,7 @@ async function startInBackground(command, entry = binPath) {
     await mkdir(stateDir, { recursive: true });
     const log = await open(logFile, 'a');
     const publicUrls = command.publicAddresses.flatMap((publicAddress) => ['--public-url', publicAddress.origin]);
-    const child = spawn(process.execPath, [entry, '--port', String(command.port), '--palette', command.palette, ...publicUrls, ...(command.herdr === 'off' ? ['--no-herdr'] : []), '--claude-command', command.claudeCommand, ...(command.claudeGptCommand === undefined ? [] : ['--claude-gpt-command', command.claudeGptCommand]), '--codex-command', command.codexCommand, '--agy-command', command.agyCommand, ...command.restartEnv.flatMap(({ name, value }) => ['--restart-env', `${name}=${value}`]), ...(command.chatgptUsageFile === undefined ? [] : ['--chatgpt-usage-file', command.chatgptUsageFile]), ...(command.editor === undefined ? [] : ['--editor-command', command.editor.text]), ...(command.vscode === undefined ? [] : ['--vscode', command.vscode]), ...(command.csharpServer === undefined ? [] : ['--csharp-server', command.csharpServer]), '--no-open'], {
+    const child = spawn(process.execPath, [entry, '--port', String(command.port), '--palette', command.palette, ...publicUrls, ...(command.herdr === 'off' ? ['--no-herdr'] : []), '--claude-command', command.claudeCommand, ...(command.claudeGptCommand === undefined ? [] : ['--claude-gpt-command', command.claudeGptCommand]), '--codex-command', command.codexCommand, '--agy-command', command.agyCommand, ...command.restartEnv.flatMap(({ name, value }) => ['--restart-env', `${name}=${value}`]), ...(command.chatgptUsageFile === undefined ? [] : ['--chatgpt-usage-file', command.chatgptUsageFile]), ...(command.editor === undefined ? [] : ['--editor-command', command.editor.text]), ...(command.vscode === undefined ? [] : ['--vscode', command.vscode]), ...(command.csharpServer === undefined ? [] : ['--csharp-server', command.csharpServer]), ...command.browse.flatMap((folder) => ['--browse', folder]), '--no-open'], {
       cwd: homedir(),
       detached: true,
       windowsHide: true,

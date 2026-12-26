@@ -11,8 +11,8 @@ import { count, isRecord, text } from './narrow.js';
  * @typedef {'not-absolute' | 'not-found' | 'not-a-folder'} FolderRefusal
  * @typedef {'name' | 'modified'} FolderOrder — how a folder's folders, then its files, are listed: by name, as a person
  *   sorts them, or by date modified, the latest first
- * @typedef {{ ok: true, path: string, entries: FolderEntry[], more: boolean } | { ok: false, error: FolderRefusal }} FolderListing
- *   — more: the folder holds more than came
+ * @typedef {{ ok: true, path: string, entries: FolderEntry[], more: boolean } | { ok: false, error: FolderRefusal | import('./browse.js').BrowseRefusal }} FolderListing
+ *   — more: the folder holds more than came; the last refusals are of a folder opened by its path
  * @typedef {{ ok: true } | { ok: false, error: 'exists', name: string } | { ok: false, error: 'too-large' | 'bad-name' | 'failed' }} UploadOutcome
  *   — a file uploaded into a folder: exists — one by its name is there, kept, name: the one it is there by, which may
  *   differ in case; failed — anything else the viewer did not do
