@@ -329,6 +329,27 @@ test('A note the viewer does not move stays on its desk, and says so', async (t)
   assert.deepEqual(desk(page).notes, ['Ask Ben about the clock', 'Freeze on Friday']);
 });
 
+test('A note moved to another desk, the answer lost under way, leaves its panel; one that did not go stays, and says so', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  const shows = () => [desk(page).notes, page.texts('.panel-name'), page.texts('.note-desk-told')];
+  const move = async () => {
+    await page.press('Move the note to another desk');
+    await page.press('/home/ann/.desks/Ideas.json', { in: '.note-desks' });
+    await page.passes(21_000);
+  };
+  page.viewer.answers('POST /api/notes/move', undefined, { times: 1 });
+  page.viewer.hold('POST /api/notes/move');
+  await page.press('Freeze on Friday');
+
+  await move();
+  const stays = shows();
+  await page.press('Move the note to another desk');
+  await move();
+
+  assert.deepEqual(stays, [['Ask Ben about the clock', 'Freeze on Friday'], ['Freeze on Friday'], ['The viewer did not answer.']]);
+  assert.deepEqual(shows(), [['Ask Ben about the clock'], [], []]);
+});
+
 test('A change of the notes is undone from their history', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.press('Freeze on Friday');

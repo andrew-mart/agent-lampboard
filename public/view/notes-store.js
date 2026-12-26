@@ -5,13 +5,15 @@
 import { newId } from '../model/new-id.js';
 import { changeNotes, parseNotes, withName } from '../model/notes.js';
 import { parseSteps, undoStep } from '../model/notes-history.js';
-import { askViewer, refusalIn, tellViewer } from './ask-viewer.js';
+import { answerMs, askViewer, refusalIn, tellViewer } from './ask-viewer.js';
 import { createViewerStore } from './viewer-store.js';
 
 /**
  * @typedef {import('../model/notes.js').Note} Note
  * @typedef {import('../model/notes.js').NoteChange} NoteChange
  * @typedef {import('../model/notes-history.js').NoteStep} NoteStep
+ * @typedef {'moved' | 'refused' | 'no-answer'} NoteMoved — what came of putting a note on another desk; no-answer: it may
+ *   have been moved all the same
  */
 
 /**
@@ -75,16 +77,17 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
       void change({ action: 'move', id, ...(before === undefined ? {} : { before }) });
     },
     /**
-     * A note put on another desk, gone from this one.
+     * A note put on another desk, gone from this one: the notes are read again whatever came of it.
      * @param {string} id @param {string} desk — the other one's file
-     * @returns {Promise<boolean>} — whether the viewer moved it
+     * @returns {Promise<NoteMoved>}
      */
     async toDesk(id, desk) {
       // with the last words written in it
-      if (!(await notes.flush())) return false;
-      const isMoved = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, to: desk })) === undefined;
-      if (isMoved) notes.reload();
-      return isMoved;
+      if (!(await notes.flush())) return 'no-answer';
+      const error = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, to: desk }, { withinMs: answerMs }));
+      notes.reload();
+      if (error === undefined) return 'moved';
+      return error === 'no-answer' ? error : 'refused';
     },
     /** A step of the history undone: its note as it was before it. @param {NoteStep} step */
     undo(step) {

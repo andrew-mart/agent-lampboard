@@ -128,6 +128,28 @@ test('notesStore_Should_RenameNote_KeepingItsTextAsItStands', async (t) => {
   assert.deepEqual(viewer.waiting(), []);
 });
 
+for (const [how, answer, outcome] of /** @type {const} */ ([
+  ['moved', { json: [], status: 200 }, 'moved'],
+  ['not moved, its desk gone', { json: { ok: false, error: 'no-desk' }, status: 404 }, 'refused'],
+  // it may have been moved all the same
+  ['not known to be moved, no answer coming', undefined, 'no-answer'],
+])) {
+  test(`A note put on another desk is ${how}: the notes are read again whatever came of it`, async (t) => {
+    const { store, shown, viewer } = await storeOver(t, [note('# Plan', '1')]);
+
+    const moving = store.toDesk('1', '/home/ann/.desks/Ideas.json');
+    await new Promise((done) => setImmediate(done));
+    const asked = viewer.next('POST /api/notes/move');
+    if (answer === undefined) t.mock.timers.tick(21_000);
+    else await asked.answer(answer.json, answer.status);
+    const came = await moving;
+    await viewer.next('GET /api/notes').answer([note('# Ideas', '2')]);
+
+    assert.deepEqual([asked.body, came], [{ session: 's1', id: '1', to: '/home/ann/.desks/Ideas.json' }, outcome]);
+    assert.deepEqual(shown.at(-1), ['# Ideas']);
+  });
+}
+
 test('A note is put on another desk only once the viewer has what was written in it', async (t) => {
   const { store, viewer, nextChange } = await storeOver(t, [note('# Plan', '1')]);
   store.edit('1', '# Plan\n- more');
@@ -138,5 +160,5 @@ test('A note is put on another desk only once the viewer has what was written in
   await nextChange();
   await viewer.next('POST /api/notes/move').answer([]);
 
-  assert.deepEqual([meanwhile, await moving], [['POST /api/notes'], true]);
+  assert.deepEqual([meanwhile, await moving], [['POST /api/notes'], 'moved']);
 });
