@@ -4,10 +4,9 @@ import { viewerBackEvent } from '../public/view/ask-viewer.js';
 import { createViewerStore } from '../public/view/viewer-store.js';
 import { createViewerByHand, openBarePage } from '../test-support/viewer-by-hand.js';
 
-/** The list a store keeps here: words, a change adding one. */
+/** The lists the stores keep here: words, a change adding one. */
 const words = {
   address: '/api/words',
-  session: 's1',
   /** @param {unknown} answer @returns {readonly string[]} */
   parse: (answer) => (Array.isArray(answer) ? answer.filter((one) => typeof one === 'string') : []),
   /** @param {readonly string[]} list @param {{ add: string }} change */
@@ -15,13 +14,14 @@ const words = {
 };
 
 /**
- * A store just opened, its first reading not answered yet, and the lists it showed, each time.
+ * A store just opened, its first reading not answered yet, and the lists it showed, each time. Each test has a session of its
+ * own, named as the test is: a change one leaves unanswered waits for the next store of the same session.
  * @param {import('node:test').TestContext} t
  */
 function storeOpened(t) {
   openBarePage(t);
   const viewer = createViewerByHand();
-  const store = createViewerStore(words);
+  const store = createViewerStore({ ...words, session: t.name });
   /** @type {(readonly string[])[]} */
   const shown = [];
   store.onChange((list) => void shown.push(list));
@@ -40,7 +40,7 @@ test('A list is empty until the viewer tells it', async (t) => {
 
   await first.answer(['A', 'B']);
 
-  assert.deepEqual(first.query, { session: 's1' });
+  assert.deepEqual(first.query, { session: t.name });
   assert.deepEqual([before, store.now(), shown], [[], ['A', 'B'], [['A', 'B']]]);
 });
 
@@ -52,7 +52,7 @@ test('A change shows at once and is told to the viewer, whose list then takes th
   const [told, atOnce] = [change(), store.now()];
   await told.answer(['A', 'added elsewhere', 'B']);
 
-  assert.deepEqual(told.body, { session: 's1', change: { add: 'B' } });
+  assert.deepEqual(told.body, { session: t.name, change: { add: 'B' } });
   assert.deepEqual([atOnce, store.now()], [['A', 'B'], ['A', 'added elsewhere', 'B']]);
   assert.deepEqual(await making, { ok: true });
 });
@@ -150,7 +150,7 @@ test('A list let go of with a change still waiting shows it when it is opened ag
   await change().fail();
 
   store.dispose();
-  const again = createViewerStore(words);
+  const again = createViewerStore({ ...words, session: t.name });
   const atOnce = again.now();
   /** @type {(readonly string[])[]} */
   const shown = [];
@@ -168,7 +168,7 @@ test('A change made through a list let go of is told, and shows as the list is o
   store.dispose();
 
   void store.change({ add: 'B' });
-  const again = createViewerStore(words);
+  const again = createViewerStore({ ...words, session: t.name });
   const atOnce = again.now();
   await change().answer(['A', 'B', 'added elsewhere']);
 
@@ -191,6 +191,40 @@ test('A list let go of for good tells what still waits, and then asks for nothin
 
   assert.deepEqual(viewer.waiting(), []);
   assert.deepEqual(shown, [['A'], ['A', 'B'], ['A', 'B', 'C']]);
+});
+
+test('The browser is to ask before the page is closed as long as the viewer has not all that was changed', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer([]);
+  /** Whether it asks, the page being closed now. */
+  const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const before = asks();
+
+  void store.change({ add: 'A' });
+  void store.change({ add: 'B' });
+  const waiting = asks();
+  await change().fail();
+  store.dispose();
+  const letGo = asks();
+  t.mock.timers.tick(2000);
+  await change().answer(['A']);
+  const answeredOne = asks();
+  await change().answer(['A', 'B']);
+
+  assert.deepEqual([before, waiting, letGo, answeredOne, asks()], [false, true, true, true, false]);
+});
+
+test('One list told, the browser asks all the same for another that waits', async (t) => {
+  const { viewer, store, change } = storeOpened(t);
+  const other = createViewerStore({ ...words, address: '/api/names', session: t.name });
+  void store.change({ add: 'A' });
+  void other.change({ add: 'Ann' });
+
+  await change().answer(['A']);
+  const isAsked = !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  await viewer.next('POST /api/names').answer(['Ann']);
+
+  assert.deepEqual([isAsked, window.dispatchEvent(new Event('beforeunload', { cancelable: true }))], [true, true]);
 });
 
 // Another desk is not taken up, nor a note moved there, before the viewer has what was changed at this one
@@ -230,15 +264,15 @@ test('A list whose answer never comes is given up after a while too', (t) => {
 test('A change the page cannot make by itself shows once the viewer has made it', async (t) => {
   openBarePage(t);
   const viewer = createViewerByHand();
-  const { address, session, parse } = words;
-  const store = createViewerStore({ address, session, parse, body: (/** @type {{ sort: string }} */ order) => order });
+  const { address, parse } = words;
+  const store = createViewerStore({ address, session: t.name, parse, body: (/** @type {{ sort: string }} */ order) => order });
   await viewer.next('GET /api/words').answer(['B', 'A']);
 
   void store.change({ sort: 'by name' });
   const [told, meanwhile] = [viewer.next('POST /api/words'), store.now()];
   await told.answer(['A', 'B']);
 
-  assert.deepEqual(told.body, { session: 's1', sort: 'by name' });
+  assert.deepEqual(told.body, { session: t.name, sort: 'by name' });
   assert.deepEqual([meanwhile, store.now()], [['B', 'A'], ['A', 'B']]);
 });
 

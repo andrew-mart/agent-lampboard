@@ -14,7 +14,8 @@ async function storeOver(t, notes, onDeskWrite = () => {}) {
   const viewer = createViewerByHand();
   /** @type {string[][]} */
   const shown = [];
-  const store = createNotesStore('s1', (notes) => shown.push(notes.map((note) => note.text)), onDeskWrite);
+  // a session of its own: a change a test leaves unanswered waits for the next store of the same one
+  const store = createNotesStore(t.name, (notes) => shown.push(notes.map((note) => note.text)), onDeskWrite);
   await viewer.next('GET /api/notes').answer(notes);
   let kept = notes;
   /** What the viewer is told next, made and answered. */
@@ -165,7 +166,7 @@ for (const [how, answer, outcome] of /** @type {const} */ ([
     const came = await moving;
     await viewer.next('GET /api/notes').answer([note('# Ideas', '2')]);
 
-    assert.deepEqual([asked.body, came], [{ session: 's1', id: '1', to: '/home/ann/.desks/Ideas.json' }, outcome]);
+    assert.deepEqual([asked.body, came], [{ session: t.name, id: '1', to: '/home/ann/.desks/Ideas.json' }, outcome]);
     assert.deepEqual(shown.at(-1), ['# Ideas']);
   });
 }

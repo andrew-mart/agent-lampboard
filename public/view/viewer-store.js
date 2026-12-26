@@ -46,10 +46,11 @@ import { createRetry } from './retry.js';
  */
 
 /**
- * What was let go of with a change the viewer had not answered, by its address and session.
+ * What the viewer does not have all the changes of yet, by its address and session: a store made anew for the same goes on
+ * with it.
  * @type {Map<string, unknown>}
  */
-const unfinished = new Map();
+const untold = new Map();
 
 /**
  * @template Value, Change
@@ -59,31 +60,31 @@ const unfinished = new Map();
 export function createViewerStore({ address, session, body = (change) => ({ change }), ...kind }) {
   const key = `${address} ${session}`;
   // of one kind with this: what the viewer keeps at an address is changed by one module alone
-  const left = /** @type {SharedValue<Value, Change> | undefined} */ (unfinished.get(key));
-  unfinished.delete(key);
+  const left = /** @type {SharedValue<Value, Change> | undefined} */ (untold.get(key));
+  /** The browser asks its user before it closes the page. @param {Event} event */
+  const askBeforeClosing = (event) => event.preventDefault();
+  /** @type {SharedValue<Value, Change>} */
   const shared = left ?? createSharedValue({
     ...kind,
     ask: () => askViewer(address, { session }, { withinMs: answerMs }),
     tell: (change, id) => tellViewer(address, { session, ...body(change) }, { withinMs: answerMs, changeId: id }),
-    onToldAll: () => void unfinished.delete(key),
+    onWaiting() {
+      untold.set(key, shared);
+      window.addEventListener('beforeunload', askBeforeClosing);
+    },
+    onToldAll() {
+      untold.delete(key);
+      window.removeEventListener('beforeunload', askBeforeClosing);
+    },
   });
   window.addEventListener('focus', shared.look);
   window.addEventListener(viewerBackEvent, shared.lookAgain);
   shared.look();
   /** @type {(() => void)[]} */
   const stops = [];
-  let isLetGo = false;
-  const keepUnfinished = () => {
-    if (isLetGo && shared.isWaiting()) unfinished.set(key, shared);
-  };
   return {
     now: shared.now,
-    change(change) {
-      const outcome = shared.change(change);
-      // through a list let go of: a note goes on being written in the side panel as its session is left
-      keepUnfinished();
-      return outcome;
-    },
+    change: shared.change,
     flush: shared.flush,
     reload: shared.reload,
     onChange(listener) {
@@ -97,8 +98,6 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
       window.removeEventListener('focus', shared.look);
       window.removeEventListener(viewerBackEvent, shared.lookAgain);
       for (const stop of stops) stop();
-      isLetGo = true;
-      keepUnfinished();
     },
   };
 }
@@ -112,7 +111,8 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
  * @property {(answer: unknown) => Value} parse
  * @property {(value: Value, change: Change) => Value} [apply]
  * @property {(earlier: Change, later: Change) => Change | undefined} [join]
- * @property {() => void} onToldAll — no change waits any more
+ * @property {() => void} onWaiting — a change waits for the viewer's answer
+ * @property {() => void} onToldAll — none does any more
  */
 
 /**
@@ -120,9 +120,8 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
  * @typedef {Pick<ViewerStore<Value, Change>, 'now' | 'change' | 'flush' | 'reload' | 'onChange'> & {
  *   look: () => void,
  *   lookAgain: () => void,
- *   isWaiting: () => boolean,
  * }} SharedValue — look: read again, or a change that waits told at once; lookAgain: only if a change waits, or it was last
- *   read in vain; isWaiting: whether the viewer has not answered a change yet
+ *   read in vain
  */
 
 /**
@@ -155,7 +154,7 @@ function waitingOf(change) {
  * @param {Shared<Value, Change>} shared
  * @returns {SharedValue<Value, Change>}
  */
-function createSharedValue({ ask, tell, parse, apply, join, onToldAll }) {
+function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll }) {
   /** What the viewer told last. */
   let told = parse(undefined);
   /** What was changed here since, in its order: the first is on its way, or waits to be told again. */
@@ -232,13 +231,13 @@ function createSharedValue({ ask, tell, parse, apply, join, onToldAll }) {
 
   return {
     now: () => value,
-    isWaiting: () => waiting.length > 0,
     change(change) {
       // the first was told, and may be made already
       const last = waiting.length > 1 ? waiting.at(-1) : undefined;
       const joined = last === undefined ? undefined : join?.(last.change, change);
       const next = last === undefined || joined === undefined ? waitingOf(change) : { ...last, change: joined };
       waiting = [...waiting.filter((one) => one.id !== next.id), next];
+      onWaiting();
       show();
       // one waiting to be told again is told now, its reader being there
       retry.stop();
