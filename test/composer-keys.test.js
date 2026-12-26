@@ -113,7 +113,7 @@ const commands = [
     status: 'idle',
     command: rewinding('Add a price filter', 'both'),
     sent: ['/rewind', 'enter', 'down×4 up', 'enter', 'backspace×28'],
-    refused: ['menu-not-shown', 'menu-not-shown', 'ok, down×4 up×2, enter, backspace×28', 'not-finished, esc', 'ok, backspace×28'],
+    refused: ['menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'not-finished, esc', 'ok, backspace×28'],
   }),
   agy('stopped', { command: (c) => c.interrupt(session), sent: ['esc'] }),
 

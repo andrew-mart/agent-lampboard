@@ -11,10 +11,13 @@ const rule = '─'.repeat(60);
  * the chosen row. Enter on a message rewinds at once — no confirmation — and puts the message back into the box.
  * @param {readonly string[]} prompts — the messages, the oldest first
  * @param {string} [typed] - text already in the box
+ * @param {number} [keysALook] - how many keys it takes from one look at its screen to the next; unless told, each at once
  */
-function fakeAgy(prompts, typed = '') {
-  /** @type {{ mode: 'input' | 'list', input: string, cursor: number, rewound: string[] }} */
-  const state = { mode: 'input', input: typed, cursor: prompts.length, rewound: [] };
+function fakeAgy(prompts, typed = '', keysALook = Number.POSITIVE_INFINITY) {
+  /** @type {{ mode: 'input' | 'list', input: string, cursor: number, rewound: string[], rewoundAt: number | undefined }} */
+  const state = { mode: 'input', input: typed, cursor: prompts.length, rewound: [], rewoundAt: undefined };
+  /** The keys not taken yet. @type {string[]} */
+  const coming = [];
   const cut = (/** @type {string} */ text) => (text.length > 24 ? `${text.slice(0, 24)}...` : text);
   const screen = () => {
     const box = [rule, `> ${state.input}`.trimEnd(), rule];
@@ -22,34 +25,41 @@ function fakeAgy(prompts, typed = '') {
     const rows = prompts.flatMap((text, at) => [`${at === state.cursor ? '>' : ' '} ${cut(text)}`, '    (5m ago)', '']);
     return [rule, '>', rule, 'Rewind Conversation', '', ...rows, `${state.cursor === prompts.length ? '>' : ' '} (current)`, 'Keyboard: ↑/↓ Navigate  enter Select  esc Cancel'].join('\n');
   };
+  /** @param {string} key */
+  const take = (key) => {
+    if (state.mode === 'input' && key === 'backspace') state.input = state.input.slice(0, -1);
+    else if (state.mode === 'input' && key === 'enter' && state.input === '/rewind') {
+      state.mode = 'list';
+      state.input = '';
+      state.cursor = prompts.length;
+    } else if (state.mode === 'list' && key === 'up') state.cursor = Math.max(0, state.cursor - 1);
+    else if (state.mode === 'list' && key === 'down') state.cursor = Math.min(prompts.length, state.cursor + 1);
+    else if (state.mode === 'list' && key === 'esc') state.mode = 'input';
+    else if (state.mode === 'list' && key === 'enter' && state.cursor < prompts.length) {
+      const text = prompts[state.cursor] ?? '';
+      state.rewound.push(text);
+      state.rewoundAt = state.cursor;
+      state.mode = 'input';
+      state.input = text;
+    }
+  };
   return {
     state,
     terminal: {
       pane: 'w2:p1',
       box: agyBox,
-      read: async () => screen(),
+      async read() {
+        for (const key of coming.splice(0, keysALook)) take(key);
+        return screen();
+      },
       wait: async () => undefined,
       text: async (/** @type {string} */ text) => {
         if (state.mode === 'input') state.input += text;
         return true;
       },
-      keys: async (/** @type {string[]} */ ...keys) => {
-        for (const key of keys) {
-          if (state.mode === 'input' && key === 'backspace') state.input = state.input.slice(0, -1);
-          else if (state.mode === 'input' && key === 'enter' && state.input === '/rewind') {
-            state.mode = 'list';
-            state.input = '';
-            state.cursor = prompts.length;
-          } else if (state.mode === 'list' && key === 'up') state.cursor = Math.max(0, state.cursor - 1);
-          else if (state.mode === 'list' && key === 'down') state.cursor = Math.min(prompts.length, state.cursor + 1);
-          else if (state.mode === 'list' && key === 'esc') state.mode = 'input';
-          else if (state.mode === 'list' && key === 'enter' && state.cursor < prompts.length) {
-            const text = prompts[state.cursor] ?? '';
-            state.rewound.push(text);
-            state.mode = 'input';
-            state.input = text;
-          }
-        }
+      async keys(/** @type {string[]} */ ...keys) {
+        coming.push(...keys);
+        if (keysALook === Number.POSITIVE_INFINITY) for (const key of coming.splice(0)) take(key);
         return true;
       },
     },
@@ -92,6 +102,19 @@ test('driveAgyRewind_Should_FindTheMessageAroundTheCountedRow_AndRewindNothingWh
       notThere: { outcome: { ok: false, error: 'message-not-found' }, rewound: [], mode: 'input' },
     },
   );
+});
+
+// agy may take the arrows one by one, slower than its screen is looked at: the cursor stands on other rows meanwhile, one of them
+// in the same words, and Enter would come with arrows still on their way
+test('driveAgyRewind_Should_RewindToTheMessageMeant_When_AgyTakesTheKeysSlowly', async () => {
+  const twice = ['Run the tests', 'Add the price filter', 'Run the tests', 'Cover the filter'];
+  const rewinds = await Promise.all([1, 2, 3].flatMap((keysALook) => [2, 4].map(async (stepsUp) => {
+    const agy = fakeAgy(twice, '', keysALook);
+    const { ok } = await driveAgyRewind(agy.terminal, { stepsUp, prompt: 'Run the tests' });
+    return { keysALook, stepsUp, ok, rewoundAt: agy.state.rewoundAt };
+  })));
+
+  assert.deepEqual(rewinds, rewinds.map(({ keysALook, stepsUp }) => ({ keysALook, stepsUp, ok: true, rewoundAt: twice.length - stepsUp })));
 });
 
 // Text typed into agy's box before is erased first: /rewind goes into an empty box

@@ -2,16 +2,18 @@
 // Rewinding an agy conversation from the page: agy's /rewind, driven with keys in its terminal. Its panel lists the
 // user's messages under the box — each cut short, how long ago under it — over "(current)" (read off a live pane of agy
 // 1.5.4). Enter on a message rewinds at once — the conversation, and the files changed since — and puts the message
-// back into the box: there is no confirmation to check, so the row under the cursor is checked against the message
-// before Enter, once the cursor stands still. On any surprise the panel is closed and nothing is rewound.
+// back into the box: there is no confirmation to check, so the row the arrows lead to is checked against the message
+// before Enter, once the cursor is on it. On any surprise the panel is closed and nothing is rewound.
 import { settleOn, squash, stepMs } from './agent-terminal.js';
 import { agyInputBox, rewindRows } from './agy-screen.js';
 import { emptyBox, enterCommand, erase } from './prompt-box.js';
 
 /** How far from the counted row to look for the message: the panel may list a message or two the count did not. */
 const searchSteps = [0, 1, -1, 2, -2, 3, -3];
-/** Looks at the panel for its cursor to stand still. */
-const stillLooks = 20;
+/** Looks at the panel for its cursor to come where it was sent, besides one for each key. */
+const comingLooks = 20;
+/** The last row of the panel: where the conversation is. */
+const currentRow = '(current)';
 
 /**
  * @param {import('./agent-terminal.js').AgentTerminal} terminal
@@ -61,8 +63,8 @@ async function moveToMessage(terminal, { stepsUp, prompt }) {
     // "(current)" is at zero: Enter there rewinds nothing
     if (target < 1) continue;
     // the list stops at its ends: down past the bottom lands on "(current)" whatever its length
-    await terminal.keys(...repeat('down', furthest), ...repeat('up', target));
-    const chosen = await cursorAtRest(terminal);
+    if (!(await terminal.keys(...repeat('down', furthest), ...repeat('up', target)))) return false;
+    const chosen = await rowLedTo(terminal, target, comingLooks + furthest + target);
     // the panel is gone: what is there instead would take the arrows
     if (chosen === undefined) return false;
     if (names(chosen.text, prompt)) return true;
@@ -71,19 +73,24 @@ async function moveToMessage(terminal, { stepsUp, prompt }) {
 }
 
 /**
- * The row under the cursor once agy has done with the keys: the same on two looks one after another.
+ * The row the arrows lead to, so many up from "(current)", once the cursor is on it: agy may take them one by one for a while,
+ * the cursor on other rows meanwhile, and Enter comes after them all. In a list longer than the panel the row's place is not
+ * known: there the cursor has to be on the same row on two looks one after another.
  * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {number} up
+ * @param {number} looks
  * @returns {Promise<{ text: string, when: string | undefined, current: boolean } | undefined>}
  */
-async function cursorAtRest(terminal) {
+async function rowLedTo(terminal, up, looks) {
   /** @type {number | undefined} */
   let before;
-  for (let look = 0; look < stillLooks; look++) {
+  for (let look = 0; look < looks; look++) {
     await terminal.wait(stepMs);
     const screen = await terminal.read();
-    const rows = screen === undefined ? undefined : rewindRows(screen);
-    const at = rows?.findIndex((row) => row.current);
-    if (rows !== undefined && at !== undefined && at !== -1 && at === before) return rows[at];
+    const rows = (screen === undefined ? undefined : rewindRows(screen)) ?? [];
+    const at = rows.findIndex((row) => row.current);
+    const place = rows.at(-1)?.text === currentRow ? rows.length - 1 - up : -1;
+    if (at !== -1 && at === (place >= 0 ? place : before)) return rows[at];
     before = at;
   }
   return undefined;
