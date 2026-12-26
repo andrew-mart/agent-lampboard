@@ -1,8 +1,8 @@
 // @ts-check
 // A list the viewer keeps of a session, the same on every device — its notes, the files pinned beside it, the messages
 // flagged — as the page shows and changes it. A change shows at once; the viewer's answer, the whole list with the change in
-// it, then takes its place. What is changed on another device shows as the window is come back to. An answer asked for
-// before the latest change comes without it, and is dropped.
+// it, then takes its place. What is changed on another device shows as the window is come back to. An answer that may be
+// without a change that shows — asked for before it, or before the viewer had made it — is dropped.
 import { isRecord, text } from '../model/narrow.js';
 import { askViewer, tellViewer } from './ask-viewer.js';
 
@@ -48,40 +48,57 @@ export function createViewerStore({ address, session, parse, apply, body = (chan
     value = next;
     for (const listener of listeners) listener(next);
   };
-  /** The changes made, and the readings anew, counted: an answer to anything before the latest of them comes too late. */
+  /** The readings and the changes, counted as the viewer is asked and told: each has its turn. */
   let turns = 0;
+  /** The turn of what shows: the answer to an earlier one comes too late. */
+  let shownTurn = 0;
+  /** The changes on their way: told to the viewer, not answered yet. */
+  let onTheirWay = 0;
 
   const read = async () => {
+    turns += 1;
     const turn = turns;
     const answer = await askViewer(address, { session });
-    if (turn === turns && refusalIn(answer) === undefined) show(parse(answer));
+    if (turn < shownTurn || refusalIn(answer) !== undefined) return;
+    shownTurn = turn;
+    show(parse(answer));
   };
-  window.addEventListener('focus', read);
+  const comeBack = () => {
+    // read before the viewer has made a change on its way, the list would come without it; the change's answer brings it
+    if (onTheirWay === 0) void read();
+  };
+  window.addEventListener('focus', comeBack);
   void read();
 
   return {
     now: () => value,
     async change(change) {
+      const isAlone = onTheirWay === 0;
       turns += 1;
       const turn = turns;
+      shownTurn = turn;
+      onTheirWay += 1;
       show(apply(value, change));
       const answer = await tellViewer(address, { session, ...body(change) });
+      onTheirWay -= 1;
       const error = refusalIn(answer);
-      if (turn === turns) {
-        if (error === undefined) show(parse(answer));
+      if (onTheirWay === 0) {
+        // changes on their way together the viewer makes in any order: no answer to one is sure to have the others
+        if (error === undefined && isAlone && turn === shownTurn) show(parse(answer));
         else void read();
       }
       return error === undefined ? { ok: true } : { ok: false, error };
     },
     reload() {
       turns += 1;
+      shownTurn = turns;
       void read();
     },
     onChange(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    dispose: () => window.removeEventListener('focus', read),
+    dispose: () => window.removeEventListener('focus', comeBack),
   };
 }
 
