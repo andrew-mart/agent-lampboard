@@ -2,7 +2,7 @@ import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
-import { dialogPrint } from '../public/model/dialog.js';
+import { pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
 
 const conversation = 'c2da1db1-1271-4baa-aac2-0f4026b2453a';
@@ -69,13 +69,15 @@ test('liveState_Should_TellWhetherAgyWorksInItsPane_AndWhatItAsks', async () => 
         status: 'idle',
         pane: 'w2:p1',
         dialog: {
+          id: asking.state === 'live' ? asking.dialog?.id : undefined,
           lines: ['Run command?', 'npm test'],
           options: [
-            { key: '', label: 'Allow once', detail: undefined, checked: undefined, current: true },
-            { key: '', label: 'Deny', detail: undefined, checked: undefined, current: false },
+            { number: '', label: 'Allow once', detail: undefined, checked: undefined, current: true, takesWords: false },
+            { number: '', label: 'Deny', detail: undefined, checked: undefined, current: false, takesWords: false },
           ],
-          tabs: false,
-          previews: true,
+          effort: undefined,
+          ways: [{ label: 'Cancel (Esc)', leaves: true }],
+          sessionOnly: false,
         },
         queued: [],
       },
@@ -149,11 +151,12 @@ test('liveState_answer_And_send_Should_ShowAgysMcpServers_AnswerThemWithKeys_And
   const composer = composerOf(atRest, herdr);
 
   const live = await composer.liveState(conversation);
-  const answered = await composer.answer(conversation, [{ key: 'down' }, { key: 'enter' }], live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : '', async () => []);
+  const dialog = live.state === 'live' ? live.dialog : undefined;
+  const answered = await composer.answer(conversation, pressing(dialog, '✓ browser'), async () => []);
   const sent = await composer.send(conversation, 'Add the price filter');
 
   assert.deepEqual(
-    { servers: live.state === 'live' ? live.dialog?.options.map((option) => option.label) : undefined, answered, sent, typed: herdr.changes },
+    { servers: dialog?.options.map((option) => option.label), answered, sent, typed: herdr.changes },
     { servers: ['✓ shop-db', '✓ browser'], answered: { ok: true }, sent: { ok: false, error: 'asking' }, typed: ['send-keys w2:p1 down', 'send-keys w2:p1 enter'] },
   );
 });
@@ -166,12 +169,7 @@ test('answer_Should_PasteOwnWordsIntoAgysWriteInQuestion', async () => {
 
   const live = await composer.liveState(conversation);
   const dialog = live.state === 'live' ? live.dialog : undefined;
-  const answered = await composer.answer(
-    conversation,
-    [{ key: 'down' }, { key: 'enter' }, { text: 'The checkout summary' }, { key: 'enter' }],
-    dialog === undefined ? '' : dialogPrint(dialog),
-    async () => [],
-  );
+  const answered = await composer.answer(conversation, pressing(dialog, 'Write-in', 'The checkout summary'), async () => []);
 
   assert.deepEqual(
     { answered, typed: herdr.changes },

@@ -196,26 +196,29 @@ test('parseBtwReply_Should_TakeAnswerOrKnownRefusal_And_NothingElse', () => {
   );
 });
 
-/** Claude Code's AskUserQuestion dialog, as the viewer reads it off the terminal. */
+/** Claude Code's AskUserQuestion dialog, as the viewer tells it. @type {import('../public/model/dialog.js').Dialog} */
 const asking = {
+  id: 'which-colour',
   lines: ['Which colour do you prefer?'],
   options: [
-    { key: '1', label: 'Red', detail: 'Warm', checked: undefined, current: true },
-    { key: '2', label: 'Green', detail: undefined, checked: false, current: false },
+    { number: '1', label: 'Red', detail: 'Warm', checked: undefined, current: true, takesWords: false },
+    { number: '2', label: 'Type something', detail: undefined, checked: false, current: false, takesWords: true },
   ],
-  tabs: false,
-  previews: false,
+  effort: { levels: [{ name: 'low', current: true }], about: undefined },
+  ways: [{ label: 'Next →', leaves: false }, { label: 'Cancel (Esc)', leaves: true }],
+  sessionOnly: false,
 };
 
-// The page learns of a choice Claude Code waits for; a dialog it cannot read is no reason to lose the rest of the state
+// The page learns of a choice Claude Code waits for; a dialog it cannot read — one that a viewer of before an update tells, or
+// one with an answer it cannot make out, those after it being told by their places — is no reason to lose the rest of the state
 test('parseLiveState_Should_TakeChoiceClaudeCodeWaitsFor_And_LeaveOutOneItCannotRead', () => {
-  assert.deepEqual(
-    [{ state: 'live', status: 'busy', pane: 'w3D:p1', dialog: asking, queued: [] }, { state: 'live', status: 'busy', pane: 'w3D:p1', dialog: { lines: 'Which?' } }].map(parseLiveState),
-    [
-      { state: 'live', status: 'busy', pane: 'w3D:p1', dialog: asking, queued: [] },
-      { state: 'live', status: 'busy', pane: 'w3D:p1', dialog: undefined, queued: [] },
-    ],
-  );
+  const live = { state: 'live', status: 'busy', pane: 'w3D:p1', queued: [] };
+  const ofBefore = { lines: asking.lines, options: [{ key: '1', label: 'Red', current: true }], tabs: false, previews: false };
+  const brokenOption = { ...asking, options: [{ label: 'Red' }, ...asking.options] };
+  const nameless = { ...asking, id: undefined };
+  const models = { ...asking, sessionOnly: true };
+
+  assert.deepEqual([asking, models, ofBefore, brokenOption, nameless].map((dialog) => parseLiveState(JSON.parse(JSON.stringify({ ...live, dialog })))), [asking, models, undefined, undefined, undefined].map((dialog) => ({ ...live, dialog })));
 });
 
 // Typed while Claude Code asks, a prompt would land in its dialog — its digits picking answers: the box waits

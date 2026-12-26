@@ -6,11 +6,13 @@ import { isRecord } from '../public/model/narrow.js';
 import { settleOn, squash, stepMs } from './agent-terminal.js';
 import { linkOf, promptText, rewoundEntries } from './branch.js';
 import { inputBox } from './claude-screen.js';
+import { byArrows, byDigits, cancelling, goingBack } from './dialog-steps.js';
 import { enterCommand } from './prompt-box.js';
 
 /**
  * @typedef {'both' | 'conversation' | 'code' | 'summarize-from' | 'summarize-up-to'} RewindAction
  * @typedef {import('./agent-terminal.js').Terminal} Terminal
+ * @typedef {import('./dialog-steps.js').TerminalDialog} TerminalDialog
  * @typedef {'screen-unreadable' | 'box-not-cleared' | 'menu-not-shown' | 'message-not-found' | 'no-code-changes' | 'option-not-found' | 'not-finished'} RewindRefusal
  * @typedef {{ ok: true, restoredPrompt: boolean } | { ok: false, error: RewindRefusal }} RewindOutcome
  */
@@ -119,7 +121,7 @@ const actionLine = /^\s*([❯↓])?\s*(\d)\.\s+(.*\S)\s*$/;
  * opening one; or the confirmation of one, its actions picked by digit, Esc back to the messages. None for any other
  * screen, nor for the narrow list of earlier Claude Code, its messages not set apart by blank lines.
  * @param {string} screen
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 export function rewindDialog(screen) {
   const lines = screen.split('\n');
@@ -132,18 +134,19 @@ export function rewindDialog(screen) {
 /**
  * /rewind with nothing to rewind to — a conversation summarized up to its last message — says so, to be left with Esc.
  * @param {readonly string[]} panel — the menu's lines under its title
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 function nothingDialog(panel) {
   const said = panel.find((line) => /^\s*Nothing to rewind to/.test(line));
-  return said === undefined || !panel.some((line) => /^\s*esc to cancel\s*$/i.test(line)) ? undefined : { lines: ['Rewind', said.trim()], options: [], tabs: false, previews: false, goesBack: true };
+  const isLeftWithEsc = panel.some((line) => /^\s*esc to cancel\s*$/i.test(line));
+  return said === undefined || !isLeftWithEsc ? undefined : { lines: ['Rewind', said.trim()], options: [], ways: [goingBack] };
 }
 
 /**
  * The list of messages: the lines over them, then each message a block of its own — its words, the cursor on the one
  * chosen, and under them what rewinding it does to the code.
  * @param {readonly string[]} panel — the menu's lines under its title
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 function messagesDialog(panel) {
   const head = panel.findIndex((line) => line.includes(listMarker));
@@ -152,16 +155,17 @@ function messagesDialog(panel) {
   const [said = [], ...messages] = blocksOf(panel.slice(head, keys));
   const options = messages.map(([first = '', ...under]) => {
     const words = first.trim();
-    return { key: '', label: words.replace(/^❯\s+/, ''), detail: under.length === 0 ? undefined : under.map((line) => line.trim()).join(' '), checked: undefined, current: words.startsWith('❯') };
+    const detail = under.length === 0 ? undefined : under.map((line) => line.trim()).join(' ');
+    return { number: '', label: words.replace(/^❯\s+/, ''), detail, checked: undefined, current: words.startsWith('❯') };
   });
-  return options.length === 0 ? undefined : { lines: ['Rewind', said.map((line) => line.trim()).join(' ')], options, tabs: false, previews: true };
+  return options.length === 0 ? undefined : { lines: ['Rewind', said.map((line) => line.trim()).join(' ')], options: byArrows(options), ways: [cancelling] };
 }
 
 /**
  * The confirmation of a message: what it says — the message and how long ago it was sent, each in its frame │, what
  * rewinding does — the actions, numbered, and what it warns of under them.
  * @param {readonly string[]} panel — the menu's lines under its title
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 function confirmationDialog(panel) {
   const opening = panel.findIndex((line) => line.search(confirmOpening) !== -1);
@@ -171,9 +175,10 @@ function confirmationDialog(panel) {
   while (actionLine.test(panel[last + 1] ?? '')) last++;
   const options = panel.slice(first, last + 1).flatMap((line) => {
     const action = actionLine.exec(line);
-    return action === null ? [] : [{ key: action[2] ?? '', label: action[3] ?? '', detail: undefined, checked: undefined, current: action[1] === '❯' }];
+    return action === null ? [] : [{ number: action[2] ?? '', label: action[3] ?? '', detail: undefined, checked: undefined, current: action[1] === '❯' }];
   });
-  return { lines: ['Rewind', ...framedJoined(panel.slice(opening, first)), ...panel.slice(last + 1).map((line) => line.trim()).filter((line) => line !== '' && !confirmKeys.test(line))], options, tabs: false, previews: false, goesBack: true };
+  const warned = panel.slice(last + 1).map((line) => line.trim()).filter((line) => line !== '' && !confirmKeys.test(line));
+  return { lines: ['Rewind', ...framedJoined(panel.slice(opening, first)), ...warned], options: byDigits(options), ways: [goingBack] };
 }
 
 /**
@@ -265,12 +270,11 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
  * The action these keys pick, answering the rewind's confirmation on this screen — from the page's card — if it puts
  * the message back into Claude Code's box: its conversation restored, or summarized from it; none for any other.
  * @param {string} screen
- * @param {readonly import('../public/model/dialog.js').DialogStep[]} steps
+ * @param {import('./dialog-steps.js').Steps} steps
  * @returns {RewindAction | undefined}
  */
-export function messagePutBackBy(screen, steps) {
-  const [step, ...more] = steps;
-  return step === undefined || more.length > 0 || !('key' in step) ? undefined : [...restoresPrompt].find((action) => optionKey(screen, action) === step.key);
+export function messagePutBackBy(screen, [key]) {
+  return key === undefined ? undefined : [...restoresPrompt].find((action) => optionKey(screen, action) === key);
 }
 
 /**

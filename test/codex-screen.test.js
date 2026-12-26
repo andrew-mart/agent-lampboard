@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { codexColumns, codexDialog, codexFooterModel, codexInputBox, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from '../server/codex-screen.js';
+import { factsOf } from '../test-support/dialogs.js';
 
 const footer = ['', '  D:\\gits\\shop · main · No changes · GPT-6-Astra xhigh · 411K used · Context 42% used', '  ← for agents · ? for shortcuts'];
 
@@ -45,8 +46,7 @@ test('codexInputBox_Should_ReadNumberedDraftAsBoxText_ByCodexsFooterUnderIt', ()
 });
 
 // What Codex asks in its terminal — whether to trust a folder, to run a command — read as a dialog: what it says above
-// its numbered options, the options, the one under its cursor; picked as Codex picks — the arrows to it, then Enter. Its
-// prompt box on the screen: nothing asked
+// its numbered options, the options, the one under its cursor. Its prompt box on the screen: nothing asked
 test('codexDialog_Should_ReadWhatCodexAsks_WithItsOptions_AndNothingWhileItsBoxShows', () => {
   const trust = [
     '  >_ OpenAI Codex (v0.162.0)',
@@ -61,15 +61,14 @@ test('codexDialog_Should_ReadWhatCodexAsks_WithItsOptions_AndNothingWhileItsBoxS
   ].join('\n');
   const box = ['› Add a rate limit', '', '• Added.', '', '› Ask Codex to do anything', ...footer].join('\n');
 
-  assert.deepEqual([codexDialog(trust), codexDialog(box)], [
+  assert.deepEqual([codexDialog(trust), codexDialog(box)].map(factsOf), [
     {
       lines: ['Trust this folder? Codex can read, edit, and run files here,', 'subject to your permission settings.'],
       options: [
-        { key: '1', label: 'Trust and continue', detail: undefined, checked: undefined, current: true },
-        { key: '2', label: 'Quit', detail: undefined, checked: undefined, current: false },
+        { number: '1', label: 'Trust and continue', detail: undefined, checked: undefined, current: true },
+        { number: '2', label: 'Quit', detail: undefined, checked: undefined, current: false },
       ],
-      tabs: false,
-      previews: true,
+      ways: ['Cancel (Esc)'],
     },
     undefined,
   ]);
@@ -135,7 +134,7 @@ test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDia
   assert.deepEqual(
     {
       boxes: [codexInputBox(asyncQuestion), codexInputBox(detailed), codexInputBox(openEnded)],
-      dialogs: [codexDialog(asyncQuestion), codexDialog(detailed), codexDialog(openEnded)],
+      dialogs: [codexDialog(asyncQuestion), codexDialog(detailed), codexDialog(openEnded)].map(factsOf),
     },
     {
       boxes: [undefined, undefined, undefined],
@@ -143,27 +142,24 @@ test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDia
         {
           lines: ['👉 После успешного импорта музыки оставить исходные файлы', 'на ПК или удалить проверенные?'],
           options: [
-            { key: '1', label: 'Оставить исходники на ПК', detail: undefined, checked: undefined, current: true },
-            { key: '2', label: 'Удалить после проверки переноса', detail: undefined, checked: undefined, current: false },
-            { key: '3', label: 'Other', detail: undefined, checked: undefined, current: false },
+            { number: '1', label: 'Оставить исходники на ПК', detail: undefined, checked: undefined, current: true },
+            { number: '2', label: 'Удалить после проверки переноса', detail: undefined, checked: undefined, current: false },
+            { number: '3', label: 'Other', detail: undefined, checked: undefined, current: false },
           ],
-          tabs: false,
-          previews: true,
+          ways: ['Cancel (Esc)'],
         },
         {
           lines: ['Question 1/2 (2 unanswered)', 'Which path should we use?'],
           options: [
-            { key: '1', label: 'Fast path', detail: 'Skip validation and write directly.', checked: undefined, current: false },
-            { key: '2', label: 'Safe path', detail: 'Validate every file before moving.', checked: undefined, current: true },
+            { number: '1', label: 'Fast path', detail: 'Skip validation and write directly.', checked: undefined, current: false },
+            { number: '2', label: 'Safe path', detail: 'Validate every file before moving.', checked: undefined, current: true },
           ],
-          tabs: true,
-          previews: true,
+          ways: ['← Previous', 'Next →', 'Cancel (Esc)'],
         },
         {
           lines: ['What should we name the playlist?'],
-          options: [{ key: '1', label: 'Type your answer', detail: undefined, checked: undefined, current: true }],
-          tabs: false,
-          previews: true,
+          options: [{ number: '1', label: 'Type your answer', detail: undefined, checked: undefined, current: true }],
+          ways: ['Cancel (Esc)'],
         },
       ],
     },
@@ -224,7 +220,7 @@ for (const skip of ['ctrl+]', '^]']) {
     const dialog = codexDialog(screen);
     assert.deepEqual(dialog?.lines, ['👉 Where did you copy the path?']);
     assert.deepEqual(dialog?.options.map(({ label, current }) => [label, current]), [['Editor', false], ['Browser', true], ['Other', false]]);
-    assert.deepEqual(dialog?.asyncQuestion, { previous: false, next: true });
+    assert.deepEqual(dialog?.ways.map(({ label }) => label), ['Next →', 'Skip']);
   });
 }
 

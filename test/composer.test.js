@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
 import { choiceDialog } from '../server/dialog.js';
-import { dialogPrint } from '../public/model/dialog.js';
+import { toldOf } from '../server/dialog-answer.js';
+import { pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
 import { simulatedClaude } from '../test-support/simulated-agents.js';
 
@@ -91,43 +92,19 @@ test('Opening the Claude model picker respects CLI drafts, queued prompts and an
   assert.deepEqual(keys(open), [['/model'], ['enter']]);
 });
 
-test('The Claude picker never presses the save key and verifies the highlighted model before applying', async () => {
-  const menu = ['Select model', '❯ 1. Sonnet ✔', '  2. Opus', '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
-  const other = menu.replace('❯ 1.', '  1.').replace('  2. Opus', '❯ 2. Another model');
-  const terminal = fakeHerdr({ screens: [menu, menu, other] });
-  const composer = composerOf(atWork, terminal);
-  const shown = shownOn(menu);
-  assert.equal((await composer.answer(sessionId, [{ key: 'enter' }], shown, async () => [])).ok, false);
-  assert.equal((await composer.answer(sessionId, [{ key: 'down' }, { key: 's' }], shown, async () => [])).ok, false);
-  assert.deepEqual(terminal.calls.filter((args) => args[1] === 'send-keys').map((args) => args[3]), ['down']);
-});
+// Every arrow is seen on the screen before the next key: a list that changed meanwhile has another model there, or its effort does
+// not go so far, and the session key would apply what nobody picked
+test('What the Claude picker does not come to is not applied', async () => {
+  const at = (/** @type {string} */ models, /** @type {string} */ level) => ['Select model', models, `  ◐ ${level} effort ←/→ to adjust`, '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
+  const onSonnet = '❯ 1. Sonnet ✔\n  2. Opus';
+  const pressed = async (/** @type {string} */ name, /** @type {readonly string[]} */ screens) => {
+    const terminal = fakeHerdr({ screens: [at(onSonnet, 'Medium'), ...screens] });
+    const outcome = await composerOf(atWork, terminal).answer(sessionId, pressedOn(at(onSonnet, 'Medium'), name), async () => []);
+    return [outcome.ok, ...typedInto(terminal.calls)];
+  };
 
-test('Esc leaves the Claude picker with nothing picked', async () => {
-  const menu = ['Select model', '❯ 1. Sonnet ✔', '  2. Opus', '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
-  const terminal = fakeHerdr({ screens: [menu] });
-
-  const outcome = await composerOf(atWork, terminal).answer(sessionId, [{ key: 'esc' }], shownOn(menu), async () => []);
-
-  assert.deepEqual({ outcome, typed: typedInto(terminal.calls) }, { outcome: { ok: true }, typed: ['esc'] });
-});
-
-// An effort picked in Claude Code's model picker is gone to with ← or → one level at a time, each seen on the screen before
-// the next key; then the session key, for this session alone. A level the screen does not come to is not applied
-test('An effort is picked in the Claude picker level by level, for this session only', async () => {
-  const at = (/** @type {string} */ level) => ['Select model', '❯ 1. Sonnet ✔', '  2. Opus', `  ◐ ${level} effort ←/→ to adjust`, '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
-  const pressed = (/** @type {ReturnType<typeof fakeHerdr>} */ terminal) => terminal.calls.filter((args) => args[1] === 'send-keys').map((args) => args[3]);
-  const steps = /** @type {const} */ ([{ key: 'right' }, { key: 'right' }, { key: 's' }]);
-
-  const takes = fakeHerdr({ screens: [at('Medium'), at('High'), at('xHigh')] });
-  const taken = await composerOf(atWork, takes).answer(sessionId, steps, shownOn(at('Medium')), async () => []);
-  const lowers = fakeHerdr({ screens: [at('Medium'), at('Low')] });
-  const lowered = await composerOf(atWork, lowers).answer(sessionId, [{ key: 'left' }, { key: 's' }], shownOn(at('Medium')), async () => []);
-  const stays = fakeHerdr({ screens: [at('Medium'), at('High'), at('High')] });
-  const refused = await composerOf(atWork, stays).answer(sessionId, steps, shownOn(at('Medium')), async () => []);
-
-  assert.deepEqual([taken.ok, pressed(takes)], [true, ['right', 'right', 's']]);
-  assert.deepEqual([lowered.ok, pressed(lowers)], [true, ['left', 's']]);
-  assert.deepEqual([refused.ok, pressed(stays)], [false, ['right', 'right']]);
+  assert.deepEqual(await pressed('Opus', [at('  1. Sonnet ✔\n❯ 2. Another model', 'Medium')]), [false, 'down']);
+  assert.deepEqual(await pressed('xhigh', [at(onSonnet, 'High'), at(onSonnet, 'High')]), [false, 'right', 'right']);
 });
 
 test('Clearing CLI input never sends keys to a Claude side answer over the draft', async () => {
@@ -439,40 +416,33 @@ test('liveState_Should_TellChoiceClaudeCodeWaitsFor', async () => {
     status: 'busy',
     pane: 'w3D:p1',
     dialog: {
+      id: live.state === 'live' ? live.dialog?.id : undefined,
       lines: ['Which colour do you prefer?'],
       options: [
-        { key: '1', label: 'Red', detail: undefined, checked: undefined, current: true },
-        { key: '2', label: 'Green', detail: undefined, checked: undefined, current: false },
+        { number: '1', label: 'Red', detail: undefined, checked: undefined, current: true, takesWords: false },
+        { number: '2', label: 'Green', detail: undefined, checked: undefined, current: false, takesWords: false },
       ],
-      tabs: false,
-      previews: false,
+      effort: undefined,
+      ways: [{ label: 'Cancel (Esc)', leaves: true }],
+      sessionOnly: false,
     },
     queued: [],
   });
 });
 
 /**
- * The options the page showed for a screen, as it sends them with its answer.
+ * An answer to what this screen asks, as the page gives it with this pressed.
  * @param {string} screen
+ * @param {string} name
  */
-const shownOn = (screen) => {
-  const dialog = choiceDialog(screen);
-  if (dialog === undefined) throw new Error('no dialog on the screen');
-  return dialogPrint(dialog);
+const pressedOn = (screen, name) => {
+  const asked = choiceDialog(screen);
+  if (asked === undefined) throw new Error('no dialog on the screen');
+  return pressing(toldOf(asked), name);
 };
 
 /** Claude Code's AskUserQuestion dialog in the session's pane. */
 const askingScreen = ['● Let me ask.', '─'.repeat(40), 'Which colour do you prefer?', '❯ 1. Red', '  2. Green', '  3. Type something.', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'].join('\n');
-
-// An answer from the page is the keys and text the terminal would get: the digit of a choice, or "Type something",
-// the words, Enter
-test('answer_Should_TypeAnswerIntoDialog_StepByStep', async () => {
-  const herdr = fakeHerdr({ screens: [askingScreen] });
-
-  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '3' }, { text: 'Purple' }, { key: 'enter' }], shownOn(askingScreen), async () => []);
-
-  assert.deepEqual({ outcome, typed: typedInto(herdr.calls) }, { outcome: { ok: true }, typed: ['3', 'Purple', 'enter'] });
-});
 
 /** /rewind's confirmation of a message, typed in the page's box: as Claude Code 2.1.327 draws it. */
 const rewindConfirmation = [
@@ -501,7 +471,7 @@ const boxHolding = (text) => ['● OK', '─'.repeat(40), `❯ ${text}`, '─'.r
 test('answer_Should_TakeMessageTheRewindPutsBack_OutOfTerminalBoxForThePage', async () => {
   const herdr = fakeHerdr({ screens: [rewindConfirmation, boxHolding('Add a price filter to the list'), boxHolding('')] });
 
-  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '1' }], shownOn(rewindConfirmation), async () => ['Add a price filter to the list', 'Now sort it by date']);
+  const outcome = await composerOf(atWork, herdr).answer(sessionId, pressedOn(rewindConfirmation, 'Restore conversation'), async () => ['Add a price filter to the list', 'Now sort it by date']);
 
   assert.deepEqual({ outcome, typed: typedInto(herdr.calls) }, { outcome: { ok: true, prompt: 'Add a price filter to the list' }, typed: ['1', 'esc', 'esc'] });
 });
@@ -510,26 +480,55 @@ test('answer_Should_TakeMessageTheRewindPutsBack_OutOfTerminalBoxForThePage', as
 test('answer_Should_LeaveTerminalBoxAlone_When_RewindPutsNoMessageBack', async () => {
   const herdr = fakeHerdr({ screens: [rewindConfirmation, boxHolding('')] });
 
-  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '3' }], shownOn(rewindConfirmation), async () => ['Add a price filter to the list']);
+  const outcome = await composerOf(atWork, herdr).answer(sessionId, pressedOn(rewindConfirmation, 'Summarize up to here'), async () => ['Add a price filter to the list']);
 
   assert.deepEqual({ outcome, typed: typedInto(herdr.calls) }, { outcome: { ok: true }, typed: ['3'] });
 });
 
-// A card clicked again once its keys opened the next screen — /rewind's message opened, its confirmation shown — is
-// answered nothing: the arrows and Enter of a message would pick one of the confirmation's actions
-test('answer_Should_TypeNothing_When_TerminalShowsOtherOptionsThanThePageShowed', async () => {
-  const herdr = fakeHerdr({ screens: [rewindConfirmation] });
+/** Claude Code's question of several answers, the first ticked, or not, and the cursor on one. @param {{ ticked?: boolean, cursor?: number }} [now] */
+const sizesScreen = ({ ticked = false, cursor = 0 } = {}) =>
+  ['─'.repeat(40), '  Ask · Sizes', '', '  Which sizes?', ...[`1. [${ticked ? '✔' : ' '}] Small`, '2. [ ] Large', '3. [ ] Type something else'].map((row, at) => `  ${at === cursor ? '❯' : ' '} ${row}`), '       Submit', '', '  ↑/↓ to navigate · esc to cancel'].join('\n');
+/** Claude Code's /model, this effort set. @param {string} level */
+const modelsAt = (level) => ['Select model', '❯ 1. Sonnet ✔', '  2. Opus', `  ◐ ${level} effort ←/→ to adjust`, '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
 
-  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: 'up' }, { key: 'up' }, { key: 'enter' }], shownOn(askingScreen), async () => []);
+// The page answers what it showed. By then the terminal may ask something else — /rewind's message opened, its confirmation
+// shows — or nothing, its prompt box taking a digit for text; or it asks the same, but stands otherwise, someone having gone
+// on with it there: the arrows would lead elsewhere from its cursor, and a digit take a tick off again
+/** @type {readonly [what: string, shown: string, name: string, now: string][]} */
+const changed = [
+  ['another question', askingScreen, 'Red', rewindConfirmation],
+  ['nothing', askingScreen, 'Green', ['● Done.', '────────', '❯ ', '────────'].join('\n')],
+  ['the same, the cursor on another answer', sizesScreen(), 'Large', sizesScreen({ cursor: 1 })],
+  ['the same, an answer ticked', sizesScreen(), 'Small', sizesScreen({ ticked: true })],
+  ['the same, another effort set', modelsAt('Low'), 'medium', modelsAt('Medium')],
+];
+for (const [what, shown, name, now] of changed) {
+  test(`An answer is not typed once the terminal asks ${what}`, async () => {
+    const herdr = fakeHerdr({ screens: [now] });
 
-  assert.deepEqual({ outcome, typed: typedInto(herdr.calls) }, { outcome: { ok: false, error: 'no-dialog' }, typed: [] });
-});
+    const outcome = await composerOf(atWork, herdr).answer(sessionId, pressedOn(shown, name), async () => []);
 
-// The dialog may be gone — answered in the terminal: then the digits would be typed into the prompt box as text
-test('answer_Should_TypeNothing_When_NoDialogIsShown', async () => {
-  const herdr = fakeHerdr({ screens: [['● Done.', '────────', '❯ ', '────────'].join('\n')] });
+    assert.deepEqual({ outcome, typed: typedInto(herdr.calls) }, { outcome: { ok: false, error: 'no-dialog' }, typed: [] });
+  });
+}
 
-  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '2' }], shownOn(askingScreen), async () => []);
+// Nothing is typed for an answer the question has not: a place where nothing stands, words for a choice that takes none, none
+// for one's own
+test('An answer the question does not have types nothing', async () => {
+  const { dialog } = pressedOn(askingScreen, 'Red');
+  /** @type {readonly Omit<import('../public/model/dialog.js').DialogAnswer, 'dialog'>[]} */
+  const strange = [
+    { pressed: { option: 3 }, words: '' },
+    { pressed: { option: -1 }, words: '' },
+    { pressed: { level: 0 }, words: '' },
+    { pressed: { way: 1 }, words: '' },
+    { pressed: { option: 0 }, words: 'Purple' },
+    { pressed: { option: 2 }, words: '' },
+  ];
+  const seen = await Promise.all(strange.map(async (answer) => {
+    const herdr = fakeHerdr({ screens: [askingScreen] });
+    return { outcome: await composerOf(atWork, herdr).answer(sessionId, { dialog, ...answer }, async () => []), typed: typedInto(herdr.calls) };
+  }));
 
-  assert.deepEqual({ outcome, typed: typedInto(herdr.calls) }, { outcome: { ok: false, error: 'no-dialog' }, typed: [] });
+  assert.deepEqual(seen, strange.map(() => ({ outcome: { ok: false, error: 'no-dialog' }, typed: [] })));
 });

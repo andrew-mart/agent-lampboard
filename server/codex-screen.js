@@ -4,6 +4,13 @@
 // the blank line over the footer. A
 // picker — an update offer, a choice of model — marks its chosen option with › as well, numbered: no box then, unless
 // Codex's footer is under it — a numbered list typed into the box.
+import { besideQuestions, byArrows, cancelling, toNext, toPrevious } from './dialog-steps.js';
+
+/**
+ * @typedef {import('./dialog-steps.js').Answer} Answer
+ * @typedef {{ previous: boolean, next: boolean }} QuestionsBeside — which of the questions beside one Codex asked while it
+ *   works there are to go to
+ */
 
 /** The empty main prompt, distinct from a draft left in the terminal. */
 export const codexPlaceholder = 'Ask Codex to do anything';
@@ -136,6 +143,7 @@ const noOptionsFooter = /\bNo options · enter (?:submit|accept|queue) · esc sk
 /**
  * Codex's async question occupies the bottom of the screen. Ignore similar text in the conversation above a prompt.
  * @param {string} screen
+ * @returns {QuestionsBeside | undefined} — none: the screen shows no such question
  */
 function questionFooter(screen) {
   const tail = screen.trimEnd().split('\n').slice(-5);
@@ -148,7 +156,7 @@ function questionFooter(screen) {
 
 /**
  * @param {readonly string[]} lines
- * @param {import('../public/model/dialog.js').AsyncQuestion | undefined} question
+ * @param {QuestionsBeside | undefined} question
  */
 function answerLine(lines, question) {
   if (question !== undefined) return lines.findLastIndex((line) => line === 'Type your answer');
@@ -162,11 +170,10 @@ const optionLine = /^(›| ) (\d)\. (.+)$/;
 const detailLine = /^ {5}(\S.*)$/;
 
 /**
- * What Codex asks in its terminal, as the page answers it: the block of lines over its numbered options, and
- * the options, the chosen one under its cursor. Picked as Codex picks — the arrows to it, then Enter — as a dialog's
- * answers beside previews are (dialog.js). None while its prompt box shows.
+ * What Codex asks in its terminal: the block of lines over its numbered options, and the options, the chosen one under its
+ * cursor. The arrows go to one, and Enter picks it, or sends the words typed there. None while its prompt box shows.
  * @param {string} screen
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {import('./dialog-steps.js').TerminalDialog | undefined}
  */
 export function codexDialog(screen) {
   const asyncQuestion = questionFooter(screen);
@@ -190,7 +197,7 @@ export function codexDialog(screen) {
   while (chosen !== -1 && last < lines.length - 1 && (optionLine.test(lines[last + 1] ?? '') || detailLine.test(lines[last + 1] ?? ''))) last++;
   const options =
     chosen === -1
-      ? [{ key: '1', label: (lines[openEnded] ?? '').replace(/^› /, '').trim(), detail: undefined, checked: undefined, current: true }]
+      ? [{ number: '1', label: (lines[openEnded] ?? '').replace(/^› /, '').trim(), detail: undefined, checked: undefined, current: true }]
       : optionsOf(lines.slice(first, last + 1));
   // the question: the block of lines over the options, a blank line or two between them
   let end = first;
@@ -198,22 +205,34 @@ export function codexDialog(screen) {
   let top = end;
   while (top > 0 && (lines[top - 1] ?? '').trim() !== '') top--;
   const asked = lines.slice(top, end).map((line, index) => (index === 0 ? line.trim().replace(/\s{2,}\d+ of \d+$/, '') : line.trim()));
-  const tabs = lines.slice(last + 1).some((line) => /←\/→ to navigate questions/.test(line));
-  return { lines: asked, options, tabs, previews: true, ...(asyncQuestion === undefined ? {} : { asyncQuestion }) };
+  const answers = byArrows(options);
+  if (asyncQuestion !== undefined) return { lines: asked, options: answers, ways: waysFromAsync(asyncQuestion) };
+  const isOneOfSeveral = lines.slice(last + 1).some((line) => /←\/→ to navigate questions/.test(line));
+  return { lines: asked, question: isOneOfSeveral ? asked.at(-1) : undefined, options: answers, ways: [...(isOneOfSeveral ? besideQuestions : []), cancelling] };
+}
+
+/**
+ * The ways on from a question asked while Codex works, which has keys of its own for them: Esc would stop the turn.
+ * @param {QuestionsBeside} beside
+ * @returns {import('./dialog-steps.js').TerminalWay[]}
+ */
+function waysFromAsync({ previous, next }) {
+  const questions = [...(previous ? [toPrevious(['shift+right'])] : []), ...(next ? [toNext(['shift+left'])] : [])];
+  return [...questions, { label: 'Skip', leaves: true, steps: ['ctrl+]'] }];
 }
 
 /**
  * @param {readonly string[]} lines
- * @returns {import('../public/model/dialog.js').DialogOption[]}
+ * @returns {Answer[]}
  */
 function optionsOf(lines) {
-  /** @type {import('../public/model/dialog.js').DialogOption[]} */
+  /** @type {Answer[]} */
   const options = [];
   for (const line of lines) {
-    const [, mark, key, label] = optionLine.exec(line) ?? [];
+    const [, mark, number, label] = optionLine.exec(line) ?? [];
     const [, detail] = detailLine.exec(line) ?? [];
     const previous = options.at(-1);
-    if (key !== undefined && label !== undefined) options.push({ key, label: label.trim(), detail: undefined, checked: undefined, current: mark === '›' });
+    if (number !== undefined && label !== undefined) options.push({ number, label: label.trim(), detail: undefined, checked: undefined, current: mark === '›' });
     else if (detail !== undefined && previous !== undefined) options[options.length - 1] = { ...previous, detail: previous.detail === undefined ? detail.trim() : `${previous.detail} ${detail.trim()}` };
   }
   return options;

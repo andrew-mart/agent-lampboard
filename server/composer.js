@@ -7,6 +7,7 @@ import { paneTerminal } from './agent-terminal.js';
 import { agySessions } from './agy-terminal.js';
 import { claudeSession } from './claude-terminal.js';
 import { codexSessions } from './codex-terminal.js';
+import { toldOf } from './dialog-answer.js';
 import { toTerminalInput } from './herdr.js';
 import { createTurnsByPlace } from './turns.js';
 
@@ -21,7 +22,6 @@ import { createTurnsByPlace } from './turns.js';
  * @typedef {import('../public/model/composer.js').ArchiveReply} ArchiveReply
  * @typedef {import('../public/model/composer.js').StopOutcome} StopReply
  * @typedef {import('../public/model/composer.js').BtwReply} BtwReply
- * @typedef {import('../public/model/dialog.js').Dialog} Dialog
  * @typedef {import('../public/model/dialog.js').DialogReply} DialogReply
  * @typedef {import('./session-panes.js').NoPlace['kind']} NoPane — why a session has no pane to type into
  * @typedef {(session: string) => Promise<import('./session-panes.js').SessionPlace | import('./session-panes.js').NoPlace>} Find
@@ -62,16 +62,15 @@ import { createTurnsByPlace } from './turns.js';
 /**
  * @typedef {object} Look — what a session's terminal shows
  * @property {string} status — busy, idle; or why no prompt goes there now: subagent, side
- * @property {Dialog | undefined} dialog — what the agent asks
+ * @property {import('./dialog-steps.js').TerminalDialog | undefined} dialog — what the agent asks
  * @property {readonly string[]} queued — what waits in its queue, when nothing but its screen tells it
  * @property {() => Promise<Look>} [openQuestion] - a question the agent keeps out of sight until it is opened with keys:
  *   opens it
  *
  * @typedef {{ sent: readonly string[], offered: string | undefined }} QueueAsked — sent: the prompts the page sent the
  *   session, the latest last; offered: the message the page offered to edit, where it is one
- * @typedef {{ steps: readonly import('../public/model/dialog.js').DialogStep[], shown: string, messages: () => Promise<readonly string[]> }} DialogAnswer
- *   — shown: what the page showed (dialogPrint): the keys go only while the terminal shows the same; messages: those the
- *   rewind menu lists, whole, as the transcript has them — read only when an answer puts one back
+ * @typedef {import('../public/model/dialog.js').DialogAnswer & { messages: () => Promise<readonly string[]> }} DialogAnswer
+ *   — messages: those the rewind menu lists, whole, as the transcript has them — read only when an answer puts one back
  */
 
 /**
@@ -181,7 +180,8 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
       const driving = sessionDriven();
       const { openQuestion } = seen;
       const look = openQuestion === undefined || driving || paneDriven() ? seen : await turns.take(sessionId, () => turns.take(session.pane, openQuestion));
-      return { state: 'live', status: look.status, pane: session.pane, dialog: driving ? undefined : look.dialog, queued: look.queued };
+      const dialog = driving || look.dialog === undefined ? undefined : toldOf(look.dialog);
+      return { state: 'live', status: look.status, pane: session.pane, dialog, queued: look.queued };
     },
     /**
      * A prompt into the session: the text into its input box, and in with the key that sends it; an agent at work queues it.
@@ -252,12 +252,11 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
      * An answer to the choice the agent waits for — Claude Code's AskUserQuestion dialog, what Codex asks — typed as the
      * terminal would get it.
      * @param {string} sessionId
-     * @param {DialogAnswer['steps']} steps
-     * @param {string} shown
+     * @param {import('../public/model/dialog.js').DialogAnswer} answer
      * @param {DialogAnswer['messages']} messages
      * @returns {Promise<DialogReply>}
      */
-    answer: (sessionId, steps, shown, messages) => drive(sessionId, (session) => session.answer({ steps, shown, messages })),
+    answer: (sessionId, answer, messages) => drive(sessionId, (session) => session.answer({ ...answer, messages })),
     /**
      * A side conversation archived in its terminal.
      * @param {string} sessionId — the side conversation's

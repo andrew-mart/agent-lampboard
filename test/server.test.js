@@ -107,9 +107,9 @@ function fakeComposer(takenBack, refused) {
         calls.push(['interrupt', id]);
         return { ok: true, pane: 'w3D:p1', prompt: takenBack };
       },
-      /** @param {string} id @param {readonly import('../public/model/dialog.js').DialogStep[]} steps @param {string} shown @returns {Promise<import('../public/model/dialog.js').DialogReply>} */
-      answer: async (id, steps, shown) => {
-        calls.push(['answer', id, JSON.stringify(steps), shown]);
+      /** @param {string} id @param {import('../public/model/dialog.js').DialogAnswer} answer @returns {Promise<import('../public/model/dialog.js').DialogReply>} */
+      answer: async (id, answer) => {
+        calls.push(['answer', id, JSON.stringify(answer)]);
         return { ok: true };
       },
       /** @param {string} id @param {string} question @returns {Promise<import('../server/composer.js').BtwReply>} */
@@ -724,29 +724,29 @@ test('pageFile_Should_KeepItsTag_WhenWrittenAnewTheSame', async (t) => {
   assert.deepEqual({ same: anew.headers.etag === first.headers.etag, statuses: [first.status, anew.status, asked.status] }, { same: true, statuses: [200, 200, 304] });
 });
 
-// An answer to Claude Code's question goes to the session's terminal as the keys and words the page sent; anything but
-// a dialog's keys and one line of words is refused before the terminal, and so is an answer that names no options shown
-test('dialog_Should_PassAnswerFromViewerPage_And_RefuseOtherKeys', async (t) => {
+// An answer to a question goes to the session's terminal as the page gives it: to which question, what was pressed there, one's
+// own words. Keys are taken from no page — one still open from before an update sends them — nor words that would press Enter
+test('dialog_Should_PassAnswerFromViewerPage_And_RefuseKeys', async (t) => {
   const { port, calls } = await withServer(t);
-  const answer = [{ key: '3' }, { text: 'Purple' }, { key: 'enter' }];
-  // beside previews an answer is gone to with the arrows
-  const arrowed = [{ key: 'down' }, { key: 'up' }, { key: 'down' }, { key: 'enter' }];
+  const ask = (/** @type {object} */ body) => post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, ...body }));
+  const own = { dialog: 'which-colour', pressed: { option: 2 }, words: 'Purple' };
+  const onward = { dialog: 'which-colour', pressed: { way: 1 }, words: '' };
 
-  const shown = '[[["1","Red",null,null,true]],null]';
-  const answered = await post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, steps: answer, shown }));
-  const walked = await post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, steps: arrowed, shown }));
+  const answered = await ask(own);
+  await ask(onward);
   const refused = await Promise.all(
     [
-      { steps: [{ key: 'ctrl+c' }], shown },
-      { steps: [{ text: 'two\nlines' }], shown },
-      { steps: [], shown },
-      { steps: answer },
-    ].map((body) => post(port, '/api/dialog', pageHeaders(port), JSON.stringify({ session: sessionId, ...body }))),
+      { steps: [{ key: '1' }], shown: '[["Which colour?"],[["1","Red",null,null,true]],null,null]' },
+      { ...own, words: 'two\nlines' },
+      { ...own, words: ['Purple'] },
+      { ...own, pressed: { key: 'ctrl+c' } },
+      { pressed: own.pressed },
+    ].map(ask),
   );
 
   assert.deepEqual(
-    { answered: [answered.status, JSON.parse(answered.body)], walked: walked.status, refused: refused.map((reply) => reply.status), calls },
-    { answered: [200, { ok: true }], walked: 200, refused: [400, 400, 400, 400], calls: [['answer', sessionId, JSON.stringify(answer), shown], ['answer', sessionId, JSON.stringify(arrowed), shown]] },
+    { answered: [answered.status, JSON.parse(answered.body)], refused: refused.map((reply) => reply.status), calls },
+    { answered: [200, { ok: true }], refused: [400, 400, 400, 400, 400], calls: [['answer', sessionId, JSON.stringify(own)], ['answer', sessionId, JSON.stringify(onward)]] },
   );
 });
 

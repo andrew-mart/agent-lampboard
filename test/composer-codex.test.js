@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
 import { parseOutcome } from '../public/model/composer.js';
-import { dialogPrint } from '../public/model/dialog.js';
+import { pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
 
 const thread = '01a13a06-5376-7481-9aa7-ec19297d2f7c';
@@ -153,11 +153,12 @@ test('liveState_And_answer_Should_ShowWhatCodexAsks_AndAnswerItFromThePage', asy
   const typing = fakeHerdr();
 
   const live = await composerOf(atRest, asking).liveState(thread);
-  const answered = await composerOf(atRest, asking).answer(thread, [{ key: 'down' }, { key: 'enter' }], live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : '', async () => []);
-  const notAsked = await composerOf(atRest, typing).answer(thread, [{ key: 'enter' }], '', async () => []);
+  const dialog = live.state === 'live' ? live.dialog : undefined;
+  const answered = await composerOf(atRest, asking).answer(thread, pressing(dialog, 'Quit'), async () => []);
+  const notAsked = await composerOf(atRest, typing).answer(thread, pressing(dialog, 'Trust'), async () => []);
 
   assert.deepEqual(
-    { dialog: live.state === 'live' ? live.dialog?.options.map((option) => option.label) : undefined, answered, notAsked, keys: asking.changes, untouched: typing.changes },
+    { dialog: dialog?.options.map((option) => option.label), answered, notAsked, keys: asking.changes, untouched: typing.changes },
     { dialog: ['Trust and continue', 'Quit'], answered: { ok: true }, notAsked: { ok: false, error: 'no-dialog' }, keys: ['send-keys w4:p1 down', 'send-keys w4:p1 enter'], untouched: [] },
   );
 });
@@ -542,7 +543,7 @@ test('liveState_Should_OpenCodexsQueuedQuestionWithShiftLeft_ForThePageToAnswer'
 
   const live = await composer.liveState(thread);
   const dialog = live.state === 'live' ? live.dialog : undefined;
-  const answered = await composer.answer(thread, [{ key: 'down' }, { key: 'enter' }], dialog === undefined ? '' : dialogPrint(dialog), async () => []);
+  const answered = await composer.answer(thread, pressing(dialog, 'Удалить'), async () => []);
 
   assert.deepEqual(
     { question: dialog?.lines, options: dialog?.options.map((option) => option.label), answered, changes },

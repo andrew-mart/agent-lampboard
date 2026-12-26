@@ -8,9 +8,9 @@ import { choiceDialog } from './dialog.js';
 
 /**
  * @typedef {import('./agent-terminal.js').Terminal} Terminal
- * @typedef {import('../public/model/dialog.js').Dialog} Dialog
- * @typedef {import('../public/model/dialog.js').DialogOption} DialogOption
- * @typedef {{ option: DialogOption, level: number | undefined }} Choice — a model, and the effort set for it
+ * @typedef {import('./dialog-steps.js').Steps} Steps
+ * @typedef {import('./dialog-steps.js').TerminalDialog} TerminalDialog
+ * @typedef {{ option: TerminalDialog['options'][number], level: number | undefined }} Choice — a model, and the effort set for it
  */
 
 /** @param {string} screen */
@@ -35,60 +35,57 @@ export async function openModelPicker(terminal) {
  * The picker answered: left with Esc, gone along by an arrow, or a model picked at its effort for this session — arrows to
  * it, then the session key. The view may scroll while moving, so each step's model is known by its number and label.
  * @param {Terminal} terminal
- * @param {Dialog} dialog — the picker as the terminal shows it
- * @param {readonly import('../public/model/dialog.js').DialogStep[]} steps
+ * @param {TerminalDialog} picker — as the terminal shows it
+ * @param {Steps} steps
  * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
  */
-export async function answerModelPicker(terminal, dialog, steps) {
-  const last = steps.at(-1);
-  if (last === undefined || !('key' in last)) return { ok: false, error: 'no-dialog' };
-  if (steps.length === 1 && (last.key === 'esc' || last.key === 'up' || last.key === 'down')) return pressOnce(terminal, last.key);
-  if (last.key !== 's') return { ok: false, error: 'no-dialog' };
-  const current = dialog.options.find((option) => option.current);
-  let at = current === undefined ? undefined : { option: current, level: dialog.picker?.chosen };
-  for (const move of steps.slice(0, -1)) {
-    if (at === undefined || !('key' in move)) return { ok: false, error: 'no-dialog' };
-    const goal = beside(dialog, at, move.key);
-    if (goal === undefined) return { ok: false, error: 'no-dialog' };
-    if (!(await terminal.keys(move.key))) return { ok: false, error: 'send-failed' };
-    if ((await settleOn(terminal, (screen) => isAt(choiceDialog(screen), goal), briefLooks)) === undefined) return { ok: false, error: 'no-dialog' };
-    at = goal;
+export async function answerModelPicker(terminal, picker, steps) {
+  /** Where the arrows so far lead. @type {Choice | undefined} */
+  let goal = chosenIn(picker);
+  for (const [at, key] of steps.entries()) {
+    // no key goes on from where the picker did not come to
+    if (at > 0 && (await settleOn(terminal, (screen) => isAt(choiceDialog(screen), goal), briefLooks)) === undefined) return { ok: false, error: 'no-dialog' };
+    if (!(await terminal.keys(key))) return { ok: false, error: 'send-failed' };
+    goal = goal && beside(picker, goal, key);
   }
-  return pressOnce(terminal, 's');
+  return { ok: true };
 }
 
 /**
- * @param {Terminal} terminal
- * @param {string} key
- * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
+ * The model under the picker's cursor, and the effort set.
+ * @param {TerminalDialog} picker
+ * @returns {Choice | undefined}
  */
-async function pressOnce(terminal, key) {
-  return (await terminal.keys(key)) ? { ok: true } : { ok: false, error: 'send-failed' };
+function chosenIn({ options, effort }) {
+  const option = options.find(({ current }) => current);
+  const level = effort?.levels.findIndex(({ current }) => current);
+  return option === undefined ? undefined : { option, level };
 }
 
 /**
- * Where an arrow takes the picker: ↑ and ↓ to the model beside, the effort staying; ← and → to the effort beside.
- * @param {Dialog} dialog
- * @param {Choice} at
- * @param {import('../public/model/dialog.js').DialogKey} key
+ * Where a key takes the picker: ↑ and ↓ to the model beside, the effort staying; ← and → to the effort beside.
+ * @param {TerminalDialog} picker
+ * @param {Choice} from
+ * @param {Steps[number]} key
  * @returns {Choice | undefined} — none: another key, or nothing further that way
  */
-function beside(dialog, { option, level }, key) {
+function beside({ options, effort }, { option, level }, key) {
   if (key === 'up' || key === 'down') {
-    const next = dialog.options[dialog.options.indexOf(option) + (key === 'down' ? 1 : -1)];
+    const next = options[options.indexOf(option) + (key === 'down' ? 1 : -1)];
     return next === undefined ? undefined : { option: next, level };
   }
   if ((key !== 'left' && key !== 'right') || level === undefined) return undefined;
   const next = level + (key === 'right' ? 1 : -1);
-  return dialog.picker?.levels[next] === undefined ? undefined : { option, level: next };
+  return effort?.levels[next] === undefined ? undefined : { option, level: next };
 }
 
 /**
  * Whether the picker's cursor is on the model, its effort set so.
- * @param {Dialog | undefined} picker
- * @param {Choice} goal
+ * @param {TerminalDialog | undefined} picker
+ * @param {Choice | undefined} goal
  */
 function isAt(picker, goal) {
-  if (picker?.sessionOnly !== true || picker.picker?.chosen !== goal.level) return false;
-  return picker.options.some((option) => option.current && option.key === goal.option.key && option.label === goal.option.label);
+  const chosen = picker?.sessionOnly === true ? chosenIn(picker) : undefined;
+  if (chosen === undefined || goal === undefined || chosen.level !== goal.level) return false;
+  return chosen.option.number === goal.option.number && chosen.option.label === goal.option.label;
 }

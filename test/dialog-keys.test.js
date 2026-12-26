@@ -43,10 +43,11 @@ async function keysOfEachButton({ agent, screen }) {
   });
   /** @type {Promise<import('../public/model/dialog.js').DialogReply>} */
   let answered = Promise.resolve({ ok: true });
-  const { element, show } = createDialogCard({ asker: agent, answer: (steps, shown) => (answered = composer.answer(session, steps, shown, async () => [])) });
+  const { element, show } = createDialogCard({ asker: agent, answer: (answer) => (answered = composer.answer(session, answer, async () => [])) });
   const look = async () => {
     const live = parseLiveState(JSON.parse(JSON.stringify(await composer.liveState(session))));
     show(live?.state === 'live' ? live.dialog : undefined);
+    assert.equal(element.querySelectorAll('.dialog-cancel').length, 1, 'one way out, apart from the others');
     return [...element.querySelectorAll('button:not(.dialog-card-fold)')];
   };
 
@@ -200,6 +201,12 @@ const questions = [
     keys: { '✔ weather': 'up enter', '✘ tickets': 'enter', '✔ browser': 'down enter', 'Cancel (Esc)': 'esc' },
   },
   {
+    what: 'Claude Code: whether to move to another folder',
+    agent: 'claude',
+    screen: [rule, ' Moving to a new directory:', '', ' /home/ann/ledger', '', ' ❯ No, stay put', '   Yes, move here', '', ' Enter to confirm · Esc to cancel'],
+    keys: { 'No, stay put': 'enter', 'Yes, move here': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
     what: 'Claude Code: a server of /mcp',
     agent: 'claude',
     screen: [edge, '   Weather MCP Server', '', '   Status:           ✔ connected', '', '   ❯ 1. View tools', '     2. Reconnect', '     3. Disable', '', '   ↑/↓ to navigate · Enter to select · Esc to back'],
@@ -268,6 +275,12 @@ const questions = [
     keys: { 'Allow once': 'up enter', 'Allow for this conversation': 'enter', Deny: 'down enter', 'Cancel (Esc)': 'esc' },
   },
   {
+    what: 'agy: whether to trust a folder',
+    agent: 'agy',
+    screen: ['      Antigravity CLI 1.5.8', '', 'Do you trust the contents of this project?', '', '> Yes, I trust this folder', '  No, exit', '', '  ↑/↓ Navigate · enter Confirm'],
+    keys: { 'Yes, I trust this folder': 'enter', 'No, exit': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
     what: 'agy: one of several questions',
     agent: 'agy',
     screen: ['Question', rule, '', 'Question 2/3: What is it for?', '', '> 1. Agree on a pilot', '  2. A demo only', '  3. Write-in...', '', '  ↑/↓ Navigate · ← Back · → Next · enter Select · esc Skip', 'esc to cancel'],
@@ -278,6 +291,12 @@ const questions = [
     agent: 'agy',
     screen: ['Question', rule, '', 'Question 2/2: How are the pictures made?', '', '> 1. [ ] By a script', '  2. [x] By hand', '  3. Write-in...', '', '  ↑/↓ Navigate · ← Back · space Toggle · enter Submit All · esc Skip', 'esc to cancel'],
     keys: { '☐ By a script': 'space', '☑ By hand': 'down space', Answer: 'down down enter "Purple" enter', '← Previous': 'left', 'Next →': 'right', 'Submit All (Enter)': 'enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'agy: answers that begin as if there were a box to tick',
+    agent: 'agy',
+    screen: ['Question', rule, '', 'Question 1/1: How is it written?', '', '> 1. [ ] with a gap', '  2. [x] with a cross', '', '  ↑/↓ Navigate · enter Select · esc Skip', 'esc to cancel'],
+    keys: { '[ ] with a gap': 'enter', '[x] with a cross': 'down enter', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'agy: its line for one’s own words, open',

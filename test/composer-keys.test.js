@@ -2,7 +2,7 @@ import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
-import { dialogPrint } from '../public/model/dialog.js';
+import { pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
 import { deafAfter, losingItsFirstEnter, showing, simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 
@@ -27,10 +27,16 @@ const codexIs = (status) => (agent) =>
     find: (id) => inPane({ agent: 'codex', pane: 'w1:p1', status, ...(id === side ? { column: 'side' } : agent.sent.includes('enter') ? { side } : {}) })(id),
   });
 
-/** An answer to what the page shows the session asks. @param {Parameters<Composer['answer']>[1]} steps */
-const answering = (steps) => async (/** @type {Composer} */ composer) => {
+/** What the page is told the session asks. @param {Composer} composer */
+const askedIn = async (composer) => {
   const live = await composer.liveState(session);
-  return composer.answer(session, steps, live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : 'nothing asked', async () => ['Add a price filter']);
+  return live.state === 'live' ? live.dialog : undefined;
+};
+/** An answer to it, this pressed there — or to a question the page still shows, once nothing is asked. @param {string} name @param {string} [words] - one's own */
+const answering = (name, words) => async (/** @type {Composer} */ composer) => {
+  const asked = await askedIn(composer);
+  const answer = asked === undefined ? { dialog: 'gone', pressed: { option: 0 }, words: '' } : pressing(asked, name, words);
+  return composer.answer(session, answer, async () => ['Add a price filter']);
 };
 /** @param {string} prompt @param {'both' | 'conversation'} action */
 const rewinding = (prompt, action) => (/** @type {Composer} */ composer) => composer.rewind(session, { stepsUp: 1, prompt, sentAt: undefined, action });
@@ -77,17 +83,17 @@ const inClaude = [
   claude('its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['up', 'backspace×26'], refused: ['send-failed', 'ok, backspace×26'] }),
   claude('a draft cleared', { start: { box: 'half a thought' }, command: (c) => c.clearInput(session), sent: ['backspace×14', 'delete×14'] }),
   claude('a side question', { command: (c) => c.btw(session, 'where is the limit?'), sent: ['/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['not-asked', 'not-asked', 'ok, esc', 'ok'] }),
-  claude('an answer', { start: { shows: 'question' }, command: answering([{ key: 'down' }, { key: 'enter' }]), sent: ['down', 'enter'] }),
-  claude('an answer in own words', { start: { shows: 'question' }, command: answering([{ key: '3' }, { text: 'Purple' }, { key: 'enter' }]), sent: ['3', 'Purple', 'enter'] }),
+  claude('an answer', { start: { shows: 'question' }, command: answering('Green'), sent: ['2'] }),
+  claude('an answer in own words', { start: { shows: 'question' }, command: answering('Type something', 'Purple'), sent: ['3', 'Purple', 'enter'] }),
   claude('the model picker opened', { command: (c) => c.send(session, '/model'), sent: ['/model', 'enter'] }),
-  claude('a model picked', { start: { shows: 'models' }, command: answering([{ key: 'down' }, { key: 's' }]), sent: ['down', 's'] }),
+  claude('a model picked', { start: { shows: 'models' }, command: answering('Opus'), sent: ['down', 's'] }),
   claude('rewound', {
     status: 'idle',
     command: rewinding('Add a price filter', 'conversation'),
     sent: ['/rewind', 'enter', 'down×4 up', 'enter', '1', 'esc×2'],
     refused: ['menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'message-not-found, esc', 'not-finished, esc, esc', 'ok'],
   }),
-  claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering([{ key: '1' }]), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
+  claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering('Restore conversation'), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
   claude('stopped', { start: { stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2'], refused: ['send-failed', 'box-not-cleared'] }),
   claude('stopped, a side question open', { start: { shows: 'panel', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
   // the view of the whole conversation, Ctrl+O's, in the box's place, closes with Esc, as a side question's panel does
@@ -109,7 +115,7 @@ const commands = [
   agy('its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['up', 'backspace×26'], refused: ['send-failed', 'ok, backspace×26'] }),
   agy('a draft cleared', { start: { box: 'half a thought' }, command: (c) => c.clearInput(session), sent: ['backspace×14', 'delete×14'] }),
   agy('a side question', { command: (c) => c.btw(session, 'is it?'), sent: ['/btw is it?', 'enter', 'enter'], refused: ['not-asked', 'not-asked', 'ok'] }),
-  agy('an answer', { start: { shows: 'question' }, command: answering([{ key: 'down' }, { key: 'enter' }]), sent: ['down', 'enter'] }),
+  agy('an answer', { start: { shows: 'question' }, command: answering('Checkout'), sent: ['down', 'enter'] }),
   agy('rewound', {
     status: 'idle',
     command: rewinding('Add a price filter', 'both'),
@@ -134,7 +140,7 @@ const commands = [
   codex('the last of its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['shift+left', 'backspace×16'], refused: ['send-failed', 'box-not-cleared'] }),
   codex('a draft cleared', { start: { box: 'half a thought' }, status: 'idle', command: (c) => c.clearInput(session), sent: ['ctrl+u ctrl+k'] }),
   codex('a side question', { status: 'idle', command: (c) => c.btw(session, 'which word?'), sent: ['/btw which word?', 'enter'], refused: ['not-asked', 'not-asked, backspace×16'] }),
-  codex('an answer', { start: { asks: true }, command: answering([{ key: 'down' }, { key: 'enter' }]), sent: ['down', 'enter'] }),
+  codex('an answer', { start: { asks: true }, command: answering('The other'), sent: ['down', 'enter'] }),
   codex('a side conversation archived', {
     start: { keys: 'thread' },
     status: 'idle',
@@ -232,9 +238,8 @@ for (const agent of agents) {
     const terminal = atWork[agent].starts();
     const composer = atWork[agent].over(terminal);
     terminal.asks('npm test');
-    const live = await composer.liveState(session);
-    const card = live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : '';
-    const answer = () => composer.answer(session, [{ key: 'enter' }], card, async () => []);
+    const yes = pressing(await askedIn(composer), 'Yes');
+    const answer = () => composer.answer(session, yes, async () => []);
 
     const first = await answer();
     terminal.asks('rm -rf build');
@@ -245,26 +250,45 @@ for (const agent of agents) {
 }
 
 // The question may be answered in the terminal between the keys of an answer, and the next one asked in the same words about
-// another command: the keys left are not for it
-for (const agent of agents) {
+// another command: the keys left are not for it. Claude Code takes one key for either answer
+/** @type {readonly Agent[]} */
+const goneAlong = ['Codex', 'agy'];
+for (const agent of goneAlong) {
   test(`${agent}: the rest of an answer is not given to the question asked since`, async () => {
     const terminal = atWork[agent].starts({ trouble: { at: 1, what: 'asked' } });
     terminal.asks('rm -rf build');
 
-    const outcome = await answering([{ key: 'down' }, { key: 'enter' }])(atWork[agent].over(terminal));
+    const outcome = await answering('No')(atWork[agent].over(terminal));
 
     assert.deepEqual({ outcome, sent: terminal.sent, answered: terminal.answer() }, { outcome: { ok: false, error: 'no-dialog' }, sent: ['down'], answered: undefined });
   });
 }
 
-// Over one of several questions stand their tabs, ticked as they are answered: it is the same question still
-test('An answer goes on though the tabs over its question change', async () => {
+// Claude Code takes several for one's own words: a question asked in the same words about something else gets none of them
+test('Claude Code: one’s own words are not given to the question asked since', async () => {
+  const about = (/** @type {string} */ room) => ['────────', `  Ask · ${room}`, '', '  Which colour do you prefer?', '  ❯ 1. Red', '    2. Type something else', '', '  ↑/↓ to navigate · enter to select · esc to cancel'];
+  const terminal = simulatedClaude({ shows: 'question' });
+  const composer = claudeIs('busy')(showing(terminal, ({ sent }) => about(sent === 0 ? 'Kitchen' : 'Hall')));
+
+  assert.deepEqual([await answering('Type something', 'Purple')(composer), terminal.sent], [{ ok: false, error: 'no-dialog' }, ['2']]);
+});
+
+// Over one of several questions stand their tabs, ticked as they are answered, or how many are left; a long one of agy's loses its
+// first line in a low terminal, once the line for one's own words opens under it: it is the same question still
+test('An answer goes on though what stands over its question changes', async () => {
   const inTabs = (/** @type {string} */ colour, /** @type {string} */ own) => ['────────', `←  ${colour} Colour  ☐ Sizes  ✔ Submit  →`, '', 'Which colour do you prefer?', '', '  1. Red', '  2. Green', `❯ 3. ${own}`, '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'];
   const shown = [inTabs('☐', 'Type something.'), inTabs('☒', 'Type something.'), inTabs('☒', 'Purple')];
-  const terminal = simulatedClaude({ shows: 'question' });
-  const composer = claudeIs('busy')(showing(terminal, ({ sent }) => shown[sent]));
+  const claude = simulatedClaude({ shows: 'question' });
+  const counted = (/** @type {number} */ left) => [`Question 1/2 (${left} unanswered)`, 'Which bed?', '', '› 1. The sunny one', '  2. The other', '', 'enter to submit answer · ←/→ to navigate questions · esc to interrupt'];
+  const codex = simulatedCodex({ asks: true });
+  const choosing = (/** @type {string} */ first, /** @type {string} */ second) => ['Question 1/2: Which page of the shop', 'should we change first?', '', `${first} 1. Catalogue`, `${second} 2. Write-in...`, '', '  ↑/↓ Navigate · ← Back · → Next · enter Select · esc Skip', 'esc to cancel'];
+  const writing = (/** @type {string} */ own) => ['should we change first?', '', '  1. Catalogue', '> 2. Write-in...', '', '  Your answer:', `  ${own}`, '', '  enter Submit · esc Back', 'esc to cancel'];
+  const low = [choosing('>', ' '), choosing(' ', '>'), writing(''), writing('Purple')];
+  const agy = simulatedAgy({ shows: 'question' });
 
-  assert.deepEqual([await answering([{ key: '3' }, { text: 'Purple' }, { key: 'enter' }])(composer), terminal.sent], [{ ok: true }, ['3', 'Purple', 'enter']]);
+  assert.deepEqual([await answering('Type something', 'Purple')(claudeIs('busy')(showing(claude, ({ sent }) => shown[sent]))), claude.sent], [{ ok: true }, ['3', 'Purple', 'enter']]);
+  assert.deepEqual([await answering('The other')(codexIs('busy')(showing(codex, ({ sent }) => counted(2 - sent)))), codex.sent], [{ ok: true }, ['down', 'enter']]);
+  assert.deepEqual([await answering('Write-in', 'Purple')(agyIs('busy')(showing(agy, ({ sent }) => low[sent]))), agy.sent], [{ ok: true }, ['down', 'enter', 'Purple', 'enter']]);
 });
 
 // herdr refuses a key — the pane closed, its program gone: what would follow it makes sense only after it. An answer's ↓
@@ -483,9 +507,8 @@ test('A question a prompt went into is left to be answered', async () => {
     }));
 
     const sent = await composer.send(session, prompt);
-    const answered = await answering([{ key: '2' }])(composer);
-    const live = await composer.liveState(session);
-    return { sent, answered, asksStill: live.state === 'live' && live.dialog !== undefined, entered: terminal.sent.includes('enter'), last: terminal.sent.slice(-2) };
+    const answered = await answering('Green')(composer);
+    return { sent, answered, asksStill: (await askedIn(composer)) !== undefined, entered: terminal.sent.includes('enter'), last: terminal.sent.slice(-2) };
   }));
 
   const left = { sent: { ok: false, error: 'asking' }, answered: { ok: true }, asksStill: false, entered: false, last: ['up', '2'] };
@@ -589,7 +612,7 @@ test('Own words are entered though the question is out of view, not from the pro
   const answeredWhile = async (/** @type {readonly string[]} */ shown) => {
     const terminal = simulatedClaude({ shows: 'question' });
     const composer = claudeIs('busy')(showing(terminal, ({ sent }) => (sent === 2 ? shown : undefined)));
-    return { outcome: await answering([{ key: '3' }, { text: words }, { key: 'enter' }])(composer), sent: terminal.sent };
+    return { outcome: await answering('Type something', words)(composer), sent: terminal.sent };
   };
 
   assert.deepEqual(
@@ -607,7 +630,7 @@ test('Own words wait for the line they are typed on', async () => {
     return args[1] === 'send-text' && Date.now() < opened ? { ok: true, json: undefined, text: '' } : terminal.run(args);
   } });
 
-  await answering([{ key: '3' }, { text: 'Purple' }, { key: 'enter' }])(composer);
+  await answering('Type something', 'Purple')(composer);
 
   assert.deepEqual(terminal.sent, ['3', 'Purple', 'enter']);
 });

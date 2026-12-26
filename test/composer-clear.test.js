@@ -101,7 +101,7 @@ test('The Clear CLI input menu action targets the open session once and preserve
 test('Opening Claude models loads the native choices at once without sending or clearing the browser draft', async (t) => {
   /** @type {unknown[]} */
   const posts = [];
-  const menu = { lines: ['Select model'], sessionOnly: true, options: [{ key: '1', label: 'Opus', current: true }], previews: true, tabs: false };
+  const menu = { id: 'models', lines: ['Select model'], sessionOnly: true, options: [{ number: '1', label: 'Opus', current: true }], ways: [{ label: 'Cancel', leaves: true }] };
   Object.assign(globalThis, {
     matchMedia: () => ({ matches: false }),
     requestAnimationFrame: (/** @type {() => void} */ callback) => setTimeout(callback, 0),

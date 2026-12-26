@@ -1,147 +1,72 @@
 // @ts-check
-// A choice the agent waits for in its terminal — Claude Code's AskUserQuestion dialog, a question of Codex's, with
-// numbered answers — as the page shows it and answers it.
-
-/**
- * @typedef {{ key: string, label: string, detail: string | undefined, checked: boolean | undefined, current: boolean }} DialogOption
- *   key: the digit that picks it; detail: the line under it; checked: in a question with several answers, whether it
- *   is ticked; current: the terminal's cursor is on it
- * @typedef {{ levels: readonly string[], chosen: number | undefined, about: string | undefined }} DialogPicker — a
- *   picker's levels for the choice under the cursor, gone along with ← and →, the one set and what it does; none for a
- *   choice with one level
- * @typedef {Readonly<{ previous: boolean, next: boolean }>} AsyncQuestion — which neighbouring questions Codex offers
- * @typedef {{ lines: readonly string[], options: readonly DialogOption[], tabs: boolean, previews: boolean, asyncQuestion?: AsyncQuestion, sessionOnly?: true, modelScroll?: true, goesBack?: true, goesOn?: 'Next' | 'Submit', sideways?: true, picker?: DialogPicker, toggles?: { enter: string } }} Dialog — toggles: its answers are ticked with
- *   Space, Enter doing what it names — agy's question of several answers, "Submit All"; sideways: its answers stand in a row, gone along with ← and → — agy's /mcp's actions; picker: the
- *   choice under the cursor has levels, gone along with ← and →, to be picked at one — agy's and Claude Code's /model,
- *   the models and their effort; lines:
- *   what the dialog says above its options: the tabs of its questions, the question, a review of the answers; tabs: it
- *   has several questions, ← and → go between them; previews: its answers are drawn beside previews — or it is Codex's —
- *   where a digit picks nothing: the arrows go to an answer and Enter picks it; goesBack: Esc goes back to the screen
- *   before — /mcp's, under its first — not out of the dialog; such a screen may have nothing to choose, only to read;
- *   goesOn: under the answers with boxes stands a row of its own, which Enter takes to the next question, or to send the
- *   answers — with the cursor on it, on none of the answers
- * @typedef {'1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'left' | 'right' | 'up' | 'down' | 'enter' | 'esc' | 's' | 'space' | 'shift+left' | 'shift+right' | 'ctrl+]'} DialogKey — the keys a
- *   dialog is answered with: a choice's digit, the next or the previous question, the answer above or below, Enter, Esc
- *   to cancel it
- * @typedef {{ key: DialogKey } | { text: string }} DialogStep — a key, or words typed for "Type something"
- * @typedef {{ ok: true, prompt?: string } | { ok: false, error: 'no-dialog' | 'send-failed' | 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'parked' }} DialogReply
- *   prompt: the message Claude Code's rewind put back, taken out of its box for the page's; no-dialog: the terminal shows
- *   no dialog any more — answered there, or gone
- */
-
+// What an agent asks in its terminal — Claude Code's AskUserQuestion dialog, whether to run a command, a list of its own to
+// pick from — as the viewer tells it to the page, and the answer the page gives: which question, and what was pressed there.
+// The keys the terminal takes for that are the viewer's to know (server/dialog-steps.js).
 import { isRecord, text } from './narrow.js';
 
 /**
- * The dialog the viewer read off the terminal, as /api/live tells it; undefined for any other shape.
+ * @typedef {object} DialogOption — an answer of the terminal's list
+ * @property {string} number — its number there; empty in a list without numbers
+ * @property {string} label
+ * @property {string | undefined} detail — what the terminal says of it, under it or beside it
+ * @property {boolean | undefined} checked — in a question of several answers, whether it is ticked
+ * @property {boolean} current — the terminal's cursor is on it
+ * @property {boolean} takesWords — one's own words are the answer
+ *
+ * @typedef {object} DialogEffort — the effort of the model under the cursor
+ * @property {readonly { name: string, current: boolean }[]} levels — current: the one set
+ * @property {string | undefined} about — what it does
+ *
+ * @typedef {object} DialogWay — a way on from what is asked, beside its answers: to the question before or after it, to send
+ *   the answers ticked, further along a list with more than it shows, out of it
+ * @property {string} label
+ * @property {boolean} leaves — out of it, or back to the screen before, nothing answered
+ *
+ * @typedef {object} Dialog
+ * @property {string} id — tells what is asked, and how it stands, from anything else: an answer names it
+ * @property {readonly string[]} lines — what it says over its answers: the tabs of several questions, the question, a review of
+ *   the answers
+ * @property {readonly DialogOption[]} options — none on a screen only to be read
+ * @property {DialogEffort | undefined} effort
+ * @property {readonly DialogWay[]} ways
+ * @property {boolean} sessionOnly — a model is picked, for this session alone
+ *
+ * @typedef {{ option: number } | { level: number } | { way: number }} Pressed — by its place in the dialog's list of these
+ * @typedef {{ dialog: string, pressed: Pressed, words: string }} DialogAnswer — dialog: the id of the one answered; words: one's
+ *   own, on one line; empty for what takes none
+ * @typedef {{ ok: true, prompt?: string } | { ok: false, error: 'no-dialog' | 'send-failed' | 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'parked' }} DialogReply
+ *   prompt: the message Claude Code's rewind put back, taken out of its box for the page's; no-dialog: the terminal shows
+ *   that dialog no more — answered there, or gone, or changed
+ */
+
+/**
+ * What the viewer read off the terminal, as /api/live tells it; undefined for any other shape, as one not updated yet has it.
  * @param {unknown} json
  * @returns {Dialog | undefined}
  */
 export function parseDialog(json) {
-  if (!isRecord(json) || !Array.isArray(json.lines) || !Array.isArray(json.options) || typeof json.tabs !== 'boolean' || typeof json.previews !== 'boolean') return undefined;
-  const lines = json.lines.flatMap((line) => (typeof line === 'string' ? [line] : []));
-  const options = json.options.flatMap((option) => {
-    const parsed = optionOf(option);
-    return parsed === undefined ? [] : [parsed];
-  });
-  const goesBack = json.goesBack === true;
-  const modelList = json.sessionOnly === true && json.modelScroll === true ? { modelScroll: /** @type {const} */ (true) } : {};
-  const nav = json.asyncQuestion;
-  const question = isRecord(nav) && typeof nav.previous === 'boolean' && typeof nav.next === 'boolean'
-    ? { asyncQuestion: { previous: nav.previous, next: nav.next } } : {};
-  return lines.length === json.lines.length && options.length === json.options.length && (options.length > 0 || goesBack)
-    ? { lines, options, tabs: json.tabs, previews: json.previews, ...(json.sessionOnly === true ? { sessionOnly: /** @type {const} */ (true) } : {}), ...(goesBack ? { goesBack: /** @type {const} */ (true) } : {}), ...(json.goesOn === 'Next' || json.goesOn === 'Submit' ? { goesOn: json.goesOn } : {}), ...(json.sideways === true ? { sideways: /** @type {const} */ (true) } : {}), ...question, ...modelList, ...pickerOf(json.picker), ...togglesOf(json.toggles) }
-    : undefined;
-}
-
-/**
- * What a dialog asks, its options and where the cursor is, as the page sends them with its answer: the viewer sends its
- * keys only while the terminal shows the same. The arrows are counted from the cursor; and a card clicked again once it
- * was answered would answer what the agent asks next — with the same Yes and No, about another command.
- * @param {Dialog} dialog
- * @returns {string}
- */
-export function dialogPrint(dialog) {
-  const choices = dialog.options.map((option) => [option.key, option.label, option.detail, option.checked, option.current]);
-  return JSON.stringify([dialog.lines, choices, dialog.picker?.chosen, dialog.asyncQuestion]);
-}
-
-/**
- * A picker's levels, as /api/live tells them; nothing for any other shape — the dialog is then no picker.
- * @param {unknown} json
- * @returns {{ picker?: DialogPicker }}
- */
-function pickerOf(json) {
-  if (!isRecord(json) || !Array.isArray(json.levels)) return {};
-  const levels = json.levels.flatMap((level) => (typeof level === 'string' ? [level] : []));
-  const chosen = json.chosen;
-  const about = json.about === undefined ? undefined : text(json.about);
-  if (levels.length !== json.levels.length || (json.about !== undefined && about === undefined) || (chosen !== undefined && (typeof chosen !== 'number' || !Number.isInteger(chosen) || chosen < 0 || chosen >= levels.length))) return {};
-  return { picker: { levels, chosen, about } };
-}
-
-/**
- * What Enter does in a dialog whose answers are ticked with Space, as /api/live tells it; nothing for any other shape.
- * @param {unknown} json
- * @returns {{ toggles?: { enter: string } }}
- */
-function togglesOf(json) {
-  const enter = isRecord(json) ? text(json.enter) : undefined;
-  return enter === undefined ? {} : { toggles: { enter } };
-}
-
-/** @type {ReadonlySet<string>} */
-const dialogKeys = new Set(['1', '2', '3', '4', '5', '6', '7', '8', '9', 'left', 'right', 'up', 'down', 'enter', 'esc', 's', 'space', 'shift+left', 'shift+right', 'ctrl+]']);
-/**
- * An answer takes a few keys — a digit, the words, Enter — or, in a list with no digits (/mcp's), the arrows down to a
- * row one by one: as many as the terminal shows rows.
- */
-const maxSteps = 60;
-
-/**
- * The steps of an answer from the page: a dialog's keys, and words on one line — Enter in them would answer early.
- * @param {unknown} json
- * @returns {DialogStep[] | undefined} — none for anything else
- */
-export function parseSteps(json) {
-  if (!Array.isArray(json) || json.length === 0 || json.length > maxSteps) return undefined;
-  const steps = json.flatMap((step) => {
-    const parsed = stepOf(step);
-    return parsed === undefined ? [] : [parsed];
-  });
-  return steps.length === json.length ? steps : undefined;
-}
-
-/**
- * @param {unknown} json
- * @returns {DialogStep | undefined}
- */
-function stepOf(json) {
   if (!isRecord(json)) return undefined;
-  if (isDialogKey(json.key)) return { key: json.key };
-  const words = text(json.text);
-  return words !== undefined && words.trim() !== '' && !/[\u0000-\u001f]/.test(words) ? { text: words } : undefined;
+  const id = text(json.id);
+  const lines = listOf(json.lines, text);
+  const options = listOf(json.options, optionOf);
+  const ways = listOf(json.ways, wayOf);
+  if (id === undefined || lines === undefined || options === undefined || ways === undefined) return undefined;
+  return { id, lines, options, effort: effortOf(json.effort), ways, sessionOnly: json.sessionOnly === true };
 }
 
 /**
- * @param {unknown} value
- * @returns {value is DialogKey}
- */
-function isDialogKey(value) {
-  return typeof value === 'string' && dialogKeys.has(value);
-}
-
-/**
+ * An answer from the page; undefined for any other shape: a page still open from before an update sends keys.
  * @param {unknown} json
- * @returns {DialogOption | undefined}
+ * @returns {DialogAnswer | undefined}
  */
-function optionOf(json) {
+export function parseDialogAnswer(json) {
   if (!isRecord(json)) return undefined;
-  const key = text(json.key);
-  const label = text(json.label);
-  const detail = json.detail === undefined ? undefined : text(json.detail);
-  const checked = typeof json.checked === 'boolean' ? json.checked : undefined;
-  if (key === undefined || label === undefined || (json.detail !== undefined && detail === undefined) || typeof json.current !== 'boolean') return undefined;
-  return { key, label, detail, checked, current: json.current };
+  const dialog = text(json.dialog);
+  const pressed = pressedOf(json.pressed);
+  const words = text(json.words)?.trim();
+  // a line break in the words would answer early
+  if (dialog === undefined || pressed === undefined || words === undefined || /[\u0000-\u001f]/.test(words)) return undefined;
+  return { dialog, pressed, words };
 }
 
 /** @type {ReadonlySet<string>} */
@@ -163,4 +88,72 @@ export function parseDialogReply(json) {
  */
 function isReplyError(value) {
   return typeof value === 'string' && replyErrors.has(value);
+}
+
+/**
+ * A list with every item of it read; undefined when one cannot be: an answer is told by its place there.
+ * @template Item
+ * @param {unknown} json
+ * @param {(item: unknown) => Item | undefined} itemOf
+ * @returns {Item[] | undefined}
+ */
+function listOf(json, itemOf) {
+  if (!Array.isArray(json)) return undefined;
+  const items = json.map(itemOf).filter((item) => item !== undefined);
+  return items.length === json.length ? items : undefined;
+}
+
+/**
+ * @param {unknown} json
+ * @returns {DialogOption | undefined}
+ */
+function optionOf(json) {
+  if (!isRecord(json) || typeof json.current !== 'boolean') return undefined;
+  const number = text(json.number);
+  const label = text(json.label);
+  if (number === undefined || label === undefined) return undefined;
+  const checked = typeof json.checked === 'boolean' ? json.checked : undefined;
+  return { number, label, detail: text(json.detail), checked, current: json.current, takesWords: json.takesWords === true };
+}
+
+/**
+ * @param {unknown} json
+ * @returns {DialogWay | undefined}
+ */
+function wayOf(json) {
+  if (!isRecord(json)) return undefined;
+  const label = text(json.label);
+  return label === undefined ? undefined : { label, leaves: json.leaves === true };
+}
+
+/**
+ * @param {unknown} json
+ * @returns {DialogEffort | undefined}
+ */
+function effortOf(json) {
+  if (!isRecord(json)) return undefined;
+  const levels = listOf(json.levels, levelOf);
+  return levels === undefined ? undefined : { levels, about: text(json.about) };
+}
+
+/**
+ * @param {unknown} json
+ * @returns {DialogEffort['levels'][number] | undefined}
+ */
+function levelOf(json) {
+  if (!isRecord(json)) return undefined;
+  const name = text(json.name);
+  return name === undefined ? undefined : { name, current: json.current === true };
+}
+
+/**
+ * @param {unknown} json
+ * @returns {Pressed | undefined}
+ */
+function pressedOf(json) {
+  if (!isRecord(json)) return undefined;
+  const { option, level, way } = json;
+  if (typeof option === 'number') return { option };
+  if (typeof level === 'number') return { level };
+  return typeof way === 'number' ? { way } : undefined;
 }
