@@ -26,8 +26,11 @@ export function socketAddress(socketPath) {
  * @typedef {{ ok: true, result: unknown } | { ok: false, error: string }} SocketReply
  */
 
-/** What a terminal on the page and its prompts wait for: asked before the requests queued for the sidebar. */
-const urgentMethods = new Set(['pane.read', 'pane.send_text', 'pane.send_input', 'pane.send_keys']);
+/**
+ * What a terminal on the page and its prompts wait for — a prompt first for whether its session is still in the pane: asked
+ * before the requests queued for the sidebar.
+ */
+const urgentMethods = new Set(['pane.get', 'pane.process_info', 'pane.read', 'pane.send_text', 'pane.send_input', 'pane.send_keys']);
 
 /**
  * @typedef {{ method: string, params: Record<string, unknown>, resolve: (reply: SocketReply) => void }} Job
@@ -147,8 +150,8 @@ function socketCall(args) {
   if (subject !== 'pane') return undefined;
   const [pane, ...more] = rest;
   switch (command) {
-    case 'list':
-      return rest.length === 0 ? { method: 'pane.list', params: {} } : undefined;
+    case 'get':
+      return pane !== undefined && more.length === 0 ? { method: 'pane.get', params: { pane_id: pane } } : undefined;
     case 'process-info':
       return pane === '--pane' && more.length === 1 ? { method: 'pane.process_info', params: { pane_id: more[0] } } : undefined;
     case 'send-text':

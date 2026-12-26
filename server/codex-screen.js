@@ -29,6 +29,17 @@ export function showsCodexStartup(screen) {
   return /^─{3,}\s+\? for shortcuts$/.test(lines.slice(top + 1).join('\n').trim());
 }
 
+/**
+ * The key Codex names in its footer to move between the thread and its side conversation, as herdr names keys: Codex
+ * writes "ctrl+/" or "^/", or one given in its keymap (tui.keymap.global.toggle_side_conversation). None named: undefined.
+ * @param {string} screen — the footer is under the conversation, which may name keys as well
+ * @returns {string | undefined}
+ */
+export function codexSwitchKey(screen) {
+  const [, named] = [...screen.matchAll(/· (\S+) (?:to switch|for side)\b/g)].at(-1) ?? [];
+  return named?.replace(/^\^(?=.)/, 'ctrl+');
+}
+
 /** The mark of a prompt, in the box and in the conversation. */
 const promptMark = '› ';
 
@@ -88,6 +99,11 @@ export function showsWorking(screen) {
   return top !== -1 && lines.slice(Math.max(0, top - overBox), top).some((line) => /\([^()]*•\s*esc to [^()]*\)(?:\s+·\s+.*)?\s*$/.test(line));
 }
 
+/** How many turns the screen tells were stopped: "■ Conversation interrupted" stands where each was. @param {string} screen */
+export function interruptedTurns(screen) {
+  return screen.match(/^\s*■ Conversation interrupted\b/gm)?.length ?? 0;
+}
+
 /** A line of the footer under Codex's prompt box: its status — how much of the context is used — or its shortcuts. */
 const boxFooter = /Context \d+% (?:used|left)|\? for shortcuts/;
 /** One of the items of Codex's footer, between its dots. */
@@ -126,7 +142,7 @@ function questionFooter(screen) {
   const start = tail.findLastIndex((line) => line.trimStart().startsWith('enter submit'));
   if (start === -1) return undefined;
   const footer = tail.slice(start).map((line) => line.trim()).join(' ');
-  if (!/^enter submit\s+ctrl\+\] skip\s+.*shift\+→ (?:main prompt|prev question)(?:\s+shift\+← (?:next question|queued messages))?$/.test(footer)) return undefined;
+  if (!/^enter submit\s+(?:ctrl\+|\^)\] skip\s+.*shift\+→ (?:main prompt|prev question)(?:\s+shift\+← (?:next question|queued messages))?$/.test(footer)) return undefined;
   return { previous: footer.includes('prev question'), next: footer.includes('next question') };
 }
 
@@ -219,11 +235,24 @@ export function codexInputBox(screen) {
   const bottom = lines.findLastIndex((line, index) => index > top && rule.test(line));
   const end = bottom === -1 ? overFooter(lines, top) : bottom;
   const under = end === -1 ? [] : lines.slice(end);
-  // a picker's chosen option is marked as the box is — "› 1. Update now" — a numbered list typed into the box too: the
-  // box has Codex's footer under it; an open-ended question's line has its own footer under it
-  if ((/^\d+\. /.test(lines[top]?.slice(promptMark.length) ?? '') && !under.some((line) => boxFooter.test(line))) || under.some((line) => noOptionsFooter.test(line))) return undefined;
+  // an open-ended question's line is marked as the box is, its own footer under it
+  if (under.some((line) => noOptionsFooter.test(line))) return undefined;
+  // so is a picker's chosen option — "› 1. Update now": the box, a numbered list typed into it, has its rules around it, or —
+  // the keys at the other column, or an earlier Codex — its footer under it
+  const isRuled = bottom !== -1 && rule.test(lines[top - 1] ?? '');
+  if (/^\d+\. /.test(lines[top]?.slice(promptMark.length) ?? '') && !isRuled && !under.some((line) => boxFooter.test(line))) return undefined;
   const box = lines.slice(top, end === -1 ? undefined : end);
   return box.map((line, index) => (index === 0 ? line.slice(promptMark.length) : line.replace(/^ {2}/, '')).trimEnd()).join('\n');
+}
+
+/**
+ * The text typed into Codex's prompt box: empty while the box shows its hint; none while something takes its place.
+ * @param {string} screen
+ * @returns {string | undefined}
+ */
+export function codexDraft(screen) {
+  const box = codexInputBox(screen);
+  return isCodexPlaceholder(box) ? '' : box;
 }
 
 /**

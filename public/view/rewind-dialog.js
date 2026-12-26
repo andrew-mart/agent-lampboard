@@ -80,7 +80,7 @@ export function createRewindDialog({ onDone }) {
     /**
      * @param {string} sessionId
      * @param {Anchor} prompt
-     * @param {'claude' | 'codex' | 'agy'} agent — whose session: Codex rewinds its conversation alone; agy its
+     * @param {import('../model/composer.js').Agent} agent — whose session: Codex rewinds its conversation alone; agy its
      *   conversation with the files changed since
      */
     open(sessionId, prompt, agent) {

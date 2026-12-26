@@ -6,9 +6,16 @@ import { join } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
 
 /**
- * @typedef {{ pid: number, startedAt: number | undefined, sessionId: string, cwd: string | undefined, status: string, updatedAt: number }} LiveRecord
- *   startedAt — when its process started: a process's number goes to another once it is gone, the two told apart by it;
- *   cwd — the session's folder
+ * @typedef {object} LiveRecord — an interactive session, as its process has it
+ * @property {number} pid
+ * @property {number | undefined} startedAt — when its process started: a process's number goes to another once it is gone, the
+ *   two told apart by it
+ * @property {string} sessionId
+ * @property {string | undefined} cwd — the session's folder
+ * @property {string} status
+ * @property {number} updatedAt
+ * @property {boolean} isParked — Claude Code moved it to the background, where it goes on under another id: the process's
+ *   terminal shows the agents view, or whatever session was opened from it (2.1.358, by ← in its empty box)
  */
 
 /**
@@ -43,7 +50,8 @@ export async function readSessionRecords(dir) {
 }
 
 /**
- * The latest record of each interactive session: a session may have been reopened in another process.
+ * The latest record of each interactive session: a session may have been reopened in another process. One moved to the
+ * background gives way to any that is not.
  * @param {readonly unknown[]} records — contents of ~/.claude/sessions/<pid>.json
  * @returns {Map<string, LiveRecord>} — by session id
  */
@@ -54,7 +62,7 @@ export function latestRecords(records) {
     const record = parseRecord(raw);
     if (record === undefined) continue;
     const known = latest.get(record.sessionId);
-    if (known === undefined || record.updatedAt > known.updatedAt) latest.set(record.sessionId, record);
+    if (known === undefined || (known.isParked === record.isParked ? record.updatedAt > known.updatedAt : known.isParked)) latest.set(record.sessionId, record);
   }
   return latest;
 }
@@ -79,7 +87,7 @@ function parseRecord(raw) {
   const status = text(raw.status);
   const updatedAt = typeof raw.updatedAt === 'number' ? raw.updatedAt : 0;
   const startedAt = typeof raw.startedAt === 'number' ? raw.startedAt : undefined;
-  return sessionId === undefined || status === undefined ? undefined : { pid: raw.pid, startedAt, sessionId, cwd: text(raw.cwd), status, updatedAt };
+  return sessionId === undefined || status === undefined ? undefined : { pid: raw.pid, startedAt, sessionId, cwd: text(raw.cwd), status, updatedAt, isParked: typeof raw.parkedJobId === 'string' };
 }
 
 /**

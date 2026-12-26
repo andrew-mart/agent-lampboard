@@ -7,13 +7,14 @@ import { isRecord, text } from './narrow.js';
 
 /**
  * Whether the session can be written to: live — it runs in a herdr pane; herdr-missing — herdr is not installed,
- * sending prompts is unavailable at all; the rest — why it is not possible right now.
- * @typedef {{ state: 'herdr-missing' | 'offline' } | { state: 'no-herdr' | 'outside-herdr', status: string } | { state: 'live', status: string, pane: string, dialog: import('./dialog.js').Dialog | undefined, queued: readonly string[] }} LiveState
+ * sending prompts is unavailable at all; the rest — why it is not possible right now: parked — Claude Code moved it to the
+ * background, and its terminal shows its agents view or another session.
+ * @typedef {{ state: 'herdr-missing' | 'offline' } | { state: 'no-herdr' | 'outside-herdr' | 'parked', status: string } | { state: 'live', status: string, pane: string, dialog: import('./dialog.js').Dialog | undefined, queued: readonly string[] }} LiveState
  *   dialog: the choice the agent waits for in its terminal; queued: what Codex queued to send next — Claude Code's queue
  *   shows in its feed
  * @typedef {'claude' | 'codex' | 'agy'} Agent — whose session: Claude Code's, Codex's or Antigravity CLI's
  * @typedef {{ id: string, agent: Agent }} ComposedSession — the session the box writes to
- * @typedef {'empty' | 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'asking' | 'subagent' | 'side' | 'not-taken' | 'not-typed' | 'not-sent' | 'box-not-empty' | 'partial-draft' | 'model-unavailable' | 'send-failed'} SendRefusal
+ * @typedef {'empty' | 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'parked' | 'asking' | 'subagent' | 'side' | 'not-taken' | 'not-typed' | 'not-sent' | 'box-not-empty' | 'partial-draft' | 'model-unavailable' | 'send-failed'} SendRefusal
  *   — asking: Codex asks something in its terminal, a picker in its box's place; subagent: Codex's terminal shows a
  *   sub-agent's thread, which takes no input; side: it shows a side conversation (its /btw); not-taken: Codex did not
  *   take the prompt, it was taken back out of its box
@@ -91,7 +92,9 @@ export function composerState(live, session) {
       // the page offers to open it where it ran in the box's place; the hint tells the other way
       return { ...unavailable(`Or in a herdr pane: ${resumeCommands[session.agent](session.id)}`), canReopen: true };
     case 'outside-herdr':
-      return unavailable('The session is not running in herdr — its terminal cannot receive text.');
+      return unavailable('The session is in front of no herdr terminal — it runs outside herdr, or is suspended behind a shell there: it cannot receive text.');
+    case 'parked':
+      return unavailable('Claude Code moved this session to the background, as ← in its empty box does, and goes on with it there as a session of its own. Its terminal may show that one or any other: go on there.');
     case 'no-herdr':
       return unavailable('Could not reach herdr. Start the viewer from a herdr pane.');
     default:
@@ -312,7 +315,9 @@ export function outcomeMessage(outcome) {
     case 'offline':
       return 'The session is no longer running. The text stays in the box.';
     case 'outside-herdr':
-      return 'The session is not running in herdr. The text stays in the box.';
+      return 'The session is in front of no herdr terminal. The text stays in the box.';
+    case 'parked':
+      return 'Claude Code moved this session to the background, and its terminal may show another one: go on there. The text stays in the box.';
     case 'no-herdr':
       return 'Could not reach herdr. The text stays in the box.';
     case 'asking':
@@ -399,6 +404,7 @@ export function parseLiveState(json) {
       return { state: json.state };
     case 'no-herdr':
     case 'outside-herdr':
+    case 'parked':
       return status === undefined ? undefined : { state: json.state, status };
     case 'live':
       return status === undefined || pane === undefined ? undefined : { state: 'live', status, pane, dialog: parseDialog(json.dialog), queued: queuedOf(json.queued) };
@@ -422,6 +428,7 @@ export function parseOutcome(json) {
     case 'offline':
     case 'no-herdr':
     case 'outside-herdr':
+    case 'parked':
     case 'asking':
     case 'subagent':
     case 'side':
@@ -522,7 +529,7 @@ export function sideQuestionOf(text, _agent) {
 }
 
 /** @type {ReadonlySet<string>} */
-const btwRefusals = new Set(['empty', 'herdr-missing', 'offline', 'no-herdr', 'outside-herdr', 'side-open', 'screen-unreadable', 'box-not-empty', 'not-asked', 'no-answer', 'answer-unreadable', 'panel-closed']);
+const btwRefusals = new Set(['empty', 'herdr-missing', 'offline', 'no-herdr', 'outside-herdr', 'parked', 'side-open', 'screen-unreadable', 'box-not-empty', 'not-asked', 'no-answer', 'answer-unreadable', 'panel-closed']);
 
 /**
  * Reply of /api/btw.

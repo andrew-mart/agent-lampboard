@@ -25,40 +25,71 @@ const colour = {
   previews: false,
 };
 
-/** A card above the box, answers recorded; every answer is taken. */
-function cardAboveBox() {
+/** A card above the box, answers recorded; every answer is taken, and the terminal asks the same after it. */
+function cardAboveBox(asker = 'Claude Code') {
   /** @type {import('../public/model/dialog.js').DialogStep[][]} */
   const answers = [];
   /** @type {string[]} */
   const prints = [];
-  const card = createDialogCard({
-    asker: 'Claude Code',
+  /** @type {import('../public/model/dialog.js').Dialog | undefined} */
+  let asked;
+  const { element, show } = createDialogCard({
+    asker,
     answer: async (steps, shown) => {
       answers.push([...steps]);
       prints.push(shown);
       return { ok: true };
     },
   });
+  const card = {
+    element,
+    /** @param {import('../public/model/dialog.js').Dialog | undefined} dialog */
+    show(dialog) {
+      asked = dialog;
+      show(dialog);
+    },
+  };
   card.show(colour);
   /** @param {string} name — a button's text */
-  const press = (name) => {
-    const button = [...card.element.querySelectorAll('button')].find((candidate) => candidate.textContent?.includes(name));
+  const buttonNamed = (name) => {
+    const button = [...element.querySelectorAll('button')].find((candidate) => candidate.textContent?.includes(name));
     assert.ok(button, `no button ${name}`);
-    button.click();
+    return button;
   };
-  return { card, answers, prints, press };
+  /** Presses a button, the page having looked at the terminal since the answer before. @param {string} name */
+  const press = (name) => {
+    show(asked);
+    buttonNamed(name).click();
+  };
+  return { card, answers, prints, press, buttonNamed };
 }
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-// The card names the options it shows with its answer: the viewer sends the keys only while the terminal shows those
-test('dialogCard_Should_NameTheOptionsItShows_WithItsAnswer', async () => {
+// The card names what it shows with its answer: the viewer sends the keys only while the terminal shows the same
+test('dialogCard_Should_NameWhatItShows_WithItsAnswer', async () => {
   const { prints, press } = cardAboveBox();
 
   press('Green');
   await settled();
 
   assert.deepEqual(prints, [dialogPrint(colour)]);
+});
+
+// What is asked next may read word for word the same: a second tap before the page has looked is no answer to it
+test('dialogCard_Should_TakeNoSecondAnswer_UntilTheTerminalWasLookedAtAgain', async () => {
+  const { card, answers, buttonNamed } = cardAboveBox();
+  const green = buttonNamed('Green');
+
+  green.click();
+  await settled();
+  green.click();
+  await settled();
+  const beforeLook = answers.length;
+  card.show(colour);
+  green.click();
+
+  assert.deepEqual({ beforeLook, afterLook: answers.length }, { beforeLook: 1, afterLook: 2 });
 });
 
 test('The current Claude model picker changes only this session even when the save key follows the session key', async () => {
@@ -318,15 +349,7 @@ test('dialogCard_Should_AnswerWithArrowsAndEnter_BesidePreviews', async () => {
 // to the one picked, then Enter — or, for its "Other" choice, the arrows to it (which open its text field), the words,
 // then Enter
 test('dialogCard_Should_ShowWhatCodexAsks_AndPickWithArrows_OrAnswerInOwnWords', async () => {
-  /** @type {import('../public/model/dialog.js').DialogStep[][]} */
-  const answers = [];
-  const card = createDialogCard({
-    asker: 'Codex',
-    answer: async (steps) => {
-      answers.push([...steps]);
-      return { ok: true };
-    },
-  });
+  const { card, answers, press } = cardAboveBox('Codex');
   card.show({
     lines: ['👉 Оставить исходные файлы на ПК?'],
     options: [
@@ -337,16 +360,12 @@ test('dialogCard_Should_ShowWhatCodexAsks_AndPickWithArrows_OrAnswerInOwnWords',
     tabs: false,
     previews: true,
   });
-  const remove = [...card.element.querySelectorAll('button')].find((button) => button.textContent?.includes('Удалить'));
-  assert.ok(remove);
-  remove.click();
+  press('Удалить');
   await settled();
   const own = card.element.querySelector('input');
   assert.ok(own instanceof window.HTMLInputElement);
   own.value = 'Оставить и сверить';
-  const submit = [...card.element.querySelectorAll('button')].find((button) => button.textContent === 'Answer');
-  assert.ok(submit);
-  submit.click();
+  press('Answer');
   await settled();
 
   assert.deepEqual(
@@ -488,13 +507,4 @@ test('A Codex question card follows the terminal shortcuts to navigate and skip 
   await settled();
   press('Skip');
   assert.deepEqual(answers.map(parseSteps), [[{ key: 'shift+left' }], [{ key: 'shift+right' }], [{ key: 'ctrl+]' }]]);
-});
-
-test('A free-text answer belongs only to the async question shown, even when the next has the same placeholder', () => {
-  const print = (/** @type {string} */ title) => {
-    const dialog = parseDialog(codexDialog([`  ${title}`, '', '  Type your answer', '', '  enter submit   ctrl+] skip   shift+→ main prompt'].join('\n')));
-    assert.ok(dialog);
-    return dialogPrint(dialog);
-  };
-  assert.notEqual(print('Which browser?'), print('Which path?'));
 });

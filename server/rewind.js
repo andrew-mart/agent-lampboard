@@ -3,12 +3,14 @@
 // checked against the screen, the message by its full text on the confirmation; on any surprise the menu is closed and
 // nothing is restored.
 import { isRecord } from '../public/model/narrow.js';
+import { settleOn, squash, stepMs } from './agent-terminal.js';
 import { linkOf, promptText, rewoundEntries } from './branch.js';
-import { inputBox, settleOn, settleWithin, squash, stepMs } from './claude-screen.js';
+import { inputBox } from './claude-screen.js';
+import { enterCommand } from './prompt-box.js';
 
 /**
  * @typedef {'both' | 'conversation' | 'code' | 'summarize-from' | 'summarize-up-to'} RewindAction
- * @typedef {import('./claude-screen.js').Terminal} Terminal
+ * @typedef {import('./agent-terminal.js').Terminal} Terminal
  * @typedef {'screen-unreadable' | 'box-not-cleared' | 'menu-not-shown' | 'message-not-found' | 'no-code-changes' | 'option-not-found' | 'not-finished'} RewindRefusal
  * @typedef {{ ok: true, restoredPrompt: boolean } | { ok: false, error: RewindRefusal }} RewindOutcome
  */
@@ -19,8 +21,8 @@ const confirmOpening = /Restore to the point|Confirm you want to/g;
 /** Actions after which Claude Code puts the message back into the prompt box. */
 /** @type {ReadonlySet<RewindAction>} */
 const restoresPrompt = new Set(['both', 'conversation', 'summarize-from']);
-/** How long a summary from the message may take the model before Claude Code puts the message back into its box. */
-const summaryMs = 180_000;
+/** The looks for a summary from the message: the model may write it for minutes before the message is back in the box. */
+const summaryLooks = 180_000 / stepMs;
 /** How far from the counted position to look for the message: the menu may list a message or two the count did not. */
 const searchSteps = [0, 1, -1, 2, -2, 3, -3];
 
@@ -59,6 +61,9 @@ function confirmFrom(screen) {
 
 /** @param {string} screen */
 const showsConfirm = (screen) => confirmFrom(screen) !== undefined;
+
+/** @param {string} screen */
+const showsList = (screen) => screen.includes(listMarker) && !showsConfirm(screen);
 
 /** A message's age as the confirmation tells it: (20s ago), (9m ago), (8h ago), (2d ago). */
 const shownAge = /\((\d+)([smhd]) ago\)/;
@@ -214,48 +219,46 @@ function blocksOf(lines) {
 }
 
 /**
- * @param {Terminal} terminal
- * @param {{ stepsUp: number, prompt: string, sentAt: number | undefined, now: number, action: RewindAction, wait: (ms: number) => Promise<void> }} options
+ * @param {import('./agent-terminal.js').AgentTerminal} terminal
+ * @param {{ stepsUp: number, prompt: string, sentAt: number | undefined, now: number, action: RewindAction }} options
  *   stepsUp — how far above "(current)" the message should be: the messages sent after it, plus one; sentAt — when it
  *   was sent, ms, none when not known; now — ms
  * @returns {Promise<RewindOutcome>}
  */
-export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, action, wait }) {
-  const settle = (/** @type {(screen: string) => boolean} */ ready) => settleOn(terminal, wait, ready);
+export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, action }) {
   /** @param {RewindRefusal} error @returns {Promise<RewindOutcome>} */
   const refuse = async (error) => {
-    await closeMenu(terminal, wait);
+    await closeMenu(terminal);
     return { ok: false, error };
   };
 
   // a /rewind menu left open — typed in the page's box, where the page cannot go on with it — is closed first
-  await closeMenu(terminal, wait);
+  await closeMenu(terminal);
   const screen = await terminal.read();
   const box = screen === undefined ? undefined : inputBox(screen);
   if (box === undefined) return { ok: false, error: 'screen-unreadable' };
   // /rewind is typed into the box, so it has to be empty; what was there stays in the terminal's history (Up).
   if (box !== '') {
     await terminal.keys('esc', 'esc');
-    if ((await settle((next) => inputBox(next) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
+    if ((await settleOn(terminal, (next) => inputBox(next) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
   }
-  await terminal.text('/rewind');
-  await terminal.keys('enter');
-  if ((await settle((next) => next.includes(listMarker) && !showsConfirm(next))) === undefined) return refuse('menu-not-shown');
+  if (!(await enterCommand(terminal, '/rewind'))) return refuse('menu-not-shown');
+  if ((await settleOn(terminal, showsList)) === undefined) return refuse('menu-not-shown');
 
-  const confirmation = await findMessage(terminal, { stepsUp, prompt, fits: (screen) => ageFits(screen, sentAt, now), settle });
+  const confirmation = await findMessage(terminal, { stepsUp, prompt, fits: (screen) => ageFits(screen, sentAt, now) });
   if (confirmation === undefined) return refuse('message-not-found');
   // without code changes the menu has no code options: the code and the conversation restored is the conversation
   const chosen = action === 'both' && optionKey(confirmation, 'both') === undefined ? 'conversation' : action;
   const key = optionKey(confirmation, chosen);
   if (key === undefined) return refuse(chosen === 'code' ? 'no-code-changes' : 'option-not-found');
   await terminal.keys(key);
-  const after = await settle((next) => !next.includes(listMarker) && !showsConfirm(next));
+  const after = await settleOn(terminal, (next) => !next.includes(listMarker) && !showsConfirm(next));
   if (after === undefined) return refuse('not-finished');
 
   // The message comes back into the terminal's box a moment after the menu closes: the page takes it over and the box
   // is emptied (the text stays in the terminal's history).
   if (!restoresPrompt.has(action)) return { ok: true, restoredPrompt: false };
-  return { ok: true, restoredPrompt: await takeBackPrompt(terminal, prompt, { action, wait }) };
+  return { ok: true, restoredPrompt: await takeBackPrompt(terminal, prompt, action) };
 }
 
 /**
@@ -275,59 +278,63 @@ export function messagePutBackBy(screen, steps) {
  * written — taken out of it, Esc twice, for the page's box (the text stays in the terminal's history).
  * @param {Terminal} terminal
  * @param {string} prompt — the message, whole
- * @param {{ action: RewindAction, wait: (ms: number) => Promise<void> }} options — action: the one that put it back
+ * @param {RewindAction} action — the one that put it back
  * @returns {Promise<boolean>} — whether it came back and was taken out
  */
-export async function takeBackPrompt(terminal, prompt, { action, wait }) {
-  const settle = (/** @type {(screen: string) => boolean} */ ready) => settleOn(terminal, wait, ready);
+export async function takeBackPrompt(terminal, prompt, action) {
   /** @param {string} next */
   const shown = (next) => squash(inputBox(next) ?? '').startsWith(squash(prompt).slice(0, 40));
-  const back = action === 'summarize-from' ? await settleWithin(terminal, wait, shown, Math.ceil(summaryMs / stepMs)) : await settle(shown);
+  const back = await settleOn(terminal, shown, action === 'summarize-from' ? summaryLooks : undefined);
   if (back === undefined) return false;
   await terminal.keys('esc', 'esc');
-  await settle((next) => inputBox(next) === '');
-  return true;
+  return (await settleOn(terminal, (next) => inputBox(next) === '')) !== undefined;
 }
 
 /**
  * Moves to the counted message and opens its confirmation; if it names another message — other words, or the same
  * words sent at another time — tries the neighbours.
  * @param {Terminal} terminal
- * @param {{ stepsUp: number, prompt: string, fits: (screen: string) => boolean, settle: (ready: (screen: string) => boolean) => Promise<string | undefined> }} options
- *   fits — whether the confirmation's age is the message's
+ * @param {{ stepsUp: number, prompt: string, fits: (screen: string) => boolean }} options — fits: whether the
+ *   confirmation's age is the message's
  * @returns {Promise<string | undefined>} — the confirmation screen of the message
  */
-async function findMessage(terminal, { stepsUp, prompt, fits, settle }) {
+async function findMessage(terminal, { stepsUp, prompt, fits }) {
   const furthest = stepsUp + Math.max(...searchSteps);
   for (const step of searchSteps) {
     const target = stepsUp + step;
     // "(current)" is at zero: Enter there does not open a confirmation
     if (target < 1) continue;
     // The list stops at its ends, so going down past the bottom lands on "(current)" whatever the list's length.
-    await terminal.keys(...repeat('down', furthest), ...repeat('up', target));
-    await terminal.keys('enter');
-    const confirmation = await settle((screen) => showsConfirm(screen));
+    const opened = (await pressInList(terminal, ...repeat('down', furthest), ...repeat('up', target))) && (await pressInList(terminal, 'enter'));
+    if (!opened) return undefined;
+    const confirmation = await settleOn(terminal, showsConfirm);
     if (confirmation !== undefined && confirmShows(confirmation, prompt) && fits(confirmation)) return confirmation;
-    if (confirmation !== undefined) {
-      await terminal.keys('esc');
-      await settle((screen) => screen.includes(listMarker) && !showsConfirm(screen));
-    }
+    if (confirmation !== undefined) await terminal.keys('esc');
   }
   return undefined;
 }
 
 /**
+ * Keys for the list of messages, once it shows: what Claude Code asks in its place would take them.
+ * @param {Terminal} terminal
+ * @param {string[]} keys
+ * @returns {Promise<boolean>} — whether they were pressed
+ */
+async function pressInList(terminal, ...keys) {
+  return (await settleOn(terminal, showsList)) !== undefined && terminal.keys(...keys);
+}
+
+/**
  * Leaves the menu, from the confirmation or the list, back to the prompt box.
  * @param {Terminal} terminal
- * @param {(ms: number) => Promise<void>} wait
  */
-async function closeMenu(terminal, wait) {
+async function closeMenu(terminal) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const screen = await terminal.read();
     // the box shown, the menu is not: the same words may stand in the conversation, and Esc twice there rewinds
     if (screen === undefined || inputBox(screen) !== undefined || (!screen.includes(listMarker) && !showsConfirm(screen))) return;
     await terminal.keys('esc');
-    await wait(stepMs);
+    await terminal.wait(stepMs);
   }
 }
 

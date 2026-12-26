@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inputBox } from '../server/claude-screen.js';
+import { claudeBox } from '../server/dialog.js';
 import { confirmShows, driveRewind, optionKey, rewindTarget } from '../server/rewind.js';
 
 // Screens of Claude Code 2.1 in a narrow terminal, as `herdr pane read --source visible` returns them.
@@ -171,7 +172,10 @@ function fakeClaude(prompts, typed = '') {
   return {
     state,
     terminal: {
+      pane: 'w3:p1',
+      box: claudeBox,
       read: async () => screen(),
+      wait: async () => undefined,
       text: async (/** @type {string} */ text) => {
         if (state.mode === 'input') state.input += text;
         return true;
@@ -220,12 +224,11 @@ const sent = [
   { text: 'Reply with the single word OK', code: false },
   { text: 'Append the word two to note.txt', code: true },
 ];
-const noWait = async () => {};
 
 test('driveRewind_Should_RestoreChosenMessageAndTakeItsTextOutOfTerminalBox', async () => {
   const claude = fakeClaude(sent);
 
-  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'conversation', wait: noWait });
+  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'conversation' });
 
   assert.deepEqual(outcome, { ok: true, restoredPrompt: true });
   assert.deepEqual(claude.state.restored, { text: 'Reply with the single word OK', action: 'Restore conversation' });
@@ -236,7 +239,7 @@ test('driveRewind_Should_FindMessageWhenMenuListsOneMoreOrLessThanCounted', asyn
   for (const stepsUp of [1, 3]) {
     const claude = fakeClaude(sent);
 
-    const outcome = await driveRewind(claude.terminal, { stepsUp, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'conversation', wait: noWait });
+    const outcome = await driveRewind(claude.terminal, { stepsUp, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'conversation' });
 
     assert.deepEqual(outcome, { ok: true, restoredPrompt: true }, `counted ${stepsUp} steps up`);
     assert.deepEqual(claude.state.restored, { text: 'Reply with the single word OK', action: 'Restore conversation' });
@@ -256,7 +259,7 @@ test('driveRewind_Should_TellMessagesOfTheSameWordsApartByTheirAge', async () =>
     { text: same, code: false, ago: '1m ago' },
   ]);
 
-  const outcome = await driveRewind(claude.terminal, { stepsUp: 4, prompt: same, sentAt: now - 2 * 60_000, now, action: 'conversation', wait: noWait });
+  const outcome = await driveRewind(claude.terminal, { stepsUp: 4, prompt: same, sentAt: now - 2 * 60_000, now, action: 'conversation' });
 
   assert.deepEqual({ outcome, restored: claude.state.restored }, { outcome: { ok: true, restoredPrompt: true }, restored: { text: same, action: 'Restore conversation', ago: '2m ago' } });
 });
@@ -267,7 +270,7 @@ test('driveRewind_Should_FindMessageSentSecondsAgo_When_ConfirmationShowsItOlder
   const now = Date.parse('2026-11-18T18:02:00Z');
   const claude = fakeClaude([{ text: 'Rename the column to price', code: false, ago: '40s ago' }]);
 
-  const outcome = await driveRewind(claude.terminal, { stepsUp: 1, prompt: 'Rename the column to price', sentAt: now - 5000, now, action: 'conversation', wait: noWait });
+  const outcome = await driveRewind(claude.terminal, { stepsUp: 1, prompt: 'Rename the column to price', sentAt: now - 5000, now, action: 'conversation' });
 
   assert.deepEqual({ outcome, restored: claude.state.restored }, { outcome: { ok: true, restoredPrompt: true }, restored: { text: 'Rename the column to price', action: 'Restore conversation', ago: '40s ago' } });
 });
@@ -277,7 +280,7 @@ test('driveRewind_Should_CloseRewindMenuLeftOpenFirst', async () => {
   const claude = fakeClaude(sent);
   claude.state.mode = 'list';
 
-  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'conversation', wait: noWait });
+  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'conversation' });
 
   assert.deepEqual({ outcome, restored: claude.state.restored }, { outcome: { ok: true, restoredPrompt: true }, restored: { text: 'Reply with the single word OK', action: 'Restore conversation' } });
 });
@@ -296,7 +299,7 @@ test('driveRewind_Should_PressNoEsc_When_ConversationOverTheBoxQuotesTheMenu', a
     },
   };
 
-  await driveRewind(terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'conversation', wait: noWait });
+  await driveRewind(terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'conversation' });
 
   assert.equal(pressed[0], 'enter', 'the first key sends /rewind');
 });
@@ -305,7 +308,7 @@ test('driveRewind_Should_PressNoEsc_When_ConversationOverTheBoxQuotesTheMenu', a
 test('driveRewind_Should_TakeMessageBack_When_SummaryFromItTakesAWhile', async () => {
   const claude = fakeClaude(sent);
 
-  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'summarize-from', wait: noWait });
+  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'summarize-from' });
 
   assert.deepEqual({ outcome, box: claude.state.input }, { outcome: { ok: true, restoredPrompt: true }, box: '' });
 });
@@ -313,7 +316,7 @@ test('driveRewind_Should_TakeMessageBack_When_SummaryFromItTakesAWhile', async (
 test('driveRewind_Should_ClearTextTypedInTerminalBeforeOpeningMenu', async () => {
   const claude = fakeClaude(sent, 'half-typed text');
 
-  const outcome = await driveRewind(claude.terminal, { stepsUp: 1, prompt: 'Append the word two to note.txt', sentAt: undefined, now: 0, action: 'code', wait: noWait });
+  const outcome = await driveRewind(claude.terminal, { stepsUp: 1, prompt: 'Append the word two to note.txt', sentAt: undefined, now: 0, action: 'code' });
 
   assert.deepEqual(outcome, { ok: true, restoredPrompt: false });
   assert.deepEqual(claude.state.restored, { text: 'Append the word two to note.txt', action: 'Restore code' });
@@ -322,7 +325,7 @@ test('driveRewind_Should_ClearTextTypedInTerminalBeforeOpeningMenu', async () =>
 test('driveRewind_Should_RefuseToRestoreCodeOfMessageWithoutCodeChangesAndCloseMenu', async () => {
   const claude = fakeClaude(sent);
 
-  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'code', wait: noWait });
+  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'code' });
 
   assert.deepEqual(outcome, { ok: false, error: 'no-code-changes' });
   assert.equal(claude.state.restored, undefined);
@@ -334,7 +337,7 @@ test('driveRewind_Should_RefuseToRestoreCodeOfMessageWithoutCodeChangesAndCloseM
 test('driveRewind_Should_RestoreConversation_When_CodeAndConversationAskedOfMessageWithoutCodeChanges', async () => {
   const claude = fakeClaude(sent);
 
-  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'both', wait: noWait });
+  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'Reply with the single word OK', sentAt: undefined, now: 0, action: 'both' });
 
   assert.deepEqual(outcome, { ok: true, restoredPrompt: true });
   assert.deepEqual(claude.state.restored, { text: 'Reply with the single word OK', action: 'Restore conversation' });
@@ -343,7 +346,7 @@ test('driveRewind_Should_RestoreConversation_When_CodeAndConversationAskedOfMess
 test('driveRewind_Should_GiveUpAndCloseMenuWhenMessageIsNotInIt', async () => {
   const claude = fakeClaude(sent);
 
-  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'A message from another session', sentAt: undefined, now: 0, action: 'conversation', wait: noWait });
+  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: 'A message from another session', sentAt: undefined, now: 0, action: 'conversation' });
 
   assert.deepEqual(outcome, { ok: false, error: 'message-not-found' });
   assert.equal(claude.state.restored, undefined);

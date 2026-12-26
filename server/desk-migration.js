@@ -16,7 +16,7 @@ import { folderKey } from './folders.js';
 import { createStateFile } from './state-file.js';
 
 /**
- * @typedef {{ id: string, agent: 'claude' | 'codex' | 'agy', project: string, cwd: string | undefined, startedIn: string | undefined }} KnownSession
+ * @typedef {{ id: string, agent: import('../public/model/composer.js').Agent, project: string, cwd: string | undefined, startedIn: string | undefined }} KnownSession
  * @typedef {{ key: string, folder: string, path: string, notes: number, pins: number, steps: number, orphaned: boolean }} MovedDesk
  *   — key: the folder's under the old files; notes, pins, steps: how many of each it had there
  * @typedef {{ moved: false } | { moved: true, desks: readonly MovedDesk[], workspaces: Readonly<Record<string, string>> }} DeskMoveReport
