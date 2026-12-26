@@ -235,7 +235,7 @@ Lampboard запомнит путь к сокету herdr для следующ�
 1. На машине, чью страницу вы открываете, опишите другую в `~/.agent-lampboard/computers.json`:
 
    ```json
-   [{ "name": "PC", "folders": ["C:/", "D:/"], "viewer": "http://127.0.0.1:7788", "tunnel": 7789 }]
+   [{ "name": "PC", "folders": ["D:/", "C:/Users/ann/projects"], "viewer": "http://127.0.0.1:7788", "tunnel": 7789 }]
    ```
 
 2. С этой же машины держите открытым SSH-туннель к Lampboard на другой:

@@ -235,7 +235,7 @@ An agent often works on a second machine over SSH and names files there: `D:/sho
 1. On the machine whose page you open, describe the other one in `~/.agent-lampboard/computers.json`:
 
    ```json
-   [{ "name": "PC", "folders": ["C:/", "D:/"], "viewer": "http://127.0.0.1:7788", "tunnel": 7789 }]
+   [{ "name": "PC", "folders": ["D:/", "C:/Users/ann/projects"], "viewer": "http://127.0.0.1:7788", "tunnel": 7789 }]
    ```
 
 2. From the same machine, keep an SSH tunnel to the other viewer open:
