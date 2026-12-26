@@ -261,6 +261,8 @@ for (const [how, becomes] of unheard) {
   });
 }
 
+const isUnsaved = 'What was changed at this desk is not saved yet. Try again once it is.';
+
 // The viewer takes a change of the notes to the desk the session is at by then
 test('Another desk is taken up only once the viewer has the note written at this one', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
@@ -272,7 +274,7 @@ test('Another desk is taken up only once the viewer has the note written at this
   await page.press('Release');
   await page.press('/home/ann/.desks/Ideas.json');
   await page.passes(25_000);
-  assert.deepEqual([page.texts('.desk-told'), desk(page).name], [['The viewer did not answer.'], 'Release']);
+  assert.deepEqual([page.texts('.desk-told'), desk(page).name], [[isUnsaved], 'Release']);
 
   await page.press('/home/ann/.desks/Ideas.json');
   const taken = desk(page);
@@ -280,6 +282,72 @@ test('Another desk is taken up only once the viewer has the note written at this
   await page.press('/home/ann/shop/.desks/Release.json');
   assert.deepEqual([taken.name, taken.notes], ['Ideas', ['A dark theme']]);
   assert.deepEqual(desk(page).notes, ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday']);
+});
+
+/** The viewer fails at a request, as at a desk whose file a merge has left its marks in. @param {Viewer} viewer @param {string} request */
+const failsAt = (viewer, request) => viewer.answers(request, undefined, { status: 500 });
+/** It answers again by itself. @param {Viewer} viewer @param {string} request */
+const isMendedAt = (viewer, request) => viewer.answers(request, undefined, { times: 0 });
+const cannotWrite = 'Not saved yet: the viewer cannot write it, its log says why';
+
+test('Words the viewer cannot write are said to wait for that, not for its answer, and are saved once it can', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  failsAt(page.viewer, 'POST /api/notes');
+  await page.press('Write a note');
+  await page.type('Book the room');
+  await page.passes(60_000);
+  const waiting = [desk(page).notes, page.texts('.unsaved-notice')];
+
+  await page.press('Release');
+  await page.press('/home/ann/.desks/Ideas.json');
+  const kept = [desk(page).name, page.texts('.desk-told')];
+  isMendedAt(page.viewer, 'POST /api/notes');
+  await page.passes(31_000);
+  const saved = page.texts('.unsaved-notice');
+  await page.press('/home/ann/.desks/Ideas.json');
+
+  assert.deepEqual(waiting, [['Book the room', 'Ask Ben about the clock', 'Freeze on Friday'], [cannotWrite]]);
+  assert.deepEqual([kept, saved, desk(page).name], [['Release', [isUnsaved]], [], 'Ideas']);
+});
+
+test('Out of reach first, and then failing, the viewer is said to do the one and then the other', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.viewer.leaves();
+  await page.press('Write a note');
+  const away = page.texts('.unsaved-notice');
+  failsAt(page.viewer, 'POST /api/notes');
+
+  await page.viewer.comesBack();
+
+  assert.deepEqual([away, page.texts('.unsaved-notice')], [['Not saved yet: the viewer does not answer'], [cannotWrite]]);
+});
+
+test('A desk the viewer cannot take up, or put a note on, is said to be that', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  failsAt(page.viewer, 'POST /api/desk');
+  failsAt(page.viewer, 'POST /api/notes/move');
+
+  await page.press('Release');
+  await page.press('/home/ann/.desks/Ideas.json');
+  await page.press('Freeze on Friday');
+  await page.press('Move the note to another desk');
+  await page.press('/home/ann/.desks/Ideas.json', { in: '.note-desks' });
+
+  const cannot = 'The viewer could not do it: its log says why.';
+  assert.deepEqual([page.texts('.desk-told'), page.texts('.note-desk-told')], [[cannot], [cannot]]);
+});
+
+test('A note is moved to another desk only once what was written in it is saved', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  failsAt(page.viewer, 'POST /api/notes');
+  await page.press('Freeze on Friday');
+  await page.press('Freeze on Friday', { in: '.note-panel' });
+  await page.type('Tell Ann. ');
+
+  await page.press('Move the note to another desk');
+  await page.press('/home/ann/.desks/Ideas.json', { in: '.note-desks' });
+
+  assert.deepEqual([page.texts('.note-desk-told'), page.viewer.asked('POST /api/notes/move')], [['What was written in it is not saved yet. Try again once it is.'], []]);
 });
 
 // The panel goes on showing a note as its session is left

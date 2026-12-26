@@ -1500,7 +1500,7 @@ function createPage() {
         // what was changed at this desk is told first: the viewer takes a change to the one the session is at by then
         for (const editor of noteEditors) editor.save();
         const [hasNotes, hasPins] = await Promise.all([notes.flush(), pins.flush()]);
-        if (!hasNotes || !hasPins) return 'failed';
+        if (!hasNotes || !hasPins) return 'unsaved';
         const outcome = await desk.change(what);
         // whatever came of it: one the viewer did not answer may have been made all the same
         notes.reload();

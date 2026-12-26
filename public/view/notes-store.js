@@ -12,8 +12,8 @@ import { createViewerStore } from './viewer-store.js';
  * @typedef {import('../model/notes.js').Note} Note
  * @typedef {import('../model/notes.js').NoteChange} NoteChange
  * @typedef {import('../model/notes-history.js').NoteStep} NoteStep
- * @typedef {'moved' | 'refused' | 'no-answer'} NoteMoved — what came of putting a note on another desk; no-answer: it may
- *   have been moved all the same
+ * @typedef {'moved' | 'unsaved' | 'refused' | 'viewer-failed' | 'no-answer'} NoteMoved — what came of putting a note on
+ *   another desk; unsaved: what was written in it waits to be saved here; no-answer: it may have been moved all the same
  */
 
 /**
@@ -88,11 +88,11 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
      */
     async toDesk(id, desk) {
       // with the last words written in it
-      if (!(await notes.flush())) return 'no-answer';
+      if (!(await notes.flush())) return 'unsaved';
       const error = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, to: desk }, { withinMs: answerMs }));
       notes.reload();
       if (error === undefined) return 'moved';
-      return error === 'no-answer' ? error : 'refused';
+      return error === 'no-answer' || error === 'viewer-failed' ? error : 'refused';
     },
     /** A step of the history undone: its note as it was before it. @param {NoteStep} step */
     undo(step) {

@@ -213,7 +213,12 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
 }
 
 /** Why the note is not known to be on the desk it was to go to. */
-const moveRefusals = { refused: 'The note was not moved: that desk may be gone.', 'no-answer': 'The viewer did not answer.' };
+const moveRefusals = {
+  unsaved: 'What was written in it is not saved yet. Try again once it is.',
+  refused: 'The note was not moved: that desk may be gone.',
+  'viewer-failed': 'The viewer could not do it: its log says why.',
+  'no-answer': 'The viewer did not answer.',
+};
 
 /** Why the note was not saved to a file — a file there already is asked about instead. */
 /** @type {Readonly<Record<Exclude<import('../model/notes.js').FileRefusal, 'exists'>, string>>} */

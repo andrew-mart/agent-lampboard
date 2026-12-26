@@ -13,14 +13,13 @@ import { createRetry } from './retry.js';
 /** Told on the window of what the viewer does not have, or has at last, its detail an Unsaved. */
 export const unsavedEvent = 'viewer:unsaved';
 /**
- * How the changes of one list, or of whatever else the viewer keeps, stand with it; of: which. They wait for an answer in
- * vain, are saved after all, or one of them is refused and gone from the page, and why, or put somewhere else, and where, in
- * words.
- * @typedef {{ of: string } & (
- *   | { state: 'waits' | 'saved' }
+ * How the changes of one list, or of whatever else the viewer keeps, stand with it. They wait for an answer in vain, or the
+ * viewer answers that it fails at them, or they are saved after all; or one of them is refused and gone from the page, and
+ * why, or put somewhere else, and where, in words.
+ * @typedef {{ state: 'waits' | 'fails' | 'saved' }
  *   | { state: 'refused', why: string }
- *   | { state: 'elsewhere', where: string }
- * )} Unsaved
+ *   | { state: 'elsewhere', where: string }} Standing
+ * @typedef {{ of: string } & Standing} Unsaved — of: which list
  */
 
 /**
@@ -54,7 +53,7 @@ export const unsavedEvent = 'viewer:unsaved';
  * @property {() => Value} now — as it shows
  * @property {(change: Change) => Promise<ChangeOutcome>} change — made on what shows, and told to the viewer; how it went,
  *   once the viewer has answered
- * @property {() => Promise<boolean>} flush — what waits told at once: whether the viewer has all of it, or does not answer.
+ * @property {() => Promise<boolean>} flush — what waits told at once: whether the viewer has all of it, or something waits on.
  *   What is to come after the changes made here waits for this
  * @property {() => void} reload — read anew: it is another desk's now, or was changed in some other way. An answer to what
  *   was asked for or told before is not shown
@@ -130,30 +129,38 @@ function createHeld(of, { address, session, body = (change) => ({ change }), ref
 }
 
 /**
+ * Whether what was told may be done yet, told again: nobody has refused it.
+ * @param {string | undefined} refusal — as refusalIn gives it
+ */
+const isToCome = (refusal) => refusal === 'no-answer' || refusal === 'viewer-failed';
+
+/**
  * Tells the page what its reader would not know: that changes wait in vain, that one is refused, or is somewhere else.
  * @param {string} of
  * @param {Readonly<Record<string, string>>} refusals — as in Kept
  */
 function createUnsavedTeller(of, refusals) {
-  let isInVain = false;
-  /** @param {{ state: 'waits' | 'saved' } | { state: 'refused', why: string } | { state: 'elsewhere', where: string }} how */
+  /** How changes wait, as the page was told last; undefined: none does in vain. @type {'waits' | 'fails' | undefined} */
+  let inVain;
+  /** @param {Standing} how */
   const say = (how) => void window.dispatchEvent(new CustomEvent(unsavedEvent, { detail: { of, ...how } }));
   return {
     /** @param {string | undefined} error — why a change was not made, undefined for one made */
     answered(error) {
-      if (error === 'no-answer') {
-        if (!isInVain) say({ state: 'waits' });
-        isInVain = true;
-      } else if (error !== undefined && (isInVain || refusals[error] === undefined)) {
+      if (isToCome(error)) {
+        const state = error === 'no-answer' ? 'waits' : 'fails';
+        if (state !== inVain) say({ state });
+        inVain = state;
+      } else if (error !== undefined && (inVain !== undefined || refusals[error] === undefined)) {
         say({ state: 'refused', why: refusals[error] ?? error });
-        isInVain = false;
+        inVain = undefined;
       }
     },
     /** @param {string} where */
     isElsewhere: (where) => say({ state: 'elsewhere', where }),
     toldAll() {
-      if (isInVain) say({ state: 'saved' });
-      isInVain = false;
+      if (inVain !== undefined) say({ state: 'saved' });
+      inVain = undefined;
     },
   };
 }
@@ -284,7 +291,7 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     const answer = await answerTo(first);
     isTelling = false;
     const error = refusalIn(answer);
-    if (error === 'no-answer' && apply !== undefined) {
+    if (isToCome(error) && apply !== undefined) {
       tellAsking(false);
       return retry.later();
     }

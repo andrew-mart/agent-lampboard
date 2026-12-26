@@ -345,6 +345,39 @@ test('The page is told of a change that waits for an answer in vain, until the v
   assert.deepEqual(told, [{ of, state: 'waits' }, { of, state: 'saved' }]);
 });
 
+// A desk's file broken by a merge, a folder it may not write to: its log says so, and the change is made once that is mended
+test('The page is told that the viewer fails at a change, which stays, and is told again until it is made', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer([]);
+  const told = toldUnsaved();
+  const of = `/api/words ${t.name}`;
+  const fail = () => change().answer(undefined, 500);
+
+  const making = store.change({ add: 'A' });
+  await change().fail();
+  t.mock.timers.tick(2000);
+  await fail();
+  t.mock.timers.tick(4000);
+  await fail();
+  const meanwhile = [store.now(), [...told]];
+  t.mock.timers.tick(8000);
+  await change().answer(['A']);
+
+  assert.deepEqual(meanwhile, [['A'], [{ of, state: 'waits' }, { of, state: 'fails' }]]);
+  assert.deepEqual([await making, told.slice(2)], [{ ok: true }, [{ of, state: 'saved' }]]);
+});
+
+test('Whether the viewer has all that was changed: not while it fails at a change', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer([]);
+  void store.change({ add: 'A' });
+
+  const hasAll = store.flush();
+  await change().answer(undefined, 500);
+
+  assert.equal(await hasAll, false);
+});
+
 test('The page is told of a change refused, and why', async (t) => {
   const { store, reading, change } = storeOpened(t);
   await reading().answer([]);
