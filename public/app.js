@@ -735,7 +735,7 @@ function createPage() {
     },
     iconOf: (name, kind, open) => iconOf(name, kind, open),
     byTouch: () => matchMedia('(pointer: coarse)').matches,
-  });
+  }, overlays);
   document.body.append(pathOpener.element);
   // the sidebar's head: the usage, and the lists' buttons in a row under it; there is no herdr list before herdr is heard from
   const sidebarHead = createSidebarHead({
