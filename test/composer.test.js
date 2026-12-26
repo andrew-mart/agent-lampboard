@@ -498,6 +498,23 @@ const rewindConfirmation = confirmationOf(['Add a price filter to the list'], '3
 const boxHolding = (text) => ['● OK', '─'.repeat(40), `❯ ${text.replaceAll('\n', '\n  ')}`, '─'.repeat(40), '  ⏵⏵ auto mode on'].join('\n');
 
 /**
+ * Claude Code with /rewind's confirmation on its screen. A key answers it: the box is back, and holds what is put back into it
+ * till Esc.
+ * @param {string} confirmation
+ * @param {string} putBack
+ */
+function confirming(confirmation, putBack) {
+  const herdr = fakeHerdr();
+  /** @type {typeof herdr.run} */
+  const run = async (args) => {
+    if (args[1] !== 'read') return herdr.run(args);
+    const typed = typedInto(herdr.calls);
+    return { ok: true, json: undefined, text: typed.length === 0 ? confirmation : boxHolding(typed.includes('esc') ? '' : putBack) };
+  };
+  return { run, calls: herdr.calls };
+}
+
+/**
  * Makes a message as /rewind lists it.
  * @param {string} prompt
  * @param {{ id?: string, minutesAgo?: number }} [sent]
@@ -512,13 +529,13 @@ const listed = (prompt, { id = `id of "${prompt}"`, minutesAgo } = {}) => ({ pro
  * @param {string} box What Claude Code puts back into its box.
  */
 const rewoundTo = (confirmation, messages, box) =>
-  composerOf(atWork, fakeHerdr({ screens: [confirmation, boxHolding(box), boxHolding('')] })).answer(sessionId, [{ key: '1' }], shownOn(confirmation), async () => messages);
+  composerOf(atWork, confirming(confirmation, box)).answer(sessionId, [{ key: '1' }], shownOn(confirmation), async () => messages);
 
 // The page answers the rewind's confirmation, and Claude Code puts the message back into its box. The message is taken out of
 // that box and goes to the page's, whole as the transcript has it. The outcome tells what was rewound, so that the viewer
 // can note it
 test('answer_Should_TakeMessageTheRewindPutsBack_OutOfTerminalBoxForThePage', async () => {
-  const herdr = fakeHerdr({ screens: [rewindConfirmation, boxHolding('Add a price filter to the list'), boxHolding('')] });
+  const herdr = confirming(rewindConfirmation, 'Add a price filter to the list');
 
   const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '1' }], shownOn(rewindConfirmation), async () => [listed('Add a price filter to the list'), listed('Now sort it by date')]);
 
@@ -548,7 +565,7 @@ test('answer_Should_TellTheEarlierOfTwoMessagesOfTheSameWords_ByItsAge', async (
 // A fork that is rewound before its first message gets a transcript of its own, and the message is not in it. So the message
 // has to be looked up before the keys go
 test('answer_Should_LookTheMessageUp_BeforeTheTerminalIsRewound', async () => {
-  const herdr = fakeHerdr({ screens: [rewindConfirmation, boxHolding('Add a price filter to the list'), boxHolding('')] });
+  const herdr = confirming(rewindConfirmation, 'Add a price filter to the list');
   const messages = async () => (typedInto(herdr.calls).length === 0 ? [listed('Add a price filter to the list')] : []);
 
   const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '1' }], shownOn(rewindConfirmation), messages);
@@ -559,7 +576,7 @@ test('answer_Should_LookTheMessageUp_BeforeTheTerminalIsRewound', async () => {
 // A pasted message comes back as a mark of it, which does not tell that it is the message. Nothing is told of the rewind then, and
 // the terminal's box is left as it is
 test('answer_Should_TellNoMessage_When_TheBoxDoesNotHoldIt', async () => {
-  const herdr = fakeHerdr({ screens: [rewindConfirmation, boxHolding('[Pasted text #2 +59 lines]')] });
+  const herdr = confirming(rewindConfirmation, '[Pasted text #2 +59 lines]');
 
   const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '1' }], shownOn(rewindConfirmation), async () => [listed('Add a price filter to the list')]);
 
@@ -568,7 +585,7 @@ test('answer_Should_TellNoMessage_When_TheBoxDoesNotHoldIt', async () => {
 
 // "Summarize from here" puts the message back too, but the transcript tells of the summary by itself: no rewind is to be noted
 test('answer_Should_TellNoRewind_When_TheMessageIsPutBackByASummary', async () => {
-  const herdr = fakeHerdr({ screens: [rewindConfirmation, boxHolding('Add a price filter to the list'), boxHolding('')] });
+  const herdr = confirming(rewindConfirmation, 'Add a price filter to the list');
 
   const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '2' }], shownOn(rewindConfirmation), async () => [listed('Add a price filter to the list')]);
 
@@ -577,7 +594,7 @@ test('answer_Should_TellNoRewind_When_TheMessageIsPutBackByASummary', async () =
 
 // A summary up to the message puts nothing back: the terminal's box is left as it is
 test('answer_Should_LeaveTerminalBoxAlone_When_RewindPutsNoMessageBack', async () => {
-  const herdr = fakeHerdr({ screens: [rewindConfirmation, boxHolding('')] });
+  const herdr = confirming(rewindConfirmation, '');
 
   const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '3' }], shownOn(rewindConfirmation), async () => [listed('Add a price filter to the list')]);
 

@@ -575,6 +575,20 @@ test('An answer tells what it rewound though the message stays in the terminal',
   assert.deepEqual({ outcome, left: terminal.box() }, { outcome: { ok: true, rewind: { rewoundFrom: 'p1', lastPrompt: 'p2' } }, left: 'Add a price filter' });
 });
 
+// The message that the confirmation is about is looked up in the transcript, and a long one takes a while to read. The key goes
+// only if the confirmation shows still
+test('A rewind is not confirmed once its confirmation is gone', async () => {
+  const terminal = simulatedClaude({ shows: 'confirmation' });
+  const escMeanwhile = async () => {
+    await terminal.run(['pane', 'send-keys', 'w1:p1', 'esc']);
+    return listed;
+  };
+
+  const outcome = await answering([{ key: '1' }], escMeanwhile)(claudeIs('idle')(terminal));
+
+  assert.deepEqual({ outcome, sent: terminal.sent }, { outcome: { ok: false, error: 'no-dialog' }, sent: ['esc'] });
+});
+
 // herdr's failure in one command is told to the page that asked for it: the terminal is free for the next one
 test('A command that fails does not hold up the next', async () => {
   const terminal = simulatedClaude();
