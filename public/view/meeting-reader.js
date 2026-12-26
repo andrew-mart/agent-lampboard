@@ -102,7 +102,9 @@ export function meetingReader(session) {
     const link = action(heading);
     link.onclick = () => node.scrollIntoView({ block: 'start' });
     topics.append(link);
-    return { node, label, draft, content, version: 0 };
+    /** The section as it was told last. @type {Record<string, unknown>} */
+    const told = {};
+    return { node, label, draft, content, version: 0, told };
   }
 
   /** @param {unknown} section */
@@ -120,6 +122,7 @@ export function meetingReader(session) {
     const view = sections.get(section.id) ?? createSection(section.title);
     if (typeof section.revision === 'number' && section.revision < view.version) return;
     if (typeof section.revision === 'number') view.version = section.revision;
+    view.told = section;
     sections.set(section.id, view);
     const isUnderWay = section.status === 'waiting' || section.status === 'writing';
     // Keep the text being read in place if what is above the viewport changes height: a whole section, or the draft over the
@@ -146,6 +149,12 @@ export function meetingReader(session) {
       if (layout) view.content.append(layout);
     }
     if (isAbove) body.scrollTop += edge() - before;
+  }
+
+  /** Of a draft that grows only what is new is told. @param {unknown} id @param {unknown} added */
+  function extendDraft(id, added) {
+    const view = typeof id === 'number' ? sections.get(id) : undefined;
+    if (view && typeof added === 'string') renderSection({ ...view.told, draft: view.draft.textContent + added });
   }
 
   function showEnded() {
@@ -183,6 +192,7 @@ export function meetingReader(session) {
     if (data.kind === 'ended') showEnded();
     if (data.kind === 'row') renderRow(data.row);
     if (data.kind === 'section') renderSection(data.section);
+    if (data.kind === 'draft') extendDraft(data.id, data.added);
   }
 
   function disconnect() {

@@ -1,53 +1,95 @@
 // @ts-check
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { WebSocket, WebSocketServer } from 'ws';
-import { isRecord } from '../public/model/narrow.js';
+import { createMeetingDocument } from '../server/meeting-document.js';
 import { meetingStore } from '../server/meeting-store.js';
 import { meetingFeed } from '../server/meeting-feed.js';
 import { meetingHints } from '../server/meeting-hints.js';
 
-test('Draft tokens do not resend a previous visual, but a reconnecting reader still gets the full section', async (t) => {
+/** A meeting's feed on a line, with readers that follow it. @param {import('node:test').TestContext} t */
+async function openFeed(t) {
   const feed = meetingFeed();
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   t.after(() => {
     for (const socket of server.clients) socket.terminate();
     server.close();
   });
-  await new Promise((resolve) => server.once('listening', () => resolve(undefined)));
+  await once(server, 'listening');
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   server.on('connection', feed.watch);
-  const url = 'ws://127.0.0.1:' + address.port;
-  /** @param {WebSocket} socket @returns {Promise<unknown>} */
-  const read = (socket) =>
-    new Promise((resolve, reject) => {
-      socket.once('error', reject);
-      socket.once('message', (raw) => resolve(JSON.parse(raw.toString())));
-    });
-  const section = /** @type {const} */ ({
-    id: 1,
-    title: 'Deadline',
-    revision: 2,
-    status: 'writing',
-    text: 'Previous value',
-    line: 2,
-    draft: '',
-    layout: [{ tag: 'strong', children: ['30 minutes'] }],
-  });
-  feed.section(section);
-  const live = new WebSocket(url);
-  await read(live);
-  const pending = read(live);
-  feed.section({ ...section, draft: 'Now' });
-  const update = await pending;
-  assert.ok(isRecord(update) && isRecord(update.section));
-  assert.equal(update.section.draft, 'Now');
-  assert.equal(update.section.layout, undefined);
-  const resumed = await read(new WebSocket(url));
-  assert.ok(isRecord(resumed));
-  assert.deepEqual(resumed.sections, [{ ...section, draft: 'Now' }]);
+  return {
+    feed,
+    /** A reader with its snapshot, and what it is sent after that. */
+    async follow() {
+      const socket = new WebSocket('ws://127.0.0.1:' + address.port);
+      /** @type {string[]} */
+      const received = [];
+      socket.on('message', (raw) => received.push(raw.toString()));
+      /** The next so many messages. @param {number} count */
+      const messages = async (count) => {
+        while (received.length < count) await once(socket, 'message');
+        return received.splice(0, count);
+      };
+      const [snapshot = ''] = await messages(1);
+      return { snapshot: JSON.parse(snapshot), messages };
+    },
+  };
+}
+
+const deadline = /** @type {const} */ ({
+  id: 1,
+  title: 'Deadline',
+  revision: 2,
+  status: 'writing',
+  text: 'Previous value',
+  line: 2,
+  draft: '',
+  layout: [{ tag: 'strong', children: ['30 minutes'] }],
+});
+
+test('Of a draft that grows a reader is sent what is new alone, and one that comes back all of the section', async (t) => {
+  const { feed, follow } = await openFeed(t);
+  feed.section(deadline);
+  const live = await follow();
+  for (const draft of ['Check the', 'Check the size.', 'Now', 'Now 45']) feed.section({ ...deadline, draft });
+  const sent = (await live.messages(4)).map((message) => JSON.parse(message));
+  const { layout, ...withoutLayout } = deadline;
+  assert.deepEqual(sent, [
+    { kind: 'draft', id: 1, added: 'Check the' },
+    { kind: 'draft', id: 1, added: ' size.' },
+    { kind: 'section', section: { ...withoutLayout, draft: 'Now' } },
+    { kind: 'draft', id: 1, added: ' 45' },
+  ]);
+  assert.deepEqual((await follow()).snapshot.sections, [{ ...deadline, draft: 'Now 45' }]);
+});
+
+test('A reader is sent a section as its writing begins and as it ends, though no draft came between', async (t) => {
+  const { feed, follow } = await openFeed(t);
+  const reader = await follow();
+  for (const status of /** @type {const} */ (['waiting', 'writing', 'ready'])) feed.section({ ...deadline, status });
+  const sent = (await reader.messages(3)).map((message) => JSON.parse(message).section?.status);
+  assert.deepEqual(sent, ['waiting', 'writing', 'ready']);
+});
+
+test('An answer of 450 words costs a reader some 30 KB, however many pieces it comes in', async (t) => {
+  const { feed, follow } = await openFeed(t);
+  /** @type {import('../server/meeting-document.js').Work[]} */
+  const work = [];
+  const doc = createMeetingDocument((job) => work.push(job), feed.section);
+  doc.seed([{ title: 'Retries', text: 'Retry reads only.\n'.repeat(150) }]);
+  const reader = await follow();
+  const question = { id: 1, question: 'And writes?', history: '', explicit: false, lines: [1], received: 0 };
+  doc.route(question, JSON.stringify({ routes: [{ section: 1, title: 'Retries', task: 'Answer' }] }), 0);
+  const words = 'Retry reads up to three times.\n'.repeat(75).trim().split(/(?<=\s)/u);
+  for (let count = 1; count <= words.length; count++) work[0]?.partial(words.slice(0, count).join(''));
+  work[0]?.finish(words.join(''));
+  const messages = await reader.messages(words.length + 3);
+  assert.equal(JSON.parse(messages.at(-1) ?? '').section.status, 'ready');
+  const bytes = Buffer.byteLength(messages.join(''));
+  assert.ok(bytes < 35_000, bytes + ' bytes');
 });
 
 /** Small protocol peer: the test controls when the model finishes. */

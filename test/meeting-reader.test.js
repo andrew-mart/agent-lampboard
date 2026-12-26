@@ -111,8 +111,8 @@ test('The text being read stays where it is while the draft over it grows, and m
     const { body, textTop } = layOutSection();
     body.scrollTop = scrolled;
     const before = textTop();
-    for (const draft of ['Small files: 12 min.', 'Small files: 12 min.\nArchives: 30 min.'])
-      reader.receive({ kind: 'section', section: { ...limits, status: 'writing', draft } });
+    reader.receive({ kind: 'section', section: { ...limits, status: 'writing', draft: '' } });
+    for (const added of ['Small files: 12 min.', '\nArchives: 30 min.']) reader.receive({ kind: 'draft', id: 1, added });
     return textTop() - before;
   });
   assert.deepEqual(movedBy, [0, 40]);
@@ -127,6 +127,19 @@ test('What is read below a section stays where it is as that gets its next versi
   reader.receive({ kind: 'section', section: { ...limits, status: 'writing', draft: 'All files:\n45 min.' } });
   reader.receive({ kind: 'section', section: { ...limits, revision: 2, text: 'All files: 45 min.', layout: undefined } });
   assert.equal(bottom(), before);
+});
+
+test('A draft grows on the page by what is new of it, or gives way to another, over the version there is', (t) => {
+  const reader = open(t);
+  const writing = { ...limits, revision: 2, status: 'writing', layout: undefined };
+  const shown = () => ['small', 'aside:not([hidden])', '.meeting-content > p'].map((part) => document.querySelector('.meeting-section ' + part)?.textContent);
+  reader.receive({ kind: 'section', section: limits });
+  reader.receive({ kind: 'section', section: { ...writing, draft: '' } });
+  for (const added of ['Check ', 'the size.']) reader.receive({ kind: 'draft', id: 1, added });
+  assert.deepEqual(shown(), ['Updating… · v2', 'Check the size.', 'Different deadlines.']);
+  reader.receive({ kind: 'section', section: { ...writing, draft: 'All' } });
+  reader.receive({ kind: 'draft', id: 1, added: ' files: 45 min.' });
+  assert.deepEqual(shown(), ['Updating… · v2', 'All files: 45 min.', 'Different deadlines.']);
 });
 
 /** What is said of what the reader shows. */
