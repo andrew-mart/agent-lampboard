@@ -1,12 +1,33 @@
 // @ts-check
 // Which sessions the sidebar lists.
 import { isWithin } from './folder-filter.js';
+import { isRecord, recordOf, text } from './narrow.js';
 
 /**
  * @typedef {{ sdk: 'hidden' | 'shown', history: import('./history.js').History, closed: 'all' | 'only', folder?: string | undefined }} Visibility
  *   — folder: only the sessions that ran in it (folder-filter.js), none: in any
  * @typedef {{ id: string, kind: 'interactive' | 'sdk', title: string | undefined, cwd: string | undefined }} ListItem
  */
+
+/**
+ * The herdr workspaces of the sessions: they group the list and are searched by.
+ * @typedef {object} Workspaces
+ * @property {boolean} herdr — whether the viewer reaches herdr
+ * @property {ReadonlyMap<string, string>} of — the workspace of each session, by the session's id
+ * @property {ReadonlyMap<string, string>} icons — the icon of each session's workspace, by the session's id, while the
+ *   workspace is open
+ */
+
+/**
+ * @param {unknown} json — the /api/workspaces reply
+ * @returns {Workspaces}
+ */
+export function parseWorkspaces(json) {
+  if (!isRecord(json) || json.herdr !== true || !isRecord(json.sessions)) return { herdr: false, of: new Map(), icons: new Map() };
+  /** @param {unknown} record */
+  const texts = (record) => new Map(Object.entries(recordOf(record, text) ?? {}));
+  return { herdr: true, of: texts(json.sessions), icons: texts(json.icons) };
+}
 
 /** @param {ListItem} session @param {Visibility} visibility */
 function visible(session, { sdk, closed, history, folder }) {

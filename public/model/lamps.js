@@ -3,6 +3,7 @@
 // seen yet — or out. An answer is seen once its session, or its terminal, is opened in the page while the agent is
 // done — on any device: the viewer keeps what each page saw. The next answer lights the lamp again. An agent its user keeps lit to come back to stays ready though seen, until the mark is
 // taken off or the agent changes state (keptLit). A tab's lamps are all out while its user has them off (withTabLampsOff).
+import { count, recordOf } from './narrow.js';
 
 /**
  * @typedef {'working' | 'blocked' | 'ready' | 'kept' | 'idle' | 'unknown'} Lamp — kept: kept lit to come back to, its
@@ -110,8 +111,7 @@ export function answersSeen(layout, opened, seen) {
  * @returns {ReadonlyMap<string, number>}
  */
 export function parseMarks(json) {
-  if (json === null || typeof json !== 'object' || Array.isArray(json)) return new Map();
-  return new Map(Object.entries(json).filter(([, count]) => typeof count === 'number'));
+  return new Map(Object.entries(recordOf(json, count) ?? {}));
 }
 
 /**
@@ -160,6 +160,27 @@ export function keptLit(layout, kept) {
   /** @param {import('./herdr.js').HerdrTab} tab */
   const litTab = (tab) => (tab.panes.some((pane) => lit.has(pane.id)) ? { ...tab, panes: tab.panes.map((pane) => (lit.has(pane.id) ? { ...pane, kept: /** @type {const} */ (true) } : pane)) } : tab);
   return { ...layout, workspaces: layout.workspaces.map((workspace) => ({ ...workspace, tabs: workspace.tabs.map(litTab) })) };
+}
+
+/**
+ * @typedef {ReadonlyMap<string, import('./herdr.js').VoiceState>} Calls — the sessions on a call, by their ids: whether the
+ *   microphone is on
+ */
+
+/**
+ * herdr's layout as the lamps show it: an agent on a call is marked so, by its session. No call: as it is.
+ * @param {import('./herdr.js').HerdrLayout} layout
+ * @param {Calls} calls
+ * @returns {import('./herdr.js').HerdrLayout}
+ */
+export function onCalls(layout, calls) {
+  if (calls.size === 0) return layout;
+  /** @param {import('./herdr.js').HerdrPane} pane */
+  const marked = (pane) => {
+    const voice = pane.session === undefined ? undefined : calls.get(pane.session);
+    return voice === undefined ? pane : { ...pane, voice };
+  };
+  return { ...layout, workspaces: layout.workspaces.map((workspace) => ({ ...workspace, tabs: workspace.tabs.map((tab) => ({ ...tab, panes: tab.panes.map(marked) })) })) };
 }
 
 /** herdr's statuses, the most urgent first: a workspace has that of its most urgent agent. */
