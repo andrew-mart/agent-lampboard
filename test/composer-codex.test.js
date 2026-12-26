@@ -18,11 +18,11 @@ const subagentBanner = ['■ This sub-agent is controlled by its parent. Direct 
 /**
  * A fake herdr whose pane shows Codex's screen: its box empty until text is typed, then with the text, until Enter or
  * Tab takes it — or a picker in its place. Records the calls that change something.
- * @param {{ initial?: string, picker?: string, stuck?: 'subagent' | 'silently' | 'newline' | 'burst' | 'pasting', blank?: number, long?: 'pasted' | 'scrolled' }} [options] - picker:
+ * @param {{ initial?: string, picker?: string, stuck?: 'subagent' | 'silently' | 'newline' | 'burst' | 'pasting', blank?: number, long?: 'pasted' | 'pasted, erased by letters' | 'scrolled' }} [options] - picker:
  *   what the screen shows instead of the box; stuck: Codex takes nothing typed — a sub-agent's thread shows, saying so
  *   once something was typed, or it says nothing; blank: how many reads find the screen blank first, Codex drawing it
- *   anew; long: how a long text shows in the box — as a paste's mark, taken out whole by one backspace, or its end only,
- *   the box scrolled, ↑ at the edge of the first line in view
+ *   anew; long: how a long text shows in the box — as a paste's mark, taken out whole by one backspace, or a letter of it by
+ *   each, or its end only, the box scrolled, ↑ at the edge of the first line in view
  */
 function fakeHerdr({ initial, picker, stuck, blank = 0, long } = {}) {
   let blanks = blank;
@@ -51,7 +51,7 @@ function fakeHerdr({ initial, picker, stuck, blank = 0, long } = {}) {
     }
     if (command === 'read' && stuck === 'newline') return { ok: true, json: undefined, text: ['─────────', '› ' + shown, '─────────', ...footer].join('\n') };
     if (command === 'read') return { ok: true, json: undefined, text: picker ?? [...(refused && stuck === 'subagent' ? subagentBanner : []), codexScreen(shown)].join('\n') };
-    const typed = long === 'pasted' && argument !== undefined && argument.length > 1000 ? `[Pasted Content ${argument.length} chars]` : argument;
+    const typed = long?.startsWith('pasted') === true && argument !== undefined && argument.length > 1000 ? `[Pasted Content ${argument.length} chars]` : argument;
     if ((command === 'send-text' || command === 'paste-text') && typed !== undefined) {
       bursting = stuck === 'pasting' || (command === 'send-text' && typed.includes('\n'));
       box = box === placeholder ? typed : box + typed;
@@ -64,7 +64,7 @@ function fakeHerdr({ initial, picker, stuck, blank = 0, long } = {}) {
       else refused = true;
     }
     const erased = keys.filter((key) => key === 'backspace').length;
-    const paste = /\[Pasted Content \d+ chars\]$/.exec(box);
+    const paste = long === 'pasted, erased by letters' ? null : /\[Pasted Content \d+ chars\]$/.exec(box);
     if (command === 'send-keys' && erased > 0 && paste !== null) box = box.slice(0, -paste[0].length) === '' ? placeholder : box.slice(0, -paste[0].length);
     else if (command === 'send-keys' && erased > 0) box = box.slice(0, -erased) === '' ? placeholder : box.slice(0, -erased);
     changes.push(command === 'send-keys' && erased > 0 ? `send-keys ${pane} backspace ×${erased}` : `${command} ${pane} ${keys.join(' ')}`);
@@ -162,16 +162,14 @@ test('liveState_And_answer_Should_ShowWhatCodexAsks_AndAnswerItFromThePage', asy
   );
 });
 
-// A long prompt Codex does not take is taken out as well: Codex shows a long paste by its mark, which goes whole, or the
-// end of a long text, its box scrolled
+// A long prompt Codex does not take is taken out as well: Codex shows a long paste by its mark, which goes whole, or letter by
+// letter, or the end of a long text, its box scrolled
 test('send_Should_TakeLongPromptBackOut_When_CodexDoesNotTakeIt', async () => {
-  const long = 'word '.repeat(300).trim();
-  const pasted = fakeHerdr({ stuck: 'silently', long: 'pasted' });
-  const scrolled = fakeHerdr({ stuck: 'silently', long: 'scrolled' });
+  const boxes = /** @type {const} */ (['pasted', 'pasted, erased by letters', 'scrolled']).map((long) => fakeHerdr({ stuck: 'silently', long }));
 
-  const outcomes = [await composerOf(atRest, pasted).send(thread, long), await composerOf(atRest, scrolled).send(thread, long)];
+  const outcomes = await Promise.all(boxes.map((herdr) => composerOf(atRest, herdr).send(thread, 'word '.repeat(300).trim())));
 
-  assert.deepEqual({ outcomes, boxes: [pasted.box(), scrolled.box()] }, { outcomes: [{ ok: false, error: 'not-taken' }, { ok: false, error: 'not-taken' }], boxes: ['Ask Codex to do anything', 'Ask Codex to do anything'] });
+  assert.deepEqual({ outcomes, boxes: boxes.map((herdr) => herdr.box()) }, { outcomes: boxes.map(() => ({ ok: false, error: 'not-taken' })), boxes: boxes.map(() => 'Ask Codex to do anything') });
 });
 
 // A prompt Codex does not take — it shows a sub-agent's thread, whose input its parent controls, or Enter does nothing

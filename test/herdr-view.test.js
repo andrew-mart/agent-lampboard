@@ -1630,7 +1630,7 @@ test('restart_Should_ResumeSessionWithNoVariables_When_RestartedPlainly', async 
 // A session restarted in the other launcher than it ran in — through GPT from ordinary Claude Code, in ordinary Claude
 // Code from GPT, asked for no GPT model there — runs in it from then on: the history tells so at once, while its last
 // answer is still the other one's; a restart as it ran starts it there; the history goes on telling so once the session
-// has answered there
+// has answered there, and otherwise once it has answered otherwise: its model changed in the terminal
 test('restart_Should_ResumeSessionInLauncherAsked_AndKeepItThere_BeforeAndAfterItAnswers', async () => {
   /** @type {readonly (readonly [string, 'claude' | 'claude-gpt', string])[]} — the model it answered with, the launcher asked, the model it answers with there */
   const switches = [
@@ -1656,12 +1656,14 @@ test('restart_Should_ResumeSessionInLauncherAsked_AndKeepItThere_BeforeAndAfterI
     const atOnce = await throughGpt();
     await view.restart(running, 'none', 'as-it-ran');
     answer = { model: after, at: Date.now() + 60_000 };
-    seen.push({ ranThroughGpt, atOnce, typed: herdr.changes.filter((change) => change.startsWith('pane send-text')), answered: await throughGpt() });
+    const answered = await throughGpt();
+    answer = { model: before, at: Date.now() + 120_000 };
+    seen.push({ ranThroughGpt, atOnce, typed: herdr.changes.filter((change) => change.startsWith('pane send-text')), answered, answeredOtherwise: await throughGpt() });
   }
 
   assert.deepEqual(seen, [
-    { ranThroughGpt: true, atOnce: false, typed: [`pane send-text w2:p1 claude-normal --resume ${running}`, `pane send-text w2:p1 claude-normal --resume ${running}`], answered: false },
-    { ranThroughGpt: false, atOnce: true, typed: [`pane send-text w2:p1 claude-via-gpt --resume ${running}`, `pane send-text w2:p1 claude-via-gpt --resume ${running}`], answered: true },
+    { ranThroughGpt: true, atOnce: false, typed: [`pane send-text w2:p1 claude-normal --resume ${running}`, `pane send-text w2:p1 claude-normal --resume ${running}`], answered: false, answeredOtherwise: true },
+    { ranThroughGpt: false, atOnce: true, typed: [`pane send-text w2:p1 claude-via-gpt --resume ${running}`, `pane send-text w2:p1 claude-via-gpt --resume ${running}`], answered: true, answeredOtherwise: false },
   ]);
 });
 
@@ -1738,6 +1740,20 @@ test('A side conversation is not quit or restarted by itself, nor is its thread 
   const outcomes = [await view.exit(side.id), await view.restart(side.id, 'none', 'as-it-ran')];
 
   assert.deepEqual({ outcomes, ended, typed: typed() }, { outcomes: [{ ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [], typed: [] });
+});
+
+// The launcher of Codex may have the terminal a while after its Codex is gone: what starts it again is typed once the shell is back
+test('restart_Should_WaitForTheShell_AfterCodexIsGone', async () => {
+  let looks = 0;
+  const { view, typed, ended } = runningTab(
+    { pane: { agent: 'codex' }, herdr: (run) => async (args) => {
+      const isLauncherThere = ended.length > 0 && args[1] === 'process-info' && ++looks <= 2;
+      return isLauncherThere ? { ok: true, json: { result: { process_info: { shell_pid: 7, foreground_processes: [{ pid: 100 }] } } }, text: '' } : run(args);
+    } },
+    { codexThreads: async () => [codexThread] },
+  );
+
+  assert.deepEqual([await view.restart(codexThread.id, 'none', 'as-it-ran'), typed()], [{ ok: true }, [`pane send-text w2:p1 codex resume ${codexThread.id}`]]);
 });
 
 // A session's id is typed into a shell: one that is no id — a record nobody but Claude Code should write — is not, nor is the
@@ -2106,6 +2122,25 @@ test('Codex working over its prompt lights the session, tab and workspace and qu
   const tab = workspace?.tabs[0];
   assert.deepEqual([tab?.panes[0]?.status, tab?.status, workspace?.status], ['working', 'working', 'working']);
   assert.deepEqual(await view.find(running), { kind: 'pane', session: running, agent: 'codex', pane: 'w2:p1', status: 'busy' });
+});
+
+// Someone is waited for there: that comes before what goes on in the background beside it
+test('A tab where an agent asks is told so though another one works in it over its prompt', async () => {
+  const pane = { workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop' };
+  const view = viewOf({
+    herdr: async (args) => args[1] === 'read'
+      ? { ok: true, json: undefined, text: ['Working (15s • esc to interrupt)', '', '────────────', '› Ask Codex to do anything', '────────────', '  shop · Context 36% used'].join('\n') }
+      : fakeHerdr({
+          workspaces: [{ workspace_id: 'w2', label: 'web', agent_status: 'blocked' }],
+          tabs: [{ tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'shop', agent_status: 'blocked' }],
+          panes: [{ ...pane, pane_id: 'w2:p1', agent: 'claude', agent_status: 'blocked', pid: 101 }, { ...pane, pane_id: 'w2:p2', agent: 'codex', agent_status: 'idle', pid: 301 }],
+        })(args),
+    codexThreads: async () => [codexThread],
+  });
+
+  const workspace = (await view.layout()).workspaces[0];
+
+  assert.deepEqual([workspace?.status, workspace?.tabs[0]?.status, workspace?.tabs[0]?.panes.map((one) => one.status)], ['blocked', 'blocked', ['blocked', 'working']]);
 });
 
 test('Restart resumes only the selected Codex thread in its own pane after the previous client exits', async () => {

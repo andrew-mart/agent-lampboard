@@ -437,6 +437,33 @@ test('Nothing is typed for a session Claude Code moved to the background, nor is
   );
 });
 
+test('A herdr started after the viewer is found once it is there', async () => {
+  const herdr = simulatedHerdr();
+  herdr.open('w1', agents[0].beans);
+  let isThere = false;
+  const { view } = viewerOver({ ...herdr, run: async (args) => (isThere ? herdr.run(args) : { ok: false, error: 'spawn herdr ENOENT', missing: true }) }, { refreshMs: 0 });
+
+  const before = await view.find(beansId);
+  isThere = true;
+
+  assert.deepEqual([before.kind, (await view.find(beansId)).kind], ['herdr-missing', 'pane']);
+});
+
+// herdr may fail to tell what runs in a pane, busy or just started: the session is there again as soon as it tells
+for (const { beans } of agents) {
+  test(`${beans.agent}: a session herdr failed to tell of is shown at the next look`, async () => {
+    const herdr = simulatedHerdr();
+    herdr.open('w1', beans);
+    let isTold = false;
+    const { shown } = viewerOver({ ...herdr, run: async (args) => (isTold || args[1] !== 'process-info' ? herdr.run(args) : { ok: false, error: 'timed out', missing: false }) }, { refreshMs: 0 });
+
+    await shown();
+    isTold = true;
+
+    assert.deepEqual(await shown(), { 'w1:p1': beansId });
+  });
+}
+
 test('A session closed is told so with nothing asked of herdr', async () => {
   const herdr = simulatedHerdr();
   herdr.open('w1', agents[0].apples);

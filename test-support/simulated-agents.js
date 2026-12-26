@@ -30,17 +30,17 @@ const ownWords = 'Type something.';
 /**
  * What an agent asks: the arrows go along its answers, Enter picks the one under the cursor, a digit its own, Esc leaves. With a
  * line for words of one's own what is typed goes there, the cursor with it — a digit, too, then.
- * @param {string} words
+ * @param {readonly string[]} lines — what it says over them
  * @param {readonly string[]} answers
  */
-function createQuestion(words, answers) {
+function createQuestion(lines, answers) {
   let cursor = 0;
   let own = '';
   const onOwnWords = () => answers[cursor] === ownWords;
   /** @type {string | undefined} */
   let picked;
   return {
-    words,
+    lines,
     /** @param {string} mark — how the agent marks the row under the cursor */
     rows: (mark) => answers.map((answer, at) => ({ answer: answer === ownWords && own !== '' ? own : answer, mark: at === cursor ? mark : ' ' })),
     isOpen: () => picked === undefined,
@@ -69,7 +69,7 @@ function createQuestion(words, answers) {
 /** @typedef {ReturnType<typeof createQuestion>} Question */
 
 /** Whether to run a command: the first answer is the one nobody gave. @param {string} command */
-const commandQuestion = (command) => createQuestion(`Run ${command}?`, ['Yes', 'No']);
+const commandQuestion = (command) => createQuestion([command, 'Do you want to run it?'], ['Yes', 'No']);
 
 /**
  * The pane of an agent, as herdr reads it and types into it.
@@ -139,6 +139,24 @@ export function showing(agent, instead) {
     async run(args) {
       const lines = args[1] === 'read' ? instead({ look: ++look, sent: agent.sent.length, isInView: args.includes('visible') }) : undefined;
       return lines === undefined ? agent.run(args) : { ok: true, json: undefined, text: lines.join('\n') };
+    },
+  };
+}
+
+/**
+ * An agent that takes nothing more once so many things were sent to it: herdr has them all the same.
+ * @param {SimulatedAgent} agent
+ * @param {number} sent
+ * @returns {SimulatedAgent}
+ */
+export function deafAfter(agent, sent) {
+  let lost = 0;
+  return {
+    ...agent,
+    async run(args) {
+      if (args[1] === 'read' || agent.sent.length < sent) return agent.run(args);
+      if (++lost > 50) throw new Error('sent to for good, though it takes nothing');
+      return { ok: true, json: undefined, text: '' };
     },
   };
 }
@@ -228,7 +246,7 @@ function claudeBox(text, name) {
 export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', stopped, trouble } = {}) {
   const message = 'Add a price filter';
   const models = ['Sonnet', 'Opus'];
-  const own = createQuestion('Which colour do you prefer?', ['Red', 'Green', ownWords]);
+  const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
   let box = draft;
   let pasted = false;
   let queue = [...waiting];
@@ -243,7 +261,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   let underQuestion = false;
 
   /** @param {Question} question */
-  const asking = (question) => ['● Working on it', rule, question.words, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
+  const asking = (question) => ['● Working on it', rule, ...question.lines, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
   const screens = {
     box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(pasted ? '[Pasted text #1]' : box, name))],
     transcript: () => ['❯ fix the flaky test', '', '● Fixed.', '', rule, '  working · Showing detailed transcript · ctrl+o to toggle · ? for shortcuts'],
@@ -348,22 +366,22 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
  * @param {string} [start.box]
  * @param {readonly string[]} [start.queue]
  * @param {'box' | 'question'} [start.shows] - question: of its own, answered by the page
+ * @param {string} [start.aside] - a side question answered, its answer open over the box
  * @param {Trouble} [start.trouble]
  */
-export function simulatedAgy({ box: draft = '', queue: waiting = [], shows = 'box', trouble } = {}) {
+export function simulatedAgy({ box: draft = '', queue: waiting = [], shows = 'box', aside: asked, trouble } = {}) {
   const message = 'Add a price filter';
-  const own = createQuestion('Which page?', ['Catalogue', 'Checkout']);
+  const own = createQuestion(['Which page?'], ['Catalogue', 'Checkout']);
   let box = draft;
   let queue = [...waiting];
   /** @type {'box' | 'question' | 'messages'} */
   let view = shows;
   let cursor = 0;
-  /** @type {string | undefined} */
-  let aside;
+  let aside = asked;
 
   const top = ['      Antigravity CLI 1.5.4', '', '⢿  Generating...'];
   /** @param {Question} question */
-  const asking = (question) => [...top, rule, question.words, '', ...question.rows('>').map(({ answer, mark }) => `${mark} ${answer}`), '', '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command', 'esc to cancel'];
+  const asking = (question) => [...top, rule, ...question.lines, '', ...question.rows('>').map(({ answer, mark }) => `${mark} ${answer}`), '', '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command', 'esc to cancel'];
   const messages = () => ['Rewind Conversation', '', `${cursor === 1 ? '>' : ' '} ${message}`, `${cursor === 0 ? '>' : ' '} (current)`, 'Keyboard: ↑/↓ Navigate  enter Select  esc Cancel'];
   const screen = () => [
     ...top,
@@ -425,12 +443,14 @@ const codexAnswers = new Map([['y', '1'], ['n', '2']]);
  * @param {readonly string[]} [start.queue]
  * @param {'thread' | 'side'} [start.keys] - where the keys go; told: a side conversation is open
  * @param {string} [start.sideBox]
+ * @param {string} [start.switchKey] - what moves the keys between the two: Ctrl+/, unless its keymap has another
+ * @param {boolean} [start.isSideAtWork]
  * @param {boolean} [start.asks] - it asks the thread something of its own, answered by the page
  * @param {Trouble} [start.trouble]
  */
-export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sideBox = '', asks = false, trouble } = {}) {
+export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sideBox = '', switchKey = 'ctrl+/', isSideAtWork = false, asks = false, trouble } = {}) {
   const prompt = 'Name the vegetable';
-  const own = createQuestion('Which bed?', ['The sunny one', 'The other']);
+  const own = createQuestion(['Which bed?'], ['The sunny one', 'The other']);
   const boxes = { thread: draft, side: sideBox };
   let queue = [...waiting];
   let sideOpen = keys !== undefined;
@@ -447,7 +467,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   /** The hint about shortcuts stands under an empty box alone. */
   const footer = () => (boxes.thread !== '' && footers[backtrack] === footers.none ? '  tab to queue message' : footers[backtrack]);
   /** @param {Question} question */
-  const asking = (question) => ['', question.words, '', ...question.rows('›').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', '  enter to submit · esc to cancel'];
+  const asking = (question) => ['', ...question.lines, '', ...question.rows('›').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', '  enter to submit · esc to cancel'];
   /** @param {'thread' | 'side'} which */
   const boxOf = (which) => {
     const hint = which === 'thread' ? 'Ask Codex to do anything' : 'Ask a follow-up question';
@@ -469,7 +489,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   /** @param {Question | undefined} question */
   const side = (question) => {
     if (question === undefined && archiving !== 'none') return [' Archive “Tomato colour”?', '', '  Cancel    Archive', '', ' ←/→ choose · Enter confirm · Esc cancel'];
-    return [' Tomato colour ×', '', '› What colour is a ripe tomato?', '• Red', '', ...(question === undefined ? boxOf('side') : asking(question)), '', '  Side from main thread · ctrl+/ to switch · ctrl+c to archive'];
+    return [' Tomato colour ×', '', '› What colour is a ripe tomato?', '• Red', '', ...(isSideAtWork ? ['• Working (2s • esc to interrupt)', ''] : []), ...(question === undefined ? boxOf('side') : asking(question)), '', `  Side from main thread · ${switchKey} to switch · ctrl+c to archive`];
   };
   /** The two beside each other, a bar between them. @param {readonly string[]} left @param {readonly string[]} right */
   const beside = (left, right) => {
@@ -501,7 +521,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
       screen: (question) => (sideOpen ? beside(thread(focus === 'thread' ? question : undefined), side(focus === 'side' ? question : undefined)) : thread(question)).join('\n'),
       press(key, question) {
         if (question !== undefined) question.press(key);
-        else if (key === 'ctrl+/') focus = sideOpen && focus === 'thread' ? 'side' : 'thread';
+        else if (key === switchKey) focus = sideOpen && focus === 'thread' ? 'side' : 'thread';
         else if (archiving !== 'none') {
           if (key === 'enter' && archiving === 'archive') [sideOpen, focus] = [false, 'thread'];
           archiving = key === 'right' ? 'archive' : 'none';

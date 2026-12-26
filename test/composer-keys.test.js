@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
 import { dialogPrint } from '../public/model/dialog.js';
 import { inPane } from '../test-support/session-place.js';
-import { losingItsFirstEnter, showing, simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
+import { deafAfter, losingItsFirstEnter, showing, simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 const side = '01a292ae-3e02-7252-9e03-e31e82094a06';
@@ -103,6 +103,7 @@ const commands = [
 
   agy('a prompt', { command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
   agy('a prompt after a draft in the terminal', { start: { box: 'half a thought ' }, command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
+  agy('a prompt, a side answer open', { start: { aside: 'is it?' }, command: (c) => c.send(session, 'fix the flaky test'), sent: ['enter', 'fix the flaky test', 'enter'], refused: ['ok, fix the flaky test, enter', 'send-failed', 'send-failed'] }),
   agy('a prompt now', { command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['fix the flaky test', 'alt+m'] }),
   agy('its queue now', { start: { queue: ['Check the limits'] }, command: (c) => c.sendNow(session, ''), sent: ['alt+m'] }),
   agy('its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['up', 'backspace×26'], refused: ['send-failed', 'ok, backspace×26'] }),
@@ -120,6 +121,7 @@ const commands = [
   codex('a prompt', { status: 'idle', command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
   codex('a prompt now', { command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
   codex('a prompt of the side conversation', { start: { keys: 'thread' }, status: 'idle', command: (c) => c.send(side, 'fix the flaky test'), sent: ['ctrl+/', 'fix the flaky test', 'enter'], refused: ['asking', 'send-failed', 'send-failed'] }),
+  codex('a prompt of the side conversation, the key to it another one', { start: { keys: 'thread', switchKey: 'f12' }, status: 'idle', command: (c) => c.send(side, 'fix the flaky test'), sent: ['f12', 'fix the flaky test', 'enter'], refused: ['asking', 'send-failed', 'send-failed'] }),
   codex('a prompt, the keys at the side conversation', {
     start: { keys: 'side' },
     status: 'idle',
@@ -239,6 +241,29 @@ for (const agent of agents) {
   });
 }
 
+// The question may be answered in the terminal between the keys of an answer, and the next one asked in the same words about
+// another command: the keys left are not for it
+for (const agent of agents) {
+  test(`${agent}: the rest of an answer is not given to the question asked since`, async () => {
+    const terminal = atWork[agent].starts({ trouble: { at: 1, what: 'asked' } });
+    terminal.asks('rm -rf build');
+
+    const outcome = await answering([{ key: 'down' }, { key: 'enter' }])(atWork[agent].over(terminal));
+
+    assert.deepEqual({ outcome, sent: terminal.sent, answered: terminal.answer() }, { outcome: { ok: false, error: 'no-dialog' }, sent: ['down'], answered: undefined });
+  });
+}
+
+// Over one of several questions stand their tabs, ticked as they are answered: it is the same question still
+test('An answer goes on though the tabs over its question change', async () => {
+  const inTabs = (/** @type {string} */ colour, /** @type {string} */ own) => ['────────', `←  ${colour} Colour  ☐ Sizes  ✔ Submit  →`, '', 'Which colour do you prefer?', '', '  1. Red', '  2. Green', `❯ 3. ${own}`, '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'];
+  const shown = [inTabs('☐', 'Type something.'), inTabs('☒', 'Type something.'), inTabs('☒', 'Purple')];
+  const terminal = simulatedClaude({ shows: 'question' });
+  const composer = claudeIs('busy')(showing(terminal, ({ sent }) => shown[sent]));
+
+  assert.deepEqual([await answering([{ key: '3' }, { text: 'Purple' }, { key: 'enter' }])(composer), terminal.sent], [{ ok: true }, ['3', 'Purple', 'enter']]);
+});
+
 // herdr refuses a key — the pane closed, its program gone: what would follow it makes sense only after it. An answer's ↓
 // refused and its Enter sent would pick another answer
 test('A key herdr refuses stops the command, and the page is told', async () => {
@@ -289,6 +314,24 @@ for (const agent of agents) {
   });
 }
 
+// An agent hung, or slower than anyone waits, takes no keys: the page is told what became of its command, and the terminal is free
+// for the next one
+/** @type {readonly [what: string, agent: SimulatedAgent, over: (agent: SimulatedAgent) => Composer, command: (composer: Composer) => Promise<{ ok: boolean, error?: string }>, error: string][]} */
+const notTaken = [
+  ["Claude Code's draft cleared", deafAfter(simulatedClaude({ box: 'half a thought' }), 0), claudeIs('busy'), (c) => c.clearInput(session), 'box-not-cleared'],
+  ["agy's draft cleared", deafAfter(simulatedAgy({ box: 'half a thought' }), 0), agyIs('busy'), (c) => c.clearInput(session), 'box-not-cleared'],
+  ["Codex's draft cleared", deafAfter(simulatedCodex({ box: 'half a thought' }), 0), codexIs('busy'), (c) => c.clearInput(session), 'box-not-cleared'],
+  ["Claude Code's queue taken back", deafAfter(simulatedClaude({ queue: ['Check the limits'] }), 1), claudeIs('busy'), (c) => c.takeBackQueue(session), 'box-not-cleared'],
+  ["agy's queue taken back", deafAfter(simulatedAgy({ queue: ['Check the limits'] }), 1), agyIs('busy'), (c) => c.takeBackQueue(session), 'box-not-cleared'],
+  ["the last of Codex's queue taken back", deafAfter(simulatedCodex({ queue: ['Check the limits'] }), 1), codexIs('busy'), (c) => c.takeBackQueue(session), 'box-not-cleared'],
+  ["the last of Codex's queue now", deafAfter(simulatedCodex({ queue: ['Check the limits'] }), 1), codexIs('busy'), (c) => c.sendNow(session, ''), 'not-taken'],
+];
+for (const [what, agent, over, command, error] of notTaken) {
+  test(`Not taken by the agent: ${what}`, { timeout: 5000 }, async () => {
+    assert.deepEqual(await command(over(agent)), { ok: false, error });
+  });
+}
+
 // A ! in Claude Code's box makes what follows it a shell command: a prompt typed behind one would run
 test('A prompt is not typed behind a shell command that stands in the box', async () => {
   const outcomes = await Promise.all(['!', '!npm test'].map(async (left) => {
@@ -336,6 +379,34 @@ test('Enter is pressed again only while the box holds the prompt', async () => {
   }));
 
   assert.deepEqual(outcomes, outcomes.map(() => ({ outcome: { ok: true, pane: 'w1:p1' }, sent: ['enter'], left: '' })));
+});
+
+// Someone writes in the terminal as the prompt goes in: a long draft of theirs is not the prompt, and no key sends it
+test('Another draft in the place of a prompt for Codex is not sent', async () => {
+  const terminal = simulatedCodex();
+  const theirs = ['──────────', '› Water the quince, the beans and the peas tonight', '──────────', '', '  ~/garden · GPT-6-Luna low'];
+  const composer = codexIs('busy')(showing(terminal, ({ sent }) => (sent === 1 ? theirs : undefined)));
+
+  assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: false, error: 'box-not-empty' }, ['fix the flaky test']]);
+});
+
+// Codex may ask nothing any more and have the side conversation open all the same
+test('A side conversation is told archived only once it is gone', async () => {
+  const open = await simulatedCodex({ keys: 'side' }).run(['pane', 'read', 'w1:p1', '--source', 'visible', '--format', 'ansi']);
+  const terminal = simulatedCodex({ keys: 'side' });
+  const composer = codexIs('idle')(showing(terminal, ({ sent }) => (sent === 3 && open.ok ? open.text.split('\n') : undefined)));
+
+  assert.deepEqual([await composer.archiveSide(side), terminal.sent], [{ ok: false, error: 'not-taken' }, ['ctrl+c', 'right', 'enter']]);
+});
+
+// herdr tells of a pane alone whether Codex works there: of the two conversations in it each says so itself
+test('A side conversation is at work while it answers, whatever its thread does', async () => {
+  const statusOf = async (/** @type {Composer} */ composer) => {
+    const live = await composer.liveState(side);
+    return live.state === 'live' ? live.status : live.state;
+  };
+
+  assert.deepEqual([await statusOf(codexIs('busy')(simulatedCodex({ keys: 'thread' }))), await statusOf(codexIs('idle')(simulatedCodex({ keys: 'thread', isSideAtWork: true })))], ['idle', 'busy']);
 });
 
 // A question the prompt quotes — of agy's own — is not one that is asked
@@ -403,6 +474,16 @@ test('A question a prompt went into is left to be answered', async () => {
 
   const left = { sent: { ok: false, error: 'asking' }, answered: { ok: true }, asksStill: false, entered: false, last: ['up', '2'] };
   assert.deepEqual(outcomes, [left, left]);
+});
+
+// Answered in the terminal while the letters are taken out of it, the question is gone: no key goes after them, into the box — ↑ would
+// bring an old prompt back there
+test('A question answered while a prompt is taken out of it gets no more keys', async () => {
+  const terminal = simulatedClaude({ shows: 'question' });
+  const box = ['────────', '❯', '────────'];
+  const composer = claudeIs('busy')(showing(terminal, ({ look, sent }) => (look === 1 || sent === 2 ? box : undefined)));
+
+  assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: false, error: 'asking' }, ['fix the flaky test', 'backspace×18']]);
 });
 
 // Asking whether to run a command, Claude Code gives what is typed back to its box, and waits with the question until that is

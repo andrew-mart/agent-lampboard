@@ -120,10 +120,13 @@ test('An effort is picked in the Claude picker level by level, for this session 
 
   const takes = fakeHerdr({ screens: [at('Medium'), at('High'), at('xHigh')] });
   const taken = await composerOf(atWork, takes).answer(sessionId, steps, shownOn(at('Medium')), async () => []);
+  const lowers = fakeHerdr({ screens: [at('Medium'), at('Low')] });
+  const lowered = await composerOf(atWork, lowers).answer(sessionId, [{ key: 'left' }, { key: 's' }], shownOn(at('Medium')), async () => []);
   const stays = fakeHerdr({ screens: [at('Medium'), at('High'), at('High')] });
   const refused = await composerOf(atWork, stays).answer(sessionId, steps, shownOn(at('Medium')), async () => []);
 
   assert.deepEqual([taken.ok, pressed(takes)], [true, ['right', 'right', 's']]);
+  assert.deepEqual([lowered.ok, pressed(lowers)], [true, ['left', 's']]);
   assert.deepEqual([refused.ok, pressed(stays)], [false, ['right', 'right']]);
 });
 
