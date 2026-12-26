@@ -136,6 +136,10 @@ test('However long the viewer answers nothing, the page waits for one answer to 
   for (const request of askedAllTheWhile) page.viewer.hold(request);
 
   await page.passes(5 * 60_000);
+  const meanwhile = page.viewer.waitedFor();
+  // come back to, it asks anew, and waits no more for what it asked before
+  await page.goesOutOfSight();
+  await page.comesIntoSight();
 
-  assert.deepEqual(page.viewer.waitedFor(), askedAllTheWhile.toSorted());
+  assert.deepEqual([meanwhile, page.viewer.waitedFor()], [askedAllTheWhile.toSorted(), askedAllTheWhile.toSorted()]);
 });
