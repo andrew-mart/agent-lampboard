@@ -780,7 +780,13 @@ async function handleWrite(deps, url, request, response) {
     response.writeHead(403).end('Forbidden: request did not come from the viewer page');
     return;
   }
-  const body = await readJsonBody(request, url.pathname === '/api/send' ? maxSendBytes : url.pathname === '/api/file/save' || url.pathname === '/api/file/create' ? maxSaveBytes : maxBodyBytes);
+  const limit = url.pathname === '/api/send' ? maxSendBytes : url.pathname === '/api/file/save' || url.pathname === '/api/file/create' ? maxSaveBytes : maxBodyBytes;
+  const bytes = await readBody(request, limit);
+  if (bytes === undefined) {
+    response.writeHead(413).end(`Too long: the viewer takes ${limit / 1024} KB at once`);
+    return;
+  }
+  const body = parseJson(bytes);
   if (url.pathname === '/api/file/save') return saveFile(body, response);
   if (url.pathname === '/api/file/create') return createFile(body, response);
   if (url.pathname === '/api/names') return lookUpInServers(deps, body, response);
@@ -1504,22 +1510,12 @@ const maxBodyBytes = 256 * 1024;
 const maxSendBytes = 48 * 1024 * 1024;
 
 /**
- * @param {http.IncomingMessage} request
- * @param {number} limit
- * @returns {Promise<unknown>} — undefined if the body is not JSON or is too large
+ * @param {Buffer} bytes — of a request's body
+ * @returns {unknown} — undefined if it is not JSON
  */
-async function readJsonBody(request, limit) {
-  /** @type {Buffer[]} */
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request) {
-    if (!(chunk instanceof Buffer)) continue;
-    size += chunk.length;
-    if (size > limit) return undefined;
-    chunks.push(chunk);
-  }
+function parseJson(bytes) {
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(bytes.toString('utf8'));
   } catch {
     return undefined; // malformed JSON — the request is rejected as bad
   }
@@ -2353,7 +2349,7 @@ async function receiveImageUpload(deps, url, request, response) {
     request.resume();
     return sendJson(response, { ok: false, error: tooLargeMessage }, 413);
   }
-  const bytes = await readBinaryBody(request, bodyLimit);
+  const bytes = await readBody(request, bodyLimit);
   if (!request.complete) return;
   if (bytes === undefined) {
     return sendJson(response, { ok: false, error: tooLargeMessage }, 413);
@@ -2376,9 +2372,10 @@ async function receiveImageUpload(deps, url, request, response) {
 /**
  * @param {http.IncomingMessage} request
  * @param {number} limit
- * @returns {Promise<Buffer | undefined>} — undefined if the body exceeds limit
+ * @returns {Promise<Buffer | undefined>} — undefined if the body exceeds limit; read to its end all the same, for the
+ *   answer to reach a page still sending it, and what the page asks next to come over the same connection
  */
-async function readBinaryBody(request, limit) {
+async function readBody(request, limit) {
   /** @type {Buffer[]} */
   const chunks = [];
   let size = 0;

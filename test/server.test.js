@@ -1480,6 +1480,17 @@ test('notes_Should_BeSharedBySessionsOfOneFolder_AndRefuseChangeOfUnknownShape',
   assert.deepEqual({ added: [added.status, added.body], listed, refused: refused.status }, { added: [200, JSON.stringify([note])], listed: [JSON.stringify([note]), '[]'], refused: 400 });
 });
 
+// The page tells its reader why a change was not kept, in the viewer's words, and goes on over the same connection
+test('A change longer than the viewer takes is refused for that, and what is asked next is answered', async (t) => {
+  const { port } = await withServer(t);
+  /** @param {string} text */
+  const add = (text) => post(port, '/api/notes', pageHeaders(port), JSON.stringify({ session: sessionId, change: { action: 'add', note: { ...note, text } } }));
+
+  const [tooLong, next] = [await add('x'.repeat(300 * 1024)), await add('Ask Ben')];
+
+  assert.deepEqual([tooLong, next.status], [{ status: 413, body: 'Too long: the viewer takes 256 KB at once' }, 200]);
+});
+
 // The history of a folder's notes, asked for from one of its sessions: each change, the latest first — a note removed
 // there to be put back; a session whose folder has no notes has no history
 test('notesHistory_Should_TellFolderChanges_LatestFirst', async (t) => {
