@@ -26,15 +26,16 @@ const refused = (path) => ({ ok: false, error: !path.startsWith('/') ? 'not-abso
 
 /**
  * The opener on a page of a viewer given these folders, what it opens and what it asks the viewer recorded.
- * @param {{ given?: readonly string[], look?: (path: string) => Promise<Browsed | undefined>, byTouch?: boolean }} [parts]
+ * @param {{ given?: readonly string[], elsewhere?: Promise<readonly string[]>, look?: (path: string) => Promise<Browsed | undefined>, byTouch?: boolean }} [parts]
  */
-async function opener({ given = ['/srv/projects', '/srv/notes'], look = async (path) => disk[path] ?? refused(path), byTouch = false } = {}) {
+async function opener({ given = ['/srv/projects', '/srv/notes'], elsewhere = Promise.resolve([]), look = async (path) => disk[path] ?? refused(path), byTouch = false } = {}) {
   /** @type {string[]} */
   const asked = [];
   /** @type {unknown[]} */
   const opened = [];
   const { button, element } = createPathOpener({
     folders: Promise.resolve(given),
+    foldersElsewhere: elsewhere,
     look: (path) => {
       asked.push(path);
       return look(path);
@@ -330,4 +331,28 @@ test('A path completed opens by Enter at once, what it goes on to being on its w
   await settled();
 
   assert.deepEqual({ completed, opened: page.opened }, { completed: ['/srv/projects/shop/', true], opened: ['/srv/projects/shop'] });
+});
+
+// Told once their viewers answer: one asleep holds up nothing of what is here
+test('The folders of other computers are offered after the viewer\'s own, as soon as they are told', async () => {
+  /** @type {(folders: readonly string[]) => void} */
+  let tell = () => undefined;
+  const page = await opener({ given: [], elsewhere: new Promise((done) => (tell = done)), look: async () => folder('D:/dev/', ['shop/']) });
+  const before = page.button.hidden;
+  tell(['D:\\dev']);
+  await settled();
+  page.button.click();
+  await settled();
+
+  assert.deepEqual({ before, after: page.button.hidden, offered: page.offered() }, { before: true, after: false, offered: ['D:\\dev'] });
+  await page.type('D:/dev/');
+  assert.deepEqual(page.offered(), ['shop']);
+});
+
+test('A path on a computer that does not answer says so, and not that nothing is there', async () => {
+  const page = await opener({ given: ['/srv/projects', 'D:\\dev'], look: async () => ({ ok: false, error: 'computer-away' }) });
+  page.button.click();
+  await page.type('D:\\dev\\app.ts');
+
+  assert.match(page.told() ?? '', /computer.*not answer/);
 });

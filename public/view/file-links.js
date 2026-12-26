@@ -1,7 +1,7 @@
 // @ts-check
 // File paths in rendered text → links that open the file in the right-hand panel.
-import { fileRefFromHref, findFileRefs, findRelativeRefs, maxDocumentPaths, wholeFileRef } from '../model/file-ref.js';
-import { isRecord, text } from '../model/narrow.js';
+import { fileRefFromHref, findFileRefs, findRelativeRefs, maxDocumentPaths, parseFilesNamed, wholeFileRef } from '../model/file-ref.js';
+import { isRecord } from '../model/narrow.js';
 import { h } from './dom.js';
 
 /**
@@ -75,13 +75,7 @@ export async function linkRelativeRefs(root, documentPath) {
  */
 async function filesNamed(documentPath, paths, folders) {
   const json = await askViewer('/api/paths/in-document', { document: documentPath, paths, folders });
-  const files = isRecord(json) && Array.isArray(json.files) ? json.files.filter(isRecord) : [];
-  return new Map(
-    files.flatMap((found) => {
-      const [path, file] = [text(found.path), text(found.file)];
-      return path === undefined || file === undefined ? [] : [/** @type {const} */ ([path, file])];
-    }),
-  );
+  return new Map(parseFilesNamed(json).map(({ path, file }) => [path, file]));
 }
 
 /**

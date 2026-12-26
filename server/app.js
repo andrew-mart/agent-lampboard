@@ -46,7 +46,9 @@ import { assetFile, folderFileAt, sandboxPolicy, scrollBridge } from 'file-views
 import { editorImports, editorModuleFile, editorModuleFiles, editorModulesPrefix } from './editor-modules.js';
 import { createFileIcons, fileIconAnswer, fileIconsManifest, fileIconsPrefix } from './file-icons.js';
 import { createTextFile, fileAt, pinnableAt, readImageFile, readTextFile, saveTextFile, wholePath } from './files.js';
+import { folderAsked, folderPrefix, pathsAsked, pathsTold } from './asked-path.js';
 import { createBrowse } from './browse.js';
+import { createComputers, pinnableThere } from './computers.js';
 import { fileLinks } from './links.js';
 import { filesNamedIn } from './document-paths.js';
 import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from './project.js';
@@ -66,6 +68,7 @@ import { moduleGraph } from './module-graph.js';
 import { createTranscriptCache } from './transcript-cache.js';
 import { readTaskOutput, seenTasks } from './tasks.js';
 import { maxChunkBytes, maxImageBytes as maxUploadImageBytes, maxUploads, parseImages, parseImageType, parseUploadChunk, parseUploadNames } from './uploads.js';
+import { passedOnMark } from './other-viewer.js';
 import { needsPromptFileForImages, readPromptLine } from './prompt-files.js';
 import { vscodeBasePath } from './vscode.js';
 
@@ -200,7 +203,7 @@ const noPhrases = { top: async () => [], sent: async () => undefined };
 const keepsNoCompacting = { get: async () => undefined, set: async () => undefined };
 
 /**
- * @param {{ index: SessionIndex, host: string, port: number, pollMs: number, changesEveryMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, seen: Seen, kept: Kept, diagnostics: Diagnostics, uploads: Uploads, promptFiles: PromptFiles, about: About, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly PublicAddress[], herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage?: ReadUsage, agyUsage?: ReadUsage, meetingFile?: string | undefined, connectVoice?: (() => import('ws').WebSocket) | undefined, power?: Power | undefined, codexModels?: ReadCodexModels, agyModels?: ReadAgyModels, agyRewound?: AgyRewound, phrases?: Phrases, agyCompact?: import('./agy-compact.js').AgyCompact, sessionStatus?: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode?: import('./vscode.js').VsCode | undefined, languageServers?: import('./language-servers.js').LanguageServers | undefined, browse?: readonly string[], codexInUse: () => Promise<boolean> }} options
+ * @param {{ index: SessionIndex, host: string, port: number, pollMs: number, changesEveryMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, seen: Seen, kept: Kept, diagnostics: Diagnostics, uploads: Uploads, promptFiles: PromptFiles, about: About, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly PublicAddress[], herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage?: ReadUsage, agyUsage?: ReadUsage, meetingFile?: string | undefined, connectVoice?: (() => import('ws').WebSocket) | undefined, power?: Power | undefined, codexModels?: ReadCodexModels, agyModels?: ReadAgyModels, agyRewound?: AgyRewound, phrases?: Phrases, agyCompact?: import('./agy-compact.js').AgyCompact, sessionStatus?: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode?: import('./vscode.js').VsCode | undefined, languageServers?: import('./language-servers.js').LanguageServers | undefined, browse?: readonly string[], computers?: readonly import('./other-viewer.js').Computer[], codexInUse: () => Promise<boolean> }} options
  *   about — package name and version for /api/health; palette — the page's colours (public/model/palettes.js);
  *   publicAddresses — where else the page is opened at, answered as the local address is; herdrView — what herdr
  *   shows (herdr-view.js); terminals — herdr panes' terminals (terminal.js); usage — the account's usage (usage.js);
@@ -208,11 +211,11 @@ const keepsNoCompacting = { get: async () => undefined, set: async () => undefin
  *   isRunning — whether Claude Code has a session open, Codex a thread, agy a conversation — Claude Code's file
  *   written only with its first message; editor — opens a file at a line in the editor of this computer, if the viewer was given one; seen — the
  *   answers seen, for every device (seen.js); browse — the folders whose files open by their path (browse.js), none
- *   unless given; codexInUse — whether Codex has a
- *   thread open (codex-live.js)
+ *   unless given; computers — the other ones whose files open here (computers.js), none unless given; codexInUse —
+ *   whether Codex has a thread open (codex-live.js)
  * @returns {Promise<{ port: number, close: () => void }>}
  */
-export async function startServer({ index, host, port, pollMs, changesEveryMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, uploads, promptFiles, about, palette, publicAddresses, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage = async () => undefined, agyUsage = async () => undefined, meetingFile, connectVoice, power, codexModels = async () => [], agyModels = async () => [], agyRewound = async () => undefined, phrases = noPhrases, agyCompact = keepsNoCompacting, sessionStatus = async () => undefined, isRunning, editor, fileManager, commands, vscode, languageServers, browse = [], codexInUse }) {
+export async function startServer({ index, host, port, pollMs, changesEveryMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, uploads, promptFiles, about, palette, publicAddresses, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage = async () => undefined, agyUsage = async () => undefined, meetingFile, connectVoice, power, codexModels = async () => [], agyModels = async () => [], agyRewound = async () => undefined, phrases = noPhrases, agyCompact = keepsNoCompacting, sessionStatus = async () => undefined, isRunning, editor, fileManager, commands, vscode, languageServers, browse = [], computers = [], codexInUse }) {
   const instance = randomUUID();
   const build = await pageBuild();
   const pageModules = await modulesAtStart();
@@ -292,9 +295,11 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   });
   const meetings = meetingFile ? meetingStore(meetingFile) : undefined;
   /** @type {Deps} */
-  const deps = { meetings, index, allowedHosts, allowedOrigins, pollMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, rewinds, transcripts, feeds, palette, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage, agyUsage, power, codexModels, agyModels, agyRewound, phrases, agyCompact, subagentsWork, sessionStatus, isRunning, editor, fileManager, commands, vscode, languageServers, instance, fileIcons, folderDates, browse: createBrowse(browse, { home: homedir(), maxEntries: maxFolderEntries, dates: folderDates }), sentPrompts, promptCuts };
+  const deps = { meetings, index, allowedHosts, allowedOrigins, pollMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, rewinds, transcripts, feeds, palette, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage, agyUsage, power, codexModels, agyModels, agyRewound, phrases, agyCompact, subagentsWork, sessionStatus, isRunning, editor, fileManager, commands, vscode, languageServers, instance, fileIcons, folderDates, browse: createBrowse(browse, { home: homedir(), maxEntries: maxFolderEntries, dates: folderDates }), computers: createComputers(computers, askingOtherViewers), sentPrompts, promptCuts };
+  // what another viewer passes on is answered of this computer alone
+  const forOtherViewers = { ...deps, computers: createComputers([], askingOtherViewers) };
   const server = http.createServer((request, response) => {
-    handle(deps, request, response).catch((error) => {
+    handle(request.headers[passedOnMark] === undefined ? deps : forOtherViewers, request, response).catch((error) => {
       console.error(`${request.method} ${request.url} failed`, error);
       if (!response.headersSent) response.writeHead(500).end();
       else response.end();
@@ -343,9 +348,10 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
 
 /**
  * @typedef {ReturnType<typeof createSessionIndex>} SessionIndex — Claude Code's sessions and Codex's (sessions.js)
- * @typedef {{ meetings: import('./meeting-store.js').MeetingStore | undefined, index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage: ReadUsage, agyUsage: ReadUsage, power: Power | undefined, codexModels: ReadCodexModels, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, agyCompact: import('./agy-compact.js').AgyCompact, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, languageServers: import('./language-servers.js').LanguageServers | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, browse: import('./browse.js').Browse, seen: Seen, kept: Kept, diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
+ * @typedef {{ meetings: import('./meeting-store.js').MeetingStore | undefined, index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: import('./bookmarks.js').Bookmarks, checks: import('./checks.js').Checks, later: import('./later.js').LaterPrompts, desks: import('./desks.js').Desks, pins: import('./pins.js').Pins, uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage: ReadUsage, agyUsage: ReadUsage, power: Power | undefined, codexModels: ReadCodexModels, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, agyCompact: import('./agy-compact.js').AgyCompact, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, languageServers: import('./language-servers.js').LanguageServers | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, browse: import('./browse.js').Browse, computers: import('./computers.js').Computers, seen: Seen, kept: Kept, diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
  *   instance: this run of the viewer, told apart from any other — see /api/machine; vscode: VS Code's web server
- *   behind /vscode/, none when the viewer runs none; languageServers: what looks names in files up as an editor does
+ *   behind /vscode/, none when the viewer runs none; languageServers: what looks names in files up as an editor does;
+ *   computers: the other ones whose files open here
  * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'groupWorkspace' | 'renameGroup' | 'moveGroup' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
  * @typedef {Pick<ReturnType<typeof import('./terminal.js').createTerminals>, 'stream' | 'type'>} Terminals
  * @typedef {ReturnType<typeof import('./uploads.js').createUploads>} Uploads
@@ -373,6 +379,8 @@ async function handle(deps, request, response) {
     response.writeHead(405).end();
     return;
   }
+  const there = deps.computers.holding(pathsAsked(url));
+  if (there !== undefined) return passOn(there, request, response);
   if (url.pathname.startsWith('/api/upload/')) return sendUpload(deps, decodeURIComponent(url.pathname.slice('/api/upload/'.length)), response);
   switch (url.pathname) {
     case '/api/health':
@@ -428,6 +436,9 @@ async function handle(deps, request, response) {
     // Where sessions ran in herdr, closed ones included: the session list finds them by workspace and tab.
     case '/api/machine':
       return sendMachine(deps, request, response);
+    // which of the other computers whose files open here answer now
+    case '/api/computers':
+      return sendJson(response, await deps.computers.now());
     case '/api/tasks':
       return withSession(url, response, async (id) => sendTasks(deps, id, response));
     case '/api/tasks/output':
@@ -555,6 +566,20 @@ async function handle(deps, request, response) {
       return servePage(deps, url.pathname, response);
   }
 }
+
+/**
+ * A request about a file on another computer, answered by the viewer there.
+ * @param {import('./other-viewer.js').OtherViewer} there
+ * @param {http.IncomingMessage} request
+ * @param {http.ServerResponse} response
+ * @param {unknown} [body] the request's JSON, once it is read
+ */
+async function passOn(there, request, response, body) {
+  if ((await there.pass(request, response, body)) === 'away') return sendJson(response, { ok: false, error: 'computer-away' }, 502);
+}
+
+/** How long another computer is waited for: one asleep, or gone from the network, does not refuse a connection. */
+const askingOtherViewers = { connectMs: 8000, answerMs: 5000, log: (/** @type {string} */ line) => console.error(line) };
 
 /** @param {string} pathname */
 function isVsCodePath(pathname) {
@@ -781,14 +806,16 @@ async function handleWrite(deps, url, request, response) {
     return;
   }
   const body = await readJsonBody(request, url.pathname === '/api/send' ? maxSendBytes : url.pathname === '/api/file/save' || url.pathname === '/api/file/create' ? maxSaveBytes : maxBodyBytes);
+  const there = deps.computers.holding(pathsTold(url.pathname, body));
+  if (there !== undefined) return passOn(there, request, response, body);
   if (url.pathname === '/api/file/save') return saveFile(body, response);
   if (url.pathname === '/api/file/create') return createFile(body, response);
   if (url.pathname === '/api/names') return lookUpInServers(deps, body, response);
   if (url.pathname === '/api/seen') return markSeen(deps, body, response);
   if (url.pathname === '/api/diagnostics') return recordDiagnostics(deps, request, body, response);
-  if (url.pathname === '/api/paths/existing') return sendExisting(body, response);
-  if (url.pathname === '/api/paths/in-document') return sendFilesNamed(body, response);
-  if (url.pathname === '/api/folders/existing') return sendFoldersThere(body, response);
+  if (url.pathname === '/api/paths/existing') return sendExisting(deps, body, response);
+  if (url.pathname === '/api/paths/in-document') return sendFilesNamed(deps, body, response);
+  if (url.pathname === '/api/folders/existing') return sendFoldersThere(deps, body, response);
   if (url.pathname === '/api/kept') return markKept(deps, body, response);
   if (url.pathname === '/api/pane/input') return typeIntoPane(deps, body, response);
   if (url.pathname === '/api/tab/rename') return renameTab(deps, body, response);
@@ -907,8 +934,8 @@ async function handleWrite(deps, url, request, response) {
         return;
       }
       // a file or folder pinned is one there — a path typed by hand may name none — and pinned as what it is
-      const found = change.action === 'add' ? await pinnableAt(change.pin.path, homedir()) : undefined;
-      if (found?.ok === false) return sendJson(response, { ok: false, error: found.error }, found.error === 'not-found' ? 404 : 400);
+      const found = change.action === 'add' ? await pinnable(deps, change.pin.path) : undefined;
+      if (found?.ok === false) return sendJson(response, { ok: false, error: found.error }, pinRefusalStatus[found.error]);
       const made = change.action === 'add' && found?.ok === true ? { ...change, pin: pinAsFound(change.pin, found.kind) } : change;
       if (scope === 'session') {
         await deps.pins.change({ folder: undefined, session: sessionId }, 'session', made);
@@ -998,6 +1025,19 @@ async function handleWrite(deps, url, request, response) {
       response.writeHead(404).end('Not found');
   }
 }
+
+/**
+ * What is at a path to pin: on this computer, or on the other one it is on.
+ * @param {Deps} deps
+ * @param {string} path
+ */
+async function pinnable(deps, path) {
+  const there = deps.computers.holding([path]);
+  return there === undefined ? pinnableAt(path, homedir()) : pinnableThere(there, path);
+}
+
+/** @type {Readonly<Record<'not-absolute' | 'not-found' | 'computer-away', number>>} */
+const pinRefusalStatus = { 'not-absolute': 400, 'not-found': 404, 'computer-away': 502 };
 
 /**
  * A side question, as /btw in the session's terminal. Claude may think for minutes — longer than a proxy in front of
@@ -2011,7 +2051,7 @@ function rewindReader(deps, id) {
 
 /**
  * Which run of the viewer answers, at which port, and what it has for a page: an editor, VS Code, folders whose files
- * open by their path. A page opened through a tunnel asks the
+ * open by their path, other computers whose files open here. A page opened through a tunnel asks the
  * viewer at 127.0.0.1 on that port: the same run answering there means the browser is on the viewer's computer, where
  * a file opened in the editor shows up. So the viewer's own pages may read it from any of their addresses.
  * @param {Deps} deps
@@ -2022,7 +2062,7 @@ function sendMachine(deps, request, response) {
   const origin = request.headers.origin;
   if (origin !== undefined && deps.allowedOrigins.has(origin)) response.setHeader('Access-Control-Allow-Origin', origin);
   response.setHeader('Vary', 'Origin');
-  return sendJson(response, { instance: deps.instance, port: request.socket.localPort, editor: deps.editor !== undefined, vscode: deps.vscode !== undefined, separator: sep, browse: deps.browse.folders, sleep: deps.power?.computer, hibernate: deps.power?.computer });
+  return sendJson(response, { instance: deps.instance, port: request.socket.localPort, editor: deps.editor !== undefined, vscode: deps.vscode !== undefined, separator: sep, browse: deps.browse.folders, computers: deps.computers.list, sleep: deps.power?.computer, hibernate: deps.power?.computer });
 }
 
 /**
@@ -2415,6 +2455,8 @@ async function receiveUpload(deps, url, request, response) {
     request.resume();
     return sendJson(response, { ok: false, error: 'too-large' }, 413);
   }
+  const there = deps.computers.holding(pathsAsked(url));
+  if (there !== undefined) return passOn(there, request, response);
   const outcome = await uploadFile(url.searchParams.get('folder') ?? '', url.searchParams.get('name') ?? '', request, { existing: url.searchParams.get('replace') === '1' ? 'replace' : 'keep', maxBytes: maxUploadBytes, home: homedir() });
   if (!outcome.ok) request.resume();
   return sendJson(response, outcome, outcome.ok ? 200 : uploadRefusalStatus[outcome.error]);
@@ -2458,7 +2500,7 @@ async function sendBrowsed(deps, url, response) {
 }
 
 /** @type {Readonly<Record<import('../public/model/browse.js').BrowseRefusal, number>>} */
-const browseRefusalStatus = { 'not-absolute': 400, outside: 403, 'not-found': 404, 'no-access': 403 };
+const browseRefusalStatus = { 'not-absolute': 400, outside: 403, 'not-found': 404, 'no-access': 403, 'computer-away': 502 };
 
 /**
  * A project's text searched, for the file panel.
@@ -2560,27 +2602,29 @@ function askedPaths(asked, most) {
 /**
  * Which of the paths a page found are files here: a path through a folder with spaces is linked whole only if it is
  * (public/view/file-links.js). Each told as asked.
+ * @param {Deps} deps
  * @param {unknown} body — { paths: string[] }
  * @param {http.ServerResponse} response
  */
-async function sendExisting(body, response) {
+async function sendExisting(deps, body, response) {
   const paths = askedPaths(isRecord(body) ? body.paths : undefined, maxPathsAsked);
   if (paths === undefined) {
     response.writeHead(400).end('Bad paths');
     return;
   }
-  const found = await Promise.all(paths.map(async (path) => ((await fileAt(path, homedir())).ok ? [path] : [])));
-  return sendJson(response, { existing: found.flat() });
+  return sendJson(response, { existing: await deps.computers.existing(paths, { address: '/api/paths/existing', isHere: async (path) => (await fileAt(path, homedir())).ok }) });
 }
 
 /**
  * The files the paths in a document lead to, for the page to link them: paths from a folder the document does not tell
- * (document-paths.js). Each told by the path as asked; one that leads nowhere is not.
+ * (document-paths.js). Each told by the path as asked; one that leads nowhere is not. One that leads nowhere here may lead
+ * to a file on another computer, in a folder the document names there.
+ * @param {Deps} deps
  * @param {unknown} body — { document: string, paths: string[], folders: string[] }: the document's own path, the paths in
  *   it to look for, and its whole ones, a folder's among them
  * @param {http.ServerResponse} response
  */
-async function sendFilesNamed(body, response) {
+async function sendFilesNamed(deps, body, response) {
   const document = isRecord(body) ? text(body.document) : undefined;
   const paths = askedPaths(isRecord(body) ? body.paths : undefined, maxDocumentPaths);
   const folders = askedPaths(isRecord(body) ? body.folders : undefined, maxDocumentPaths);
@@ -2588,7 +2632,10 @@ async function sendFilesNamed(body, response) {
     response.writeHead(400).end('Bad paths');
     return;
   }
-  return sendJson(response, { files: await filesNamedIn(document, { paths, folders }, { home: homedir() }) });
+  const here = await filesNamedIn(document, { paths, folders }, { home: homedir() });
+  const missing = paths.filter((path) => !here.some((found) => found.path === path));
+  const there = missing.length === 0 ? [] : await deps.computers.filesNamed({ paths: missing, folders });
+  return sendJson(response, { files: [...here, ...there] });
 }
 
 /** The folders a page asks about at once, at most: all those a long history of sessions ran in. */
@@ -2597,17 +2644,17 @@ const maxFoldersAsked = 1000;
 /**
  * Which of the folders worked in are folders here still: a new workspace's form offers those alone
  * (public/view/herdr-panel.js). Each told as asked.
+ * @param {Deps} deps
  * @param {unknown} body — { paths: string[] }
  * @param {http.ServerResponse} response
  */
-async function sendFoldersThere(body, response) {
+async function sendFoldersThere(deps, body, response) {
   const paths = askedPaths(isRecord(body) ? body.paths : undefined, maxFoldersAsked);
   if (paths === undefined) {
     response.writeHead(400).end('Bad paths');
     return;
   }
-  const found = await Promise.all(paths.map(async (path) => ((await folderAt(path, homedir())).ok ? [path] : [])));
-  return sendJson(response, { existing: found.flat() });
+  return sendJson(response, { existing: await deps.computers.existing(paths, { address: '/api/folders/existing', isHere: async (path) => (await folderAt(path, homedir())).ok }) });
 }
 
 /**
@@ -2734,9 +2781,9 @@ async function sendFileImage(url, response) {
  * @param {http.ServerResponse} response
  */
 async function sendFolderFile(url, response) {
-  const [token = '', ...steps] = url.pathname.slice(folderPrefix.length).split('/');
+  const [, ...steps] = url.pathname.slice(folderPrefix.length).split('/');
   // a folder named from the home folder — ~/docs, as an answer links a document there — made whole
-  const folder = wholePath(Buffer.from(token, 'base64url').toString('utf8'), homedir());
+  const folder = wholePath(folderAsked(url.pathname), homedir());
   /** @type {string} */
   let relative;
   try {
@@ -2761,7 +2808,6 @@ async function sendFolderFile(url, response) {
     .pipe(response, { end: false });
 }
 
-const folderPrefix = '/api/folder/';
 /** @type {Readonly<Record<import('file-views/server').FolderFileRefusal, number>>} */
 const folderFileRefusalStatus = { 'not-absolute': 400, 'not-a-file': 400, 'not-found': 404, 'too-large': 413, outside: 403 };
 /** PDFs of scanned pages run large. */

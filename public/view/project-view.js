@@ -49,6 +49,7 @@ const refusals = {
   'not-a-folder': 'This is a file, not a folder.',
   outside: 'The folder is not in those the viewer opens by their path.',
   'no-access': 'The viewer may not read the folder.',
+  'computer-away': 'The computer the folder is on does not answer.',
   'bad-pattern': 'The pattern is not one git can read.',
   'no-git': "git is not installed on the viewer's computer: there is no search.",
 };

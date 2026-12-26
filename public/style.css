@@ -8986,6 +8986,17 @@ a.file-link:hover {
   display: none;
 }
 
+/* the other computer the file is on */
+.panel-computer {
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
 /* the file's path, and a small button beside it that copies it */
 .panel-path {
   display: flex;

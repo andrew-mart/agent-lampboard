@@ -25,17 +25,19 @@ const refusals = {
   outside: (given) => `Only what is in ${given.join(' or ')} opens here.`,
   'not-found': () => 'Nothing there: no file or folder.',
   'no-access': () => 'The viewer may not read it.',
+  'computer-away': () => 'The computer it is on does not answer.',
 };
 
 /**
- * @param {{ folders: Promise<readonly string[]>, look: (path: string) => Promise<Browsed | undefined>, openFile: (target: FileTarget) => void, openFolder: (path: string) => void, iconOf: import('./file-icons.js').IconOf, byTouch: () => boolean }} parts
- *   — folders: those the viewer was given, their whole paths; look: what it says is at a path, none when it does not
- *   answer; openFile, openFolder: shown in the side panel; byTouch: whether the page is used by a finger — its keyboard
- *   then comes up only once the field is pressed, leaving the screen to what is offered
+ * @param {{ folders: Promise<readonly string[]>, foldersElsewhere: Promise<readonly string[]>, look: (path: string) => Promise<Browsed | undefined>, openFile: (target: FileTarget) => void, openFolder: (path: string) => void, iconOf: import('./file-icons.js').IconOf, byTouch: () => boolean }} parts
+ *   — folders: those the viewer was given, their whole paths; foldersElsewhere: those the viewers on other computers were,
+ *   told once they answer; look: what the viewer says is at a path, none when it does not answer; openFile, openFolder:
+ *   shown in the side panel; byTouch: whether the page is used by a finger — its keyboard then comes up only once the
+ *   field is pressed, leaving the screen to what is offered
  * @returns {{ button: HTMLButtonElement, element: HTMLElement }} — button: for the sidebar's head; element: for the
  *   page's body
  */
-export function createPathOpener({ folders, look, openFile, openFolder, iconOf, byTouch }) {
+export function createPathOpener({ folders, foldersElsewhere, look, openFile, openFolder, iconOf, byTouch }) {
   const button = h('button', { className: 'icon-button path-opener-button', title: 'Open a file or folder by its path', attrs: { type: 'button', 'aria-label': 'Open a file or folder by its path', hidden: '' } }, [icon('folder-search')]);
   const field = h('input', { className: 'path-opener-field', attrs: { type: 'text', placeholder: 'The path of a file or folder', 'aria-label': 'The path of a file or folder', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go' } });
   const up = h('button', { className: 'icon-button path-opener-up', title: 'Up one folder', attrs: { type: 'button', 'aria-label': 'Up one folder' } }, [icon('folder-up')]);
@@ -48,10 +50,14 @@ export function createPathOpener({ folders, look, openFile, openFolder, iconOf, 
 
   /** @type {readonly string[]} */
   let given = [];
-  void folders.then((known) => {
-    given = known;
+  /** @param {readonly string[]} known */
+  const give = (known) => {
+    given = [...given, ...known];
     button.hidden = given.length === 0;
-  });
+  };
+  // the viewer's own at once: the others' may be long in coming, or not come
+  void folders.then(give);
+  void foldersElsewhere.then(give);
   /** What the path typed may go on to, as offered, and which of it the keys have marked; none while it is on its way. */
   /** @type {{ offers: readonly PathOffer[], marked: number | undefined } | undefined} */
   let shown;

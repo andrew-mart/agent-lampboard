@@ -60,8 +60,9 @@ function keptInMemory() {
  *   - where the documents put away are kept — by default a store of this panel's own — and how a note kept is opened
  * @param {import('../public/view/pin-button.js').PinFiles} [pins] - the files pinned beside the open session: by default
  *   no session open, nothing to pin a file beside
+ * @param {import('../public/view/file-panel.js').OtherComputers} [computers] - by default every file is on the viewer's own
  */
-function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undefined), fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined }, onDocs = () => undefined, keeping = { kept: keptInMemory(), openKeptNote: () => undefined }, pins = { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined }) {
+function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undefined), fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined }, onDocs = () => undefined, keeping = { kept: keptInMemory(), openKeptNote: () => undefined }, pins = { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined }, computers = { nameOf: () => undefined, answers: async () => true }) {
   /** @param {import('../public/model/project.js').SearchQuery} query @returns {Promise<import('../public/model/project.js').SearchFound>} */
   const searched = async (query) => ({ ok: true, root: 'D:/dev/shop', matches: lines.filter((line) => line.text.includes(query.text)), more: false });
   const layout = window.document.createElement('main');
@@ -84,6 +85,7 @@ function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undef
     vscode,
     pins,
     fileManager,
+    computers,
     folderOrder: { value: () => 'name', choose: () => undefined },
     // a folder linked: its files, with nothing in them
     folder: (root) => ({ root, listFolder: async (path) => ({ ok: true, path, entries: [], more: false }), search: async () => undefined, lookUp: async () => undefined, links: async () => undefined, transfer: noTransfer }),
@@ -2144,4 +2146,53 @@ test('Putting a file away again before it loads preserves the last reading posit
   files.reopen();
   await settled();
   assert.equal(body.scrollTop, 810);
+});
+
+/** The files from the root are on the server, those from a drive on the viewer's own computer. @param {boolean} answers */
+const withServer = (answers) => ({ nameOf: (/** @type {string} */ path) => (path.startsWith('/') ? 'server' : undefined), answers: async () => answers });
+
+/** The words of an element in sight. @param {HTMLElement} panel @param {string} selector */
+const inSight = (panel, selector) => {
+  const element = panel.querySelector(selector);
+  return element === null || element.closest('[hidden]') !== null ? undefined : element.textContent;
+};
+
+// The viewer's editor, its VS Code and its file manager are on the viewer's computer, and the file is not
+test("A file on another computer says which, and has no buttons to open it on the viewer's own", async () => {
+  /** @type {EditorOpener} */
+  const editor = { reach: async () => 'same', check: async () => 'same', open: async () => ({ ok: true }) };
+  const { panel, files, open } = filePanel(editor, [], Promise.resolve(() => undefined), { places: { known: async () => 'same', find: async () => 'same' }, show: () => undefined }, undefined, undefined, undefined, withServer(true));
+  const seen = async () => {
+    await settled();
+    return { computer: inSight(panel, '.panel-computer'), buttons: ['.panel-editor', '.panel-vscode', '.panel-folder'].filter((button) => inSight(panel, button) !== undefined) };
+  };
+
+  open('D:/dev/shop/app.ts');
+  const here = await seen();
+  open('/srv/shop/app.ts');
+  const there = await seen();
+  open('D:/dev/shop/app.ts');
+  const hereAgain = await seen();
+  files.showFolder('/srv/shop/');
+  const folderThere = await seen();
+  files.showFolder('D:/dev/shop/');
+  const folderHere = await seen();
+
+  const own = { computer: undefined, buttons: ['.panel-editor', '.panel-vscode', '.panel-folder'] };
+  assert.deepEqual([here, there, hereAgain], [own, { computer: 'server', buttons: [] }, own]);
+  assert.deepEqual([folderThere, folderHere], [{ computer: 'server', buttons: [] }, { computer: undefined, buttons: [] }]);
+});
+
+// The file's own message tells only that it did not come; a computer asleep, or a tunnel down, is not the file's fault
+test('A file on a computer that does not answer says so over it, unless another was opened meanwhile', async () => {
+  const { panel, open } = filePanel(undefined, undefined, undefined, undefined, undefined, undefined, undefined, withServer(false));
+
+  open('/srv/shop/app.ts');
+  await settled();
+  assert.match(inSight(panel, '.panel-away') ?? '', /server/);
+
+  open('/srv/shop/app.ts');
+  open('D:/dev/shop/app.ts');
+  await settled();
+  assert.equal(inSight(panel, '.panel-away'), undefined);
 });

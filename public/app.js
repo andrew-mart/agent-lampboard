@@ -41,6 +41,7 @@ import { createGroupFilter } from './view/group-filter.js';
 import { createHerdrSidebar, createTabBar } from './view/herdr-panel.js';
 import { parseEndings, parseMemory } from './model/open-tabs.js';
 import { createOpenTabs } from './view/open-tabs.js';
+import { createOtherComputers } from './view/other-computers.js';
 import { createPathOpener } from './view/path-opener.js';
 import { createSystemMeters } from './view/system-meters.js';
 import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js';
@@ -85,6 +86,7 @@ import { parseFileLinks, parseFolderListing, parseSearchFound, parseUploadOutcom
 import { createFileIcons } from './view/file-icons.js';
 import { parseMachine } from './model/machine.js';
 import { asListing, parseBrowsed } from './model/browse.js';
+import { parseComputersNow } from './model/computers.js';
 import { splitTabIcon } from './model/tab-icon.js';
 import { waverInOwnTime } from './view/lamp-time.js';
 import { workspaceIconOf } from './view/workspace-icon.js';
@@ -290,6 +292,8 @@ const seenAnswers = createSeenStore(storageOrNone());
 const machine = fetch('/api/machine')
   .then((response) => (response.ok ? response.json() : undefined))
   .then(parseMachine, () => undefined);
+/** The other computers whose files open here. */
+const otherComputers = createOtherComputers(machine, fetchComputersNow);
 /** The sessions and terminals opened lately, the latest first, as the browser keeps them for Ctrl+Tab — read as the page is made. */
 const recentTabsKey = 'viewer.recentTabs';
 /** How long after a session is shown on a phone the feeds of the tabs beside it are put together, for a swipe. */
@@ -320,7 +324,7 @@ const mountNotesEditor = async (host, options) =>
     : (await import('./view/note-editor-cm.js')).mountNoteEditor(host, options);
 /** The documents the side panel showed, put away under the feed as cards to open again, in any session (doc-dock.js). */
 const dock = createDocDock({ docs: () => filePanel.docs(), open: (key) => filePanel.showDoc(key), close: (key) => filePanel.forgetDoc(key), iconOf: (name) => iconOf(name, 'file', false) });
-const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor: async (host, options) => (await import('./view/markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount: mountNotesEditor, onOpen: (target) => openFromNote(target, 'panel') }), notesEngine, keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) }, openKeptNote: (noteId, sessionId) => page.openNote(noteId, sessionId), panel: byId('file-panel', HTMLElement), layout, editor: createEditorOpener(machine, places), fileManager: { places, show: (path) => void openFileManager({ path }) }, vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)), project: (path) => projectSource(projectOfFile(path, page.folder())), folder: projectSource, iconOf, pins: { scopesOf: (path) => { const pins = page.pins(); return pins === undefined ? undefined : scopesOf(pins.now(), path); }, pin: async (path, scope) => { const pins = page.pins(); return pins === undefined ? 'failed' : pins.pin(scope, path); }, unpin: (path) => page.pins()?.unpin(path) }, folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) } });
+const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor: async (host, options) => (await import('./view/markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount: mountNotesEditor, onOpen: (target) => openFromNote(target, 'panel') }), notesEngine, keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) }, openKeptNote: (noteId, sessionId) => page.openNote(noteId, sessionId), panel: byId('file-panel', HTMLElement), layout, editor: createEditorOpener(machine, places), fileManager: { places, show: (path) => void openFileManager({ path }) }, computers: otherComputers, vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)), project: (path) => projectSource(projectOfFile(path, page.folder())), folder: projectSource, iconOf, pins: { scopesOf: (path) => { const pins = page.pins(); return pins === undefined ? undefined : scopesOf(pins.now(), path); }, pin: async (path, scope) => { const pins = page.pins(); return pins === undefined ? 'failed' : pins.pin(scope, path); }, unpin: (path) => page.pins()?.unpin(path) }, folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) } });
 // the documents put away before a reload, kept by this browser: in the dock as the page opens
 docsChanged();
 // the notes' editor switched — behind ⋯, over a note, over a markdown file: the file being edited goes over to it
@@ -715,6 +719,7 @@ function createPage() {
   // a file or folder opened by its path, in the folders the viewer was given for it (--browse), shown in the side panel
   const pathOpener = createPathOpener({
     folders: machine.then((known) => known?.browse ?? []),
+    foldersElsewhere: otherComputers.browse,
     look: (path) => fetchBrowsed(path, 'name'),
     openFile: (target) => {
       drawers.close();
@@ -2727,6 +2732,12 @@ async function fetchFolder(path, order) {
 async function fetchBrowsed(path, order) {
   const response = await fetch(`/api/browse?${new URLSearchParams({ path, order })}`).catch(() => undefined);
   return parseBrowsed(await response?.json().catch(() => undefined));
+}
+
+/** Which of the other computers whose files open here answer now. */
+async function fetchComputersNow() {
+  const response = await fetch('/api/computers').catch(() => undefined);
+  return parseComputersNow(await response?.json().catch(() => undefined));
 }
 
 /**

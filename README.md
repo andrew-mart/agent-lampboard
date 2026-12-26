@@ -148,6 +148,8 @@ Click a path like `src/routes/orders.ts:42` to open the file at that line. In a 
 
 To open a file or folder that no conversation links to, start the viewer with the folders to browse: `--browse ~/projects --browse /srv`. The folder button above the session list then takes a path, typed or pasted, with its line if it has one (`app.ts:42`), and offers what is on the disk as you type. A file opens in the side panel, a folder as a tree you can search. Nothing outside these folders opens this way, not even through a symbolic link that leads out of them. Links in conversations and pinned files are not limited to them.
 
+Files on another machine open the same way, once you [tell the viewer how to reach it](#open-files-on-another-computer).
+
 In code, **Ctrl+click** a name (**⌘+click** on a Mac) to go to its definition, or right-click it for a menu: **Go to definition** (F12), **Go to implementations** (Ctrl+F12) and **Find uses** (Shift+F12). On a touch screen, select a word and the same buttons appear under the code. The back button returns to where you were. TypeScript and JavaScript work out of the box, down to the types of libraries. For C#, install Roslyn's language server (`dotnet tool install --global roslyn-language-server --prerelease`) and pass `--csharp-server roslyn-language-server`. In other languages, and while a server is still reading a project, names are found by searching the file's git repository, so members that share a name are listed together.
 
 A language server starts with the first name you look up in a project, and stops after 20 minutes without one. A large C# solution can take half a minute to read and over 1 GB of memory, so at most two C# servers run at once. Reading one runs its build files, as opening it in an editor does, so the C# server only starts in folders where a session has worked. It does not restore packages: names from libraries are found once you have built the project.
@@ -226,6 +228,51 @@ Long conversations open at the latest turns. The browser caches recent sessions 
 
 </details>
 
+### Open files on another computer
+
+An agent often works on a second machine over SSH and names files there: `D:/shop/src/orders.ts:42` in a session that runs on a Linux server. Run a viewer on both machines, and such a link opens in the side panel like a local file: code with blame and go to definition, documents, images, folders with search. You can edit, pin, download and upload files there too. The viewer on the other machine does the work, with the git and the language servers installed on it.
+
+1. On the machine whose page you open, describe the other one in `~/.agent-lampboard/computers.json`:
+
+   ```json
+   [{ "name": "PC", "folders": ["C:/", "D:/"], "viewer": "http://127.0.0.1:7788", "tunnel": 7789 }]
+   ```
+
+2. From the same machine, keep an SSH tunnel to the other viewer open:
+
+   ```bash
+   ssh -N -L 7789:127.0.0.1:7788 -o ServerAliveInterval=15 pc
+   ```
+
+3. Restart the viewer. Paths in the listed folders now open from the other machine, with its name beside the file.
+
+> **The tunnel gives access to the whole viewer on the other machine, terminals included.** Any program on this machine that can connect to it has that access. If you share the machine, forward to a socket only your account can open, as shown below.
+
+<details>
+<summary><strong>Settings, a private socket and a viewer behind a login</strong></summary>
+
+The file is a list: add an item for each machine.
+
+| Setting | Meaning |
+| --- | --- |
+| `name` | What to call the machine in the side panel |
+| `folders` | Full paths on that machine. Everything in them is looked for there, not on this one. From Windows, `["/"]` covers a whole Linux or macOS machine |
+| `viewer` | The address its viewer opens at: on that machine if you use a tunnel, otherwise an address this machine can reach |
+| `tunnel` | This machine’s end of the tunnel: a port or the full path of a Unix socket. Leave it out if `viewer` can be reached directly |
+| `headers` | Headers for a login in front of that viewer, such as `CF-Access-Client-Id` and `CF-Access-Client-Secret` of a [Cloudflare Access service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/) |
+
+On Linux and macOS a tunnel can start at a socket instead of a port. Set `"tunnel": "~/.agent-lampboard/pc.sock"` and run:
+
+```bash
+ssh -N -L "$HOME/.agent-lampboard/pc.sock:127.0.0.1:7788" -o StreamLocalBindUnlink=yes -o ServerAliveInterval=15 pc
+```
+
+- A page opened here reaches only files in `folders` on the other machine, not its sessions or terminals. Leave out folders with keys. A symbolic link inside a listed folder opens even if it leads outside.
+- When the other machine is off or the tunnel is down, the side panel says so. The reason is in the viewer’s log.
+- To keep the list in another file, pass it with `--computers <file>`.
+
+</details>
+
 ## Codex voice and meetings
 
 In a live Codex session, click the microphone for spoken chat with live captions. Open **⋯ → Voice and meeting options** in the session header for text-only replies, quick hints and a live meeting document. Check the audio source, screenshot and journal settings before starting. Share audio and images with Codex only with permission.
@@ -266,6 +313,7 @@ Expand only the settings you need. See [Development](#development) for checks an
 | `--port <port>`, `-p` | Listen on `127.0.0.1`, default port `7788` |
 | `--public-url <url>` | Allow an additional origin behind a login. Repeat for more origins |
 | `--browse <folder>` | Open any file or folder inside this one by its path. Repeat for more folders |
+| `--computers <file>` | Read the list of [other computers](#open-files-on-another-computer) from this file instead of `computers.json` in the settings directory |
 | `--no-open` | Skip opening the browser |
 | `--no-herdr` | Disable live workspaces and terminal input |
 | `--palette <name>` | Set the accent and icon to `clay` (default), `sea`, `moss` or `plum` |
@@ -289,7 +337,7 @@ Expand only the settings you need. See [Development](#development) for checks an
 <details>
 <summary><strong>Session files and viewer settings</strong></summary>
 
-Lampboard stores `herdr.json`, `server.log` and usage snapshots in `~/.agent-lampboard/`. If only the older `~/.claude-code-webview/` exists, Lampboard keeps using it.
+Lampboard stores `herdr.json`, `server.log` and usage snapshots in `~/.agent-lampboard/`. If only the older `~/.claude-code-webview/` exists, Lampboard keeps using it. Your list of [other computers](#open-files-on-another-computer), `computers.json`, goes in the same directory.
 
 - **Claude Code** reads from `~/.claude/projects/` or `$CLAUDE_CONFIG_DIR/projects/`, including subagent transcripts.
 - **Codex** uses `sessions/`, `thread-writer-locks/` and `session_index.jsonl` under `$CODEX_HOME` (default `~/.codex/`).
@@ -354,6 +402,7 @@ After updating Milkdown, run `node scripts/build-milkdown.mjs` to rebuild the ed
 - [Session stream](server/stream.js) sends new entries over `/api/stream` using server-sent events. A reconnecting page can request just the changes.
 - [Viewer server](server/app.js) listens on loopback, checks the host and requires an allowed origin and `X-Viewer` for prompt submissions. The [herdr adapter](server/herdr.js) sends input through the socket or invokes the CLI without a shell.
 - Lampboard sanitizes transcript Markdown and isolates HTML previews in sandboxed frames. [Uploads](server/transfer.js) go to temporary files before moving into place.
+- Requests about files on [another computer](#open-files-on-another-computer) are passed on to [the viewer there](server/other-viewer.js): only those listed in [asked-path.js](server/asked-path.js). Pages from another computer always run in a sandbox.
 
 </details>
 

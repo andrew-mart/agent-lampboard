@@ -58,8 +58,8 @@ test('What the viewer tells of a path is taken, one entry it tells wrong left ou
   const file = { ok: true, kind: 'file', path: '/srv/projects/todo.md' };
 
   assert.deepEqual(
-    [folder, file, { ok: false, error: 'no-access' }, { ...folder, entries: [...folder.entries, { name: 7 }] }].map(parseBrowsed),
-    [folder, file, { ok: false, error: 'no-access' }, folder],
+    [folder, file, { ok: false, error: 'no-access' }, { ok: false, error: 'computer-away' }, { ...folder, entries: [...folder.entries, { name: 7 }] }].map(parseBrowsed),
+    [folder, file, { ok: false, error: 'no-access' }, { ok: false, error: 'computer-away' }, folder],
   );
   assert.deepEqual([undefined, 'down', { ok: false, error: 'melted' }, { ok: true, kind: 'file' }, { ok: true, kind: 'socket', path: '/run/x' }, { ok: true, kind: 'folder', path: '/srv' }].map(parseBrowsed), Array(6).fill(undefined));
 });

@@ -8,7 +8,7 @@ import { builtFolders, holdsPath } from '../public/model/project.js';
 import { wholePath } from './files.js';
 
 /**
- * @typedef {{ path: string, file: string }} FileNamed — path: as the document has it; file: the file's whole path
+ * @typedef {import('../public/model/file-ref.js').FileNamed} FileNamed
  */
 
 /** How many folders beside a document are looked in, in one folder at most: one of more holds data, not projects. */

@@ -63,6 +63,8 @@ import { createPinButton } from './pin-button.js';
  *   browser is; show: a file shown in its folder in the computer's file manager
  * @typedef {(path: string, line: number | undefined) => void} OpenInVsCode — a file opened in VS Code in the browser at
  *   its line, in its project's folder, in a tab of its own
+ * @typedef {{ nameOf: (path: string) => string | undefined, answers: (name: string) => Promise<boolean> }} OtherComputers —
+ *   nameOf: the other computer a path is on, none for one on the viewer's own; answers: whether the viewer there does now
  * @typedef {{ element: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined }} ShownList — a list drawn
  *   by its own view: reload draws it anew, summary goes under the panel's title
  * @typedef {ShownList & { name: () => string, icon: string, back: string, backTitle: string, beside: boolean, actions: HTMLElement | undefined, pinned?: () => { path: string, kind: 'file' | 'folder' } }} Listing
@@ -240,9 +242,9 @@ function remember(key, value) {
 }
 
 /**
- * @param {{ onDocs: () => void, markdownEditor: import('./file-editor.js').MakeEditor, notesEngine: import('./file-editor.js').NotesEngine, keptDocs: KeptDocs, openKeptNote: (id: string, session: string) => void, panel: HTMLElement, layout: HTMLElement, editor: import('./editor-opener.js').EditorOpener, vscode: Promise<OpenInVsCode | undefined>, fileManager: FileManager, project: (path: string) => Project, folder: (root: string) => Project, iconOf: import('./file-icons.js').IconOf, pins: import('./pin-button.js').PinFiles, folderOrder: import('./project-view.js').ProjectSource['order'] }} parts —
+ * @param {{ onDocs: () => void, markdownEditor: import('./file-editor.js').MakeEditor, notesEngine: import('./file-editor.js').NotesEngine, keptDocs: KeptDocs, openKeptNote: (id: string, session: string) => void, panel: HTMLElement, layout: HTMLElement, editor: import('./editor-opener.js').EditorOpener, vscode: Promise<OpenInVsCode | undefined>, fileManager: FileManager, computers: OtherComputers, project: (path: string) => Project, folder: (root: string) => Project, iconOf: import('./file-icons.js').IconOf, pins: import('./pin-button.js').PinFiles, folderOrder: import('./project-view.js').ProjectSource['order'] }} parts —
  *   folder: a folder linked, as a project of its own; vscode: none when the viewer runs no VS Code; fileManager: the
- *   file shown in its folder, from a browser on the viewer's computer;
+ *   file shown in its folder, from a browser on the viewer's computer; computers: whose files open here too;
  *   editor: opens the file at its line in the editor of the viewer's computer, from a browser there; project: the
  *   project a file is in, its folders and its search; pins: the files pinned beside the open session (pin-button.js);
  *   markdownEditor: a markdown file edited as a note is, in the notes' editor (markdown-file-editor.js); notesEngine: the
@@ -252,7 +254,7 @@ function remember(key, value) {
  *   trees are listed — by name, or by date modified — as the page keeps it
  * @returns {FilePanel}
  */
-export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs, openKeptNote, panel, layout, editor, vscode, fileManager, project, folder, iconOf, pins, folderOrder }) {
+export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs, openKeptNote, panel, layout, editor, vscode, fileManager, computers, project, folder, iconOf, pins, folderOrder }) {
   const name = h('div', { className: 'panel-name' });
   /** What the panel shows, at the head of its title: the file's icon, or the list's */
   const headIcon = h('span', { className: 'panel-icon' }, [icon('read')]);
@@ -272,6 +274,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     pathText.scrollLeft = 0;
   };
   const where = h('span', { className: 'panel-line' });
+  // the other computer the file, or the folder listed, is on
+  const computer = h('span', { className: 'panel-computer', attrs: { hidden: '' } });
   const inEditor = panelButton('external', 'Open in the editor at this line');
   inEditor.classList.add('panel-editor');
   inEditor.hidden = true;
@@ -400,6 +404,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   });
   // what the panel says of a button pressed: over the file, which may be scrolled far from its top
   const note = h('div', { className: 'panel-message panel-note', attrs: { hidden: '', role: 'status' } });
+  // that the other computer it is on does not answer: what is under it tells only that the file did not come
+  const away = h('div', { className: 'panel-message panel-note panel-away', attrs: { hidden: '', role: 'status' } });
   // the project's files on the left while a file opened from them shows on the right — when the panel is wide enough
   const side = h('div', { className: 'panel-side', attrs: { hidden: '' } });
   restoreWidth(layout, panelWidth);
@@ -418,7 +424,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   // their own there, under the file's name
   const top = h('div', { className: 'panel-top' }, [
     h('div', { className: 'panel-grip', attrs: { 'aria-hidden': 'true' } }),
-    h('header', { className: 'panel-head' }, [back, treeToggle, h('div', { className: 'panel-title' }, [h('div', { className: 'panel-name-row' }, [headIcon, name, where]), path]), h('div', { className: 'panel-tools' }, [scripts, dim, view, editHere, wrap, blame, linksButton, inEditor, inVsCode, inFolderSlot, listActions, reload, pin.element, copy]), putAway, close]),
+    h('header', { className: 'panel-head' }, [back, treeToggle, h('div', { className: 'panel-title' }, [h('div', { className: 'panel-name-row' }, [headIcon, name, where, computer]), path]), h('div', { className: 'panel-tools' }, [scripts, dim, view, editHere, wrap, blame, linksButton, inEditor, inVsCode, inFolderSlot, listActions, reload, pin.element, copy]), putAway, close]),
   ]);
   panel.replaceChildren(
     resizer,
@@ -426,6 +432,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     h('div', { className: 'panel-main' }, [
       top,
       note,
+      away,
       body,
       names.bar,
       blameBeside.card,
@@ -698,6 +705,24 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     body.classList.remove('editing');
   };
 
+  let computersShown = 0;
+  /**
+   * The other computer what is shown is on, by its name, and whether it does not answer.
+   * @param {string | undefined} path — none for what is on no disk
+   */
+  const showComputerOf = (path) => {
+    const turn = ++computersShown;
+    const named = path === undefined ? undefined : computers.nameOf(path);
+    computer.textContent = named ?? '';
+    computer.hidden = named === undefined;
+    away.hidden = true;
+    if (named === undefined) return;
+    void computers.answers(named).then((answers) => {
+      if (answers || turn !== computersShown) return;
+      away.textContent = `${named} does not answer: it may be off or asleep, or the way to it is down.`;
+      away.hidden = false;
+    });
+  };
   /** @param {string} message */
   const say = (message) => {
     note.textContent = message;
@@ -776,6 +801,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     for (const button of [view, scripts, editHere, linksButton, inEditor, inVsCode, inFolderSlot, copy, copyPath]) button.hidden = true;
     updateBack();
     showPinOf(listing);
+    showComputerOf(listing.pinned?.().path);
     listActions.replaceChildren(...(listing.actions === undefined ? [] : [listing.actions]));
     listActions.hidden = listing.actions === undefined;
     reload.hidden = false;
@@ -899,13 +925,18 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     updateBack();
     projectShown?.view.select(target.path);
     copyPath.hidden = false;
-    inFolderSlot.hidden = false;
     pin.show(target.path);
+    showComputerOf(target.path);
+    // what opens it on the viewer's computer is for a file that is there
+    const isHere = computers.nameOf(target.path) === undefined;
+    inFolderSlot.hidden = !isHere;
+    inEditor.hidden ||= !isHere;
+    inVsCode.hidden ||= !isHere;
     void editor.reach().then((reach) => {
-      if (current === target) offerEditor(reach);
+      if (current === target && isHere) offerEditor(reach);
     });
     void vscode.then((openFile) => {
-      if (current === target) inVsCode.hidden = openFile === undefined;
+      if (current === target && isHere) inVsCode.hidden = openFile === undefined;
     });
     name.textContent = target.path.split(/[\\/]/).pop() ?? target.path;
     headIcon.replaceChildren(iconOf(name.textContent, 'file', false));
@@ -1132,6 +1163,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     showListing({ ...view, name: () => 'Links', icon: 'links', back: '← Links', backTitle: "Back to the file's links", beside: false, actions: undefined });
   });
   reload.addEventListener('click', () => {
+    showComputerOf(current?.path ?? listing?.pinned?.().path);
     if (current !== undefined) load(current);
     else if (showingList) void readList();
   });
