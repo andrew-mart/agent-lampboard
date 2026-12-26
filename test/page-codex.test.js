@@ -44,7 +44,6 @@ test('A question asked of Codex aside opens the side conversation it is answered
 test('A side conversation of Codex is gone to from its thread and back, and put away returns to the thread', async (t) => {
   const beside = { shop: { codex: { session: thread, side: aside.id } } };
   const page = await openPage(t, { sessions: [thread, aside], herdr: beside }, { at: `#/${thread.id}` });
-  page.viewer.answers('POST /api/side/archive', { ok: true });
   const titles = [];
 
   for (const chip of ['Side · Asked aside', 'Thread · Asked in Codex', 'Side · Asked aside']) {
@@ -55,16 +54,29 @@ test('A side conversation of Codex is gone to from its thread and back, and put 
   await page.press('Press again to archive it');
 
   assert.deepEqual(titles, [aside.title, thread.title, aside.title]);
-  assert.deepEqual(page.viewer.asked('POST /api/side/archive').map(({ body }) => body), [{ session: aside.id }]);
-  assert.equal(page.title(), thread.title);
+  assert.deepEqual([page.title(), page.texts('.fact-going')], [thread.title, []]);
 });
 
-test('The model of a Codex session is chosen over it, and told to its terminal as a command', async (t) => {
-  const page = await openPage(t, { sessions: [thread], herdr }, { at: `#/${thread.id}` });
-  page.viewer.answers('GET /api/codex/models', { models: [{ slug: 'small', levels: ['low'], defaultLevel: 'low' }] });
+/** What each agent tells of its models, and the command by which one is chosen in its terminal. */
+const catalogs = /** @type {const} */ ([
+  ['codex', { models: [{ slug: 'small', levels: ['low'], defaultLevel: 'low' }] }, '/model small --reasoning=low'],
+  ['agy', { models: [{ name: 'small', defaultId: 'small-low', efforts: [{ level: 'low', id: 'small-low' }] }] }, '/model small-low'],
+]);
+for (const [agent, models, command] of catalogs) {
+  test(`The model of a session of ${agent} is chosen over it, told to its terminal as a command that is no phrase of its user's`, async (t) => {
+    const asked = session({ title: 'Asked elsewhere', cwd: '/home/ann/shop', minutesAgo: 1, agent });
+    const page = await openPage(t, { sessions: [asked], herdr: { shop: { work: { session: asked } } } }, { at: `#/${asked.id}` });
+    page.viewer.answers(`GET /api/${agent}/models`, models);
+    page.viewer.answers('POST /api/send', { ok: false, error: 'asking' }, { times: 1 });
 
-  await page.press('Choose model and effort');
-  await page.press('small');
+    await page.press('Choose model and effort');
+    await page.press('small');
+    const refused = page.texts('.agy-picker-status');
+    await page.press('small');
+    await page.viewer.takes(asked);
+    await page.press('Show the phrases you send most, over the box');
 
-  assert.deepEqual(page.viewer.asked('POST /api/send').map(({ body }) => [body.session, body.text]), [[thread.id, '/model small --reasoning=low']]);
-});
+    assert.deepEqual(refused, [`Not set — the terminal did not take ${command}`]);
+    assert.deepEqual([page.feed(), page.texts('.phrase-chip')], [[command], []]);
+  });
+}

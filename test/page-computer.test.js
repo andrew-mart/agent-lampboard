@@ -46,13 +46,17 @@ test('The folder of a session, and a file in its own, show in the file manager o
   assert.deepEqual(told('POST /api/folder/open'), [{ folder: '/home/ann/shop' }, { path }]);
 });
 
-test('The folder of a session opens in the VS Code of the computer', async (t) => {
+test('The folder of a session opens in the VS Code of the computer, or in the browser if that does not start', async (t) => {
   const { page, told } = await openedThere(t);
-  page.viewer.answers('POST /api/vscode/desktop', { ok: true });
+  const button = "Open the session's folder in VS Code";
+  page.viewer.answers('POST /api/vscode/desktop', { ok: true }, { times: 1 });
 
-  await page.press("Open the session's folder in VS Code");
+  await page.press(button);
+  const started = [...page.openedBeside()];
+  await page.press(button);
 
-  assert.deepEqual(told('POST /api/vscode/desktop'), [{ folder: '/home/ann/shop' }]);
+  assert.deepEqual(told('POST /api/vscode/desktop'), Array(2).fill({ folder: '/home/ann/shop' }));
+  assert.deepEqual([started, page.openedBeside()], [[], ['/vscode/?folder=%2Fhome%2Fann%2Fshop']]);
 });
 
 test('A meter pressed lists the processes that take the most of what it measures, or says that the viewer did not tell them', async (t) => {

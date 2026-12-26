@@ -54,15 +54,14 @@ test('What was done on the page before is known: the tabs opened last, the answe
     'viewer.seenPanes': '[["w2:p1",2]]',
     'viewer.workspaceFolders': '["/home/ann/blog"]',
   };
-  const page = await openPage(t, knows, { at: `#/${checkout.id}`, kept: { localStorage } });
-  page.viewer.answers('POST /api/folders/existing', { existing: ['/home/ann/blog'] });
+  const page = await openPage(t, { ...knows, files: { '/home/ann/blog/index.md': '' } }, { at: `#/${checkout.id}`, kept: { localStorage } });
 
   await page.press('New workspace');
   const folders = page.texts('.herdr-new-folders button');
   const lamp = page.lamp(icons);
   await page.key('Ctrl+Tab');
 
-  assert.deepEqual([folders, lamp, page.title()], [['/home/ann/blog'], 'idle', icons.title]);
+  assert.deepEqual([folders, lamp, page.title()], [['/home/ann/blog', '/home/ann/shop', '/home/ann/site'], 'idle', icons.title]);
 });
 
 test('The side panel and the usage show as their user had them last: folders by date, lines wrapped, a meter folded', async (t) => {

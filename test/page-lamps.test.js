@@ -59,6 +59,7 @@ test('An agent is kept lit and let go from over its session, from its tab and fr
   note();
   await page.open(checkout);
   await page.press('Let its lamp go out: no need to come back', { in: '.herdr-tabs' });
+  await page.reload();
   note();
 
   assert.deepEqual(lamps, [['kept', true], ['idle', false], ['kept', true], ['idle', false]]);

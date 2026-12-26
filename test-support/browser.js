@@ -48,6 +48,8 @@ export function createBrowser(device, kept = {}) {
     caches.set(name, held);
     return held;
   };
+  /** The addresses the pages opened in tabs of their own. @type {string[]} */
+  const tabs = [];
   let sounds = 0;
   /** What of its audio a chime takes: asleep until a press wakes it, each sound begun counted. */
   class Audio {
@@ -67,6 +69,7 @@ export function createBrowser(device, kept = {}) {
   return {
     /** How many sounds the pages have made. */
     sounds: () => sounds,
+    tabs: () => tabs,
     /** What it holds to open the page with out of reach of its viewer, as the service worker finds it (public/sw.js). */
     cached: () => ({ page: cacheNamed('viewer-page').has('/'), files: [...cacheNamed('viewer-files')] }),
     /**
@@ -84,6 +87,7 @@ export function createBrowser(device, kept = {}) {
         ResizeObserver: NoObserver,
         indexedDB: indexedDbOf(databases),
         AudioContext: Audio,
+        open: (/** @type {string} */ address) => void tabs.push(address),
         caches: {
           open: async (/** @type {string} */ name) => ({
             put: async (/** @type {string} */ address) => void cacheNamed(name).add(address),

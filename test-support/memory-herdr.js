@@ -212,7 +212,7 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
     /** What the box of a session is told of its terminal. @param {string} id @returns {import('../public/model/composer.js').LiveState} */
     liveState(id) {
       if (known === undefined) return { state: 'herdr-missing' };
-      const running = find((tab) => tab.session?.id === id)?.tab;
+      const running = find((tab) => tab.session?.id === id || tab.side === id)?.tab;
       if (running === undefined) return { state: 'offline' };
       return { state: 'live', status: running.status === 'working' ? 'busy' : 'idle', pane: running.pane, dialog: undefined, queued: [] };
     },
@@ -280,6 +280,13 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
         const running = find((tab) => tab.session?.id === session);
         if (running === undefined) return failed;
         Object.assign(running.tab, shell);
+        return done;
+      }),
+      // a side conversation, put away in the terminal it is open in beside its session
+      'POST /api/side/archive': ofSession((session) => {
+        const beside = find((tab) => tab.side === session);
+        if (beside === undefined) return { ok: false, error: known === undefined ? 'herdr-missing' : 'offline' };
+        beside.tab.side = undefined;
         return done;
       }),
       // in a new tab, named as the one the session ran in

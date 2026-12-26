@@ -155,6 +155,8 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
     },
     /** How many sounds the page has made. */
     sounds: browser.sounds,
+    /** The addresses it opened in other tabs of the browser. */
+    openedBeside: browser.tabs,
     /** What the browser holds to open the page with, the viewer out of reach. */
     leftToOpenOffline: browser.cached,
   };

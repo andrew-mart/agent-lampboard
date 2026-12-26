@@ -34,34 +34,47 @@ test('A file shown in the side panel is pinned beside the session by its pin', a
 
 test('The project is searched from its files, open in the side panel, and a line found opens its file', async (t) => {
   const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
-  const match = { path: '/home/ann/shop/src/limits.ts', line: 2, column: 14, text: 'export const perHour = 900;' };
-  page.viewer.answers('GET /api/search', { ok: true, root: limits.cwd, matches: [match], more: false });
-
   await page.press("The project's files");
   const inProject = page.texts('.project-entry');
   await page.press('Search the project');
-  await page.type('perHour');
-  await page.passes(1000);
+  await page.type('perh');
+  /** The numbers of the lines found, each time. @type {string[][]} */
+  const found = [];
+  const note = async () => {
+    await page.passes(1000);
+    found.push(page.texts('.project-line'));
+  };
+
+  await note();
+  for (const way of ['Match case', 'Whole words']) {
+    await page.press(way);
+    await note();
+    await page.press(way);
+  }
+  await note();
   await page.press('/home/ann/shop/src/limits.ts:2', { in: '.project' });
 
-  assert.deepEqual(inProject, ['src']);
-  assert.deepEqual(page.viewer.asked('GET /api/search').map(({ query }) => [query.root, query.q]), [[limits.cwd, 'perHour']]);
+  assert.deepEqual([inProject, found], [['src'], [['2'], [], [], ['2']]]);
   assert.match(page.texts('.panel-body').join(), /perMinute = 60;.*perHour = 900;/);
 });
 
-test("The changes of a session's branch open in the side panel, those of a file under its name", async (t) => {
+test("The changes of a session's branch open in the side panel, those of a file under its name, since another branch once it is chosen", async (t) => {
   const page = await openPage(t, { sessions: [limits] }, { at: `#/${limits.id}` });
   const base = { name: 'main', sha: '1a2b3c4d'.repeat(5), how: 'made-from' };
-  const changed = [{ path: 'src/limits.ts', status: 'modified', added: 1, removed: 0 }];
-  page.viewer.answers('GET /api/changes', { ok: true, root: limits.cwd, branch: 'limits', base, commits: [], files: changed, branches: ['main'] });
+  const renamed = { path: 'src/limits.ts', oldPath: 'src/limit.ts', status: 'renamed', added: 1, removed: 0 };
+  page.viewer.answers('GET /api/changes', { ok: true, root: limits.cwd, branch: 'limits', base, commits: [], files: [renamed], branches: ['main', 'next'] });
   page.viewer.answers('GET /api/changes/file', { ok: true, binary: false, rows: [{ kind: 'add', newNo: 2, text: 'perHour = 900' }] });
 
   await page.press("The branch's changes");
-  await page.press('src/limits.ts');
+  await page.press('src/limit.ts → src/limits.ts');
+  const files = page.texts('.changes-files').join();
+  await page.choose('next', { of: 'Compare with' });
 
-  assert.match(page.texts('.changes-files').join(), /perHour = 900/);
-  const asked = ['GET /api/changes', 'GET /api/changes/file'].flatMap(page.viewer.asked).map(({ query }) => [query.session, query.path]);
-  assert.deepEqual(asked, [[limits.id, undefined], [limits.id, 'src/limits.ts']]);
+  assert.match(files, /perHour = 900/);
+  const session = limits.id;
+  assert.deepEqual(page.viewer.asked('GET /api/changes').map(({ query }) => query), [{ session }, { session, base: 'next' }]);
+  const file = { base: base.sha, path: 'src/limits.ts', status: 'renamed', old: 'src/limit.ts' };
+  assert.deepEqual(page.viewer.asked('GET /api/changes/file').map(({ query }) => query), [{ session, ...file }]);
 });
 
 test('What a file imports and what imports it are listed over it, and one of them opens', async (t) => {
@@ -89,4 +102,18 @@ test('A name in a file edited is looked up by the language servers of the viewer
   const asked = { name: 'export', path: '/home/ann/shop/src/limits.ts', line: 2, column: 1, intent: 'definition' };
   assert.deepEqual(page.viewer.asked('POST /api/names').map(({ body }) => body), [asked]);
   assert.deepEqual(page.texts('.panel-name'), ['clock.ts']);
+});
+
+test('A name no language server knows is searched for in the files, and what defines it opens', async (t) => {
+  const path = '/home/ann/shop/src/limits.ts';
+  const using = { [path]: '\nnow();\n', '/home/ann/shop/src/clock.ts': 'export const now = () => 0;\n' };
+  const page = await openPage(t, { sessions: [limits], files: using }, { at: `#/${limits.id}` });
+  await page.press(`${path}:2`);
+  await page.press('Edit the file here');
+
+  await page.press('Go to definition (F12)');
+
+  assert.deepEqual(page.texts('.panel-name'), ['clock.ts']);
+  // of the repository the file is in, which need not be the project
+  assert.deepEqual(page.viewer.asked('GET /api/search').map(({ query }) => query.file), [path]);
 });

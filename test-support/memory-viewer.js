@@ -289,7 +289,6 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     'POST /api/interrupt': inTerminal((pane) => ({ ok: true, pane })),
     'POST /api/queue/back': inTerminal(() => ({ ok: false, error: 'empty' })),
     'POST /api/btw': inTerminal(() => ({ ok: true, answer: 'Nothing on the side.' })),
-    'POST /api/side/archive': inTerminal(() => ({ ok: true })),
     'POST /api/pane/input': ({ body: { pane, data } }) => (typeof pane === 'string' && typeof data === 'string' ? { ok: true } : undefined),
     ...listOfEachSession('/api/bookmarks', parseBookmarkChange, changeBookmarks),
     ...listOfEachSession('/api/later', parseLaterChange, changeLaterPrompts),

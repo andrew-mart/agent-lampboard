@@ -109,7 +109,8 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
   const asked = [];
   /** What is wrong with what the page asked, each once. @type {Set<string>} */
   const slips = new Set();
-  /** The answers a test gives in place of the viewer's, by the request. @type {Map<string, Answer>} */
+  /** The answers a test gives in place of the viewer's, by the request; left: how often each is given still. */
+  /** @type {Map<string, { answer: Answer, left: number }>} */
   const given = new Map();
   /**
    * The answers held back, by the request, and what lets them go; left: how many more are to be held.
@@ -172,9 +173,11 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
   /** @param {Asked} one */
   const answerTo = (one) => {
     const instead = given.get(one.request);
-    // an order a test answers is not carried out; a question is put to the viewer all the same, for it to be read
-    const own = instead === undefined || one.request.startsWith('GET ') ? ownAnswerTo(one) : instead;
-    return instead ?? own;
+    if (instead === undefined || instead.left === 0) return ownAnswerTo(one);
+    instead.left -= 1;
+    // an order that a test answers is not carried out; a question is put to the viewer all the same, for it to be read
+    if (one.request.startsWith('GET ')) ownAnswerTo(one);
+    return instead.answer;
   };
   /** @param {Stream} stream */
   const connect = (stream) => {
@@ -277,9 +280,11 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
       streams: () => [...streams].filter((stream) => stream.readyState === 1).map((stream) => stream.url.pathname),
       /**
        * A request answered so from now on, whatever the viewer knows.
-       * @param {string} request @param {unknown} answer — none: in plain words @param {{ status?: number }} [how]
+       * @param {string} request @param {unknown} answer — none: in plain words
+       * @param {{ status?: number, times?: number }} [how] - times: so many times, the viewer answering itself after
        */
-      answers: (request, answer, { status = 200 } = {}) => void given.set(named(request), new Answer(answer, status)),
+      answers: (request, answer, { status = 200, times = Number.POSITIVE_INFINITY } = {}) =>
+        void given.set(named(request), { answer: new Answer(answer, status), left: times }),
       /**
        * The answers to a request held back from now on, as over a slow link: each tells what was so as it was asked.
        * @param {string} request @param {{ times?: number }} [how] - times: so many of them, those after coming at once

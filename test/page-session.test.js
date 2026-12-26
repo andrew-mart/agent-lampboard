@@ -125,6 +125,17 @@ test('The session of the address shows at once from the copy the browser saved, 
   assert.deepEqual([page.title(), page.feed()], [checkout.title, ['Why is it flaky?', 'It waits for a real clock.']]);
 });
 
+test('A session whose feed had no stream at the viewer to go over shows all the same, soon after', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+  page.viewer.answers('POST /api/feeds/watch', { ok: false, error: 'no-stream' }, { status: 404, times: 1 });
+
+  await page.open(checkout);
+  const refused = page.feed();
+  await page.passes(2000);
+
+  assert.deepEqual([refused, page.feed()], [[], ['Why is it flaky?', 'It waits for a real clock.']]);
+});
+
 test('Sessions worked on lately can be read out of reach though never opened', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons] });
   await page.passes(30_000);

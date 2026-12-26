@@ -7,11 +7,14 @@ import { checkout, icons } from '../test-support/sessions.js';
 const herdr = { shop: { tests: { session: checkout }, server: {}, logs: {} }, site: { icons: { session: icons } } };
 const knows = { sessions: [checkout, icons], herdr, files: { '/home/ann/blog/index.md': '' } };
 
+/** What the terminal open on the page shows. @param {Awaited<ReturnType<typeof openPage>>} page */
+const screen = (page) => page.texts('.xterm-rows').join();
+
 test('A tab with a shell in it opens as its terminal, with what its screen shows, as large as it is in herdr', async (t) => {
   const page = await openPage(t, { herdr: { shop: { server: { screen: '$ npm start' } } } }, { at: '#/pane/w1:p1' });
 
   assert.equal(page.title(), 'shop · server');
-  assert.deepEqual([page.texts('.xterm-rows'), page.texts('.xterm-rows > div').length], [['$ npm start'], 30]);
+  assert.deepEqual([screen(page), page.texts('.xterm-rows > div').length], ['$ npm start', 30]);
 });
 
 test('A session and a terminal gone between, again and again, each stand in the place of the other alone', async (t) => {
@@ -133,7 +136,6 @@ test('A tab dragged along the bar goes to the place it is let go at', async (t) 
   await page.dragTab('tests', { after: 'logs' });
 
   assert.deepEqual(page.tabs(), ['server', 'logs', 'tests']);
-  assert.deepEqual(page.viewer.asked('POST /api/tab/move').at(-1)?.body, { tab: 'w1:t1', place: 3 });
 });
 
 test('A tab dragged onto another workspace goes there, the page following its terminal to the new id', async (t) => {
@@ -151,9 +153,25 @@ test('A tab opened by Alt+T stands beside the open one, Claude Code in it, and t
   await page.type('review');
   await page.key('Enter');
 
-  const [asked] = page.viewer.asked('POST /api/tab/new');
-  assert.deepEqual(asked?.body, { tab: 'w1:t1', start: 'claude', label: 'review' });
-  assert.deepEqual([page.tabs(), page.address()], [['tests', 'review', 'server', 'logs'], '#/pane/w1:p4']);
+  assert.deepEqual([page.tabs(), page.title(), screen(page)], [['tests', 'review', 'server', 'logs'], 'shop · review', '$ claude']);
+});
+
+test('A tab opens in the folder chosen for it, and not in one that is not there', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.key('Alt+T');
+  /** @param {string} folder @param {string} from — the name of the button that has the folder now */
+  const openIn = async (folder, from) => {
+    await page.press(from);
+    await page.type(folder);
+    await page.key('Enter');
+  };
+
+  await openIn('/home/ann/none', "Opens in the open tab's folder, /home/ann/shop: another from here");
+  const refused = [page.texts('.herdr-tab-new-failed'), page.tabs().length];
+  await openIn('/home/ann/blog', 'Opens in /home/ann/none');
+
+  assert.deepEqual(refused, [['No folder /home/ann/none'], 3]);
+  assert.deepEqual(page.texts('.pane-head .fact-folder'), ['blog']);
 });
 
 test('A tab duplicated has its copy beside it, and the page goes to the copy', async (t) => {
@@ -205,7 +223,6 @@ test('A tab closed opens again from the history, its conversation going on in it
 
 test('The open tabs are summed up in a table, what each ended with and the memory it takes, and one pressed there opens', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
-  page.viewer.answers('GET /api/tabs/endings', { [checkout.id]: { words: 'Shall I commit?', asks: true } });
   page.viewer.answers('GET /api/tabs/memory', { 'w1:t1': 512 * 2 ** 20, 'w2:t1': 256 * 2 ** 20 });
 
   await page.press('Sum up the open tabs');
@@ -213,8 +230,8 @@ test('The open tabs are summed up in a table, what each ended with and the memor
   await page.press(icons.title, { in: '.open-tabs-table' });
 
   assert.deepEqual(rows, [
-    'Fix the flaky checkout test shop · tests Shall I commit? /home/ann/shop 5m 512 MB',
-    'Draw the icons anew site · icons /home/ann/site 1h 256 MB',
+    'Fix the flaky checkout test shop · tests It waits for a real clock. /home/ann/shop 5m 512 MB',
+    'Draw the icons anew site · icons Which size? /home/ann/site 1h 256 MB',
     'server shop /home/ann',
     'logs shop /home/ann',
   ]);
@@ -283,7 +300,19 @@ test('A workspace opened from the sidebar stands among the others, and the page 
   await page.type('/home/ann/blog');
   await page.key('Enter');
 
-  const [asked] = page.viewer.asked('POST /api/workspace/new');
-  assert.deepEqual(asked?.body, { label: 'blog', folder: '/home/ann/blog', start: 'claude', create: false });
-  assert.deepEqual([page.texts('.herdr-name'), page.address()], [['shop', 'site', 'blog'], '#/pane/w3:p1']);
+  assert.deepEqual([page.texts('.herdr-name'), page.title(), screen(page)], [['shop', 'site', 'blog'], 'blog · 1', '$ claude']);
+  assert.deepEqual(page.texts('.pane-head .fact-folder'), ['blog']);
+});
+
+test('A workspace in a folder that is not there opens once its user has the folder made', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.press('New workspace');
+  await page.type('/home/ann/ideas');
+  await page.key('Enter');
+  const refused = [page.texts('.herdr-new-error'), page.texts('.herdr-name')];
+  await page.press('Create the folder');
+
+  assert.deepEqual(refused, [['There is no such folder.'], ['shop', 'site']]);
+  assert.deepEqual([page.texts('.herdr-name'), page.title()], [['shop', 'site', 'ideas'], 'ideas · 1']);
 });

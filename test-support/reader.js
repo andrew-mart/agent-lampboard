@@ -106,6 +106,15 @@ export function createReader({ window: windowNow, device, settled, passes }) {
       if (only === undefined || innermost.length > 1) throw new Error(`${innermost.length} things to press are named "${name}"`);
       await press(only);
     },
+    /** One of the choices of a list that drops down, by the list's name. @param {string} choice @param {{ of: string }} list */
+    async choose(choice, { of: name }) {
+      const { HTMLSelectElement, Event } = windowNow();
+      const list = named(shown('select'), name);
+      if (!(list instanceof HTMLSelectElement)) throw new Error(`No list "${name}" to choose "${choice}" from`);
+      list.value = choice;
+      list.dispatchEvent(new Event('change', { bubbles: true }));
+      await settled();
+    },
     /** A session chosen in the sidebar's list. @param {{ id: string, title: string | undefined }} session */
     async open({ id, title }) {
       const [row] = shown(`.sidebar :is(.session-item, .herdr-tab)[href="#/${id}"]`);
