@@ -66,6 +66,7 @@ import { createOverlays } from './view/overlays.js';
 import { createNotesStore } from './view/notes-store.js';
 import { createPinsStore } from './view/pins-store.js';
 import { createViewerStore } from './view/viewer-store.js';
+import { createUnsavedNotice } from './view/unsaved-notice.js';
 import { createPinsView } from './view/pins-view.js';
 import { showPicturesPressed } from './view/picture.js';
 import { pathOffers, pathTyped, scopesOf } from './model/pins.js';
@@ -174,6 +175,7 @@ const overlays = createOverlays();
 /** How busy the viewer's computer is, in the corner of the tabs' row (view/system-meters.js). */
 const systemMeters = createSystemMeters({ readProcesses }, overlays);
 const updateNotice = createUpdateNotice();
+createUnsavedNotice();
 // Out of the viewer's reach — the computer is off — the page shows what it saved: the session list and the sessions'
 // feeds (view/offline-store.js); it reconnects by itself.
 const offline = openOfflineStore();
@@ -2473,7 +2475,7 @@ function usageMeter(meter) {
 
 /** A strip at the top of the page while the viewer is out of reach. */
 function createOfflineNotice() {
-  const element = h('div', { className: 'offline-notice', title: 'The viewer is out of reach: the sessions saved in this browser can be read, and prompts sent wait here to go once it is back. It reconnects by itself.', attrs: { role: 'status', hidden: '' } }, [
+  const element = h('div', { className: 'offline-notice', title: 'The viewer is out of reach: the sessions saved in this browser can be read, and prompts sent, notes and whatever else you change wait here to go once it is back. It reconnects by itself.', attrs: { role: 'status', hidden: '' } }, [
     h('span', { className: 'offline-dot' }),
     h('span', { text: 'Offline · reading saved copies' }),
   ]);

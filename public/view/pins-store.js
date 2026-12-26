@@ -33,6 +33,7 @@ export function createPinsStore(sessionId, onChange, onDeskWrite) {
     /** @param {SessionPins} now @param {{ scope: PinScope, change: PinChange }} made @returns {SessionPins} */
     apply: (now, { scope, change }) => ({ ...now, [scope]: changePins(now[scope], change) }),
     body: (made) => made,
+    refusals: pinRefusals,
   });
   pins.onChange(onChange);
   /** @param {PinScope} scope @param {PinChange} change @returns {Promise<PinOutcome>} */

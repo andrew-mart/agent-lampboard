@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { viewerBackEvent } from '../public/view/ask-viewer.js';
-import { createViewerStore } from '../public/view/viewer-store.js';
+import { createViewerStore, unsavedEvent } from '../public/view/viewer-store.js';
 import { createViewerByHand, openBarePage } from '../test-support/viewer-by-hand.js';
 
 /** The lists the stores keep here: words, a change adding one. */
@@ -225,6 +225,67 @@ test('One list told, the browser asks all the same for another that waits', asyn
   await viewer.next('POST /api/names').answer(['Ann']);
 
   assert.deepEqual([isAsked, window.dispatchEvent(new Event('beforeunload', { cancelable: true }))], [true, true]);
+});
+
+/** What the page is told of changes not saved, as they are. @returns {unknown[]} */
+function toldUnsaved() {
+  /** @type {unknown[]} */
+  const told = [];
+  window.addEventListener(unsavedEvent, (event) => {
+    if (event instanceof CustomEvent) told.push(event.detail);
+  });
+  return told;
+}
+
+test('The page is told of a change that waits for an answer in vain, until the viewer has it', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer([]);
+  const told = toldUnsaved();
+  const of = `/api/words ${t.name}`;
+
+  void store.change({ add: 'A' });
+  await change().answer(['A']);
+  const answered = [...told];
+  void store.change({ add: 'B' });
+  void store.change({ add: 'C' });
+  await change().fail();
+  t.mock.timers.tick(2000);
+  await change().answer(['A', 'B']);
+  const oneOfTwo = [...told];
+  await change().answer(['A', 'B', 'C']);
+
+  assert.deepEqual([answered, oneOfTwo], [[], [{ of, state: 'waits' }]]);
+  assert.deepEqual(told, [{ of, state: 'waits' }, { of, state: 'saved' }]);
+});
+
+test('The page is told of a change refused, and why', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer([]);
+  const told = toldUnsaved();
+
+  void store.change({ add: 'A' });
+  await change().answer({ ok: false, error: 'Too long' }, 413);
+
+  assert.deepEqual(told, [{ of: `/api/words ${t.name}`, state: 'refused', why: 'Too long' }]);
+});
+
+test('A refusal its caller has words for is the caller\'s to say, unless it comes after the change was told in vain', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const store = createViewerStore({ ...words, session: t.name, refusals: { exists: 'It is there already.' } });
+  await viewer.next('GET /api/words').answer([]);
+  const told = toldUnsaved();
+
+  void store.change({ add: 'A' });
+  await viewer.next('POST /api/words').answer({ ok: false, error: 'exists' }, 409);
+  const atOnce = [...told];
+  void store.change({ add: 'B' });
+  await viewer.next('POST /api/words').fail();
+  t.mock.timers.tick(2000);
+  await viewer.next('POST /api/words').answer({ ok: false, error: 'exists' }, 409);
+
+  const of = `/api/words ${t.name}`;
+  assert.deepEqual([atOnce, told], [[], [{ of, state: 'waits' }, { of, state: 'refused', why: 'It is there already.' }]]);
 });
 
 // Another desk is not taken up, nor a note moved there, before the viewer has what was changed at this one
