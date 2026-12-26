@@ -1714,9 +1714,8 @@ function createPage() {
     toggleKeptOpen() {
       const { opened, layout } = state.now();
       const place = opened === undefined ? undefined : placeOf(layout, opened);
-      const pane = place?.tab.panes.find((one) => (opened?.kind === 'session' ? one.session === opened.id : one.id === opened?.id));
       // a tab whose lamps are off has none to keep lit
-      if (pane !== undefined && place?.tab.lamps !== 'off') this.toggleKept(pane);
+      if (place !== undefined && place.tab.lamps !== 'off') this.toggleKept(place.pane);
     },
     /**
      * A note kept in the dock from before a reload, opened again: in the session open now if its desk holds it, else in

@@ -149,11 +149,25 @@ test('An agent is kept lit and let go from over its session, from its tab and fr
   assert.deepEqual(lamps, [['kept', true], ['idle', false], ['kept', true], ['idle', false]]);
 });
 
-test('An agent with no session told yet is kept lit from over its terminal', async (t) => {
+test('An agent with no session told yet is kept lit from over its terminal, and let go there by Ctrl+Q', async (t) => {
   const page = await openPage(t, { herdr: { shop: { server: {}, review: { agent: 'codex' } } } }, { at: '#/pane/w1:p1' });
   await page.press('review', { in: '.herdr-tab-bar' });
+  /** Its row in herdr's list, and its tab. */
+  const kept = () => page.texts('.herdr-tab [data-status="kept"], .herdr-chip [data-status="kept"]').length;
 
   await page.press('Keep its lamp lit, to come back to later — again to let it go out (Ctrl+Q)');
+  const pressed = kept();
+  await page.key('Ctrl+Q');
 
-  assert.equal(page.texts('.herdr-tab [data-status="kept"], .herdr-chip [data-status="kept"]').length, 2, 'its row and its tab');
+  assert.deepEqual([pressed, kept()], [2, 0]);
+});
+
+test('Ctrl+Q keeps no agent lit in a tab with its lamps turned off', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout, lamps: 'off' } } } }, { at: `#/${checkout.id}` });
+
+  await page.key('Ctrl+Q');
+  await page.press('tests', { in: '.herdr-tab-bar' });
+  await page.press('Turn its lamps on');
+
+  assert.equal(page.lamp(checkout), 'idle');
 });
