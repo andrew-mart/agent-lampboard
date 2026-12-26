@@ -44,6 +44,30 @@ test('A desk read before another was taken up, told late, does not come back', a
   assert.equal(desk(page).name, 'Ideas');
 });
 
+test('A desk the viewer does not make says why, the session staying at its own', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.answers('POST /api/desk', { ok: false, error: 'exists' }, { status: 409 });
+  await page.press('Release');
+  await page.press('Name of a new desk');
+  await page.type('Ideas');
+
+  await page.key('Enter');
+
+  assert.deepEqual(page.viewer.asked('POST /api/desk').map(({ body }) => body), [{ session: checkout.id, action: 'create', name: 'Ideas' }]);
+  assert.deepEqual(page.texts('.desk-told'), ['That folder has a desk of this name already.']);
+  assert.equal(desk(page).name, 'Release');
+});
+
+test('The page of a login in place of the answers of the viewer takes nothing from the desk', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  const before = desk(page);
+
+  page.viewer.signsOut();
+  await page.isComeBackTo();
+
+  assert.deepEqual(desk(page), before);
+});
+
 test('Notes and pins of the desk before, told late, do not come back once another is taken up', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   page.viewer.hold('GET /api/notes', { times: 1 });

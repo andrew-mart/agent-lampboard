@@ -63,6 +63,7 @@ import { rewindMessage } from './model/rewind.js';
 import { createOutline } from './view/outline-view.js';
 import { createNotesStore } from './view/notes-store.js';
 import { createPinsStore } from './view/pins-store.js';
+import { createViewerStore } from './view/viewer-store.js';
 import { createPinsView } from './view/pins-view.js';
 import { pathOffers, pathTyped, scopesOf } from './model/pins.js';
 import { createNotesView } from './view/notes-view.js';
@@ -70,7 +71,7 @@ import { createDeskView } from './view/desk-view.js';
 import { browserLocks, browserStorage, createOutbox, waitingSessions } from './view/outbox.js';
 import { askerNames, parseArchiveReply, parseOutcome } from './model/composer.js';
 import { sideButtons } from './view/side-buttons.js';
-import { parseDeskChanged, parseDeskState } from './model/desks.js';
+import { deskRefusalOf, parseDeskState } from './model/desks.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
 import { createNotePanel } from './view/note-panel.js';
@@ -1437,7 +1438,7 @@ function createPage() {
         leave: () => filePanel.forgetDoc(`note:${noteId}`),
         // the note put on another desk around: gone from this one, the panel leaves it as the notes are read anew
         toDesk: {
-          others: () => deskNow.offered.filter((desk) => desk.path !== deskNow.current?.path),
+          others: () => desk.now().offered.filter(({ path }) => path !== desk.now().current?.path),
           move: async (path) => {
             const notesLeft = await tellViewer('/api/notes/move', { session: id, id: noteId, to: path });
             if (!Array.isArray(notesLeft)) return false;
@@ -1462,37 +1463,27 @@ function createPage() {
     // The session's desk, named over its notes (desks.js): another taken up, one made, the desk moved — its notes and
     // the files pinned on it read anew. Read as the session opens, as the window is come back to, and while there is
     // none, as a note or a file pinned makes one.
-    /** @type {import('./model/desks.js').DeskState} */
-    let deskNow = { current: undefined, offered: [] };
-    let deskRequest = 0;
+    const desk = createViewerStore({
+      address: '/api/desk',
+      session: id,
+      parse: parseDeskState,
+      /** @param {import('./model/desks.js').DeskChange} what */
+      body: (what) => what,
+    });
     const deskView = createDeskView({
       change: async (what) => {
-        const response = await fetch('/api/desk', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ session: id, ...what }) }).catch(() => undefined);
-        const changed = parseDeskChanged(response?.ok === true, await response?.json().catch(() => undefined));
-        if (changed.ok) {
-          deskRequest++;
-          deskNow = changed.desk;
-          notes.reload();
-          pins.reload();
-        }
-        return changed;
+        const outcome = await desk.change(what);
+        if (!outcome.ok) return { ok: false, error: deskRefusalOf(outcome.error) };
+        notes.reload();
+        pins.reload();
+        return { ok: true, desk: desk.now() };
       },
       foldersOnDisk: pathsOnDisk,
     });
-    const readDesk = async () => {
-      const request = ++deskRequest;
-      const response = await fetch(`/api/desk?session=${id}`).catch(() => undefined);
-      if (response?.ok !== true) return;
-      const state = parseDeskState(await response.json().catch(() => undefined));
-      if (request !== deskRequest) return;
-      deskNow = state;
-      deskView.show(deskNow);
-    };
+    desk.onChange(deskView.show);
     const afterDeskWrite = () => {
-      if (deskNow.current === undefined) void readDesk();
+      if (desk.now().current === undefined) desk.reload();
     };
-    window.addEventListener('focus', readDesk);
-    void readDesk();
     const notesView = createNotesView({
       desk: { label: deskView.label, panel: deskView.panel },
       // a note written set apart, in the side panel, the cursor in it: unfolded, it shows in full here
@@ -1542,7 +1533,7 @@ function createPage() {
       // the path to pin starts at the desk's folder — before there is a desk, the session's — as the viewer's computer
       // writes paths
       startPath: () => {
-        const where = deskNow.current === undefined ? folder() : deskNow.current.folder;
+        const where = desk.now().current?.folder ?? folder();
         return where === undefined ? undefined : `${where.replace(/[\\/]+$/, '')}${pathSeparator}`;
       },
     });
@@ -1666,7 +1657,7 @@ function createPage() {
       tasks.dispose();
       unsubscribe();
       notes.dispose();
-      window.removeEventListener('focus', readDesk);
+      desk.dispose();
       document.removeEventListener(notesEditorEvent, remakeNoteEditors);
       pins.dispose();
       spy.dispose();

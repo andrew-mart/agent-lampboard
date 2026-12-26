@@ -1,8 +1,8 @@
 // @ts-check
-// A list the viewer keeps of a session, the same on every device — its notes, the files pinned beside it, the messages
-// flagged — as the page shows and changes it. A change shows at once; the viewer's answer, the whole list with the change in
-// it, then takes its place. What is changed on another device shows as the window is come back to. An answer that may be
-// without a change that shows — asked for before it, or before the viewer had made it — is dropped.
+// What the viewer keeps of a session, the same on every device — its notes, the files pinned beside it, the messages
+// flagged, its desk — as the page shows and changes it. A change shows at once; the viewer's answer, all it keeps with the
+// change made, then takes the place of what shows. What is changed on another device shows as the window is come back to. An
+// answer that may be without a change that shows — asked for before it, or before the viewer had made it — is dropped.
 import { isRecord, text } from '../model/narrow.js';
 import { askViewer, tellViewer } from './ask-viewer.js';
 
@@ -11,8 +11,10 @@ import { askViewer, tellViewer } from './ask-viewer.js';
  * @typedef {object} Kept — what the viewer keeps, and how it is changed
  * @property {string} address — the viewer tells it there, and is told its changes
  * @property {string} session
- * @property {(answer: unknown) => Value} parse — of the viewer's answer; of undefined, nothing told yet, the list empty
- * @property {(value: Value, change: Change) => Value} apply — a change made on what shows
+ * @property {(answer: unknown) => Value} parse — what the viewer answered, read; undefined, nothing answered yet: as when
+ *   nothing is kept
+ * @property {(value: Value, change: Change) => Value} [apply] - a change made on what shows; without it, a change shows
+ *   once the viewer has made it
  * @property {(change: Change) => object} [body] - what the viewer is told of a change, beside the session: { change } unless
  *   given
  */
@@ -64,7 +66,7 @@ export function createViewerStore({ address, session, parse, apply, body = (chan
     show(parse(answer));
   };
   const comeBack = () => {
-    // read before the viewer has made a change on its way, the list would come without it; the change's answer brings it
+    // read before the viewer has made a change on its way, it would come without it; the answer to the change brings it all
     if (onTheirWay === 0) void read();
   };
   window.addEventListener('focus', comeBack);
@@ -78,7 +80,7 @@ export function createViewerStore({ address, session, parse, apply, body = (chan
       const turn = turns;
       shownTurn = turn;
       onTheirWay += 1;
-      show(apply(value, change));
+      if (apply !== undefined) show(apply(value, change));
       const answer = await tellViewer(address, { session, ...body(change) });
       onTheirWay -= 1;
       const error = refusalIn(answer);

@@ -5,7 +5,7 @@ import { JSDOM } from 'jsdom';
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
 const { createDeskView } = await import('../public/view/desk-view.js');
-const { parseDeskChanged, parseDeskState } = await import('../public/model/desks.js');
+const { deskRefusalOf, parseDeskState } = await import('../public/model/desks.js');
 
 /** @typedef {import('../public/model/desks.js').DeskState} DeskState */
 
@@ -117,9 +117,9 @@ test('parseDesk_Should_ReadViewersReplies_LeavingOutWhatItCannotRead', () => {
   assert.deepEqual(
     {
       state: parseDeskState({ current: null, offered: [orders, { name: 'no path' }] }),
-      refused: parseDeskChanged(false, { ok: false, error: 'exists' }),
-      odd: parseDeskChanged(false, { error: 'on fire' }),
+      refused: deskRefusalOf('exists'),
+      odd: deskRefusalOf('on fire'),
     },
-    { state: { current: undefined, offered: [orders] }, refused: { ok: false, error: 'exists' }, odd: { ok: false, error: 'failed' } },
+    { state: { current: undefined, offered: [orders] }, refused: 'exists', odd: 'failed' },
   );
 });

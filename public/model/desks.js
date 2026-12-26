@@ -35,16 +35,12 @@ export function parseDeskState(json) {
 }
 
 /**
- * The reply to a change of the desk: the desk after it, or why it was not made.
- * @param {boolean} ok — whether the viewer said yes
- * @param {unknown} json
- * @returns {DeskChanged}
+ * Why the viewer did not change the desk; a reason the page does not know of is the viewer not answering as it should.
+ * @param {string} error — its word for it
+ * @returns {DeskRefusal}
  */
-export function parseDeskChanged(ok, json) {
-  if (ok) return { ok: true, desk: parseDeskState(json) };
-  const error = isRecord(json) ? text(json.error) : undefined;
-  // a refusal the page does not know of is the viewer not answering as it should
-  return { ok: false, error: refusalKinds.find((kind) => kind === error) ?? 'failed' };
+export function deskRefusalOf(error) {
+  return refusalKinds.find((kind) => kind === error) ?? 'failed';
 }
 
 /** @type {readonly DeskRefusal[]} */

@@ -121,6 +121,21 @@ test('A change the viewer does not answer is told failed, and stands until the l
   assert.deepEqual([outOfReach, store.now()], [['A', 'B'], ['A']]);
 });
 
+test('A change the page cannot make by itself shows once the viewer has made it', async () => {
+  Object.assign(globalThis, { window: new EventTarget() });
+  const viewer = createViewerByHand();
+  const { address, session, parse } = words;
+  const store = createViewerStore({ address, session, parse, body: (/** @type {{ sort: string }} */ order) => order });
+  await viewer.next('GET /api/words').answer(['B', 'A']);
+
+  void store.change({ sort: 'by name' });
+  const [told, meanwhile] = [viewer.next('POST /api/words'), store.now()];
+  await told.answer(['A', 'B']);
+
+  assert.deepEqual(told.body, { session: 's1', sort: 'by name' });
+  assert.deepEqual([meanwhile, store.now()], [['B', 'A'], ['A', 'B']]);
+});
+
 test('What was changed on another device shows as the window is come back to, until the store is let go of', async () => {
   const { viewer, store, reading } = storeOpened();
   await reading().answer(['A']);
