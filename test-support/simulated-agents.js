@@ -5,9 +5,10 @@
 
 /**
  * @typedef {import('../server/composer.js').HerdrReply} HerdrReply
- * @typedef {{ at: number, what: 'refused' | 'asked' | 'asked, drawn late' }} Trouble — at: which of the things sent it comes
- *   with, the first one 1; refused: herdr does not take it; asked: the agent takes it and at once asks whether to run a
- *   command; drawn late: a tenth of a second passes before its screen shows either
+ * @typedef {{ at: number, what: 'refused' | 'asked' | 'asked, drawn late' | 'asked before' }} Trouble — at: which of the things
+ *   sent it comes with, the first one 1; refused: herdr does not take it; asked: the agent takes it and at once asks whether
+ *   to run a command; drawn late: a tenth of a second passes before its screen shows either; before: it asks first, and what
+ *   was sent comes into the question
  */
 
 /**
@@ -71,16 +72,16 @@ const commandQuestion = (command) => createQuestion(`Run ${command}?`, ['Yes', '
 
 /**
  * The pane of an agent, as herdr reads it and types into it.
- * @param {object} agent
- * @param {(question: Question | undefined, focused: boolean) => string} agent.screen — question: the one that came as
- *   trouble, while it is open
- * @param {(key: string) => void} agent.press
- * @param {(text: string) => void} agent.type
+ * @param {object} agent - question: the one that came as trouble, while it is open
+ * @param {(question: Question | undefined) => string} agent.screen
+ * @param {(key: string, question: Question | undefined) => void} agent.press
+ * @param {(text: string, question: Question | undefined) => void} agent.type
+ * @param {(text: string, question: Question | undefined) => void} agent.paste
  * @param {() => string} agent.box
  * @param {Trouble | undefined} trouble
  * @returns {SimulatedAgent}
  */
-function paneWith({ screen, press, type, box }, trouble) {
+function paneWith({ screen, press, type, paste, box }, trouble) {
   /** @type {string[]} */
   const sent = [];
   /** @type {Question | undefined} */
@@ -93,7 +94,8 @@ function paneWith({ screen, press, type, box }, trouble) {
     const comes = sent.length + 1 === trouble?.at ? trouble.what : undefined;
     sent.push(comes === 'refused' ? `✗ ${told}` : told);
     if (comes === 'refused') return { ok: false, error: 'refused', missing: false };
-    if (comes === 'asked, drawn late') earlier = { text: screen(open(), true), until: Date.now() + 100 };
+    if (comes === 'asked, drawn late') earlier = { text: screen(open()), until: Date.now() + 100 };
+    if (comes === 'asked before') question = commandQuestion('npm test');
     take();
     if (comes === 'asked' || comes === 'asked, drawn late') question = commandQuestion('npm test');
     return { ok: true, json: { result: { type: 'ok' } }, text: '' };
@@ -105,9 +107,10 @@ function paneWith({ screen, press, type, box }, trouble) {
     box,
     async run(args) {
       const [, command, , ...rest] = args;
-      if (command === 'read') return { ok: true, json: undefined, text: earlier !== undefined && Date.now() < earlier.until ? earlier.text : screen(open(), true) };
-      if (command === 'send-keys') return take(counted(rest), () => { for (const key of rest) (open() ?? { press }).press(key); });
-      return take(rest.join(' '), () => { if (open() === undefined) type(rest.join(' ')); });
+      if (command === 'read') return { ok: true, json: undefined, text: earlier !== undefined && Date.now() < earlier.until ? earlier.text : screen(open()) };
+      if (command === 'send-keys') return take(counted(rest), () => { for (const key of rest) press(key, open()); });
+      const text = rest.join(' ');
+      return take(text, () => (command === 'paste-text' ? paste : type)(text, open()));
     },
   };
 }
@@ -138,6 +141,13 @@ const boxLines = (mark, text) => text.split('\n').map((line, at) => `${at === 0 
 const claudeBoxLines = 7;
 /** What Claude Code takes for a paste when more comes at once: its box shows a mark for it, and no command is read out of it. */
 const typedAtMost = 800;
+
+/**
+ * The keys Claude Code takes a typed text for while it asks something: one character alone; and, the first line of several a
+ * single word, each line that is one. None of a text it takes for one.
+ * @param {string} text
+ */
+const keysIn = (text) => (/^\S*(?:\n|$)/.test(text) ? text.split('\n').filter((line) => [...line].length === 1) : []);
 
 /**
  * Claude Code's box between its rules, over its footer: of a draft with more lines the last ones, the rule over them telling
@@ -182,6 +192,8 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   let cursor = 0;
   let aside = '';
   let escaped = false;
+  /** Its box under a question, a text having come in as a paste: it has the keys till it is empty. */
+  let underQuestion = false;
 
   /** @param {Question} question */
   const asking = (question) => ['● Working on it', rule, question.words, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
@@ -248,15 +260,34 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
       if (key === 'esc') view = 'messages';
     },
   };
+  /** @param {string} text */
+  const putInto = (text) => {
+    if (view === 'question') own.type(text);
+    else if (view !== 'transcript') [box, pasted] = [box + text, pasted || text.length > typedAtMost];
+    else if (text.includes('q')) [box, view] = [text.slice(text.indexOf('q') + 1), 'box'];
+  };
+  /** @param {string} text */
+  const putUnder = (text) => {
+    underQuestion = true;
+    putInto(text);
+  };
   return paneWith(
     {
-      screen: (question) => (question === undefined ? screens[view]() : asking(question)).join('\n'),
-      press: (key) => presses[view](key),
-      type: (text) => {
-        if (view === 'question') own.type(text);
-        else if (view !== 'transcript') [box, pasted] = [box + text, pasted || text.length > typedAtMost];
-        else if (text.includes('q')) [box, view] = [text.slice(text.indexOf('q') + 1), 'box'];
+      screen(question) {
+        if (question === undefined) return screens[view]().join('\n');
+        return [...asking(question), ...(underQuestion ? claudeBox(box, name) : [])].join('\n');
       },
+      press(key, question) {
+        if (question === undefined || underQuestion) presses[view](key);
+        else question.press(key);
+        if (box === '') underQuestion = false;
+      },
+      type(text, question) {
+        if (question === undefined) putInto(text);
+        else if (/^.*\s.*\n/.test(text)) putUnder(text);
+        else for (const key of keysIn(text)) question.press(key);
+      },
+      paste: (text, question) => (question === undefined ? putInto : putUnder)(text),
       box: () => box,
     },
     trouble,
@@ -313,22 +344,29 @@ export function simulatedAgy({ box: draft = '', queue: waiting = [], shows = 'bo
     if (key === 'enter' && cursor === 1) box = message;
     if (key === 'enter' || key === 'esc') view = 'box';
   };
+  /** @param {string} text @param {Question | undefined} question */
+  const putInto = (text, question) => {
+    if (question === undefined && view === 'box') box += text;
+  };
   return paneWith(
     {
       screen: (question) => (question !== undefined ? asking(question) : view === 'question' ? asking(own) : screen()).join('\n'),
-      press: (key) => {
-        if (view === 'question') own.press(key);
+      press(key, question) {
+        if (question !== undefined) question.press(key);
+        else if (view === 'question') own.press(key);
         else (view === 'messages' ? pressInMessages : pressInBox)(key);
         if (!own.isOpen()) view = 'box';
       },
-      type: (text) => {
-        if (view === 'box') box += text;
-      },
+      type: putInto,
+      paste: putInto,
       box: () => box,
     },
     trouble,
   );
 }
+
+/** The letters that answer Codex's question whether to run a command, as the digits do: each letter of a typed text is a key. */
+const codexAnswers = new Map([['y', '1'], ['n', '2']]);
 
 /**
  * Codex at its prompt box, a side conversation beside its thread or none: the keys go to one of the two, its box drawn
@@ -401,8 +439,9 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   return paneWith(
     {
       screen: (question) => (sideOpen ? beside(thread(focus === 'thread' ? question : undefined), side(focus === 'side' ? question : undefined)) : thread(question)).join('\n'),
-      press: (key) => {
-        if (key === 'ctrl+/') focus = sideOpen && focus === 'thread' ? 'side' : 'thread';
+      press(key, question) {
+        if (question !== undefined) question.press(key);
+        else if (key === 'ctrl+/') focus = sideOpen && focus === 'thread' ? 'side' : 'thread';
         else if (archiving !== 'none') {
           if (key === 'enter' && archiving === 'archive') [sideOpen, focus] = [false, 'thread'];
           archiving = key === 'right' ? 'archive' : 'none';
@@ -410,8 +449,12 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
         else if (asks && own.isOpen()) own.press(key);
         else pressInThread(key);
       },
-      type: (text) => {
-        boxes[focus] += text;
+      type(text, question) {
+        if (question === undefined) boxes[focus] += text;
+        else for (const letter of text) question.press(codexAnswers.get(letter) ?? letter);
+      },
+      paste(text, question) {
+        if (question === undefined) boxes[focus] += text;
       },
       box: () => boxes.thread,
     },

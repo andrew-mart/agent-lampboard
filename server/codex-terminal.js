@@ -73,7 +73,8 @@ export function codexSessions({ find, sideToggle = process.platform === 'win32' 
 
 /**
  * The terminal of a Codex pane as one of its two sessions has it: its column of the screen alone, and the keys brought
- * over to its box. A text of several lines is pasted, for its line breaks to arrive as text together.
+ * over to its box. A text is pasted: of one typed Codex takes each letter for a key — should it ask about a command by
+ * then, any y allows it, any p for good.
  * @param {import('./agent-terminal.js').PaneTerminal} pane
  * @param {'main' | 'side'} column — the thread's, or the side conversation's beside it
  * @param {SideToggle} toggle
@@ -96,8 +97,7 @@ function columnTerminal(pane, column, toggle) {
     /** Its screen, not parted into columns: what Codex draws over both. */
     whole,
     read: async () => (await columns())?.[column],
-    /** @param {string} text */
-    text: (text) => (text.includes('\n') ? pane.paste(text) : pane.type(text)),
+    text: pane.paste,
     box: codexBox,
     /**
      * The keys moved to the column's box where they go to the other: Ctrl+/ — or the key Codex names for it — and a wait

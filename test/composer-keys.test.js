@@ -178,15 +178,49 @@ test('A question drawn only after the look at what was typed is left as it came'
   assert.deepEqual(touched.flat(), []);
 });
 
+/** Each agent at work. */
+const atWork = {
+  'Claude Code': { starts: simulatedClaude, over: claudeIs('busy') },
+  Codex: { starts: simulatedCodex, over: codexIs('busy') },
+  agy: { starts: simulatedAgy, over: agyIs('busy') },
+};
+/** @typedef {keyof typeof atWork} Agent */
+/** @type {readonly Agent[]} */
+const agents = ['Claude Code', 'Codex', 'agy'];
+
+// A question may come between the look and the text. Codex takes every letter for a key then — y allows the command — and
+// Claude Code a text of one character, and the lines of one that opens with a single word: a digit picks an answer. What
+// it takes for a text goes into its box under the question, and Enter sends it from there
+const queued = { ok: true, pane: 'w1:p1' };
+const refused = { ok: false, error: 'asking' };
+/** @type {readonly [Agent, prompt: string, told: object][]} */
+const promptsIntoQuestions = [
+  ['Claude Code', 'fix the flaky test', refused],
+  ['Claude Code', 'fix it\nand tell me why', queued],
+  ['Claude Code', '1', queued],
+  ['Claude Code', 'fix\n1', queued],
+  ['Codex', 'fix the flaky test', refused],
+  ['Codex', 'fix it\nand tell me why', refused],
+  ['Codex', '1', refused],
+  ['agy', 'fix the flaky test', refused],
+  ['agy', '1', refused],
+];
+for (const [agent, prompt, expected] of promptsIntoQuestions) {
+  test(`${agent}: a prompt that comes into a question answers nothing: ${JSON.stringify(prompt)}`, async () => {
+    const terminal = atWork[agent].starts({ trouble: { at: 1, what: 'asked before' } });
+
+    const told = await atWork[agent].over(terminal).send(session, prompt);
+
+    assert.deepEqual({ told, answered: terminal.answer() }, { told: expected, answered: undefined });
+  });
+}
+
 // An agent asks about one command after another, each with the same answers: the page's card of the first, tapped once more
 // or after that was answered in the terminal, is no answer to the next, which the page has not shown yet
-for (const { agent, terminal, over } of [
-  { agent: 'Claude Code', terminal: simulatedClaude(), over: claudeIs('busy') },
-  { agent: 'Codex', terminal: simulatedCodex(), over: codexIs('busy') },
-  { agent: 'agy', terminal: simulatedAgy(), over: agyIs('busy') },
-]) {
+for (const agent of agents) {
   test(`${agent}: an answer to one question is not given to the next that has the same answers`, async () => {
-    const composer = over(terminal);
+    const terminal = atWork[agent].starts();
+    const composer = atWork[agent].over(terminal);
     terminal.asks('npm test');
     const live = await composer.liveState(session);
     const card = live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : '';

@@ -18,6 +18,8 @@ import { driveStop } from './stop.js';
 /**
  * Claude Code's screen is read with its styles: a reply it suggests in its empty box is drawn as typed text is, only dim.
  * With its pane scrolled up in herdr what is in view leaves out its box, and what it asks there: its last lines tell then.
+ * A text is typed: of one pasted, longer than three lines, the model is told it was pasted, and a picture's path pasted
+ * turns into the picture.
  * @param {import('./agent-terminal.js').PaneTerminal} pane
  */
 function claudeTerminal(pane) {
@@ -29,9 +31,19 @@ function claudeTerminal(pane) {
       const inView = plainScreen(styled);
       return takesKeysOn(inView) ? inView : (await pane.lastLines()) ?? inView;
     },
-    text: pane.type,
+    /** @param {string} text */
+    text: (text) => (holdsKeys(text) ? pane.paste(text) : pane.type(text)),
     box: claudeBox,
   };
+}
+
+/**
+ * Whether Claude Code takes a part of a typed text for keys: a character alone, or — the first line of several a single
+ * word — a line of one. Should it ask something by then, a digit would pick an answer.
+ * @param {string} text
+ */
+function holdsKeys(text) {
+  return [...text].length === 1 || (/^\S*\n/.test(text) && /^\d$/m.test(text));
 }
 
 /**

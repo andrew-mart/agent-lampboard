@@ -108,8 +108,8 @@ test('send_Should_SendPromptToCodexWithEnter_OrQueueItWithTabWhileCodexWorks', a
         { ok: true, pane: 'w4:p1' },
         { ok: true, pane: 'w4:p1' },
       ],
-      idle: ['send-text w4:p1 Cover the limit with a test', 'send-keys w4:p1 enter'],
-      busy: ['send-text w4:p1 Then update the docs', 'send-keys w4:p1 tab'],
+      idle: ['paste-text w4:p1 Cover the limit with a test', 'send-keys w4:p1 enter'],
+      busy: ['paste-text w4:p1 Then update the docs', 'send-keys w4:p1 tab'],
     },
   );
 });
@@ -128,7 +128,7 @@ test('sendNow_And_interrupt_Should_SteerCodexsTurnWithEnter_AndStopItWithEsc', a
         { ok: true, pane: 'w4:p1' },
         { ok: true, pane: 'w4:p1', prompt: undefined },
       ],
-      changes: ['send-text w4:p1 Use the existing limiter', 'send-keys w4:p1 enter', 'send-keys w4:p1 esc'],
+      changes: ['paste-text w4:p1 Use the existing limiter', 'send-keys w4:p1 enter', 'send-keys w4:p1 esc'],
     },
   );
 });
@@ -197,7 +197,7 @@ test('send_Should_TakePromptBackOutOfCodexsBox_When_CodexDoesNotTakeIt', async (
         { ok: false, error: 'not-taken' },
         { ok: false, error: 'subagent' },
       ],
-      subagent: ['send-text w4:p1 unity installed', 'send-keys w4:p1 enter', 'send-keys w4:p1 backspace ×15'],
+      subagent: ['paste-text w4:p1 unity installed', 'send-keys w4:p1 enter', 'send-keys w4:p1 backspace ×15'],
       viewing: [],
       boxes: ['Ask Codex to do anything', 'Ask Codex to do anything'],
     },
@@ -258,7 +258,7 @@ test('send_Should_WaitForCodexsBox_WhileItDrawsItsScreenAnew', async () => {
 
   const sent = await composerOf(atRest, herdr).send(thread, 'Now the levels');
 
-  assert.deepEqual({ sent, keys: herdr.changes }, { sent: { ok: true, pane: 'w4:p1' }, keys: ['send-text w4:p1 Now the levels', 'send-keys w4:p1 enter'] });
+  assert.deepEqual({ sent, keys: herdr.changes }, { sent: { ok: true, pane: 'w4:p1' }, keys: ['paste-text w4:p1 Now the levels', 'send-keys w4:p1 enter'] });
 });
 
 /** @param {string[]} queue */
@@ -364,7 +364,7 @@ test('Clearing a failed paste revokes permission to resume over the same words l
   const prompt = 'Can you check this?';
   const composer = createComposer({
     find: atRest,
-    herdr: async (args) => args[1] === 'send-text' && args[3] === prompt
+    herdr: async (args) => args[1] === 'paste-text' && args[3] === prompt
       ? terminal.run(['pane', 'send-text', 'w4:p1', 'Can you'])
       : terminal.run(args),
   });
@@ -548,7 +548,7 @@ test('Sending a bare Codex skill submits it once instead of letting the skill pi
         const text = [...menu, '─────────', '› ' + (draft.trimEnd() || 'Ask Codex to do anything'), '─────────', ...footer].join('\n');
         return { ok: true, text, json: undefined };
       }
-      if (command === 'send-text') draft += keys.join('');
+      if (command === 'paste-text') draft += keys.join('');
       if (command === 'send-keys' && (keys.includes('tab') || keys.includes('enter'))) {
         if (picking) draft += ' ';
         else {
@@ -745,7 +745,7 @@ test('Codex does not receive Enter if the draft acquires another letter while th
     find: atRest,
     herdr: async (args) => {
       const reply = await terminal.run(args);
-      if (args[1] === 'send-text') await terminal.run(['pane', 'send-text', 'w4:p1', 'x']);
+      if (args[1] === 'paste-text') await terminal.run(['pane', 'send-text', 'w4:p1', 'x']);
       return reply;
     },
   });
