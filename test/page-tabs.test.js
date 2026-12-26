@@ -13,7 +13,38 @@ test('A tab with a shell in it opens as its terminal, with what its screen shows
   assert.deepEqual([page.texts('.xterm-rows'), page.texts('.xterm-rows > div').length], [['$ npm start'], 30]);
 });
 
-test('Over a terminal stand its tab, its folder and branch, and that its agent works; left, it lets go of its stream', async (t) => {
+test('A session and a terminal gone between, again and again, each stand in the place of the other alone', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  const shown = [];
+
+  for (const tab of ['server', 'tests', 'server']) {
+    await page.press(tab, { in: '.herdr-tab-bar' });
+    shown.push([page.title(), page.parts()]);
+  }
+
+  const terminal = ['shop · server', ['terminal']];
+  assert.deepEqual(shown, [terminal, [checkout.title, ['feed', 'box', 'outline']], terminal]);
+  assert.equal(page.viewer.asked('POST /api/feeds/watch').length, 1, 'the feed of the session was asked for anew');
+});
+
+test('A terminal left, for another one or for a session, lets go of its stream and asks for nothing more', async (t) => {
+  const page = await openPage(t, knows, { at: '#/pane/w1:p2' });
+  const asked = () => page.viewer.asked('GET /api/branch').filter(({ query }) => query.pane === 'w1:p2').length;
+  const streams = [page.viewer.streams()];
+
+  await page.press('logs', { in: '.herdr-tab-bar' });
+  streams.push(page.viewer.streams());
+  const before = asked();
+  await page.press('tests', { in: '.herdr-tab-bar' });
+  streams.push(page.viewer.streams());
+  await page.passes(120_000);
+
+  const withTerminal = ['/api/feeds', '/api/pane/stream'];
+  assert.deepEqual(streams, [withTerminal, withTerminal, ['/api/feeds']]);
+  assert.equal(asked(), before);
+});
+
+test('Over a terminal stand its tab, its folder and branch, and that its agent works', async (t) => {
   /** @type {Record<string, import('../test-support/memory-herdr.js').TabKnown>} */
   const tabs = { tests: { session: checkout }, review: { agent: 'codex', status: 'working', folder: '/home/ann/shop/api' } };
   const page = await openPage(t, { sessions: [checkout], herdr: { shop: tabs } }, { at: `#/${checkout.id}` });
@@ -22,12 +53,9 @@ test('Over a terminal stand its tab, its folder and branch, and that its agent w
   await page.press('review', { in: '.herdr-tab-bar' });
   const over = page.texts('.pane-head > .title, .pane-head .fact');
   const working = page.texts('.pane-head [data-status="working"]').length;
-  const opened = page.viewer.streams();
-  await page.press('tests');
 
   assert.deepEqual([over, working], [['shop · review', 'api', 'fake-clock'], 1]);
   assert.ok(page.viewer.asked('GET /api/branch').some(({ query }) => query.pane === 'w1:p2'), 'another branch told');
-  assert.deepEqual([opened, page.viewer.streams()], [['/api/feeds', '/api/pane/stream'], ['/api/feeds']]);
 });
 
 test('A tab named by F2 stands in the bar under its new name', async (t) => {

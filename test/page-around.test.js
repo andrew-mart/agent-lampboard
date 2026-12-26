@@ -19,6 +19,14 @@ test('A look chosen over a session holds, the page opened anew too', async (t) =
   assert.deepEqual([before, chosen, looks()], [[], both, both]);
 });
 
+test('A look is chosen over a terminal as over a session', async (t) => {
+  const page = await openPage(t, { herdr: { shop: { server: {} } } }, { at: '#/pane/w1:p1' });
+
+  await page.press('Show in detail');
+
+  assert.equal(page.texts('[data-activity="detailed"] h1').length, 1);
+});
+
 test('Tables shown wide in one session are wide there alone, over a reload too', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${checkout.id}` });
   /** The title of the session shown while its tables are wide. */
@@ -36,18 +44,21 @@ test('Tables shown wide in one session are wide there alone, over a reload too',
 });
 
 test('The outline lists the prompts of a session and what is flagged in it', async (t) => {
-  const page = await openPage(t, { sessions: [checkout] }, { at: `#/${checkout.id}` });
+  const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${checkout.id}` });
   const prompts = page.texts('.outline-item.prompt .outline-label');
   const flagged = () => page.texts('.outline-item.bookmark');
   const before = flagged();
 
   await page.press('Bookmark this message', { in: '.msg.user' });
+  await page.open(icons);
+  await page.open(checkout);
+  const backAgain = flagged();
   await page.reload();
-  const kept = flagged();
+  const reloaded = flagged();
   await page.press('Remove bookmark', { in: '.outline' });
 
   assert.deepEqual(prompts, ['Why is it flaky?']);
-  assert.deepEqual([before, kept, flagged()], [[], ['Why is it flaky?'], []]);
+  assert.deepEqual([before, backAgain, reloaded, flagged()], [[], ['Why is it flaky?'], ['Why is it flaky?'], []]);
 });
 
 test('A message flagged while the flags of its session are on their way stays flagged as they come', async (t) => {

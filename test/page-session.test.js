@@ -16,6 +16,16 @@ test('A session chosen in the list shows what was said in it, under its title, a
   assert.deepEqual(page.texts('.session-item.selected .session-title'), [icons.title]);
 });
 
+test('A session opened after another stands in its place alone', async (t) => {
+  const herdr = { shop: { tests: { session: checkout } }, site: { icons: { session: icons } } };
+  const page = await openPage(t, { sessions: [checkout, icons], herdr }, { at: `#/${checkout.id}` });
+
+  await page.open(icons);
+
+  assert.deepEqual(page.parts(), ['feed', 'box', 'outline']);
+  assert.deepEqual(page.texts('.outline-item.prompt .outline-label'), ['Draw the icons']);
+});
+
 test('The page opens on the session its address names, and Back returns to the one shown before', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${icons.id}` });
   const opened = page.title();

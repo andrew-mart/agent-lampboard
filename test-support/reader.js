@@ -6,6 +6,8 @@
  * the page's styles, which jsdom does not apply.
  */
 const unseen = '[hidden], dialog:not([open]), .parked';
+/** What a session is shown in, and a terminal. */
+const partsOfPage = { feed: '.scroller', box: '.composer-input', outline: '.outline', terminal: '.terminal-pane' };
 /** What can be pressed. */
 const pressable = 'a, button, label, input, textarea, summary, [role="button"], [role="option"], [role="separator"]';
 
@@ -177,6 +179,8 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     tabs: () => texts('.herdr-chip'),
     /** The title over what the page shows. */
     title: () => texts('.session-head > .title').join(),
+    /** What stands under the title, each as often as it is there: a feed, a box, an outline — or a terminal. */
+    parts: () => Object.entries(partsOfPage).flatMap(([part, selector]) => shown(selector).map(() => part)),
     /** The messages of the session shown, in order: the prompts and the answers. */
     feed: () => texts('.scroller :is(.bubble-text, .md.answer)'),
     /** Those of them wholly in sight. */
