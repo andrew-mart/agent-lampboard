@@ -70,10 +70,10 @@ export function turnEnd() {
 
 /**
  * @param {Knows} knows
- * @param {{ now: () => number, settled: () => Promise<void> }} page — now: its clock; settled: once the page has done with
- *   what it was told
+ * @param {{ now: () => number, settled: () => Promise<void>, order: string }} page — now: its clock; settled: once the page
+ *   has done with what it was told; order: a name for the order its answers come in
  */
-export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = {}, desks = [], files = {}, subagents = {} }, { now, settled }) {
+export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = {}, desks = [], files = {}, subagents = {} }, { now, settled, order }) {
   const disk = createMemoryDisk(files);
   /** The sessions as the list tells them, and what was said in each — in each subagent too — by their ids. */
   /** @type {Map<string, SessionInfo>} */
@@ -216,6 +216,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       if (stream.url.pathname === '/api/pane/stream') stream.tell('screen', { text: herdr.screenOf(stream.url.searchParams.get('pane')) });
     },
     settled,
+    order,
   });
   look();
 

@@ -27,6 +27,12 @@ const quietTurns = 3;
 /** So many turns, and it never will be: something in it is due again and again. A page takes a dozen. */
 const turnsAtMost = 1000;
 
+/**
+ * Another order for the answers of the viewer: each test has one of its own, the same each time it runs, and with
+ * PAGE_ORDER=7, say, every test has another.
+ */
+const { PAGE_ORDER: otherOrder = '' } = process.env;
+
 let pagesOpened = 0;
 
 /**
@@ -51,7 +57,7 @@ export async function openPage(t, knows, { at = '', device = 'computer' } = {}) 
       quiet = isBusy ? 0 : quiet + 1;
     }
   };
-  const viewer = createMemoryViewer(knows, { now: clock.now, settled });
+  const viewer = createMemoryViewer(knows, { now: clock.now, settled, order: `${t.name} ${otherOrder}` });
 
   /** @param {string} hash */
   const open = async (hash) => {
@@ -79,6 +85,7 @@ export async function openPage(t, knows, { at = '', device = 'computer' } = {}) 
   };
   let opened = await open(at);
   t.after(() => {
+    if (otherOrder !== '' && Reflect.get(t, 'passed') === false) t.diagnostic(`The viewer answered in the order PAGE_ORDER=${otherOrder} gives this test`);
     opened.close();
     if (errors.length > 0) throw new AggregateError(errors, `The page went wrong: ${errors.map(String).join('; ')}`);
   });

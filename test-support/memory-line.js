@@ -1,8 +1,11 @@
 // The line between a page under test and its viewer in memory (memory-viewer.js), as a browser gives it to the page: its
 // requests and its streams. A test holds answers back, as a slow link does, gives others in their place, or takes the
 // viewer out of the page's reach.
+import { createHash } from 'node:crypto';
 
 const origin = 'http://localhost/';
+/** An answer is this many turns of the event loop on its way at most. */
+const turnsAtMost = 8;
 
 /**
  * @typedef {{ request: string, query: Readonly<Record<string, string>>, body: Readonly<Record<string, unknown>> }} Asked — what
@@ -69,11 +72,12 @@ export class Stream {
 }
 
 /**
- * @param {{ reply: (asked: Asked) => unknown, onConnected: (stream: Stream) => void, settled: () => Promise<void> }} parts —
+ * @param {{ reply: (asked: Asked) => unknown, onConnected: (stream: Stream) => void, settled: () => Promise<void>, order: string }} parts —
  *   reply: what the viewer answers: JSON, a refusal, or none where it has nothing at the address or cannot read what it is
- *   told; onConnected: a stream of the page's just opened; settled: once the page has done with what it was told
+ *   told; onConnected: a stream of the page's just opened; settled: once the page has done with what it was told; order: a
+ *   name for the order the answers come in, the same for the same name
  */
-export function createMemoryLine({ reply, onConnected, settled }) {
+export function createMemoryLine({ reply, onConnected, settled, order }) {
   /** @type {Asked[]} */
   const asked = [];
   /** The answers a test gives in place of the viewer's, by the request. @type {Map<string, Answer>} */
@@ -96,11 +100,25 @@ export function createMemoryLine({ reply, onConnected, settled }) {
   let build = '';
   let answersOnTheirWay = 0;
 
-  /** Nothing comes at once: a turn of the event loop goes by first. */
-  const onItsWay = async () => {
+  /** Nothing comes at once: so many turns of the event loop go by first. @param {number} [turns] */
+  const onItsWay = async (turns = 1) => {
     answersOnTheirWay += 1;
-    await new Promise((resolve) => setImmediate(resolve));
+    for (let turn = 0; turn < turns; turn += 1) await new Promise((resolve) => setImmediate(resolve));
     answersOnTheirWay -= 1;
+  };
+  /** How often each thing was sent over the line, by its name. @type {Map<string, number>} */
+  const sent = new Map();
+  /**
+   * How long it is on its way: each time another while, as over a real line, one answer overtaking another. The while goes by
+   * the order's name, what is sent and how often it was sent — by nothing a busy machine changes: a test hears its answers
+   * in the same order each time it runs.
+   * @param {string} what
+   */
+  const turnsOf = (what) => {
+    const nth = (sent.get(what) ?? 0) + 1;
+    sent.set(what, nth);
+    const drawn = createHash('sha1').update(`${order} ${what} ${nth}`).digest().readUInt16BE();
+    return 1 + (drawn % turnsAtMost);
   };
   /** Until an answer is let through: at once, unless a test holds it back. @param {string} request */
   const letThrough = async (request) => {
@@ -142,7 +160,7 @@ export function createMemoryLine({ reply, onConnected, settled }) {
           constructor(address) {
             super(address);
             streams.add(this);
-            void onItsWay().then(() => connect(this));
+            void onItsWay(turnsOf(this.url.pathname)).then(() => connect(this));
           }
         },
         /** @param {string} address @param {RequestInit} [init] */
@@ -162,7 +180,9 @@ export function createMemoryLine({ reply, onConnected, settled }) {
           if (!isTaken) return new Response('Forbidden: request did not come from the viewer page', { status: 403 });
           const { json, status } = answerTo(one);
           await letThrough(one.request);
+          await onItsWay(turnsOf(one.request));
           if (page !== pages) return new Promise(() => undefined);
+          if (!isInReach) throw new TypeError('Failed to fetch');
           const headers = { 'X-Viewer-Build': build };
           if (one.request === 'GET /') return new Response(html, { headers });
           return json === undefined ? new Response('Not found', { status: 404, headers }) : Response.json(json, { status, headers });

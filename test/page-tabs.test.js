@@ -142,10 +142,10 @@ test('An agent is restarted from the page once a second press confirms it', asyn
 });
 
 test('A tab with nothing running in it goes on with the conversation that ran there last', async (t) => {
-  const page = await openPage(t, knows, { at: '#/pane/w1:p1' });
+  const page = await openPage(t, knows, { at: '#/pane/w1:p2' });
   // its agent gone with a restart of the computer, herdr bringing the tab back
   await page.viewer.tab('tests', { session: undefined, agent: undefined, status: 'unknown' });
-  await page.reload();
+  await page.press('tests', { in: '.herdr-tab-bar' });
   const terminal = page.title();
 
   await page.press('Claude Code resumes “Fix the flaky checkout test”, the conversation that ran here last');
