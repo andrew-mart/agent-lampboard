@@ -16,6 +16,7 @@ window.Element.prototype.scrollIntoView = noScroll;
 const { createFilePanel } = await import('../public/view/file-panel.js');
 const { icon } = await import('../public/view/icons.js');
 const { lookUpName } = await import('../public/model/name-lookup.js');
+const { nameAt } = await import('../public/model/code-name.js');
 // file-views, which the panel asks for the first time it shows a file, loaded here once: in the tests as in the page, a
 // file shown is drawn a moment after it is opened
 await import('file-views');
@@ -49,19 +50,38 @@ function keptInMemory() {
 }
 
 /**
- * The panel as app.js creates it, in a page of its own; a file's project is D:/dev/shop, its search finding these lines.
- * @param {EditorOpener} [editor]
- * @param {readonly Match[]} [lines]
- * @param {Promise<import('../public/view/file-panel.js').OpenInVsCode | undefined>} [vscode] - none: the viewer runs no
- *   VS Code
- * @param {import('../public/view/file-panel.js').FileManager} [fileManager] - the browser elsewhere by default
- * @param {() => void} [onDocs] - its documents changed, or it was opened or put away
- * @param {{ kept: import('../public/view/file-panel.js').KeptDocs, openKeptNote: (id: string, session: string) => void }} [keeping]
- *   - where the documents put away are kept — by default a store of this panel's own — and how a note kept is opened
- * @param {import('../public/view/pin-button.js').PinFiles} [pins] - the files pinned beside the open session: by default
- *   no session open, nothing to pin a file beside
+ * What a test gives the panel of its page; what it does not give is not there.
+ * @typedef {object} PanelPage
+ * @property {EditorOpener} editor - the editor of the viewer's computer
+ * @property {readonly Match[]} lines - the lines the project's search finds a name among
+ * @property {Promise<import('../public/view/file-panel.js').OpenInVsCode | undefined>} vscode - VS Code run by the viewer
+ * @property {import('../public/view/file-panel.js').FileManager} fileManager - the computer's; the browser is elsewhere
+ * @property {() => void} onDocs - its documents changed, or it was opened or put away
+ * @property {import('../public/view/file-panel.js').KeptDocs} kept - where the documents put away are kept: by default a
+ *   store of this panel's own
+ * @property {(id: string, session: string) => void} openKeptNote - a note kept, opened by the page
+ * @property {import('../public/view/pin-button.js').PinFiles} pins - the files pinned beside the open session: by default
+ *   no session is open to pin a file beside
+ * @property {import('../public/view/file-editor.js').MakeEditor} markdownEditor - the notes' editor over a markdown file
  */
-function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undefined), fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined }, onDocs = () => undefined, keeping = { kept: keptInMemory(), openKeptNote: () => undefined }, pins = { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined }) {
+
+/**
+ * The panel as app.js creates it, in a page of its own; a file's project is D:/dev/shop.
+ * @param {Partial<PanelPage>} [page]
+ */
+function filePanel({
+  editor = noEditor,
+  lines = [],
+  vscode = Promise.resolve(undefined),
+  fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined },
+  onDocs = () => undefined,
+  kept = keptInMemory(),
+  openKeptNote = () => undefined,
+  pins = { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined },
+  markdownEditor = async () => {
+    throw new Error('this test gives no editor for a markdown file');
+  },
+} = {}) {
   /** @param {import('../public/model/project.js').SearchQuery} query @returns {Promise<import('../public/model/project.js').SearchFound>} */
   const searched = async (query) => ({ ok: true, root: 'D:/dev/shop', matches: lines.filter((line) => line.text.includes(query.text)), more: false });
   const layout = window.document.createElement('main');
@@ -71,13 +91,10 @@ function filePanel(editor = noEditor, lines = [], vscode = Promise.resolve(undef
   window.document.body.append(layout);
   const files = createFilePanel({
     onDocs,
-    // no markdown file is edited in these
-    markdownEditor: async () => {
-      throw new Error('no markdown file is edited in these tests');
-    },
+    markdownEditor,
     notesEngine: { title: () => 'Edit notes as blocks, as Notion does (Milkdown)', switch: () => undefined },
-    keptDocs: keeping.kept,
-    openKeptNote: keeping.openKeptNote,
+    keptDocs: kept,
+    openKeptNote,
     panel,
     layout,
     editor,
@@ -180,7 +197,7 @@ test('filePanel_Should_OpenFileInEditorAtItsLine_OnViewersComputerOnly', async (
       return { ok: true };
     },
   });
-  const panels = [filePanel(editor('same', 'same')), filePanel(editor('elsewhere', 'elsewhere')), filePanel(editor('unknown', 'elsewhere')), filePanel(editor('unknown', 'same'))];
+  const panels = [editor('same', 'same'), editor('elsewhere', 'elsewhere'), editor('unknown', 'elsewhere'), editor('unknown', 'same')].map((one) => filePanel({ editor: one }));
   for (const { files } of panels) files.open({ path: 'D:/dev/x/App.cs', line: 21, endLine: undefined });
   const settle = () => new Promise((done) => setTimeout(done, 10));
   /** @param {HTMLElement} panel */
@@ -207,11 +224,13 @@ test('filePanel_Should_TellHowToLetPageIn_When_BrowserKeepsItFromThisComputersAp
   /** @type {(string | number)[][]} */
   const opened = [];
   const { panel, files } = filePanel({
-    reach: async () => 'unknown',
-    check: async () => checks.shift() ?? 'none',
-    open: async (path, line) => {
-      opened.push([path, line]);
-      return { ok: true };
+    editor: {
+      reach: async () => 'unknown',
+      check: async () => checks.shift() ?? 'none',
+      open: async (path, line) => {
+        opened.push([path, line]);
+        return { ok: true };
+      },
     },
   });
   files.open({ path: 'D:/dev/x/App.cs', line: 21, endLine: undefined });
@@ -239,8 +258,8 @@ test('filePanel_Should_ShowFileInItsFolder_FromBrowserOnViewersComputer', async 
   const shown = [];
   /** @param {import('../public/model/machine.js').EditorReach} place @returns {import('../public/view/file-panel.js').FileManager} */
   const at = (place) => ({ places: { known: async () => place, find: async () => place }, show: (path) => void shown.push(path) });
-  const here = filePanel(noEditor, [], undefined, at('same'));
-  const away = filePanel(noEditor, [], undefined, at('elsewhere'));
+  const here = filePanel({ fileManager: at('same') });
+  const away = filePanel({ fileManager: at('elsewhere') });
   for (const { files } of [here, away]) files.open({ path: 'D:/dev/x/App.cs', line: 21, endLine: undefined });
   await settled();
   /** @param {HTMLElement} panel */
@@ -263,8 +282,8 @@ test('filePanel_Should_ShowFileInItsFolder_FromBrowserOnViewersComputer', async 
 test('filePanel_Should_OpenFileInVsCodeAtItsLine_When_ViewerRunsIt', async () => {
   /** @type {(string | number | undefined)[][]} */
   const opened = [];
-  const withVsCode = filePanel(noEditor, [], Promise.resolve((path, line) => void opened.push([path, line])));
-  const without = filePanel(noEditor, [], Promise.resolve(undefined));
+  const withVsCode = filePanel({ vscode: Promise.resolve((path, line) => void opened.push([path, line])) });
+  const without = filePanel();
   for (const { files } of [withVsCode, without]) files.open({ path: 'D:/dev/x/App.cs', line: 21, endLine: undefined });
   await settled();
   /** @param {HTMLElement} panel */
@@ -289,7 +308,7 @@ function serveTexts(texts) {
   globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
     const path = new URL(String(address), 'http://localhost/').searchParams.get('path') ?? '';
     const content = texts[path];
-    return new Response(JSON.stringify(content === undefined ? { ok: false, error: 'not-found' } : { ok: true, content }));
+    return new Response(JSON.stringify(content === undefined ? { ok: false, error: 'not-found' } : { ok: true, content, version: 'v1' }));
   };
 }
 const settled = () => new Promise((done) => setTimeout(done, 10));
@@ -937,7 +956,7 @@ const shopLines = Object.entries(shopFiles).flatMap(([path, text]) => text.split
  */
 async function codeShown(t, { path = 'D:/dev/shop/src/app.ts', lines = shopLines } = {}) {
   serveTexts(shopFiles);
-  const { panel, files, open } = filePanel(noEditor, lines);
+  const { panel, files, open } = filePanel({ lines });
   open(path);
   await settled();
   t.after(() => {
@@ -1349,13 +1368,15 @@ test('filePanel_Should_ShowFolderLinkedAsItsFiles', async () => {
 test('filePanel_Should_PinFolderShownAsItsFiles', async () => {
   /** @type {string[][]} */
   const pinned = [];
-  const { panel, files } = filePanel(undefined, undefined, undefined, undefined, undefined, undefined, {
-    scopesOf: () => [],
-    pin: async (path, scope) => {
-      pinned.push([path, scope]);
-      return 'pinned';
+  const { panel, files } = filePanel({
+    pins: {
+      scopesOf: () => [],
+      pin: async (path, scope) => {
+        pinned.push([path, scope]);
+        return 'pinned';
+      },
+      unpin: () => undefined,
     },
-    unpin: () => undefined,
   });
 
   files.showFolder('D:/dev/x/');
@@ -1376,13 +1397,15 @@ test('filePanel_Should_PinFolderShownAsItsFiles', async () => {
 test('filePanel_Should_PinFolderChosenInTree', async () => {
   /** @type {string[][]} */
   const pinned = [];
-  const { panel, files } = filePanel(undefined, undefined, undefined, undefined, undefined, undefined, {
-    scopesOf: () => [],
-    pin: async (path, scope) => {
-      pinned.push([path, scope]);
-      return 'pinned';
+  const { panel, files } = filePanel({
+    pins: {
+      scopesOf: () => [],
+      pin: async (path, scope) => {
+        pinned.push([path, scope]);
+        return 'pinned';
+      },
+      unpin: () => undefined,
     },
-    unpin: () => undefined,
   });
   files.showProject({
     root: 'D:/dev/shop',
@@ -1417,7 +1440,7 @@ test('filePanel_Should_PinFolderChosenInTree', async () => {
 test('filePanel_Should_KeepDocumentsShown_LatestFirst_UntilClosedForGood', async () => {
   /** @type {string[]} */
   const told = [];
-  const { panel, files } = filePanel(undefined, [], undefined, undefined, () => void told.push('docs'));
+  const { panel, files } = filePanel({ onDocs: () => void told.push('docs') });
   const shown = window.document.createElement('div');
   const note = { id: 'n3', session: 'a1c2a10b-1111-4222-8333-000000000001', element: shown, actions: window.document.createElement('span'), name: () => 'Plan for the week', reload: async () => undefined, summary: () => 'Written 27 Oct 2026, 09:05' };
   const docs = () => files.docs().map((doc) => `${doc.kind} ${doc.name}`);
@@ -1451,14 +1474,14 @@ test('filePanel_Should_KeepDocumentsShown_LatestFirst_UntilClosedForGood', async
 // it was opened from; one closed for good is kept no longer
 test('filePanel_Should_KeepDocumentsPutAway_OverReload_FileOpenedAgain_NoteByThePage', async () => {
   const kept = keptInMemory();
-  const before = filePanel(undefined, [], undefined, undefined, undefined, { kept, openKeptNote: () => undefined });
+  const before = filePanel({ kept });
   before.files.open({ path: 'D:/dev/shop/src/limits.ts', line: 42, endLine: undefined });
   before.files.showNote({ id: 'n3', session: 'a1c2a10b-1111-4222-8333-000000000001', element: window.document.createElement('div'), actions: window.document.createElement('span'), name: () => 'Plan for the week', reload: async () => undefined, summary: () => undefined });
   before.files.close();
   /** @type {string[][]} */
   const notesOpened = [];
 
-  const after = filePanel(undefined, [], undefined, undefined, undefined, { kept, openKeptNote: (id, session) => void notesOpened.push([id, session]) });
+  const after = filePanel({ kept, openKeptNote: (id, session) => void notesOpened.push([id, session]) });
   /** @param {ReturnType<typeof filePanel>} one */
   const docs = (one) => one.files.docs().map((doc) => `${doc.kind} ${doc.name}`);
   const restored = docs(after);
@@ -1468,7 +1491,7 @@ test('filePanel_Should_KeepDocumentsPutAway_OverReload_FileOpenedAgain_NoteByThe
   after.files.forgetDoc(after.files.docs().find((doc) => doc.kind === 'note')?.key ?? '');
 
   assert.deepEqual(
-    { restored, notesOpened, fileShown, keptAfterClosing: docs(filePanel(undefined, [], undefined, undefined, undefined, { kept, openKeptNote: () => undefined })) },
+    { restored, notesOpened, fileShown, keptAfterClosing: docs(filePanel({ kept })) },
     { restored: ['note Plan for the week', 'file limits.ts'], notesOpened: [['n3', 'a1c2a10b-1111-4222-8333-000000000001']], fileShown: 'D:/dev/shop/src/limits.ts', keptAfterClosing: ['file limits.ts'] },
   );
 });
@@ -1972,8 +1995,8 @@ test('filePanel_Should_RestoreViewModeAndScroll_When_GoingBackToDocument', async
 test('Putting a file away keeps its reading position and source view in the dock across a reload', async () => {
   const path = 'D:/dev/x/notes.md';
   serveTexts({ [path]: '# Notes\n\nA long document\n' });
-  const keeping = { kept: keptInMemory(), openKeptNote: () => undefined };
-  const before = filePanel(undefined, [], undefined, undefined, undefined, keeping);
+  const kept = keptInMemory();
+  const before = filePanel({ kept });
   before.open(path);
   await settled();
   before.panel.querySelector('.panel-view-toggle')?.dispatchEvent(new window.MouseEvent('click'));
@@ -1984,7 +2007,7 @@ test('Putting a file away keeps its reading position and source view in the dock
   before.panel.querySelector('.panel-put-away')?.dispatchEvent(new window.MouseEvent('click'));
   assert.equal(before.panel.hidden, true);
 
-  const after = filePanel(undefined, [], undefined, undefined, undefined, keeping);
+  const after = filePanel({ kept });
   assert.ok(after.files.reopen());
   await settled();
   const restored = after.panel.querySelector('.panel-body');
@@ -2131,7 +2154,7 @@ test('A list gone back to is what the panel shows, the file opened from it put a
   serveTexts({ 'D:/dev/shop/README.md': '# Shop\n' });
   /** @type {(string | undefined)[]} */
   const told = [];
-  const shown = filePanel(undefined, [], undefined, undefined, () => void told.push(shown.files?.shownDoc()));
+  const shown = filePanel({ onDocs: () => void told.push(shown.files?.shownDoc()) });
   const { panel, files } = shown;
   files.showProject(shop);
   await settled();
@@ -2305,4 +2328,131 @@ test('Over a list the head has none of the buttons of the file shown before it',
   }
 
   assert.deepEqual(overList, [['Reload'], ['Reload'], ['Reload']]);
+});
+
+test("A file opened from the feed comes beside the project's files in place of the one there, Back leading to them alone", async () => {
+  serveTexts({ 'D:/dev/shop/README.md': '# Shop\n', 'D:/dev/shop/arch.md': '# Architecture\n', 'D:/dev/x/other.md': '# Other\n' });
+  const shown = filePanel();
+  shown.files.showProject(shop);
+  await settled();
+  await press(shown.panel, '.project-entry');
+  shown.files.follow(at('D:/dev/shop/arch.md'));
+  await settled();
+
+  shown.open('D:/dev/x/other.md');
+  await settled();
+  const { title, back, beside } = standing(shown);
+
+  assert.deepEqual({ title, back, beside }, { title: 'other.md', back: '← Files', beside: true });
+});
+
+test('↻ reads again what is shown, a list or a file', async () => {
+  const path = 'D:/dev/x/build.log';
+  const texts = { [path]: 'first run' };
+  serveTexts(texts);
+  const { panel, files, open } = filePanel();
+  const list = { read: 0 };
+  files.showHistory({ element: window.document.createElement('div'), reload: async () => void list.read++, summary: () => undefined });
+  await settled();
+  const opened = list.read;
+
+  await press(panel, '.panel-reload');
+  open(path);
+  await settled();
+  texts[path] = 'second run';
+  await press(panel, '.panel-reload');
+
+  assert.deepEqual({ opened, again: list.read, file: panel.querySelector('.fv-code code')?.textContent }, { opened: 1, again: 2, file: 'second run' });
+});
+
+test('A name found only once the reader went on to another file leaves them there', async (t) => {
+  t.after(() => void (languageServer.says = { ok: false, error: 'no-server' }));
+  const page = await codeShown(t);
+  /** @type {(says: unknown) => void} */
+  let answer = () => undefined;
+  languageServer.says = new Promise((resolve) => {
+    answer = resolve;
+  });
+  page.mouse('click', 'allow', 4, { ctrlKey: true });
+  page.files.open(at('D:/dev/shop/src/limits.ts'));
+  await settled();
+
+  answer({ ok: false, error: 'no-server' });
+  await settled();
+
+  assert.deepEqual(page.shown(), { title: 'limits.ts', back: undefined });
+});
+
+/** The notes' editor over a markdown file, its cursor on a word of the text. @param {string} word */
+function editorAt(word) {
+  /** The lines the text was opened at, in turn. @type {(number | undefined)[]} */
+  const openedAt = [];
+  const keys = { look: (/** @type {import('../public/model/name-lookup.js').NameIntent} */ _intent) => {} };
+  /** @type {import('../public/view/file-editor.js').MakeEditor} */
+  const make = async (_host, { text, line, onLook }) => {
+    openedAt.push(line);
+    keys.look = onLook;
+    const nothing = () => undefined;
+    return { tools: 'code', text: () => text, replace: nothing, nameAtCursor: () => nameAt(text, text.indexOf(word)), search: nothing, undo: nothing, redo: nothing, focus: nothing, dispose: nothing };
+  };
+  return { make, openedAt, keys };
+}
+
+// From the text being edited a name is gone from as from the code shown: Back leads into the text again, at the name,
+// though the file was opened at another line
+test('Back from a name gone from in a text being edited leads into the text again, at the name', async () => {
+  serveTexts({ ...shopFiles, 'D:/dev/shop/notes.md': '# Limits\n\nWhat may pass:\nsee allow in the code\n' });
+  const editor = editorAt('allow');
+  const shown = filePanel({ lines: shopLines, markdownEditor: editor.make });
+  shown.files.open(at('D:/dev/shop/notes.md', 2));
+  await settled();
+  await press(shown.panel, '.panel-edit');
+
+  editor.keys.look('definition');
+  await settled();
+  const gone = standing(shown);
+  await press(shown.panel, '.panel-back');
+
+  assert.deepEqual(
+    { gone: [gone.title, gone.back], back: standing(shown).title, edited: shown.panel.querySelector('.panel-body .code-edit') !== null, openedAt: editor.openedAt },
+    { gone: ['limits.ts', '← notes.md'], back: 'notes.md', edited: true, openedAt: [2, 4] },
+  );
+});
+
+test('✎ gives the text to edit in place of the file, with no ↻ and no other view of it, and pressed again shows the file', async () => {
+  serveTexts({ 'D:/dev/shop/notes.md': '# Limits\n' });
+  const { panel, open } = filePanel({ markdownEditor: editorAt('Limits').make });
+  open('D:/dev/shop/notes.md');
+  await settled();
+  const now = () => ({
+    edited: panel.querySelector('.panel-body .code-edit') !== null,
+    drawn: panel.querySelector('.panel-body .fv-markdown') !== null,
+    offered: ['.panel-reload', '.panel-view-toggle', '.panel-copy'].filter((selector) => !panel.querySelector(selector)?.hasAttribute('hidden')),
+  });
+  const before = now();
+
+  await press(panel, '.panel-edit');
+  const editing = now();
+  await press(panel, '.panel-edit');
+
+  const drawn = { edited: false, drawn: true, offered: ['.panel-reload', '.panel-view-toggle', '.panel-copy'] };
+  assert.deepEqual({ before, editing, after: now() }, { before: drawn, editing: { edited: true, drawn: false, offered: ['.panel-copy'] }, after: drawn });
+});
+
+// A link to the very file shown leads nowhere further; a name does, down the same file: Back leads up to where it was
+test('A name defined at the line its file was opened at leads there, and Back to where the name was', async (t) => {
+  const path = 'D:/dev/shop/src/rates.ts';
+  const text = 'export function rate() {\n  return 10;\n}\n\nexport const twice = () => rate() * 2;\n';
+  const page = await codeShown(t, { lines: text.split('\n').map((line, index) => ({ path, line: index + 1, column: 1, text: line })) });
+  serveTexts({ [path]: text });
+  page.files.open(at(path, 1));
+  await settled();
+  bodyOf(page.panel).scrollTop = 400;
+
+  page.mouse('click', 'rate', 5, { ctrlKey: true });
+  await settled();
+  const gone = page.shown();
+  await page.goBack();
+
+  assert.deepEqual({ gone, back: page.shown(), scrollTop: bodyOf(page.panel).scrollTop }, { gone: { title: 'rates.ts line 1', back: '← rates.ts' }, back: { title: 'rates.ts line 1', back: undefined }, scrollTop: 400 });
 });
