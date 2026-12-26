@@ -105,10 +105,15 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
     if (!popup.hidden) openPopup({ closesOn: 'press' });
   };
 
-  /** The bar follows herdr again: drawn anew only for what changed meanwhile. */
-  const goOn = () => {
+  /**
+   * The bar follows herdr again: drawn anew only for what changed meanwhile. What was pressed as something closed may be in
+   * it, and has its click first: the bar drawn anew has it no more.
+   * @param {import('./overlays.js').ClosedBy} [by]
+   */
+  const goOn = (by) => {
     busy = false;
-    bar.refresh();
+    if (by === 'press') window.setTimeout(bar.refresh);
+    else bar.refresh();
   };
   /** The bar drawn anew whatever herdr has now: what took the place of the popup's buttons has ended. */
   const redraw = () => {
@@ -245,13 +250,13 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
         if (target !== undefined) open(target);
       },
       onRefused: () => {
-        overlays.open(asking, { closesOn: 'press' });
+        overlays.open(asking, { closesOn: 'click' });
         question.classList.add('failed');
         question.textContent = 'herdr did not close the tab.';
       },
     }, overlays);
     // the tab kept, the Close item is back in its place, the menu still open
-    overlays.open(asking, { insteadOf: item, onClose: goOn, openerAnew: () => popup.querySelector('.herdr-tab-close') });
+    overlays.open(asking, { insteadOf: item, closesOn: 'click', onClose: goOn, openerAnew: () => popup.querySelector('.herdr-tab-close') });
     yes.focus();
   };
 
@@ -286,6 +291,7 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
    * @param {import('../model/herdr.js').HerdrTab} tab
    */
   const startPickingIcon = (button, workspace, tab) => {
+    if (busy) return;
     busy = true;
     const naming = tabNaming(workspace, tab);
     openIconPalette({

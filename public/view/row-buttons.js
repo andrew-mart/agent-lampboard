@@ -122,7 +122,8 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
     });
     const pick = h('div', { className: 'herdr-group-pick' }, [...groups().map((name) => choice(name, name)), ...(now === undefined ? [] : [choice('No group', undefined)]), box, failed]);
     dressed.after(pick);
-    overlays.open(pick, { onClose: drawAnew });
+    const list = dressed.parentElement;
+    overlays.open(pick, { onClose: drawAnew, openerAnew: () => list?.querySelector('.selected') });
     box.focus();
   };
 

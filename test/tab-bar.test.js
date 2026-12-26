@@ -177,6 +177,29 @@ for (const { what, ask, told } of [
   });
 }
 
+// The bar stands still while something is asked in it, and herdr nearly always has news by the time it is answered. Another
+// button of the menu pressed instead does what it is for all the same
+for (const [over, asked, items] of /** @type {readonly [string, readonly string[], Record<string, string>][]} */ ([
+  ['the question whether to close it', ['.herdr-tab-close'], { Rename: '.herdr-tab-name', 'New tab beside': '.herdr-tab-new-name', Icon: '.herdr-icon-palette', Duplicate: '.herdr-tab-failed' }],
+  ['the question once herdr did not close it', ['.herdr-tab-close', '.herdr-tab-confirm-close'], { Rename: '.herdr-tab-name' }],
+  ['its icons', ['.herdr-tab-icon-pick'], { Rename: '.herdr-tab-name', Duplicate: '.herdr-tab-failed' }],
+])) {
+  for (const [item, shows] of Object.entries(items)) {
+    test(`${item} pressed in a tab's menu over ${over} does what it is for, though herdr has news`, async () => {
+      const { bar } = barAboveSession('s3', web, { replies: { closeTab: failed, duplicateTab: () => settled().then(() => failed) } });
+      const button = () => [...bar.element.querySelectorAll('.herdr-tab-item')].find((one) => one.querySelector('.herdr-tab-item-name')?.textContent === item);
+      for (const selector of ['.herdr-chip.selected', ...asked]) page.press(bar.element.querySelector(selector));
+      await settled();
+      bar.render({ herdr: true, workspaces: [{ ...web, label: 'shop' }] }, { kind: 'session', id: 's3' }, new Map());
+
+      await page.pressByHand(button());
+      await settled();
+
+      assert.deepEqual({ menu: shownIn(bar.element, '.herdr-tab-actions'), itsOwn: shownIn(window.document, shows) }, { menu: true, itsOwn: true });
+    });
+  }
+}
+
 // The open tab's buttons open a new tab beside it too, right after the one that duplicates it: the new tab's form in
 // the popup in their place, as the strip's "+" opens it — Enter starts Claude Code beside the open tab
 test('tabBar_Should_OpenNewTabForm_FromOpenTabsButtons_BesideDuplicate', async () => {
@@ -681,7 +704,7 @@ test('tabBar_Should_PickWorkspacesIcon_FromItsIconAtTheHeadOfItsTabs', async () 
 
   click('.herdr-chip-icon');
   const opened = window.document.querySelector('.herdr-icon-palette') !== null;
-  window.document.body.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
+  page.press(window.document.body);
   const away = window.document.querySelector('.herdr-icon-palette') === null;
   click('.herdr-chip-icon');
   window.document.querySelector('.herdr-icon-at-hand > button')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
@@ -912,7 +935,8 @@ test("A press on the bar's icon of the workspace leaves a tab's name and opens n
   assert.deepEqual({ naming, left, leftToPage, pressedAgain: openOfHerdrs() }, { naming: 1, left: 0, leftToPage: 1, pressedAgain: 1 });
 });
 
-// The icons opened from the open tab's buttons go first too, the buttons staying as they were
+// The icons opened from the open tab's buttons go first too, the buttons staying as they were: one Escape for them, though
+// their button was pressed twice
 test("Escape closes the icons opened from a tab's buttons and leaves the buttons", () => {
   const { bar, asked } = barAboveSession('s3');
   const icons = () => shownIn(window.document, '.herdr-icon-palette');
@@ -920,6 +944,7 @@ test("Escape closes the icons opened from a tab's buttons and leaves the buttons
   const item = () => bar.element.querySelector('.herdr-tab-icon-pick');
 
   page.press(bar.element.querySelector('.herdr-chip.selected'));
+  page.press(item());
   page.press(item());
   const opened = now();
   const first = escapes(1, now);
@@ -983,16 +1008,25 @@ test('The question whether to close a tab, left on its way to herdr, is not come
 });
 
 // The bar stands still while something in it is being picked or asked, and follows herdr again once that is over
-test("The bar follows herdr again once a tab's icons are put away", () => {
-  const { bar, click } = barAboveSession('s3');
-  click('.herdr-chip.selected');
-  click('.herdr-tab-icon-pick');
+for (const [what, by, item, leave] of /** @type {const} */ ([
+  ["a tab's icons", 'Escape', '.herdr-tab-icon-pick', () => void page.escape()],
+  ["a tab's icons", 'a press elsewhere', '.herdr-tab-icon-pick', () => page.press(window.document.body)],
+  ['the question whether to close a tab', 'a press elsewhere', '.herdr-tab-close', () => page.press(window.document.body)],
+])) {
+  test(`The bar follows herdr again once ${what} went by ${by}`, async () => {
+    const { bar, click } = barAboveSession('s3');
+    const tabs = () => bar.element.querySelectorAll('.herdr-chip').length;
+    click('.herdr-chip.selected');
+    click(item);
 
-  page.escape();
-  bar.render({ herdr: true, workspaces: [{ ...web, tabs: web.tabs.slice(1) }] }, { kind: 'session', id: 's3' }, new Map());
+    bar.render({ herdr: true, workspaces: [{ ...web, tabs: web.tabs.slice(1) }] }, { kind: 'session', id: 's3' }, new Map());
+    const meanwhile = tabs();
+    leave();
+    await settled();
 
-  assert.equal(bar.element.querySelectorAll('.herdr-chip').length, 2);
-});
+    assert.deepEqual({ meanwhile, after: tabs() }, { meanwhile: 3, after: 2 });
+  });
+}
 
 test("What herdr did not do for one tab is not told in another tab's menu", async () => {
   const { bar, click } = barAboveSession('s3', web, { replies: { setTabLamps: failed } });

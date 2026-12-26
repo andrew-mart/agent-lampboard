@@ -201,7 +201,7 @@ export function createIconPicker(initial, nameBox, { icons, title, lucide }, ove
 
 /**
  * Opens a workspace's or a tab's icons to pick from at what they are opened by, over the page, the keys going to them.
- * @param {{ from: HTMLElement, hue: string, icons: readonly string[], lucide: Lucide | undefined, onChoose: (icon: string | undefined) => void, onAway: () => void }} options
+ * @param {{ from: HTMLElement, hue: string, icons: readonly string[], lucide: Lucide | undefined, onChoose: (icon: string | undefined) => void, onAway: (by: import('./overlays.js').ClosedBy) => void }} options
  *   — hue: the workspace's, Lucide's icons drawn in it as its row has it; icons: the emoji at hand; lucide: Lucide's
  *   icons — a workspace's, the viewer keeping the one picked — or none: a tab's name holds an emoji only; onAway: put
  *   away, nothing picked
@@ -219,8 +219,9 @@ export function openIconPalette({ from, hue, icons, lucide, onChoose, onAway }, 
   palette.element.style.setProperty('--workspace-hue', hue);
   palette.element.tabIndex = -1;
   palette.open(from, {
+    closesOn: 'click',
     onClose: (by) => {
-      if (by !== 'view') onAway();
+      if (by !== 'view') onAway(by);
     },
   });
   palette.element.focus();

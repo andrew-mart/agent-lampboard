@@ -101,7 +101,7 @@ function emojiOf(icon) {
  * @param {import('../model/herdr-commands.js').CarryOut} how.carryOut
  * @param {import('./icon-picker.js').Icons} how.icons
  * @param {() => void} how.onDone - one was picked, and herdr has answered
- * @param {() => void} how.onAway - they are put away, none picked
+ * @param {(by: import('./overlays.js').ClosedBy) => void} how.onAway - they are put away, none picked
  * @param {import('./overlays.js').Overlays} overlays
  */
 export function pickWorkspaceIcon(from, workspace, { carryOut, icons, onDone, onAway }, overlays) {

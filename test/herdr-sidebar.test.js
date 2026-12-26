@@ -712,6 +712,22 @@ test('herdrSidebar_Should_GiveEachLampAtWorkItsOwnTime', () => {
   assert.deepEqual({ distinct: new Set(first).size, again: times(), set: first.every((time) => /^-[\d.]+s [\d.]+s$/.test(time)) }, { distinct: 3, again: first, set: true });
 });
 
+// The lists stand still while the icons are open, and herdr's news wait: another row pressed is a link all the same
+test("Another row pressed over a workspace's icons leads to its session or terminal, though herdr has news", () => {
+  const { element, sidebar } = changingSidebar();
+  const draw = (/** @type {string} */ label) => sidebar.render({ herdr: true, workspaces: [{ ...webWithIcon, label }] }, { kind: 'session', id: 's1' }, '', new Map());
+  /** @type {string | null | undefined} */
+  let ledTo;
+  draw('web');
+  page.press(element.querySelector('.herdr-workspace.selected .workspace-icon'));
+  draw('shop');
+  window.document.addEventListener('click', ({ target }) => void (ledTo = target instanceof window.Element ? target.closest('a')?.getAttribute('href') : undefined), { once: true });
+
+  page.press(element.querySelector('.herdr-tab:not(.selected)'));
+
+  assert.deepEqual({ ledTo, icons: shownIn(window.document, '.herdr-icon-palette'), workspace: element.querySelector('.herdr-name')?.textContent }, { ledTo: '#/pane/w2:p2', icons: false, workspace: 'shop' });
+});
+
 // A workspace's icon from Lucide is drawn from Lucide's sprite, in its colour
 test('herdrSidebar_Should_DrawWorkspacesLucideIcon_InItsColour', () => {
   const element = window.document.createElement('div');
@@ -964,6 +980,28 @@ test('A workspace is put in a group from its row, in one there is, in a new one 
   assert.equal(element.querySelector('.herdr-group-pick'), null);
   assert.deepEqual(asked, [['groupWorkspace', { workspace: 'api', group: 'Home' }], ['groupWorkspace', { workspace: 'api', group: null }], ['groupWorkspace', { workspace: 'api', group: 'Side projects' }]]);
 });
+
+// The groups go with the row's buttons once one is picked, and the focus was on one of them: it goes to the row. A press among
+// them is no press elsewhere
+for (const [how, put] of /** @type {readonly [string, (sidebar: ReturnType<typeof groupedSidebar>) => unknown][]} */ ([
+  ['picked', ({ element }) => page.press(element.querySelector('.herdr-group-choice'))],
+  ['named in the box pressed', ({ element, type }) => {
+    page.press(element.querySelector('.herdr-group-new'));
+    return type('.herdr-group-new', 'Side projects', 'Enter');
+  }],
+])) {
+  test(`The focus goes to a workspace's row once its group is ${how}`, async () => {
+    const sidebar = groupedSidebar();
+    sidebar.draw('api:p1');
+    for (const selector of ['.herdr-workspace.selected', '.herdr-row-group']) page.press(sidebar.element.querySelector(selector));
+
+    await put(sidebar);
+    await settled();
+
+    const row = sidebar.element.querySelector('.herdr-workspace.selected');
+    assert.deepEqual({ groups: sidebar.element.querySelector('.herdr-group-pick'), focus: row !== null && window.document.activeElement === row }, { groups: null, focus: true });
+  });
+}
 
 test("A group's name pressed is renamed in place", async () => {
   const { element, asked, names, type } = groupedSidebar();

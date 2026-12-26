@@ -7930,8 +7930,8 @@ table.diff tr.gap td {
   padding-left: 40px;
 }
 
-/* a note's buttons over the card's corner on hover — always there on a touch screen; unseen, they take no click: it goes
-   to the note under them */
+/* a note's buttons over the card's corner on hover — always there on a touch screen, and as they ask whether to remove the
+   note; unseen, they take no click: it goes to the note under them */
 .note-actions {
   position: absolute;
   top: 3px;
@@ -7957,7 +7957,8 @@ table.diff tr.gap td {
 }
 
 .note:hover .note-actions,
-.note-actions:focus-within {
+.note-actions:focus-within,
+.note-actions:has(.note-confirm-remove) {
   opacity: 1;
   pointer-events: auto;
 }

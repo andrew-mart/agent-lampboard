@@ -159,23 +159,23 @@ test('notesView_Should_RemoveNote_OnlyOnceConfirmed', () => {
   );
 });
 
-// Escape keeps the note, wherever the focus is, and its buttons are back; the page has nothing left to do, the agent at
-// work goes on. A press elsewhere answers nothing
-test('Escape keeps a note asked about and leaves the page as it is', () => {
+// A press elsewhere keeps the note, and so does Escape, wherever the focus is: its buttons are back, the page has nothing left
+// to do, the agent at work goes on
+test('A press elsewhere or Escape keeps a note asked about and leaves the page as it is', () => {
   const { asked, element } = notesShown();
-  const isAsked = () => window.document.querySelector('.note-confirm-remove') !== null;
+  /** @param {() => unknown} leave */
+  const isAskedAfter = (leave) => {
+    page.press(element('.note-remove'));
+    leave();
+    return window.document.querySelector('.note-confirm-remove') !== null;
+  };
 
-  page.press(element('.note-remove'));
-  page.press(window.document.body);
-  const pressedElsewhere = isAsked();
-  page.escape(window.document.body);
-  const onPage = isAsked();
-  page.press(element('.note-remove'));
-  page.escape();
+  const elsewhere = [isAskedAfter(() => page.press(window.document.body)), isAskedAfter(() => page.escape(window.document.body))];
+  const inIt = isAskedAfter(() => page.escape());
 
   assert.deepEqual(
-    { pressedElsewhere, onPage, onIt: isAsked(), focus: window.document.activeElement === element('.note-remove'), agentStopped: page.agentStopped(), asked },
-    { pressedElsewhere: true, onPage: false, onIt: false, focus: true, agentStopped: 0, asked: [] },
+    { elsewhere, inIt, focus: window.document.activeElement === element('.note-remove'), agentStopped: page.agentStopped(), asked },
+    { elsewhere: [false, false], inIt: false, focus: true, agentStopped: 0, asked: [] },
   );
 });
 
