@@ -9,17 +9,15 @@
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { noteName, noteTitle } from '../model/notes.js';
+import { saveAsTyped } from './save-as-typed.js';
 
 /**
  * @typedef {import('../model/notes.js').Note} Note
  * @typedef {import('./notes-view.js').EditorOf} EditorOf
  */
 
-/** How long after the last key a name typed is saved. */
-const saveAfter = 1000;
-
 /**
- * @param {{ toFile: { path: () => string, create: (path: string, content: string, replace: boolean) => Promise<import('../model/notes.js').FileCreated> }, engine: { title: () => string, switch: () => void }, note: () => Note | undefined, edit: (id: string, written: import('./note-editor.js').Written) => void, rename: (id: string, name: string) => void, remove: (id: string) => void, leave: () => void, toDesk: { others: () => readonly import('../model/desks.js').DeskRef[], move: (path: string) => Promise<import('./notes-store.js').NoteMoved> }, editorOf: EditorOf }} source
+ * @param {{ toFile: { path: () => string, create: (path: string, content: string, replace: boolean) => Promise<import('../model/notes.js').FileCreated> }, engine: { title: () => string, switch: () => void }, note: () => Note | undefined, edit: (id: string, written: import('./save-as-typed.js').Written) => void, rename: (id: string, name: string) => void, remove: (id: string) => void, leave: () => void, toDesk: { others: () => readonly import('../model/desks.js').DeskRef[], move: (path: string) => Promise<import('./notes-store.js').NoteMoved> }, editorOf: EditorOf }} source
  *   — toFile: the note saved to a file — path: the one offered, in the session's folder under the note's name; create:
  *   the file written, one there written over only when told to replace it; engine: the notes' editor, as the viewer's setting has it — title: what a press does; switch: the other one, every
  *   note's editor made anew; note: the note as the page has it now, none once it is removed; edit: its new text;
@@ -43,12 +41,14 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   const field = h('input', { className: 'note-panel-name', attrs: { type: 'text', 'aria-label': 'Name — its first line names the note if none', autocomplete: 'off', spellcheck: 'false' } });
   /** The note's first line, which names it while it has no name (noteTitle): its first heading, as a note mostly starts. */
   let firstLine = noteTitle(first.text);
-  /** The name as last saved — empty for none: the field differs from it while a save waits. */
-  let savedName = first.name ?? '';
+  /** The note's own name, empty for none. */
+  const ownName = saveAsTyped(first.name ?? '', ({ text }) => rename(id, text));
+  /** Whether the note may have another name than the field says. */
+  const isNameFree = () => window.document.activeElement !== field && ownName.isSaved();
   /** The field shows the note's name — its first line while it has none — unless it is being typed in. */
   const showName = () => {
-    if (window.document.activeElement === field || waiting !== undefined) return;
-    field.value = savedName === '' ? firstLine : savedName;
+    if (!isNameFree()) return;
+    field.value = ownName.now() === '' ? firstLine : ownName.now();
     field.placeholder = firstLine === '' ? 'Its first line, if no name' : '';
   };
   const editor = editorOf({
@@ -65,31 +65,21 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   const desking = h('div', { className: 'note-desks', attrs: { hidden: '' } });
   element.replaceChildren(field, filing, desking, editor.element);
 
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let waiting;
   showName();
-  const saveName = () => {
-    clearTimeout(waiting);
-    waiting = undefined;
-    // the first line left as it stands, or nothing, is no name of the note's own: the first line goes on naming it
-    const name = field.value.trim() === '' || field.value.trim() === firstLine ? '' : field.value;
-    if (name === savedName) return;
-    savedName = name;
-    rename(id, name);
-  };
   field.addEventListener('input', () => {
-    clearTimeout(waiting);
-    waiting = setTimeout(saveName, saveAfter);
+    // the first line left as it stands, or nothing, is no name of the note's own: the first line goes on naming it
+    const typed = field.value.trim();
+    ownName.typed(typed === firstLine ? '' : typed);
   });
   field.addEventListener('blur', () => {
-    saveName();
+    ownName.saveNow();
     showName();
   });
   field.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter') return;
     // the name given, on to what the note says
     event.preventDefault();
-    saveName();
+    ownName.saveNow();
     editor.focus();
   });
 
@@ -203,7 +193,6 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
       if (removed) return;
       if (now === undefined) {
         removed = true;
-        clearTimeout(waiting);
         editor.dispose();
         actions.replaceChildren();
         element.replaceChildren();
@@ -212,7 +201,7 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
       }
       editor.show(now.text);
       firstLine = noteTitle(now.text);
-      if (window.document.activeElement !== field && waiting === undefined) savedName = now.name ?? '';
+      if (isNameFree()) ownName.cameAs(now.name ?? '');
       showName();
     },
     summary() {

@@ -17,12 +17,12 @@ import { allowDragging } from './drag-order.js';
  * @typedef {import('../model/notes.js').Note} Note
  * @typedef {import('../model/notes.js').NoteShown} NoteShown
  * @typedef {import('./note-editor.js').NoteEditor} NoteEditor
- * @typedef {(note: { text: string, save: (written: import('./note-editor.js').Written) => void }) => NoteEditor} EditorOf — a
+ * @typedef {(note: { text: string, save: (written: import('./save-as-typed.js').Written) => void }) => NoteEditor} EditorOf — a
  *   note's editor, what is typed in it saved by save
  */
 
 /**
- * @param {{ add: () => void, edit: (id: string, written: import('./note-editor.js').Written) => void, remove: (id: string) => void, open: (id: string) => void, setShown: (id: string, shown: NoteShown) => void, showHistory: () => void, move: (id: string, before: string | undefined) => void, editorOf: EditorOf, desk: { label: HTMLElement, panel: HTMLElement } }} actions
+ * @param {{ add: () => void, edit: (id: string, written: import('./save-as-typed.js').Written) => void, remove: (id: string) => void, open: (id: string) => void, setShown: (id: string, shown: NoteShown) => void, showHistory: () => void, move: (id: string, before: string | undefined) => void, editorOf: EditorOf, desk: { label: HTMLElement, panel: HTMLElement } }} actions
  *   — add: a new note, set apart, written elsewhere; a note's new text, a note removed; open: a note set apart shown in
  *   full elsewhere; setShown: a note set apart, or back inline; showHistory: the history of the notes' changes shown
  *   elsewhere; move: a note put before another — none, last; desk: the session's desk's name, for the title, and what

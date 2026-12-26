@@ -55,7 +55,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     /**
      * Words written in a note. If it says something else by the time the viewer hears of them, or is gone, they are a note of
      * their own, shown and named as this one is.
-     * @param {string} id @param {import('./note-editor.js').Written} written
+     * @param {string} id @param {import('./save-as-typed.js').Written} written
      */
     edit(id, { text, over }) {
       const { shown, name } = notes.now().find((note) => note.id === id) ?? { shown: 'inline', name: undefined };

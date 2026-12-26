@@ -115,6 +115,31 @@ test('noteEditor_Should_SaveSecondAfterTypingStops_AndAtOnceWhenLeft', async (t)
   assert.deepEqual({ typing, paused, saved }, { typing: [], paused: ['# Plan\n- one'], saved: ['# Plan\n- one', '# Plan\n- one\n- two'] });
 });
 
+/** Whether the browser asks its user first, the page being closed now. */
+const isAskedBeforeClosing = () => !window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }));
+
+test('The page closed less than a second after the last key, its user is asked, and what is typed is saved meanwhile', async () => {
+  const { saved, type } = editorOver('# Plan');
+  await mounting();
+
+  const untouched = isAskedBeforeClosing();
+  type('# Plan\n- one');
+  const typed = isAskedBeforeClosing();
+
+  assert.deepEqual([untouched, typed, saved, isAskedBeforeClosing()], [false, true, ['# Plan\n- one'], false]);
+});
+
+// A phone's browser ends a page put away without a word to it
+test('The page put out of sight, what is typed is saved at once', async () => {
+  const { saved, type } = editorOver('# Plan');
+  await mounting();
+
+  type('# Plan\n- one');
+  window.document.dispatchEvent(new window.Event('visibilitychange'));
+
+  assert.deepEqual(saved, ['# Plan\n- one']);
+});
+
 // By that the viewer tells whether the note was written on elsewhere meanwhile
 test('What is typed is saved with what it was written over: what was saved last, or shown as the note came again', async () => {
   const { editor, saved, writtenOver, type, leave } = editorOver('# Plan');
