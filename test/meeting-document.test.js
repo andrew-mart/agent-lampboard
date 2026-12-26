@@ -62,14 +62,44 @@ test('A dispatcher routes one exchange to two independent writers. A correction 
 });
 
 test('Two sections are written at a time; as one is done, the one asked for next begins', () => {
-  const { doc, work } = openDocument();
+  const { doc, work, page } = openDocument();
   const begun = () => work.map((job) => job.title);
   say(doc, 1, 'What is open?', [route('Retries', 0), route('Limits', 0), route('Keys', 0), route('Cache', 0)]);
   assert.deepEqual(begun(), ['Retries', 'Limits']);
+  const statuses = new Map(page.map((section) => [section.title, section.status]));
+  assert.deepEqual([...statuses.values()], ['writing', 'writing', 'waiting', 'waiting']);
   work[1]?.finish('30 per minute');
   assert.deepEqual(begun(), ['Retries', 'Limits', 'Keys']);
   work[0]?.fail('Answer timed out.');
   assert.deepEqual(begun(), ['Retries', 'Limits', 'Keys', 'Cache']);
+});
+
+test('A section asked for again while it is written does not hold up the next, and one that waits keeps its place', () => {
+  const { doc, work } = openDocument();
+  say(doc, 1, 'Retries? Limits?', [route('Retries', 0), route('Limits', 0)]);
+  say(doc, 2, 'Only reads. And keys, and a cache?', [route('Retries', 1), route('Keys', 0), route('Cache', 0)]);
+  say(doc, 3, 'Keys for writes.', [route('Keys', 3)]);
+  work[1]?.finish('30 per minute');
+  assert.deepEqual(
+    work.map((job) => job.title),
+    ['Retries', 'Limits', 'Keys'],
+  );
+});
+
+test('A section is asked for by its id, whatever it is called now, or else by its title in any case', () => {
+  const { doc, work } = openDocument();
+  for (const [at, asked] of [route('Retries', 0), route('Retry policy', 1), route('RETRIES', 0)].entries()) {
+    say(doc, at + 1, 'Retries?', [asked]);
+    work[at]?.finish('Reads only.');
+  }
+  assert.deepEqual(
+    work.map((job) => [job.id, job.title]),
+    [
+      [1, 'Retries'],
+      [1, 'Retries'],
+      [1, 'Retries'],
+    ],
+  );
 });
 
 test('A writer is told its own section in full, the others in short, and what was said', () => {
@@ -77,8 +107,10 @@ test('A writer is told its own section in full, the others in short, and what wa
   say(doc, 1, 'Retries? Limits?', [route('Retries', 0), route('Limits', 0)]);
   work[0]?.finish('Reads only.\n<p>Never writes</p>');
   work[1]?.finish('30 per minute, ' + 'and so on, '.repeat(40));
-  const question = { id: 2, question: 'With a key?', history: 'Retries? Limits?', explicit: false, lines: [2], received: 0 };
+  const image = 'data:image/jpeg;base64,AA==';
+  const question = { id: 2, question: 'With a key?', history: 'Retries? Limits?', explicit: false, lines: [2], received: 0, image };
   doc.route(question, JSON.stringify({ routes: [route('Retries', 1)] }), 0);
+  assert.equal(work[2]?.image, image);
   const { related, ...told } = JSON.parse(work[2]?.context ?? '{}');
   assert.deepEqual(told, {
     topicHistory: ['Retries? Limits?'],
@@ -99,16 +131,17 @@ test('What is said for a section that waits already is told its writer in one', 
   const { doc, work } = openDocument(record);
   say(doc, 1, 'Retries?', [route('Retries', 0)]);
   say(doc, 2, 'Only reads.', [route('Retries', 1)]);
-  say(doc, 3, 'Writes with a key.', [route('Retries', 1)]);
+  say(doc, 3, 'Writes with a key.', [{ ...route('Retries', 1), task: 'Say when a write may be retried' }]);
   work[0]?.finish('Retry all');
   assert.equal(work.length, 2);
-  assert.equal(JSON.parse(work[1]?.context ?? '{}').update, 'Only reads.\nWrites with a key.');
+  const { task, update } = JSON.parse(work[1]?.context ?? '{}');
+  assert.deepEqual([task, update], ['Say when a write may be retried', 'Only reads.\nWrites with a key.']);
   const begun = db.events('desk', record.id, 0).filter((event) => event.kind === 'writing');
   assert.deepEqual(
-    begun.map((event) => [event.lines, event.revision]),
+    begun.map((event) => [event.section, event.lines, event.revision]),
     [
-      ['1', 1],
-      ['2,3', 3],
+      [1, '1', 1],
+      [1, '2,3', 3],
     ],
   );
 });
@@ -139,6 +172,14 @@ test('An answer that could not be stored is shown, and said not to be saved', ()
   assert.match(page.at(-1)?.draft ?? '', /not saved/i);
 });
 
+test('A section that cannot be stored is refused, and nothing is thrown', () => {
+  const db = meetingStore(':memory:');
+  const { doc, work } = openDocument(db.begin('desk'));
+  db.close();
+  assert.equal(say(doc, 1, 'Retries?', [route('Retries', 0)]), false);
+  assert.deepEqual(work, []);
+});
+
 test('An answer that comes after a newer revision was asked for elsewhere does not take the place of the text', (t) => {
   const db = meetingStore(':memory:');
   t.after(() => db.close());
@@ -158,7 +199,7 @@ test('Once the meeting is closed nothing more is shown or noted of the sections 
   t.after(() => db.close());
   const record = db.begin('desk', { keepJournal: true });
   const { doc, work, page } = openDocument(record);
-  say(doc, 1, 'What is open?', [route('Retries', 0), route('Limits', 0), route('Keys', 0)]);
+  say(doc, 1, 'What is open?', [route('Retries', 0), route('Limits', 0), route('Keys', 0), route('Cache', 0)]);
   work[1]?.finish('30 per minute');
   doc.close();
   const events = () => db.events('desk', record.id, 0).map((event) => [event.kind, event.title]);
@@ -168,6 +209,7 @@ test('Once the meeting is closed nothing more is shown or noted of the sections 
     [
       ['cancelled', 'Retries'],
       ['cancelled', 'Keys'],
+      ['cancelled', 'Cache'],
     ],
   );
   work[0]?.partial('Reads');
@@ -234,7 +276,7 @@ test('A fenced fragment is displayed without its delimiters, and missing answer 
   const fence = '```';
   work[0]?.finish('30 minutes.\n' + fence + 'html\n<p>Check after upload.</p>\n' + fence);
   assert.equal(page.at(-1)?.text, '30 minutes.');
-  assert.ok(page.at(-1)?.layout);
+  assert.deepEqual(page.at(-1)?.layout, [{ tag: 'p', children: ['Check after upload.'] }]);
   say(doc, 2, 'Changed?', routes);
   work[1]?.finish('<div><p>Unfinished');
   assert.equal(page.at(-1)?.status, 'error');
@@ -317,18 +359,25 @@ test('Each draft of an answer that comes in is a beginning of the text it ends w
   for (const { text, fragment } of [
     { text: 'Retry reads only.\nWrites need a key.', fragment: '\n<p>By order</p>' },
     { text: 'Retry reads only.', fragment: '\n```html\n<ol class="flow"><li>Client</li></ol>\n```' },
+    { text: 'Retry reads only.', fragment: '\n  <p>By order</p>' },
     { text: 'Latency <b 20 ms is fine.', fragment: '' },
     { text: 'Limits:\n< 20 ms\n`retry` twice:\n```js\nretry()\n```\nThen stop.', fragment: '' },
-    { text: '', fragment: '```html\n<p>By order</p>\n```' },
   ]) {
     const { drafts, end } = comingIn(text + fragment);
-    assert.equal(end?.text, text);
-    assert.equal(drafts.at(-1) ?? '', text);
+    assert.deepEqual([end?.text, end?.draft], [text, '']);
+    assert.equal(drafts.at(-1), text);
     assert.deepEqual(
       drafts.filter((draft, at) => !text.startsWith(draft) || drafts.indexOf(draft) !== at),
       [],
     );
   }
+});
+
+test('An answer of a fragment alone shows nothing while it comes in, and what is missing in the end', () => {
+  const { drafts, end } = comingIn('```html\n<p>By order</p>\n```');
+  assert.deepEqual(drafts, []);
+  assert.equal(end?.status, 'error');
+  assert.match(end.draft, /missing summary/i);
 });
 
 test('A hint given before the answer is shown until the answer itself comes in', () => {
