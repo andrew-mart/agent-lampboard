@@ -23,8 +23,8 @@ import { isRecord, text } from '../model/narrow.js';
  * @param {{ storage: KeptStorage, locks: Locks, send: (waiting: Waiting) => Promise<SendOutcome | undefined>, onChange: (waiting: readonly Waiting[]) => void }} parts
  *   — send: a prompt to the viewer — none when it did not answer; onChange: the prompts waiting as they are now
  * @returns {Outbox} — add: a prompt waiting, kept before anything else is done with it; flush: those waiting sent, in
- *   order, until one is refused or the viewer does not answer; sendAgain: a refused one sent again, those behind it
- *   after it; takeBack: one taken out — its words, for the box
+ *   order, until one is refused, the agent asks something first or the viewer does not answer; sendAgain: a refused one
+ *   sent again, those behind it after it; takeBack: one taken out — its words, for the box
  */
 export function createOutbox(sessionId, { storage, locks, send, onChange }) {
   const key = `${keyStart}${sessionId}`;
@@ -69,8 +69,8 @@ export function createOutbox(sessionId, { storage, locks, send, onChange }) {
           const sending = next;
           sentNow.add(sending.id);
           const outcome = await send(sending);
-          // the viewer out of reach still: they wait on
-          if (outcome === undefined) return;
+          // the viewer out of reach still, or the agent asking something: they wait on
+          if (outcome === undefined || (!outcome.ok && outcome.error === 'asking')) return;
           if (!outcome.ok) {
             write(read().map((one) => (one.id === sending.id ? { ...one, refused: refusalOf(outcome) } : one)));
             return;

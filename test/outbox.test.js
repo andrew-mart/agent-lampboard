@@ -120,6 +120,23 @@ test('outbox_Should_StopAtPromptRefused_TellingWhy_ToSendAgainOrGiveBack', async
   );
 });
 
+// An agent that asks something takes no prompt just now: that is no reason to give it up
+test('outbox_Should_KeepPromptWaiting_WhileTheAgentAsks', async () => {
+  /** @type {SendOutcome | undefined} */
+  let reply = { ok: false, error: 'asking' };
+  /** @type {string[]} */
+  const sent = [];
+  const { outbox } = outboxOf(storageOf(), locksOf(), { answer: () => reply }, sent);
+  outbox.add('p1', 'Run the tests');
+
+  await outbox.flush();
+  const asked = outbox.waiting().map((one) => [one.text, one.refused]);
+  reply = ok;
+  await outbox.flush();
+
+  assert.deepEqual({ asked, sent }, { asked: [['Run the tests', undefined]], sent: ['p1 Run the tests'] });
+});
+
 // Two tabs of the page sending what the browser keeps at once go one after the other: each prompt goes once
 test('outbox_Should_SendEachPromptOnce_When_TwoTabsSendAtOnce', async () => {
   const storage = storageOf();

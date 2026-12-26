@@ -11,10 +11,14 @@ const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 const outboxKey = `viewer.outbox.${sessionId}`;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
+/** What Claude Code asks, as /api/live tells it. */
+const question = { lines: ['Do you want to proceed?'], options: [{ key: '1', label: 'Yes', current: true }, { key: '2', label: 'No', current: false }], tabs: false, previews: false };
+
 /**
- * The box of a session in a herdr pane, Claude idle in it, the viewer reached or not as the test says — lost, when told,
- * while a prompt is being sent, its reply never coming; what the page asked it to send recorded.
- * @param {{ reachable: boolean, sendsUnanswered: number }} viewer
+ * The box of a session in a herdr pane, Claude idle in it — or asking something, when told — the viewer reached or not as
+ * the test says — lost, when told, while a prompt is being sent, its reply never coming; what the page asked it to send
+ * recorded.
+ * @param {{ reachable: boolean, sendsUnanswered: number, asks?: boolean }} viewer
  */
 async function boxOf(viewer) {
   /** @type {Record<string, unknown>[]} */
@@ -30,7 +34,8 @@ async function boxOf(viewer) {
           throw new TypeError('Failed to fetch');
         }
       }
-      const body = path === '/api/send' ? { ok: true, pane: 'w1:p1' } : path.startsWith('/api/live') ? { state: 'live', status: 'idle', pane: 'w1:p1' } : [];
+      const live = { state: 'live', status: 'idle', pane: 'w1:p1', ...(viewer.asks ? { dialog: question } : {}) };
+      const body = path === '/api/send' ? { ok: true, pane: 'w1:p1' } : path.startsWith('/api/live') ? live : [];
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
@@ -88,6 +93,21 @@ test('composer_Should_KeepPromptSentOutOfReach_AndSendItOnceViewerIsBack', async
       after: { sent: [['Run the tests', 'string']], waiting: [], kept: [], shownInFeed: ['Run the tests'], tone: 'ok' },
     },
   );
+});
+
+// The viewer is back and the agent asks something: what waited goes once that is answered, not into the question
+test('composer_Should_SendWhatWaited_OnceTheAgentAsksNothing', async () => {
+  const viewer = { reachable: false, sendsUnanswered: 0, asks: true };
+  const { composer, send, back, sent } = await boxOf(viewer);
+
+  await send('Run the tests');
+  await back();
+  const whileAsked = sent.length;
+  viewer.asks = false;
+  await back();
+  composer.dispose();
+
+  assert.deepEqual({ whileAsked, sent: sent.map((body) => body.text) }, { whileAsked: 0, sent: ['Run the tests'] });
 });
 
 // A prompt whose reply does not come — the viewer lost while it was being sent — waits the same way, and goes again

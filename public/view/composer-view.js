@@ -434,7 +434,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
           const words = outbox.takeBack(one.id);
           if (words !== undefined) putIntoBox(words);
         });
-        const state = one.refused === undefined ? 'Waits for the viewer' : one.refused;
+        const state = one.refused === undefined ? 'Waits to be sent' : one.refused;
         return h('li', { className: `composer-waiting-row${one.refused === undefined ? '' : ' refused'}` }, [h('span', { className: 'composer-waiting-text', text: one.text }), h('span', { className: 'composer-waiting-state', text: state }), again, back]);
       }),
     );
@@ -598,7 +598,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     // what waits, as the browser keeps it now — another tab, or the page, may have sent some — goes, the viewer
     // answering and the session taking prompts
     showWaiting(outbox.waiting());
-    if (live?.state === 'live' && outbox.waiting().length > 0) void outbox.flush();
+    if (live?.state === 'live' && enabled && outbox.waiting().length > 0) void outbox.flush();
     if (focusPending) {
       focusPending = false;
       if (enabled && !isOtherField(document.activeElement, input)) {
