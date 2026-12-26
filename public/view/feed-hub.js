@@ -29,6 +29,8 @@ const feedEvents = ['entries', 'earlier', 'ready', 'reset', 'missing', 'cursor',
 const pingEvent = 'ping';
 const open = 1;
 const closed = 2;
+/** How often it is tried in the end, whoever looks at the page waiting for it: the rest of the page hears of the viewer by it. */
+const triedEveryMs = 5000;
 
 /**
  * @typedef {object} HubParts
@@ -58,7 +60,7 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
   /** @type {SourceLike | undefined} */
   let source;
   /** The stream opened anew, it or a feed over it refused. */
-  const retry = createRetry(replaceStream);
+  const retry = createRetry(replaceStream, { inSightMs: triedEveryMs });
   let checks = 0;
   /** @type {{ feed: string, check: string, timer: ReturnType<typeof setTimeout> } | undefined} */
   let pending;
