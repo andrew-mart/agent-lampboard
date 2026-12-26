@@ -99,6 +99,27 @@ test('The box of a session tells at once that its agent is at work, and that it 
   assert.deepEqual(says, [atWork, 'Message Claude…', atWork]);
 });
 
+test('Out of reach of the viewer the page keeps what it was told of herdr last', async (t) => {
+  const atRest = { shop: { tests: { session: checkout }, server: {} }, site: { icons: { session: icons } } };
+  const page = await openPage(t, { sessions: [checkout, icons], herdr: atRest }, { at: `#/${checkout.id}` });
+  await page.key('Ctrl+Q');
+  /** The tabs, the workspaces and the lamp of the session kept lit; and in the other list, where each session ran. */
+  const shows = async () => {
+    const told = [page.tabs(), page.texts('.herdr-name'), page.lamp(checkout)];
+    await page.press('Every session, latest first');
+    const places = page.texts('.session-place');
+    await page.press("herdr's workspaces and their tabs, as herdr shows them");
+    return [...told, places];
+  };
+  const before = await shows();
+
+  await page.viewer.leaves();
+  await page.passes(120_000);
+
+  assert.deepEqual(before, [['tests', 'server'], ['shop', 'site'], 'kept', ['tests shop', 'icons site']]);
+  assert.deepEqual(await shows(), before);
+});
+
 test('A terminal in which Claude Code starts gives way to the feed of its session', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons], herdr }, { at: '#/pane/w1:p2' });
   const terminal = page.title();
