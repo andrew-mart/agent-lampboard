@@ -16,6 +16,7 @@
  * @property {(args: readonly string[]) => Promise<HerdrReply>} run — herdr's commands to its pane
  * @property {string[]} sent — all that was sent into the pane, in order: text typed or pasted, keys; ✗ — refused
  * @property {(command: string) => void} asks — asks whether to run a command, as trouble has it do
+ * @property {() => boolean} isAsking — whether it waits for an answer to that
  * @property {() => string | undefined} answer — what was answered to that, the last one if it asked several; "moved" — nothing
  *   yet, but its cursor is no longer on the first answer
  * @property {() => string} box — the text in the agent's prompt box
@@ -105,6 +106,7 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
   return {
     sent,
     asks: (command) => void (question = commandQuestion(command)),
+    isAsking: () => open() !== undefined,
     answer: () => question?.answer(),
     box,
     queued,

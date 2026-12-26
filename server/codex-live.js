@@ -14,6 +14,12 @@ import { folderKey } from './folders.js';
  *   first message; side — of a side conversation (/btw), the thread it forks, beside which it runs in the same pane
  */
 
+/** What Codex has ahead of its terminal's title while it asks something, its mark going on and off each second. */
+const askingMark = /^\[ [!.] \] Action Required(?: \| |$)/;
+
+/** A Codex pane's title as its thread gives it, whether Codex asks something or not. @param {string | undefined} title */
+export const threadTitle = (title) => title?.replace(askingMark, '');
+
 /** How much earlier than its start a thread of Codex started from the page may be made: the clocks are the same. */
 const startSlackMs = 2000;
 
@@ -61,7 +67,8 @@ export function codexPanes(panes, open, { started = new Map(), resumed = new Map
    * @param {string} folder
    */
   const titled = (pane, folder) => {
-    const named = [...left(folder), ...open.filter((thread) => thread.side !== undefined)].filter((thread) => thread.name !== undefined && pane.title?.includes(thread.name) === true);
+    const title = threadTitle(pane.title);
+    const named = [...left(folder), ...open.filter((thread) => thread.side !== undefined)].filter((thread) => thread.name !== undefined && title?.includes(thread.name) === true);
     const longest = Math.max(...named.map((thread) => thread.name?.length ?? 0));
     const ids = named.filter((thread) => thread.name?.length === longest).map((thread) => thread.side ?? thread.id);
     return left(folder).filter((thread) => ids.includes(thread.id));
@@ -85,10 +92,11 @@ export function codexPanes(panes, open, { started = new Map(), resumed = new Map
   // Match a known terminal and the whole thread name before assigning unnamed threads.
   for (const pane of panes) {
     if (pane.agent !== 'codex' || pane.terminal === undefined || found.has(pane.paneId)) continue;
+    const title = threadTitle(pane.title);
     const matches = threads.filter((thread) =>
       thread.cwd !== undefined && thread.name !== undefined && !taken.has(thread.id) &&
       history[thread.id]?.terminal === pane.terminal &&
-      (pane.title === thread.name || pane.title?.startsWith(`${thread.name} | `) === true)
+      (title === thread.name || title?.startsWith(`${thread.name} | `) === true)
     );
     const [match] = matches;
     if (matches.length !== 1 || match === undefined) continue;

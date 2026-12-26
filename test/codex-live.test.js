@@ -156,6 +156,18 @@ test('codexThreads_And_codexPanes_Should_ListSideConversationWithItsThread_AndGi
   );
 });
 
+// Codex may go over to a worktree while herdr tells the folder of its shell still: the terminal it was seen in and its whole name
+// tell its thread there. While Codex asks something the name has a mark ahead of it, going on and off
+test('codexPanes_Should_GivePaneTheThread_When_ItsTitleHasTheMarkOfAQuestion', () => {
+  const beans = { id: 'thread-beans', cwd: 'D:\\dev\\garden-beds', name: 'Water the beans', activeAt: 1 };
+  const history = { 'thread-beans': { workspace: 'Garden', tab: '1', earlierTabs: [], terminal: 'term_1', folder: 'D:\\dev\\garden', firstSeen: 1, lastSeen: 2, open: true, note: undefined } };
+  const paneOf = (/** @type {string} */ title) => ({ ...codexPane('w1:p1', 'D:\\dev\\garden', title), terminal: 'term_1' });
+
+  const titles = ['Water the beans', 'Water the beans | garden', '[ ! ] Action Required | Water the beans | garden', '[ . ] Action Required | Water the beans'];
+
+  assert.deepEqual(titles.map((title) => [...codexPanes([paneOf(title)], [beans], { history })]), titles.map(() => [['w1:p1', 'thread-beans']]));
+});
+
 // Codex titles its terminal by the thread its keys go to: with them in a side conversation, the title names it — the
 // pane runs the thread it forks, named otherwise
 test('codexPanes_Should_GivePaneTheThread_When_ItsTitleNamesTheSideConversationBesideIt', () => {

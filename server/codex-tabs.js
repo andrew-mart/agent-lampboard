@@ -2,7 +2,7 @@
 // Codex in herdr's tabs: which thread each pane runs (codex-live.js), whether it is at work or done though herdr has it at
 // rest, and how a thread is started, gone on with and ended there.
 import { setTimeout as delay } from 'node:timers/promises';
-import { codexPanes } from './codex-live.js';
+import { codexPanes, threadTitle } from './codex-live.js';
 import { showsWorking } from './codex-screen.js';
 import { foregroundArguments, paneTitle, succeeded, terminalOf } from './herdr.js';
 import { paneShell, shellLooks, shellStepMs } from './pane-shell.js';
@@ -93,7 +93,7 @@ export function codexInTabs({ herdr, threads, command, history, restart }) {
     // its terminal's title names the thread its keys go to: after /new or /resume that is another one, the old one's lock held on
     async stillIn(_, pane) {
       const now = await herdr(['pane', 'get', pane.paneId]);
-      return succeeded(now) && paneTitle(now.json) === pane.title ? {} : undefined;
+      return succeeded(now) && threadTitle(paneTitle(now.json)) === threadTitle(pane.title) ? {} : undefined;
     },
     open: async (session) => ((await threads()).some((thread) => thread.id === session) ? {} : undefined),
     async startOf({ goOn }) {

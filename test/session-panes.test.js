@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { dialogPrint } from '../public/model/dialog.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { createComposer } from '../server/composer.js';
 import { createHerdrView } from '../server/herdr-view.js';
@@ -293,6 +294,20 @@ for (const { beans, apples } of agents) {
     const { composer } = viewerOver(herdr);
 
     assert.deepEqual([await composer.send(beans.id, 'And the peas'), sentTo(tab)], [{ ok: true, pane: 'w1:p1' }, ['And the peas', 'enter']]);
+  });
+
+  // While it asks something the page is to show that, and to answer it: Codex has its terminal's title change all the time then
+  test(`${agent}_Should_BeFoundInItsPane_WhileItAsksSomething`, async () => {
+    const herdr = simulatedHerdr();
+    const tab = herdr.open('w1', beans);
+    const { composer, shown } = viewerOver(herdr);
+    await shown();
+
+    tab.runs?.terminal.asks('npm test');
+    const live = await composer.liveState(beans.id);
+    const answer = await composer.answer(beans.id, [{ key: 'enter' }], live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : live.state, async () => []);
+
+    assert.deepEqual({ answer, answered: tab.runs?.terminal.answer() }, { answer: { ok: true }, answered: 'Yes' });
   });
 
   // herdr is asked once more before a prompt, which processes are in front of the pane; a Codex pane's title as well. One

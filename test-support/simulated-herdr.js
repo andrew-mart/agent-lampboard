@@ -68,6 +68,17 @@ export function simulatedHerdr({ givesIdsAgain = false, hasJobControl = true } =
   const newTerminal = () => `term_${++terminals}`;
   /** @param {string | undefined} pane */
   const tabOf = (pane) => tabs.find((tab) => tab.pane === pane) ?? moved.get(pane ?? '');
+  let isMarked = false;
+  /**
+   * What herdr tells of the agent in a tab. While Codex asks something it has a mark ahead of its terminal's title, which goes on
+   * and off each second: here with each time herdr is asked.
+   * @param {Session} named @param {Running | undefined} runs
+   */
+  const agentTold = ({ agent, title }, runs) => {
+    if (runs?.terminal.isAsking() !== true) return { agent, agent_status: runs?.isWorking === true ? 'working' : 'idle', terminal_title_stripped: title };
+    isMarked = !isMarked;
+    return { agent, agent_status: 'blocked', terminal_title_stripped: agent === 'codex' ? `[ ${isMarked ? '!' : '.'} ] Action Required | ${title}` : title };
+  };
   /** @param {Tab} tab */
   const paneTold = ({ pane, terminal, workspace, named, runs }) => ({
     pane_id: pane,
@@ -75,7 +86,7 @@ export function simulatedHerdr({ givesIdsAgain = false, hasJobControl = true } =
     workspace_id: workspace,
     tab_id: pane.replace(':p', ':t'),
     cwd: '/home/ann/garden',
-    ...(named === undefined ? { agent_status: 'unknown' } : { agent_status: runs?.isWorking === true ? 'working' : 'idle', agent: named.agent, terminal_title_stripped: named.title }),
+    ...(named === undefined ? { agent_status: 'unknown' } : agentTold(named, runs)),
   });
   const snapshot = () => ({
     workspaces: [...new Set(tabs.map((tab) => tab.workspace))].map((id, at) => ({ workspace_id: id, label: id, number: at + 1 })),
