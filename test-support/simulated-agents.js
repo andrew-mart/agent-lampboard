@@ -119,6 +119,50 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
 }
 
 /**
+ * @typedef {object} Looked — a look at the agent's screen
+ * @property {number} look — which one, the first 1
+ * @property {number} sent — how many things were sent into the pane before it
+ * @property {boolean} isInView — it reads what is in view, which a pane scrolled up in herdr has other lines in; else the last
+ *   lines
+ */
+
+/**
+ * An agent with another screen in the place of its own at times: drawn late, out of view, or in a way the viewer does not know.
+ * @param {SimulatedAgent} agent
+ * @param {(looked: Looked) => readonly string[] | undefined} instead — the lines read; none: its own
+ * @returns {SimulatedAgent}
+ */
+export function showing(agent, instead) {
+  let look = 0;
+  return {
+    ...agent,
+    async run(args) {
+      const lines = args[1] === 'read' ? instead({ look: ++look, sent: agent.sent.length, isInView: args.includes('visible') }) : undefined;
+      return lines === undefined ? agent.run(args) : { ok: true, json: undefined, text: lines.join('\n') };
+    },
+  };
+}
+
+/**
+ * An agent that takes Enter for none the first time: herdr has it, and nothing comes of it.
+ * @param {SimulatedAgent} agent
+ * @param {() => void} [lost] - called then
+ * @returns {SimulatedAgent}
+ */
+export function losingItsFirstEnter(agent, lost = () => undefined) {
+  let isLost = false;
+  return {
+    ...agent,
+    async run(args) {
+      if (isLost || !args.includes('enter')) return agent.run(args);
+      isLost = true;
+      lost();
+      return { ok: true, json: undefined, text: '' };
+    },
+  };
+}
+
+/**
  * Keys as the tests write them: "down×4 up".
  * @param {readonly string[]} keys
  */

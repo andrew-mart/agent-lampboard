@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
 import { dialogPrint } from '../public/model/dialog.js';
 import { inPane } from '../test-support/session-place.js';
-import { simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
+import { losingItsFirstEnter, showing, simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 const side = '01a292ae-3e02-7252-9e03-e31e82094a06';
@@ -331,13 +331,8 @@ for (const [agent, what, prompt] of drawnInPart) {
 test('Enter is pressed again only while the box holds the prompt', async () => {
   const outcomes = await Promise.all([quoting, shortLines, 'Tell me about HTTP'].map(async (prompt) => {
     const terminal = simulatedClaude();
-    let lost = false;
-    const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
-      if (lost || !args.includes('enter')) return terminal.run(args);
-      lost = true;
-      return { ok: true, json: undefined, text: '' };
-    } });
-    return { outcome: await composer.send(session, prompt), sent: terminal.sent.slice(1), left: terminal.box() };
+    const outcome = await claudeIs('busy')(losingItsFirstEnter(terminal)).send(session, prompt);
+    return { outcome, sent: terminal.sent.slice(1), left: terminal.box() };
   }));
 
   assert.deepEqual(outcomes, outcomes.map(() => ({ outcome: { ok: true, pane: 'w1:p1' }, sent: ['enter'], left: '' })));
@@ -378,10 +373,8 @@ test('Nothing is typed into the view of the transcript', async () => {
 // A box drawn in a way the viewer does not know: the prompt typed stands on the screen, nothing is asked, and it is sent
 test('A prompt is sent though the box is not made out, once it stands on the screen', async () => {
   const terminal = simulatedAgy();
-  const composer = agyIs('busy')({ ...terminal, run: async (args) => {
-    const typed = terminal.sent.length === 1;
-    return typed && args[1] === 'read' ? { ok: true, json: undefined, text: '  Water the tomatoes, then the beans\n  and tell me when both are done\n  1 line more' } : terminal.run(args);
-  } });
+  const typed = ['  Water the tomatoes, then the beans', '  and tell me when both are done', '  1 line more'];
+  const composer = agyIs('busy')(showing(terminal, ({ sent }) => (sent === 1 ? typed : undefined)));
 
   const outcome = await composer.send(session, 'Water the tomatoes, then the beans and tell me when both are done');
 
@@ -396,14 +389,11 @@ test('A question a prompt went into is left to be answered', async () => {
   const tall = Array.from({ length: 60 }, (_, at) => `Water bed ${at + 1}`).join('\n');
   const outcomes = await Promise.all([short, tall].map(async (prompt) => {
     const terminal = simulatedClaude({ shows: 'question' });
-    let looks = 0;
-    const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
-      if (args[1] !== 'read') return terminal.run(args);
+    const composer = claudeIs('busy')(showing(terminal, ({ look, sent }) => {
       // the question comes up right after the look at the box
-      if (++looks === 1) return { ok: true, json: undefined, text: ['────────', '❯', '────────'].join('\n') };
-      if (prompt === tall && terminal.sent.length === 1) return { ok: true, json: undefined, text: [...tall.split('\n').slice(-20), ' ↑ 40 more lines · +2 more options', '  ↑/↓ to navigate · enter to submit · esc to cancel'].join('\n') };
-      return terminal.run(args);
-    } });
+      if (look === 1) return ['────────', '❯', '────────'];
+      return prompt === tall && sent === 1 ? [...tall.split('\n').slice(-20), ' ↑ 40 more lines · +2 more options', '  ↑/↓ to navigate · enter to submit · esc to cancel'] : undefined;
+    }));
 
     const sent = await composer.send(session, prompt);
     const answered = await answering([{ key: '2' }])(composer);
@@ -419,11 +409,9 @@ test('A question a prompt went into is left to be answered', async () => {
 // sent or cleared: Enter sends the prompt then, and answers nothing
 test('A prompt given back to the box by a question is sent', async () => {
   const terminal = simulatedClaude();
+  const question = ['────────', 'Bash command', 'npm test', 'Do you want to proceed?', '❯ 1. Yes', '  2. No', 'Esc to cancel'];
   let looks = 0;
-  const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
-    const asked = terminal.sent.length === 1 && args[1] === 'read' && ++looks <= 2;
-    return asked ? { ok: true, json: undefined, text: ['────────', 'Bash command', 'npm test', 'Do you want to proceed?', '❯ 1. Yes', '  2. No', 'Esc to cancel'].join('\n') } : terminal.run(args);
-  } });
+  const composer = claudeIs('busy')(showing(terminal, ({ sent }) => (sent === 1 && ++looks <= 2 ? question : undefined)));
 
   assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: true, pane: 'w1:p1' }, ['fix the flaky test', 'enter']]);
 });
@@ -431,17 +419,14 @@ test('A prompt given back to the box by a question is sent', async () => {
 // Claude Code asks already: in view; under a pane scrolled up in herdr, where what is in view tells nothing, its last lines do; or
 // with more to tell than the screen has lines for, its top out of view
 test('A prompt is not typed into what Claude Code asks, however it shows', async () => {
-  /** @typedef {(args: readonly string[]) => string | undefined} Shown — what is read instead of its screen */
-  /** @type {Shown} */
-  const scrolledUp = (args) => (args.includes('visible') ? '● An earlier answer' : undefined);
-  /** @type {Shown} */
-  const tooTall = (args) => (args[1] === 'read' ? ['  and the last of its forty lines', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'].join('\n') : undefined);
-  const outcomes = await Promise.all([() => undefined, scrolledUp, tooTall].map(async (/** @type {Shown} */ shown) => {
+  /** @typedef {Parameters<typeof showing>[1]} Instead */
+  /** @type {Instead} */
+  const scrolledUp = ({ isInView }) => (isInView ? ['● An earlier answer'] : undefined);
+  /** @type {Instead} */
+  const tooTall = () => ['  and the last of its forty lines', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'];
+  const outcomes = await Promise.all([() => undefined, scrolledUp, tooTall].map(async (/** @type {Instead} */ instead) => {
     const terminal = simulatedClaude({ shows: 'question' });
-    const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
-      const instead = shown(args);
-      return instead === undefined ? terminal.run(args) : { ok: true, json: undefined, text: instead };
-    } });
+    const composer = claudeIs('busy')(showing(terminal, instead));
     return { sent: await composer.send(session, 'fix the flaky test'), now: await composer.sendNow(session, ''), typed: terminal.sent };
   }));
 
@@ -453,13 +438,8 @@ test('A prompt is not typed into what Claude Code asks, however it shows', async
 // Enter is lost, and the question comes a second later, with a key pressed in the terminal
 test('Enter is not pressed again once the agent asks something', async () => {
   const terminal = simulatedAgy({ trouble: { at: 2, what: 'asked' } });
-  let lost = false;
-  const composer = agyIs('busy')({ ...terminal, run: async (args) => {
-    if (lost || !args.includes('enter')) return terminal.run(args);
-    lost = true;
-    setTimeout(() => void terminal.run(['pane', 'send-keys', 'w1:p1', 'f1']), 1100);
-    return { ok: true, json: undefined, text: '' };
-  } });
+  const keyInTheTerminal = () => void setTimeout(() => void terminal.run(['pane', 'send-keys', 'w1:p1', 'f1']), 1100);
+  const composer = agyIs('busy')(losingItsFirstEnter(terminal, keyInTheTerminal));
 
   await composer.send(session, 'fix the flaky test');
 
@@ -511,10 +491,7 @@ test('Own words are entered though the question is out of view, not from the pro
   const words = 'Purple, as the old one was';
   const answeredWhile = async (/** @type {readonly string[]} */ shown) => {
     const terminal = simulatedClaude({ shows: 'question' });
-    const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
-      const typed = terminal.sent.length === 2;
-      return typed && args[1] === 'read' ? { ok: true, json: undefined, text: shown.join('\n') } : terminal.run(args);
-    } });
+    const composer = claudeIs('busy')(showing(terminal, ({ sent }) => (sent === 2 ? shown : undefined)));
     return { outcome: await answering([{ key: '3' }, { text: words }, { key: 'enter' }])(composer), sent: terminal.sent };
   };
 
