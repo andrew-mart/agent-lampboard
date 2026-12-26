@@ -154,16 +154,6 @@ function questionFooter(screen) {
   return { previous: footer.includes('prev question'), next: footer.includes('next question') };
 }
 
-/**
- * @param {readonly string[]} lines
- * @param {QuestionsBeside | undefined} question
- */
-function answerLine(lines, question) {
-  if (question !== undefined) return lines.findLastIndex((line) => line === 'Type your answer');
-  if (!lines.some((line) => noOptionsFooter.test(line))) return -1;
-  return lines.findLastIndex((line) => line.startsWith(promptMark));
-}
-
 /** An option of a picker: the chosen one marked ›, the others indented as far. */
 const optionLine = /^(›| ) (\d+)\. (.+)$/;
 /** A line under an option, indented past its number of one digit or two: its description, or what a long option goes on with. */
@@ -171,46 +161,73 @@ const detailLine = /^ {5,6}(\S.*)$/;
 /** The line for one's own words: the last choice of a question, or all there is under one without choices. */
 const ownWords = /^(?:Type your answer|Other(?:\s*\(write an answer\))?)$/;
 
+/** The keys between several questions, in the footer under one. */
+const betweenQuestions = /←\/→ to navigate questions/;
+
 /**
- * What Codex asks in its terminal: the block of lines over its numbered options, and the options, the chosen one under its
- * cursor. The arrows go to one, and Enter picks it, or sends the words typed there. None while its prompt box shows.
+ * What Codex asks in its terminal: the question, and the options under it, the chosen one under the cursor. The arrows go to one,
+ * and Enter picks it, or sends the words typed there. None while its prompt box shows.
  * @param {string} screen
  * @returns {import('./dialog-steps.js').TerminalDialog | undefined}
  */
 export function codexDialog(screen) {
-  const asyncQuestion = questionFooter(screen);
-  if (asyncQuestion === undefined && codexInputBox(screen) !== undefined) return undefined;
-  const lines = screen.split('\n').map((line) => asyncQuestion === undefined ? line : line.replace(/^  /, ''));
-  const openEnded = answerLine(lines, asyncQuestion);
-  const chosen = openEnded === -1 ? lines.findLastIndex((line) => line.startsWith(promptMark) && optionLine.test(line)) : -1;
-  if (chosen === -1 && openEnded === -1) return undefined;
-  // the options around the chosen one, with any indented description lines under each
-  let first = chosen === -1 ? openEnded : chosen;
-  while (first > 0) {
-    if (optionLine.test(lines[first - 1] ?? '')) first -= 1;
-    else if (detailLine.test(lines[first - 1] ?? '')) {
-      let above = first - 1;
-      while (above > 0 && detailLine.test(lines[above - 1] ?? '')) above -= 1;
-      if (above > 0 && optionLine.test(lines[above - 1] ?? '')) first = above - 1;
-      else break;
-    } else break;
-  }
-  let last = chosen === -1 ? openEnded : chosen;
-  while (chosen !== -1 && last < lines.length - 1 && (optionLine.test(lines[last + 1] ?? '') || detailLine.test(lines[last + 1] ?? ''))) last++;
-  const options =
-    chosen === -1
-      ? [{ label: (lines[openEnded] ?? '').replace(/^› /, '').trim(), current: true }]
-      : optionsOf(lines.slice(first, last + 1));
-  // the question: the block of lines over the options, a blank line or two between them
-  let end = first;
-  while (end > 0 && (lines[end - 1] ?? '').trim() === '') end--;
-  let top = end;
-  while (top > 0 && (lines[top - 1] ?? '').trim() !== '') top--;
-  const asked = lines.slice(top, end).map((line, index) => (index === 0 ? line.trim().replace(/\s{2,}\d+ of \d+$/, '') : line.trim()));
-  const answers = byArrows(options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) });
-  if (asyncQuestion !== undefined) return { lines: asked, options: answers, ways: waysFromAsync(asyncQuestion) };
-  const isOneOfSeveral = lines.slice(last + 1).some((line) => /←\/→ to navigate questions/.test(line));
-  return { lines: asked, isOneOfSeveral, options: answers, ways: [...(isOneOfSeveral ? besideQuestions : []), cancelling] };
+  const beside = questionFooter(screen);
+  if (beside === undefined && codexInputBox(screen) !== undefined) return undefined;
+  // a question asked while Codex works is set in, all of it, by two columns
+  const lines = screen.split('\n').map((line) => (beside === undefined ? line : line.replace(/^  /, '')));
+  const list = openLineIn(lines, beside) ?? optionsIn(lines);
+  if (list === undefined) return undefined;
+  const said = saidOver(lines, list.first);
+  const options = byArrows(list.options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) });
+  if (beside !== undefined) return { lines: said, options, ways: waysFromAsync(beside) };
+  const isOneOfSeveral = lines.slice(list.last + 1).some((line) => betweenQuestions.test(line));
+  return { lines: said, isOneOfSeveral, options, ways: [...(isOneOfSeveral ? besideQuestions : []), cancelling] };
+}
+
+/** What a question can be answered with, and the lines it stands on. @typedef {{ options: ScreenOption[], first: number, last: number }} OptionList */
+
+/**
+ * The line for one's own words under a question without options: all there is to answer it with. It is marked as the prompt box is,
+ * over a footer of its own; under a question asked while Codex works it is not.
+ * @param {readonly string[]} lines
+ * @param {QuestionsBeside | undefined} beside
+ * @returns {OptionList | undefined}
+ */
+function openLineIn(lines, beside) {
+  const hasNoOptions = lines.some((line) => noOptionsFooter.test(line));
+  const at = lines.findLastIndex((line) => (beside === undefined ? hasNoOptions && line.startsWith(promptMark) : line === 'Type your answer'));
+  if (at === -1) return undefined;
+  return { options: [{ label: (lines[at] ?? '').replace(/^› /, '').trim(), current: true }], first: at, last: at };
+}
+
+/**
+ * The numbered options around the chosen one, with the lines set in under each.
+ * @param {readonly string[]} lines
+ * @returns {OptionList | undefined}
+ */
+function optionsIn(lines) {
+  const chosen = lines.findLastIndex((line) => line.startsWith(promptMark) && optionLine.test(line));
+  if (chosen === -1) return undefined;
+  const isPart = (line = '') => optionLine.test(line) || detailLine.test(line);
+  let first = chosen;
+  while (isPart(lines[first - 1])) first -= 1;
+  // a line set in over the first option is the question's
+  while (!optionLine.test(lines[first] ?? '')) first += 1;
+  let last = chosen;
+  while (isPart(lines[last + 1])) last += 1;
+  return { options: optionsOf(lines.slice(first, last + 1)), first, last };
+}
+
+/**
+ * The question: the block of lines over what answers it, a blank line or two between them.
+ * @param {readonly string[]} lines
+ * @param {number} first — the line of the first option
+ */
+function saidOver(lines, first) {
+  const end = lines.findLastIndex((line, at) => at < first && line.trim() !== '') + 1;
+  const top = lines.findLastIndex((line, at) => at < end && line.trim() === '') + 1;
+  // how many there are may stand at the end of its first line
+  return lines.slice(top, end).map((line, at) => (at === 0 ? line.trim().replace(/\s{2,}\d+ of \d+$/, '') : line.trim()));
 }
 
 /**

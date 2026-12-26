@@ -131,19 +131,38 @@ export function agyQueued(screen) {
 export function agyDialog(screen) {
   const lines = screen.split('\n');
   if (agyBoxBounds(lines) !== undefined) return undefined;
-  const keys = lines.findLastIndex((line) => askingKeys.test(line) || writeInKeys.test(line));
-  const chosen = lines.findLastIndex((line, at) => at < keys && cursorRow.test(line));
-  if (keys === -1 || chosen === -1) return mcpPanel(lines) ?? rewindPanel(screen) ?? modelPanel(lines);
-  const writingIn = writeInKeys.test(lines[keys] ?? '');
+  const footer = lines.findLastIndex((line) => askingKeys.test(line) || writeInKeys.test(line));
+  const chosen = lines.findLastIndex((line, at) => at < footer && cursorRow.test(line));
+  const keys = lines[footer];
+  if (keys === undefined || chosen === -1) return mcpPanel(lines) ?? rewindPanel(screen) ?? modelPanel(lines);
+  const { rows, first } = rowsAround(lines, chosen);
+  const said = saidOver(lines, first);
+  if (writeInKeys.test(keys)) return { lines: said, options: [writingLine], ways: [goingBack] };
+  /** What Enter does in a question of several answers, which are ticked with Space. */
+  const sending = tickingKeys.exec(keys)?.[1];
+  const options = rows.map((row) => choiceIn(row, { hasBox: sending !== undefined }));
+  const isOneOfSeveral = betweenQuestions.test(keys);
+  return {
+    lines: said,
+    isOneOfSeveral,
+    options: byArrows(options, { pick: pickOf }),
+    ways: [...(isOneOfSeveral ? besideQuestions : []), ...(sending === undefined ? [] : [toSend(sending)]), cancelling],
+  };
+}
+
+/** A row of a list, with the line it goes on in; current: the cursor is on it. @typedef {{ text: string, current: boolean }} Row */
+
+/**
+ * The rows around the chosen one, one after another. A choice too long for the screen goes on in the line under it, from nearer
+ * the line's start.
+ * @param {readonly string[]} lines
+ * @param {number} chosen
+ * @returns {{ rows: Row[], first: number }} — first: the line the first of them is on
+ */
+function rowsAround(lines, chosen) {
   const column = (cursorRow.exec(lines[chosen] ?? '')?.[1] ?? '').length;
-  /** @param {string | undefined} line */
-  const indentOf = (line) => (line === undefined ? 0 : line.length - line.trimStart().length);
-  /** @param {string | undefined} line */
-  const isRow = (line) => line !== undefined && (cursorRow.test(line) || (line.trim() !== '' && indentOf(line) === column));
-  // a choice too long for the screen goes on in the line under it, from nearer the line's start
-  /** @param {string | undefined} line */
-  const goesOn = (line) => line !== undefined && line.trim() !== '' && !isRow(line) && indentOf(line) < column;
-  // the rows around the chosen one, one after another, with the lines they go on in
+  const isRow = (line = '') => cursorRow.test(line) || (line.trim() !== '' && indentOf(line) === column);
+  const goesOn = (line = '') => line.trim() !== '' && !isRow(line) && indentOf(line) < column;
   let first = chosen;
   for (;;) {
     if (isRow(lines[first - 1])) first -= 1;
@@ -152,32 +171,39 @@ export function agyDialog(screen) {
   }
   let last = chosen;
   while (isRow(lines[last + 1]) || goesOn(lines[last + 1])) last++;
-  /** @type {{ text: string, current: boolean }[]} */
+  /** @type {Row[]} */
   const rows = [];
   for (const line of lines.slice(first, last + 1)) {
     const row = rows.at(-1);
     if (isRow(line) || row === undefined) rows.push({ text: (cursorRow.exec(line)?.[2] ?? line.slice(column).replace(/^\d+\.\s+/, '')).trim(), current: cursorRow.test(line) });
     else row.text = `${row.text} ${line.trim()}`;
   }
-  /** What Enter does in a question of several answers, which are ticked with Space. */
-  const sending = tickingKeys.exec(lines[keys] ?? '')?.[1];
-  const options = rows.map(({ text, current }) => {
-    const box = sending === undefined ? null : tickBox.exec(text);
-    if (box === null) return { ...labelAndDetail(text), current };
-    return { ...labelAndDetail(text.slice(box[0].length)), checked: box[1] !== ' ', current };
-  });
-  // what it says: the lines above the rows, up to the rule over the dialog — or, with none, the gap under the banner
+  return { rows, first };
+}
+
+/** @param {string} line */
+const indentOf = (line) => line.length - line.trimStart().length;
+
+/**
+ * What it says over the rows: up to the rule over the dialog — or, with none, the gap under the banner.
+ * @param {readonly string[]} lines
+ * @param {number} first — the line the first row is on
+ */
+function saidOver(lines, first) {
   const ruleAbove = lines.findLastIndex((line, at) => at < first && rule.test(line));
   const top = ruleAbove !== -1 ? ruleAbove : lines.findLastIndex((line, at) => at < first - 1 && line.trim() === '');
-  const said = lines.slice(top + 1, first).map((line) => line.trim()).filter((line) => line !== '');
-  if (writingIn) return { lines: said, options: [writingLine], ways: [goingBack] };
-  const isOneOfSeveral = betweenQuestions.test(lines[keys] ?? '');
-  return {
-    lines: said,
-    isOneOfSeveral,
-    options: byArrows(options, { pick: pickOf }),
-    ways: [...(isOneOfSeveral ? besideQuestions : []), ...(sending === undefined ? [] : [toSend(sending)]), cancelling],
-  };
+  return lines.slice(top + 1, first).map((line) => line.trim()).filter((line) => line !== '');
+}
+
+/**
+ * @param {Row} row — its label and, after a gap, its note
+ * @param {{ hasBox: boolean }} question — hasBox: it takes several answers, each with a box to tick before it
+ * @returns {ScreenOption}
+ */
+function choiceIn({ text, current }, { hasBox }) {
+  const box = hasBox ? tickBox.exec(text) : null;
+  if (box === null) return { ...labelAndDetail(text), current };
+  return { ...labelAndDetail(text.slice(box[0].length)), checked: box[1] !== ' ', current };
 }
 
 /** The line for one's own words, once it is open. @type {TerminalDialog['options'][number]} */
