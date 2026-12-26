@@ -129,6 +129,8 @@ export async function startServer({ host, port, publicAddresses, palette, comput
     if (known !== undefined) return known.answer({ url, rest: known.rest, request, response });
     if (request.method === 'GET') return answerQuestion(url, request, response);
     if (request.method === 'POST') return takeTold(url, request, response);
+    // the headers of a file of the page's: Node leaves out the body of an answer to HEAD
+    if (request.method === 'HEAD' && !url.pathname.startsWith('/api/')) return page.serve(url.pathname, response);
     response.writeHead(405).end();
   }
 

@@ -2711,6 +2711,23 @@ test('page_Should_GetEmojiPickerAndItsData_FromTheViewer', async (t) => {
   );
 });
 
+// The emoji picker asks so for the tag of the emoji it keeps, to learn whether there are others by now. What the viewer answers
+// itself, at an address of its own, is told whole or not at all
+test('A file of the page tells its headers alone to who asks for them alone', async (t) => {
+  const { base } = await withServer(t);
+  /** @param {string} path @param {string} method */
+  const told = async (path, method) => {
+    const reply = await fetch(base + path, { method });
+    const [type, tag, cache] = ['content-type', 'etag', 'cache-control'].map((name) => reply.headers.get(name));
+    return { status: reply.status, type, tag, cache, bytes: (await reply.arrayBuffer()).byteLength };
+  };
+
+  for (const path of ['/vendor/emoji-picker/data.json', '/app.js', '/', '/vendor/file-icons/theme.json', '/none.js']) {
+    assert.deepEqual(await told(path, 'HEAD'), { ...(await told(path, 'GET')), bytes: 0 }, path);
+  }
+  assert.equal((await told('/api/health', 'HEAD')).status, 405);
+});
+
 // A page with its scripts on is out of the panel's reach, so it is sent with a script of the viewer's at its end that
 // tells the panel its height and its scroll: the sheet on a phone grows the page's frame by it and scrolls it. A page
 // with its scripts off, and what a page loads beside it, come as they are
