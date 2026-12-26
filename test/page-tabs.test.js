@@ -238,15 +238,17 @@ test('The open tabs are summed up in a table, what each ended with and the memor
   assert.deepEqual([page.title(), page.texts('.open-tabs-table')], [icons.title, []]);
 });
 
-test('The button over a session takes herdr to its tab', async (t) => {
-  const page = await openPage(t, knows, { at: `#/${icons.id}` });
+test('The button over a session, and over a terminal, takes herdr to its tab', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
 
   await page.press("Open the session's tab in herdr");
+  await page.press('server', { in: '.herdr-tab-bar' });
+  await page.press('Open the tab in herdr');
 
-  assert.deepEqual(page.viewer.asked('POST /api/tab/focus').map(({ body }) => body), [{ tab: 'w2:t1' }]);
+  assert.deepEqual(page.viewer.asked('POST /api/tab/focus').map(({ body }) => body), [{ tab: 'w1:t1' }, { tab: 'w1:t2' }]);
 });
 
-test('The history in the side panel follows the tabs as they close; a conversation chosen there opens', async (t) => {
+test('The history in the side panel follows the tabs as they close and as another is opened; a conversation chosen there opens', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   const history = () => page.texts('.history-heading, .history-conversation .herdr-tab-title');
 
@@ -254,9 +256,15 @@ test('The history in the side panel follows the tabs as they close; a conversati
   const opened = history();
   await page.viewer.tab('icons', { session: undefined, agent: undefined, status: 'unknown' });
   const closed = history();
+  const others = [];
+  for (const tab of ['server', 'tests']) {
+    await page.press(tab, { in: '.herdr-tab-bar' });
+    others.push(history());
+  }
   await page.press(icons.title, { in: '.history' });
 
-  assert.deepEqual([opened, closed], [['This tab', checkout.title], ['This tab', checkout.title, 'Closed tabs', icons.title]]);
+  const [ofTests, ofClosed] = [['This tab', checkout.title], ['Closed tabs', icons.title]];
+  assert.deepEqual([opened, closed, others], [ofTests, [...ofTests, ...ofClosed], [ofClosed, [...ofTests, ...ofClosed]]]);
   assert.equal(page.title(), icons.title);
 });
 

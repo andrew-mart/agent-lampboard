@@ -64,3 +64,12 @@ test('An agent is kept lit and let go from over its session, from its tab and fr
 
   assert.deepEqual(lamps, [['kept', true], ['idle', false], ['kept', true], ['idle', false]]);
 });
+
+test('An agent with no session told yet is kept lit from over its terminal', async (t) => {
+  const page = await openPage(t, { herdr: { shop: { server: {}, review: { agent: 'codex' } } } }, { at: '#/pane/w1:p1' });
+  await page.press('review', { in: '.herdr-tab-bar' });
+
+  await page.press('Keep its lamp lit, to come back to later — again to let it go out (Ctrl+Q)');
+
+  assert.equal(page.texts('.herdr-tab [data-status="kept"], .herdr-chip [data-status="kept"]').length, 2, 'its row and its tab');
+});
