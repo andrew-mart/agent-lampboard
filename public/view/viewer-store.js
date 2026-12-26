@@ -4,8 +4,7 @@
 // change made, then takes the place of what shows. What is changed on another device shows as the window is come back to. An
 // answer that may be without a change that shows — asked for before it, or before the viewer had made it — is dropped. What
 // was asked for in vain, the viewer out of reach, is asked for again once it is back.
-import { isRecord, text } from '../model/narrow.js';
-import { askViewer, tellViewer, viewerBackEvent } from './ask-viewer.js';
+import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
 
 /**
  * How long the viewer's answer is waited for: a phone loses requests under way as its browser is put away, and nothing
@@ -27,7 +26,7 @@ const answerMs = 20_000;
  */
 
 /**
- * How a change went: the viewer made it, or why not, in its own word — "failed": it did not answer.
+ * How a change went: the viewer made it, or why not (refusalIn).
  * @typedef {{ ok: true } | { ok: false, error: string }} ChangeOutcome
  */
 
@@ -117,14 +116,4 @@ export function createViewerStore({ address, session, parse, apply, body = (chan
       window.removeEventListener(viewerBackEvent, askAgain);
     },
   };
-}
-
-/**
- * Why the viewer did not do as asked.
- * @param {unknown} answer
- * @returns {string | undefined} — none: it did
- */
-function refusalIn(answer) {
-  if (answer === undefined) return 'failed';
-  return isRecord(answer) && answer.ok === false ? (text(answer.error) ?? 'failed') : undefined;
 }

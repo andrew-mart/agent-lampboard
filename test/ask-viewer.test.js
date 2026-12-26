@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { askViewer, tellViewer } from '../public/view/ask-viewer.js';
+import { askViewer, refusalIn, tellViewer } from '../public/view/ask-viewer.js';
 import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 
 /**
@@ -78,6 +78,12 @@ for (const [name, reply, given] of replies) {
     assert.deepEqual([await askViewer('/api/branch'), await tellViewer('/api/desk', {})], [given, given]);
   });
 }
+
+test('Why the viewer did not do as told is told in its own word; that it did not answer is a reason too', () => {
+  const answers = [{ ok: true }, [], null, { ok: false, error: 'exists' }, { ok: false }, undefined];
+
+  assert.deepEqual(answers.map(refusalIn), [undefined, undefined, undefined, 'exists', 'unexplained', 'no-answer']);
+});
 
 test('There is no answer from a viewer out of reach, nor to a question given up, before it is asked or on its way', async () => {
   viewerGiving();

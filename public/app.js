@@ -16,7 +16,7 @@ import { createVoiceDock } from './view/voice.js';
 import { createComposer } from './view/composer-view.js';
 import { createAsideStore } from './view/aside-store.js';
 import { foldUsageMeters } from './view/usage-folds.js';
-import { askViewer, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
+import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
 import { createAttachmentStore } from './view/attachment-store.js';
 import { continueOffer, createContinueButton } from './view/continue-button.js';
 import { createSendingStore } from './view/sending-store.js';
@@ -180,10 +180,7 @@ const standalone = homeScreenApp || matchMedia('(display-mode: standalone)').mat
 const feedHub = createFeedHub({
   page: [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => byte.toString(16).padStart(2, '0')).join(''),
   connect: (url) => new EventSource(url),
-  post: async (path, body) => {
-    const answer = await tellViewer(path, body);
-    return isRecord(answer) && answer.ok === true;
-  },
+  post: async (path, body) => refusalIn(await tellViewer(path, body)) === undefined,
   ...(standalone ? { foreground: { session: () => page.openId(), timeoutMs: 1500 } } : {}),
   onBackInSight: (resume, hide) => {
     const visibility = () => {
@@ -2566,8 +2563,7 @@ function openWebVsCode(target) {
  * @returns {Promise<boolean>} — whether it started
  */
 async function openDesktopVsCode(target) {
-  const answer = await tellViewer('/api/vscode/desktop', target);
-  return isRecord(answer) && answer.ok === true;
+  return refusalIn(await tellViewer('/api/vscode/desktop', target)) === undefined;
 }
 
 /**

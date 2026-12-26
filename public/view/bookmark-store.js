@@ -1,7 +1,7 @@
 // @ts-check
 // The messages flagged in a session, kept by the viewer (~/.agent-lampboard/bookmarks.json).
 import { changeBookmarks, parseBookmarks } from '../model/bookmarks.js';
-import { tellViewer } from './ask-viewer.js';
+import { refusalIn, tellViewer } from './ask-viewer.js';
 import { createViewerStore } from './viewer-store.js';
 
 /**
@@ -43,8 +43,7 @@ export async function moveLocalBookmarksToServer() {
     if (sessionId === undefined) continue;
     const changes = parseBookmarks(readJson(key)).map((bookmark) => ({ action: 'add', bookmark }));
     const answers = await Promise.all(changes.map((change) => tellViewer('/api/bookmarks', { session: sessionId, change })));
-    // the viewer answers a change it made with the session's bookmarks
-    if (answers.every(Array.isArray)) removeKey(key);
+    if (answers.every((answer) => refusalIn(answer) === undefined)) removeKey(key);
   }
 }
 

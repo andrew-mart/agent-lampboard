@@ -109,7 +109,7 @@ test('A change the viewer refuses goes again, the list read anew, and is told re
   assert.deepEqual(shown, [['A'], ['A', 'B'], ['A']]);
 });
 
-test('A change the viewer does not answer is told failed, and stands until the list can be read again', async () => {
+test('A change the viewer does not answer is told so, and stands until the list can be read again', async () => {
   const { store, reading, change } = storeOpened();
   await reading().answer(['A']);
 
@@ -120,12 +120,12 @@ test('A change the viewer does not answer is told failed, and stands until the l
   comeBackToTheWindow();
   await reading().answer(['A']);
 
-  assert.deepEqual(await making, { ok: false, error: 'failed' });
+  assert.deepEqual(await making, { ok: false, error: 'no-answer' });
   assert.deepEqual([outOfReach, store.now()], [['A', 'B'], ['A']]);
 });
 
 // A phone loses requests under way as its browser is put away: such a one neither ends nor fails
-test('A change whose answer never comes is given up after a while: it is told failed, and the list is read', async (t) => {
+test('A change whose answer never comes is given up after a while: it is told so, and the list is read', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { store, reading, change } = storeOpened();
   await reading().answer([]);
@@ -134,7 +134,7 @@ test('A change whose answer never comes is given up after a while: it is told fa
 
   t.mock.timers.tick(20_000);
 
-  assert.deepEqual(await making, { ok: false, error: 'failed' });
+  assert.deepEqual(await making, { ok: false, error: 'no-answer' });
   await reading().answer(['added elsewhere']);
   assert.deepEqual(store.now(), ['added elsewhere']);
 });

@@ -2,7 +2,7 @@
 // The page's requests to its viewer: something asked for, something told. What comes back is the viewer's answer or
 // nothing; what HTTP has to say of it ends here. A request that needs more — a status, a header, the bytes of a picture, how
 // much of an upload has gone — is made by fetch where it is needed.
-import { isRecord } from '../model/narrow.js';
+import { isRecord, text } from '../model/narrow.js';
 
 /** Told on the window once the viewer is heard from after it was out of reach: what waited for that goes on. */
 export const viewerBackEvent = 'viewer:back';
@@ -41,6 +41,16 @@ export async function tellViewer(address, what, how = {}) {
 }
 
 /**
+ * Why the viewer did not do as it was told.
+ * @param {unknown} answer — as tellViewer gave it
+ * @returns {string | undefined} — in the viewer's own word, "no-answer" when there was none; undefined: it did
+ */
+export function refusalIn(answer) {
+  if (answer === undefined) return 'no-answer';
+  return isRecord(answer) && answer.ok === false ? (text(answer.error) ?? 'unexplained') : undefined;
+}
+
+/**
  * @param {string} address
  * @param {RequestInit & { withinMs?: number }} init
  * @returns {Promise<unknown>}
@@ -56,7 +66,7 @@ async function answerTo(address, { signal, withinMs, ...init }) {
     /** @type {unknown} */
     const json = await response.json();
     // JSON with an error's status may be a proxy's: the viewer's own says that it refuses
-    return response.ok || (isRecord(json) && json.ok === false) ? json : undefined;
+    return response.ok || refusalIn(json) !== undefined ? json : undefined;
   } catch {
     return undefined; // out of reach, given up, or a page in place of JSON
   } finally {

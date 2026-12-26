@@ -6,9 +6,8 @@
 // menu, behind ⋯, even on a wide screen.
 import { pollWhileShown } from './polling.js';
 import { formatTokens } from '../model/format.js';
-import { isRecord } from '../model/narrow.js';
 import { contextGauge, modelName } from '../model/session-facts.js';
-import { tellViewer } from './ask-viewer.js';
+import { refusalIn, tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -503,8 +502,7 @@ function powerButton(instance, action, phrase) {
     void tellViewer(`/api/${action}`, { instance, confirm: true }).then((answer) => {
       button.disabled = false;
       // a computer falling asleep takes the connection with it: no answer is what success looks like from another device
-      const refused = isRecord(answer) && answer.ok === false;
-      if (refused) window.alert(`Could not ${phrase}. The viewer's log may tell why.`);
+      if (answer !== undefined && refusalIn(answer) !== undefined) window.alert(`Could not ${phrase}. The viewer's log may tell why.`);
     });
   });
   return button;
