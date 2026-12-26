@@ -18,7 +18,7 @@ const subagentBanner = ['■ This sub-agent is controlled by its parent. Direct 
  *   what the screen shows instead of the box; stuck: Codex takes nothing typed — a sub-agent's thread shows, saying so
  *   once something was typed, or it says nothing; blank: how many reads find the screen blank first, Codex drawing it
  *   anew; long: how a long text shows in the box — as a paste's mark, taken out whole by one backspace, or its end only,
- *   the box scrolled
+ *   the box scrolled, ↑ at the edge of the first line in view
  */
 function fakeHerdr({ initial, picker, stuck, blank = 0, long } = {}) {
   let blanks = blank;
@@ -40,7 +40,7 @@ function fakeHerdr({ initial, picker, stuck, blank = 0, long } = {}) {
       blanks -= 1;
       return { ok: true, json: undefined, text: '' };
     }
-    const shown = long === 'scrolled' && box.length > 100 ? box.slice(-100) : box;
+    const shown = long === 'scrolled' && box.length > 100 ? `${box.slice(-100, -50)}      ↑\n  ${box.slice(-50)}` : box;
     if (command === 'read' && stuck === 'pasting' && box !== placeholder && !settling) {
       settling = true;
       setTimeout(() => { bursting = false; }, 120);
@@ -655,6 +655,16 @@ test('Retrying the same interrupted Codex paste completes its own prefix exactly
     retry: { ok: true, pane: 'w4:p1' },
     submitted: [prompt],
   });
+});
+
+// A prompt with more lines than Codex's box has scrolls in it, an ↑ at the edge telling so: that is no letter of the prompt
+test('A prompt taller than the Codex box is sent', async () => {
+  const terminal = fakeHerdr({ long: 'scrolled' });
+  const prompt = 'Water the sunny beds first, the shady ones in the evening. '.repeat(5).trim();
+
+  const outcome = await composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal).send(thread, prompt);
+
+  assert.deepEqual({ outcome, submitted: terminal.submitted }, { outcome: { ok: true, pane: 'w4:p1' }, submitted: [prompt] });
 });
 
 // The beginning of a paste that stopped is gone on with for two minutes: the same words in the box later are someone's own

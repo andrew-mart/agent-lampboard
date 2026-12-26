@@ -15,6 +15,8 @@ import { emptied, erase, steadyDraft } from './prompt-box.js';
 const backspacedAtMost = 100;
 /** The looks at a box a text is taken out of: a busy terminal takes the keys in batches, tens of seconds in all. */
 const removedLooks = { still: 20, most: 1200 };
+/** At the edge of a line of a draft taller than the box: there is more of it over that line, or under it. */
+const moreMark = / {2,}[↑↓]$/gm;
 /** How many times a draft taller than its box is erased at most, a part of it in view each time. */
 const clearPasses = 3;
 /** The looks such a draft may stand still, before the lines that came into view are erased as well. */
@@ -54,7 +56,7 @@ export function editableDraft(screen, column) {
  */
 export function shows(shown, text) {
   if (/^\[Pasted (?:text|Content) \d+ chars\]$/.test(shown.trimEnd())) return true;
-  const seen = squash(shown);
+  const seen = squash(shown.replace(moreMark, ''));
   const wanted = squash(text);
   return seen === wanted || (seen.length >= 24 && wanted.endsWith(seen));
 }
@@ -104,7 +106,7 @@ export async function clearCodexDraft(terminal) {
     if (!draft.ok) return draft;
     if (draft.text === '') return { ok: true, cleared: pass > 0 };
     if (!(await terminal.keys(...lineErasers(draft.text, 'ctrl+u'), ...lineErasers(draft.text, 'ctrl+k')))) return { ok: false, error: 'send-failed' };
-    const taller = / {2,}[↑↓]$/m.test(draft.text);
+    const taller = draft.text.search(moreMark) !== -1;
     if (await emptied(terminal, draftOf, taller ? scrolledStill : briefLooks)) return { ok: true, cleared: true };
     if (!taller) break;
   }
