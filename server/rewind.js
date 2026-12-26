@@ -2,9 +2,8 @@
 // Rewinding a live session from the page: Claude Code's /rewind menu, driven with keys in its terminal. Every step is
 // checked against the screen, the message by its full text on the confirmation; on any surprise the menu is closed and
 // nothing is restored.
-import { isRecord } from '../public/model/narrow.js';
 import { settleOn, squash, stepMs } from './agent-terminal.js';
-import { linkOf, promptText, rewoundEntries } from './branch.js';
+import { countedEntries, latestPrompt, promptText } from './branch.js';
 import { inputBox } from './claude-screen.js';
 import { enterCommand } from './prompt-box.js';
 
@@ -13,6 +12,12 @@ import { enterCommand } from './prompt-box.js';
  * @typedef {import('./agent-terminal.js').Terminal} Terminal
  * @typedef {'screen-unreadable' | 'box-not-cleared' | 'menu-not-shown' | 'message-not-found' | 'no-code-changes' | 'option-not-found' | 'not-finished'} RewindRefusal
  * @typedef {{ ok: true, restoredPrompt: boolean } | { ok: false, error: RewindRefusal }} RewindOutcome
+ *
+ * A message that the rewind menu lists.
+ * @typedef {object} MenuMessage
+ * @property {string} prompt Its text as the transcript has it, whole.
+ * @property {number | undefined} sentAt When it was sent, in ms. The confirmation tells its age.
+ * @property {import('./branch.js').Rewind} rewind What is to be noted once the session is rewound to before it.
  */
 
 const listMarker = 'Restore the code and/or';
@@ -35,17 +40,57 @@ const optionPatterns = {
   'summarize-up-to': /(\d)\. Summarize up to here/,
 };
 
+/** The confirmation shows three rows of a message at most, and "…" at the end of them if there is more of it. */
+const mostRows = 3;
+/** Claude Code shows a message without the marks around a pasted text, and without a tag and all that is in it. */
+const pasteMark = /<\/?pasted_content\b[^>]*>/g;
+const tagWithText = /<([a-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
+
 /**
- * Whether the confirmation names this message. Only the confirmation counts: the conversation above the menu may
- * show the same words.
+ * Finds the message that the confirmation is about, among those that the menu lists.
+ *
+ * The confirmation shows how the message begins and how old it is. Of messages with the same words the latest that fits is
+ * given: whichever of them was picked, all from the latest on is gone once the conversation is restored.
+ * @param {string} screen
+ * @param {readonly MenuMessage[]} messages In the menu's order.
+ * @param {number} now ms
+ * @returns {MenuMessage | undefined} Nothing if no message fits, or if messages of different words do.
+ */
+export function confirmedMessage(screen, messages, now) {
+  // the age stands as it was when the confirmation opened, which may be long ago: only too young a message is ruled out by it
+  const least = ageShown(screen)?.least ?? -Infinity;
+  const isOldEnough = (/** @type {MenuMessage} */ { sentAt }) => sentAt === undefined || now - sentAt >= least;
+  const fitting = messages.filter((message) => isOldEnough(message) && confirmShows(screen, message.prompt));
+  const latest = fitting.at(-1);
+  return fitting.every(({ prompt }) => prompt === latest?.prompt) ? latest : undefined;
+}
+
+/**
+ * Tells whether the confirmation shows this message: its rows are the message, or how it begins. The conversation above
+ * the menu may show the same words, so only the rows in the confirmation's frame count.
  * @param {string} screen
  * @param {string} prompt
  * @returns {boolean}
  */
-export function confirmShows(screen, prompt) {
+function confirmShows(screen, prompt) {
+  const lines = framedLines(screen);
+  const rows = shownAge.test(lines.at(-1) ?? '') ? lines.slice(0, -1) : lines;
+  const shown = squash(rows.join(''));
+  if (shown === '') return false;
+  const isCut = rows.length >= mostRows && rows.at(-1)?.endsWith('…') === true;
+  const words = prompt.replace(pasteMark, '');
+  // a message that is nothing but a tag is shown with it
+  return [words, words.replace(tagWithText, '')].map(squash).some((text) => (isCut ? text.startsWith(shown) : text === shown));
+}
+
+/**
+ * Gives the lines in the confirmation's frame, without its bar: the rows of the message, and its age under them.
+ * @param {string} screen
+ */
+function framedLines(screen) {
   const from = confirmFrom(screen);
-  const wanted = squash(prompt).slice(0, 60);
-  return from !== undefined && wanted !== '' && squash(screen.slice(from)).includes(wanted);
+  const lines = from === undefined ? [] : screen.slice(from).split('\n').map((line) => line.trim());
+  return lines.filter((line) => line.startsWith('│')).map((line) => line.slice(1).trim());
 }
 
 /**
@@ -66,7 +111,7 @@ const showsConfirm = (screen) => confirmFrom(screen) !== undefined;
 const showsList = (screen) => screen.includes(listMarker) && !showsConfirm(screen);
 
 /** A message's age as the confirmation tells it: (20s ago), (9m ago), (8h ago), (2d ago). */
-const shownAge = /\((\d+)([smhd]) ago\)/;
+const shownAge = /^\((\d+)([smhd]) ago\)$/;
 
 /** How much older a message may look on its confirmation than when the rewind began: the menu gone through key by key. */
 const keysMs = 60_000;
@@ -81,13 +126,25 @@ const keysMs = 60_000;
  * @returns {boolean}
  */
 function ageFits(screen, sentAt, now) {
-  const from = confirmFrom(screen);
-  const found = from === undefined ? null : shownAge.exec(screen.slice(from));
-  if (found === null || sentAt === undefined) return true;
-  const unit = found[2] === 's' ? 1000 : found[2] === 'm' ? 60_000 : found[2] === 'h' ? 3_600_000 : 86_400_000;
-  const shown = Number(found[1]);
+  const age = ageShown(screen);
+  if (age === undefined || sentAt === undefined) return true;
   const elapsed = now - sentAt;
-  return elapsed >= (shown - 1) * unit - keysMs && elapsed < (shown + 2) * unit;
+  return elapsed >= age.least - keysMs && elapsed < age.most;
+}
+
+/** @type {Readonly<Record<string, number>>} */
+const unitMs = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/**
+ * Reads how old the message was when the confirmation opened.
+ * @param {string} screen
+ * @returns {{ least: number, most: number } | undefined} Its age in ms, within a unit either way, as Claude Code rounds it.
+ *   Nothing if no age is shown.
+ */
+function ageShown(screen) {
+  const [, count, unit] = shownAge.exec(framedLines(screen).at(-1) ?? '') ?? [];
+  const ms = unitMs[unit ?? ''];
+  return ms === undefined ? undefined : { least: (Number(count) - 1) * ms, most: (Number(count) + 2) * ms };
 }
 
 /**
@@ -238,10 +295,7 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
   const box = screen === undefined ? undefined : inputBox(screen);
   if (box === undefined) return { ok: false, error: 'screen-unreadable' };
   // /rewind is typed into the box, so it has to be empty; what was there stays in the terminal's history (Up).
-  if (box !== '') {
-    await terminal.keys('esc', 'esc');
-    if ((await settleOn(terminal, (next) => inputBox(next) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
-  }
+  if (box !== '' && !(await clearBox(terminal))) return { ok: false, error: 'box-not-cleared' };
   if (!(await enterCommand(terminal, '/rewind'))) return refuse('menu-not-shown');
   if ((await settleOn(terminal, showsList)) === undefined) return refuse('menu-not-shown');
 
@@ -258,7 +312,7 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
   // The message comes back into the terminal's box a moment after the menu closes: the page takes it over and the box
   // is emptied (the text stays in the terminal's history).
   if (!restoresPrompt.has(action)) return { ok: true, restoredPrompt: false };
-  return { ok: true, restoredPrompt: await takeBackPrompt(terminal, prompt, action) };
+  return { ok: true, restoredPrompt: (await isPutBack(terminal, prompt, action)) && (await clearBox(terminal)) };
 }
 
 /**
@@ -274,18 +328,24 @@ export function messagePutBackBy(screen, steps) {
 }
 
 /**
- * The message Claude Code put back into its box, once the box shows it — at once, or once a summary from it is
- * written — taken out of it, Esc twice, for the page's box (the text stays in the terminal's history).
+ * Waits for the message that Claude Code puts back into its box: at once, or when a summary from it is written.
  * @param {Terminal} terminal
- * @param {string} prompt — the message, whole
- * @param {RewindAction} action — the one that put it back
- * @returns {Promise<boolean>} — whether it came back and was taken out
+ * @param {string} prompt The message, whole.
+ * @param {RewindAction} action The one that puts it back.
+ * @returns {Promise<boolean>} Whether the box shows it.
  */
-export async function takeBackPrompt(terminal, prompt, action) {
+export async function isPutBack(terminal, prompt, action) {
   /** @param {string} next */
   const shown = (next) => squash(inputBox(next) ?? '').startsWith(squash(prompt).slice(0, 40));
-  const back = await settleOn(terminal, shown, action === 'summarize-from' ? summaryLooks : undefined);
-  if (back === undefined) return false;
+  return (await settleOn(terminal, shown, action === 'summarize-from' ? summaryLooks : undefined)) !== undefined;
+}
+
+/**
+ * Empties Claude Code's box by Esc, twice. The text stays in the terminal's history (Up).
+ * @param {Terminal} terminal
+ * @returns {Promise<boolean>} Whether it is empty.
+ */
+export async function clearBox(terminal) {
   await terminal.keys('esc', 'esc');
   return (await settleOn(terminal, (next) => inputBox(next) === '')) !== undefined;
 }
@@ -348,45 +408,37 @@ function repeat(key, times) {
 }
 
 /**
- * Where the message is in the rewind menu and what its confirmation shows. The menu lists the messages of the active
- * branch; slash commands, interrupt marks and tool results are not among them. The count is checked against the
- * confirmation anyway (driveRewind), so a message the menu lists differently costs a step, not a wrong rewind.
- * @param {readonly unknown[]} records — the transcript entries in file order
- * @param {string} uuid — the message to rewind to
- * @returns {{ stepsUp: number, prompt: string, sentAt: number | undefined } | undefined} — sentAt: when it was sent, ms,
- *   as its record tells — the confirmation tells its age; undefined if the menu would not list it
+ * Finds a message in the rewind menu. The count is checked against the confirmation anyway (driveRewind), so a message that
+ * the menu lists differently costs a step, not a wrong rewind.
+ * @param {import('./branch.js').Recorded} conversation
+ * @param {string} uuid
+ * @returns {MenuMessage & { stepsUp: number } | undefined} The message, and how far above "(current)" it stands. Nothing if
+ *   the menu does not list it.
  */
-export function rewindTarget(records, uuid) {
-  const listed = menuListed(records);
-  const index = listed.findIndex((entry) => entry.uuid === uuid);
-  const target = listed[index];
-  return target === undefined ? undefined : { stepsUp: listed.length - index, prompt: target.prompt, sentAt: target.sentAt };
+export function rewindTarget(conversation, uuid) {
+  const messages = menuMessages(conversation);
+  const index = messages.findIndex(({ rewind }) => rewind.rewoundFrom === uuid);
+  const message = messages[index];
+  return message === undefined ? undefined : { ...message, stepsUp: messages.length - index };
 }
 
 /**
- * The messages the rewind menu lists, in its order, as the transcript has them, whole: the page's box takes one back.
- * @param {readonly unknown[]} records — the transcript entries in file order
- * @returns {string[]}
+ * Lists the messages that the rewind menu lists, in its order: those the user sent on the active branch. Slash commands,
+ * marks of an interrupt and tool results are not among them.
+ * @param {import('./branch.js').Recorded} conversation
+ * @returns {MenuMessage[]}
  */
-export function menuPrompts(records) {
-  return menuListed(records).map((entry) => entry.prompt);
-}
-
-/**
- * The messages the menu lists: those of the active branch the user sent — no slash commands, interrupt marks, tool
- * results — each with when it was sent, ms, as its record tells.
- * @param {readonly unknown[]} records — the transcript entries in file order
- * @returns {{ uuid: string, prompt: string, sentAt: number | undefined }[]}
- */
-function menuListed(records) {
-  const links = records.map(linkOf);
-  const hidden = rewoundEntries(links, undefined);
-  return records.flatMap((raw, index) => {
-    const link = links[index];
-    const prompt = link?.turn === true && link.uuid !== undefined && !hidden.has(link.uuid) && isRecord(raw) && raw.isCompactSummary !== true ? promptText(raw) : undefined;
-    const sentAt = isRecord(raw) && typeof raw.timestamp === 'string' ? Date.parse(raw.timestamp) : Number.NaN;
-    return prompt === undefined || link?.uuid === undefined || !isMenuPrompt(prompt) ? [] : [{ uuid: link.uuid, prompt, sentAt: Number.isFinite(sentAt) ? sentAt : undefined }];
-  });
+export function menuMessages(conversation) {
+  /** @type {MenuMessage[]} */
+  const messages = [];
+  const lastPrompt = latestPrompt(conversation.entries);
+  if (lastPrompt === undefined) return messages;
+  for (const { link, slim } of countedEntries(conversation)) {
+    const prompt = link.turn && slim?.isCompactSummary !== true ? promptText(slim) : undefined;
+    if (link.uuid === undefined || prompt === undefined || !isMenuPrompt(prompt)) continue;
+    messages.push({ prompt, sentAt: link.time, rewind: { rewoundFrom: link.uuid, lastPrompt } });
+  }
+  return messages;
 }
 
 /**

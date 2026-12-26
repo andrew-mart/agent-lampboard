@@ -474,16 +474,16 @@ test('answer_Should_TypeAnswerIntoDialog_StepByStep', async () => {
   assert.deepEqual({ outcome, typed: typedInto(herdr.calls) }, { outcome: { ok: true }, typed: ['3', 'Purple', 'enter'] });
 });
 
-/** /rewind's confirmation of a message, typed in the page's box: as Claude Code 2.1.327 draws it. */
-const rewindConfirmation = [
+/** Draws /rewind's confirmation of a message, as Claude Code 2.1.358 does. @param {readonly string[]} rows @param {string} age */
+const confirmationOf = (rows, age) => [
   '● OK',
   '▔'.repeat(40),
   '  Rewind',
   '',
   '  Restore to the point before you sent this message:',
   '',
-  '  │ Add a price filter to the list',
-  '  │ (3m ago)',
+  ...rows.map((row) => `  │ ${row}`),
+  `  │ (${age} ago)`,
   '',
   '  The conversation goes back to before this message.',
   '  The code will be unchanged.',
@@ -493,24 +493,110 @@ const rewindConfirmation = [
   '    3. Summarize up to here',
   '    4. Never mind',
 ].join('\n');
+const rewindConfirmation = confirmationOf(['Add a price filter to the list'], '3m');
 /** Claude Code's prompt box holding this text. @param {string} text */
-const boxHolding = (text) => ['● OK', '─'.repeat(40), `❯ ${text}`, '─'.repeat(40), '  ⏵⏵ auto mode on'].join('\n');
+const boxHolding = (text) => ['● OK', '─'.repeat(40), `❯ ${text.replaceAll('\n', '\n  ')}`, '─'.repeat(40), '  ⏵⏵ auto mode on'].join('\n');
 
-// The rewind's confirmation answered from the page: the message Claude Code puts back into its box goes into the page's,
-// taken out of the terminal's — as a rewind from the page gives it — whole, as the transcript has it
+/**
+ * Claude Code with /rewind's confirmation on its screen. A key answers it: the box is back, and holds what is put back into it
+ * till Esc.
+ * @param {string} confirmation
+ * @param {string} putBack
+ */
+function confirming(confirmation, putBack) {
+  const herdr = fakeHerdr();
+  /** @type {typeof herdr.run} */
+  const run = async (args) => {
+    if (args[1] !== 'read') return herdr.run(args);
+    const typed = typedInto(herdr.calls);
+    return { ok: true, json: undefined, text: typed.length === 0 ? confirmation : boxHolding(typed.includes('esc') ? '' : putBack) };
+  };
+  return { run, calls: herdr.calls };
+}
+
+/**
+ * Makes a message as /rewind lists it.
+ * @param {string} prompt
+ * @param {{ id?: string, minutesAgo?: number }} [sent]
+ * @returns {import('../server/rewind.js').MenuMessage}
+ */
+const listed = (prompt, { id = `id of "${prompt}"`, minutesAgo } = {}) => ({ prompt, sentAt: minutesAgo === undefined ? undefined : Date.now() - minutesAgo * 60_000, rewind: { rewoundFrom: id, lastPrompt: 'the latest' } });
+
+/**
+ * Restores the conversation to before the message that the confirmation shows, and gives the outcome.
+ * @param {string} confirmation
+ * @param {readonly import('../server/rewind.js').MenuMessage[]} messages What the menu lists.
+ * @param {string} box What Claude Code puts back into its box.
+ */
+const rewoundTo = (confirmation, messages, box) =>
+  composerOf(atWork, confirming(confirmation, box)).answer(sessionId, [{ key: '1' }], shownOn(confirmation), async () => messages);
+
+// The page answers the rewind's confirmation, and Claude Code puts the message back into its box. The message is taken out of
+// that box and goes to the page's, whole as the transcript has it. The outcome tells what was rewound, so that the viewer
+// can note it
 test('answer_Should_TakeMessageTheRewindPutsBack_OutOfTerminalBoxForThePage', async () => {
-  const herdr = fakeHerdr({ screens: [rewindConfirmation, boxHolding('Add a price filter to the list'), boxHolding('')] });
+  const herdr = confirming(rewindConfirmation, 'Add a price filter to the list');
 
-  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '1' }], shownOn(rewindConfirmation), async () => ['Add a price filter to the list', 'Now sort it by date']);
+  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '1' }], shownOn(rewindConfirmation), async () => [listed('Add a price filter to the list'), listed('Now sort it by date')]);
 
-  assert.deepEqual({ outcome, typed: typedInto(herdr.calls) }, { outcome: { ok: true, prompt: 'Add a price filter to the list' }, typed: ['1', 'esc', 'esc'] });
+  assert.deepEqual({ outcome, typed: typedInto(herdr.calls) }, { outcome: { ok: true, prompt: 'Add a price filter to the list', rewind: listed('Add a price filter to the list').rewind }, typed: ['1', 'esc', 'esc'] });
+});
+
+// The confirmation shows three rows of a message at most. A message of several short lines is known by them, and is not taken
+// for an earlier one that they begin with
+test('answer_Should_TellTheMessageOfSeveralShortLines_NotAnEarlierOneItBeginsWith', async () => {
+  const [short, list] = ['Go on', 'Go on like this:\n- the tests first\n- then the fix\n- then the release'];
+  const messages = [listed(short), listed('Tell me about the shop'), listed(list), listed('Publish it')];
+
+  const outcome = await rewoundTo(confirmationOf(['Go on like this:', '- the tests first', '- then the fix…'], '3m'), messages, list);
+
+  assert.deepEqual(outcome, { ok: true, prompt: list, rewind: listed(list).rewind });
+});
+
+// The same words may be sent twice. The confirmation tells how long ago the message was sent, so a later one is not taken for it
+test('answer_Should_TellTheEarlierOfTwoMessagesOfTheSameWords_ByItsAge', async () => {
+  const [first, second] = [listed('Go on', { id: 'first', minutesAgo: 20 }), listed('Go on', { id: 'second', minutesAgo: 5 })];
+
+  const outcome = await rewoundTo(confirmationOf(['Go on'], '19m'), [first, listed('Show the result'), second], 'Go on');
+
+  assert.deepEqual(outcome, { ok: true, prompt: 'Go on', rewind: first.rewind });
+});
+
+// A fork that is rewound before its first message gets a transcript of its own, and the message is not in it. So the message
+// has to be looked up before the keys go
+test('answer_Should_LookTheMessageUp_BeforeTheTerminalIsRewound', async () => {
+  const herdr = confirming(rewindConfirmation, 'Add a price filter to the list');
+  const messages = async () => (typedInto(herdr.calls).length === 0 ? [listed('Add a price filter to the list')] : []);
+
+  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '1' }], shownOn(rewindConfirmation), messages);
+
+  assert.equal(outcome.ok && outcome.prompt, 'Add a price filter to the list');
+});
+
+// A pasted message comes back as a mark of it, which does not tell that it is the message. Nothing is told of the rewind then, and
+// the terminal's box is left as it is
+test('answer_Should_TellNoMessage_When_TheBoxDoesNotHoldIt', async () => {
+  const herdr = confirming(rewindConfirmation, '[Pasted text #2 +59 lines]');
+
+  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '1' }], shownOn(rewindConfirmation), async () => [listed('Add a price filter to the list')]);
+
+  assert.deepEqual({ outcome, typed: typedInto(herdr.calls) }, { outcome: { ok: true }, typed: ['1'] });
+});
+
+// "Summarize from here" puts the message back too, but the transcript tells of the summary by itself: no rewind is to be noted
+test('answer_Should_TellNoRewind_When_TheMessageIsPutBackByASummary', async () => {
+  const herdr = confirming(rewindConfirmation, 'Add a price filter to the list');
+
+  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '2' }], shownOn(rewindConfirmation), async () => [listed('Add a price filter to the list')]);
+
+  assert.deepEqual(outcome, { ok: true, prompt: 'Add a price filter to the list' });
 });
 
 // A summary up to the message puts nothing back: the terminal's box is left as it is
 test('answer_Should_LeaveTerminalBoxAlone_When_RewindPutsNoMessageBack', async () => {
-  const herdr = fakeHerdr({ screens: [rewindConfirmation, boxHolding('')] });
+  const herdr = confirming(rewindConfirmation, '');
 
-  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '3' }], shownOn(rewindConfirmation), async () => ['Add a price filter to the list']);
+  const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '3' }], shownOn(rewindConfirmation), async () => [listed('Add a price filter to the list')]);
 
   assert.deepEqual({ outcome, typed: typedInto(herdr.calls) }, { outcome: { ok: true }, typed: ['3'] });
 });

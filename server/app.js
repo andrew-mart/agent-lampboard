@@ -5,7 +5,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
-import { open, readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import http from 'node:http';
 import { createVoiceGateway } from './codex-voice.js';
@@ -30,16 +30,11 @@ import { iconValue, parseIcon } from '../public/model/icon-choice.js';
 import { placeOf, runningSessionFolder } from '../public/model/herdr.js';
 import { endingOf } from '../public/model/open-tabs.js';
 import { isRecord, text } from '../public/model/narrow.js';
-import { latestPrompt, takenBackPrompt, unansweredPrompt } from './branch.js';
+import { stoppedPrompt, unansweredPrompt } from './branch.js';
 import { fileBlame, fileCommit } from './blame.js';
 import { branchChanges, branchFileDiff } from './branch-changes.js';
-import { agyRecordAt, createAgyReading } from './agy.js';
-import { createSubagentWatch, withSubagentsAtWork } from './subagent-turns.js';
+import { subagentsWorkOn, withSubagentsAtWork } from './subagent-turns.js';
 import { createCutWatch } from './prompt-cuts.js';
-import { agyRequestOf } from './agy.js';
-import { createCodexReading } from './codex.js';
-import { readCodexUsage } from './codex-usage.js';
-import { openJoined } from './joined.js';
 import { parseSteps } from '../public/model/dialog.js';
 import { vscodeFileAddress } from '../public/model/vscode.js';
 import { assetFile, folderFileAt, sandboxPolicy, scrollBridge } from 'file-views/server';
@@ -55,17 +50,14 @@ import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, s
 import { createSentPrompts } from './sent-prompts.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from './transfer.js';
 import { readBranch, workTreeOf } from './git.js';
-import { readImage } from './images.js';
-import { menuPrompts, rewindTarget } from './rewind.js';
-import { createSessionIndex } from './sessions.js';
-import { slimEntry } from './slim.js';
+import { imageLinks, withImageLinks } from './images.js';
+import { menuMessages, rewindTarget } from './rewind.js';
 import { createFeedPages } from './feeds.js';
-import { createRewindReader, earlierPrompts, openingPart, streamTranscript } from './stream.js';
-import { readLineAt } from './tail.js';
+import { earlierPrompts, openingPart, streamTranscript } from './stream.js';
 import { feedVersion } from './feed-version.js';
 import { createChanges } from './changes.js';
 import { moduleGraph } from './module-graph.js';
-import { createTranscriptCache } from './transcript-cache.js';
+import { createTranscripts } from './transcripts.js';
 import { readTaskOutput, seenTasks } from './tasks.js';
 import { maxChunkBytes, maxImageBytes as maxUploadImageBytes, maxUploads, parseImages, parseImageType, parseUploadChunk, parseUploadNames } from './uploads.js';
 import { passedOnMark } from './other-viewer.js';
@@ -171,7 +163,20 @@ const agentIdPattern = /^[0-9a-z]{1,64}$/i;
 const paneIdPattern = /^[\w:-]{1,40}$/;
 
 /**
- * @typedef {{ liveState: (sessionId: string) => Promise<import('./composer.js').LiveState>, send: (sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>, sendNow: (sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>, interrupt: (sessionId: string) => Promise<import('./composer.js').StopReply>, archiveSide: (sessionId: string) => Promise<import('../public/model/composer.js').ArchiveReply>, clearInput: (sessionId: string) => Promise<import('../public/model/composer.js').ClearInputOutcome>, takeBackQueue: (sessionId: string, shown?: string) => Promise<import('../public/model/composer.js').TakeBackOutcome>, rewind: (sessionId: string, request: import('./composer.js').RewindRequest) => Promise<import('./composer.js').RewindReply>, btw: (sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>, resumeBtw: (sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>, answer: (sessionId: string, steps: readonly import('../public/model/dialog.js').DialogStep[], shown: string, sentPrompts: () => Promise<readonly string[]>) => Promise<import('../public/model/dialog.js').DialogReply> }} Composer
+ * What the page does in a session's terminal (composer.js).
+ * @typedef {object} Composer
+ * @property {(sessionId: string) => Promise<import('./composer.js').LiveState>} liveState
+ * @property {(sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>} send
+ * @property {(sessionId: string, text: string) => Promise<import('./composer.js').SendOutcome>} sendNow
+ * @property {(sessionId: string) => Promise<import('./composer.js').StopReply>} interrupt
+ * @property {(sessionId: string) => Promise<import('../public/model/composer.js').ArchiveReply>} archiveSide
+ * @property {(sessionId: string) => Promise<import('../public/model/composer.js').ClearInputOutcome>} clearInput
+ * @property {(sessionId: string, shown?: string) => Promise<import('../public/model/composer.js').TakeBackOutcome>} takeBackQueue
+ * @property {(sessionId: string, request: import('./composer.js').RewindRequest) => Promise<import('./composer.js').RewindReply>} rewind
+ * @property {(sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>} btw
+ * @property {(sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>} resumeBtw
+ * @property {(sessionId: string, steps: readonly import('../public/model/dialog.js').DialogStep[], shown: string, menu: () => Promise<readonly import('./rewind.js').MenuMessage[]>) => Promise<import('./composer.js').AnswerOutcome>} answer
+ *
  * @typedef {{ name: string, version: string }} About
  * @typedef {() => Promise<import('../public/model/usage.js').Usage | undefined>} ReadUsage — none until Claude Code has read it
  * @typedef {(sessionId: string) => Promise<import('../public/model/session-status.js').SessionStatus | undefined>} ReadSessionStatus
@@ -251,28 +256,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   lookAgain();
   // what a feed's entries are: a page's copy of a feed is gone on from while they are as they were (feed-version.js)
   const feedEntries = await feedVersion([fileURLToPath(new URL('./transcript-cache.js', import.meta.url)), fileURLToPath(new URL('./stream.js', import.meta.url))]);
-  /**
-   * Sessions this page rewound, or stopped before Claude started on their prompt: session id → the prompt taken back;
-   * its branch is hidden until the next prompt shows the fork (branch.js: createPageRewind).
-   * @type {Map<string, import('./branch.js').RewindMark>}
-   */
-  const rewinds = new Map();
-  const transcripts = createTranscriptCache({ maxFiles: cachedTranscripts, agentOf: index.agentOf, partsOf: index.partsOf });
-  // whether a session's subagents work on: its agent at rest is not done with its turn (subagent-turns.js)
-  const subagentsWork = createSubagentWatch({
-    find: (session) => index.find(session),
-    stampOf: async (file) => {
-      const info = await stat(file).catch(() => undefined);
-      return info === undefined ? undefined : `${info.mtimeMs}:${info.size}`;
-    },
-    tasksOf: async (file) => (await transcripts.read(file, { scope: 'main', imageUrl: () => '' })).tasks.list(),
-    activeAt: async (session, taskId) => {
-      const own = await subagentTranscript(index, session, taskId);
-      const info = own === undefined ? undefined : await stat(own).catch(() => undefined);
-      return info?.mtimeMs;
-    },
-    now: () => Date.now(),
-  });
+  const transcripts = createTranscripts({ index, forkedFrom: herdrView.forkedFrom, agyRewound });
   /** @type {Set<string>} */
   const allowedHosts = new Set();
   /** @type {Set<string>} */
@@ -285,7 +269,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   // a prompt Claude Code wrote down with a piece gone: Claude stopped, the prompt held whole for a page (prompt-cuts.js)
   /** @type {PromptCuts} */
   const promptCuts = createCutWatch({
-    written: (_, mark) => promptsWrittenSince(mark),
+    written: (session, mark) => transcripts.of(session).promptsSince(mark),
     stop: (session) => composer.interrupt(session),
     // a watch keeps nothing running: the server closed, it goes with it
     wait: (ms) => delay(ms, undefined, { ref: false }),
@@ -295,7 +279,15 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   });
   const meetings = meetingFile ? meetingStore(meetingFile) : undefined;
   /** @type {Deps} */
-  const deps = { meetings, index, allowedHosts, allowedOrigins, pollMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, rewinds, transcripts, feeds, palette, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage, agyUsage, power, codexModels, agyModels, agyRewound, phrases, agyCompact, subagentsWork, sessionStatus, isRunning, editor, fileManager, commands, vscode, languageServers, instance, fileIcons, folderDates, browse: createBrowse(browse, { home: homedir(), maxEntries: maxFolderEntries, dates: folderDates }), computers: createComputers(computers, askingOtherViewers), sentPrompts, promptCuts };
+  const deps = {
+    meetings, index, allowedHosts, allowedOrigins, pollMs, composer, bookmarks, checks, later, desks, pins, seen,
+    kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, transcripts, feeds,
+    palette, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage, agyUsage, power, codexModels,
+    agyModels, phrases, agyCompact, sessionStatus, isRunning, editor, fileManager, commands, vscode, languageServers,
+    instance, fileIcons, folderDates, sentPrompts, promptCuts,
+    browse: createBrowse(browse, { home: homedir(), maxEntries: maxFolderEntries, dates: folderDates }),
+    computers: createComputers(computers, askingOtherViewers),
+  };
   // what another viewer passes on is answered of this computer alone
   const forOtherViewers = { ...deps, computers: createComputers([], askingOtherViewers) };
   const server = http.createServer((request, response) => {
@@ -347,11 +339,66 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
 }
 
 /**
- * @typedef {ReturnType<typeof createSessionIndex>} SessionIndex — Claude Code's sessions and Codex's (sessions.js)
- * @typedef {{ meetings: import('./meeting-store.js').MeetingStore | undefined, index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: ViewerState['bookmarks'], checks: ViewerState['checks'], later: ViewerState['later'], desks: import('./desks.js').Desks, pins: ViewerState['pins'], uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage: ReadUsage, agyUsage: ReadUsage, power: Power | undefined, codexModels: ReadCodexModels, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, agyCompact: AgyCompact, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, languageServers: import('./language-servers.js').LanguageServers | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, browse: import('./browse.js').Browse, computers: import('./computers.js').Computers, seen: ViewerState['seen'], kept: ViewerState['kept'], diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
- *   instance: this run of the viewer, told apart from any other — see /api/machine; vscode: VS Code's web server
- *   behind /vscode/, none when the viewer runs none; languageServers: what looks names in files up as an editor does;
- *   computers: the other ones whose files open here
+ * @typedef {ReturnType<typeof import('./sessions.js').createSessionIndex>} SessionIndex — the agents' sessions (sessions.js)
+ * @typedef {import('./transcripts.js').Transcripts} Transcripts
+ * @typedef {ReturnType<typeof createCutWatch<import('./transcripts.js').Mark>>} PromptCuts
+ *
+ * What the handlers work with: what the server was given (startServer), and what it made as it started.
+ * @typedef {object} Deps
+ * @property {import('./meeting-store.js').MeetingStore | undefined} meetings
+ * @property {Pick<SessionIndex, 'list' | 'info' | 'changes' | 'codexUsage'>} index The handlers look no files up, so its
+ *   lookup of them is left out. What is in a transcript, they ask of `transcripts`.
+ * @property {ReadonlySet<string>} allowedHosts
+ * @property {ReadonlySet<string>} allowedOrigins
+ * @property {number} pollMs
+ * @property {Composer} composer
+ * @property {ViewerState['bookmarks']} bookmarks
+ * @property {ViewerState['checks']} checks
+ * @property {ViewerState['later']} later
+ * @property {import('./desks.js').Desks} desks
+ * @property {ViewerState['pins']} pins
+ * @property {Uploads} uploads
+ * @property {PromptFiles} promptFiles
+ * @property {About} about
+ * @property {string} build
+ * @property {readonly string[]} pageModules
+ * @property {string} feedEntries
+ * @property {Transcripts} transcripts
+ * @property {ReturnType<typeof createFeedPages>} feeds
+ * @property {import('../public/model/palettes.js').Palette} palette
+ * @property {HerdrView} herdrView
+ * @property {Terminals} terminals
+ * @property {ReadUsage} usage
+ * @property {SystemUsage} system
+ * @property {Processes} processes
+ * @property {import('./tab-memory.js').ReadTabMemory} tabMemory
+ * @property {ReadUsage} chatgptUsage
+ * @property {ReadUsage} agyUsage
+ * @property {Power | undefined} power
+ * @property {ReadCodexModels} codexModels
+ * @property {ReadAgyModels} agyModels
+ * @property {Phrases} phrases
+ * @property {AgyCompact} agyCompact
+ * @property {ReadSessionStatus} sessionStatus
+ * @property {IsRunning} isRunning
+ * @property {OpenEditor | undefined} editor
+ * @property {OpenFileManager} fileManager
+ * @property {SessionCommands} commands
+ * @property {import('./vscode.js').VsCode | undefined} vscode VS Code's web server behind /vscode/, if there is one.
+ * @property {import('./language-servers.js').LanguageServers | undefined} languageServers They look names in files up, as an
+ *   editor does.
+ * @property {string} instance It tells this run of the viewer from any other (/api/machine).
+ * @property {ReturnType<typeof createFileIcons>} fileIcons
+ * @property {import('./project.js').FolderDates} folderDates
+ * @property {import('./browse.js').Browse} browse It opens files and folders by their paths, in the folders given for it.
+ * @property {import('./computers.js').Computers} computers The other computers whose files open here.
+ * @property {ViewerState['seen']} seen
+ * @property {ViewerState['kept']} kept
+ * @property {Diagnostics} diagnostics
+ * @property {() => Promise<boolean>} codexInUse
+ * @property {import('./sent-prompts.js').SentPrompts} sentPrompts
+ * @property {PromptCuts} promptCuts
+ *
  * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'groupWorkspace' | 'renameGroup' | 'moveGroup' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
  * @typedef {Pick<ReturnType<typeof import('./terminal.js').createTerminals>, 'stream' | 'type'>} Terminals
  * @typedef {ReturnType<typeof import('./uploads.js').createUploads>} Uploads
@@ -464,7 +511,7 @@ async function handle(deps, request, response) {
     case '/api/tabs/memory':
       return sendJson(response, await deps.tabMemory(tabsOf(await deps.herdrView.layout()).map((tab) => ({ id: tab.id, panes: tab.panes.map((pane) => pane.id) }))));
     case '/api/usage/codex': {
-      const readings = await Promise.all([deps.chatgptUsage(), (await deps.codexInUse()) ? readCodexUsage(deps.index) : undefined]);
+      const readings = await Promise.all([deps.chatgptUsage(), (await deps.codexInUse()) ? deps.index.codexUsage() : undefined]);
       const latest = readings.filter((reading) => reading !== undefined).toSorted((one, other) => other.readAt - one.readAt)[0];
       return sendJson(response, latest ?? {});
     }
@@ -484,7 +531,7 @@ async function handle(deps, request, response) {
     case '/api/pane/stream':
       return streamPane(deps, url, request, response);
     case '/api/subagents':
-      return withSession(url, response, async (id) => sendJson(response, await deps.index.subagents(id)));
+      return withSession(url, response, async (id) => sendJson(response, await deps.transcripts.of(id).subagents()));
     case '/api/bookmarks':
       return withSession(url, response, async (id) => sendJson(response, await deps.bookmarks.list(id)));
     // the messages checked in the session's feed
@@ -879,7 +926,7 @@ async function handleWrite(deps, url, request, response) {
         const sendThroughFile = (isRecord(body) && body.throughFile === true) || needsPromptFileForImages(whole, paths.length);
         const prompt = sendThroughFile ? readPromptLine(await deps.promptFiles.save(whole), paths.length) : whole;
         // where Claude Code's transcript stood before the prompt went: what it writes down past it is read for the prompt
-        const mark = await transcriptEnd(deps.index, sessionId);
+        const mark = await deps.transcripts.of(sessionId).end();
         // now: what waits in Claude Code's queue goes at once, the prompt with it — Ctrl+Enter on the page
         const outcome = isRecord(body) && body.now === true ? await deps.composer.sendNow(sessionId, prompt) : await deps.composer.send(sessionId, prompt);
         if (!outcome.ok) await deps.uploads.remove(inlinePaths);
@@ -916,8 +963,11 @@ async function handleWrite(deps, url, request, response) {
         response.writeHead(400).end('Bad answer');
         return;
       }
-      // the rewind's confirmation answered — /rewind typed in the page's box — puts a message back: whole, from here
-      return sendJson(response, await deps.composer.answer(sessionId, steps, shown, async () => menuPrompts(await transcriptRecords(deps, sessionId))));
+      // the answer to /rewind, typed in the page's box, puts a message back: the page gets it whole, from the transcript
+      const outcome = await deps.composer.answer(sessionId, steps, shown, async () => menuMessages(await conversationOf(deps, sessionId)));
+      if (!outcome.ok) return sendJson(response, outcome);
+      if (outcome.rewind !== undefined) await deps.transcripts.of(sessionId).noteRewind(outcome.rewind);
+      return sendJson(response, { ok: true, prompt: outcome.prompt });
     }
     // A session closed in herdr, opened there again: in its folder, which the transcript names, by its agent — one the
     // list has no transcript of is known from herdr's history alone, which is Claude Code's.
@@ -1446,20 +1496,14 @@ async function rewind(deps, sessionId, body, response) {
     response.writeHead(400).end('Bad rewind request');
     return;
   }
-  const records = await transcriptRecords(deps, sessionId);
-  const target = rewindTarget(records, body.prompt);
+  // the message is looked up before the terminal is rewound: a prompt sent meanwhile comes after the rewind
+  const target = rewindTarget(await conversationOf(deps, sessionId), body.prompt);
   // A message sent while Claude was working joined that turn: the menu does not list it.
   if (target === undefined) return sendJson(response, { ok: false, error: 'not-listed' }, 404);
-  const reply = await deps.composer.rewind(sessionId, { ...target, action });
-  // Claude Code's transcript keeps the branch rewound from, hidden here until the next prompt — agy's too, writing
-  // nothing of the rewind till then; Codex goes on in a file of its own, which is read in its place — and numbers what
-  // follows from where it was rewound
-  const path = await deps.index.find(sessionId);
-  const agent = path === undefined ? undefined : deps.index.agentOf(path);
-  const keepsBranch = agent === 'claude' || agent === 'agy';
-  const lastPrompt = latestPrompt(records);
-  if (reply.ok && keepsBranch && (action === 'both' || action === 'conversation') && lastPrompt !== undefined) deps.rewinds.set(sessionId, { prompt: body.prompt, lastPrompt });
-  return sendJson(response, reply.ok ? { ok: true, ...(reply.restoredPrompt ? { prompt: target.prompt } : {}) } : reply);
+  const { stepsUp, prompt, sentAt } = target;
+  const reply = await deps.composer.rewind(sessionId, { stepsUp, prompt, sentAt, action });
+  if (reply.ok && (action === 'both' || action === 'conversation')) await deps.transcripts.of(sessionId).noteRewind(target.rewind);
+  return sendJson(response, reply.ok ? { ok: true, ...(reply.restoredPrompt ? { prompt } : {}) } : reply);
 }
 
 /**
@@ -1475,9 +1519,9 @@ async function stop(deps, sessionId, response) {
   const reply = await deps.composer.interrupt(sessionId);
   if (!reply.ok) return sendJson(response, reply);
   if (reply.prompt === undefined) return sendJson(response, { ...reply, prompt: await agyPromptBack(deps, sessionId) });
-  const stopped = takenBackPrompt(await transcriptRecords(deps, sessionId), reply.prompt);
-  // the prompt taken back is the latest there is
-  if (stopped !== undefined) deps.rewinds.set(sessionId, { prompt: stopped, lastPrompt: stopped });
+  const stopped = stoppedPrompt((await conversationOf(deps, sessionId)).entries, reply.prompt);
+  // the stopped prompt is the latest there is
+  if (stopped !== undefined) await deps.transcripts.of(sessionId).noteRewind({ rewoundFrom: stopped, lastPrompt: stopped });
   return sendJson(response, reply);
 }
 
@@ -1488,41 +1532,18 @@ async function stop(deps, sessionId, response) {
  * @returns {Promise<string | undefined>}
  */
 async function agyPromptBack(deps, sessionId) {
-  const path = await deps.index.find(sessionId);
-  if (path === undefined || deps.index.agentOf(path) !== 'agy') return undefined;
-  return unansweredPrompt(await transcriptRecords(deps, sessionId))?.text;
+  if ((await deps.index.info(sessionId))?.agent !== 'agy') return undefined;
+  return unansweredPrompt((await conversationOf(deps, sessionId)).entries)?.text;
 }
 
 /**
+ * Gives a session's conversation as its feed shows it. A session without a transcript has no entries.
  * @param {Deps} deps
  * @param {string} sessionId
- * @returns {Promise<readonly unknown[]>} — the session's transcript entries in file order — a Codex session's, from its
- *   files in turn, as Claude Code's records
+ * @returns {Promise<import('./branch.js').Recorded>}
  */
-async function transcriptRecords(deps, sessionId) {
-  const path = await deps.index.find(sessionId);
-  if (path === undefined) return [];
-  const joined = await openJoined(await deps.index.partsOf(path));
-  /** @type {unknown[]} */
-  let raw;
-  try {
-    const buffer = Buffer.alloc(joined.size);
-    await joined.read(buffer, 0);
-    raw = buffer.toString('utf8').split('\n').flatMap((line) => {
-      try {
-        return line === '' ? [] : [JSON.parse(line)];
-      } catch {
-        return []; // a line still being written
-      }
-    });
-  } finally {
-    await joined.close();
-  }
-  // a Codex session's, or an Antigravity CLI conversation's, as Claude Code's records
-  const agent = deps.index.agentOf(path);
-  if (agent === 'claude') return raw;
-  const reading = agent === 'codex' ? createCodexReading() : createAgyReading();
-  return raw.flatMap((record) => reading.translate(record));
+async function conversationOf(deps, sessionId) {
+  return (await deps.transcripts.of(sessionId).read()) ?? { entries: [], rewoundFrom: undefined };
 }
 
 /**
@@ -1534,9 +1555,6 @@ function tailOf(url) {
   const tail = Number(url.searchParams.get('tail'));
   return Number.isInteger(tail) && tail > 0 ? tail : undefined;
 }
-
-/** Transcripts kept read in memory: the sessions opened lately, switched between. */
-const cachedTranscripts = 8;
 
 /** A body larger than this is not a prompt but something else. */
 const maxBodyBytes = 256 * 1024;
@@ -1804,14 +1822,11 @@ async function unwatchFeed(deps, body, response) {
  */
 function feedOf(deps, { id, agentId, tail, from }) {
   return {
-    locate: agentId === null ? () => transcriptOrForkedFrom(deps, id) : () => deps.index.findSubagent(id, agentId),
+    transcript: transcriptOf(deps, id, agentId),
     running: agentId === null ? () => deps.isRunning(id) : async () => false,
     sessionStatus: agentId === null ? () => deps.sessionStatus(id) : async () => undefined,
-    scope: agentId === null ? /** @type {const} */ ('main') : /** @type {const} */ ('subagent'),
-    rewoundAt: agentId === null ? rewindReader(deps, id) : async () => undefined,
-    imageUrl: (/** @type {number} */ lineStart, /** @type {number} */ n) => imageLink(id, agentId, lineStart, n),
+    imageLink: imageLinks(id, agentId),
     pollMs: deps.pollMs,
-    transcripts: deps.transcripts,
     tail,
     version: deps.feedEntries,
     from,
@@ -1819,19 +1834,13 @@ function feedOf(deps, { id, agentId, tail, from }) {
 }
 
 /**
- * A session's transcript; for a fork with none of its own yet — a tab duplicated from the page, whose transcript Claude
- * Code writes with its first new message — the transcript of the session it was forked from, which holds its
- * conversation so far. The fork's own, once written, holds that conversation again and what came after: the feed starts
- * over from it (stream.js).
+ * Gives the transcript that a request asks about: the session's, or a subagent's.
  * @param {Deps} deps
  * @param {string} id
- * @returns {Promise<string | undefined>}
+ * @param {string | null} agentId
  */
-async function transcriptOrForkedFrom(deps, id) {
-  const own = await deps.index.find(id);
-  if (own !== undefined) return own;
-  const forkedFrom = await deps.herdrView.forkedFrom(id);
-  return forkedFrom === undefined ? undefined : deps.index.find(forkedFrom);
+function transcriptOf(deps, id, agentId) {
+  return agentId === null ? deps.transcripts.of(id) : deps.transcripts.ofSubagent(id, agentId);
 }
 
 /** A token is short: one longer is none of the viewer's. */
@@ -1933,16 +1942,14 @@ async function sendUpload(deps, name, response) {
  */
 async function sendImage(deps, url, id, response) {
   const agentId = url.searchParams.get('agent');
-  const lineStart = Number(url.searchParams.get('at'));
+  const at = Number(url.searchParams.get('at'));
   const n = Number(url.searchParams.get('n'));
-  const valid = (agentId === null || agentIdPattern.test(agentId)) && Number.isSafeInteger(lineStart) && lineStart >= 0 && Number.isSafeInteger(n) && n >= 0;
+  const valid = (agentId === null || agentIdPattern.test(agentId)) && Number.isSafeInteger(at) && at >= 0 && Number.isSafeInteger(n) && n >= 0;
   if (!valid) {
     response.writeHead(400).end('Bad image link');
     return;
   }
-  const path = agentId === null ? await deps.index.find(id) : await deps.index.findSubagent(id, agentId);
-  /** @type {import('./images.js').ImageOutcome} */
-  const outcome = path === undefined ? { ok: false, error: 'not-found' } : await readImage(path, lineStart, n);
+  const outcome = await transcriptOf(deps, id, agentId).imageAt({ at, n });
   if (!outcome.ok) {
     response.writeHead(imageRefusalStatus[outcome.error]).end();
     return;
@@ -1956,17 +1963,6 @@ async function sendImage(deps, url, id, response) {
 const imageRefusalStatus = { 'not-found': 404, 'not-raster': 415 };
 
 /**
- * The n-th image of the entry on the line that starts at lineStart, for the page to load when it is in view.
- * @param {string} id
- * @param {string | null} agentId
- * @param {number} lineStart
- * @param {number} n
- */
-function imageLink(id, agentId, lineStart, n) {
-  return `/api/image?session=${id}${agentId === null ? '' : `&agent=${agentId}`}&at=${lineStart}&n=${n}`;
-}
-
-/**
  * An entry whole — with the tool output the stream left out of it (lite.js): the page asks for it when the row opens.
  * ?at= — where its line starts, as the stream gave it; an offset inside a line finds nothing.
  * @param {Deps} deps
@@ -1976,26 +1972,17 @@ function imageLink(id, agentId, lineStart, n) {
  */
 async function sendEntry(deps, url, id, response) {
   const agentId = url.searchParams.get('agent');
-  const lineStart = Number(url.searchParams.get('at'));
-  if ((agentId !== null && !agentIdPattern.test(agentId)) || !Number.isSafeInteger(lineStart) || lineStart < 0) {
+  const at = Number(url.searchParams.get('at'));
+  if ((agentId !== null && !agentIdPattern.test(agentId)) || !Number.isSafeInteger(at) || at < 0) {
     response.writeHead(400).end('Bad entry link');
     return;
   }
-  const path = agentId === null ? await deps.index.find(id) : await deps.index.findSubagent(id, agentId);
-  // a subagent's transcript is its file alone; a session's, the files it went on in
-  const parts = path === undefined ? undefined : agentId === null ? await deps.index.partsOf(path) : [{ path, end: undefined }];
-  const line = parts === undefined ? undefined : await readLineAt(parts, lineStart);
-  const parsed = line === undefined ? undefined : parseLine(line);
-  // a Codex session's line read alone is the record it was read as in turn; an agy conversation's, read from the start —
-  // a tool's output there names no call
-  const agent = path === undefined ? undefined : deps.index.agentOf(path);
-  const raw = path !== undefined && agent === 'agy' ? agyRecordAt(await readFile(path), lineStart) : parsed !== undefined && agent === 'codex' ? createCodexReading().translate(parsed)[0] : parsed;
-  const entry = raw === undefined ? undefined : slimEntry(raw, agentId === null ? 'main' : 'subagent', (n) => imageLink(id, agentId, lineStart, n));
+  const entry = await transcriptOf(deps, id, agentId).entryAt(at);
   if (entry === undefined) {
     response.writeHead(404).end('Not found');
     return;
   }
-  return sendJson(response, entry);
+  return sendJson(response, withImageLinks(entry, imageLinks(id, agentId)));
 }
 
 /**
@@ -2007,13 +1994,13 @@ async function sendEntry(deps, url, id, response) {
  * @param {http.ServerResponse} response
  */
 async function sendSnapshot(deps, url, id, response) {
-  const path = await deps.index.find(id);
-  if (path === undefined) {
+  const conversation = await deps.transcripts.of(id).read();
+  if (conversation === undefined) {
     response.writeHead(404).end('Not found');
     return;
   }
-  const read = await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
-  return sendJson(response, openingPart(read.entries, await rewindReader(deps, id)(read.entries), tailOf(url)));
+  const { earlier, entries } = openingPart(conversation, tailOf(url));
+  return sendJson(response, { earlier, entries: entries.map((entry) => withImageLinks(entry, imageLinks(id, null))) });
 }
 
 /**
@@ -2030,24 +2017,12 @@ async function sendEarlierPrompts(deps, url, id, response) {
     response.writeHead(400).end('Bad count of earlier entries');
     return;
   }
-  const path = await deps.index.find(id);
-  if (path === undefined) {
+  const conversation = await deps.transcripts.of(id).read();
+  if (conversation === undefined) {
     response.writeHead(404).end('Not found');
     return;
   }
-  const read = await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
-  return sendJson(response, { prompts: earlierPrompts(read.entries, await rewindReader(deps, id)(read.entries), first) });
-}
-
-/**
- * Where a session's feed hides a rewound branch from at once, before its transcript shows the fork: the prompt the page
- * took back, while that stands; else, for agy's conversation, the first record of the steps agy took back, as its run's
- * log tells — rewound in its terminal, or from the page.
- * @param {Deps} deps
- * @param {string} id
- */
-function rewindReader(deps, id) {
-  return createRewindReader(() => deps.rewinds.get(id), () => deps.agyRewound(id));
+  return sendJson(response, { prompts: earlierPrompts(conversation, first) });
 }
 
 /**
@@ -2091,9 +2066,14 @@ async function openFile(deps, body, response) {
  */
 async function shownLayout(deps) {
   const layout = await deps.herdrView.layout();
-  const resting = layout.workspaces.flatMap((workspace) => workspace.tabs.flatMap((tab) => tab.panes.flatMap((pane) => (pane.session !== undefined && (pane.status === 'done' || pane.status === 'idle') ? [pane.session] : []))));
-  const working = (await Promise.all([...new Set(resting)].map(async (session) => ((await deps.subagentsWork(session)) ? [session] : [])))).flat();
-  return working.length === 0 ? layout : withSubagentsAtWork(layout, new Set(working));
+  const resting = tabsOf(layout).flatMap((tab) => tab.panes).filter(({ status }) => status === 'done' || status === 'idle');
+  const now = Date.now();
+  /** @type {Set<string>} */
+  const working = new Set();
+  await Promise.all(sessionsIn(resting).map(async (session) => {
+    if (await subagentsWorkOn(deps.transcripts, session, now)) working.add(session);
+  }));
+  return working.size === 0 ? layout : withSubagentsAtWork(layout, working);
 }
 
 /** @param {import('../public/model/herdr.js').HerdrLayout} layout */
@@ -2102,19 +2082,27 @@ function tabsOf(layout) {
 }
 
 /**
+ * Lists the sessions that are open in these panes, each once.
+ * @param {readonly import('../public/model/herdr.js').HerdrPane[]} panes
+ */
+function sessionsIn(panes) {
+  return [...new Set(panes.map((pane) => pane.session).filter((session) => session !== undefined))];
+}
+
+/**
  * How the last answer of each session open in a herdr tab ends: a session with none, or answered since, left out.
  * @param {Deps} deps
  * @returns {Promise<Record<string, import('../public/model/open-tabs.js').Ending>>}
  */
 async function tabEndings(deps) {
-  const open = new Set(tabsOf(await deps.herdrView.layout()).flatMap((tab) => tab.panes.flatMap((pane) => (pane.session === undefined ? [] : [pane.session]))));
-  const endings = await Promise.all(
-    [...open].map(async (session) => {
-      const answer = await deps.index.lastAnswer(session);
-      return answer === undefined ? [] : [/** @type {const} */ ([session, endingOf(answer)])];
-    }),
-  );
-  return Object.fromEntries(endings.flat());
+  const open = sessionsIn(tabsOf(await deps.herdrView.layout()).flatMap((tab) => tab.panes));
+  /** @type {Record<string, import('../public/model/open-tabs.js').Ending>} */
+  const endings = {};
+  await Promise.all(open.map(async (session) => {
+    const answer = await deps.transcripts.of(session).lastAnswer();
+    if (answer !== undefined) endings[session] = endingOf(answer);
+  }));
+  return endings;
 }
 
 /**
@@ -2124,92 +2112,9 @@ async function tabEndings(deps) {
  * @param {http.ServerResponse} response
  */
 async function sendTasks(deps, id, response) {
-  const path = await deps.index.find(id);
-  if (path === undefined) return sendJson(response, []);
-  const read = await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
+  const tasks = await deps.transcripts.of(id).tasks();
   // asked every few seconds while one runs, a long session's hundred and more: the same list again is a 304
-  return sendRevalidated(response, await seenTasks(read.tasks.list(), await deps.isRunning(id), (agentId) => subagentTranscript(deps.index, id, agentId)));
-}
-
-/**
- * @typedef {ReturnType<typeof createCutWatch<TranscriptMark>>} PromptCuts
- * @typedef {{ path: string, offset: number, agent: 'claude' | 'agy' }} TranscriptMark — a transcript, a byte in it, and
- *   whose it is: Claude Code's or agy's
- */
-
-/**
- * Where a session's transcript ends now — Claude Code's or agy's; none for Codex's, or none found.
- * @param {SessionIndex} index
- * @param {string} session
- * @returns {Promise<TranscriptMark | undefined>}
- */
-async function transcriptEnd(index, session) {
-  const path = await index.find(session);
-  if (path === undefined) return undefined;
-  const agent = index.agentOf(path);
-  if (agent !== 'claude' && agent !== 'agy') return undefined;
-  const info = await stat(path).catch(() => undefined);
-  return info === undefined ? undefined : { path, offset: info.size, agent };
-}
-
-/**
- * The prompts a transcript wrote down past a mark — whole lines alone, a line being written read next time — and the
- * mark after them.
- * @param {TranscriptMark} mark
- * @returns {Promise<{ prompts: readonly string[], mark: TranscriptMark }>}
- */
-async function promptsWrittenSince(mark) {
-  const handle = await open(mark.path, 'r').catch(() => undefined);
-  if (handle === undefined) return { prompts: [], mark };
-  try {
-    const { size } = await handle.stat();
-    if (size <= mark.offset) return { prompts: [], mark };
-    const bytes = Buffer.alloc(size - mark.offset);
-    await handle.read(bytes, 0, bytes.length, mark.offset);
-    const whole = bytes.lastIndexOf(0x0a) + 1;
-    const prompts = bytes.subarray(0, whole).toString('utf8').split('\n').flatMap(mark.agent === 'agy' ? requestOfLine : promptOfLine);
-    return { prompts, mark: { ...mark, offset: mark.offset + whole } };
-  } finally {
-    await handle.close();
-  }
-}
-
-/**
- * The prompt a transcript line writes down, word for word as Claude Code took it — the pictures' paths after its words
- * too, which the feed takes off; none for any other line: a tool's result, a note of Claude Code's own. A prompt
- * Claude Code only queued is not looked at: it is written down again once Claude takes it.
- * @param {string} line
- * @returns {string[]}
- */
-function promptOfLine(line) {
-  /** @type {unknown} */
-  let entry;
-  try {
-    entry = JSON.parse(line);
-  } catch {
-    return []; // an empty line, or one cut at the read's end — whole lines are read alone
-  }
-  if (!isRecord(entry) || entry.type !== 'user' || entry.isMeta === true || !isRecord(entry.message)) return [];
-  const content = entry.message.content;
-  if (typeof content === 'string') return [content];
-  if (!Array.isArray(content) || !content.every((part) => isRecord(part) && (part.type === 'text' || part.type === 'image'))) return [];
-  return [content.flatMap((part) => (isRecord(part) && part.type === 'text' && typeof part.text === 'string' ? [part.text] : [])).join('\n')];
-}
-
-/**
- * The request an agy transcript line writes down, word for word as agy took it; none for any other step.
- * @param {string} line
- * @returns {string[]}
- */
-function requestOfLine(line) {
-  /** @type {unknown} */
-  let step;
-  try {
-    step = JSON.parse(line);
-  } catch {
-    return []; // an empty line, or one cut at the read's end — whole lines are read alone
-  }
-  return isRecord(step) && step.type === 'USER_INPUT' && typeof step.content === 'string' ? [agyRequestOf(step.content)] : [];
+  return sendRevalidated(response, await seenTasks(tasks, await deps.isRunning(id), (subagent) => deps.transcripts.ofSubagent(id, subagent).writtenAt()));
 }
 
 /**
@@ -2222,20 +2127,6 @@ function withHeldCut(live, held) {
 }
 
 /**
- * A subagent's own transcript: Claude Code keeps it beside its session's; agy's subagent is a conversation of its own,
- * by its id.
- * @param {SessionIndex} index
- * @param {string} session — the session that set it going
- * @param {string} agentId — Claude Code's agent's id, or agy's subagent's conversation
- * @returns {Promise<string | undefined>}
- */
-async function subagentTranscript(index, session, agentId) {
-  const path = await index.find(session);
-  if (path === undefined) return undefined;
-  return index.agentOf(path) === 'agy' ? index.find(agentId) : index.findSubagent(session, agentId);
-}
-
-/**
  * The output of a command the session runs in the background: ?task=<the call's id>, &from=<byte> to read on.
  * Only a command of this session is read, from the file Claude Code named for it.
  * @param {Deps} deps
@@ -2244,9 +2135,8 @@ async function subagentTranscript(index, session, agentId) {
  * @param {http.ServerResponse} response
  */
 async function sendTaskOutput(deps, url, id, response) {
-  const path = await deps.index.find(id);
-  const read = path === undefined ? undefined : await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
-  const task = read?.tasks.list().find((one) => one.id === url.searchParams.get('task'));
+  const tasks = await deps.transcripts.of(id).tasks();
+  const task = tasks.find((one) => one.id === url.searchParams.get('task'));
   if (task?.output === undefined) {
     response.writeHead(404).end('Not found');
     return;
@@ -2254,18 +2144,6 @@ async function sendTaskOutput(deps, url, id, response) {
   const from = Number(url.searchParams.get('from') ?? Number.NaN);
   const output = await readTaskOutput(task.output, Number.isInteger(from) && from >= 0 ? from : undefined);
   return sendJson(response, output ?? { missing: true });
-}
-
-/**
- * @param {string} line
- * @returns {unknown}
- */
-function parseLine(line) {
-  try {
-    return JSON.parse(line);
-  } catch {
-    return undefined; // not an entry
-  }
 }
 
 /**

@@ -27,10 +27,17 @@ const codexIs = (status) => (agent) =>
     find: (id) => inPane({ agent: 'codex', pane: 'w1:p1', status, ...(id === side ? { column: 'side' } : agent.sent.includes('enter') ? { side } : {}) })(id),
   });
 
-/** An answer to what the page shows the session asks. @param {Parameters<Composer['answer']>[1]} steps */
-const answering = (steps) => async (/** @type {Composer} */ composer) => {
+/** The message that the rewind's menu lists. @type {readonly import('../server/rewind.js').MenuMessage[]} */
+const listed = [{ prompt: 'Add a price filter', sentAt: undefined, rewind: { rewoundFrom: 'p1', lastPrompt: 'p2' } }];
+
+/**
+ * An answer to what the page shows the session asks.
+ * @param {Parameters<Composer['answer']>[1]} steps
+ * @param {Parameters<Composer['answer']>[3]} [messages] It reads what the rewind's menu lists.
+ */
+const answering = (steps, messages = async () => listed) => async (/** @type {Composer} */ composer) => {
   const live = await composer.liveState(session);
-  return composer.answer(session, steps, live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : 'nothing asked', async () => ['Add a price filter']);
+  return composer.answer(session, steps, live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : 'nothing asked', messages);
 };
 /** @param {string} prompt @param {'both' | 'conversation'} action */
 const rewinding = (prompt, action) => (/** @type {Composer} */ composer) => composer.rewind(session, { stepsUp: 1, prompt, sentAt: undefined, action });
@@ -556,6 +563,30 @@ test('A message put back by a rewind is told only once it is out of the terminal
     { name: 'Claude Code: rewound', outcome: { ok: true, restoredPrompt: false }, left: 'Add a price filter' },
     { name: 'Codex: rewound', outcome: { ok: true, restoredPrompt: false }, left: 'Name the vegetable' },
   ]);
+});
+
+// Once the rewind's confirmation is answered the conversation is rewound, whether or not the message goes out of the box after
+// that: the feed is to leave out what is gone
+test('An answer tells what it rewound though the message stays in the terminal', async () => {
+  const terminal = simulatedClaude({ shows: 'confirmation', trouble: { at: 2, what: 'refused' } });
+
+  const outcome = await answering([{ key: '1' }])(claudeIs('idle')(terminal));
+
+  assert.deepEqual({ outcome, left: terminal.box() }, { outcome: { ok: true, rewind: { rewoundFrom: 'p1', lastPrompt: 'p2' } }, left: 'Add a price filter' });
+});
+
+// The message that the confirmation is about is looked up in the transcript, and a long one takes a while to read. The key goes
+// only if the confirmation shows still
+test('A rewind is not confirmed once its confirmation is gone', async () => {
+  const terminal = simulatedClaude({ shows: 'confirmation' });
+  const escMeanwhile = async () => {
+    await terminal.run(['pane', 'send-keys', 'w1:p1', 'esc']);
+    return listed;
+  };
+
+  const outcome = await answering([{ key: '1' }], escMeanwhile)(claudeIs('idle')(terminal));
+
+  assert.deepEqual({ outcome, sent: terminal.sent }, { outcome: { ok: false, error: 'no-dialog' }, sent: ['esc'] });
 });
 
 // herdr's failure in one command is told to the page that asked for it: the terminal is free for the next one

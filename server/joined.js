@@ -2,12 +2,19 @@
 // Files read as one: a Codex session goes on in a new file once its user edits a prompt and sends it again, from the
 // point the new file names in the one before — what the one before has past that point is no longer the session. Its
 // parts read in turn, each up to where the session leaves it, make one transcript with offsets counted across all.
-import { open } from 'node:fs/promises';
+import { open, stat } from 'node:fs/promises';
 
 /**
  * @typedef {{ path: string, end: number | undefined }} Part — end: where the session leaves the file, none: at its end
+ * @typedef {readonly [Part, ...Part[]]} Parts The files of a transcript, in the session's order. The session is known by the
+ *   first one and grows in the last one.
  * @typedef {{ size: number, read: (buffer: Buffer, position: number) => Promise<number>, close: () => Promise<void> }} Joined
  *   — read: fills the buffer from the position on, as far as the parts go, and tells how many bytes it put there
+ *
+ * A transcript on disk.
+ * @typedef {object} TranscriptFile
+ * @property {import('./sessions.js').Agent} agent The agent that writes it.
+ * @property {Parts} parts
  */
 
 /**
@@ -42,6 +49,36 @@ export async function openJoined(parts) {
     await closeAll(handles);
     throw error;
   }
+}
+
+/** Gives the path of the file that a transcript grows in. @param {Parts} parts @returns {string} */
+export function lastPath(parts) {
+  return (parts.at(-1) ?? parts[0]).path;
+}
+
+/**
+ * Remembers the answer to a question about a transcript, and works it out again only when the transcript has changed. The
+ * pages ask such questions every few seconds of every open session, and most sessions are at rest. An answer is kept for
+ * each transcript ever asked about, so it should be small.
+ * @template T
+ * @param {(file: TranscriptFile) => Promise<T>} tell
+ * @returns {(file: TranscriptFile) => Promise<T | undefined>} It gives nothing for a transcript that is gone.
+ */
+export function whileUnchanged(tell) {
+  /** The answers, by the file that a transcript grows in, each with that file's time and size. */
+  /** @type {Map<string, { stamp: string, told: T }>} */
+  const known = new Map();
+  return async (file) => {
+    const path = lastPath(file.parts);
+    const info = await stat(path).catch(() => undefined);
+    if (info === undefined) return undefined;
+    const stamp = `${info.mtimeMs}:${info.size}`;
+    const before = known.get(path);
+    if (before?.stamp === stamp) return before.told;
+    const told = await tell(file);
+    known.set(path, { stamp, told });
+    return told;
+  };
 }
 
 /**

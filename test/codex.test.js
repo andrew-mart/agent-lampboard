@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createCodexReading } from '../server/codex.js';
+import { codexUsageIn, createCodexReading } from '../server/codex.js';
 
 const at = (/** @type {number} */ second) => `2026-10-13T17:01:${String(second).padStart(2, '0')}.000Z`;
 const meta = { timestamp: at(0), ordinal: 0, type: 'session_meta', payload: { id: '01a13634-a2b7-7c90-ae35-9f11f984db97', cwd: 'D:\\dev\\shop', originator: 'codex-tui', source: 'cli', git: { branch: 'feat/limits' } } };
@@ -204,4 +204,25 @@ test('A realtime handoff does not repeat a spoken prompt as raw XML in the feed'
   const handoff = '<realtime_delegation>\n<input>Look it up</input>\n<transcript_delta>user: Look it up</transcript_delta>\n</realtime_delegation>';
   const [delegation, ordinary] = read([meta, message(1, 'user', handoff), message(2, 'user', 'Explain <realtime_delegation>')]);
   assert.deepEqual([delegation?.isMeta, ordinary?.isMeta], [true, undefined]);
+});
+
+/** @param {unknown} rateLimits @param {string} timestamp */
+const tokenCount = (rateLimits, timestamp) => JSON.stringify({ timestamp, type: 'event_msg', payload: { type: 'token_count', info: null, rate_limits: rateLimits } });
+
+// The latest token count in Codex's transcript tells its usage of the account. There are two windows, a week of 10080 minutes
+// and 5 hours of 300, and for each how much of it is used and when it resets. Without a token count nothing is told
+test('codexUsageIn_Should_ReadCodexsWindows_FromLatestTokenCount', () => {
+  const week = { used_percent: 39, window_minutes: 10080, resets_at: 1792491476 };
+  const fiveHours = { used_percent: 12.5, window_minutes: 300, resets_at: 1791990000 };
+  const lines = [
+    tokenCount({ limit_id: 'codex', primary: { ...week, used_percent: 30 }, secondary: null }, '2026-10-14T10:00:00.000Z'),
+    JSON.stringify({ timestamp: '2026-10-14T10:01:00.000Z', type: 'response_item', payload: { type: 'message', role: 'assistant', content: [] } }),
+    tokenCount({ limit_id: 'codex', primary: fiveHours, secondary: week }, '2026-10-14T10:02:00.000Z'),
+    '{"timestamp":"2026-10-14T10:03:00.000Z","type":"event_msg","payload":{"type":"token_cou',
+  ];
+
+  assert.deepEqual([codexUsageIn(lines), codexUsageIn([])], [
+    { fiveHour: { percent: 12.5, resetsAt: 1791990000000 }, sevenDay: { percent: 39, resetsAt: 1792491476000 }, readAt: Date.parse('2026-10-14T10:02:00.000Z') },
+    undefined,
+  ]);
 });

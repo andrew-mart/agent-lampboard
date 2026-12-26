@@ -2,7 +2,7 @@
 // Transcript entry → what the feed in the browser needs. The rest (file snapshots, the system prompt,
 // thinking signatures, the full file text before an edit) weighs megabytes and is not shown in the feed.
 import { isRecord } from '../public/model/narrow.js';
-import { linkImage, mapImages } from './images.js';
+import { imageByPlace, mapImages } from './images.js';
 
 // queue-operation: Claude Code's notes on prompts waiting until it takes them (public/model/queue.js)
 const shownTypes = new Set(['user', 'assistant', 'system', 'ai-title', 'custom-title', 'cost-state', 'queue-operation']);
@@ -37,10 +37,11 @@ const shownFields = [
 /**
  * @param {unknown} raw
  * @param {'main' | 'subagent'} scope — subagent entries (isSidechain) are not shown in the main transcript
- * @param {(n: number) => string} imageUrl — the link to the entry's n-th image (images weigh megabytes, the page loads them on demand)
+ * @param {number} at The byte where the entry's line starts. Its images take megabytes each: they are left in the transcript,
+ *   and the entry gets their places.
  * @returns {Record<string, unknown> | undefined}
  */
-export function slimEntry(raw, scope, imageUrl) {
+export function slimEntry(raw, scope, at) {
   if (!isRecord(raw) || typeof raw.type !== 'string') return undefined;
   if (scope === 'main' && raw.isSidechain === true) return undefined;
   if (raw.type === 'attachment') return slimAttachment(raw);
@@ -49,7 +50,7 @@ export function slimEntry(raw, scope, imageUrl) {
   const slim = {};
   for (const field of shownFields) if (raw[field] !== undefined) slim[field] = raw[field];
   if (isRecord(slim.toolUseResult)) slim.toolUseResult = slimToolResult(slim.toolUseResult);
-  if (isRecord(slim.message)) slim.message = slimMessage(slim.message, imageUrl);
+  if (isRecord(slim.message)) slim.message = slimMessage(slim.message, at);
   return slim;
 }
 
@@ -87,10 +88,10 @@ const usageFields = ['input_tokens', 'cache_creation_input_tokens', 'cache_read_
  * The message fields the feed reads: role, model, content and the context size. An answer carries much more — the
  * request's transformations, usage per iteration — which in a long session weighs more than all the answers.
  * @param {Record<string, unknown>} message
- * @param {(n: number) => string} imageUrl
+ * @param {number} at The byte where the entry's line starts.
  * @returns {Record<string, unknown>}
  */
-function slimMessage(message, imageUrl) {
+function slimMessage(message, at) {
   /** @type {Record<string, unknown>} */
   const slim = {};
   if (message.role !== undefined) slim.role = message.role;
@@ -101,7 +102,7 @@ function slimMessage(message, imageUrl) {
       const { signature, ...rest } = block;
       return rest;
     });
-    slim.content = mapImages(content, (image, n) => linkImage(image, imageUrl(n)));
+    slim.content = mapImages(content, (image, n) => imageByPlace(image, { at, n }));
   } else if (message.content !== undefined) slim.content = message.content;
   const usage = message.usage;
   if (isRecord(usage)) slim.usage = Object.fromEntries(usageFields.flatMap((field) => (usage[field] === undefined ? [] : [[field, usage[field]]])));
