@@ -119,6 +119,26 @@ export function createMemoryLine({ reply, onConnected, settled }) {
       disconnect();
       build = ofBuild;
       const page = pages;
+      /** @param {string} address @param {RequestInit} init @returns {Promise<Response>} */
+      const ask = async (address, { method = 'GET', body }) => {
+        const { pathname, searchParams } = new URL(address, origin);
+        /** @type {Asked} */
+        const one = {
+          request: `${method} ${pathname}`,
+          query: Object.fromEntries(searchParams),
+          body: body === undefined ? {} : JSON.parse(String(body)),
+        };
+        if (isInReach) asked.push(one);
+        await onItsWay();
+        if (answeredInPlace !== undefined) return new Response('<!doctype html><title>Not the viewer</title>', { status: answeredInPlace });
+        if (!isInReach) throw new TypeError('Failed to fetch');
+        const { answer, status } = given.get(one.request) ?? { answer: reply(one), status: 200 };
+        await letThrough(one.request);
+        if (page !== pages) return new Promise(() => undefined);
+        const headers = { 'X-Viewer-Build': build };
+        if (one.request === 'GET /') return new Response(html, { headers });
+        return answer === undefined ? new Response('Not found', { status: 404, headers }) : Response.json(answer, { status, headers });
+      };
       return {
         EventSource: class extends Stream {
           /** @param {string} address */
@@ -129,25 +149,7 @@ export function createMemoryLine({ reply, onConnected, settled }) {
           }
         },
         /** @param {string} address @param {RequestInit} [init] */
-        async fetch(address, { method = 'GET', body } = {}) {
-          const { pathname, searchParams } = new URL(address, origin);
-          /** @type {Asked} */
-          const one = {
-            request: `${method} ${pathname}`,
-            query: Object.fromEntries(searchParams),
-            body: body === undefined ? {} : JSON.parse(String(body)),
-          };
-          if (isInReach) asked.push(one);
-          await onItsWay();
-          if (answeredInPlace !== undefined) return new Response('<!doctype html><title>Not the viewer</title>', { status: answeredInPlace });
-          if (!isInReach) throw new TypeError('Failed to fetch');
-          const { answer, status } = given.get(one.request) ?? { answer: reply(one), status: 200 };
-          await letThrough(one.request);
-          if (page !== pages) return new Promise(() => undefined);
-          const headers = { 'X-Viewer-Build': build };
-          if (one.request === 'GET /') return new Response(html, { headers });
-          return answer === undefined ? new Response('Not found', { status: 404, headers }) : Response.json(answer, { status, headers });
-        },
+        fetch: (address, init = {}) => unlessGivenUp(ask(address, init), init.signal),
       };
     },
     /** The page is gone: its streams are closed, nothing it asked for is answered any more. */
@@ -224,4 +226,20 @@ export function createMemoryLine({ reply, onConnected, settled }) {
       },
     },
   };
+}
+
+/**
+ * An answer waited for until the page gives the question up.
+ * @template T
+ * @param {Promise<T>} answer @param {AbortSignal | null | undefined} signal
+ * @returns {Promise<T>}
+ */
+function unlessGivenUp(answer, signal) {
+  if (signal === null || signal === undefined) return answer;
+  /** @type {Promise<never>} */
+  const givenUp = new Promise((_, reject) => {
+    if (signal.aborted) reject(signal.reason);
+    signal.addEventListener('abort', () => reject(signal.reason));
+  });
+  return Promise.race([givenUp, answer]);
 }

@@ -121,6 +121,32 @@ test('A change the viewer does not answer is told failed, and stands until the l
   assert.deepEqual([outOfReach, store.now()], [['A', 'B'], ['A']]);
 });
 
+// A phone loses requests under way as its browser is put away: such a one neither ends nor fails
+test('A change whose answer never comes is given up after a while: it is told failed, and the list is read', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { store, reading, change } = storeOpened();
+  await reading().answer([]);
+  const making = store.change({ add: 'A' });
+  change();
+
+  t.mock.timers.tick(20_000);
+
+  assert.deepEqual(await making, { ok: false, error: 'failed' });
+  await reading().answer(['added elsewhere']);
+  assert.deepEqual(store.now(), ['added elsewhere']);
+});
+
+// …and a browser opens few connections to one viewer: a request that never ends has one of them
+test('A list whose answer never comes is given up after a while too', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { viewer } = storeOpened();
+  const asked = viewer.waiting();
+
+  t.mock.timers.tick(20_000);
+
+  assert.deepEqual([asked, viewer.waiting()], [['GET /api/words'], []]);
+});
+
 test('A change the page cannot make by itself shows once the viewer has made it', async () => {
   Object.assign(globalThis, { window: new EventTarget() });
   const viewer = createViewerByHand();

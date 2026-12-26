@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { askViewer, tellViewer } from '../public/view/ask-viewer.js';
+import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 
 /**
  * A viewer that gives this reply to whatever the page sends — with none, it is out of reach — and what it was sent.
@@ -78,11 +79,33 @@ for (const [name, reply, given] of replies) {
   });
 }
 
-test('There is no answer from a viewer out of reach, nor to a question given up', async () => {
+test('There is no answer from a viewer out of reach, nor to a question given up, before it is asked or on its way', async () => {
   viewerGiving();
   const outOfReach = [await askViewer('/api/branch'), await tellViewer('/api/desk', {})];
-  viewerGiving(Response.json({ state: 'live' }));
-  const givenUp = await askViewer('/api/live', {}, { signal: AbortSignal.abort() });
+  viewerGiving(Response.json({ ok: true }));
+  const givenUpBefore = await askViewer('/api/file/blame', {}, { signal: AbortSignal.abort() });
+  const viewer = createViewerByHand();
+  const givingUp = new AbortController();
+  const asked = askViewer('/api/file/blame', {}, { signal: givingUp.signal });
+  givingUp.abort();
 
-  assert.deepEqual([...outOfReach, givenUp], [undefined, undefined, undefined]);
+  assert.deepEqual([...outOfReach, givenUpBefore, await asked], [undefined, undefined, undefined, undefined]);
+  assert.deepEqual(viewer.waiting(), []);
+});
+
+// A phone loses requests under way as its browser is put away: nothing comes of one, not even that it failed
+test('An answer is waited for as long as told, and no longer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const viewer = createViewerByHand();
+  /** @type {unknown[]} */
+  const answers = [];
+  void askViewer('/api/live', {}, { withinMs: 10_000 }).then((answer) => answers.push(answer));
+  void tellViewer('/api/pane/input', {}, { withinMs: 10_000 }).then((answer) => answers.push(answer));
+
+  t.mock.timers.tick(9_999);
+  await viewer.next('GET /api/live').answer({ state: 'live' });
+  t.mock.timers.tick(1);
+  await new Promise((done) => setImmediate(done));
+
+  assert.deepEqual(answers, [{ state: 'live' }, undefined]);
 });

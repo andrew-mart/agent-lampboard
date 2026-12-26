@@ -7,6 +7,12 @@ import { isRecord, text } from '../model/narrow.js';
 import { askViewer, tellViewer } from './ask-viewer.js';
 
 /**
+ * How long the viewer's answer is waited for: a phone loses requests under way as its browser is put away, and nothing
+ * comes of one, not even that it failed. A change waited for keeps the list from being read.
+ */
+const answerMs = 20_000;
+
+/**
  * @template Value, Change
  * @typedef {object} Kept — what the viewer keeps, and how it is changed
  * @property {string} address — the viewer tells it there, and is told its changes
@@ -60,7 +66,7 @@ export function createViewerStore({ address, session, parse, apply, body = (chan
   const read = async () => {
     turns += 1;
     const turn = turns;
-    const answer = await askViewer(address, { session });
+    const answer = await askViewer(address, { session }, { withinMs: answerMs });
     if (turn < shownTurn || refusalIn(answer) !== undefined) return;
     shownTurn = turn;
     show(parse(answer));
@@ -81,7 +87,7 @@ export function createViewerStore({ address, session, parse, apply, body = (chan
       shownTurn = turn;
       onTheirWay += 1;
       if (apply !== undefined) show(apply(value, change));
-      const answer = await tellViewer(address, { session, ...body(change) });
+      const answer = await tellViewer(address, { session, ...body(change) }, { withinMs: answerMs });
       onTheirWay -= 1;
       const error = refusalIn(answer);
       if (onTheirWay === 0) {

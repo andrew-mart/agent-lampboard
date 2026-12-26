@@ -12,14 +12,20 @@
 
 /** Takes the place of the page's `fetch`. */
 export function createViewerByHand() {
-  /** @type {Unanswered[]} */
-  const waiting = [];
-  const settled = () => new Promise((done) => setTimeout(done, 0));
+  /** @type {readonly Unanswered[]} */
+  let waiting = [];
+  /** @param {Unanswered} request */
+  const takeOut = (request) => {
+    waiting = waiting.filter((one) => one !== request);
+  };
+  // not by a timer: a test may have the page's timers in its hands
+  const settled = () => new Promise((done) => setImmediate(done));
   /** @type {typeof fetch} */
-  globalThis.fetch = (address, { method = 'GET', body } = {}) =>
+  globalThis.fetch = (address, { method = 'GET', body, signal } = {}) =>
     new Promise((resolve, reject) => {
       const { pathname, searchParams } = new URL(String(address), 'http://localhost/');
-      waiting.push({
+      /** @type {Unanswered} */
+      const request = {
         name: `${method} ${pathname}`,
         query: Object.fromEntries(searchParams),
         body: typeof body === 'string' ? JSON.parse(body) : {},
@@ -31,18 +37,23 @@ export function createViewerByHand() {
           reject(new TypeError('Failed to fetch'));
           await settled();
         },
+      };
+      waiting = [...waiting, request];
+      // given up by the page, it ends, as in a browser
+      signal?.addEventListener('abort', () => {
+        takeOut(request);
+        reject(signal.reason);
       });
     });
   return {
     /** The first of the requests by this name, for the test to answer: each is given once. @param {string} name */
     next(name) {
-      const at = waiting.findIndex((request) => request.name === name);
-      const request = waiting[at];
+      const request = waiting.find((one) => one.name === name);
       if (request === undefined) throw new Error(`The page does not wait for ${name}`);
-      waiting.splice(at, 1);
+      takeOut(request);
       return request;
     },
-    /** The names of the requests not given yet, in the order they were made. */
+    /** The names of the requests not given yet, in the order they were made; one the page gave up is none of them. */
     waiting: () => waiting.map(({ name }) => name),
   };
 }

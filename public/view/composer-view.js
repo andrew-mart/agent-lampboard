@@ -565,10 +565,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   let liveSeq = 0;
   const refreshLive = async () => {
     const request = ++liveSeq;
-    const givingUp = new AbortController();
-    const giveUp = setTimeout(() => givingUp.abort(), liveAnswerMs);
-    const json = await askViewer('/api/live', { session: sessionId }, { signal: givingUp.signal });
-    clearTimeout(giveUp);
+    const json = await askViewer('/api/live', { session: sessionId }, { withinMs: liveAnswerMs });
     if (disposed || request !== liveSeq) return;
     const live = parseLiveState(json);
     takeCut(parseHeldCut(json));

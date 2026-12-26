@@ -8,7 +8,8 @@ import { isRecord } from '../model/narrow.js';
  * Asks the viewer for something.
  * @param {string} address — "/api/branch", or a file of the page's own
  * @param {Readonly<Record<string, string | number | undefined>>} [query] - what is undefined is left out
- * @param {{ signal?: AbortSignal }} [how] - signal: once it is aborted, the question is given up
+ * @param {{ signal?: AbortSignal, withinMs?: number }} [how] - signal: once it is aborted, the question is given up;
+ *   withinMs: so it is when not answered in so long
  * @returns {Promise<unknown>} — the JSON the viewer answered, a refusal it explains too: { ok: false, error }; undefined —
  *   no answer: the viewer is out of reach, a proxy or a login in front of it sent a page of its own, or the viewer refused
  *   in plain words, the request not being one it knows
@@ -26,7 +27,8 @@ export async function askViewer(address, query = {}, how = {}) {
  * Tells the viewer something: a change, an order, or a question too long for an address.
  * @param {string} address
  * @param {Readonly<Record<string, unknown>>} what
- * @param {{ keepalive?: boolean }} [how] - keepalive: it goes though the page is closed meanwhile
+ * @param {{ keepalive?: boolean, withinMs?: number }} [how] - keepalive: it goes though the page is closed meanwhile;
+ *   withinMs: given up when not answered in so long
  * @returns {Promise<unknown>} — what the viewer answered, as askViewer gives it
  */
 export async function tellViewer(address, what, how = {}) {
@@ -37,17 +39,24 @@ export async function tellViewer(address, what, how = {}) {
 
 /**
  * @param {string} address
- * @param {RequestInit} init
+ * @param {RequestInit & { withinMs?: number }} init
  * @returns {Promise<unknown>}
  */
-async function answerTo(address, init) {
+async function answerTo(address, { signal, withinMs, ...init }) {
+  const givingUp = new AbortController();
+  const giveUp = () => givingUp.abort();
+  signal?.addEventListener('abort', giveUp);
+  const timer = withinMs === undefined ? undefined : setTimeout(giveUp, withinMs);
   try {
-    const response = await fetch(address, init);
+    signal?.throwIfAborted();
+    const response = await fetch(address, { ...init, signal: givingUp.signal });
     /** @type {unknown} */
     const json = await response.json();
     // JSON with an error's status may be a proxy's: the viewer's own says that it refuses
     return response.ok || (isRecord(json) && json.ok === false) ? json : undefined;
   } catch {
     return undefined; // out of reach, given up, or a page in place of JSON
+  } finally {
+    clearTimeout(timer);
   }
 }

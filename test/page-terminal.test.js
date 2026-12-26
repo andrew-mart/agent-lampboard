@@ -21,3 +21,15 @@ test('The keys pressed while others are on their way to a terminal wait for them
   assert.deepEqual(meanwhile, [{ pane: 'w1:p1', data: '\u001b' }]);
   assert.deepEqual(told(page), [...meanwhile, { pane: 'w1:p1', data: '\u001b[A\r' }]);
 });
+
+// A phone loses requests under way as its browser is put away: such a one neither ends nor fails
+test('A key whose request is lost under way does not keep those pressed after it from their terminal', async (t) => {
+  const page = await openedAtTerminal(t);
+  page.viewer.hold('POST /api/pane/input', { times: 1 });
+  await page.press('Esc');
+
+  await page.press('Enter');
+  await page.passes(10_000);
+
+  assert.deepEqual(told(page).map(({ data }) => data), ['\u001b', '\r']);
+});

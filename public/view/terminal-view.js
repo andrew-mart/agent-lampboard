@@ -10,6 +10,8 @@ import { tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { createKeyBar } from './key-bar.js';
 
+/** How long the viewer is waited for to take keys: a phone may lose the request under way, and nothing comes of it. */
+const keysTakenMs = 10_000;
 const largestFont = 14;
 const smallestFont = 9;
 /** A monospace character's width, of the font size. */
@@ -122,7 +124,7 @@ function createKeySender(pane) {
     while (waiting !== '') {
       const data = waiting;
       waiting = '';
-      await tellViewer('/api/pane/input', { pane, data });
+      await tellViewer('/api/pane/input', { pane, data }, { withinMs: keysTakenMs });
     }
     sending = false;
   };
