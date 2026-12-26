@@ -1,12 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { cp, mkdir, writeFile } from 'node:fs/promises';
 import http from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseCommand } from '../cli/args.js';
 import { main, viewerPidFromHealth } from '../cli/main.js';
 import { chooseStateDir } from '../cli/serve.js';
 import { isTemporaryInstall } from '../cli/shortcut.js';
+import { agyHome } from '../test-support/agy-home.js';
 import { tempDir } from '../test-support/temp-dir.js';
 
 test('isTemporaryInstall_Should_RecognizeNpxCacheOnEverySystem', () => {
@@ -232,4 +235,56 @@ test('A mistake in the settings of the other computers starts no viewer, and sto
 
   assert.deepEqual({ exits, asked }, { exits: [2, 2, 2], asked: 0 });
   for (const { arguments: [line] } of told.mock.calls) assert.ok(String(line).includes(file), String(line));
+});
+
+/**
+ * A viewer started by its command, in a process of its own, for a user with this home folder.
+ * @param {import('node:test').TestContext} t
+ * @param {string} home
+ * @param {readonly string[]} options
+ * @returns {Promise<(address: string) => Promise<any>>} — the JSON it answers with
+ */
+async function startedFor(t, home, options) {
+  const free = http.createServer();
+  await new Promise((done) => free.listen(0, '127.0.0.1', () => done(undefined)));
+  const address = free.address();
+  const port = String(typeof address === 'object' && address !== null ? address.port : 0);
+  await new Promise((done) => free.close(done));
+  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex') };
+  const viewer = spawn(process.execPath, [fileURLToPath(new URL('../bin/agent-lampboard.js', import.meta.url)), '--no-open', '--port', port, ...options], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => viewer.kill());
+  for await (const said of viewer.stdout.iterator({ destroyOnReturn: false })) if (String(said).includes('Press Ctrl+C')) break;
+  return async (asked) => (await fetch(`http://127.0.0.1:${port}${asked}`)).json();
+}
+
+test('The viewer started by its command finds what each agent keeps, where that agent keeps it', async (t) => {
+  const home = tempDir('cli-home-');
+  const [claude, codex, agy] = ['3f2c9a50-1111-4222-8333-944455556666', '01a13634-a2b7-7c90-ae35-9f11f984db97', 'c2da1db1-1271-4baa-aac2-0f4026b2453a'];
+  /** @param {string} path @param {string | object} content */
+  const put = async (path, content) => {
+    await mkdir(dirname(join(home, path)), { recursive: true });
+    await writeFile(join(home, path), typeof content === 'string' ? content : JSON.stringify(content));
+  };
+  const at = '2026-11-09T09:00:00.000Z';
+  await put(`claude/projects/shop/${claude}.jsonl`, { type: 'user', uuid: 'u1', timestamp: at, promptSource: 'typed', message: { role: 'user', content: 'Water the beans' } });
+  await put('claude/skills/weed/SKILL.md', '---\nname: weed\n---\n');
+  await put(`codex/sessions/2026/11/09/rollout-2026-11-09T09-00-00-${codex}.jsonl`, { timestamp: at, ordinal: 0, type: 'session_meta', payload: { id: codex, cwd: home, source: 'cli' } });
+  await put('codex/prompts/prune.md', 'Prune them');
+  await put('codex/models_cache.json', { models: [{ slug: 'gpt-6-luna', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }], default_reasoning_level: 'low' }] });
+  await cp(await agyHome({ conversations: [{ id: agy, request: 'Pick the apples', summary: { title: 'Apples', folder: 'file:///home/ann/garden' } }], typedIn: [agy] }), join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+  await put('.gemini/config/skills/graft/SKILL.md', '---\nname: graft\n---\n');
+  await put('.agent-lampboard/rate-limits.json', { five_hour: { used_percentage: 41 } });
+  await put('.agent-lampboard/agy-statusline.json', { model: { id: 'gemini-4' }, quota: { 'gemini-5h': { remaining_fraction: 0.65, reset_time: '2099-01-01T00:00:00.000Z' } } });
+  await put('.agent-lampboard/agy-models.txt', 'gemini-4\tGemini 4\n');
+  await put('quota.json', { at: 1, status: 200, limits: { five_hour: { used_percentage: 28, resets_at: 4_070_908_800 } } });
+
+  const ask = await startedFor(t, home, ['--no-herdr', '--agy-command', 'no-such-program', '--chatgpt-usage-file', join(home, 'quota.json')]);
+
+  const sessions = await ask('/api/sessions');
+  assert.deepEqual(Object.fromEntries(sessions.map((/** @type {{ agent: string, id: string }} */ { agent, id }) => [agent, id])), { claude, codex, agy });
+  const offered = await Promise.all([claude, codex, agy].map(async (session) => (await ask(`/api/commands?session=${session}`)).map((/** @type {{ name: string }} */ { name }) => name)));
+  assert.deepEqual(offered.map((names) => ['/weed', '/prompts:prune', '/graft'].filter((name) => names.includes(name))), [['/weed'], ['/prompts:prune'], ['/graft']]);
+  const used = await Promise.all(['/api/usage', '/api/usage/codex', '/api/usage/agy'].map(async (address) => (await ask(address)).fiveHour?.percent));
+  assert.deepEqual(used, [41, 28, 35]);
+  assert.deepEqual([(await ask('/api/codex/models')).models.length, (await ask('/api/agy/models')).models.length], [1, 1]);
 });
