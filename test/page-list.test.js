@@ -91,6 +91,20 @@ test('Opened while a proxy answers for a viewer that is off, the page is in reac
   assert.deepEqual(page.list(), [icons.title, checkout.title], 'not told of what changed since');
 });
 
+test('Out of sight the page asks for nothing; back in sight it brings its list up to date over the stream it has', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  const before = timesAsked(page).length;
+
+  await page.goesOutOfSight();
+  await page.viewer.writes(icons, answer('Drawn.'));
+  await page.passes(180_000);
+  const away = [page.list(), timesAsked(page).length - before];
+  await page.comesIntoSight();
+
+  assert.deepEqual([away, page.list()], [[[checkout.title, icons.title], 0], [icons.title, checkout.title]]);
+  assert.equal(page.viewer.asked('GET /api/feeds').length, 1, 'the stream was opened anew');
+});
+
 test('A session a program drives is listed only once asked for', async (t) => {
   const driven = session({ title: 'Nightly triage', cwd: '/home/ann/shop', minutesAgo: 1, kind: 'sdk' });
   const page = await openPage(t, { sessions: [checkout, driven] });

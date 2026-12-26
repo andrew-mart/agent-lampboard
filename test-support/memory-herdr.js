@@ -169,8 +169,8 @@ export function createMemoryHerdr(known, { groups, now }) {
       const sessions = Object.fromEntries([...ran].map(([id, { place }]) => [id, place.workspace]));
       return { herdr: known !== undefined, sessions, icons: {} };
     },
-    /** Where each session ran. @returns {import('../public/model/history.js').History} */
-    history: () => Object.fromEntries([...ran].map(([id, { place }]) => [id, place])),
+    /** Where each session ran, and since when no more: of one that runs that is not told. @returns {import('../public/model/history.js').History} */
+    history: () => Object.fromEntries([...ran].map(([id, { place }]) => [id, place.open ? { ...place, lastSeen: undefined } : place])),
     /** What the box of a session is told of its terminal. @param {string} id @returns {import('../public/model/composer.js').LiveState} */
     liveState(id) {
       if (known === undefined) return { state: 'herdr-missing' };

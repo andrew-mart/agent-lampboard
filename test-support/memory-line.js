@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 const origin = 'http://localhost/';
 /** An answer is this many turns of the event loop on its way at most. */
 const turnsAtMost = 8;
+/** How often the viewer says over a stream that it is there, with nothing else to tell (server/app.js: eventStream). */
+export const pingEveryMs = 15_000;
 
 /**
  * @typedef {{ request: string, query: Readonly<Record<string, string>>, body: Readonly<Record<string, unknown>> }} Asked — what
@@ -136,6 +138,7 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
   const connect = (stream) => {
     if (answeredInPlace !== undefined) return stream.refused();
     if (!isInReach) return stream.lost();
+    if (stream.readyState === 0) asked.push({ request: `GET ${stream.url.pathname}`, query: Object.fromEntries(stream.url.searchParams), body: {} });
     stream.connected();
     if (stream.readyState === 1) onConnected(stream);
   };
@@ -193,6 +196,10 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
     disconnect,
     /** Whether an answer is on its way, one held back aside. */
     isAnswering: () => answersOnTheirWay > 0,
+    /** A word over every stream that is open: the page tells by it a stream gone from a quiet one. */
+    ping() {
+      for (const stream of streams) stream.tell('ping');
+    },
     /** Sent over every stream the page has open at a path. @param {string} path @param {string} event @param {unknown} data */
     tellAll(path, event, data) {
       for (const stream of streams) if (stream.url.pathname === path) stream.tell(event, data);
@@ -202,7 +209,7 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
 
     /** What a test does with the line. */
     byTest: {
-      /** What the page asked so far, in order, and the viewer took. @param {string} request — "GET /api/sessions" */
+      /** What the page asked so far, in order, and the viewer took, its streams too. @param {string} request — "GET /api/sessions" */
       asked: (request) => asked.filter((one) => one.request === request),
       /** The streams the page has open to it, by their paths. */
       streams: () => [...streams].filter((stream) => stream.readyState === 1).map((stream) => stream.url.pathname),
