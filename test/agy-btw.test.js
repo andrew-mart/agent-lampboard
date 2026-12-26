@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { agySidePanel, driveAgyBtw, readAgyBtw, withAgyBtwClosed } from '../server/agy-btw.js';
+import { agyBox } from '../server/agy-screen.js';
 
 const banner = ['      ▄▀▀▄        Antigravity CLI 1.5.9', '     ▀▀▀▀▀▀       ann@example.com', '   ▄▀▀    ▀▀▄     ~/shop', ''];
 
@@ -45,8 +46,10 @@ function fakeAgy({ answer, preview = 6, height = 10, answeringLooks = 2, box = '
           : ' ┃ Tab to expand · Enter/Esc to dismiss';
     return [...above, ...qLines, ' ┃', ...body, footer, ...prompt].join('\n');
   };
-  /** @type {import('../server/agent-terminal.js').StyledTerminal} */
+  /** @type {import('../server/agent-terminal.js').AgentTerminal & import('../server/agent-terminal.js').StyledTerminal} */
   const terminal = {
+    pane: 'w2:p1',
+    box: agyBox,
     read: async () => screen(),
     styled: async () => undefined,
     wait: noWait,
@@ -366,8 +369,10 @@ test('driveAgyBtw_Should_RecoverMarkdownFormatting_FromVisibleAnsiOverlay_AndFal
     let open = false;
     let looks = 0;
     const render = (/** @type {readonly string[]} */ ov) => [...banner, ...(open ? (looks < 2 ? [` ┃ /btw ${q}`, ' ┃', ' ┃ ⣽  Working... (Enter/Esc to cancel)'] : ov) : []), rule, `> ${box}`.trimEnd(), rule, '? for shortcuts          Gemini 4 Argon · high'].join('\n');
-    /** @type {import('../server/agent-terminal.js').StyledTerminal} */
+    /** @type {import('../server/agent-terminal.js').AgentTerminal & import('../server/agent-terminal.js').StyledTerminal} */
     const terminal = {
+      pane: 'w2:p1',
+      box: agyBox,
       read: async () => {
         if (open) looks += 1;
         return render(plainOverlay);

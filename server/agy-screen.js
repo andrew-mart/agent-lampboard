@@ -160,6 +160,13 @@ export function agyDialog(screen) {
   return { lines: said, options, tabs: betweenQuestions.test(lines[keys] ?? ''), previews: true, ...(ticking === undefined ? {} : { toggles: { enter: ticking } }) };
 }
 
+/** agy's prompt box, or what it asks in the box's place. @type {import('./agent-terminal.js').PromptBox} */
+export const agyBox = {
+  textIn: agyInputBox,
+  dialogOf: agyDialog,
+  asks: (screen) => agyDialog(screen) !== undefined,
+};
+
 /**
  * agy's /mcp under its box: its servers — each row its state's mark and name, what it has after a gap — gone along
  * with the arrows, Enter opening the chosen one's actions; or those actions in a row under it, the chosen one in

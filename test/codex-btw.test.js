@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { codexBox } from '../server/codex-box.js';
 import { driveCodexBtw } from '../server/codex-btw.js';
 
 /** A Codex that switches its whole terminal to a side conversation draws none beside the thread. */
@@ -35,6 +36,8 @@ function fakeCodex({ answer, draft = '', looksToAnswer = 2, fresh = false, switc
   };
   const read = async () => drawn().slice(-rows).join('\n');
   const terminal = {
+    pane: 'w4:p1',
+    box: codexBox,
     read,
     recent: async () => drawn().join('\n'),
     wait: async () => undefined,

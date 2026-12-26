@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { driveBtw, readBtw, sidePanel } from '../server/btw.js';
+import { claudeBox } from '../server/dialog.js';
 
 /**
  * A stand-in for Claude Code's terminal with /btw. Enter on "/btw …" in the box opens the side answer over the box —
@@ -35,8 +36,10 @@ function fakeClaude({ answer, height = 5, answeringLooks = 2, box = '', asks = t
     if (marks && overlay.scroll + height < answer.length) mark(shown.length - 1, '↓');
     return [...above, '▔'.repeat(columns), '', ...asked, '', ...shown, '', footer].join('\n');
   };
-  /** @type {import('../server/agent-terminal.js').Terminal} */
+  /** @type {import('../server/agent-terminal.js').AgentTerminal} */
   const terminal = {
+    pane: 'w3:p1',
+    box: claudeBox,
     read: async () => screen(),
     wait: noWait,
     text: async (text) => {

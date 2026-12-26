@@ -13,6 +13,17 @@ import { succeeded } from './herdr.js';
  */
 
 /**
+ * @typedef {object} PromptBox — an agent's prompt box, as its screen shows it
+ * @property {(screen: string) => string | undefined} textIn — the text in it, or the part in view of one taller than it; none
+ *   while something else takes its place
+ * @property {(screen: string) => import('../public/model/dialog.js').Dialog | undefined} dialogOf — what the agent asks
+ *   there instead
+ * @property {(screen: string) => boolean} asks — whether it asks anything there
+ *
+ * @typedef {Terminal & { pane: string, box: PromptBox }} AgentTerminal — with the agent's prompt box, to type into
+ */
+
+/**
  * @typedef {Terminal & { styled: () => Promise<string | undefined> }} StyledTerminal — styled: its screen with the escape
  *   sequences that style it: what is drawn dim, in reverse video, in colour
  */
@@ -113,6 +124,15 @@ export async function settleWhileChanging(terminal, ready, watched, { still, mos
  */
 export function squash(text) {
   return text.replace(/[\s│…]/g, '');
+}
+
+/**
+ * Whether a text shows, by its end: a long one scrolls where it is typed, its start out of view.
+ * @param {string} shown
+ * @param {string} text
+ */
+export function showsEndOf(shown, text) {
+  return squash(shown).includes(squash(text).slice(-24));
 }
 
 /** A terminal's escape sequence: a style or a cursor move (CSI), a link or a title (OSC). */

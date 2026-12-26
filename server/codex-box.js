@@ -3,13 +3,16 @@
 // terminal's own, a prompt Codex refused, a message out of its queue, one its rewind put back, a side question it did not
 // open.
 import { briefLooks, settleWhileChanging, squash } from './agent-terminal.js';
-import { codexDraft, showsQueuedQuestion, showsSideConversation, showsSubagent } from './codex-screen.js';
+import { codexDialog, codexDraft, showsQueuedQuestion, showsSideConversation, showsSubagent } from './codex-screen.js';
 import { emptied, erase, steadyDraft } from './prompt-box.js';
 
 /**
  * @typedef {import('./codex-terminal.js').CodexTerminal} CodexTerminal
  * @typedef {import('./prompt-box.js').Draft} Draft
  */
+
+/** @type {import('./agent-terminal.js').PromptBox} */
+export const codexBox = { textIn: codexDraft, dialogOf: codexDialog, asks: (screen) => codexDialog(screen) !== undefined };
 
 /** A text longer than this is erased by its lines: hundreds of backspaces take several seconds. */
 const backspacedAtMost = 100;

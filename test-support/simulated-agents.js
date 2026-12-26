@@ -24,28 +24,40 @@ const rule = '─'.repeat(50);
 const ownWords = 'Type something.';
 
 /**
- * What an agent asks: the arrows go along its answers, Enter picks the one under the cursor, a digit its own, Esc leaves.
+ * What an agent asks: the arrows go along its answers, Enter picks the one under the cursor, a digit its own, Esc leaves. With a
+ * line for words of one's own what is typed goes there, the cursor with it — a digit, too, then.
  * @param {string} words
  * @param {readonly string[]} answers
  */
 function createQuestion(words, answers) {
   let cursor = 0;
+  let own = '';
+  const onOwnWords = () => answers[cursor] === ownWords;
   /** @type {string | undefined} */
   let picked;
   return {
     words,
     /** @param {string} mark — how the agent marks the row under the cursor */
-    rows: (mark) => answers.map((answer, at) => ({ answer, mark: at === cursor ? mark : ' ' })),
+    rows: (mark) => answers.map((answer, at) => ({ answer: answer === ownWords && own !== '' ? own : answer, mark: at === cursor ? mark : ' ' })),
     isOpen: () => picked === undefined,
     answer: () => picked ?? (cursor === 0 ? undefined : 'moved'),
+    /** @param {string} text */
+    type(text) {
+      if (!answers.includes(ownWords)) return;
+      cursor = answers.indexOf(ownWords);
+      own += text;
+    },
     /** @param {string} key */
     press(key) {
       if (key === 'down') cursor = Math.min(answers.length - 1, cursor + 1);
       if (key === 'up') cursor = Math.max(0, cursor - 1);
-      if (key === 'enter') picked = answers[cursor];
-      if (/^\d$/.test(key) && answers[Number(key) - 1] === ownWords) cursor = Number(key) - 1;
-      else if (/^\d$/.test(key)) picked = answers[Number(key) - 1];
+      if (key === 'backspace') own = own.slice(0, -1);
+      if (key === 'enter') picked = onOwnWords() ? own : answers[cursor];
       if (key === 'esc') picked = 'left with Esc';
+      if (!/^\d$/.test(key)) return;
+      if (onOwnWords()) own += key;
+      else if (answers[Number(key) - 1] === ownWords) cursor = Number(key) - 1;
+      else picked = answers[Number(key) - 1];
     },
   };
 }
@@ -163,10 +175,9 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
   let cursor = 0;
   let aside = '';
   let escaped = false;
-  let words = '';
 
   /** @param {Question} question */
-  const asking = (question) => ['● Working on it', rule, question.words, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${words !== '' && answer === ownWords ? words : answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
+  const asking = (question) => ['● Working on it', rule, question.words, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
   const screens = {
     box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[2mPress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(box))],
     question: () => asking(own),
@@ -227,7 +238,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
       screen: (question) => (question === undefined ? screens[view]() : asking(question)).join('\n'),
       press: (key) => presses[view](key),
       type: (text) => {
-        if (view === 'question') words = text;
+        if (view === 'question') own.type(text);
         else box += text;
       },
       box: () => box,

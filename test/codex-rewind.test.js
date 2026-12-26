@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { codexBox } from '../server/codex-box.js';
 import { codexBrowsedPrompt } from '../server/codex-screen.js';
 import { driveCodexRewind } from '../server/codex-rewind.js';
 
@@ -38,6 +39,8 @@ function fakeCodex(prompts) {
       footers[mode],
     ].join('\n');
   const terminal = {
+    pane: 'w4:p1',
+    box: codexBox,
     read: async () => screen(false),
     styled: async () => screen(true),
     wait: async () => undefined,

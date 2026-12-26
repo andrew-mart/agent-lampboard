@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { driveAgyRewind } from '../server/agy-rewind.js';
+import { agyBox } from '../server/agy-screen.js';
 
 const rule = '─'.repeat(60);
 
@@ -24,6 +25,8 @@ function fakeAgy(prompts, typed = '') {
   return {
     state,
     terminal: {
+      pane: 'w2:p1',
+      box: agyBox,
       read: async () => screen(),
       wait: async () => undefined,
       text: async (/** @type {string} */ text) => {

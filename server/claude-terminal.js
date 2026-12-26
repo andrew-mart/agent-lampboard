@@ -7,9 +7,10 @@ import { paneTerminal, settleOn } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, readBtw, withPanelClosed } from './btw.js';
 import { answerModelPicker, openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
-import { choiceDialog } from './dialog.js';
+import { choiceDialog, claudeBox } from './dialog.js';
+import { answerWhileShown, typeAnswer } from './dialog-answer.js';
 import { foregroundPids, panesRunning, succeeded } from './herdr.js';
-import { answerWhileShown, clearDraft, sendTyped, takeQueueOut, typeAnswer, typeIntoBox } from './prompt-box.js';
+import { clearDraft, sendTyped, takeQueueOut, typeIntoBox } from './prompt-box.js';
 import { latestRecords, processKey } from './registry.js';
 import { confirmShows, driveRewind, messagePutBackBy, takeBackPrompt } from './rewind.js';
 import { driveStop } from './stop.js';
@@ -77,6 +78,7 @@ function claudeTerminal(pane) {
       return styled === undefined ? undefined : plainScreen(styled);
     },
     text: pane.type,
+    box: claudeBox,
   };
 }
 
@@ -117,7 +119,7 @@ function claudeSession(terminal, status) {
  */
 async function sendPrompt(terminal, prompt) {
   const typed = await typePrompt(terminal, prompt);
-  return typed.ok ? sendTyped(terminal, prompt, { boxOf: shownInBox, key: 'enter' }) : typed;
+  return typed.ok ? sendTyped(terminal, prompt, 'enter') : typed;
 }
 
 /**
@@ -145,7 +147,7 @@ async function sendNow(terminal, prompt) {
  */
 async function typePrompt(terminal, prompt) {
   const screen = await withPanelClosed(terminal);
-  return typeIntoBox(terminal, prompt, { boxOf: shownInBox, mustShow: screen !== undefined && shownInBox(screen) !== undefined });
+  return typeIntoBox(terminal, prompt, { mustShow: screen !== undefined && shownInBox(screen) !== undefined });
 }
 
 /**
@@ -196,7 +198,7 @@ async function takeBackQueue(terminal, sent) {
   if (!holdsQueued((await terminal.styled()) ?? '')) return { ok: false, error: box === '' ? 'empty' : 'box-not-empty' };
   if (!(await terminal.keys('up'))) return { ok: false, error: 'send-failed' };
   const back = await settleOn({ ...terminal, read: terminal.styled }, (styled) => !holdsQueued(styled) && (inputBox(plainScreen(styled)) ?? '') !== '');
-  return takeQueueOut(terminal, inputBox, { shown: back === undefined ? undefined : inputBox(plainScreen(back)), sent });
+  return takeQueueOut(terminal, { shown: back === undefined ? undefined : inputBox(plainScreen(back)), sent });
 }
 
 /**
@@ -208,7 +210,7 @@ async function takeBackQueue(terminal, sent) {
  * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
  */
 function answerClaude(terminal, { steps, shown, messages }) {
-  return answerWhileShown(terminal, choiceDialog, shown, async (dialog, screen) => {
+  return answerWhileShown(terminal, shown, async (dialog, screen) => {
     if (dialog.sessionOnly) return answerModelPicker(terminal, dialog, steps);
     const putBackBy = messagePutBackBy(screen, steps);
     const typed = await typeAnswer(terminal, steps);

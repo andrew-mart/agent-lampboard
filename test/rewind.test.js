@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inputBox } from '../server/claude-screen.js';
+import { claudeBox } from '../server/dialog.js';
 import { confirmShows, driveRewind, optionKey, rewindTarget } from '../server/rewind.js';
 
 // Screens of Claude Code 2.1 in a narrow terminal, as `herdr pane read --source visible` returns them.
@@ -171,6 +172,8 @@ function fakeClaude(prompts, typed = '') {
   return {
     state,
     terminal: {
+      pane: 'w3:p1',
+      box: claudeBox,
       read: async () => screen(),
       wait: async () => undefined,
       text: async (/** @type {string} */ text) => {

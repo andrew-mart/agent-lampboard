@@ -3,8 +3,9 @@
 import { paneTerminal, settleOn, withoutStyles } from './agent-terminal.js';
 import { driveAgyBtw, hasAgyBtwPanel, readAgyBtw, withAgyBtwClosed } from './agy-btw.js';
 import { driveAgyRewind } from './agy-rewind.js';
-import { agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
-import { answerWhileShown, clearDraft, pressUntilTaken, sendTyped, takeQueueOut, typeAnswer, typeIntoBox, warnOfScreen } from './prompt-box.js';
+import { agyBox, agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
+import { answerDialog } from './dialog-answer.js';
+import { clearDraft, pressUntilTaken, sendTyped, takeQueueOut, typeIntoBox, warnOfScreen } from './prompt-box.js';
 import { stopByEsc } from './stop.js';
 
 /**
@@ -49,6 +50,7 @@ function agyTerminal(pane) {
       return screen === undefined ? undefined : withoutStyles(screen);
     },
     text: pane.paste,
+    box: agyBox,
   };
 }
 
@@ -78,7 +80,7 @@ function agySession(terminal, working, queuedMode) {
     clearInput: () => clearDraft(terminal, draftOf),
     btw: (question) => driveAgyBtw(terminal, question),
     resumeBtw: (question) => readAgyBtw(terminal, question),
-    answer: ({ steps, shown }) => answerWhileShown(terminal, agyDialog, shown, () => typeAnswer(terminal, steps)),
+    answer: (answer) => answerDialog(terminal, answer),
     interrupt: () => stopByEsc(terminal),
     async rewind({ action, stepsUp, prompt }) {
       // agy rewinds its conversation only with the files changed since
@@ -107,8 +109,8 @@ async function sendPrompt(terminal, prompt, key) {
     await warnOfScreen(terminal, `agy's box not found in pane ${terminal.pane}`);
     return { ok: false, error: 'asking' };
   }
-  const typed = await typeIntoBox(terminal, prompt, { boxOf: agyInputBox, mustShow: true });
-  return typed.ok ? sendTyped(terminal, prompt, { boxOf: agyInputBox, key }) : typed;
+  const typed = await typeIntoBox(terminal, prompt, { mustShow: true });
+  return typed.ok ? sendTyped(terminal, prompt, key) : typed;
 }
 
 /**
@@ -151,5 +153,5 @@ async function takeBackQueue(terminal, sent) {
   if (agyQueued(screen).length === 0) return { ok: false, error: 'empty' };
   if (!(await terminal.keys('up'))) return { ok: false, error: 'send-failed' };
   const back = await settleOn(terminal, (now) => (agyInputBox(now) ?? '') !== '');
-  return takeQueueOut(terminal, agyInputBox, { shown: back === undefined ? undefined : agyInputBox(back), sent });
+  return takeQueueOut(terminal, { shown: back === undefined ? undefined : agyInputBox(back), sent });
 }

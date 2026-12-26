@@ -68,7 +68,7 @@ export function createCodexPrompts() {
       const rest = remainder(session, terminal, held.text, draft);
       if (rest === undefined) return { ok: false, error: 'box-not-empty' };
       if (rest !== '') {
-        const typed = await typeIntoBox(terminal, rest, { boxOf: codexInputBox, mustShow: false, shown: (now) => boxHolds(codexDraft(now), rest) });
+        const typed = await typeIntoBox(terminal, rest, { mustShow: false, landed: (now) => boxHolds(codexDraft(now), rest) });
         if (!typed.ok) return typed;
         await terminal.wait(pasteRestMs);
       }

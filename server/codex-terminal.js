@@ -4,13 +4,13 @@
 // time. So a command reads its session's column, and first moves the keys to its box.
 import { briefLooks, paneTerminal, settleOn, withoutStyles } from './agent-terminal.js';
 import { archiveSide } from './codex-archive.js';
-import { clearCodexDraft } from './codex-box.js';
+import { clearCodexDraft, codexBox } from './codex-box.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { createCodexPrompts } from './codex-prompt.js';
 import { sendLastNow, takeBackLast } from './codex-queue.js';
 import { driveCodexRewind } from './codex-rewind.js';
 import { codexColumns, codexDialog, codexQueued, codexSwitchKey, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
-import { answerWhileShown, typeAnswer } from './prompt-box.js';
+import { answerDialog } from './dialog-answer.js';
 import { stopByEsc } from './stop.js';
 
 /**
@@ -64,7 +64,7 @@ export function codexInPanes({ herdr, placeOf, sideOf = async () => undefined, s
         if (column === 'side' || (await terminal.columns())?.side !== undefined) return { ok: false, error: 'side-open' };
         return focused(terminal, 'screen-unreadable', () => driveCodexBtw(terminal, { question, beside: () => sideOf(sessionId) }));
       },
-      answer: ({ steps, shown }) => focused(terminal, 'no-dialog', () => answerWhileShown(terminal, codexDialog, shown, () => typeAnswer(terminal, steps))),
+      answer: (answer) => focused(terminal, 'no-dialog', () => answerDialog(terminal, answer)),
       ...(column === 'side' ? { archiveSide: () => focused(terminal, 'asking', () => archiveSide(terminal)) } : {}),
       interrupt: () => focused(terminal, 'send-failed', () => stopByEsc(terminal)),
       async rewind({ action, stepsUp, prompt }) {
@@ -115,6 +115,7 @@ function columnTerminal(pane, column, toggle) {
     read: async () => (await columns())?.[column],
     /** @param {string} text */
     text: (text) => (text.includes('\n') ? pane.paste(text) : pane.type(text)),
+    box: codexBox,
     /**
      * The keys moved to the column's box where they go to the other: Ctrl+/ — or the key Codex names for it — and a wait
      * for Codex to draw its rules about that box. With no side conversation the thread has the keys as it is.

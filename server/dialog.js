@@ -237,6 +237,13 @@ function topOf(lines, footer) {
   return -1;
 }
 
+/** Claude Code's prompt box, or what it asks in the box's place. @type {import('./agent-terminal.js').PromptBox} */
+export const claudeBox = {
+  textIn: shownInBox,
+  dialogOf: choiceDialog,
+  asks: (screen) => choiceDialog(screen) !== undefined,
+};
+
 /** @param {string} line */
 function indentOf(line) {
   return line.length - line.trimStart().length;
