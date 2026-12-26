@@ -20,6 +20,8 @@ export function createUnsavedNotice() {
   const draw = () => {
     element.hidden = toRead === undefined && waiting.size === 0;
     const isFailing = [...waiting.values()].includes('fails');
+    // nobody can close it then: it takes less room, and no presses (style.css)
+    element.classList.toggle('waiting', toRead === undefined);
     words.textContent = toRead ?? (isFailing ? 'Not saved yet: the viewer cannot write it, its log says why' : 'Not saved yet: the viewer does not answer');
     close.hidden = toRead === undefined;
   };
