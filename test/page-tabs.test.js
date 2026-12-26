@@ -346,6 +346,18 @@ test('The history in the side panel follows the tabs as they close and as anothe
   assert.equal(page.title(), icons.title);
 });
 
+for (const { where, known, times } of [
+  { where: 'Where herdr is', known: { sessions: [checkout], herdr }, times: 1 },
+  { where: 'Without herdr', known: { sessions: [checkout] }, times: 0 },
+]) {
+  test(`${where} the history of the tabs and the table of those open are ${times === 0 ? 'not ' : ''}offered`, async (t) => {
+    const page = await openPage(t, known, { at: `#/${checkout.id}` });
+
+    // the style sheet shows the button of the history by the mark on the root alone
+    assert.deepEqual([page.texts(':root[data-herdr] .head-history').length, page.texts('.open-tabs-open').length], [times, times]);
+  });
+}
+
 test('Ctrl+Tab goes back to the tab opened before', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.open(icons);

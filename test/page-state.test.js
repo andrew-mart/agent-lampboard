@@ -88,6 +88,33 @@ test('A part that changes something as it is drawn has it drawn everywhere, in t
   assert.deepEqual(drawn, ['before: told', 'after: told']);
 });
 
+test('A part that changes what it is drawn from itself is drawn to its end first, and then as it is now', () => {
+  const state = createPageState();
+  /** @type {string[]} */
+  const drawn = [];
+  state.watch(['search'], ({ search }) => {
+    if (search === 'api') state.change({ search: 'docs' });
+    drawn.push(search);
+  });
+
+  state.change({ search: 'api' });
+
+  assert.deepEqual(drawn, ['', 'api', 'docs']);
+});
+
+test('A part that comes as another one is drawn is drawn with it', () => {
+  const state = createPageState({ search: 'api' });
+  /** @type {string[]} */
+  const drawn = [];
+  state.watch(['layout'], ({ layout: { herdr } }) => {
+    if (herdr) state.watch(['search'], ({ search }) => void drawn.push(search));
+  });
+
+  state.change({ layout });
+
+  assert.deepEqual(drawn, ['api']);
+});
+
 test('A part let go of is drawn no more', () => {
   const state = createPageState();
   let drawn = 0;

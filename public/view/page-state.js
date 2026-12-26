@@ -173,7 +173,7 @@ export function createPageState(told = {}) {
     }
   };
   const drawWhatChanged = () => {
-    // changed as a part is drawn: what follows of that is drawn once that part is
+    // changed as a part is drawn: that is drawn to its end first, and itself again if need be
     if (isDrawing) return;
     isDrawing = true;
     for (let part = nextToDraw(); part !== undefined; part = nextToDraw()) draw(part);
@@ -195,8 +195,8 @@ export function createPageState(told = {}) {
       drawWhatChanged();
     },
     /**
-     * A part of the page drawn now, and anew each time something it is drawn from is another. The parts are drawn in the order
-     * they were first.
+     * A part of the page drawn now — called as another is drawn, right after that — and anew each time something it is drawn
+     * from is another. The parts are drawn in the order they were first.
      * @template {keyof PageNow} Name
      * @param {readonly Name[]} names — what it is drawn from: nothing else is given to it
      * @param {(now: Pick<PageNow, Name>, before: Pick<PageNow, Name> | undefined) => void} draws — before: what it was drawn
@@ -207,8 +207,7 @@ export function createPageState(told = {}) {
       /** @type {Part} */
       const part = { names, draw: draws, drawnFrom: undefined };
       parts.add(part);
-      if (isDrawing) draw(part);
-      else drawWhatChanged();
+      drawWhatChanged();
       return () => void parts.delete(part);
     },
   };
