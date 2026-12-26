@@ -1,0 +1,304 @@
+// What each button of the page's card types into the terminal, for every kind of question the three agents ask: the screen
+// read, the question told to the page and drawn there, a button pressed, the answer given to the terminal.
+import '../test-support/quick-clock.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { createComposer } from '../server/composer.js';
+import { parseLiveState } from '../public/model/composer.js';
+import { inPane } from '../test-support/session-place.js';
+
+const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
+// The icons are drawn when their module loads: the DOM is set up before it.
+Object.assign(globalThis, { window, document: window.document });
+const { createDialogCard } = await import('../public/view/dialog-card.js');
+
+const session = '7d4e1b20-2222-4333-8444-955566667777';
+
+/**
+ * @typedef {object} Question
+ * @property {string} what
+ * @property {'claude' | 'codex' | 'agy'} agent
+ * @property {readonly string[] | ((sent: readonly string[]) => readonly string[])} screen — what the terminal shows, once these
+ *   keys came to it: the same whatever comes, but in a list whose cursor is looked at after each arrow
+ * @property {Readonly<Record<string, string>>} keys — by each button of the card, all that comes to the terminal; "Purple"
+ *   stands for one's own words
+ */
+
+/**
+ * Presses each button of the card over a terminal that asks this, one after another, each time as if it were the first.
+ * @param {Question} question
+ * @returns {Promise<Record<string, string>>}
+ */
+async function keysOfEachButton({ agent, screen }) {
+  /** @type {string[]} */
+  const sent = [];
+  const composer = createComposer({
+    find: inPane({ agent, pane: 'w1:p1', status: 'busy' }),
+    async herdr([, command, , ...rest]) {
+      if (command === 'read') return { ok: true, json: undefined, text: (typeof screen === 'function' ? screen(sent) : screen).join('\n') };
+      sent.push(command === 'send-keys' ? rest.join(' ') : `"${rest.join(' ')}"`);
+      return { ok: true, json: { result: { type: 'ok' } }, text: '' };
+    },
+  });
+  /** @type {Promise<import('../public/model/dialog.js').DialogReply>} */
+  let answered = Promise.resolve({ ok: true });
+  const { element, show } = createDialogCard({ asker: agent, answer: (steps, shown) => (answered = composer.answer(session, steps, shown, async () => [])) });
+  const look = async () => {
+    const live = parseLiveState(JSON.parse(JSON.stringify(await composer.liveState(session))));
+    show(live?.state === 'live' ? live.dialog : undefined);
+    return [...element.querySelectorAll('button:not(.dialog-card-fold)')];
+  };
+
+  /** @type {Record<string, string>} */
+  const keys = {};
+  for (const at of (await look()).keys()) {
+    const button = (await look())[at];
+    assert.ok(button instanceof window.HTMLButtonElement);
+    const words = button.parentElement?.querySelector('input');
+    if (words) words.value = 'Purple';
+    button.click();
+    assert.deepEqual(await answered, { ok: true });
+    keys[button.querySelector('.dialog-option-label')?.textContent ?? button.textContent ?? ''] = sent.splice(0).join(' ');
+  }
+  return keys;
+}
+
+const rule = '─'.repeat(60);
+/** The edge Claude Code draws its own screens under. */
+const edge = '▔'.repeat(60);
+
+/** Claude Code's question of several answers, as 2.1.358 draws it: these rows, the last of them the one that goes on. @param {string} header @param {readonly string[]} rows */
+const sizes = (header, rows) => [rule, `  ${header}`, '', '  Which sizes?', ...rows, '', '  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel'];
+
+/** How far the arrows took a cursor. @param {readonly string[]} sent @param {string} ahead @param {string} back */
+const moved = (sent, ahead, back) => sent.filter((key) => key === ahead).length - sent.filter((key) => key === back).length;
+
+const modelKeys = '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel';
+const levels = ['Low', 'Medium', 'High', 'xHigh', 'Max'];
+/** Claude Code's /model: the arrows take its cursor along the models, and the effort set along its levels. @param {readonly string[]} sent */
+const claudeModels = (sent) => {
+  const cursor = 1 + moved(sent, 'down', 'up');
+  const rows = ['1. Sonnet ✔', '2. Opus', '3. Haiku'].map((row, at) => `  ${at === cursor ? '❯' : ' '} ${row}`);
+  return [edge, '  Select model', '  Your pick is the default for new sessions.', '', ...rows, '', `  ◐ ${levels[1 + moved(sent, 'right', 'left')]} effort (default) ←/→ to adjust`, '', modelKeys];
+};
+/** The same with more models than it has room for: the three about the cursor, and arrows where there are more. @param {readonly string[]} sent */
+const manyClaudeModels = (sent) => {
+  const cursor = 2 + moved(sent, 'down', 'up');
+  const [above, chosen, below] = ['1. Fable', '2. Opus', '3. Sonnet ✔', '4. Haiku', '5. Local gateway'].slice(cursor - 1, cursor + 2);
+  return [edge, '  Select model', '', `  ↑ ${above}`, `  ❯ ${chosen}`, `  ↓ ${below}`, '    … +2 models', '', modelKeys];
+};
+
+const agyRule = ['      Antigravity CLI 1.5.8', '', rule];
+/** agy's prompt box, and a panel under it. @param {readonly string[]} panel */
+const underBox = (panel) => [...agyRule, '>', rule, ...panel, `${' '.repeat(30)}Gemini 4 Argon · high`];
+
+/** @type {readonly Question[]} */
+const questions = [
+  {
+    what: 'Claude Code: whether to run a command',
+    agent: 'claude',
+    screen: [rule, ' Bash command', '   npm test', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. Yes, and don’t ask again', '   3. No', '', ' Esc to cancel · Tab to amend'],
+    keys: { Yes: '1', 'Yes, and don’t ask again': '2', No: '3', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: one of several questions',
+    agent: 'claude',
+    screen: [rule, '←  ☐ Colour  ☐ Sizes  ✔ Submit  →', '', 'Which colour do you prefer?', '', '  1. Red', '     Warm', '❯ 2. Green', '     Calm', '  3. Type something.', rule, '  4. Chat about this', '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'],
+    keys: { Red: '1', Green: '2', Answer: '3 "Purple" enter', 'Chat about this': '4', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: several answers, the cursor on one',
+    agent: 'claude',
+    screen: sizes('Ask  Colour ✔   Sizes   Submit', ['  ❯ 1. [ ] Small', '    2. [ ] Large', '    3. [ ] Type something else', '       Next']),
+    keys: { '☐ Small': '1', '☐ Large': '2', Add: 'down down "Purple" up', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
+  },
+  // there digits and the arrows ← and → are typed into the words
+  {
+    what: 'Claude Code: several answers, the cursor in one’s own words',
+    agent: 'claude',
+    screen: sizes('Ask  Colour ✔   Sizes   Submit', ['    1. [ ] Small', '    2. [ ] Large', '  ❯ 3. [✔] Medium', '       Next']),
+    keys: { '☐ Small': 'up up space', '☐ Large': 'up space', '☑ Medium': 'space', '← Previous': 'up up left', 'Next →': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  // and there they do nothing
+  {
+    what: 'Claude Code: several answers, the cursor on the row that goes on',
+    agent: 'claude',
+    screen: sizes('Ask  Colour ✔   Sizes   Submit', ['    1. [ ] Small', '    2. [ ] Large', '    3. [ ] Type something else', '  ❯    Next']),
+    keys: { '☐ Small': 'up up up space', '☐ Large': 'up up space', Add: 'up "Purple" up', '← Previous': 'up up up left', 'Next →': 'enter', 'Cancel (Esc)': 'esc' },
+  },
+  // with none ticked its Submit would go to a review with nothing in it
+  {
+    what: 'Claude Code: a question of several answers alone, none ticked',
+    agent: 'claude',
+    screen: sizes('Ask · Sizes', ['  ❯ 1. [ ] Small', '    2. [ ] Type something else', '       Submit']),
+    keys: { '☐ Small': '1', Add: 'down "Purple" up', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a question of several answers alone, one ticked',
+    agent: 'claude',
+    screen: sizes('Ask · Sizes', ['  ❯ 1. [✔] Small', '    2. [ ] Type something else', '       Submit']),
+    keys: { '☑ Small': '1', Add: 'down "Purple" up', Submit: 'down down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: the review of the answers',
+    agent: 'claude',
+    screen: [rule, '←  ☒ Colour  ☒ Sizes  ✔ Submit  →', '', 'Review your answers', '', ' ● Which colour do you prefer?', '   → Green', '', 'Ready to submit your answers?', '', '❯ 1. Submit answers', '  2. Cancel', ''],
+    keys: { 'Submit answers': '1', Cancel: '2', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
+  },
+  // beside previews a digit picks nothing
+  {
+    what: 'Claude Code: answers beside previews',
+    agent: 'claude',
+    screen: [rule, ' ☐ Storage', '', '│ Where should the cache live?', '', '  1. Redis                        ┌──────────────────────┐', '❯ 2. Files on disk                │ cache:               │', '  3. No cache                     │   driver: file       │', '                                  └──────────────────────┘', '', 'Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel'],
+    keys: { Redis: 'up enter', 'Files on disk': 'enter', 'No cache': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: whether to switch the model',
+    agent: 'claude',
+    screen: [edge, '  Switch model?', '  Your next response will be slower and use more tokens', '', '  ❯ 1. Yes, switch to Opus', '    2. No, go back', ''],
+    keys: { 'Yes, switch to Opus': 'enter', 'No, go back': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  // the effort goes along with a model, and s applies both to this session: Enter would save them as the default
+  {
+    what: 'Claude Code: /model',
+    agent: 'claude',
+    screen: claudeModels,
+    keys: { Cancel: 'esc', low: 'left s', medium: 's', high: 'right s', xhigh: 'right right s', max: 'right right right s', 'Sonnet ✔': 'up s', Opus: 's', Haiku: 'down s' },
+  },
+  {
+    what: 'Claude Code: /model with more models than it shows',
+    agent: 'claude',
+    screen: manyClaudeModels,
+    keys: { Cancel: 'esc', Opus: 'up s', 'Sonnet ✔': 's', Haiku: 'down s', '↑ Previous': 'up', '↓ Next': 'down' },
+  },
+  {
+    what: 'Claude Code: /model with another key for this session alone',
+    agent: 'claude',
+    screen: [edge, '  Select model', '❯ 1. Sonnet', '  2. Opus', '  ↑/↓ to navigate · ctrl+s to use this session only · enter to save · esc to cancel'],
+    keys: { 'Back (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: the servers of /mcp',
+    agent: 'claude',
+    screen: [edge, '   Manage MCP servers', '   3 servers', '', '     User MCPs (/home/ann/.claude.json)', '     ✔ weather                      3 tools', '   ❯ ✘ tickets', '     ✔ browser                      12 tools', '', '   ↑/↓ to navigate · Enter to confirm · Esc to cancel'],
+    keys: { '✔ weather': 'up enter', '✘ tickets': 'enter', '✔ browser': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a server of /mcp',
+    agent: 'claude',
+    screen: [edge, '   Weather MCP Server', '', '   Status:           ✔ connected', '', '   ❯ 1. View tools', '     2. Reconnect', '     3. Disable', '', '   ↑/↓ to navigate · Enter to select · Esc to back'],
+    keys: { 'View tools': '1', Reconnect: '2', Disable: '3', 'Back (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a tool of /mcp, only to be read',
+    agent: 'claude',
+    screen: [edge, '   get_forecast [read-only]', '   weather', '', '   Esc to go back'],
+    keys: { 'Back (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: the messages of /rewind',
+    agent: 'claude',
+    screen: [edge, '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', '    Add a price filter', '    catalog.js +12', '', '  ❯ Run the tests', '    No code changes', '', '    (current)', '', '  Enter to continue · Esc to cancel'],
+    keys: { 'Add a price filter': 'up enter', 'Run the tests': 'enter', '(current)': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a message of /rewind',
+    agent: 'claude',
+    screen: [edge, '  Rewind', '', '  Restore to the point before you sent this message:', '', '  │ Run the tests', '  │ (3m ago)', '', '  ❯ 1. Restore conversation', '    2. Summarize from here', '    3. Never mind', '', '  enter to confirm · esc to go back'],
+    keys: { 'Restore conversation': '1', 'Summarize from here': '2', 'Never mind': '3', 'Back (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: /rewind with nothing to rewind to',
+    agent: 'claude',
+    screen: [edge, '  Rewind', '', '  Nothing to rewind to yet.', '', '  Esc to cancel'],
+    keys: { 'Back (Esc)': 'esc' },
+  },
+
+  {
+    what: 'Codex: whether to run a command',
+    agent: 'codex',
+    screen: ['', '  Would you like to run the following command?', '', '  $ npm test', '', '  1. Yes, proceed (y)', '› 2. Yes, and don’t ask again (p)', '  3. No, and tell Codex what to do differently (esc)', '', '  Press enter to confirm or esc to cancel'],
+    keys: { 'Yes, proceed (y)': 'up enter', 'Yes, and don’t ask again (p)': 'enter', 'No, and tell Codex what to do differently (esc)': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Codex: one of several questions',
+    agent: 'codex',
+    screen: ['Question 1/2 (2 unanswered)', 'Which path should we use?', '', '› 1. Fast path', '     Skip validation.', '  2. Safe path', '     Validate every file.', '  3. Other (write an answer)', '', 'enter to submit answer · ←/→ to navigate questions · esc to interrupt'],
+    keys: { 'Fast path': 'enter', 'Safe path': 'down enter', Answer: 'down down "Purple" enter', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Codex: a question without choices',
+    agent: 'codex',
+    screen: ['What should we name the playlist?', '', '› Type your answer', '', 'No options · enter submit · esc skip · shift+→ main prompt'],
+    keys: { Answer: '"Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Codex: a question asked while it works, others beside it',
+    agent: 'codex',
+    screen: ['', '  2 of 3', '', '  Where did you copy the path?', '', '  › 1. Editor', '    2. Browser', '    3. Other', '', '  enter submit   ctrl+] skip   shift+→ prev question   shift+← next question'],
+    keys: { Editor: 'enter', Browser: 'down enter', Answer: 'down down "Purple" enter', '← Previous': 'shift+right', 'Next →': 'shift+left', Skip: 'ctrl+]' },
+  },
+  {
+    what: 'Codex: a question asked while it works, alone',
+    agent: 'codex',
+    screen: ['', '  Which file?', '', '  Type your answer', '', '  enter submit   ^] skip   shift+→ main prompt'],
+    keys: { Answer: '"Purple" enter', Skip: 'ctrl+]' },
+  },
+
+  {
+    what: 'agy: whether to run a command',
+    agent: 'agy',
+    screen: [...agyRule, 'Run command?', '  npm test', '', '  Allow once', '> Allow for this conversation', '  Deny', '', '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command', 'esc to cancel'],
+    keys: { 'Allow once': 'up enter', 'Allow for this conversation': 'enter', Deny: 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'agy: one of several questions',
+    agent: 'agy',
+    screen: ['Question', rule, '', 'Question 2/3: What is it for?', '', '> 1. Agree on a pilot', '  2. A demo only', '  3. Write-in...', '', '  ↑/↓ Navigate · ← Back · → Next · enter Select · esc Skip', 'esc to cancel'],
+    keys: { 'Agree on a pilot': 'enter', 'A demo only': 'down enter', Answer: 'down down enter "Purple" enter', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'agy: a question of several answers',
+    agent: 'agy',
+    screen: ['Question', rule, '', 'Question 2/2: How are the pictures made?', '', '> 1. [ ] By a script', '  2. [x] By hand', '  3. Write-in...', '', '  ↑/↓ Navigate · ← Back · space Toggle · enter Submit All · esc Skip', 'esc to cancel'],
+    keys: { '☐ By a script': 'space', '☑ By hand': 'down space', Answer: 'down down enter "Purple" enter', '← Previous': 'left', 'Next →': 'right', 'Submit All (Enter)': 'enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'agy: its line for one’s own words, open',
+    agent: 'agy',
+    screen: ['Question', rule, '', 'Question 1/1: Which page?', '', '  1. Catalogue', '> 2. Write-in...', '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'],
+    keys: { Answer: '"Purple" enter', 'Back (Esc)': 'esc' },
+  },
+  {
+    what: 'agy: the servers of /mcp',
+    agent: 'agy',
+    screen: underBox(['MCP Servers', '   ✓ shop-db  Tools: list_orders, +12 more', '>  ✓ browser  Tools: browser_open, +30 more', 'Keyboard: ↑/↓ Navigate  enter Actions  esc Exit']),
+    keys: { '✓ shop-db': 'up enter', '✓ browser': 'enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'agy: what to do with a server of /mcp, in a row',
+    agent: 'agy',
+    screen: underBox(['MCP Servers', '>  ✓ shop-db  Tools: list_orders, +12 more', '    Restart   [Disable]   Log', 'Keyboard: ↑/↓ Navigate  ←/→ Action  enter Select  esc Cancel']),
+    keys: { Restart: 'left enter', Disable: 'enter', Log: 'right enter', 'Back (Esc)': 'esc' },
+  },
+  {
+    what: 'agy: the messages of /rewind',
+    agent: 'agy',
+    screen: underBox(['Rewind Conversation', '', '  Add the price filter', '    (2h ago)', '', '> (current)', 'Keyboard: ↑/↓ Navigate  enter Select  esc Cancel']),
+    keys: { 'Add the price filter': 'up enter', '(current)': 'enter', 'Cancel (Esc)': 'esc' },
+  },
+  // a model gone to shows its effort, at its default: it is picked only then
+  {
+    what: 'agy: /model',
+    agent: 'agy',
+    screen: underBox(['Switch Model', '  Search:', `          ${rule}`, '  Gemini 4 Carbon', '> Gemini 4 Argon        (current)', '  GPT-OSS 120B (Medium)', '  Effort  ◂      ●━━━━━━━━━━◉──────────○      ▸', '                low      medium      high', 'Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back']),
+    keys: { 'Gemini 4 Carbon': 'up', 'Gemini 4 Argon': 'enter', low: 'left enter', medium: 'enter', high: 'right enter', 'GPT-OSS 120B (Medium)': 'down', 'Back (Esc)': 'esc' },
+  },
+];
+
+for (const question of questions) {
+  test(`${question.what}: each button of the card sends its keys`, async () => {
+    assert.deepEqual(await keysOfEachButton(question), question.keys);
+  });
+}
