@@ -165,9 +165,9 @@ function answerLine(lines, question) {
 }
 
 /** An option of a picker: the chosen one marked ›, the others indented as far. */
-const optionLine = /^(›| ) (\d)\. (.+)$/;
-/** A line under an option, indented past its number: its description. */
-const detailLine = /^ {5}(\S.*)$/;
+const optionLine = /^(›| ) (\d+)\. (.+)$/;
+/** A line under an option, indented past its number of one digit or two: its description, or what a long option goes on with. */
+const detailLine = /^ {5,6}(\S.*)$/;
 /** The line for one's own words: the last choice of a question, or all there is under one without choices. */
 const ownWords = /^(?:Type your answer|Other(?:\s*\(write an answer\))?)$/;
 

@@ -358,6 +358,13 @@ const questions = [
     screen: ['', '  Which file?', '', '  Type your answer', '', '  enter submit   ^] skip   shift+→ main prompt'],
     keys: { Answer: '"Purple" enter', Skip: 'ctrl+]' },
   },
+  // its numbers go on past the ninth, and what a long answer goes on with stands further in under a wider one
+  {
+    what: 'Codex: more than nine answers',
+    agent: 'codex',
+    screen: ['', '  Which bed?', '', ...beds.map((bed, at) => `  ${at === 9 ? '›' : ' '} ${at + 1}. ${bed}`), '        by the wall', '    11. Other', '', '  enter submit   ^] skip   shift+→ main prompt'],
+    keys: { Tomatoes: `${'up '.repeat(9)}enter`, Beans: `${'up '.repeat(8)}enter`, Peas: `${'up '.repeat(7)}enter`, Carrots: `${'up '.repeat(6)}enter`, Onions: `${'up '.repeat(5)}enter`, Beets: 'up up up up enter', Leeks: 'up up up enter', Chard: 'up up enter', Kale: 'up enter', Basil: 'enter', Answer: 'down "Purple" enter', Skip: 'ctrl+]' },
+  },
 
   {
     what: 'agy: whether to run a command',
