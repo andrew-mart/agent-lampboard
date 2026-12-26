@@ -196,6 +196,8 @@ const withPane = (tab, pane) => ({ ...webWorkspace, tabs: webWorkspace.tabs.map(
  * @property {(() => WebSocket) | undefined} [connectVoice]
  * @property {string | undefined} [paneFolder] The folder of w1:p1's tab in herdr.
  * @property {string | undefined} [resting] The session in w1:p1, whose agent is at rest there.
+ * @property {readonly import('../server/sessions.js').StartedSession[]} [started] The sessions that are open, whether their
+ *   transcripts are written yet or not.
  */
 
 /**
@@ -228,6 +230,7 @@ async function withServer(
     statusRead = Promise.resolve(),
     paneFolder = undefined,
     resting = undefined,
+    started = [],
   } = {},
 ) {
   const root = tempDir('csv-');
@@ -395,6 +398,7 @@ async function withServer(
     summaryBudgetMs: 1500,
     missRetryMs: 0,
     codexRoot,
+    started: async () => started,
     agy: agy === undefined ? undefined : createAgyConversations(agy),
   });
   const state = openViewerState(root);
@@ -1443,6 +1447,15 @@ test('bookmarks_Should_RejectChangeOfUnknownShape', async (t) => {
 /** A prompt's lines, together longer than Claude Code's read of its terminal — 1,024 bytes: only such a prompt can lose a read. */
 const longLines = ['1. Check the totals of last month.', '2. Round the taxes to cents.', '3. Send the report to the team.'].map((line) => `${line}${' Keep the notes short and clear.'.repeat(12)}`);
 
+/** Gives the prompt that the viewer holds for a session because it was cut short. @param {string} base @param {string} session */
+const cutHeld = async (base, session) => (await (await fetch(`${base}/api/live?session=${session}`)).json()).cut;
+
+/** Waits for such a prompt, for three seconds at most. @type {typeof cutHeld} */
+async function cutHeldSoon(base, session) {
+  for (let waited = 0; waited < 3000 && (await cutHeld(base, session)) === undefined; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+  return cutHeld(base, session);
+}
+
 // A prompt the page sent that Claude Code wrote down with a piece gone — it lost part of a long one reading it from its
 // terminal — has Claude stopped at once, as the page's Stop does, and is held whole in the session's live state till a
 // page takes it to put it back into its box
@@ -1450,16 +1463,47 @@ test('send_Should_StopClaudeAndHoldThePromptWhole_When_ClaudeCodeWritesItDownCut
   const { base, port, file, calls } = await withServer(t);
   const [first, second, third] = longLines;
   const sent = [first, second, third].join('\n');
-  const heldNow = async () => (await (await fetch(`${base}/api/live?session=${sessionId}`)).json()).cut;
 
   await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: sent }));
   await appendFile(file, promptLine('u2', [first, third].join('\n')));
-  for (let waited = 0; waited < 3000 && (await heldNow()) === undefined; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
-  const held = await heldNow();
+  const held = await cutHeldSoon(base, sessionId);
   const stopped = calls.filter(([call]) => call === 'interrupt').length;
   const taken = await post(port, '/api/cut-taken', pageHeaders(port), JSON.stringify({ session: sessionId }));
 
-  assert.deepEqual({ held, stopped, taken: taken.status, after: await heldNow() }, { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1, taken: 200, after: undefined });
+  assert.deepEqual({ held, stopped, taken: taken.status, after: await cutHeld(base, sessionId) }, { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1, taken: 200, after: undefined });
+});
+
+/** Makes the line of a prompt that Claude Code writes down now. @param {string} uuid @param {string} text */
+const promptWrittenNow = (uuid, text) => promptLine(uuid, text).replace(at, new Date().toISOString());
+
+// A session has no transcript until its first prompt. That prompt is watched too: it is found cut short once Claude Code has
+// made the transcript with it
+test('send_Should_StopClaudeAndHoldThePromptWhole_When_ItIsTheSessionsFirst', async (t) => {
+  const fresh = '9b1d2c30-5555-4666-8777-988899990000';
+  const { root, base, port, calls } = await withServer(t, { started: [{ id: fresh, cwd: 'D:\\dev\\x', startedAt: Date.now(), agent: 'claude' }] });
+  const [first, second, third] = longLines;
+  const sent = [first, second, third].join('\n');
+
+  await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: fresh, text: sent }));
+  await writeFile(join(root, 'D--dev-x', `${fresh}.jsonl`), promptWrittenNow('f1', [first, third].join('\n')));
+  const held = await cutHeldSoon(base, fresh);
+
+  assert.deepEqual({ held, stopped: calls.filter(([call, session]) => call === 'interrupt' && session === fresh).length }, { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 });
+});
+
+// A fork's transcript is made with its first prompt, and begins with its parent's conversation. An old prompt there may be a
+// part of the prompt sent now, but it is not that prompt cut short
+test('send_Should_LetClaudeBe_When_AForksFirstPromptIsWrittenDownWhole_AfterTheOnesItWasForkedWith', async (t) => {
+  const { root, base, port, calls } = await withServer(t, { started: [{ id: forkedSession, cwd: 'D:\\dev\\x', startedAt: Date.now(), agent: 'claude' }] });
+  const [first] = longLines;
+  const sent = longLines.join('\n');
+
+  await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: forkedSession, text: sent }));
+  await writeFile(join(root, 'D--dev-x', `${forkedSession}.jsonl`), promptLine('u1', String(first)) + answerLine('a1', 'u1') + promptWrittenNow('f2', sent));
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  const held = await cutHeld(base, forkedSession);
+
+  assert.deepEqual({ held, stopped: calls.filter(([call]) => call === 'interrupt').length }, { held: undefined, stopped: 0 });
 });
 
 // A prompt sent through a file — typed in whole, it came cut short — goes into a file of the viewer's, and the agent's
@@ -1486,15 +1530,14 @@ test('send_Should_StopAgyAndHoldThePromptWhole_When_AgyWritesItDownCutShort', as
   const { base, port, calls } = await withServer(t, { agy: home });
   const [first, second, third] = longLines;
   const sent = [first, second, third].join('\n');
-  const heldNow = async () => (await (await fetch(`${base}/api/live?session=${id}`)).json()).cut;
   const request = `<USER_REQUEST>\n${[first, third].join('\n')}\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-10T11:36:00+05:00.\n</ADDITIONAL_METADATA>`;
 
   await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: id, text: sent }));
   await appendFile(join(home, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl'), `${JSON.stringify({ step_index: 1, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-11-10T06:36:00Z', content: request })}\n`);
-  for (let waited = 0; waited < 3000 && (await heldNow()) === undefined; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+  const held = await cutHeldSoon(base, id);
 
   assert.deepEqual(
-    { held: await heldNow(), stopped: calls.filter(([call, session]) => call === 'interrupt' && session === id).length },
+    { held, stopped: calls.filter(([call, session]) => call === 'interrupt' && session === id).length },
     { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 },
   );
 });
@@ -1508,7 +1551,7 @@ test('send_Should_LetClaudeBe_When_APromptWithPicturesIsWrittenDownWhole', async
   await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: sent }));
   await appendFile(file, promptLine('u2', sent));
   await new Promise((resolve) => setTimeout(resolve, 1200));
-  const held = (await (await fetch(`${base}/api/live?session=${sessionId}`)).json()).cut;
+  const held = await cutHeld(base, sessionId);
 
   assert.deepEqual({ held, stopped: calls.filter(([call]) => call === 'interrupt').length }, { held: undefined, stopped: 0 });
 });

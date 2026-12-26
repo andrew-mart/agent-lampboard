@@ -283,7 +283,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   // a prompt Claude Code wrote down with a piece gone: Claude stopped, the prompt held whole for a page (prompt-cuts.js)
   /** @type {PromptCuts} */
   const promptCuts = createCutWatch({
-    written: (_, mark) => promptsWrittenSince(mark),
+    written: (session, mark) => promptsWrittenSince(index, session, mark),
     stop: (session) => composer.interrupt(session),
     // a watch keeps nothing running: the server closed, it goes with it
     wait: (ms) => delay(ms, undefined, { ref: false }),
@@ -2113,19 +2113,22 @@ async function sendTasks(deps, id, response) {
 
 /**
  * @typedef {ReturnType<typeof createCutWatch<TranscriptMark>>} PromptCuts
- * @typedef {{ path: string, offset: number, agent: 'claude' | 'agy' }} TranscriptMark — a transcript, a byte in it, and
- *   whose it is: Claude Code's or agy's
+ * @typedef {{ path: string | undefined, offset: number, agent: 'claude' | 'agy', since?: number }} TranscriptMark — a
+ *   transcript, a byte in it, and whose it is: Claude Code's or agy's; no path — it was not written yet at the time told
+ *   by since, in ms
  */
 
 /**
- * Where a session's transcript ends now — Claude Code's or agy's; none for Codex's, or none found.
+ * Where a session's transcript ends now — Claude Code's or agy's; none for Codex's, or none found. One of Claude Code's
+ * open before its first prompt has none yet: its transcript will be read from its start.
  * @param {SessionIndex} index
  * @param {string} session
  * @returns {Promise<TranscriptMark | undefined>}
  */
 async function transcriptEnd(index, session) {
   const path = await index.find(session);
-  if (path === undefined) return undefined;
+  // agy's goes by an id of its run's until its first prompt, and by the conversation's it makes then
+  if (path === undefined) return (await index.info(session))?.agent === 'claude' ? { path, offset: 0, agent: 'claude', since: Date.now() } : undefined;
   const agent = index.agentOf(path);
   if (agent !== 'claude' && agent !== 'agy') return undefined;
   const info = await stat(path).catch(() => undefined);
@@ -2135,11 +2138,14 @@ async function transcriptEnd(index, session) {
 /**
  * The prompts a transcript wrote down past a mark — whole lines alone, a line being written read next time — and the
  * mark after them.
+ * @param {SessionIndex} index
+ * @param {string} session
  * @param {TranscriptMark} mark
  * @returns {Promise<{ prompts: readonly string[], mark: TranscriptMark }>}
  */
-async function promptsWrittenSince(mark) {
-  const handle = await open(mark.path, 'r').catch(() => undefined);
+async function promptsWrittenSince(index, session, mark) {
+  const path = mark.path ?? (await index.find(session));
+  const handle = path === undefined ? undefined : await open(path, 'r').catch(() => undefined);
   if (handle === undefined) return { prompts: [], mark };
   try {
     const { size } = await handle.stat();
@@ -2147,7 +2153,7 @@ async function promptsWrittenSince(mark) {
     const bytes = Buffer.alloc(size - mark.offset);
     await handle.read(bytes, 0, bytes.length, mark.offset);
     const whole = bytes.lastIndexOf(0x0a) + 1;
-    const prompts = bytes.subarray(0, whole).toString('utf8').split('\n').flatMap(mark.agent === 'agy' ? requestOfLine : promptOfLine);
+    const prompts = bytes.subarray(0, whole).toString('utf8').split('\n').flatMap((line) => (mark.agent === 'agy' ? requestOfLine(line) : promptOfLine(line, mark.since)));
     return { prompts, mark: { ...mark, offset: mark.offset + whole } };
   } finally {
     await handle.close();
@@ -2159,9 +2165,11 @@ async function promptsWrittenSince(mark) {
  * too, which the feed takes off; none for any other line: a tool's result, a note of Claude Code's own. A prompt
  * Claude Code only queued is not looked at: it is written down again once Claude takes it.
  * @param {string} line
+ * @param {number | undefined} since — one sent before this time is passed over: a fork's transcript, made with its first
+ *   prompt, begins with the conversation it was forked from
  * @returns {string[]}
  */
-function promptOfLine(line) {
+function promptOfLine(line, since) {
   /** @type {unknown} */
   let entry;
   try {
@@ -2170,6 +2178,7 @@ function promptOfLine(line) {
     return []; // an empty line, or one cut at the read's end — whole lines are read alone
   }
   if (!isRecord(entry) || entry.type !== 'user' || entry.isMeta === true || !isRecord(entry.message)) return [];
+  if (since !== undefined && Date.parse(String(entry.timestamp)) < since) return [];
   const content = entry.message.content;
   if (typeof content === 'string') return [content];
   if (!Array.isArray(content) || !content.every((part) => isRecord(part) && (part.type === 'text' || part.type === 'image'))) return [];
