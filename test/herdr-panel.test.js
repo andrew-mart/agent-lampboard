@@ -2715,7 +2715,7 @@ const namingUnnamedTab = () => {
   bar.nameOpenTab();
   return { view: bar.element, box: '.herdr-tab-name', renamed: () => asked };
 };
-for (const { what, start } of [...namings.filter(({ what }) => what !== "a tab's name"), { what: 'the empty name of a tab', start: namingUnnamedTab }]) {
+for (const { what, start } of [...namings, { what: 'the empty name of a tab', start: namingUnnamedTab }]) {
   test(`Enter on ${what} left as it was leaves it, herdr not asked`, () => {
     const { view, box, renamed } = start();
 
@@ -2723,6 +2723,45 @@ for (const { what, start } of [...namings.filter(({ what }) => what !== "a tab's
 
     assert.deepEqual({ box: view.querySelector(box), renamed: renamed() }, { box: null, renamed: [] });
   });
+}
+
+/** The open tab, its session's id 7d4e1b20…, being named in either view, by what it is called now; named: what herdr is asked to call it. */
+const tabNamings = {
+  'over the session': (/** @type {string} */ label) => {
+    const { bar, asked } = barAboveSession('7d4e1b20-2222-4333-8444-955566667777', webWithIdOf(label));
+    bar.nameOpenTab();
+    return { view: bar.element, box: '.herdr-tab-name', id: '.herdr-tab-id-prefix', named: () => asked.map((one) => one.at(-1)) };
+  },
+  'in the sidebar': (/** @type {string} */ label) => {
+    const { element, sidebar, changes } = changingSidebar();
+    sidebar.render({ herdr: true, workspaces: [webWithIdOf(label)] }, { kind: 'session', id: '7d4e1b20-2222-4333-8444-955566667777' }, '', new Map());
+    clickOn(element, '.herdr-tab.selected');
+    pressIn(element, '.herdr-row-rename');
+    return { view: element, box: '.herdr-row-name', id: '.herdr-row-id-prefix', named: () => changes.map((one) => one.at(-1)) };
+  },
+};
+for (const [where, start] of Object.entries(tabNamings)) {
+  for (const { what, label, idPressed = 0, words, named } of /** @type {readonly { what: string, label: string, idPressed?: number, words?: string, named: string[] }[]} */ ([
+    { what: "its session's id put ahead of no words names it", label: '1', idPressed: 1, named: ['7d4e1b20'] },
+    { what: "the words after its session's id cleared, the id names it", label: '7d4e1b20 release', words: '', named: ['7d4e1b20'] },
+    { what: 'named by the id alone and left as it was, it is not named anew', label: '7d4e1b20', named: [] },
+    { what: 'the id pressed and let go of again, it is not named anew', label: 'release', idPressed: 2, named: [] },
+    { what: 'spaces typed around its name do not name it anew', label: 'release', words: ' release ', named: [] },
+    { what: 'cleared, its name stays', label: 'release', words: ' ', named: [] },
+  ])) {
+    test(`A tab's name typed ${where}: ${what}`, async () => {
+      const naming = start(label);
+      const box = naming.view.querySelector(naming.box);
+      assert.ok(box instanceof window.HTMLInputElement);
+
+      for (let press = 0; press < idPressed; press++) pressIn(naming.view, naming.id);
+      if (words !== undefined) box.value = words;
+      box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await settled();
+
+      assert.deepEqual({ named: naming.named(), box: naming.view.querySelector(naming.box) }, { named, box: null });
+    });
+  }
 }
 
 // An icon picked, or the button pressed again, puts the icons away, and the name is typed on, wherever the cursor was. A

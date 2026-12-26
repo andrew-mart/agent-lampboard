@@ -689,6 +689,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       if (picker === undefined) return { label: box.value, keeps: false, icon: undefined };
       return picker.picked() ? withIcon(box.value, picker.icon()) : { label: labelWithIcon(named.icon, box.value), keeps: false, icon: undefined };
     };
+    const before = typed().label;
     text.replaceWith(...(picker === undefined ? [] : [picker.element]), ...(idToggle === undefined ? [] : [idToggle.element]), box);
     dressed.querySelector('.herdr-row-actions')?.remove();
     overlays.open(dressed, { closesOn: 'click' });
@@ -696,7 +697,9 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       within: dressed,
       send: () => {
         const naming = typed();
-        return box.value.trim() === '' || (naming.label === subject.label && !naming.keeps) ? undefined : renameWith(subject, naming);
+        // a tab's name may be its session's id alone; a workspace's is no icon alone
+        const isEmpty = (prefix === undefined ? box.value.trim() : naming.label) === '';
+        return isEmpty || (naming.label === before && !naming.keeps) ? undefined : renameWith(subject, naming);
       },
       refused: 'herdr did not rename it.',
     }, overlays);
@@ -1394,13 +1397,15 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     box.value = split.name;
     const idToggle = prefix === undefined ? undefined : idPrefixToggle({ prefix, pressed: split.prefixed, className: 'herdr-tab-id-prefix' });
     const picker = createIconPicker(named.icon, box, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
+    const typed = () => labelWithIcon(picker.icon(), prefix !== undefined && idToggle?.on() === true ? withIdPrefix(prefix, box.value) : box.value);
+    const before = typed();
     popup.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...(idToggle === undefined ? [] : [idToggle.element]), box]));
     openPopup({ closesOn: 'click', onClose: redraw });
     askName(box, {
       within: popup,
       send: () => {
-        const label = labelWithIcon(picker.icon(), prefix !== undefined && idToggle?.on() === true ? withIdPrefix(prefix, box.value) : box.value);
-        return label === '' ? undefined : rename(tab.id, label);
+        const label = typed();
+        return label === '' || label === before ? undefined : rename(tab.id, label);
       },
       refused: 'herdr did not rename the tab.',
     }, overlays);
