@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
 import { opensAt } from '../test-support/clock.js';
+import { askedAtOnce } from '../test-support/memory-viewer.js';
+import { checkout } from '../test-support/sessions.js';
 
 const hour = 3_600_000;
 
@@ -31,6 +33,16 @@ test('The page of a login in place of the answers of the viewer takes nothing fr
   await page.passes(60_000);
 
   assert.deepEqual([before, shows()], [['7d 12%'], ['7d 12%']]);
+});
+
+test('With nothing changing the page asks for each thing once a minute', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout } } } }, { at: `#/${checkout.id}` });
+  const asked = () => askedAtOnce.map((request) => page.viewer.asked(request).length);
+  const before = asked();
+
+  await page.passes(5 * 60_000);
+
+  assert.deepEqual(asked().map((times, at) => times - Number(before[at])), askedAtOnce.map(() => 5));
 });
 
 test('The page offers to load anew once the viewer has been updated', async (t) => {

@@ -110,6 +110,22 @@ test('On a phone a prompt chosen in the outline shows in the feed, the outline g
   assert.deepEqual([page.drawer(), page.texts('.flash .bubble-text')], [undefined, ['Why is it flaky?']]);
 });
 
+test('On a phone what is opened from the outline beside the feed shows, the outline gone', async (t) => {
+  const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md', '/home/ann/shop/src/'] };
+  const files = { '/home/ann/shop/CHANGELOG.md': 'Faster checkout.', '/home/ann/shop/src/clock.ts': '' };
+  const page = await openPage(t, { ...knows, desks: [release], files }, { at: `#/${checkout.id}`, device: 'phone' });
+  const shown = [];
+
+  for (const name of ['Freeze on Friday', 'CHANGELOG.md', 'src', "The notes' changes"]) {
+    await page.press('Outline');
+    await page.press(name, { in: '.outline' });
+    shown.push([page.texts('.panel-name').join(), page.drawer()]);
+    await page.key('Escape');
+  }
+
+  assert.deepEqual(shown, [['Freeze on Friday', undefined], ['CHANGELOG.md', undefined], ['Files', undefined], ['Notes history', undefined]]);
+});
+
 test('In the home-screen app of a phone a session takes the place of the one before, none left to go back to', async (t) => {
   const page = await openPage(t, knows, { device: 'home-screen app' });
   await page.open(checkout);

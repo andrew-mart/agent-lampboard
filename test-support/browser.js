@@ -23,12 +23,23 @@ const phoneScreen = ['(max-width: 820px)', '(pointer: coarse)', '(any-pointer: c
 /** The page's media queries that hold on each device. @type {Readonly<Record<Device, readonly string[]>>} */
 const holding = { computer: [], phone: phoneScreen, 'home-screen app': [...phoneScreen, '(display-mode: standalone)'] };
 
-/** @param {Device} device */
-export function createBrowser(device) {
-  /** What the pages stored, by the storage's name on their windows. @type {Map<'localStorage' | 'sessionStorage', Record<string, string>>} */
-  const stored = new Map();
+/**
+ * @typedef {{
+ *   localStorage?: Readonly<Record<string, string>>,
+ *   sessionStorage?: Readonly<Record<string, string>>,
+ *   databases?: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>>,
+ * }} Kept — what pages before left in a browser; databases: by its name, the values in each of its stores by their keys
+ */
+
+/** @param {Device} device @param {Kept} [kept] */
+export function createBrowser(device, kept = {}) {
+  /** What the pages stored, by the storage's name on their windows. @type {Map<'localStorage' | 'sessionStorage', Readonly<Record<string, string>>>} */
+  const stored = new Map([['localStorage', kept.localStorage ?? {}], ['sessionStorage', kept.sessionStorage ?? {}]]);
   /** @type {Databases} */
   const databases = new Map();
+  for (const [name, stores] of Object.entries(kept.databases ?? {})) {
+    databases.set(name, new Map(Object.entries(stores).map(([store, values]) => [store, new Map(Object.entries(values))])));
+  }
   /** What the pages left in its caches, by the cache's name: the addresses held. @type {Map<string, Set<string>>} */
   const caches = new Map();
   /** @param {string} name */
@@ -37,6 +48,8 @@ export function createBrowser(device) {
     caches.set(name, held);
     return held;
   };
+  /** The addresses the pages opened in tabs of their own. @type {string[]} */
+  const tabs = [];
   let sounds = 0;
   /** What of its audio a chime takes: asleep until a press wakes it, each sound begun counted. */
   class Audio {
@@ -56,6 +69,7 @@ export function createBrowser(device) {
   return {
     /** How many sounds the pages have made. */
     sounds: () => sounds,
+    tabs: () => tabs,
     /** What it holds to open the page with out of reach of its viewer, as the service worker finds it (public/sw.js). */
     cached: () => ({ page: cacheNamed('viewer-page').has('/'), files: [...cacheNamed('viewer-files')] }),
     /**
@@ -73,6 +87,7 @@ export function createBrowser(device) {
         ResizeObserver: NoObserver,
         indexedDB: indexedDbOf(databases),
         AudioContext: Audio,
+        open: (/** @type {string} */ address) => void tabs.push(address),
         caches: {
           open: async (/** @type {string} */ name) => ({
             put: async (/** @type {string} */ address) => void cacheNamed(name).add(address),
@@ -88,15 +103,24 @@ export function createBrowser(device) {
       layOutFeeds(window);
       Object.assign(window.Element.prototype, { scrollIntoView: nothing, setPointerCapture: nothing });
       Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new window.DOMRect() });
-      // a dialog opened and closed, without the page behind it held back
+      // a dialog takes the cursor as it opens and gives it back as it closes; the page behind it is not held back
+      /** What had the cursor before each dialog open. @type {WeakMap<HTMLDialogElement, Element | null>} */
+      const before = new WeakMap();
       Object.assign(window.HTMLDialogElement.prototype, {
         /** @this {HTMLDialogElement} */
         showModal() {
+          before.set(this, window.document.activeElement);
           this.open = true;
+          const first = this.querySelector('[autofocus]') ?? this.querySelector('button, input, select, textarea');
+          if (first instanceof window.HTMLElement) first.focus();
         },
         /** @this {HTMLDialogElement} */
         close() {
+          if (!this.open) return;
           this.open = false;
+          const cursor = before.get(this);
+          if (cursor instanceof window.HTMLElement) cursor.focus();
+          window.setTimeout(() => this.dispatchEvent(new window.Event('close')));
         },
       });
       // a canvas that draws nothing: a terminal measures its letters some other way

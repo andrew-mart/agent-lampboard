@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { answer, prompt } from '../test-support/memory-viewer.js';
+import { answer, askedAtOnce, prompt, session } from '../test-support/memory-viewer.js';
 import { checkout, icons, questions } from '../test-support/sessions.js';
 
 test('A session chosen in the list shows what was said in it, under its title, at an address of its own', async (t) => {
@@ -14,6 +14,16 @@ test('A session chosen in the list shows what was said in it, under its title, a
   assert.deepEqual([page.title(), page.address()], [icons.title, `#/${icons.id}`]);
   assert.deepEqual(page.feed(), ['Draw the icons', 'Which size?']);
   assert.deepEqual(page.texts('.session-item.selected .session-title'), [icons.title]);
+});
+
+test('A session opened after another stands in its place alone', async (t) => {
+  const herdr = { shop: { tests: { session: checkout } }, site: { icons: { session: icons } } };
+  const page = await openPage(t, { sessions: [checkout, icons], herdr }, { at: `#/${checkout.id}` });
+
+  await page.open(icons);
+
+  assert.deepEqual(page.parts(), ['feed', 'box', 'outline']);
+  assert.deepEqual(page.texts('.outline-item.prompt .outline-label'), ['Draw the icons']);
 });
 
 test('The page opens on the session its address names, and Back returns to the one shown before', async (t) => {
@@ -71,16 +81,26 @@ test('A session left goes on out of sight: come back to, it shows at once with w
   assert.equal(page.viewer.asked('POST /api/feeds/watch').length, feedsAsked, 'its feed was asked for anew');
 });
 
-test('A session come back to stands at the message its reader left it at', async (t) => {
+test('A session come back to stands at the message its reader left it at, or at its end if it was left there', async (t) => {
   const page = await openPage(t, { sessions: [questions, icons] }, { at: `#/${questions.id}` });
-  const opened = page.inSight();
+  const inSight = [page.inSight()];
+  /** The session left and come back to, one more prompt in it. @param {string} text */
+  const comeBack = async (text) => {
+    await page.open(icons);
+    await page.viewer.writes(questions, prompt(text));
+    await page.open(questions);
+    inSight.push(page.inSight());
+  };
+
+  await comeBack('Question 9');
   await page.scrollTo('Question 3');
+  await comeBack('Question 10');
 
-  await page.open(icons);
-  await page.viewer.writes(questions, prompt('Question 9'));
-  await page.open(questions);
-
-  assert.deepEqual([opened, page.inSight()], [['Question 6', 'Question 7', 'Question 8'], ['Question 3', 'Question 4', 'Question 5']]);
+  assert.deepEqual(inSight, [
+    ['Question 6', 'Question 7', 'Question 8'],
+    ['Question 7', 'Question 8', 'Question 9'],
+    ['Question 3', 'Question 4', 'Question 5'],
+  ]);
 });
 
 test('A session read before can be read with the viewer out of reach, the page opened anew', async (t) => {
@@ -94,6 +114,26 @@ test('A session read before can be read with the viewer out of reach, the page o
 
   assert.deepEqual(read, [checkout.title, ['Why is it flaky?', 'It waits for a real clock.'], ['Offline · reading saved copies']]);
   assert.match(page.texts('.loading').join(), /not saved to read offline/);
+});
+
+test('The session of the address shows at once from the copy the browser saved, before the viewer answers anything', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${checkout.id}` });
+  for (const request of askedAtOnce) page.viewer.hold(request);
+
+  await page.reload();
+
+  assert.deepEqual([page.title(), page.feed()], [checkout.title, ['Why is it flaky?', 'It waits for a real clock.']]);
+});
+
+test('A session whose feed had no stream at the viewer to go over shows all the same, soon after', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+  page.viewer.answers('POST /api/feeds/watch', { ok: false, error: 'no-stream' }, { status: 404, times: 1 });
+
+  await page.open(checkout);
+  const refused = page.feed();
+  await page.passes(2000);
+
+  assert.deepEqual([refused, page.feed()], [[], ['Why is it flaky?', 'It waits for a real clock.']]);
 });
 
 test('Sessions worked on lately can be read out of reach though never opened', async (t) => {
@@ -121,19 +161,25 @@ test('A session goes on with what was written meanwhile soon after the viewer is
   assert.deepEqual([away, page.feed()], [['Why is it flaky?', 'It waits for a real clock.'], ['Why is it flaky?', 'It waits for a real clock.', 'Fixed.']]);
 });
 
-test('A session rewound to a prompt has that prompt back in the box; Escape leaves it as it is', async (t) => {
-  const herdr = { shop: { tests: { session: checkout } } };
-  const page = await openPage(t, { sessions: [checkout], herdr }, { at: `#/${checkout.id}` });
-  page.viewer.answers('POST /api/rewind', { ok: true, prompt: 'Why is it flaky?' });
+test('A session rewound to a prompt goes on from before it, the prompt back in the box; Escape leaves it as it is', async (t) => {
+  const said = [prompt('Why is it flaky?'), answer('It waits for a real clock.'), prompt('Then use a fake one'), answer('Done.')];
+  const fixed = session({ title: 'Fix the test', cwd: '/home/ann/shop', minutesAgo: 5, said });
+  const page = await openPage(t, { sessions: [fixed], herdr: { shop: { tests: { session: fixed } } } }, { at: `#/${fixed.id}` });
+  /** The feed, the prompts in the outline, and the box. */
+  const shows = () => [page.feed(), page.texts('.outline-item.prompt .outline-label'), page.box().text];
+  const before = shows();
 
-  await page.press('Rewind to before this message');
+  await page.press('Rewind to before this message', { of: 'Then use a fake one' });
+  // so that Enter, pressed too soon, restores nothing
+  const atHand = page.texts('.rewind-dialog :focus');
   await page.key('Escape');
-  const left = [page.texts('.rewind-dialog'), page.box().text];
-  await page.press('Rewind to before this message');
+  const left = [...shows(), page.texts('.rewind-dialog')];
+  await page.press('Rewind to before this message', { of: 'Then use a fake one' });
   await page.press('Restore conversation');
 
-  assert.deepEqual(left, [[], '']);
-  assert.equal(page.box().text, 'Why is it flaky?');
+  assert.deepEqual([atHand, left], [['Never mind'], [...before, []]]);
+  assert.deepEqual(shows(), [['Why is it flaky?', 'It waits for a real clock.'], ['Why is it flaky?'], 'Then use a fake one']);
+  assert.match(page.texts('.composer-status').join(), /Rewound/);
 });
 
 test('Of a session left only the feed goes on: what stood around it is asked for no more', async (t) => {
