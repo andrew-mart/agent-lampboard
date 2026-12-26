@@ -7,15 +7,15 @@ import { pathTyped } from './pins.js';
 import { holdsPath, parseFolderListing } from './project.js';
 
 /**
- * @typedef {'not-absolute' | 'outside' | 'not-found' | 'no-access'} BrowseRefusal — outside: in none of the folders given,
- *   by its path or by where a link in it leads; not-found: neither a file nor a folder there; no-access: the viewer may
- *   not read it
+ * @typedef {'not-absolute' | 'outside' | 'not-found' | 'no-access' | 'computer-away'} BrowseRefusal — outside: in none of
+ *   the folders given, by its path or by where a link in it leads; not-found: neither a file nor a folder there; no-access:
+ *   the viewer may not read it; computer-away: it is on another computer (computers.js), and that one does not answer
  * @typedef {{ ok: true, kind: 'file', path: string } | { ok: true, kind: 'folder', path: string, entries: import('./project.js').FolderEntry[], more: boolean } | { ok: false, error: BrowseRefusal }} Browsed
  *   — path: whole, as the viewer's computer writes it; more: the folder holds more than came
  */
 
 /** @type {readonly BrowseRefusal[]} */
-const refusals = ['not-absolute', 'outside', 'not-found', 'no-access'];
+const refusals = ['not-absolute', 'outside', 'not-found', 'no-access', 'computer-away'];
 
 /**
  * The /api/browse reply; an entry of a folder that cannot be read is left out, a reply of another shape is none.

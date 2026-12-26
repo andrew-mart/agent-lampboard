@@ -1,0 +1,206 @@
+// @ts-check
+// Claude Code in a herdr pane, as the page drives it.
+import { settleOn, squash } from './agent-terminal.js';
+import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
+import { answerModelPicker, openModelPicker, showsModelPicker } from './claude-model-picker.js';
+import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
+import { choiceDialog, claudeBox } from './dialog.js';
+import { answerWhileShown, typeAnswer } from './dialog-answer.js';
+import { clearDraft, putIntoBox, sendTyped, takeOutOneOf, takeQueueOut } from './prompt-box.js';
+import { confirmShows, driveRewind, messagePutBackBy, takeBackPrompt } from './rewind.js';
+import { driveStop } from './stop.js';
+
+/**
+ * @typedef {ReturnType<typeof claudeTerminal>} ClaudeTerminal
+ * @typedef {import('./prompt-box.js').Sent} Sent
+ */
+
+/**
+ * Claude Code's screen is read with its styles: a reply it suggests in its empty box is drawn as typed text is, only dim.
+ * With its pane scrolled up in herdr what is in view leaves out its box, and what it asks there: its last lines tell then.
+ * A text is typed: of one pasted, longer than three lines, the model is told it was pasted, and a picture's path pasted
+ * turns into the picture.
+ * @param {import('./agent-terminal.js').PaneTerminal} pane
+ */
+function claudeTerminal(pane) {
+  return {
+    ...pane,
+    async read() {
+      const styled = await pane.styled();
+      if (styled === undefined) return undefined;
+      const inView = plainScreen(styled);
+      return takesKeysOn(inView) ? inView : (await pane.lastLines()) ?? inView;
+    },
+    /** @param {string} text */
+    text: (text) => (holdsKeys(text) ? pane.paste(text) : pane.type(text)),
+    box: claudeBox,
+  };
+}
+
+/**
+ * Whether Claude Code takes a part of a typed text for keys: a character alone, or — the first line of several a single
+ * word — a line of one. Should it ask something by then, a digit would pick an answer.
+ * @param {string} text
+ */
+function holdsKeys(text) {
+  return [...text].length === 1 || (/^\S*\n/.test(text) && /^\d$/m.test(text));
+}
+
+/**
+ * Whether the screen shows what takes Claude Code's keys: its box, something it asks, a side question's panel.
+ * @param {string} screen
+ */
+function takesKeysOn(screen) {
+  return shownInBox(screen) !== undefined || choiceDialog(screen) !== undefined || hasBtwPanel(screen);
+}
+
+/** @type {import('./composer.js').ComposedAgent} */
+export function claudeSession(pane, { status }) {
+  const terminal = claudeTerminal(pane);
+  return {
+    pane: terminal.pane,
+    async look() {
+      const screen = await terminal.read();
+      // its queue is in its transcript, and shows in the page's feed
+      return { status, dialog: screen === undefined ? undefined : choiceDialog(screen), queued: [] };
+    },
+    send: (prompt) => (prompt === '/model' ? openPicker(terminal) : sendPrompt(terminal, prompt)),
+    sendNow: (prompt) => sendNow(terminal, prompt),
+    takeOut: (texts) => takeOutOneOf(terminal, texts),
+    takeBackQueue: ({ sent }) => takeBackQueue(terminal, sent),
+    clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, draftOf),
+    btw: (question) => driveBtw(terminal, question),
+    resumeBtw: (question) => readBtw(terminal, question),
+    answer: (answer) => answerClaude(terminal, answer),
+    interrupt: (sent) => driveStop(terminal, sent),
+    async rewind(request) {
+      // the keys would interrupt a turn under way
+      if (status === 'busy') return { ok: false, error: 'busy' };
+      return driveRewind(terminal, { ...request, now: Date.now() });
+    },
+  };
+}
+
+/**
+ * A prompt into the box, then Enter: Claude Code queues it itself while it works.
+ * @param {ClaudeTerminal} terminal
+ * @param {string} prompt
+ * @returns {Promise<Sent>}
+ */
+async function sendPrompt(terminal, prompt) {
+  const typed = await typePrompt(terminal, prompt);
+  return typed.ok ? sendTyped(terminal, prompt, 'enter') : typed;
+}
+
+/**
+ * What waits in Claude Code's queue, sent at once with the box's text: its send-now key — Ctrl+Enter, which a terminal
+ * may pass on as plain Enter; Ctrl+X Ctrl+S reaches it from any. Claude's work that can go to the background goes there and
+ * Claude reads the messages in the same turn; otherwise the turn is stopped and they go next.
+ * @param {ClaudeTerminal} terminal
+ * @param {string} prompt — none: the queue goes alone
+ * @returns {Promise<Sent>}
+ */
+async function sendNow(terminal, prompt) {
+  // into the box without Enter: Enter would only queue it as well
+  const ready = prompt === '' ? await freeBox(terminal) : await typePrompt(terminal, prompt);
+  if (!ready.ok) return ready;
+  return (await terminal.keys('ctrl+x')) && (await terminal.keys('ctrl+s')) ? { ok: true } : { ok: false, error: 'send-failed' };
+}
+
+/**
+ * A prompt typed into the box, not while Claude Code asks something: its keys would answer it. A screen with no box made
+ * out on it is typed into all the same — Claude Code starting, or drawn in a way the viewer does not know — and the key that
+ * sends follows only once the prompt stands there.
+ * @param {ClaudeTerminal} terminal
+ * @param {string} prompt
+ * @returns {Promise<Sent>}
+ */
+async function typePrompt(terminal, prompt) {
+  const free = await freeBox(terminal);
+  if (!free.ok) return free;
+  const held = shownInBox(free.screen) ?? '';
+  // behind the ! of a shell command, alone in the box even, the prompt would run
+  if (held.startsWith('!') && squash(held) !== squash(prompt)) return { ok: false, error: 'box-not-empty' };
+  return putIntoBox(terminal, prompt, held);
+}
+
+/**
+ * Closes what lies over the box, for the box to take the keys; asking: something else takes them.
+ * @param {ClaudeTerminal} terminal
+ * @returns {Promise<{ ok: true, screen: string } | { ok: false, error: 'asking' | 'send-failed' }>}
+ */
+async function freeBox(terminal) {
+  const screen = await withBoxUncovered(terminal);
+  if (screen === undefined) return { ok: false, error: 'send-failed' };
+  return terminal.box.asks(screen) || isBoxCovered(screen) ? { ok: false, error: 'asking' } : { ok: true, screen };
+}
+
+/**
+ * The /model picker, for the page to answer (claude-model-picker.js): one open already is left as it is, and a draft or a
+ * queue in the box keeps it closed — its command would run into them.
+ * @param {ClaudeTerminal} terminal
+ * @returns {Promise<Sent & { picker?: true }>}
+ */
+async function openPicker(terminal) {
+  const styled = await terminal.styled();
+  if (styled === undefined) return { ok: false, error: 'no-herdr' };
+  if (showsModelPicker(plainScreen(styled))) return { ok: true, picker: true };
+  const draft = draftOf(styled);
+  if (!draft.ok) return draft;
+  if (draft.text !== '' || holdsQueued(styled)) return { ok: false, error: 'box-not-empty' };
+  const opened = await openModelPicker(terminal);
+  return opened.ok ? { ok: true, picker: true } : opened;
+}
+
+/**
+ * The draft in the box, off the screen with its styles: with messages in the queue the empty box shows a hint about them,
+ * the first letter under the cursor in reverse video — as text that letter reads as one typed.
+ * @param {string | undefined} styled
+ * @returns {import('./prompt-box.js').Draft}
+ */
+function draftOf(styled) {
+  if (styled === undefined) return { ok: false, error: 'asking' };
+  const screen = plainScreen(styled);
+  if (hasBtwPanel(screen)) return { ok: false, error: 'asking' };
+  if (holdsQueued(styled)) return { ok: true, text: '' };
+  const box = inputBox(screen);
+  return box === undefined ? { ok: false, error: 'asking' } : { ok: true, text: box };
+}
+
+/**
+ * What waits in the queue taken back out of the terminal: ↑ on the empty box puts every queued message into it, the turn
+ * under way going on. Nothing queued, or a draft in the box, and nothing is pressed: ↑ would bring back an old prompt, or
+ * move in the draft.
+ * @param {ClaudeTerminal} terminal
+ * @param {readonly string[]} sent
+ * @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>}
+ */
+async function takeBackQueue(terminal, sent) {
+  const screen = await terminal.read();
+  const box = screen === undefined ? undefined : inputBox(screen);
+  if (box === undefined) return { ok: false, error: 'asking' };
+  // the hint shows in the empty box alone, though its first letter may read as one typed
+  if (!holdsQueued((await terminal.styled()) ?? '')) return { ok: false, error: box === '' ? 'empty' : 'box-not-empty' };
+  if (!(await terminal.keys('up'))) return { ok: false, error: 'send-failed' };
+  const back = await settleOn({ ...terminal, read: terminal.styled }, (styled) => !holdsQueued(styled) && (inputBox(plainScreen(styled)) ?? '') !== '');
+  return takeQueueOut(terminal, { shown: back === undefined ? undefined : inputBox(plainScreen(back)), sent });
+}
+
+/**
+ * An answer to what Claude Code asks. The rewind's confirmation answered so — /rewind typed in the page's box — the
+ * message Claude Code puts back into its box goes to the page's, taken out of the terminal's, as a rewind from the page
+ * gives it.
+ * @param {ClaudeTerminal} terminal
+ * @param {import('./composer.js').DialogAnswer} answer
+ * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
+ */
+function answerClaude(terminal, { steps, shown, messages }) {
+  return answerWhileShown(terminal, shown, async (dialog, screen) => {
+    if (dialog.sessionOnly) return answerModelPicker(terminal, dialog, steps);
+    const putBackBy = messagePutBackBy(screen, steps);
+    const typed = await typeAnswer(terminal, dialog, steps);
+    if (!typed.ok || putBackBy === undefined) return typed;
+    const prompt = (await messages()).findLast((message) => confirmShows(screen, message));
+    return prompt !== undefined && (await takeBackPrompt(terminal, prompt, putBackBy)) ? { ok: true, prompt } : { ok: true };
+  });
+}

@@ -7,13 +7,16 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isRecord, text } from '../public/model/narrow.js';
+import { wholePath } from '../server/files.js';
 import { parseCommand } from './args.js';
+import { readComputers } from './computers.js';
 import { openBrowser, serve, stateDir } from './serve.js';
 import { installShortcut, isTemporaryInstall } from './shortcut.js';
 
 const binPath = fileURLToPath(new URL('../bin/agent-lampboard.js', import.meta.url));
 const iconPath = fileURLToPath(new URL('../assets/icon.ico', import.meta.url));
 const logFile = join(stateDir, 'server.log');
+const computersFile = join(stateDir, 'computers.json');
 /** How long to wait for the background server to start answering. */
 const startTimeoutMs = 20_000;
 
@@ -60,6 +63,9 @@ Usage: agent-lampboard [options]
                         so only where a session has worked. TypeScript and JavaScript need no option
       --browse <folder> open any file or folder in this one by its path, from a button over the
                         session list; nothing outside it opens there (repeat for more folders)
+      --computers <file>  open files of other computers too, through the viewers that run there:
+                        a JSON list of them, each with its folders and the way to its viewer —
+                        see the README (default: ${computersFile}, if it is there)
       --install-shortcut  create a desktop shortcut that starts the viewer (Windows);
                         add --start-menu to put it into the Start menu instead
   -h, --help            show this help
@@ -93,15 +99,16 @@ export async function main(argv, launcher) {
       console.log(about.version);
       return 0;
     case 'serve':
-      return serveHere(command, about, launcher?.power);
+      return withComputers(command, (computers) => serveHere(command, about, computers, launcher?.power));
     case 'background':
-      return startInBackground(command, launcher?.entry);
+      return withComputers(command, () => startInBackground(command, launcher?.entry));
     case 'stop':
       return stop(command.port);
-    case 'restart': {
-      const stopped = await stop(command.port);
-      return stopped === 0 ? startInBackground(command, launcher?.entry) : stopped;
-    }
+    case 'restart':
+      return withComputers(command, async () => {
+        const stopped = await stop(command.port);
+        return stopped === 0 ? startInBackground(command, launcher?.entry) : stopped;
+      });
     case 'install-shortcut':
       return shortcut(command.startMenu);
     default:
@@ -110,12 +117,27 @@ export async function main(argv, launcher) {
 }
 
 /**
+ * The viewer started with the other computers' settings — or, with a mistake in them, nothing started or stopped.
+ * @param {import('./args.js').Command} command
+ * @param {(computers: readonly import('../server/other-viewer.js').Computer[]) => Promise<number>} start
+ * @returns {Promise<number>}
+ */
+async function withComputers(command, start) {
+  const home = homedir();
+  const read = command.computers === undefined ? await readComputers(computersFile, { home, asked: 'by-default' }) : await readComputers(wholePath(command.computers, home), { home, asked: 'by-name' });
+  if (read.ok) return start(read.computers);
+  console.error(read.error);
+  return 2;
+}
+
+/**
  * @param {import('./args.js').Command} command
  * @param {import('../server/app.js').About} about
+ * @param {readonly import('../server/other-viewer.js').Computer[]} computers
  * @param {import('../server/app.js').Power | undefined} power
  * @returns {Promise<number>}
  */
-async function serveHere(command, about, power) {
+async function serveHere(command, about, computers, power) {
   const url = `http://127.0.0.1:${command.port}/`;
   const found = await probe(command.port);
   if (found.kind === 'viewer') {
@@ -124,7 +146,7 @@ async function serveHere(command, about, power) {
     return 0;
   }
   if (found.kind === 'other') return portTaken(command.port);
-  const server = await serve({ port: command.port, about, power, palette: command.palette, publicAddresses: command.publicAddresses, herdr: command.herdr, claudeCommand: command.claudeCommand, claudeGptCommand: command.claudeGptCommand, chatgptUsageFile: command.chatgptUsageFile, codexCommand: command.codexCommand, agyCommand: command.agyCommand, restartEnv: command.restartEnv, editor: command.editor?.command, vscode: command.vscode, csharpServer: command.csharpServer, browse: command.browse });
+  const server = await serve({ port: command.port, about, power, palette: command.palette, publicAddresses: command.publicAddresses, herdr: command.herdr, claudeCommand: command.claudeCommand, claudeGptCommand: command.claudeGptCommand, chatgptUsageFile: command.chatgptUsageFile, codexCommand: command.codexCommand, agyCommand: command.agyCommand, restartEnv: command.restartEnv, editor: command.editor?.command, vscode: command.vscode, csharpServer: command.csharpServer, browse: command.browse, computers });
   if (command.open) openBrowser(server.url);
   console.log('Press Ctrl+C to stop.');
   const shutdown = () => {
@@ -150,7 +172,7 @@ async function startInBackground(command, entry = binPath) {
     await mkdir(stateDir, { recursive: true });
     const log = await open(logFile, 'a');
     const publicUrls = command.publicAddresses.flatMap((publicAddress) => ['--public-url', publicAddress.origin]);
-    const child = spawn(process.execPath, [entry, '--port', String(command.port), '--palette', command.palette, ...publicUrls, ...(command.herdr === 'off' ? ['--no-herdr'] : []), '--claude-command', command.claudeCommand, ...(command.claudeGptCommand === undefined ? [] : ['--claude-gpt-command', command.claudeGptCommand]), '--codex-command', command.codexCommand, '--agy-command', command.agyCommand, ...command.restartEnv.flatMap(({ name, value }) => ['--restart-env', `${name}=${value}`]), ...(command.chatgptUsageFile === undefined ? [] : ['--chatgpt-usage-file', command.chatgptUsageFile]), ...(command.editor === undefined ? [] : ['--editor-command', command.editor.text]), ...(command.vscode === undefined ? [] : ['--vscode', command.vscode]), ...(command.csharpServer === undefined ? [] : ['--csharp-server', command.csharpServer]), ...command.browse.flatMap((folder) => ['--browse', folder]), '--no-open'], {
+    const child = spawn(process.execPath, [entry, '--port', String(command.port), '--palette', command.palette, ...publicUrls, ...(command.herdr === 'off' ? ['--no-herdr'] : []), '--claude-command', command.claudeCommand, ...(command.claudeGptCommand === undefined ? [] : ['--claude-gpt-command', command.claudeGptCommand]), '--codex-command', command.codexCommand, '--agy-command', command.agyCommand, ...command.restartEnv.flatMap(({ name, value }) => ['--restart-env', `${name}=${value}`]), ...(command.chatgptUsageFile === undefined ? [] : ['--chatgpt-usage-file', command.chatgptUsageFile]), ...(command.editor === undefined ? [] : ['--editor-command', command.editor.text]), ...(command.vscode === undefined ? [] : ['--vscode', command.vscode]), ...(command.csharpServer === undefined ? [] : ['--csharp-server', command.csharpServer]), ...command.browse.flatMap((folder) => ['--browse', folder]), ...(command.computers === undefined ? [] : ['--computers', command.computers]), '--no-open'], {
       cwd: homedir(),
       detached: true,
       windowsHide: true,

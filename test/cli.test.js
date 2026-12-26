@@ -1,10 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import { join } from 'node:path';
 import { parseCommand } from '../cli/args.js';
-import { viewerPidFromHealth } from '../cli/main.js';
+import { main, viewerPidFromHealth } from '../cli/main.js';
 import { chooseStateDir } from '../cli/serve.js';
 import { isTemporaryInstall } from '../cli/shortcut.js';
+import { tempDir } from '../test-support/temp-dir.js';
 
 test('isTemporaryInstall_Should_RecognizeNpxCacheOnEverySystem', () => {
   assert.equal(isTemporaryInstall('C:\\Users\\a\\AppData\\Local\\npm-cache\\_npx\\1f2e\\node_modules\\agent-lampboard\\bin\\agent-lampboard.js'), true);
@@ -194,4 +197,39 @@ test('parseCommand_Should_ReadFoldersToBrowse_AndRejectOneNotWhole', () => {
     { none: none.ok && none.command.browse, given: given.ok && given.command.browse, refused: refused.map((parsed) => parsed.ok), told: refused[0] },
     { none: [], given: ['/srv/projects', '~/projects'], refused: [false, false, false], told: { ok: false, error: 'Invalid --browse value "projects": expected the whole path of a folder, such as /srv/projects or ~/projects.' } },
   );
+});
+
+test('parseCommand_Should_ReadFileOfOtherComputers_AndRejectOneNotWhole', () => {
+  /** @param {readonly string[]} argv */
+  const file = (argv) => {
+    const parsed = parseCommand(argv);
+    return parsed.ok ? parsed.command.computers : parsed.error;
+  };
+  const absolute = join(tempDir('cli-'), 'computers.json');
+
+  assert.deepEqual([file([]), file(['--computers', absolute]), file(['--computers', ' ~/computers.json '])], [undefined, absolute, '~/computers.json']);
+  assert.match(file(['--computers', 'computers.json']) ?? '', /--computers.*computers\.json/);
+});
+
+// Told in the terminal it was started from: in the background the mistake would be in the log alone, the viewer that ran
+// stopped already
+test('A mistake in the settings of the other computers starts no viewer, and stops none', async (t) => {
+  const file = join(tempDir('cli-'), 'computers.json');
+  await writeFile(file, '[{ "name": "PC" }]');
+  let asked = 0;
+  const running = http.createServer((_, response) => {
+    asked++;
+    response.writeHead(404).end();
+  });
+  await new Promise((done) => running.listen(0, '127.0.0.1', () => done(undefined)));
+  t.after(() => running.close());
+  const address = running.address();
+  const port = String(typeof address === 'object' && address !== null ? address.port : 0);
+  const told = t.mock.method(console, 'error', () => undefined);
+
+  const exits = [];
+  for (const action of [[], ['--background'], ['--restart']]) exits.push(await main([...action, '--no-open', '--port', port, '--computers', file]));
+
+  assert.deepEqual({ exits, asked }, { exits: [2, 2, 2], asked: 0 });
+  for (const { arguments: [line] } of told.mock.calls) assert.ok(String(line).includes(file), String(line));
 });

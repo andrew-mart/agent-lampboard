@@ -33,11 +33,13 @@ import { createTurns } from './turns.js';
  * @property {(folder: string) => Promise<readonly string[]>} inFolder — tells the desks in a folder's .desks, by their file
  *   names
  * @property {(path: string, folder: string, follow: FollowDesk) => Promise<DeskMoved | undefined>} move — puts a desk in
- *   another folder's .desks, and refuses where that folder has a desk of its file's name. What is changed on the desk
- *   meanwhile, at the old place or the new, goes with it. When it cannot go from the old place, it stays there
+ *   another folder's .desks, and refuses where that folder has a desk of its file's name. What another viewer changes on it
+ *   at the old place meanwhile goes with it; if it is changed at the new place as well, only what was added at the old one
+ *   does. When its file cannot go from the old place, the desk stays there, and nowhere else. But if someone has changed it
+ *   at the new place already, it stays at the new one, and the old file is left behind
  *
  * @typedef {(from: string, to: string) => Promise<unknown>} FollowDesk — makes everyone who knows the desk by its path know
- *   the new one. It is called while the desk is at both places, and once more the other way when the desk has to stay
+ *   the new one. It is called while the desk is at both places, and the other way round when the desk has to stay
  */
 
 /** The folder within a folder that holds its desks. */
@@ -122,34 +124,48 @@ export function createDeskFiles() {
         const there = fileAt(target);
         /** The desk as the move has put it at the new place. @type {Desk | undefined} */
         let copy;
-        let isFollowed = false;
+        /** Where those who know the desk by its path are led. */
+        let ledTo = path;
+        /** @param {string} place */
+        const lead = async (place) => {
+          if (place !== ledTo) await follow(ledTo, place);
+          ledTo = place;
+        };
 
-        /** @param {Desk} desk */
-        const putThere = async (desk) => {
+        /** @param {Desk} held — is the desk as its file at the old place has it */
+        const putThere = async (held) => {
+          const desk = withPathsWithin(withWholePaths(held, deskFolder(path)), folder);
           copy = await there.change((now) => {
             if (now === undefined || isDeepStrictEqual(now, copy)) return desk;
             if (copy === undefined) throw new Error(`Another desk was put at ${target} meanwhile`);
             return withAdded(now, desk);
           });
         };
-        const takeBack = async () => {
-          if (isFollowed) await follow(target, path);
-          await there.change((now) => (isDeepStrictEqual(now, copy) ? undefined : now));
-        };
+        /** Whoever changes the desk at the new place now waits for this, and finds the desk where it is then. */
+        const takeBack = () =>
+          there.change(async (now) => {
+            const isChangedThere = now !== undefined && !isDeepStrictEqual(now, copy);
+            await lead(isChangedThere ? target : path);
+            return isChangedThere ? now : undefined;
+          });
 
         try {
           // The whole move is one change of the desk at the old place. Any other in this viewer waits for it, and finds no desk
           // there then. It is made again when another viewer has changed the desk there meanwhile, and that goes along
           await fileAt(path).change(async (held) => {
             if (held === undefined) return undefined;
-            await putThere(withPathsWithin(withWholePaths(held, deskFolder(path)), folder));
-            if (!isFollowed) await follow(path, target);
-            isFollowed = true;
+            await putThere(held);
+            await lead(target);
             return undefined;
           });
         } catch (error) {
-          await takeBack().catch(() => undefined); // the log has been told of the file that is in the way
-          throw error;
+          // the log has been told of a file that is in the way
+          if (copy !== undefined) await takeBack().catch(() => undefined);
+          if (ledTo === path) throw error;
+          console.error(new Error(`The desk was moved to ${target}, and its old file stays at ${path}`, { cause: error }));
+          // whatever waited to be put on the desk at the old place is in the old file now
+          const left = await fileAt(path).tryRead();
+          if (left !== undefined) await putThere(left).catch(() => undefined);
         }
         return copy === undefined ? undefined : { ok: true, path: target };
       }),
@@ -201,11 +217,11 @@ function withWholePaths(desk, folder) {
 
 /**
  * A desk as its file is to have it: the pins' paths relative to its folder, with forward slashes, so that the file reads
- * alike on any computer — a file on another drive kept whole.
+ * alike on any computer — a file on another drive kept whole. The folder itself is a dot: a pin with no path is none.
  * @param {Desk} desk
  * @param {string} folder
  * @returns {Desk}
  */
 function withPathsWithin(desk, folder) {
-  return { ...desk, pins: desk.pins.map((pin) => ({ ...pin, path: relative(folder, pin.path).split(sep).join('/') })) };
+  return { ...desk, pins: desk.pins.map((pin) => ({ ...pin, path: relative(folder, pin.path).split(sep).join('/') || '.' })) };
 }
