@@ -1672,6 +1672,24 @@ test('filePanel_Should_PutDocumentAwayByItsButton_KeptToOpenAgain_CrossClosingIt
   );
 });
 
+// A path from the root, as Linux and macOS have them, through a folder named as a language is
+test('A file linked in a document is the very file, one document with it opened otherwise', async () => {
+  serveTexts({ '/shop/C#/README.md': '# Shop\n\nSee [prices](prices.md).\n', '/shop/C#/prices.md': '# Prices\n' });
+  const { panel, files, open } = filePanel();
+  open('/shop/C#/prices.md');
+  await settled();
+  open('/shop/C#/README.md');
+  await settled();
+  const address = panel.querySelector('.panel-body a.file-link')?.getAttribute('href');
+
+  await press(panel, '.panel-body a.file-link');
+
+  assert.deepEqual(
+    { address, path: panel.querySelector('.panel-path')?.textContent, documents: files.docs().map((doc) => doc.key) },
+    { address: 'file:///shop/C%23/prices.md', path: '/shop/C#/prices.md', documents: ['file:/shop/C#/prices.md', 'file:/shop/C#/README.md'] },
+  );
+});
+
 // Following a link inside a document opens the linked document with a Back button to the one left; a chain of links
 // unwinds step by step until Back hides again
 test('filePanel_Should_GoBackThroughLinkedDocuments_When_FollowingLinksInsidePanel', async () => {
