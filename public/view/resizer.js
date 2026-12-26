@@ -3,6 +3,7 @@
 // A collapsible panel keeps its last width when put away.
 import { draggedWidth } from '../model/resize.js';
 import { h } from './dom.js';
+import { recall, remember } from './remembered.js';
 
 const keyStep = 16;
 
@@ -72,26 +73,4 @@ export function createResizer({ layout, width, side, min, max, measure, label, c
 export function restoreWidth(layout, width) {
   const stored = Number(recall(width.storageKey));
   if (stored > 0) layout.style.setProperty(width.property, `${stored}px`);
-}
-
-/** @param {string} key */
-function recall(key) {
-  try {
-    return localStorage.getItem(key) ?? '';
-  } catch {
-    return ''; // storage is unavailable — the default width
-  }
-}
-
-/**
- * @param {string} key
- * @param {string} value — empty: forget, back to the default width
- */
-function remember(key, value) {
-  try {
-    if (value === '') localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-  } catch {
-    // storage is unavailable — the width lasts until the page reloads
-  }
 }

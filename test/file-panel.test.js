@@ -242,6 +242,38 @@ test('filePanel_Should_KeepFileOpenedLater_When_EarlierPictureFails', async () =
   assert.equal(shownPicture(), 'D:/dev/x/docs/screenshot.png');
 });
 
+// A file's text may come late, or the word that its path is a folder's
+test('What comes for a file only once something else was opened changes nothing', async () => {
+  /** @param {object} reply — to the file opened first @param {(shown: ReturnType<typeof filePanel>) => void} openSince */
+  const after = async (reply, openSince) => {
+    /** @type {(value?: unknown) => void} */
+    let come = () => undefined;
+    const late = new Promise((resolve) => {
+      come = resolve;
+    });
+    globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
+      const isLate = new URL(String(address), 'http://localhost/').searchParams.get('path') === 'slow.txt';
+      if (isLate) await late;
+      return new Response(JSON.stringify(isLate ? reply : { ok: true, content: 'quick text' }));
+    };
+    const shown = filePanel();
+    shown.open('slow.txt');
+    await settled();
+    openSince(shown);
+    await settled();
+    come();
+    await settled();
+    return [standing(shown).title, (shown.panel.querySelector('.fv-code code') ?? bodyOf(shown.panel).firstElementChild)?.textContent];
+  };
+  const text = { ok: true, content: 'slow text' };
+  const folder = { ok: false, error: 'not-a-file' };
+
+  assert.deepEqual(
+    [await after(text, ({ open }) => open('quick.txt')), await after(text, ({ files }) => files.showNote(noteShown('n1'))), await after(folder, ({ files }) => files.showNote(noteShown('n1')))],
+    [['quick.txt', 'quick text'], ['Note n1', 'What note n1 says'], ['Note n1', 'What note n1 says']],
+  );
+});
+
 // A file opens in the editor at its marked line from a browser on the viewer's computer; one elsewhere gets no button;
 // one not known yet finds out on the press, and the button goes if the browser is elsewhere
 test('filePanel_Should_OpenFileInEditorAtItsLine_OnViewersComputerOnly', async () => {
@@ -808,9 +840,10 @@ test('filePanel_Should_OpenMarkdownLinkedAtLineAsDocument_And_ShowItsSourceAtTha
 });
 
 // A page opens drawn in a frame from its folder, in a sandbox that runs none of its scripts; the button over the
-// panel runs them — in an origin of its own, out of reach of the viewer's page — and the source is a button away
+// panel runs them — in an origin of its own, out of reach of the viewer's page — and the source is a button away. The
+// next page runs none again
 test('filePanel_Should_DrawPageInSandboxedFrame_And_RunScriptsOnlyWhenAsked', async () => {
-  serveTexts({ 'D:/dev/x/site/page.html': '<p>hi</p>\n' });
+  serveTexts({ 'D:/dev/x/site/page.html': '<p>hi</p>\n', 'D:/dev/x/site/next.html': '<p>next</p>\n' });
   const { panel, open } = filePanel();
   const frame = () => {
     const found = panel.querySelector('.panel-body iframe');
@@ -832,10 +865,14 @@ test('filePanel_Should_DrawPageInSandboxedFrame_And_RunScriptsOnlyWhenAsked', as
   const running = frame();
   press('.panel-view-toggle');
   await settled();
+  const source = panel.querySelector('.panel-body .fv-code code')?.textContent;
+  open('D:/dev/x/site/next.html');
+  await settled();
 
   assert.deepEqual(
-    { quiet, running, source: panel.querySelector('.panel-body .fv-code code')?.textContent },
+    { quiet, running, source, next: frame() },
     {
+      next: { sandbox: 'allow-same-origin allow-popups allow-popups-to-escape-sandbox', src: `/api/folder/${folder}/next.html` },
       quiet: { sandbox: 'allow-same-origin allow-popups allow-popups-to-escape-sandbox', src: `/api/folder/${folder}/page.html` },
       running: { sandbox: 'allow-scripts allow-popups allow-popups-to-escape-sandbox', src: `/api/folder/${folder}/page.html?scripts=1` },
       source: '<p>hi</p>',
@@ -843,6 +880,15 @@ test('filePanel_Should_DrawPageInSandboxedFrame_And_RunScriptsOnlyWhenAsked', as
   );
 });
 
+test('A page linked at a line of it opens as its source, there', async () => {
+  serveTexts({ 'D:/dev/x/site/page.html': '<p>\nhi\n</p>\n' });
+  const { panel, files } = filePanel();
+
+  files.open(at('D:/dev/x/site/page.html', 2));
+  await settled();
+
+  assert.deepEqual([panel.querySelector('.panel-body iframe'), panel.querySelector('.panel-body .fv-line-mark') !== null], [null, true]);
+});
 
 // On a touch screen a page's frame grows as tall as the page and the panel scrolls it, as it scrolls a markdown
 // document: an iPhone scrolls no frame in the sheet, the swipe going to the session behind it. With a mouse the frame
@@ -1163,8 +1209,10 @@ test('filePanel_Should_SayThereIsNoDefinition_StayingInTheCode', async (t) => {
 
   page.mouse('click', 'run', 4, { ctrlKey: true });
   await settled();
+  const stayed = { ...page.shown(), said: saidIn(page.panel)?.startsWith('No definition of “run” found') };
+  page.files.open(at('D:/dev/shop/src/limits.ts'));
 
-  assert.deepEqual({ ...page.shown(), said: page.panel.querySelector('.panel-note')?.textContent?.startsWith('No definition of “run” found') }, { title: 'app.ts', back: undefined, said: true });
+  assert.deepEqual({ stayed, saidOfTheNext: saidIn(page.panel) }, { stayed: { title: 'app.ts', back: undefined, said: true }, saidOfTheNext: undefined });
 });
 
 // Why there is none is told by what the language server said: it is reading the project still, and may know in a moment;
@@ -1425,8 +1473,12 @@ test('filePanel_Should_PinFolderShownAsItsFiles', async () => {
   pin.click();
   panel.querySelector('.panel-pin-to-session')?.dispatchEvent(new window.MouseEvent('click'));
   await drawn();
+  files.open(at('D:/dev/x/notes.txt'));
 
-  assert.deepEqual({ shown, pinned }, { shown: { hidden: false, title: 'Pin the folder x beside the session, in its outline' }, pinned: [['D:/dev/x', 'session']] });
+  assert.deepEqual(
+    { shown, pinned, overFile: pin.title },
+    { shown: { hidden: false, title: 'Pin the folder x beside the session, in its outline' }, pinned: [['D:/dev/x', 'session']], overFile: 'Pin the file notes.txt beside the session, in its outline' },
+  );
 });
 
 // The pin over a project's files pins what is chosen in its tree, as the download beside the search gives it: a folder
@@ -1900,9 +1952,9 @@ test('Putting a file away again before it loads preserves the last reading posit
 // × closes the list, not the file for good
 test('A list gone back to is what the panel shows, the file opened from it put away, and × closes the list alone', async () => {
   serveTexts({ 'D:/dev/shop/README.md': '# Shop\n' });
-  /** @type {(string | undefined)[]} */
+  /** What the dock was told is shown, the latest last. @type {string[]} */
   const told = [];
-  const shown = filePanel({ onDocs: () => void told.push(shown.files?.shownDoc()) });
+  const shown = filePanel({ onDocs: () => void told.push(shown.files.shownDoc() ?? 'no document') });
   const { panel, files } = shown;
   files.showProject(shop);
   await settled();
@@ -1916,7 +1968,7 @@ test('A list gone back to is what the panel shows, the file opened from it put a
   assert.deepEqual(
     { list, closed: standing(shown) },
     {
-      list: { title: 'Files', back: undefined, beside: false, document: undefined, kept: [readme], offeredToPutAway: false, dockTold: undefined },
+      list: { title: 'Files', back: undefined, beside: false, document: undefined, kept: [readme], offeredToPutAway: false, dockTold: 'no document' },
       closed: { title: undefined, back: undefined, beside: false, document: undefined, kept: [readme] },
     },
   );
@@ -2059,10 +2111,10 @@ test('A document opened again while it is on the screen stays where it was read'
   assert.deepEqual({ file, note: body.scrollTop }, { file: 640, note: 515 });
 });
 
-test('Over a list the head has none of the buttons of the file shown before it', async () => {
+test('Over a list the head has none of the buttons of the file shown before it, but to read it again and to close', async () => {
   serveTexts({ 'D:/dev/x/limits.ts': 'export const rate = 10;\n', 'D:/dev/x/page.html': '<p>hi</p>\n' });
   const { panel, files, open } = filePanel();
-  const buttons = () => [...panel.querySelectorAll('.panel-tools button')].filter((one) => one.closest('[hidden]') === null).map((one) => one.getAttribute('title'));
+  const buttons = () => [...panel.querySelectorAll('.panel-head button')].filter((one) => one.closest('[hidden]') === null).map((one) => one.getAttribute('title'));
   /** @type {(string | null)[][]} */
   const overList = [];
 
@@ -2073,7 +2125,7 @@ test('Over a list the head has none of the buttons of the file shown before it',
     overList.push(buttons());
   }
 
-  assert.deepEqual(overList, [['Reload'], ['Reload'], ['Reload']]);
+  assert.deepEqual(overList, [['Reload', 'Close'], ['Reload', 'Close'], ['Reload', 'Close']]);
 });
 
 test("A file opened from the feed comes beside the project's files in place of the one there, Back leading to them alone", async () => {
@@ -2090,6 +2142,22 @@ test("A file opened from the feed comes beside the project's files in place of t
   const { title, back, beside } = standing(shown);
 
   assert.deepEqual({ title, back, beside }, { title: 'other.md', back: '← Files', beside: true });
+});
+
+// What a file is, file-views tells, which comes a moment after the first file of a page is opened
+test('↻ pressed before a file is drawn draws it as it was opened: at its line, or as it was left', async () => {
+  serveTexts({ 'D:/dev/x/page.html': '<p>\nhi\n</p>\n' });
+  const kept = keptInMemory();
+  const linked = filePanel({ kept });
+  linked.files.open(at('D:/dev/x/page.html', 2));
+  await press(linked.panel, '.panel-reload');
+  linked.files.close();
+  // the page loaded anew, the file opened from its card
+  const again = filePanel({ kept });
+  again.files.reopen();
+  await press(again.panel, '.panel-reload');
+
+  assert.deepEqual([linked, again].map(({ panel }) => [panel.querySelector('.panel-body iframe'), panel.querySelector('.panel-body .fv-code') !== null]), [[null, true], [null, true]]);
 });
 
 test('↻ reads again what is shown, a list or a file', async () => {
@@ -2145,7 +2213,7 @@ function editorAt(word) {
 }
 
 // From the text being edited a name is gone from as from the code shown: Back leads into the text again, at the name,
-// though the file was opened at another line
+// though the file was opened at another line; the file shows then as it does, not as the one gone to did
 test('Back from a name gone from in a text being edited leads into the text again, at the name', async () => {
   serveTexts({ ...shopFiles, 'D:/dev/shop/notes.md': '# Limits\n\nWhat may pass:\nsee allow in the code\n' });
   const editor = editorAt('allow');
@@ -2158,16 +2226,19 @@ test('Back from a name gone from in a text being edited leads into the text agai
   await settled();
   const gone = standing(shown);
   await press(shown.panel, '.panel-back');
+  const back = [standing(shown).title, shown.panel.querySelector('.panel-line')?.textContent];
+  const edited = shown.panel.querySelector('.panel-body .code-edit') !== null;
+  await press(shown.panel, '.panel-edit');
 
   assert.deepEqual(
-    { gone: [gone.title, gone.back], back: [standing(shown).title, shown.panel.querySelector('.panel-line')?.textContent], edited: shown.panel.querySelector('.panel-body .code-edit') !== null, openedAt: editor.openedAt },
-    { gone: ['limits.ts', '← notes.md'], back: ['notes.md', 'line 4'], edited: true, openedAt: [2, 4] },
+    { gone: [gone.title, gone.back], back, edited, openedAt: editor.openedAt, drawn: shown.panel.querySelector('.panel-body .fv-markdown') !== null },
+    { gone: ['limits.ts', '← notes.md'], back: ['notes.md', 'line 4'], edited: true, openedAt: [2, 4], drawn: true },
   );
 });
 
 test('✎ gives the text to edit in place of the file, with no ↻ and no other view of it, and pressed again shows the file', async () => {
   serveTexts({ 'D:/dev/shop/notes.md': '# Limits\n' });
-  const { panel, open } = filePanel({ markdownEditor: editorAt('Limits').make });
+  const { panel, files, open } = filePanel({ markdownEditor: editorAt('Limits').make });
   open('D:/dev/shop/notes.md');
   await settled();
   const now = () => ({
@@ -2180,9 +2251,15 @@ test('✎ gives the text to edit in place of the file, with no ↻ and no other 
   await press(panel, '.panel-edit');
   const editing = now();
   await press(panel, '.panel-edit');
+  const after = now();
+  await press(panel, '.panel-edit');
+  files.showHistory({ element: window.document.createElement('div'), reload: async () => undefined, summary: () => undefined });
 
   const drawn = { edited: false, drawn: true, offered: ['.panel-reload', '.panel-view-toggle', '.panel-copy'] };
-  assert.deepEqual({ before, editing, after: now() }, { before: drawn, editing: { edited: true, drawn: false, offered: ['.panel-copy'] }, after: drawn });
+  assert.deepEqual(
+    { before, editing, after, editedOverList: bodyOf(panel).classList.contains('editing') },
+    { before: drawn, editing: { edited: true, drawn: false, offered: ['.panel-copy'] }, after: drawn, editedOverList: false },
+  );
 });
 
 // A link to the very file shown leads nowhere further; a name does, down the same file: Back leads up to where it was
@@ -2201,4 +2278,39 @@ test('A name defined at the line its file was opened at leads there, and Back to
   await page.goBack();
 
   assert.deepEqual({ gone, back: page.shown(), scrollTop: bodyOf(page.panel).scrollTop }, { gone: { title: 'rates.ts line 1', back: '← rates.ts' }, back: { title: 'rates.ts line 1', back: undefined }, scrollTop: 400 });
+});
+
+test('The text being edited is what is copied, saved or not, and of the next file its own', async (t) => {
+  serveTexts({ 'D:/dev/shop/notes.md': '# Limits\n', 'D:/dev/shop/next.md': '# Next\n' });
+  /** @type {string[]} */
+  const copied = [];
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (/** @type {string} */ text) => void copied.push(text) }, configurable: true });
+  t.after(() => Reflect.deleteProperty(navigator, 'clipboard'));
+  const editor = editorAt('Limits');
+  const { panel, open } = filePanel({ markdownEditor: async (host, options) => ({ ...(await editor.make(host, options)), text: () => '# Limits, typed over' }) });
+  open('D:/dev/shop/notes.md');
+  await settled();
+  await press(panel, '.panel-edit');
+
+  await press(panel, '.panel-copy');
+  open('D:/dev/shop/next.md');
+  await settled();
+  await press(panel, '.panel-copy');
+
+  assert.deepEqual(copied, ['# Limits, typed over', '# Next\n']);
+});
+
+test("A project's files are shown again as they were left, though the panel was put away since", async () => {
+  const { panel, files } = filePanel();
+  const shown = () => panel.querySelector('.panel-body > .project');
+  files.showProject(shop);
+  await settled();
+  const left = shown();
+  files.close();
+
+  files.showProject(shop);
+  const again = shown();
+  files.showFolder('D:/dev/other/');
+
+  assert.deepEqual({ again: again === left, another: shown() === left }, { again: true, another: false });
 });
