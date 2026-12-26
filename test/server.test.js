@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import { tempDir } from '../test-support/temp-dir.js';
 import {execFileSync} from 'node:child_process';
-import { agyHome } from '../test-support/agy-home.js';
+import { agyHome, agyTranscript } from '../test-support/agy-home.js';
 import { gitRepo } from '../test-support/git-repo.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { isRecord } from '../public/model/narrow.js';
@@ -976,6 +976,36 @@ test('taskOutput_Should_ReadCommandOutputOnFromWherePageStopped', async (t) => {
   const other = await fetch(`${base}/api/tasks/output?session=${sessionId}&task=toolu_other`);
 
   assert.deepEqual([first, next, other.status], [{ text: 'compiling\n', from: 0, size: 10 }, { text: 'ready on :3000\n', from: 10, size: 25 }, 404]);
+});
+
+// agy's subagent is a conversation of its own, and the session list leaves it out once agy tells whose it is. The parent rests
+// until the report comes. It is shown at work while the subagent writes, and its task tells when the subagent wrote last
+test('herdr_Should_ShowAgyAtWork_While_TheSubagentItWaitsForWrites', async (t) => {
+  const [parent, subagent] = ['9342f993-b892-4839-845d-ce2d261b092e', '5f0c2b7e-1111-4222-8333-944455556666'];
+  const folder = 'file:///D:/dev/shop';
+  const home = await agyHome({
+    conversations: [
+      { id: parent, request: 'Ask for a review of the cart', summary: { title: 'Cart review', folder } },
+      { id: subagent, request: 'Review the cart', summary: { title: 'Reviewing the cart', folder, depth: 1, parent } },
+    ],
+    typedIn: [parent],
+  });
+  /** @param {readonly Record<string, unknown>[]} steps */
+  const write = (steps) => appendFile(agyTranscript(home, parent), steps.map((step) => `${JSON.stringify({ status: 'DONE', created_at: '2026-11-10T06:35:01Z', ...step })}\n`).join(''));
+  await write([
+    { step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'invoke_subagent', args: { Prompt: 'Review the cart', Role: 'Cart reviewer', TypeName: 'research' } }] },
+    { step_index: 2, type: 'GENERIC', content: `Created the following subagent:\n{\n  "conversationId": "${subagent}"\n}\n` },
+  ]);
+  const { base } = await withServer(t, { agy: home, resting: parent });
+  const read = async (/** @type {string} */ path) => (await fetch(base + path)).json();
+  const shown = async () => (await read('/api/herdr')).workspaces[0].tabs[0].panes[0].status;
+
+  const [task] = await read(`/api/tasks?session=${parent}`);
+  const waiting = await shown();
+  await write([{ step_index: 3, type: 'SYSTEM_MESSAGE', content: `<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-10T06:36:00Z sender=${subagent} priority=normal content=The cart is right.\n</SYSTEM_MESSAGE>` }]);
+  const reported = await shown();
+
+  assert.deepEqual({ lastActiveAt: task.lastActiveAt, waiting, reported }, { lastActiveAt: (await stat(agyTranscript(home, subagent))).mtime.toISOString(), waiting: 'working', reported: 'done' });
 });
 
 // The page tells whether it is opened on the viewer's own computer: it asks the viewer at 127.0.0.1 which instance

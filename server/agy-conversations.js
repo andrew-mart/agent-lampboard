@@ -17,6 +17,7 @@ import { isRecord, text } from '../public/model/narrow.js';
  *   transcript, and what agy says of it
  * @typedef {{ title: string | undefined, cwd: string | undefined, subagent: boolean }} Summary — of a conversation, as agy
  *   keeps it
+ * @typedef {ReturnType<typeof createAgyConversations>} AgyConversations
  */
 
 /** agy keeps its summaries in this database. SQLite keeps two more files beside it while agy has it open. */
@@ -56,7 +57,7 @@ export function createAgyConversations(home) {
         ids.map(async (id) => {
           const summary = known.get(id);
           if (summary?.subagent === true) return [];
-          const path = join(home, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl');
+          const path = transcriptPath(home, id);
           const info = await stat(path).catch(() => undefined);
           if (info === undefined || !info.isFile()) return [];
           const title = summary?.title;
@@ -67,7 +68,22 @@ export function createAgyConversations(home) {
       );
       return found.flat();
     },
+    /**
+     * Gives the path of a conversation's transcript, whether agy has written it yet or not. It serves for a subagent's
+     * conversation too, which the list leaves out.
+     * @param {string} id
+     */
+    transcriptPath: (id) => transcriptPath(home, id),
   };
+}
+
+/**
+ * Gives the path of a conversation's transcript.
+ * @param {string} home agy's.
+ * @param {string} id
+ */
+function transcriptPath(home, id) {
+  return join(home, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl');
 }
 
 /**

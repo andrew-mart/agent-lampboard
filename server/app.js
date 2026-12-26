@@ -264,7 +264,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
     },
     tasksOf: async (file) => (await transcripts.read(file, 'main')).tasks.list(),
     activeAt: async (session, taskId) => {
-      const own = await subagentTranscript(index, session, taskId);
+      const own = await index.findSubagent(session, taskId);
       const info = own === undefined ? undefined : await stat(own).catch(() => undefined);
       return info?.mtimeMs;
     },
@@ -2078,7 +2078,7 @@ async function sendTasks(deps, id, response) {
   if (path === undefined) return sendJson(response, []);
   const read = await deps.transcripts.read(path, 'main');
   // asked every few seconds while one runs, a long session's hundred and more: the same list again is a 304
-  return sendRevalidated(response, await seenTasks(read.tasks.list(), await deps.isRunning(id), (agentId) => subagentTranscript(deps.index, id, agentId)));
+  return sendRevalidated(response, await seenTasks(read.tasks.list(), await deps.isRunning(id), (agentId) => deps.index.findSubagent(id, agentId)));
 }
 
 /**
@@ -2169,20 +2169,6 @@ function requestOfLine(line) {
  */
 function withHeldCut(live, held) {
   return held === undefined ? live : { ...live, cut: { text: held.text, lost: held.cut.lost, after: held.cut.after } };
-}
-
-/**
- * A subagent's own transcript: Claude Code keeps it beside its session's; agy's subagent is a conversation of its own,
- * by its id.
- * @param {SessionIndex} index
- * @param {string} session — the session that set it going
- * @param {string} agentId — Claude Code's agent's id, or agy's subagent's conversation
- * @returns {Promise<string | undefined>}
- */
-async function subagentTranscript(index, session, agentId) {
-  const path = await index.find(session);
-  if (path === undefined) return undefined;
-  return index.agentOf(path) === 'agy' ? index.find(agentId) : index.findSubagent(session, agentId);
 }
 
 /**

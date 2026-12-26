@@ -33,6 +33,7 @@ import { readLineAt, readTail } from './tail.js';
 const sessionFileName = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 /** A Codex session's file: the session's id is the first one in its name — a file the session goes on in names its own after it. */
 const codexFileName = /^rollout-.*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f-]{36})?\.jsonl$/i;
+const subagentId = /^[\w-]{1,64}$/;
 const headBytes = 256 * 1024;
 const tailBytes = 64 * 1024;
 const maxTailBytes = 4 * 1024 * 1024;
@@ -49,7 +50,7 @@ const unknownSummary = { title: undefined, cwd: undefined, startedIn: undefined,
  * There can be thousands of sessions, so a single list request computes summaries within a time budget
  * (the first batch always), the remaining sessions go out untitled and are filled in on later requests.
  * @param {string} root — ~/.claude/projects
- * @param {{ summaryBudgetMs: number, missRetryMs: number, codexRoot?: string | undefined, agy?: { list: () => Promise<readonly import('./agy-conversations.js').AgyConversation[]> } | undefined, started?: (() => Promise<readonly StartedSession[]>) | undefined }} options
+ * @param {{ summaryBudgetMs: number, missRetryMs: number, codexRoot?: string | undefined, agy?: import('./agy-conversations.js').AgyConversations | undefined, started?: (() => Promise<readonly StartedSession[]>) | undefined }} options
  *   — missRetryMs: how long an id found in no file is not looked for again — the pages ask about it often, and each look
  *   goes over all the files; codexRoot: ~/.codex/sessions, none: no Codex sessions; agy: Antigravity CLI's
  *   conversations (agy-conversations.js), none: none of agy's; started: the sessions Claude Code has open — one with no
@@ -306,15 +307,18 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   }
 
   /**
-   * @param {string} id
-   * @param {string} agentId
+   * Finds a subagent's transcript. Claude Code keeps it in a folder beside the session's. agy's subagent is a conversation
+   * of its own, which the list of conversations leaves out.
+   * @param {string} id The session that set the subagent going.
+   * @param {string} agentId Claude Code's id of the subagent, or the id of agy's conversation.
    * @returns {Promise<string | undefined>}
    */
   async function findSubagent(id, agentId) {
     const sessionPath = await find(id);
-    if (sessionPath === undefined) return undefined;
-    const path = join(sessionPath.replace(/\.jsonl$/, ''), 'subagents', `agent-${agentId}.jsonl`);
-    return (await exists(path)) ? path : undefined;
+    // the id comes from a transcript and may be anything, so it must not lead out of the folder
+    if (sessionPath === undefined || !subagentId.test(agentId)) return undefined;
+    const path = agentOf(sessionPath) === 'agy' ? agy?.transcriptPath(agentId) : join(sessionPath.replace(/\.jsonl$/, ''), 'subagents', `agent-${agentId}.jsonl`);
+    return path !== undefined && (await exists(path)) ? path : undefined;
   }
 
   /**

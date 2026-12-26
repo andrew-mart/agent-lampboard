@@ -230,7 +230,7 @@ test('snapshot_Should_NoticeAConversationTitleChangeWithoutATranscriptWrite', as
   const path = join(root, 'transcript.jsonl');
   await writeFile(path, '');
   const facts = { title: 'First', cwd: '/shop', kind: /** @type {const} */ ('interactive') };
-  const agy = { list: async () => [{ id: 'one', path, size: 0, modifiedAt: 1, facts: { ...facts } }] };
+  const agy = { list: async () => [{ id: 'one', path, size: 0, modifiedAt: 1, facts: { ...facts } }], transcriptPath: () => path };
   const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0, agy });
   const first = await index.snapshot();
   assert.equal((await index.snapshot()).revision, first.revision);
