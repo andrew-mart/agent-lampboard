@@ -346,6 +346,20 @@ test('The history in the side panel follows the tabs as they close and as anothe
   assert.equal(page.title(), icons.title);
 });
 
+test('How long ago something was goes on with the minutes, nothing else changing: in the table, the history, the link to the conversation before', async (t) => {
+  const stock = session({ title: 'Count the stock', cwd: '/home/ann/site', minutesAgo: 10 });
+  const page = await openPage(t, { sessions: [checkout, stock], herdr: { shop: { tests: { session: checkout } }, site: { stock: { session: stock } } } }, { at: `#/${checkout.id}` });
+  await page.viewer.tab('tests', { session: session({ title: 'After /clear', cwd: '/home/ann/shop', minutesAgo: 0 }), status: 'idle' });
+  await page.press("The tab's conversations, and the tabs closed");
+  await page.press('Sum up the open tabs');
+  const told = () => ['.open-tabs-active', '.history-ago', '.tab-earlier-ago'].map((where) => page.texts(where).join(''));
+  const before = told();
+
+  await page.passes(60_000);
+
+  assert.deepEqual([before, told()], [['10m', '5m', '5m'], ['11m', '6m', '6m']]);
+});
+
 for (const { where, known, times } of [
   { where: 'Where herdr is', known: { sessions: [checkout], herdr }, times: 1 },
   { where: 'Without herdr', known: { sessions: [checkout] }, times: 0 },

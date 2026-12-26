@@ -84,12 +84,14 @@ export function createOpenTabs({ readEndings, readMemory, now, rowOf, open }, ov
     draw();
   };
 
+  /** How long ago a tab's agent was at work. @param {OpenTab} tab */
+  const agoOf = ({ activeAt }) => (activeAt === undefined ? '' : formatAgo(activeAt, now()));
   const draw = () => {
     if (told === undefined) return;
     const { endings, memory } = told;
     const { lit, sessions, seen } = given;
     const groups = openTabGroups(lit, { sessions: new Map(sessions.map((session) => [session.id, session])), endings, seen, now: now() });
-    const look = JSON.stringify([groups, memory === 'counting' ? memory : [...memory]]);
+    const look = JSON.stringify([groups, groups.map(({ tabs }) => tabs.map(agoOf)), memory === 'counting' ? memory : [...memory]]);
     if (look === drawn) return;
     drawn = look;
     const tabs = groups.flatMap((group) => group.tabs);
@@ -118,7 +120,7 @@ export function createOpenTabs({ readEndings, readMemory, now, rowOf, open }, ov
     const row = h('tr', { className: 'open-tabs-row' }, [
       h('td', { className: 'open-tabs-about' }, [target === undefined ? h('span', {}, about) : h('a', { attrs: { href: target } }, about)]),
       h('td', { className: 'open-tabs-folder', text: folder, title: folder }),
-      h('td', { className: 'open-tabs-active', text: activeAt === undefined ? '' : formatAgo(activeAt, now()), title: activeAt === undefined ? '' : formatMoment(new Date(activeAt)) }),
+      h('td', { className: 'open-tabs-active', text: agoOf(tab), title: activeAt === undefined ? '' : formatMoment(new Date(activeAt)) }),
       h('td', { className: 'open-tabs-memory', text: memory === 'counting' ? '…' : memoryOf([tab], memory) }),
     ]);
     row.addEventListener('click', (event) => {
