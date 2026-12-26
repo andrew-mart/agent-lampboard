@@ -22,7 +22,7 @@ import { createProjectView } from './project-view.js';
 import { createFileEditor } from './file-editor.js';
 import { createFileBlame } from './file-blame.js';
 import { wrapFileLines } from './file-wrap.js';
-import { fileLinkTarget, linkFileRefs, markFileLink } from './file-links.js';
+import { fileLinkTarget, linkFileRefs, linkRelativeRefs, markFileLink } from './file-links.js';
 import { onComputer } from './on-computer.js';
 import { icon } from './icons.js';
 import { createResizer, restoreWidth } from './resizer.js';
@@ -576,8 +576,6 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     imageUrl: (file) => `/api/file/image?path=${encodeURIComponent(file)}&load=${loads}`,
     assets: new URL('../vendor/file-views/', import.meta.url).href,
     fileLink: markFileLink,
-    // paths in the document's text open in the panel too
-    decorate: linkFileRefs,
     theme: () => {
       const chosen = document.documentElement.dataset.theme;
       return chosen === 'dark' || (chosen !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
@@ -609,9 +607,14 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   };
 
   // Text views replace the loading message in the next handler of the same promise.
-  /** @param {() => void} ready @returns {import('file-views').Host} */
-  const hostForLoad = (ready) => ({
+  /** @param {FileTarget} target @param {() => void} ready @returns {import('file-views').Host} */
+  const hostForLoad = (target, ready) => ({
     ...host,
+    // paths in the document's text open in the panel too: whole ones, and those from a folder it does not tell
+    decorate(doc) {
+      linkFileRefs(doc);
+      void linkRelativeRefs(doc, target.path).catch((error) => console.warn("A document's paths were not linked", error));
+    },
     text(file) {
       const pending = host.text(file);
       void pending.then((reply) => {
@@ -654,7 +657,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
           else body.scrollTop = restoreScroll;
         };
         body.scrollTop = 0;
-        shown = renderFile(body, target, { view: mode, scripts: pageScripts, frames }, hostForLoad(ready));
+        shown = renderFile(body, target, { view: mode, scripts: pageScripts, frames }, hostForLoad(target, ready));
         if (kind === 'image') body.querySelector('img')?.addEventListener('load', () => ready(), { once: true });
         void shown.document.then((docView) => {
           if (docView) ready(docView.scroll);

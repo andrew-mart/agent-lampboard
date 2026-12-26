@@ -1669,6 +1669,63 @@ test('filePanel_Should_GoBackThroughLinkedDocuments_When_FollowingLinksInsidePan
   );
 });
 
+// A path in a document from a folder the document does not tell — src/limits.ts:7 — is a link once the viewer finds its
+// file, asked once for them all, with the whole paths the document names; it opens the file at its line, the way back
+// kept. A path the viewer finds no file by stays text, as code in a block does
+test('A path in a document opens the file the viewer finds by it, at its line', async () => {
+  serveTexts({
+    'D:/papers/brief.md': '# Review\n\nThe code is in `D:/dev/shop`.\n\n`src/limits.ts:7`\n\n```ts\nread("src/clock.ts");\n```\n\nSee src/limits.ts and docs/gone.md, and/or ask.\n',
+    'D:/dev/shop/src/limits.ts': 'export const rate = 10;\n',
+  });
+  const texts = globalThis.fetch;
+  /** @type {unknown[]} */
+  const asked = [];
+  globalThis.fetch = async (address, init) => {
+    if (address !== '/api/paths/in-document') return texts(address, init);
+    asked.push(JSON.parse(String(init?.body)));
+    return Response.json({ files: [{ path: 'src/limits.ts', file: 'D:/dev/shop/src/limits.ts' }] });
+  };
+  const { panel, open } = filePanel();
+
+  open('D:/papers/brief.md');
+  await settled();
+  const links = [...panel.querySelectorAll('.panel-body a')].map((link) => [link.textContent, link.getAttribute('data-path'), link.getAttribute('data-line')]);
+  const prose = panel.querySelector('.panel-body .fv-markdown > p:last-child')?.textContent;
+  panel.querySelector('.panel-body a[data-line]')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  await settled();
+
+  assert.deepEqual(
+    { asked, links, prose, opened: ['.panel-name', '.panel-line', '.panel-back'].map((part) => panel.querySelector(part)?.textContent) },
+    {
+      asked: [{ document: 'D:/papers/brief.md', paths: ['src/limits.ts', 'docs/gone.md'], folders: ['D:/dev/shop'] }],
+      links: [
+        ['D:/dev/shop', 'D:/dev/shop', null],
+        ['src/limits.ts:7', 'D:/dev/shop/src/limits.ts', '7'],
+        ['src/limits.ts', 'D:/dev/shop/src/limits.ts', null],
+      ],
+      prose: 'See src/limits.ts and docs/gone.md, and/or ask.',
+      opened: ['limits.ts', 'line 7', '← brief.md'],
+    },
+  );
+});
+
+// A whole path through a folder with spaces is one link to its end once the viewer finds the file, though the words after
+// its first space look like a path from a folder not told
+test('A whole path with spaces in a document stays one link to its end', async () => {
+  const whole = 'D:/work/20261016 - checkout move/docs/catalog.md';
+  serveTexts({ 'D:/papers/brief.md': `See ${whole}, then ask.\n` });
+  const texts = globalThis.fetch;
+  globalThis.fetch = async (address, init) => {
+    if (address === '/api/paths/existing') return Response.json({ existing: [whole] });
+    return address === '/api/paths/in-document' ? Response.json({ files: [] }) : texts(address, init);
+  };
+
+  const panel = await openedAt('D:/papers/brief.md');
+  await settled();
+
+  assert.deepEqual([...panel.querySelectorAll('.panel-body a')].map((link) => [link.textContent, link.getAttribute('data-path')]), [[whole, whole]]);
+});
+
 // A link followed from a file opened from Branch changes or Project files unwinds to the file first, then to the list
 test('filePanel_Should_UnwindToOriginList_After_ReturningFromLinkedDocument', async () => {
   serveTexts({

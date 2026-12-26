@@ -1,7 +1,7 @@
 // @ts-check
 // File paths in rendered text → links that open the file in the right-hand panel.
-import { fileRefFromHref, findFileRefs, wholeFileRef } from '../model/file-ref.js';
-import { isRecord } from '../model/narrow.js';
+import { fileRefFromHref, findFileRefs, findRelativeRefs, maxDocumentPaths, wholeFileRef } from '../model/file-ref.js';
+import { isRecord, text } from '../model/narrow.js';
 import { h } from './dom.js';
 
 /**
@@ -26,14 +26,73 @@ export function linkFileRefs(root) {
     const whole = text === null || code.closest('pre, a') !== null ? undefined : wholeFileRef(text);
     if (whole !== undefined) code.replaceChildren(fileLink(whole, whole.text));
   }
+  const offered = textsToLink(root).flatMap((node) => linkText(node, findFileRefs(node.data)));
+  if (offered.length > 0) void linkWholeWhereFound(offered);
+}
+
+/**
+ * @param {DocumentFragment | HTMLElement} root
+ * @returns {Text[]} — the texts paths are linked in: out of code blocks and links
+ */
+function textsToLink(root) {
   const walker = document.createTreeWalker(root, window.NodeFilter.SHOW_TEXT);
   /** @type {Text[]} */
   const texts = [];
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
     if (node instanceof window.Text && node.parentElement?.closest('pre, a') === null) texts.push(node);
   }
-  const offered = texts.flatMap((node) => linkText(node));
-  if (offered.length > 0) void linkWholeWhereFound(offered);
+  return texts;
+}
+
+/**
+ * The paths in a document from a folder it does not tell — src/app.ts:12 — linked where the viewer finds the file, by
+ * where the document is and the whole paths in it, links already (linkFileRefs). Asked once for them all; one it finds
+ * no file by, or out of its reach, stays text.
+ * @param {HTMLElement} root — the document drawn
+ * @param {string} documentPath
+ */
+export async function linkRelativeRefs(root, documentPath) {
+  const paths = [...new Set(textsToLink(root).flatMap((node) => findRelativeRefs(node.data).map((ref) => ref.path)))].slice(0, maxDocumentPaths);
+  if (paths.length === 0) return;
+  const folders = [...new Set([...root.querySelectorAll('a.file-link')].flatMap((link) => fileLinkTarget(link)?.path ?? []))].slice(0, maxDocumentPaths);
+  const files = await filesNamed(documentPath, paths, folders);
+  // the texts as they are by now: a whole path through a folder with spaces may have taken words of theirs meanwhile
+  for (const node of textsToLink(root)) {
+    const found = findRelativeRefs(node.data).flatMap((ref) => {
+      const file = files.get(ref.path);
+      return file === undefined ? [] : [{ ...ref, path: file }];
+    });
+    linkText(node, found);
+  }
+}
+
+/**
+ * The files the viewer finds by the paths in a document (server/document-paths.js).
+ * @param {string} documentPath
+ * @param {readonly string[]} paths
+ * @param {readonly string[]} folders — the whole paths in the document
+ * @returns {Promise<ReadonlyMap<string, string>>} — by path; none out of the viewer's reach
+ */
+async function filesNamed(documentPath, paths, folders) {
+  const json = await askViewer('/api/paths/in-document', { document: documentPath, paths, folders });
+  const files = isRecord(json) && Array.isArray(json.files) ? json.files.filter(isRecord) : [];
+  return new Map(
+    files.flatMap((found) => {
+      const [path, file] = [text(found.path), text(found.file)];
+      return path === undefined || file === undefined ? [] : [/** @type {const} */ ([path, file])];
+    }),
+  );
+}
+
+/**
+ * What the viewer says of the paths found.
+ * @param {string} address
+ * @param {unknown} question
+ * @returns {Promise<unknown>} — none out of its reach
+ */
+async function askViewer(address, question) {
+  const response = await fetch(address, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify(question) }).catch(() => undefined);
+  return response?.ok === true ? response.json().catch(() => undefined) : undefined;
 }
 
 /**
@@ -43,8 +102,7 @@ export function linkFileRefs(root) {
  */
 async function linkWholeWhereFound(offered) {
   const paths = [...new Set(offered.map(({ longer }) => longer.path))];
-  const response = await fetch('/api/paths/existing', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ paths }) }).catch(() => undefined);
-  const json = response?.ok === true ? await response.json().catch(() => undefined) : undefined;
+  const json = await askViewer('/api/paths/existing', { paths });
   const existing = new Set(isRecord(json) && Array.isArray(json.existing) ? json.existing.filter((one) => typeof one === 'string') : []);
   for (const { link, longer } of offered) {
     const rest = longer.text.slice((link.textContent ?? '').length);
@@ -84,11 +142,11 @@ export function fileLink(target, label) {
 
 /**
  * @param {Text} node
+ * @param {readonly import('../model/file-ref.js').FileRef[]} refs — the paths in it to link
  * @returns {Offered[]} — its links to paths cut at a space, with the whole paths they may be
  */
-function linkText(node) {
+function linkText(node, refs) {
   const source = node.data;
-  const refs = findFileRefs(source);
   if (refs.length === 0) return [];
   /** @type {(Node | string)[]} */
   const parts = [];
