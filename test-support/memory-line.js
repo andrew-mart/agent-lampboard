@@ -129,18 +129,20 @@ export function createMemoryLine({ reply, onConnected, settled }) {
           }
         },
         /** @param {string} address @param {RequestInit} [init] */
-        async fetch(address, { method = 'GET', body } = {}) {
+        async fetch(address, { method = 'GET', body, headers: sent } = {}) {
           const { pathname, searchParams } = new URL(address, origin);
+          const isTaken = method === 'GET' || isFromThePage(new Headers(sent));
           /** @type {Asked} */
           const one = {
             request: `${method} ${pathname}`,
             query: Object.fromEntries(searchParams),
             body: body === undefined ? {} : JSON.parse(String(body)),
           };
-          if (isInReach) asked.push(one);
+          if (isInReach && isTaken) asked.push(one);
           await onItsWay();
           if (answeredInPlace !== undefined) return new Response('<!doctype html><title>Not the viewer</title>', { status: answeredInPlace });
           if (!isInReach) throw new TypeError('Failed to fetch');
+          if (!isTaken) return new Response('Forbidden: request did not come from the viewer page', { status: 403 });
           const { answer, status } = given.get(one.request) ?? { answer: reply(one), status: 200 };
           await letThrough(one.request);
           if (page !== pages) return new Promise(() => undefined);
@@ -163,7 +165,7 @@ export function createMemoryLine({ reply, onConnected, settled }) {
 
     /** What a test does with the line. */
     byTest: {
-      /** What the page asked so far, in order. @param {string} request — "GET /api/sessions" */
+      /** What the page asked so far, in order, and the viewer took. @param {string} request — "GET /api/sessions" */
       asked: (request) => asked.filter((one) => one.request === request),
       /** The streams the page has open to it, by their paths. */
       streams: () => [...streams].filter((stream) => stream.readyState === 1).map((stream) => stream.url.pathname),
@@ -224,4 +226,9 @@ export function createMemoryLine({ reply, onConnected, settled }) {
       },
     },
   };
+}
+
+/** Whether a write comes from a page of the viewer's own: it takes no other (server/app.js: handleWrite). @param {Headers} headers */
+function isFromThePage(headers) {
+  return headers.get('X-Viewer') === '1' && headers.get('Content-Type')?.startsWith('application/json') === true;
 }
