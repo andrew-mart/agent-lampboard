@@ -141,7 +141,8 @@ async function focused(terminal, refusal, command) {
 
 /**
  * What the session's column shows. A question Codex asked while it works waits in its queue: the page gets it once
- * Shift+Left has opened it.
+ * Shift+Left has opened it — where the keys go to this column. They are not brought over for that: the page looks every few
+ * seconds, and someone may be typing in the other one.
  * @param {CodexTerminal} terminal
  * @param {string | undefined} screen
  * @param {boolean} working — as herdr tells of the pane
@@ -154,6 +155,9 @@ function seenOn(terminal, screen, working) {
   return {
     ...seen,
     async openQuestion() {
+      // looked at afresh: a command may have gone before
+      const now = await terminal.columns();
+      if (now?.focus !== terminal.column || !showsQueuedQuestion(now[terminal.column] ?? '')) return seen;
       if (!(await terminal.keys('shift+left'))) return seen;
       const opened = (await settleOn(terminal, (after) => codexDialog(after) !== undefined, briefLooks)) ?? (await terminal.read());
       return opened === undefined ? seen : seenOn(terminal, opened, working);

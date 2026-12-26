@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
+import { dialogPrint } from '../public/model/dialog.js';
 
 const thread = '01a292aa-45b0-73c3-a69b-ba3e41adc40a';
 const side = '01a292ae-3e02-7252-9e03-e31e82094a06';
@@ -13,11 +14,13 @@ const win32Toggle = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
  * A fake herdr whose pane shows Codex with a side conversation open beside the thread: two boxes, the keys going to the
  * one Codex draws between rules — Ctrl+/ moves them — what is typed into it and Enter sending it. /btw sent in the
  * thread opens one, the keys going to it; Ctrl+C in it asks whether to archive it, → and Enter archive it.
- * @param {{ focus: 'main' | 'side', toggle: 'keys' | 'win32', sideWorking?: boolean, open?: boolean }} start — open: the
- *   side conversation is open, unless told
+ * @param {{ focus: 'main' | 'side', toggle: 'keys' | 'win32', sideWorking?: boolean, open?: boolean, question?: boolean }} start —
+ *   open: the side conversation is open, unless told; question: one waits in the thread's queue, shown while the keys go
+ *   there and opened by Shift+Left
  */
-function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst = true }) {
+function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst = true, question = false }) {
   let focus = first;
+  let asking = false;
   let open = openFirst;
   /** @type {'none' | 'asked' | 'archive'} */
   let archiving = 'none';
@@ -29,6 +32,8 @@ function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst
   const toggles = [];
   /** Esc pressed, with the box the keys went to. @type {string[]} */
   const stops = [];
+  /** Shift+Left where it opens nothing. @type {string[]} */
+  const strays = [];
   /** @param {'main' | 'side'} column */
   const boxLines = (column) => {
     const typed = boxes[column];
@@ -39,9 +44,10 @@ function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst
   const screen = () => {
     if (!open) return ['› Name the vegetable', '', '• Tomatoes', '  Worked for 4s', '', ...boxLines('main'), '  D:\\dev\\garden · GPT-6-Luna low'].join('\n');
     if (archiving !== 'none') return [' Answer tomato colour ×', '', ' This will remove it from Side chats. Archive “Answer tomato colour”?', '', '  Cancel    Archive', ' ←/→ choose · Enter confirm · Esc cancel'].map((line, at) => `${(at === 1 ? '› Name the vegetable' : '').padEnd(40)}│${line}`).join('\n');
-    const main = ['› Name the vegetable', '', '• Tomatoes', '  Worked for 4s', '', ...boxLines('main'), '  D:\\dev\\garden · GPT-6-Luna low'];
+    const waiting = question && focus === 'main' ? ['• Queued follow-up inputs', '  ? 1 question', '  shift+← to answer'] : [];
+    const main = asking ? ['Which bed?', '', '› 1. The sunny one', '  2. The other', '', 'enter submit · esc skip'] : ['› Name the vegetable', '', '• Tomatoes', '  Worked for 4s', '', ...waiting, ...boxLines('main'), '  D:\\dev\\garden · GPT-6-Luna low'];
     const right = [' Answer tomato colour ×      +  ›', '', '› What colour is a ripe tomato?', '• Red', sideWorking ? 'Working (2s • esc to interrupt)' : '  Worked for 5s', ...boxLines('side'), focus === 'side' ? '  Side from main thread · ctrl+/ to switch · ctrl+c to archive' : ''];
-    return main.map((line, at) => `${line.padEnd(40)}│${right[at] ?? ''}`).join('\n');
+    return Array.from({ length: Math.max(main.length, right.length) }, (_, at) => `${(main[at] ?? '').padEnd(40)}│${right[at] ?? ''}`).join('\n');
   };
   /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
   const run = async (args) => {
@@ -58,6 +64,10 @@ function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst
       focus = focus === 'main' ? 'side' : 'main';
     }
     if (command === 'send-keys' && keys.includes('esc')) stops.push(`esc@${focus}`);
+    if (command === 'send-keys' && keys.includes('shift+left')) {
+      if (question && focus === 'main') asking = true;
+      else strays.push(`shift+left@${focus}`);
+    }
     if (command === 'send-keys' && keys.includes('ctrl+u')) boxes[focus] = '';
     if (command === 'send-keys' && keys.includes('ctrl+c') && open && focus === 'side') archiving = 'asked';
     if (command === 'send-keys' && keys.includes('right') && archiving === 'asked') archiving = 'archive';
@@ -80,7 +90,7 @@ function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst
     }
     return { ok: true, json: { result: { type: 'ok' } }, text: '' };
   };
-  return { run, sent, toggles, boxes, stops, isOpen: () => open };
+  return { run, sent, toggles, boxes, stops, strays, isOpen: () => open };
 }
 
 /**
@@ -202,6 +212,68 @@ test('liveState_Should_TellSideConversationAndThreadEachByItsOwnColumn', async (
     { status: 'idle', dialog: undefined },
   ]);
   assert.deepEqual(terminal.toggles, []);
+});
+
+// The page asks about a session every few seconds. A question waiting in the thread's queue is opened for it only while the
+// keys go to the thread: brought over from the side conversation, they would be taken from someone typing there. Nor once
+// someone moved them over in the terminal right after the page's look: Shift+Left would go there
+test('liveState_Should_OpenTheThreadsQueuedQuestion_OnlyWhileTheKeysGoToTheThread', async () => {
+  const options = async (/** @type {ReturnType<typeof splitCodex>} */ terminal) => {
+    const live = await composerOf(terminal, 'keys').liveState(thread);
+    return live.state === 'live' ? live.dialog?.options.map((option) => option.label) : undefined;
+  };
+  const there = splitCodex({ focus: 'main', toggle: 'keys', question: true });
+  const elsewhere = splitCodex({ focus: 'side', toggle: 'keys', question: true });
+  const leaving = splitCodex({ focus: 'main', toggle: 'keys', question: true });
+  /** @type {typeof leaving.run} */
+  const thenMoved = async (args) => {
+    const reply = await leaving.run(args);
+    if (args[1] === 'read' && leaving.toggles.length === 0) await leaving.run(['pane', 'send-keys', 'w4:p1', 'ctrl+/']);
+    return reply;
+  };
+
+  assert.deepEqual(
+    { there: await options(there), elsewhere: await options(elsewhere), leaving: await options({ ...leaving, run: thenMoved }), toggles: [...there.toggles, ...elsewhere.toggles], strays: [...there.strays, ...elsewhere.strays, ...leaving.strays] },
+    { there: ['The sunny one', 'The other'], elsewhere: undefined, leaving: undefined, toggles: [], strays: [] },
+  );
+});
+
+// Nor while a prompt goes to the side conversation: Shift+Left would come between its keys. The page asks about the thread
+// as the sending looks at the pane for the first time
+test('liveState_Should_KeepOutOfThePromptForTheOtherSession', async () => {
+  const terminal = splitCodex({ focus: 'main', toggle: 'keys', question: true });
+  /** @type {Promise<unknown> | undefined} */
+  let poll;
+  const composer = composerOf({
+    ...terminal,
+    run: async (args) => {
+      if (args[1] === 'read' && poll === undefined) {
+        poll = Promise.resolve();
+        poll = composer.liveState(thread);
+      }
+      // the poll's key, were it pressed, would come in once the keys have moved
+      await new Promise((resolve) => setTimeout(resolve, args.includes('shift+left') ? 100 : args.includes('ctrl+/') ? 50 : 1));
+      return terminal.run(args);
+    },
+  }, 'keys');
+
+  const outcome = await composer.send(side, 'And an unripe one?');
+  await poll;
+
+  assert.deepEqual({ outcome, sent: terminal.sent, toggles: terminal.toggles, strays: terminal.strays }, { outcome: { ok: true, pane: 'w4:p1' }, sent: { main: [], side: ['And an unripe one?'] }, toggles: ['ctrl+/'], strays: [] });
+});
+
+// An answer goes to the thread that asks, though the keys are at its side conversation: a draft there is not sent for it
+test('answer_Should_GoToTheThreadThatAsks_ThoughTheKeysAreAtItsSideConversation', async () => {
+  const terminal = splitCodex({ focus: 'main', toggle: 'keys', question: true });
+  const composer = composerOf(terminal, 'keys');
+  const live = await composer.liveState(thread);
+  await terminal.run(['pane', 'send-keys', 'w4:p1', 'ctrl+/']);
+  terminal.boxes.side = 'Half a thought';
+
+  const outcome = await composer.answer(thread, [{ key: 'enter' }], live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : '', async () => []);
+
+  assert.deepEqual({ outcome, side: { box: terminal.boxes.side, sent: terminal.sent.side } }, { outcome: { ok: true }, side: { box: 'Half a thought', sent: [] } });
 });
 
 // /btw from the page opens a side conversation as Codex's own does — typed in the thread's box — and the page is told
