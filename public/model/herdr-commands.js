@@ -116,6 +116,7 @@ const command = (readers, reply, refusal) => ({
       if (part instanceof Unread) return { refusal: part.words ?? refusal ?? `Bad ${name}` };
       parts[name] = part;
     }
+    // each part is what its own reader gave: that is lost to the type checker in a loop over their names
     return { parts: /** @type {PartsRead<Readers>} */ (parts) };
   },
   reply,
@@ -184,6 +185,7 @@ const commands = {
 /** @typedef {<Name extends CommandName>(name: Name, parts: PartsOf<Name>) => Promise<ReplyOf<Name>>} CarryOut */
 /** @typedef {{ [Name in CommandName]: (parts: PartsOf<Name>) => Promise<ReplyOf<Name>> }} HerdrCommands — what does each */
 
+// Object.keys gives them as any strings; they are the names of the commands above
 export const commandNames = /** @type {readonly CommandName[]} */ (Object.keys(commands));
 
 /**
