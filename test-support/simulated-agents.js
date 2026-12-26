@@ -441,6 +441,11 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   };
   /** @param {string} key @param {'thread' | 'side'} which */
   const pressInBox = (key, which) => {
+    // a file or a skill named last has a list open over the box, which takes the key: the one named goes in
+    if ((key === 'enter' || key === 'tab') && /(?:^|\s)[@$]\S+$/.test(boxes[which])) {
+      boxes[which] = `${boxes[which].replace(/@(\S+)$/, '$1')} `;
+      return;
+    }
     if (key === 'enter' && boxes[which].startsWith('/btw ')) [sideOpen, focus] = [true, 'side'];
     if (key === 'tab' && boxes[which] !== '') queue.push(boxes[which]);
     if (key === 'enter' || key === 'tab' || key === 'ctrl+u') boxes[which] = '';

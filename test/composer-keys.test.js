@@ -287,7 +287,7 @@ for (const agent of agents) {
 // A box has a few lines in view: a prompt with more scrolls in it, and shows its end, a few letters where its lines are short.
 // Claude Code marks none of its lines then, nor is a question it quotes one that is asked; Codex has an ↑ at the edge, no letter
 // of the prompt. A shell command has its ! in the mark's place. A numbered list in Codex's box looks as its lists to pick from
-// do, but for the rules around the box
+// do, but for the rules around the box; and a file or a skill named last opens a list there that takes the key that sends
 const quoting = [...Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`), 'It asked me this:', '────────', 'Which bed?', '❯ 1. The sunny one', '  2. The other', 'Enter to select · Esc to cancel'].join('\n');
 const shortLines = ['To buy now', 'tea', 'oil', 'rye', 'jam', 'ham', 'nut', 'egg', 'fig', 'yam', 'pea'].join('\n');
 /** @type {readonly [Agent, what: string, prompt: string][]} */
@@ -298,6 +298,8 @@ const drawnInPart = [
   ['Codex', 'taller than its box', Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n')],
   ['Codex', 'of short lines, taller than its box', shortLines],
   ['Codex', 'that is a numbered list', '1. Water the beds\n2. Weed them'],
+  ['Codex', 'that ends in a file', 'look at @garden.md'],
+  ['Codex', 'that is a skill', '$review-notes'],
 ];
 for (const [agent, what, prompt] of drawnInPart) {
   test(`${agent}: a prompt ${what} is sent`, async () => {

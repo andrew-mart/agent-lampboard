@@ -62,9 +62,9 @@ export function createCodexPrompts() {
       const screen = (await settleOn(terminal, (now) => codexInputBox(now) !== undefined && !showsCodexStartup(now))) ?? (await terminal.read());
       const held = draftIn(screen, terminal.column);
       if (!held.ok) return held;
-      // A trailing skill opens the suggestion list, which takes Enter or Tab for insertion.
+      // A trailing skill, or file, opens the suggestion list, which takes Enter or Tab for insertion.
       // End the token before pressing the submit key. Only the terminal needs this space.
-      const draft = /(?:^|\s)\$[a-z0-9_-]+(?::[a-z0-9_-]+)*$/i.test(prompt) ? `${prompt} ` : prompt;
+      const draft = /(?:^|\s)(?:\$[a-z0-9_-]+(?::[a-z0-9_-]+)*|@\S*)$/i.test(prompt) ? `${prompt} ` : prompt;
       const rest = remainder(session, terminal, held.text, draft);
       if (rest === undefined) return { ok: false, error: 'box-not-empty' };
       if (rest !== '') {
