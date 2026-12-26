@@ -374,6 +374,22 @@ test('feedHub_Should_TellWhatChanged_AndThatAllMayHave_OnceTheStreamIsOpenedAgai
   assert.deepEqual({ streams: page.sources.length, heard, heardByAway }, { streams: 1, heard: [['seen', 'herdr'], 'all'], heardByAway: [['seen', 'herdr']] });
 });
 
+// A stream that opens at the first try is no news: the page has asked for everything itself. One that opens after it
+// failed is: the page was opened out of reach, and learns that the viewer is back
+test('The first stream of a page is news once it opens after a failure, and not at the first try', () => {
+  /** What a page hears of its first stream as these come of it. @param {readonly string[]} events */
+  const heardOf = (...events) => {
+    const page = hubOf();
+    /** @type {(readonly string[] | 'all')[]} */
+    const heard = [];
+    page.hub.onChanged((topics) => void heard.push(topics));
+    for (const event of events) page.sources[0]?.emit(event);
+    return heard;
+  };
+
+  assert.deepEqual([heardOf('open'), heardOf('error', 'error', 'open')], [[], ['all']]);
+});
+
 // While the page holds them — a feed swiped to the tab beside, not to stand still meanwhile — what the feeds are told
 // waits, each in its order, and is told once let go; let go twice, nothing is told twice
 test('feedHub_Should_HoldWhatTheFeedsAreTold_WhileHeld_AndTellItInOrderOnceLetGo', async () => {

@@ -56,8 +56,11 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
   /** Those told what changed of what the page shows (server/changes.js). */
   /** @type {((topics: readonly string[] | 'all', observed?: string) => void)[]} */
   const changeListeners = [];
-  /** Whether the page's stream has opened before: opened again, what changed meanwhile went unheard. */
-  let openedBefore = false;
+  /**
+   * Whether it is news to the page that its stream opens: it was open before, and what changed meanwhile went unheard, or it
+   * failed to open, the viewer out of reach. At the first try it is none: the page has just asked for everything itself.
+   */
+  let isNews = false;
   // A watch reply can arrive after a replacement or a native reconnect of the same EventSource.
   let generation = 0;
   let interrupted = false;
@@ -126,8 +129,8 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
       heardAt = now();
       const active = activeFeed();
       if (active !== undefined) ask(active);
-      if (openedBefore) for (const listener of changeListeners) listener('all');
-      openedBefore = true;
+      if (isNews) for (const listener of changeListeners) listener('all');
+      isNews = true;
       for (const name of feeds.keys()) if (name !== active) ask(name);
     });
     listen('changed', (message) => {
@@ -144,6 +147,7 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     });
     listen('error', () => {
       interrupted = true;
+      isNews = true;
       for (const name of feeds.keys()) tell(name, 'error', null);
     });
     for (const event of feedEvents) {
@@ -205,7 +209,8 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     },
     /**
      * What changed of what the page shows — herdr's tabs, the answers seen, the sessions — as the viewer tells it over
-     * the page's stream, opened for it with no feed followed: their names; or, the stream opened again, that all may have.
+     * the page's stream, opened for it with no feed followed: their names; or, the stream opened again or after it failed
+     * to, that all may have.
      * @param {(topics: readonly string[] | 'all', observed?: string) => void} listener
      * @returns {() => void} — stops it hearing: its session put away
      */

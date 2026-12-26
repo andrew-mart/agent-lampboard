@@ -58,6 +58,17 @@ test('Out of reach of the viewer the page says so and marks the sessions it has 
   assert.deepEqual(page.list(), [icons.title, checkout.title]);
 });
 
+test('Opened out of reach of the viewer, the page is in reach again as soon as the viewer is', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+  await page.viewer.leaves();
+  await page.reload();
+  const away = page.texts('.offline-notice');
+
+  await page.viewer.comesBack();
+
+  assert.deepEqual([away, page.texts('.offline-notice')], [['Offline · reading saved copies'], []]);
+});
+
 test('A session a program drives is listed only once asked for', async (t) => {
   const driven = session({ title: 'Nightly triage', cwd: '/home/ann/shop', minutesAgo: 1, kind: 'sdk' });
   const page = await openPage(t, { sessions: [checkout, driven] });

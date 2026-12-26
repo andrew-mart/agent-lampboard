@@ -56,7 +56,6 @@ test('What waits for a session goes with another one open, the page opened anew 
   await page.reload();
 
   await page.viewer.comesBack();
-  await page.passes(60_000);
 
   assert.deepEqual([page.title(), sent(page)], [icons.title, [[checkout.id, 'Run the tests']]]);
 });
