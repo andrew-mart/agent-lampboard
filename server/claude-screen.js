@@ -13,6 +13,8 @@ const linesOutOfView = /[↑↓] \d+ more/;
 const dialogKeys = /\benter to \w+|\besc to (?:cancel|close|go back)\b/i;
 /** The lines those take at most, in a narrow terminal. */
 const footerLines = 3;
+/** Lines run together: in a narrow terminal those keys break between two of their words. @param {readonly string[]} lines */
+const joined = (lines) => lines.map((line) => line.trim()).join(' ');
 /** Under the view of the whole conversation, Ctrl+O's, that takes the box's place. */
 const transcriptFooter = /^\s*Showing detailed transcript\b/;
 
@@ -53,7 +55,7 @@ function boxOn(screen) {
   if (top === undefined || bottom === undefined) return undefined;
   const [first = '', ...rest] = lines.slice(top + 1, bottom).map((line) => line.trim());
   const isCutAbove = linesOutOfView.test(lines[top] ?? '');
-  const isDialog = lines.slice(bottom + 1).some((line) => dialogKeys.test(line));
+  const isDialog = dialogKeys.test(joined(lines.slice(bottom + 1)));
   const isBox = first.startsWith('❯') || (!isDialog && (isCutAbove || /^!(?:\s|$)/.test(first)));
   if (!isBox) return undefined;
   const text = [first.replace(/^❯/, ''), ...rest].join(' ').trim();
@@ -65,7 +67,7 @@ function boxOn(screen) {
  * @param {string} screen
  */
 export function endsInDialogKeys(screen) {
-  return screen.trimEnd().split('\n').slice(-footerLines).some((line) => dialogKeys.test(line));
+  return dialogKeys.test(joined(screen.trimEnd().split('\n').slice(-footerLines)));
 }
 
 /** Whether the screen shows the transcript in the box's place. @param {string} screen */

@@ -31,6 +31,13 @@ const backOnly = /^\s*Esc to go back\s*$/i;
 const edgeSlack = 20;
 
 /**
+ * A line with the one under it: in a narrow terminal the keys told under a dialog break between two of their words.
+ * @param {readonly string[]} lines
+ * @param {number} at
+ */
+const withNext = (lines, at) => `${(lines[at] ?? '').trimEnd()} ${(lines[at + 1] ?? '').trim()}`;
+
+/**
  * @param {string} screen
  * @returns {import('../public/model/dialog.js').Dialog | undefined}
  */
@@ -69,7 +76,7 @@ export function choiceDialog(screen) {
     // a line far in is the previews' column — their frame, the note on notes — not a description
     else if (onward === undefined && !ruled && indentOf(line) < previewColumn) options[options.length - 1] = { ...last, detail: last.detail === undefined ? text : `${last.detail} ${text}` };
   }
-  return options.length === 0 ? undefined : { lines: head, options, tabs: head.some((text) => questionTabs.test(text)), previews: frames.length > 0 || head[0] === 'Switch model?', ...(goesOn === undefined ? {} : { goesOn }), ...goingBack(lines[footer]) };
+  return options.length === 0 ? undefined : { lines: head, options, tabs: head.some((text) => questionTabs.test(text)), previews: frames.length > 0 || head[0] === 'Switch model?', ...(goesOn === undefined ? {} : { goesOn }), ...goingBack(withNext(lines, footer)) };
 }
 
 /**
@@ -146,7 +153,7 @@ function modelDialog(screen) {
  */
 function cursorList(screen) {
   const lines = screen.split('\n');
-  const footer = lines.findLastIndex((line) => listFooter.test(line));
+  const footer = lines.findLastIndex((_, at) => listFooter.test(withNext(lines, at)));
   const top = lines.findLastIndex((line, at) => at < footer && rule.test(line));
   const body = lines.slice(top + 1, footer);
   const cursor = body.flatMap((line) => {
@@ -164,7 +171,7 @@ function cursorList(screen) {
     return { key: '', label, detail: rest.length === 0 ? undefined : rest.join(' '), checked: undefined, current: cursorRow.test(line) };
   });
   const head = body.slice(0, first).filter((line) => line.trim() !== '' && indentOf(line) < cursor.column).map((line) => line.trim());
-  return { lines: head, options, tabs: false, previews: true, ...goingBack(lines[footer]) };
+  return { lines: head, options, tabs: false, previews: true, ...goingBack(withNext(lines, footer)) };
 }
 
 /**
@@ -203,11 +210,11 @@ function unbroken(lines, width) {
 }
 
 /**
- * @param {string | undefined} footer
+ * @param {string} footer
  * @returns {{ goesBack?: true }} — goesBack: Esc goes back to the screen before
  */
 function goingBack(footer) {
-  return footer !== undefined && escBack.test(footer) ? { goesBack: true } : {};
+  return escBack.test(footer) ? { goesBack: true } : {};
 }
 
 /**
@@ -216,7 +223,7 @@ function goingBack(footer) {
  * @returns {number} — the line after the dialog; -1 when the screen ends in no dialog
  */
 function endOf(lines) {
-  const footer = lines.findLastIndex((line) => footerLine.test(line));
+  const footer = lines.findLastIndex((_, at) => footerLine.test(withNext(lines, at)));
   if (footer >= 0) return footer;
   const last = lines.findLastIndex((line) => line.trim() !== '');
   return last >= 0 && optionLine.test(lines[last] ?? '') ? last + 1 : -1;
