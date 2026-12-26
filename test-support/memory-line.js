@@ -1,9 +1,12 @@
 // The line between a page under test and its viewer in memory (memory-viewer.js), as a browser gives it to the page: its
 // requests and its streams. A test holds answers back, as a slow link does, gives others in their place, or takes the
-// viewer out of the page's reach.
+// viewer out of the page's reach. A request the viewer does not know, or cannot read, is a slip of the page's: its test
+// fails of it (page.js).
 import { createHash } from 'node:crypto';
 
 const origin = 'http://localhost/';
+/** Where the page's files are here: its modules, run in Node, ask for one by this address, not by the viewer's. */
+const pageFolder = new URL('../public/', import.meta.url);
 /** An answer is this many turns of the event loop on its way at most. */
 const turnsAtMost = 8;
 /** How often the viewer says over a stream that it is there, with nothing else to tell (server/app.js: eventStream). */
@@ -12,9 +15,11 @@ export const pingEveryMs = 15_000;
 /**
  * @typedef {{ request: string, query: Readonly<Record<string, string>>, body: Readonly<Record<string, unknown>> }} Asked — what
  *   the page asked the viewer; request: its method and path, "GET /api/sessions"
+ * @typedef {(asked: Asked) => unknown} Reply — what the viewer answers: JSON or a refusal; nothing where it cannot read
+ *   what it is asked, which the server refuses in plain words (server/app.js)
  */
 
-/** What comes for a request: JSON — none where the viewer has no answer to it — and the status it comes with. */
+/** What comes for a request: JSON, or plain words where there is none, and the status it comes with. */
 class Answer {
   /** @param {unknown} json @param {number} [status] */
   constructor(json, status = 200) {
@@ -23,8 +28,24 @@ class Answer {
   }
 }
 
-/** A refusal the viewer explains, with the status the server gives it. @param {string} error @param {number} status */
+/**
+ * A refusal with the status the server gives it.
+ * @param {string | undefined} error — the reason, none where the server tells none @param {number} status
+ */
 export const refusal = (error, status) => new Answer({ ok: false, error }, status);
+/** Nothing there of what the page named: said in plain words. */
+export const notFound = new Answer(undefined, 404);
+
+const sessionId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * A reply about a session: asked of none, it cannot be given.
+ * @param {(session: string, asked: Asked) => unknown} reply
+ * @returns {Reply}
+ */
+export const ofSession = (reply) => (asked) => {
+  const session = asked.query.session ?? asked.body.session;
+  return typeof session === 'string' && sessionId.test(session) ? reply(session, asked) : undefined;
+};
 
 /** A stream from the viewer, as a browser's EventSource. */
 export class Stream {
@@ -74,14 +95,20 @@ export class Stream {
 }
 
 /**
- * @param {{ reply: (asked: Asked) => unknown, onConnected: (stream: Stream) => void, settled: () => Promise<void>, order: string }} parts —
- *   reply: what the viewer answers: JSON, a refusal, or none where it has nothing at the address or cannot read what it is
- *   told; onConnected: a stream of the page's just opened; settled: once the page has done with what it was told; order: a
- *   name for the order the answers come in, the same for the same name
+ * @param {{
+ *   replies: Readonly<Record<string, Reply>>,
+ *   streams: Readonly<Record<string, (stream: Stream) => void>>,
+ *   settled: () => Promise<void>,
+ *   order: string,
+ * }} viewer — replies: by the request, all that the viewer answers; streams: by the path, what each starts with; settled:
+ *   once the page has done with what it was told; order: a name for the order the answers come in, the same for the same
+ *   name
  */
-export function createMemoryLine({ reply, onConnected, settled, order }) {
+export function createMemoryLine({ replies, streams: starts, settled, order }) {
   /** @type {Asked[]} */
   const asked = [];
+  /** What is wrong with what the page asked, each once. @type {Set<string>} */
+  const slips = new Set();
   /** The answers a test gives in place of the viewer's, by the request. @type {Map<string, Answer>} */
   const given = new Map();
   /**
@@ -129,18 +156,45 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
     holding.left -= 1;
     await holding.released;
   };
+  /** The viewer's own answer. @param {Asked} one */
+  const ownAnswerTo = (one) => {
+    const { request, query, body } = one;
+    const reply = replies[request];
+    if (reply === undefined) {
+      slips.add(`It asked for ${request}, which the viewer in memory does not answer`);
+      return new Answer(undefined, 404);
+    }
+    const told = reply(one);
+    if (told instanceof Answer) return told;
+    if (told === undefined) slips.add(`It asked for ${request} in a way the viewer cannot read: ${JSON.stringify({ ...query, ...body })}`);
+    return new Answer(told, told === undefined ? 400 : 200);
+  };
   /** @param {Asked} one */
   const answerTo = (one) => {
-    const told = given.get(one.request) ?? reply(one);
-    return told instanceof Answer ? told : new Answer(told);
+    const instead = given.get(one.request);
+    // an order a test answers is not carried out; a question is put to the viewer all the same, for it to be read
+    const own = instead === undefined || one.request.startsWith('GET ') ? ownAnswerTo(one) : instead;
+    return instead ?? own;
   };
   /** @param {Stream} stream */
   const connect = (stream) => {
+    const { pathname, searchParams } = stream.url;
+    const start = starts[pathname];
     if (answeredInPlace !== undefined) return stream.refused();
     if (!isInReach) return stream.lost();
-    if (stream.readyState === 0) asked.push({ request: `GET ${stream.url.pathname}`, query: Object.fromEntries(stream.url.searchParams), body: {} });
+    if (start === undefined) {
+      slips.add(`It asked for GET ${pathname}, a stream the viewer in memory does not have`);
+      return stream.refused();
+    }
+    if (stream.readyState === 0) asked.push({ request: `GET ${pathname}`, query: Object.fromEntries(searchParams), body: {} });
     stream.connected();
-    if (stream.readyState === 1) onConnected(stream);
+    if (stream.readyState === 1) start(stream);
+  };
+  /** A request as a test names it: nothing would ever come of one the viewer does not answer. @param {string} request */
+  const named = (request) => {
+    const [method, path = ''] = request.split(' ');
+    if (request in replies || (method === 'GET' && path in starts)) return request;
+    throw new Error(`The viewer in memory does not answer ${request}`);
   };
   const disconnect = () => {
     pages += 1;
@@ -159,19 +213,22 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
       const page = pages;
       /** @param {string} address @param {RequestInit} init @returns {Promise<Response>} */
       const ask = async (address, { method = 'GET', body, headers }) => {
-        const { pathname, searchParams } = new URL(address, origin);
+        const url = new URL(address, origin);
         const isTaken = method === 'GET' || isFromThePage(new Headers(headers));
         /** @type {Asked} */
         const one = {
-          request: `${method} ${pathname}`,
-          query: Object.fromEntries(searchParams),
+          request: `${method} ${pathOf(url)}`,
+          query: Object.fromEntries(url.searchParams),
           body: body === undefined ? {} : JSON.parse(String(body)),
         };
         if (isInReach && isTaken) asked.push(one);
         await onItsWay();
         if (answeredInPlace !== undefined) return new Response('<!doctype html><title>Not the viewer</title>', { status: answeredInPlace });
         if (!isInReach) throw new TypeError('Failed to fetch');
-        if (!isTaken) return new Response('Forbidden: request did not come from the viewer page', { status: 403 });
+        if (!isTaken) {
+          slips.add(`It asked for ${one.request} without saying that it is the page of the viewer`);
+          return new Response('Forbidden: request did not come from the viewer page', { status: 403 });
+        }
         const ofViewer = { 'X-Viewer-Build': build };
         if (one.request === 'GET /') return new Response(html, { headers: ofViewer });
         const { json, status } = answerTo(one);
@@ -179,7 +236,7 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
         await onItsWay(turnsOf(one.request));
         if (page !== pages) return new Promise(() => undefined);
         if (!isInReach) throw new TypeError('Failed to fetch');
-        return json === undefined ? new Response('Not found', { status: 404, headers: ofViewer }) : Response.json(json, { status, headers: ofViewer });
+        return json === undefined ? new Response('Refused', { status, headers: ofViewer }) : Response.json(json, { status, headers: ofViewer });
       };
       return {
         EventSource: class extends Stream {
@@ -196,6 +253,9 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
     },
     /** The page is gone: its streams are closed, nothing it asked for is answered any more. */
     disconnect,
+    slips,
+    /** The requests the viewer answers. */
+    requests: Object.keys(replies),
     /** Whether an answer is on its way, one held back aside. */
     isAnswering: () => answersOnTheirWay > 0,
     /** A word over every stream that is open: the page tells by it a stream gone from a quiet one. */
@@ -212,14 +272,14 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
     /** What a test does with the line. */
     byTest: {
       /** What the page asked so far, in order, and the viewer took, its streams too. @param {string} request — "GET /api/sessions" */
-      asked: (request) => asked.filter((one) => one.request === request),
+      asked: (request) => asked.filter((one) => one.request === named(request)),
       /** The streams the page has open to it, by their paths. */
       streams: () => [...streams].filter((stream) => stream.readyState === 1).map((stream) => stream.url.pathname),
       /**
        * A request answered so from now on, whatever the viewer knows.
-       * @param {string} request @param {unknown} answer @param {{ status?: number }} [how]
+       * @param {string} request @param {unknown} answer — none: in plain words @param {{ status?: number }} [how]
        */
-      answers: (request, answer, { status = 200 } = {}) => void given.set(request, new Answer(answer, status)),
+      answers: (request, answer, { status = 200 } = {}) => void given.set(named(request), new Answer(answer, status)),
       /**
        * The answers to a request held back from now on, as over a slow link: each tells what was so as it was asked.
        * @param {string} request @param {{ times?: number }} [how] - times: so many of them, those after coming at once
@@ -231,7 +291,7 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
         const released = new Promise((resolve) => {
           letGo = resolve;
         });
-        held.set(request, { released, letGo, left: times });
+        held.set(named(request), { released, letGo, left: times });
       },
       /** The answers held back come, and those after them at once. @param {string} request */
       async release(request) {
@@ -277,6 +337,11 @@ export function createMemoryLine({ reply, onConnected, settled, order }) {
 /** Whether a write comes from a page of the viewer's own: it takes no other (server/app.js: handleWrite). @param {Headers} headers */
 function isFromThePage(headers) {
   return headers.get('X-Viewer') === '1' && headers.get('Content-Type')?.startsWith('application/json') === true;
+}
+
+/** Where at the viewer an address of the page's is. @param {URL} address */
+function pathOf({ href, pathname }) {
+  return href.startsWith(pageFolder.href) ? pathname.slice(pageFolder.pathname.length - 1) : pathname;
 }
 
 /**

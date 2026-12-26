@@ -1,13 +1,17 @@
 // The whole page under test: public/index.html in jsdom and public/app.js as it is, against a viewer that answers in memory
 // (memory-viewer.js). A test says what the viewer knows and what changes; it presses, types and looks as the page's reader
-// does (reader.js), and at what the page asked of the viewer:
+// does (reader.js):
 //
 //   const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout } } } });
 //   await page.open(checkout);
 //   await page.type('Run the tests');
 //   await page.key('Enter');
-//   await page.viewer.writes(checkout, prompt('Run the tests'), answer('All green.'));
+//   await page.viewer.takes(checkout);
+//   await page.viewer.writes(checkout, answer('All green.'));
 //   assert.deepEqual(page.feed(), ['Run the tests', 'All green.']);
+//
+// What a test does with the viewer is told at the ends of memory-viewer.js, what changes there, and of memory-line.js: what
+// the page asked of it, an answer held back or given by the test, the viewer out of reach.
 //
 // Whatever is done to the page or the viewer returns once the page has done with it: nothing is waited for by the clock.
 import { readFileSync } from 'node:fs';
@@ -25,8 +29,8 @@ const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf
 const soonMs = 50;
 /** So many turns of the event loop with nothing asked for and nothing due, and the page is done. */
 const quietTurns = 3;
-/** So many turns, and it never will be: something in it is due again and again. A page takes a dozen. */
-const turnsAtMost = 1000;
+/** So many turns, and it never will be: something in it is due again and again. A page takes a few dozen at most. */
+const turnsAtMost = 300;
 
 /**
  * Another order for the answers of the viewer: each test has one of its own, the same each time it runs, and with
@@ -94,9 +98,14 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
   if (isOutOfReach) await viewer.byTest.leaves();
   let opened = await open(at);
   t.after(() => {
-    if (otherOrder !== '' && Reflect.get(t, 'passed') === false) t.diagnostic(`The viewer answered in the order PAGE_ORDER=${otherOrder} gives this test`);
     opened.close();
-    if (errors.length > 0) throw new AggregateError(errors, `The page went wrong: ${errors.map(String).join('; ')}`);
+    for (const slip of viewer.line.slips) errors.push(new Error(slip));
+    const wrong = `The page went wrong: ${errors.map(String).join('; ')}`;
+    // of a test that failed by itself the run tells that failure alone: what else went wrong is told beside it
+    const isFailed = Reflect.get(t, 'passed') === false;
+    if (errors.length > 0 && !isFailed) throw new AggregateError(errors, wrong);
+    if (errors.length > 0) t.diagnostic(wrong);
+    if (isFailed && otherOrder !== '') t.diagnostic(`The viewer answered in the order PAGE_ORDER=${otherOrder} gives this test`);
   });
 
   /** Time goes by, what the page does meanwhile done; the viewer looks for what changed, as it does every so often. @param {number} ms */

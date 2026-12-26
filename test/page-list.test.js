@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { answer, askedAtOnce, session } from '../test-support/memory-viewer.js';
+import { answer, askedAtOnce, prompt, session } from '../test-support/memory-viewer.js';
 import { checkout, icons } from '../test-support/sessions.js';
 
 /**
@@ -159,4 +159,20 @@ test('The list of every session goes by workspaces, or holds the closed ones alo
 
   assert.deepEqual(groups, ['store', 'site']);
   assert.deepEqual([page.texts('.session-group-name'), page.list()], [['site'], [icons.title]]);
+});
+
+test('A session begun outside herdr stands in the workspace with a tab in its folder as soon as that is told', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons], herdr });
+  await page.press(everySession);
+  await page.press('Options of the list');
+  await page.press('Group by herdr workspace');
+  /** The workspaces, and how many sessions stand in each. */
+  const groups = () => page.texts('.session-group');
+  page.viewer.hold('GET /api/workspaces');
+
+  await page.viewer.writes(session({ title: 'Try the icons', cwd: icons.cwd, minutesAgo: 0 }), prompt('Try them'));
+  const untold = groups();
+  await page.viewer.release('GET /api/workspaces');
+
+  assert.deepEqual([untold, groups()], [['store 1', 'site 1', 'No workspace 1'], ['site 2', 'store 1']]);
 });

@@ -1,0 +1,221 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { isRecord } from '../public/model/narrow.js';
+import { opensAt } from '../test-support/clock.js';
+import { createMemoryViewer, prompt, session } from '../test-support/memory-viewer.js';
+import { askedBy, startRealViewer } from '../test-support/real-viewer.js';
+import { checkout, icons } from '../test-support/sessions.js';
+
+// The viewer in memory that the page is tested with answers as the server does: the same questions are put to both, over
+// the same sessions, files, desks and tabs of herdr. A page tested against an answer the server does not give is tested
+// for nothing
+
+/** A session with no tab of its own in herdr, in the folder of one that has. */
+const older = session({ title: 'Fix the old test', cwd: '/home/ann/shop', minutesAgo: 900, said: [prompt('Fix it')] });
+const herdr = { shop: { tests: { session: checkout }, server: {} }, site: { icons: { session: icons, status: /** @type {const} */ ('done') } } };
+const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Ask Ben', 'Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md'] };
+const ideas = { name: 'Ideas', folder: '/home/ann', notes: ['A dark theme'] };
+const files = { '/home/ann/shop/CHANGELOG.md': 'Faster checkout.\nCheckout tests.\n', '/home/ann/shop/src/clock.ts': 'export {};\n' };
+const knows = { sessions: [checkout, icons, older], herdr, desks: [release, ideas], files };
+
+/** A session its agent runs in herdr, and one that runs nowhere. */
+const [there, nowhere] = [{ session: checkout.id }, { session: older.id }];
+const todo = { path: '/home/ann/shop/todo.md', at: '2026-11-10T12:00:00.000Z' };
+/**
+ * What either is asked, in order: one asked after a change is asked of what is so by then. Those the server cannot read,
+ * or refuses, are among them.
+ * @type {[request: string, told?: Readonly<Record<string, unknown>>][]}
+ */
+const questions = [
+  // what the page asks for as it opens
+  ['GET /api/sessions', { since: '' }],
+  ['GET /api/herdr'],
+  ['GET /api/workspaces'],
+  ['GET /api/history'],
+  ['GET /api/seen'],
+  ['GET /api/kept'],
+  ['GET /api/machine'],
+  ['GET /api/system'],
+  ['GET /api/usage'],
+  ['GET /api/usage/codex'],
+  ['GET /api/usage/agy'],
+  // the answers seen, the agents kept lit
+  ['POST /api/seen', { pane: 'w2:p1', count: 2 }],
+  ['POST /api/seen', { pane: 'w2:p1' }],
+  ['GET /api/seen'],
+  ['POST /api/kept', { pane: 'w2:p1', count: 2 }],
+  ['GET /api/kept'],
+  ['POST /api/kept', { pane: 'w2:p1' }],
+  ['POST /api/kept', { pane: 'w2:p1', count: null }],
+  ['GET /api/kept'],
+  // what stands around a session
+  ['GET /api/live', there],
+  ['GET /api/live', nowhere],
+  ['GET /api/live'],
+  ['GET /api/tasks', there],
+  ['GET /api/subagents', there],
+  ['GET /api/commands', there],
+  ['GET /api/agy-compact', there],
+  ['GET /api/branch', there],
+  ['GET /api/branch', { pane: 'w1:p2' }],
+  ['GET /api/branch'],
+  ['GET /api/changes', there],
+  ['GET /api/changes/file', { ...there, base: 'a'.repeat(40), path: 'a.md', status: 'added' }],
+  ['GET /api/changes/file', { ...there, path: 'a.md', status: 'added' }],
+  ['GET /api/phrases'],
+  ['GET /api/codex/models'],
+  ['GET /api/agy/models'],
+  ['GET /api/tabs/endings'],
+  ['GET /api/tabs/memory'],
+  ['GET /api/system/processes', { by: 'cpu' }],
+  ['GET /api/system/processes'],
+  ['POST /api/send', { ...nowhere, text: 'Go on' }],
+  ['POST /api/interrupt', nowhere],
+  ['POST /api/queue/back', nowhere],
+  ['POST /api/btw', { ...nowhere, question: 'Which one?' }],
+  ['POST /api/side/archive', nowhere],
+  ['POST /api/pane/input', { pane: 'w1:p2', data: 'x' }],
+  ['POST /api/pane/input', { pane: 'w1:p2' }],
+  ['POST /api/rewind', { ...there, prompt: 'none of it', action: 'both' }],
+  ['POST /api/rewind', { ...there, prompt: 'none of it' }],
+  // the lists kept of a session
+  ['POST /api/bookmarks', { ...there, change: { action: 'add', bookmark: { id: 'u1', kind: 'prompt', label: 'Why' } } }],
+  ['POST /api/bookmarks', { ...there, change: { action: 'add' } }],
+  ['GET /api/bookmarks', there],
+  ['POST /api/later', { ...there, change: { action: 'add', prompt: { id: 'p1', text: 'Then commit', at: todo.at } } }],
+  ['GET /api/later', there],
+  // the desks
+  ['GET /api/desk', there],
+  ['GET /api/desk', { session: icons.id }],
+  ['GET /api/notes', there],
+  ['GET /api/pins', there],
+  ['GET /api/notes/history', there],
+  ['POST /api/notes', { ...there, change: { action: 'remove', id: 'Release-1' } }],
+  ['POST /api/notes', { ...there, change: { action: 'burn' } }],
+  ['GET /api/notes/history', there],
+  ['POST /api/notes/move', { ...there, id: 'Release-0', to: '/home/ann/.desks/Ideas.json' }],
+  ['POST /api/notes/move', { ...there, id: 'Release-0', to: '/home/ann/.desks/None.json' }],
+  ['POST /api/file/create', { path: todo.path, content: 'Write tests', replace: false }],
+  ['POST /api/file/create', { path: todo.path, content: 'Write tests', replace: false }],
+  ['POST /api/file/create', { path: todo.path, content: 'Write more tests', replace: true }],
+  ['POST /api/file/create', { path: todo.path, content: 'Write tests' }],
+  ['POST /api/file/create', { path: '/home/ann/none/todo.md', content: '', replace: false }],
+  ['POST /api/pins', { ...there, scope: 'session', change: { action: 'add', pin: todo } }],
+  ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'add', pin: { ...todo, path: '/home/ann/shop/src' } } }],
+  ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'add', pin: { ...todo, path: '/home/ann/none' } } }],
+  ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'add', pin: { ...todo, path: 'todo.md' } } }],
+  ['POST /api/pins', { ...there, change: { action: 'add', pin: todo } }],
+  ['GET /api/pins', { session: older.id }],
+  ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/.desks/Ideas.json' }],
+  ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/.desks/None.json' }],
+  ['POST /api/desk', { ...there, action: 'create', name: 'New one' }],
+  ['POST /api/desk', there],
+  // the files
+  ['GET /api/file', { path: todo.path }],
+  ['GET /api/file', { path: '/home/ann/shop/none.md' }],
+  ['GET /api/dir', { path: '/home/ann/shop', order: 'name' }],
+  ['GET /api/dir', { path: '/home/ann/none', order: 'name' }],
+  ['GET /api/file/blame', { path: todo.path }],
+  ['GET /api/links', { path: todo.path, root: '/home/ann/shop' }],
+  ['GET /api/search', { root: '/home/ann/shop', q: 'checkout', mode: 'text', case: '0', word: '0' }],
+  ['GET /api/search', { root: '/home/ann/shop', q: 'checkout', mode: 'text', case: '1', word: '1' }],
+  ['GET /api/search', { root: '/home/ann/shop', q: '^check.*t', mode: 'regex', case: '0', word: '0' }],
+  ['GET /api/search', { root: '/home/ann/shop' }],
+  ['POST /api/names', { name: 'now', path: todo.path, line: 1, column: 1, intent: 'uses' }],
+  ['POST /api/open-in-editor', { path: todo.path, line: 1 }],
+  ['POST /api/vscode/desktop', { path: todo.path }],
+  ['POST /api/folder/open', { folder: '/home/ann/shop' }],
+  ['POST /api/folder/open', { path: '/home/ann/none.md' }],
+  ['POST /api/folder/open'],
+  ['POST /api/folders/existing', { paths: ['/home/ann/shop', '/home/ann/none'] }],
+  ['POST /api/folders/existing'],
+  // the feeds of a page with no stream open
+  ['POST /api/feeds/watch', { ...there, page: 'nobody', feed: 'f1' }],
+  ['POST /api/feeds/probe', { page: 'nobody', feed: 'f1', check: '1' }],
+  ['POST /api/feeds/unwatch', { page: 'nobody', feed: 'f1' }],
+  // the tabs and the workspaces
+  ['POST /api/tab/rename', { tab: 'w1:t2', label: ' back\nend ' }],
+  ['POST /api/tab/rename', { tab: 'w1:t2', label: ' ' }],
+  ['POST /api/tab/rename', { tab: 'w1:t2' }],
+  ['POST /api/tab/rename', { tab: 'w9:t9', label: 'none' }],
+  ['POST /api/tab/lamps', { tab: 'w1:t2', lamps: 'off' }],
+  ['POST /api/tab/lamps', { tab: 'w1:t2' }],
+  ['POST /api/tab/focus', { tab: 'w1:t2' }],
+  ['POST /api/tab/duplicate', { tab: 'w1:t2' }],
+  ['POST /api/tab/duplicate', { tab: 'w1:t3' }],
+  ['POST /api/tab/new', { tab: 'w1:t1', start: 'shell', label: 'logs' }],
+  ['POST /api/tab/new', { tab: 'w1:t1', start: 'shell', folder: '/home/ann/site' }],
+  ['POST /api/tab/new', { tab: 'w1:t1', start: 'shell', folder: '/home/ann/none' }],
+  ['POST /api/tab/new', { tab: 'w1:t1' }],
+  ['POST /api/tab/move', { tab: 'w1:t1', place: 3 }],
+  ['POST /api/tab/move', { tab: 'w1:t1' }],
+  ['POST /api/tab/to-workspace', { tab: 'w1:t4', workspace: 'w2' }],
+  ['POST /api/tab/to-workspace', { tab: 'w1:t4', workspace: 'w2' }],
+  ['POST /api/tab/to-workspace', { tab: 'w1:t5' }],
+  ['GET /api/herdr'],
+  ['POST /api/tab/close', { tab: 'w1:t2' }],
+  ['POST /api/tab/close', { tab: 'w1:t2' }],
+  ['POST /api/tab/continue', { tab: 'w1:t1' }],
+  ['POST /api/workspace/new', { label: 'blog', folder: '/home/ann/blog', start: 'shell', create: false }],
+  ['POST /api/workspace/new', { label: ' ', folder: '/home/ann/shop', start: 'shell', create: false }],
+  ['POST /api/workspace/new', { label: 'blog', folder: '/home/ann/blog', start: 'shell', create: true }],
+  ['POST /api/workspace/new', { label: 'blog', start: 'shell' }],
+  ['POST /api/workspace/rename', { workspace: 'w1', label: 'store' }],
+  ['POST /api/workspace/rename', { workspace: 'w9', label: 'none' }],
+  ['POST /api/workspace/group', { workspace: 'w1', group: 'Work' }],
+  ['POST /api/workspace/group', { workspace: 'w2', group: 'Home' }],
+  ['POST /api/workspace/group', { workspace: 'w2' }],
+  ['POST /api/workspace-group/rename', { group: 'Home', name: 'Fun' }],
+  ['POST /api/workspace-group/move', { group: 'Work', before: null }],
+  ['POST /api/workspace-group/move', { group: 'Work' }],
+  ['POST /api/workspace/move', { workspace: 'w1', place: 2 }],
+  ['POST /api/workspace/hide', { workspace: 'w3' }],
+  ['POST /api/herdr/hide', { pane: 'w1:p1' }],
+  ['GET /api/herdr'],
+  ['GET /api/workspaces'],
+  ['GET /api/history'],
+  ['POST /api/workspace/group', { workspace: 'w2', group: null }],
+  ['POST /api/workspace/show', { workspace: 'w3' }],
+  ['POST /api/herdr/show'],
+  ['POST /api/workspace/close', { workspace: 'w3' }],
+  ['GET /api/herdr'],
+  ['POST /api/session/restart', nowhere],
+  ['POST /api/session/exit', nowhere],
+];
+
+test('The viewer in memory answers what the page asks as the server does', { skip: sep === '\\' && 'its paths are written with a slash' }, async (t) => {
+  const { line } = createMemoryViewer(knows, { now: () => opensAt, settled: async () => undefined, order: '' });
+  const inMemory = askedBy(line.connect({ html: '', ofBuild: '1' }).fetch);
+  const real = await startRealViewer(t, knows);
+  /** @type {Record<string, string[]>} */
+  const differing = {};
+  for (const [request, told = {}] of questions) {
+    const found = differences(read(await inMemory(request, told)), read(await real(request, told)));
+    if (found.length > 0) differing[`${request} ${JSON.stringify(told)}`] = found;
+  }
+  assert.deepEqual(differing, {});
+  const notAsked = line.requests.filter((request) => !questions.some(([asked]) => asked === request));
+  // the icons are those of a package, and a tab opens again once an agent has started in it
+  assert.deepEqual(notAsked, ['GET /vendor/file-icons/theme.json', 'POST /api/history/reopen']);
+});
+
+/** Where two answers differ. @param {unknown} own @param {unknown} real @param {string} [way] @returns {string[]} */
+function differences(own, real, way = '') {
+  if (isDeepStrictEqual(own, real)) return [];
+  if (!isRecord(own) || !isRecord(real)) return [`${way.slice(1)}: ${JSON.stringify(own)} in memory, ${JSON.stringify(real)} of the server`];
+  return Object.keys({ ...own, ...real }).flatMap((name) => differences(own[name], real[name], `${way}.${name}`));
+}
+
+/** What two computers name differently: a run of theirs, a version of a file, a terminal, a step in the notes' history. */
+const madeThere = new Set(['instance', 'version', 'terminal', 'project', 'at']);
+/** An answer to compare: a number stands for any number, words for any words. @param {{ status: number, text: string }} answer */
+function read({ status, text }) {
+  if (!/^[[{]/.test(text)) return { status, words: 'plain' };
+  /** @this {Record<string, unknown>} @param {string} key @param {unknown} value */
+  function alike(key, value) {
+    return typeof value === 'number' || madeThere.has(key) || (key === 'id' && 'action' in this) ? typeof value : value;
+  }
+  return { status, json: JSON.parse(text, alike) };
+}

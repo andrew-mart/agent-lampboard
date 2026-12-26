@@ -58,6 +58,7 @@ test('The folder of a session opens in the VS Code of the computer', async (t) =
 test('A meter pressed lists the processes that take the most of what it measures, or says that the viewer did not tell them', async (t) => {
   const page = await openPage(t, { herdr: { shop: { server: {} } } }, { at: '#/pane/w1:p1' });
   page.viewer.answers('GET /api/system', { cpu: 35, memory: { used: 8 * 2 ** 30, total: 32 * 2 ** 30 } });
+  page.viewer.answers('GET /api/system/processes', undefined, { status: 500 });
   await page.passes(3000);
 
   await page.press('Processors: 35% busy');

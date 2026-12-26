@@ -1,19 +1,24 @@
-// A viewer that answers a page under test in memory, in the shapes of the server's replies (server/app.js). A test says
-// what it knows — sessions and what was said in them, herdr's tabs, desks — and what changes after: the page is told of it
-// over its stream, as the server tells it, and asks for what changed.
+// A viewer that answers a page under test in memory, as the server does (server/app.js): test/memory-viewer.test.js puts
+// the same questions to both. A test says what it knows — sessions and what was said in them, herdr's tabs, desks, files —
+// and what changes after: the page is told of it over its stream, as the server tells it, and asks for what changed.
 import { changeBookmarks, parseBookmarkChange } from '../public/model/bookmarks.js';
+import { interpretEntry } from '../public/model/entry.js';
 import { checkedEntries, tailCheck } from '../public/model/feed-check.js';
 import { changeLaterPrompts, parseLaterChange } from '../public/model/later.js';
 import { isRecord } from '../public/model/narrow.js';
+import { endingOf } from '../public/model/open-tabs.js';
+import { phraseOf, topPhrases, withPhraseSent } from '../public/model/phrases.js';
 import { opensAt } from './clock.js';
+import { createMemoryComputer } from './memory-computer.js';
 import { createMemoryDesks } from './memory-desks.js';
 import { createMemoryDisk } from './memory-disk.js';
 import { createMemoryHerdr } from './memory-herdr.js';
-import { createMemoryLine, refusal } from './memory-line.js';
+import { createMemoryLine, ofSession, refusal } from './memory-line.js';
 
 /**
  * @typedef {import('../server/sessions.js').SessionInfo} SessionInfo
  * @typedef {import('./memory-line.js').Asked} Asked
+ * @typedef {import('./memory-line.js').Reply} Reply
  * @typedef {Readonly<Record<string, unknown>>} Entry — of a transcript, as Claude Code writes it
  * @typedef {SessionInfo & { said: readonly Entry[] }} Session — a session as the list tells it, with its transcript
  * @typedef {{
@@ -73,6 +78,28 @@ export function turnEnd() {
 }
 
 /**
+ * What the server answers where there is nothing to tell: no task goes on, no account's use was read, every file has the
+ * same icon. A test about one of them gives the answer itself (byTest.answers).
+ * @type {Readonly<Record<string, Reply>>}
+ */
+const nothingToTell = {
+  'GET /api/tasks': ofSession(() => []),
+  'GET /api/subagents': ofSession(() => []),
+  'GET /api/commands': ofSession(() => []),
+  'GET /api/agy-compact': ofSession(() => ({ compactAt: null })),
+  'GET /api/tabs/memory': () => ({}),
+  'GET /api/usage': () => ({}),
+  'GET /api/usage/codex': () => ({}),
+  'GET /api/usage/agy': () => ({}),
+  'GET /api/codex/models': () => ({ models: [] }),
+  'GET /api/agy/models': () => ({ models: [] }),
+  'GET /vendor/file-icons/theme.json': () => ({ file: 'file', folder: 'folder', folderExpanded: 'folder-open' }),
+};
+
+/** The ways to rewind a session to before a prompt, and whether its conversation goes back by each. */
+const waysToRewind = new Map([['both', true], ['conversation', true], ['code', false], ['summarize-from', false], ['summarize-up-to', false]]);
+
+/**
  * @param {Knows} knows
  * @param {{ now: () => number, settled: () => Promise<void>, order: string }} page — now: its clock; settled: once the page
  *   has done with what it was told; order: a name for the order its answers come in
@@ -93,28 +120,31 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   };
   sessions.forEach(find);
   for (const [id, said] of Object.entries(subagents)) transcripts.set(id, said.map((entry) => writtenDown(entry, opensAt)));
-  const herdr = createMemoryHerdr(workspaces, { groups, now });
+  const herdr = createMemoryHerdr(workspaces, { groups, disk, now });
   /** The answers seen and the agents kept lit, on any device: herdr's count as each was marked, by its pane. */
   /** @type {Record<'seen' | 'kept', Map<string, number>>} */
   const marks = { seen: new Map(), kept: new Map() };
-  /** @param {'seen' | 'kept'} which @param {{ pane?: unknown, count?: unknown }} asked — no count: the mark taken off */
+  /** @param {'seen' | 'kept'} which @param {Asked['body']} told — count: null, an agent kept lit is let go out */
   const mark = (which, { pane, count }) => {
-    if (typeof count === 'number') marks[which].set(String(pane), count);
-    else marks[which].delete(String(pane));
+    if (typeof pane !== 'string') return undefined;
+    if (typeof count === 'number') marks[which].set(pane, count);
+    else if (which === 'kept' && count === null) marks.kept.delete(pane);
+    else return undefined;
     return { ok: true };
   };
 
   /** Where a session runs, none for one not known. @param {string} id */
   const placeOf = (id) => {
     const folder = listed.get(id)?.cwd;
-    return folder === undefined ? undefined : { folder, workspace: herdr.workspaces().sessions[id] };
+    return folder === undefined ? undefined : { folder, workspace: inWorkspaces().sessions[id] };
   };
+  const inWorkspaces = () => herdr.workspaces([...listed.values()]);
 
   /** What the page is told of as it changes, by the server's names. */
   const topics = {
     sessions: () => [...listed.values()],
     herdr: herdr.layout,
-    workspaces: herdr.workspaces,
+    workspaces: inWorkspaces,
     history: herdr.history,
     seen: () => Object.fromEntries(marks.seen),
     kept: () => Object.fromEntries(marks.kept),
@@ -134,7 +164,6 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   };
   /** Looks for what changed since the look before, and tells the page (server/changes.js). */
   const look = () => {
-    herdr.look();
     version += 1;
     for (const [id, info] of listed) if (hasChanged(`session ${id}`, info)) changedAt.set(id, version);
     const changed = Object.entries(topics).flatMap(([topic, read]) => (hasChanged(topic, read()) ? [topic] : []));
@@ -169,7 +198,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
    */
   const follow = ({ page, feed: name, session, agent, tail, from }) => {
     const stream = line.streamOf(page);
-    if (stream === undefined) return undefined;
+    if (stream === undefined) return refusal('no-stream', 404);
     /** @type {Feed} */
     const feed = { name: String(name), stream, session: String(agent ?? session), tail: Number(tail ?? Number.POSITIVE_INFINITY), isReady: true };
     feeds.set(feed.name, feed);
@@ -181,29 +210,66 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   };
 
   /**
+   * What is done in the terminal of a session, while its agent runs there.
+   * @param {(pane: string, session: string, told: Asked['body']) => unknown} reply — and the reply to it
+   */
+  const inTerminal = (reply) =>
+    ofSession((session, { body }) => {
+      const live = herdr.liveState(session);
+      return live.state === 'live' ? reply(live.pane, session, body) : { ok: false, error: live.state };
+    });
+  /** What was typed into the terminal of each session and its agent has not taken yet. @type {Map<string, readonly string[]>} */
+  const typed = new Map();
+  /** The ids the prompts typed were sent under. */
+  const typedUnder = new Set();
+  /** The phrases sent, counted. @type {readonly import('../public/model/phrases.js').Phrase[]} */
+  let phrases = [];
+  const send = inTerminal((pane, session, { text, id, now: isQueueToGo, phrase }) => {
+    const done = { ok: true, pane };
+    if (typeof text !== 'string' || text === '') return isQueueToGo === true ? done : { ok: false, error: 'empty' };
+    // one sent again under its id, the answer to it lost on the way, is typed once
+    if (typedUnder.has(id)) return done;
+    if (id !== undefined) typedUnder.add(id);
+    typed.set(session, [...(typed.get(session) ?? []), text]);
+    const sent = phrase === false ? undefined : phraseOf(text);
+    if (sent !== undefined) phrases = withPhraseSent(phrases, sent, now());
+    return done;
+  });
+  /**
    * A session rewound to before a prompt, its message given back: what came from there on is told of no more, and the
    * feeds that showed it start over (server/app.js: rewind). The files alone rewound, the conversation stays.
-   * @param {Asked['body']} asked
    */
-  const rewind = ({ session, prompt: from, action }) => {
-    const id = String(session);
-    const entries = transcripts.get(id) ?? [];
+  const rewind = inTerminal((_, session, { prompt: from, action }) => {
+    const isOfConversation = waysToRewind.get(String(action));
+    if (isOfConversation === undefined) return undefined;
+    const entries = transcripts.get(session) ?? [];
     const at = entries.findIndex(({ uuid }) => uuid === from);
-    const live = herdr.liveState(id);
     if (at === -1) return refusal('not-listed', 404);
-    if (live.state !== 'live') return { ok: false, error: live.state };
-    if (action !== 'conversation' && action !== 'both') return { ok: true };
-    transcripts.set(id, entries.slice(0, at));
+    if (!isOfConversation) return { ok: true };
+    transcripts.set(session, entries.slice(0, at));
     for (const feed of feeds.values()) {
-      if (feed.session !== id) continue;
+      if (feed.session !== session) continue;
       tell(feed, 'reset');
       tellLatest(feed);
     }
     return { ok: true, prompt: textOf(entries[at]) };
+  });
+
+  /** How the last answer ends of each session open in herdr, one its user wrote in since left out. */
+  const endings = () => {
+    /** @type {Record<string, import('../public/model/open-tabs.js').Ending>} */
+    const found = {};
+    for (const [id, entries] of transcripts) {
+      const last = entries.flatMap(interpretEntry).findLast(({ kind }) => kind === 'text' || kind === 'prompt');
+      if (last?.kind === 'text' && herdr.liveState(id).state === 'live') found[id] = endingOf(last.text);
+    }
+    return found;
   };
 
-  /** What the viewer answers, by the request. @type {Record<string, (asked: Asked) => unknown>} */
+  /** All that the viewer answers, by the request. @type {Record<string, Reply>} */
   const replies = {
+    ...nothingToTell,
+    ...createMemoryComputer(disk),
     'GET /api/sessions': ({ query: { since } }) => {
       const all = [...listed.values()].sort((one, other) => other.activeAt - one.activeAt);
       return { version, total: all.length, sessions: since === '' ? all : all.filter(({ id }) => (changedAt.get(id) ?? 0) > Number(since)) };
@@ -215,34 +281,39 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     'GET /api/kept': topics.kept,
     'POST /api/seen': ({ body }) => mark('seen', body),
     'POST /api/kept': ({ body }) => mark('kept', body),
-    'GET /api/live': ({ query }) => herdr.liveState(String(query.session)),
-    'POST /api/send': ({ body }) => {
-      const live = herdr.liveState(String(body.session));
-      return live.state === 'live' ? { ok: true, pane: live.pane } : { ok: false, error: live.state };
-    },
+    'GET /api/live': ofSession(herdr.liveState),
+    'GET /api/tabs/endings': endings,
+    'GET /api/phrases': () => topPhrases(phrases, 10).map(({ text, count }) => ({ text, count })),
+    'POST /api/send': send,
+    'POST /api/rewind': rewind,
+    'POST /api/interrupt': inTerminal((pane) => ({ ok: true, pane })),
+    'POST /api/queue/back': inTerminal(() => ({ ok: false, error: 'empty' })),
+    'POST /api/btw': inTerminal(() => ({ ok: true, answer: 'Nothing on the side.' })),
+    'POST /api/side/archive': inTerminal(() => ({ ok: true })),
+    'POST /api/pane/input': ({ body: { pane, data } }) => (typeof pane === 'string' && typeof data === 'string' ? { ok: true } : undefined),
     ...listOfEachSession('/api/bookmarks', parseBookmarkChange, changeBookmarks),
     ...listOfEachSession('/api/later', parseLaterChange, changeLaterPrompts),
-    'GET /api/file': ({ query: { path = '' } }) => {
-      const content = disk.textOf(path);
-      return content === undefined ? refusal('not-found', 404) : { ok: true, path, content, version: '1', size: content.length, modifiedAt: opensAt };
-    },
-    'GET /api/dir': ({ query: { path = '' } }) => (disk.kindAt(path) === 'folder' ? { ok: true, path, entries: disk.entriesOf(path), more: false } : refusal('not-found', 404)),
-    'POST /api/feeds/watch': ({ body }) => follow(body),
-    'POST /api/feeds/unwatch': ({ body }) => ({ ok: feeds.delete(String(body.feed)) }),
-    // whether the page's stream still delivers: told back over it
-    'POST /api/feeds/probe': ({ body }) => {
-      line.streamOf(body.page)?.tell('ping', body.check);
+    'POST /api/feeds/watch': ofSession((_, { body }) => follow(body)),
+    'POST /api/feeds/unwatch': ({ body }) => {
+      feeds.delete(String(body.feed));
       return { ok: true };
     },
-    'POST /api/rewind': ({ body }) => rewind(body),
+    // whether the page's stream still delivers: told back over it
+    'POST /api/feeds/probe': ({ body: { feed, check } }) => {
+      const stream = feeds.get(String(feed))?.stream;
+      if (stream?.readyState !== 1) return refusal(undefined, 404);
+      stream.tell('ping', check);
+      return { ok: true };
+    },
     ...createMemoryDesks(desks, { placeOf, disk }),
     ...herdr.commands,
   };
 
   const line = createMemoryLine({
-    reply: (asked) => replies[asked.request]?.(asked),
-    onConnected: (stream) => {
-      if (stream.url.pathname === '/api/pane/stream') stream.tell('screen', { text: herdr.screenOf(stream.url.searchParams.get('pane')) });
+    replies,
+    streams: {
+      '/api/feeds': () => undefined,
+      '/api/pane/stream': (stream) => stream.tell('screen', { text: herdr.screenOf(stream.url.searchParams.get('pane')) }),
     },
     settled,
     order,
@@ -252,6 +323,21 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   const changed = async () => {
     look();
     await settled();
+  };
+  /** More is written down in a session's transcript. @param {Session} session @param {readonly Entry[]} entries */
+  const write = async (session, entries) => {
+    const { id } = session;
+    const info = listed.get(id) ?? find(session);
+    const before = transcripts.get(id) ?? [];
+    transcripts.set(id, [...before, ...entries.map((entry) => writtenDown(entry, now()))]);
+    listed.set(id, { ...info, modifiedAt: now(), activeAt: now(), size: info.size + entries.length });
+    for (const feed of feeds.values()) {
+      if (feed.session !== id) continue;
+      tellEntries(feed, before.length);
+      if (!feed.isReady) tell(feed, 'ready');
+      feed.isReady = true;
+    }
+    await changed();
   };
   return {
     /** For the page. */
@@ -264,19 +350,16 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
        * More is written down in a session's transcript: one with none yet has it with its first message.
        * @param {Session} session @param {readonly Entry[]} entries
        */
-      async writes(session, ...entries) {
-        const { id } = session;
-        const info = listed.get(id) ?? find(session);
-        const before = transcripts.get(id) ?? [];
-        transcripts.set(id, [...before, ...entries.map((entry) => writtenDown(entry, now()))]);
-        listed.set(id, { ...info, modifiedAt: now(), activeAt: now(), size: info.size + entries.length });
-        for (const feed of feeds.values()) {
-          if (feed.session !== id) continue;
-          tellEntries(feed, before.length);
-          if (!feed.isReady) tell(feed, 'ready');
-          feed.isReady = true;
-        }
-        await changed();
+      writes: (session, ...entries) => write(session, entries),
+      /**
+       * The agent of a session takes the prompts typed into its terminal, and writes them down in its transcript.
+       * @param {Session} session
+       */
+      async takes(session) {
+        const prompts = typed.get(session.id) ?? [];
+        if (prompts.length === 0) throw new Error(`Nothing was typed into the terminal of "${session.title}"`);
+        typed.delete(session.id);
+        await write(session, prompts.map(prompt));
       },
       /** A session is deleted from the computer. @param {Session} session */
       async forgets({ id }) {
@@ -299,7 +382,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       },
       /** On another device the agent of a tab, kept lit, is let go out. @param {string} tab */
       async isLetGoElsewhere(tab) {
-        mark('kept', { pane: herdr.paneOf(tab).pane });
+        mark('kept', { pane: herdr.paneOf(tab).pane, count: null });
         await changed();
       },
     },
@@ -312,20 +395,21 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
  * @param {string} address
  * @param {(change: unknown) => Change | undefined} parse
  * @param {(list: readonly Item[], change: Change) => readonly Item[]} apply
- * @returns {Record<string, (asked: Asked) => unknown>}
+ * @returns {Record<string, Reply>}
  */
 function listOfEachSession(address, parse, apply) {
-  /** @type {Map<unknown, readonly Item[]>} */
+  /** @type {Map<string, readonly Item[]>} */
   const lists = new Map();
-  /** @param {unknown} session */
+  /** @param {string} session */
   const listOf = (session) => lists.get(session) ?? [];
   return {
-    [`GET ${address}`]: ({ query }) => listOf(query.session),
-    [`POST ${address}`]: ({ body: { session, change } }) => {
-      const parsed = parse(change);
-      if (parsed !== undefined) lists.set(session, apply(listOf(session), parsed));
+    [`GET ${address}`]: ofSession(listOf),
+    [`POST ${address}`]: ofSession((session, { body }) => {
+      const change = parse(body.change);
+      if (change === undefined) return undefined;
+      lists.set(session, apply(listOf(session), change));
       return listOf(session);
-    },
+    }),
   };
 }
 

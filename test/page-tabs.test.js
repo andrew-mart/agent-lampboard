@@ -5,7 +5,7 @@ import { session } from '../test-support/memory-viewer.js';
 import { checkout, icons } from '../test-support/sessions.js';
 
 const herdr = { shop: { tests: { session: checkout }, server: {}, logs: {} }, site: { icons: { session: icons } } };
-const knows = { sessions: [checkout, icons], herdr };
+const knows = { sessions: [checkout, icons], herdr, files: { '/home/ann/blog/index.md': '' } };
 
 test('A tab with a shell in it opens as its terminal, with what its screen shows, as large as it is in herdr', async (t) => {
   const page = await openPage(t, { herdr: { shop: { server: { screen: '$ npm start' } } } }, { at: '#/pane/w1:p1' });
@@ -162,7 +162,7 @@ test('A tab duplicated has its copy beside it, and the page goes to the copy', a
   await page.press('tests');
   await page.press('Duplicate this tab');
 
-  assert.deepEqual([page.tabs(), page.address()], [['tests', 'tests copy', 'server', 'logs'], '#/pane/w1:p4']);
+  assert.deepEqual([page.tabs(), page.address()], [['tests', 'tests::1', 'server', 'logs'], '#/pane/w1:p4']);
 });
 
 test('An agent is restarted from the page once a second press confirms it', async (t) => {
