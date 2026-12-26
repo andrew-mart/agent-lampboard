@@ -1,56 +1,63 @@
 // @ts-check
-// Transcripts already read and slimmed for the page. A session opened again — on returning to it, by a second page,
-// after a reconnect — is not read and parsed from the start once more: only the lines appended since are. A long
-// session is tens of megabytes of JSON, a second or two of work every time otherwise. Another agent's transcript is read
-// as Claude Code's records (formats.js), in turn, from where its reading stopped; a Codex session that went on in more
-// files, as them in turn (joined.js).
+// Transcripts that were read already, slimmed for the page. A page opens a session again when it returns to it or connects
+// anew, and a second page may open it too. The transcript is not read from its start then: only the lines appended since are.
+// A long session is tens of megabytes of JSON, which take a second or two to read whole. The records of every agent are
+// turned into Claude Code's (formats.js), and the files of a session that went on in others are read as one (joined.js).
 import { linkOf } from './branch.js';
 import { formats } from './formats.js';
 import { openJoined } from './joined.js';
 import { liteEntry } from './lite.js';
 import { slimEntry } from './slim.js';
-import { parseLine, splitLines } from './tail.js';
+import { chunkBytes, parseLine, splitLines } from './tail.js';
 import { createTaskTracker } from './tasks.js';
 
-const chunkBytes = 4 * 1024 * 1024;
-/** How many of the last bytes read are kept to tell the file still holds them where they were. */
+/** This many of the bytes read last tell whether a transcript still holds what was read of it. */
 const seenBytes = 64;
 
 /**
- * @typedef {{ slim: Record<string, unknown> | undefined, link: import('./branch.js').Link, at: number }} CachedEntry — slim: what
- *   the page gets up front (lite.js) but for the links to its images, undefined for records it does not show; link: the
- *   entry's place in the conversation, for every record; at: where its line starts in the transcript
- * @typedef {'main' | 'subagent'} Scope — whose transcript it is read as: a session's, or a subagent's
+ * An entry of a transcript: a record as a page is told it.
+ * @typedef {object} CachedEntry
+ * @property {Record<string, unknown> | undefined} slim What a page gets of the record at first (lite.js), with the places of
+ *   its images instead of links to them. Records a page does not show have none.
+ * @property {import('./branch.js').Link} link The record's place in the conversation.
+ * @property {number} at The byte the record's line starts at.
+ *
+ * @typedef {'main' | 'subagent'} Scope Whether a transcript is read as a session's or as a subagent's.
  * @typedef {ReturnType<typeof createTaskTracker>} TaskTracker
  * @typedef {import('../public/model/session-status.js').SessionStatus} SessionStatus
- * @typedef {{ entries: readonly CachedEntry[], generation: number, tasks: TaskTracker, status: SessionStatus | undefined }} Transcript
- * @typedef {{
- *   generation: number,
- *   offset: number,
- *   carry: Buffer,
- *   seen: Buffer,
- *   entries: CachedEntry[],
- *   calls: Map<string, import('./lite.js').Call>,
- *   tasks: TaskTracker,
- *   reading: import('./formats.js').Reading,
- *   layout: string | undefined,
- *   queue: Promise<unknown>,
- *   pending: Promise<Transcript> | undefined,
- * }} FileState — carry: the start of a line read, still without its end; seen: the last bytes read, up to offset — a file
- *   that no longer holds them there was rewritten; calls: tool calls read whose results have not come yet; tasks: the work
- *   the session started in the background, followed as its entries are read; reading: of the file's records as Claude
- *   Code's, where it stopped; layout: the files the transcript was read from, each to where — none before the first
- *   reading
- * @typedef {(path: string) => Promise<readonly import('./joined.js').Part[]>} PartsOf
+ * @typedef {import('./joined.js').TranscriptFile} TranscriptFile
+ *
+ * What a transcript holds.
+ * @typedef {object} Transcript
+ * @property {readonly CachedEntry[]} entries The entries in the file's order. The list only grows while the generation stays.
+ * @property {number} generation It changes when the transcript is read anew from its start.
+ * @property {TaskTracker} tasks The work the session set going in the background.
+ * @property {SessionStatus | undefined} status The model and the context, of an agent that writes them down by themselves.
  */
 
 /**
- * @param {{ maxFiles: number, agentOf?: (path: string) => import('./sessions.js').Agent, partsOf?: PartsOf }} options —
- *   maxFiles: how many transcripts stay read, the one opened longest ago goes first — but not one a page keeps (keep);
- *   agentOf: whose session a file is —
- *   Claude Code's when not told; partsOf: the files a session's transcript is read from — the file alone when not told
+ * A transcript kept in memory.
+ * @typedef {object} FileState
+ * @property {number} generation The generation of the entries.
+ * @property {number} offset How far the transcript was read.
+ * @property {Buffer} carry The start of the last line read, while the line has no end yet.
+ * @property {Buffer} seen The last bytes before the offset. A file that no longer holds them there was rewritten.
+ * @property {CachedEntry[]} entries What was read of it.
+ * @property {Map<string, import('./lite.js').Call>} calls The tool calls whose results were not read yet.
+ * @property {TaskTracker} tasks The background tasks that the lines read so far tell of.
+ * @property {import('./formats.js').Reading} reading It turns the agent's records into Claude Code's, one after another. A
+ *   record may depend on those before it.
+ * @property {import('./joined.js').Parts} parts The files the transcript is in, as the last to ask found them.
+ * @property {string | undefined} layout The files it was read from. There are none before the first reading.
+ * @property {Promise<unknown>} queue It settles once the checks asked for before are done. They go one after another.
+ * @property {Promise<Transcript> | undefined} pending The check that has not begun yet. All who ask until it begins share it.
  */
-export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', partsOf = async (path) => [{ path, end: undefined }] }) {
+
+/**
+ * @param {{ maxFiles: number }} options So many transcripts stay in memory. The one opened longest ago goes first, but not
+ *   one that a page keeps.
+ */
+export function createTranscriptCache({ maxFiles }) {
   /** Insertion order is the order of use: the first key is the one used longest ago. */
   /** @type {Map<string, FileState>} */
   const files = new Map();
@@ -68,13 +75,14 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
   }
 
   /**
-   * @param {string} key
-   * @param {string} path
+   * @param {TranscriptFile} file
+   * @param {Scope} scope
    * @returns {FileState}
    */
-  const stateOf = (key, path) => {
+  const stateOf = (file, scope) => {
+    const key = keyOf(file, scope);
     const known = files.get(key);
-    const state = known ?? { generation: ++generations, offset: 0, carry: Buffer.alloc(0), seen: Buffer.alloc(0), entries: [], calls: new Map(), tasks: createTaskTracker(), reading: formats[agentOf(path)].reading(), layout: undefined, queue: Promise.resolve(), pending: undefined };
+    const state = known ?? { ...unread(file.agent), generation: ++generations, parts: file.parts, layout: undefined, queue: Promise.resolve(), pending: undefined };
     files.delete(key);
     files.set(key, state);
     if (known === undefined) trim();
@@ -83,20 +91,21 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
 
   return {
     /**
-     * Everything the file holds now, from its start. The entries list only grows while the generation stays: a file
-     * that shrank was rewritten, and is read again under a new generation.
-     * @param {string} path
+     * Gives everything the transcript holds now. A file that was rewritten is read from its start again, under a new
+     * generation.
+     * @param {TranscriptFile} file
      * @param {Scope} scope
      * @returns {Promise<Transcript>}
      */
-    read(path, scope) {
-      const state = stateOf(`${scope}:${path}`, path);
-      // Share a check only until it starts. A page arriving after the parts were sampled needs
-      // the next check, since the transcript may already have grown or switched rollouts.
+    read(file, scope) {
+      const state = stateOf(file, scope);
+      // Share a check only until it starts, and let it read the files as the last to ask found them. A page arriving once
+      // it has started needs the next: the transcript may have grown since, or gone on in another file.
+      state.parts = file.parts;
       if (state.pending !== undefined) return state.pending;
       const update = state.queue.then(async () => {
         state.pending = undefined;
-        return catchUp(await partsOf(path), state, scope, () => ++generations, formats[agentOf(path)].reading);
+        return catchUp(file.agent, state, scope, () => ++generations);
       });
       state.pending = update;
       state.queue = update.catch(() => undefined);
@@ -104,14 +113,14 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
     },
 
     /**
-     * Keeps the file read while a page follows it: reading others does not push it out, however many. Kept while any
-     * page that kept it has not let it go.
-     * @param {string} path
+     * Keeps the transcript in memory while a page follows it, however many others are read. It stays until every page that
+     * kept it has let it go.
+     * @param {TranscriptFile} file
      * @param {Scope} scope
-     * @returns {() => void} lets the file go
+     * @returns {() => void} It lets the transcript go.
      */
-    keep(path, scope) {
-      const key = `${scope}:${path}`;
+    keep(file, scope) {
+      const key = keyOf(file, scope);
       /** @type {Set<symbol>} */
       const group = keepers.get(key) ?? new Set();
       const keeper = Symbol();
@@ -127,47 +136,56 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
 }
 
 /**
- * @param {readonly import('./joined.js').Part[]} parts — the transcript's files, read as one
+ * Gives the key of a transcript. It is known by its first file, which stays the same when it goes on in others.
+ * @param {TranscriptFile} file
+ * @param {Scope} scope
+ */
+function keyOf({ parts: [first] }, scope) {
+  return `${scope}:${first.path}`;
+}
+
+/**
+ * Gives the state of a transcript before its first line is read.
+ * @param {TranscriptFile['agent']} agent
+ * @returns {Pick<FileState, 'offset' | 'carry' | 'seen' | 'entries' | 'calls' | 'tasks' | 'reading'>}
+ */
+function unread(agent) {
+  return { offset: 0, carry: Buffer.alloc(0), seen: Buffer.alloc(0), entries: [], calls: new Map(), tasks: createTaskTracker(), reading: formats[agent].reading() };
+}
+
+/**
+ * Reads what was written to a transcript since the last look. If its files do not hold any more what was read of them, it
+ * reads them from their start.
+ * @param {TranscriptFile['agent']} agent
  * @param {FileState} state
  * @param {Scope} scope
- * @param {() => number} renew — a generation no file had before
- * @param {() => FileState['reading']} reread — a reading of its records from the start
+ * @param {() => number} renew It gives a generation that no transcript had before.
  * @returns {Promise<Transcript>}
  */
-async function catchUp(parts, state, scope, renew, reread) {
-  const joined = await openJoined(parts);
+async function catchUp(agent, state, scope, renew) {
+  const layout = JSON.stringify(state.parts);
+  const joined = await openJoined(state.parts);
   try {
-    return await readOn(joined, JSON.stringify(parts), state, scope, renew, reread);
+    // a Codex session that went on in another file left the end of the one before
+    const movedOn = state.layout !== undefined && layout !== state.layout;
+    const isRewritten = joined.size < state.offset || !(await endOf(joined, state.offset)).equals(state.seen);
+    if (movedOn || isRewritten) Object.assign(state, unread(agent), { generation: renew() });
+    state.layout = layout;
+    return await readOn(joined, state, scope);
   } finally {
     await joined.close();
   }
 }
 
 /**
+ * Reads the lines after the place that the last reading got to.
  * @param {import('./joined.js').Joined} joined
- * @param {string} layout — the files it is read from, each to where
  * @param {FileState} state
  * @param {Scope} scope
- * @param {() => number} renew
- * @param {() => FileState['reading']} reread
  * @returns {Promise<Transcript>}
  */
-async function readOn(joined, layout, state, scope, renew, reread) {
-  const size = joined.size;
-  // a file that shrank, or no longer holds what was read of it where it was, was rewritten; a Codex session that went on
-  // in another file left the end of the one before
-  const rewritten = size < state.offset || !(await endOf(joined, state.offset)).equals(state.seen);
-  if (rewritten || (state.layout !== undefined && layout !== state.layout)) {
-    state.generation = renew();
-    state.offset = 0;
-    state.carry = Buffer.alloc(0);
-    state.seen = Buffer.alloc(0);
-    state.entries = [];
-    state.calls = new Map();
-    state.tasks = createTaskTracker();
-    state.reading = reread();
-  }
-  state.layout = layout;
+async function readOn(joined, state, scope) {
+  const { size } = joined;
   if (size > state.offset) {
     const read = await readEntries(joined, state.offset, size, state.carry, { scope, calls: state.calls, tasks: state.tasks, reading: state.reading });
     state.offset = read.offset;
@@ -180,7 +198,7 @@ async function readOn(joined, layout, state, scope, renew, reread) {
 }
 
 /**
- * The last bytes of the file up to offset: those kept as seen.
+ * Reads the last bytes before an offset: those that are kept as seen.
  * @param {import('./joined.js').Joined} joined
  * @param {number} offset
  * @returns {Promise<Buffer>}
@@ -193,10 +211,11 @@ async function endOf(joined, offset) {
 }
 
 /**
+ * Reads the entries between two bytes.
  * @param {import('./joined.js').Joined} joined
  * @param {number} from
  * @param {number} to
- * @param {Buffer} carry — the start of a line read before, still without its end
+ * @param {Buffer} carry The start of a line that was read before and has no end yet.
  * @param {{ scope: Scope } & Pick<FileState, 'calls' | 'tasks' | 'reading'>} as
  * @returns {Promise<{ offset: number, carry: Buffer, entries: CachedEntry[] }>}
  */
@@ -217,8 +236,7 @@ async function readEntries(joined, from, to, carry, { scope, calls, tasks, readi
     for (const line of split.lines) {
       const parsed = parseLine(line.text);
       const at = linesStart + line.start;
-      // a line of Codex is none or one of Claude Code's records, all found again from the line — of agy, the model's
-      // response and the turn's end after it
+      // one line may give several records: agy writes the model's response and the turn's end in one
       for (const raw of reading.translate(parsed)) {
         tasks.note(raw);
         const slim = slimEntry(raw, scope, at);

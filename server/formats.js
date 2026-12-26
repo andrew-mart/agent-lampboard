@@ -1,6 +1,6 @@
 // @ts-check
-// What differs between the agents for whoever reads their transcripts. A new agent needs a line here, and its files found in
-// server/sessions.js.
+// What differs between the agents for whoever reads their transcripts. server/transcripts.js and its cache ask this table
+// and compare no agent by name. A new agent needs a line here, and its files found in server/sessions.js.
 import { createAgyReading } from './agy.js';
 import { createCodexReading } from './codex.js';
 
@@ -21,6 +21,10 @@ import { createCodexReading } from './codex.js';
  * @property {() => Reading} reading It begins a reading of a transcript.
  * @property {boolean} lineStandsAlone A line that is read by itself gives the entry it gave in turn. Where it does not, the
  *   lines before it have to be read first.
+ * @property {boolean} keepsRewound What was rewound stays in the transcript, and nothing in it tells of the rewind until the
+ *   next prompt.
+ * @property {boolean} logsRewinds The agent tells its rewinds in a log of its own (agy-live.js).
+ * @property {boolean} mayCutPrompts A long prompt may reach the agent with a piece missing (prompt-cuts.js).
  */
 
 /** @type {Readonly<Record<Agent, Format>>} */
@@ -28,15 +32,25 @@ export const formats = {
   claude: {
     reading: () => ({ translate: (raw) => [raw] }),
     lineStandsAlone: true,
+    keepsRewound: true,
+    logsRewinds: false,
+    mayCutPrompts: true,
   },
   codex: {
     reading: createCodexReading,
     // the lines before tell the model and the folder, which an entry opened whole does not need
     lineStandsAlone: true,
+    // Codex goes on in a new file, which is read in the place of what was rewound
+    keepsRewound: false,
+    logsRewinds: false,
+    mayCutPrompts: false,
   },
   agy: {
     reading: createAgyReading,
     // a tool's output does not name its call: the lines before tell which call it answers
     lineStandsAlone: false,
+    keepsRewound: true,
+    logsRewinds: true,
+    mayCutPrompts: true,
   },
 };

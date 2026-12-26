@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { appendFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
+import { transcriptsAt } from '../test-support/transcripts.js';
 import { createFeedCopy } from '../public/model/feed-copy.js';
 import { isRecord } from '../public/model/narrow.js';
-import { createRewindReader, streamTranscript } from '../server/stream.js';
-import { createTranscriptCache } from '../server/transcript-cache.js';
+import { streamTranscript } from '../server/stream.js';
 
 const at = '2026-10-10T07:02:11.686Z';
 /** @param {string} uuid @param {string} text */
@@ -14,79 +14,43 @@ const promptLine = (uuid, text) => `${JSON.stringify({ type: 'user', uuid, times
 /** @param {import('../server/images.js').ImagePlace} place */
 const imageLink = ({ at, n }) => `/api/image?at=${at}&n=${n}`;
 
-/** @param {string} uuid @param {boolean} turn */
-const entry = (uuid, turn) => ({ link: { uuid, turn, parent: undefined, time: 1000 }, at: 0, slim: undefined });
-
-test('a page rewind checks only appended entries and forgets its position on rewrite', async () => {
-  let mark = { prompt: 'first', lastPrompt: 'second' };
-  const rewind = createRewindReader(() => mark, async () => undefined);
-  let visits = 0;
-  const first = entry('first', true);
-  const rows = [{ ...first, get link() { visits++; return first.link; } }];
-  assert.equal(await rewind(rows), 'first');
-  visits = 0;
-  rows.push(entry('second', true), entry('answer', false));
-  assert.equal(await rewind(rows), 'first');
-  rows.push(entry('third', true));
-  assert.equal(await rewind(rows), undefined);
-  assert.equal(await rewind(rows), undefined);
-  assert.equal(visits, 0);
-  mark = { prompt: 'third', lastPrompt: 'third' };
-  assert.equal(await rewind(rows), 'third');
-  rows.push(entry('fourth', true));
-  assert.equal(await rewind(rows), undefined);
-  assert.equal(await rewind([entry('third', true)]), 'third');
-});
-
-test('a log rewind is checked again on a new step, timestamp or entry, even without a file rewrite', async () => {
-  let visits = 0;
-  const first = entry('agy-2', false);
-  const rows = [{ ...first, get link() { visits++; return first.link; } }];
-  let step = 1;
-  let at = 2000;
-  const rewind = createRewindReader(() => undefined, async () => ({ step, at }));
-  assert.equal(await rewind(rows), 'agy-2');
-  visits = 0;
-  assert.equal(await rewind(rows), 'agy-2');
-  assert.equal(visits, 0);
-  step = 2;
-  assert.equal(await rewind(rows), undefined);
-  rows.push(entry('agy-3', false));
-  assert.equal(await rewind(rows), 'agy-3');
-  at = 1000;
-  assert.equal(await rewind(rows), undefined);
+/**
+ * Follows a transcript and does something around each reading of it.
+ * @param {ReturnType<typeof transcriptsAt>} transcripts
+ * @param {(read: () => Promise<import('../server/transcripts.js').Conversation | undefined>) => Promise<import('../server/transcripts.js').Conversation | undefined>} around
+ */
+const followedAround = (transcripts, around) => ({
+  follow() {
+    const following = transcripts.of('s1').follow();
+    return { read: () => around(following.read), letGo: following.letGo };
+  },
 });
 
 for (const poll of ['idle', 'append']) {
   test(`streamTranscript leaves earlier entries alone on the next poll (${poll})`, async () => {
     const path = await transcript('u1', 'First question');
-    const cache = createTranscriptCache({ maxFiles: 1 });
     const controller = new AbortController();
     const copy = createFeedCopy(undefined);
     let polls = 0;
     let revisited = 0;
-    /** @type {typeof cache} */
-    const transcripts = {
-      keep: cache.keep,
-      async read(file, options) {
-        if (++polls === 2) {
-          if (poll === 'append') await appendFile(path, promptLine('u2', 'Second question'));
-          controller.abort();
-        }
-        const read = await cache.read(file, options);
-        // it is observed whether the entries already sent are touched, however fast the machine runs
-        const entries = new Proxy(read.entries, {
-          get(target, key) {
-            if (polls > 1 && key === '0') revisited++;
-            return Reflect.get(target, key);
-          },
-        });
-        return { ...read, entries };
-      },
-    };
+    const observed = followedAround(transcriptsAt(async () => path), async (read) => {
+      if (++polls === 2) {
+        if (poll === 'append') await appendFile(path, promptLine('u2', 'Second question'));
+        controller.abort();
+      }
+      const conversation = await read();
+      if (conversation === undefined) return undefined;
+      // it is observed whether the entries already sent are touched, however fast the machine runs
+      const entries = new Proxy(conversation.entries, {
+        get(target, key) {
+          if (polls > 1 && key === '0') revisited++;
+          return Reflect.get(target, key);
+        },
+      });
+      return { ...conversation, entries };
+    });
     await streamTranscript({
-      locate: async () => path, running: async () => true, scope: 'main', imageLink,
-      rewoundAt: async () => undefined, signal: controller.signal, pollMs: 1, transcripts, tail: 1, version: 'v1', from: undefined,
+      transcript: observed, running: async () => true, imageLink, signal: controller.signal, pollMs: 1, tail: 1, version: 'v1', from: undefined,
       send: (event, data) => assert.equal(copy.take(event, data), 'ok'),
     });
     assert.equal(copy.entries().length, poll === 'append' ? 2 : 1);
@@ -100,16 +64,17 @@ test('streamTranscript applies a rewind arriving with the first entry of an empt
   const controller = new AbortController();
   const copy = createFeedCopy(undefined);
   let ready = false;
+  const transcripts = transcriptsAt(async () => path);
+  const rewoundAtOnce = followedAround(transcripts, async (read) => {
+    if (ready) {
+      await appendFile(path, promptLine('u1', 'Rewound at once'));
+      await transcripts.of('s1').noteRewind({ rewoundFrom: 'u1', lastPrompt: 'u1' });
+      controller.abort();
+    }
+    return read();
+  });
   await streamTranscript({
-    async locate() {
-      if (ready) {
-        await appendFile(path, promptLine('u1', 'Taken back'));
-        controller.abort();
-      }
-      return path;
-    },
-    running: async () => true, scope: 'main', imageLink, rewoundAt: async () => ready ? 'u1' : undefined,
-    signal: controller.signal, pollMs: 1, transcripts: createTranscriptCache({ maxFiles: 1 }), tail: 1, version: 'v1', from: undefined,
+    transcript: rewoundAtOnce, running: async () => true, imageLink, signal: controller.signal, pollMs: 1, tail: 1, version: 'v1', from: undefined,
     send(event, data) {
       if (event === 'ready') ready = true;
       assert.equal(copy.take(event, data), 'ok');
@@ -124,14 +89,13 @@ test('streamTranscript restores the cursor after switching to a new file with th
   const copy = createFeedCopy(undefined);
   const controller = new AbortController();
   let polls = 0;
+  const transcripts = transcriptsAt(async () => {
+    if (++polls === 1) return first;
+    controller.abort();
+    return moved;
+  });
   await streamTranscript({
-    async locate() {
-      if (++polls === 1) return first;
-      controller.abort();
-      return moved;
-    },
-    running: async () => true, scope: 'main', imageLink, rewoundAt: async () => undefined,
-    signal: controller.signal, pollMs: 1, transcripts: createTranscriptCache({ maxFiles: 1 }), tail: 1, version: 'v1', from: undefined,
+    transcript: transcripts.of('s1'), running: async () => true, imageLink, signal: controller.signal, pollMs: 1, tail: 1, version: 'v1', from: undefined,
     send: (event, data) => assert.equal(copy.take(event, data), 'ok'),
   });
   assert.equal(copy.entries().length, 1);
@@ -143,7 +107,7 @@ test('streamTranscript_Should_TellModelAndContextBeforeFirstTranscriptEntry', as
   const status = { at: 1000, model: 'gpt-6-sol', contextTokens: 0, contextWindow: 1_050_000 };
   /** @type {{ event: string, data: unknown }[]} */
   const sent = [];
-  await streamTranscript({ locate: async () => undefined, running: async () => true, scope: 'main', imageLink, rewoundAt: async () => undefined, send: (event, data) => { sent.push({ event, data }); controller.abort(); }, signal: controller.signal, pollMs: 1, transcripts: createTranscriptCache({ maxFiles: 1 }), tail: undefined, version: 'v1', from: undefined, sessionStatus: async () => status });
+  await streamTranscript({ transcript: transcriptsAt(async () => undefined).of('s1'), running: async () => true, sessionStatus: async () => status, imageLink, send: (event, data) => { sent.push({ event, data }); controller.abort(); }, signal: controller.signal, pollMs: 1, tail: undefined, version: 'v1', from: undefined });
 
   assert.deepEqual(sent[0], { event: 'session-status', data: status });
 });
@@ -157,10 +121,9 @@ async function transcript(uuid, text) {
 
 /**
  * A page following the transcript: the events it is sent, each entries event as the uuids it brings.
- * @param {ReturnType<typeof createTranscriptCache>} transcripts
- * @param {string} path
+ * @param {Parameters<typeof streamTranscript>[0]['transcript']} transcript
  */
-function following(transcripts, path) {
+function following(transcript) {
   const controller = new AbortController();
   /** @type {{ event: string, uuids?: unknown[] }[]} */
   const events = [];
@@ -170,7 +133,7 @@ function following(transcripts, path) {
     if (event === 'cursor') return;
     events.push(event === 'entries' && Array.isArray(data) ? { event, uuids: data.map((entry) => (isRecord(entry) ? entry.uuid : undefined)) } : { event });
   };
-  const done = streamTranscript({ locate: async () => path, running: async () => true, scope: 'main', imageLink, rewoundAt: async () => undefined, send, signal: controller.signal, pollMs: 10, transcripts, tail: undefined, version: 'v1', from: undefined });
+  const done = streamTranscript({ transcript, running: async () => true, imageLink, send, signal: controller.signal, pollMs: 10, tail: undefined, version: 'v1', from: undefined });
   return {
     events,
     /** @param {(sent: typeof events) => boolean} seen */
@@ -190,14 +153,14 @@ function following(transcripts, path) {
 // A page follows a session while the viewer reads more others than it keeps read — the latest sessions saved for
 // reading offline, another page's — the feed goes on from where it was, not over from the start
 test('streamTranscript_Should_GoOnFromWhereItWas_When_MoreFilesReadMeanwhileThanCacheKeeps', async (t) => {
-  const followed = await transcript('u1', 'Followed question');
-  const transcripts = createTranscriptCache({ maxFiles: 1 });
-  const page = following(transcripts, followed);
+  const paths = new Map([['followed', await transcript('u1', 'Followed question')], ['another', await transcript('o1', 'Another question')]]);
+  const transcripts = transcriptsAt(async (id) => paths.get(id), { maxRead: 1 });
+  const page = following(transcripts.of('followed'));
   t.after(page.close);
   await page.until((sent) => sent.some(({ event }) => event === 'ready'));
 
-  await transcripts.read(await transcript('o1', 'Another question'), 'main');
-  await appendFile(followed, promptLine('u2', 'Next question'));
+  await transcripts.of('another').read();
+  await appendFile(String(paths.get('followed')), promptLine('u2', 'Next question'));
   await page.until((sent) => sent.some(({ uuids }) => uuids?.includes('u2')));
 
   assert.deepEqual(page.events, [{ event: 'entries', uuids: ['u1'] }, { event: 'ready' }, { event: 'entries', uuids: ['u2'] }]);
@@ -205,17 +168,17 @@ test('streamTranscript_Should_GoOnFromWhereItWas_When_MoreFilesReadMeanwhileThan
 
 // A page that closes the feed lets the file go: reading others pushes it out again
 test('streamTranscript_Should_LetFileGo_When_PageCloses', async () => {
-  const followed = await transcript('u1', 'Followed question');
-  const transcripts = createTranscriptCache({ maxFiles: 1 });
-  const page = following(transcripts, followed);
+  const paths = new Map([['followed', await transcript('u1', 'Followed question')], ['another', await transcript('o1', 'Another question')]]);
+  const transcripts = transcriptsAt(async (id) => paths.get(id), { maxRead: 1 });
+  const page = following(transcripts.of('followed'));
   await page.until((sent) => sent.some(({ event }) => event === 'ready'));
-  const before = await transcripts.read(followed, 'main');
+  const before = await transcripts.of('followed').read();
 
   await page.close();
-  await transcripts.read(await transcript('o1', 'Another question'), 'main');
-  const after = await transcripts.read(followed, 'main');
+  await transcripts.of('another').read();
+  const after = await transcripts.of('followed').read();
 
-  assert.notEqual(after.generation, before.generation);
+  assert.notEqual(after?.generation, before?.generation);
 });
 
 test('Codex reports the latest context window and token count alongside the live model without adding a chat entry', async () => {
@@ -226,14 +189,13 @@ test('Codex reports the latest context window and token count alongside the live
     total_token_usage: { total_tokens: 4400000 }, last_token_usage: { total_tokens: tokens, cached_input_tokens: 12000 }, model_context_window: 828400,
   } } }) + '\n';
   await writeFile(path, JSON.stringify({ type: 'turn_context', payload: { model: live.model } }) + '\n' + usage(136158));
-  const transcripts = createTranscriptCache({ maxFiles: 1, agentOf: () => 'codex' });
+  const transcripts = transcriptsAt(async () => path, { agent: 'codex' });
   const controller = new AbortController();
   /** @type {unknown[]} */
   const statuses = [];
   let polls = 0;
   await streamTranscript({
-    locate: async () => path, running: async () => true, scope: 'main', imageLink,
-    rewoundAt: async () => undefined, signal: controller.signal, pollMs: 1, transcripts, tail: 1, version: 'v1', from: undefined,
+    transcript: transcripts.of('s1'), running: async () => true, imageLink, signal: controller.signal, pollMs: 1, tail: 1, version: 'v1', from: undefined,
     sessionStatus: async () => {
       if (++polls === 2) await appendFile(path, usage(48000) + JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: null } }) + '\n');
       if (polls === 3) controller.abort();

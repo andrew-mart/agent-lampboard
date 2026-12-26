@@ -177,7 +177,7 @@ test('list_Should_NoticeAddedAndRemovedPartsOfAnIdleCodexSessionImmediately', as
   assert.deepEqual(await sizes(), [3]);
   await unlink(next);
   assert.deepEqual(await sizes(), [1]);
-  assert.deepEqual(await index.partsOf(first), [{ path: first, end: undefined }]);
+  assert.deepEqual((await index.find(id))?.parts, [{ path: first, end: undefined }]);
   await unlink(first);
   assert.deepEqual(await sizes(), []);
 });
@@ -422,7 +422,7 @@ test('changes_Should_BringStartedSessionOnce_ToCallerThatAskedBeforeItWasListed'
 
 // Codex's sessions are listed beside Claude Code's — ~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl —
 // with their title, folder and branch, told apart by their agent; a run of codex exec is one run by a program. Each is
-// found by its id, and is known for a Codex one by its file
+// found by its id, and is known for a Codex one
 test('list_Should_ListCodexSessionsBesideClaudeCodesOnes_ToldApartByAgent', async () => {
   const root = tempDir('csv-');
   await mkdir(join(root, 'D--dev-a'));
@@ -450,7 +450,7 @@ test('list_Should_ListCodexSessionsBesideClaudeCodesOnes_ToldApartByAgent', asyn
   assert.deepEqual(
     {
       sessions: sessions.map(({ id, agent, title, cwd, branch, kind }) => ({ id, agent, title, cwd, branch, kind })).sort((a, b) => a.id.localeCompare(b.id)),
-      codexFile: found === undefined ? undefined : index.agentOf(found),
+      found: found?.agent,
     },
     {
       sessions: [
@@ -458,14 +458,14 @@ test('list_Should_ListCodexSessionsBesideClaudeCodesOnes_ToldApartByAgent', asyn
         { id: worked, agent: 'codex', title: 'Add a rate limit', cwd: 'D:\dev\shop', branch: 'feat/limits', kind: 'interactive' },
         { id: '3f2c9a50-1111-4222-8333-944455556666', agent: 'claude', title: 'Claude question', cwd: 'D:\dev\a', branch: 'master', kind: 'interactive' },
       ],
-      codexFile: 'codex',
+      found: 'codex',
     },
   );
 });
 
 // Antigravity CLI's conversations are listed beside Claude Code's, told apart by their agent: with the title agy gave
 // one — the first line of its request when it gave none — the folder agy keeps for it, and a program's run (agy -p) as
-// one. Each is found by its id, and is known for agy's by its file
+// one. Each is found by its id, and is known for agy's
 test('list_Should_ListAgyConversationsBesideClaudeCodesOnes_ToldApartByAgent', async () => {
   const root = tempDir('csv-');
   await mkdir(join(root, 'D--dev-a'));
@@ -487,7 +487,7 @@ test('list_Should_ListAgyConversationsBesideClaudeCodesOnes_ToldApartByAgent', a
   assert.deepEqual(
     {
       sessions: sessions.map(({ id, agent, title, cwd, kind }) => ({ id, agent, title, cwd, kind })).sort((a, b) => a.id.localeCompare(b.id)),
-      agyFile: found === undefined ? undefined : index.agentOf(found),
+      found: found?.agent,
     },
     {
       sessions: [
@@ -495,7 +495,7 @@ test('list_Should_ListAgyConversationsBesideClaudeCodesOnes_ToldApartByAgent', a
         { id: '3f2c9a50-1111-4222-8333-944455556666', agent: 'claude', title: 'Claude question', cwd: 'D:\dev\a', kind: 'interactive' },
         { id: titled, agent: 'agy', title: 'Shop tests', cwd: 'D:/dev/shop', kind: 'interactive' },
       ],
-      agyFile: 'agy',
+      found: 'agy',
     },
   );
 });
@@ -529,7 +529,7 @@ test('list_Should_ListCodexSessionGoingOnInAnotherFileOnce_ReadAsItsFilesInTurn'
   assert.deepEqual(
     {
       sessions: sessions.map(({ id, title, activeAt }) => ({ id, title, activeAt })),
-      parts: found === undefined ? undefined : await index.partsOf(found),
+      parts: found?.parts,
     },
     {
       sessions: [{ id, title: 'Add a rate limit', activeAt: Date.parse(later) }],
@@ -647,7 +647,7 @@ test('list_And_find_Should_TakeFileWrittenLast_When_SessionHasCopyElsewhere', as
   const listed = await index.list();
   const found = await index.find(id);
 
-  assert.deepEqual({ listed: listed.map((session) => [session.id, session.cwd]), found }, { listed: [[id, 'D:\\dev\\shop']], found: live });
+  assert.deepEqual({ listed: listed.map((session) => [session.id, session.cwd]), found: found?.parts[0].path }, { listed: [[id, 'D:\\dev\\shop']], found: live });
 });
 
 // An id with no transcript — a session opened before its first message, a Codex thread not written yet — is looked for
@@ -682,7 +682,7 @@ test('find_Should_LookForUnknownIdAmongTheFilesOnceInAWhile', async () => {
   await new Promise((resolve) => setTimeout(resolve, 350));
   const after = await index.find(id);
 
-  assert.deepEqual([before, meanwhile, after], [undefined, undefined, path]);
+  assert.deepEqual([before, meanwhile, after?.parts[0].path], [undefined, undefined, path]);
 });
 
 test('Starting voice before the first prompt keeps the Codex folder and thread identity for live tab matching', async () => {
@@ -747,34 +747,4 @@ test('claudeModelOf_Should_KeepLatestRealModel_WhenServiceRecordsFollow_AndRefre
     { model: 'gpt-6.1-sol', at: Date.parse('2026-10-31T10:05:00.000Z') },
     undefined,
   ]);
-});
-
-// The last answer of a session, whichever agent's, is found at its transcript's end — behind long outputs too; a prompt
-// after it, not answered yet, leaves none
-test('lastAnswer tells what the agent said last, unless its user wrote since', async () => {
-  const root = tempDir('sessions-answers-');
-  const codexRoot = tempDir('sessions-answers-codex-');
-  const claudeId = '11111111-1111-4111-8111-111111111111';
-  const codexId = '22222222-2222-4222-8222-222222222222';
-  const answer = (/** @type {string} */ id, /** @type {string} */ text) => line({ type: 'assistant', uuid: id, timestamp: at, cwd: '/srv/shop', message: { role: 'assistant', model: 'm', content: [{ type: 'text', text }] } });
-  const output = (/** @type {number} */ bytes) => line({ type: 'user', uuid: `out-${bytes}`, timestamp: at, cwd: '/srv/shop', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'x'.repeat(bytes) }] } });
-  await mkdir(join(root, 'shop'), { recursive: true });
-  const path = join(root, 'shop', `${claudeId}.jsonl`);
-  await writeFile(path, [prompt('Check the shop', '/srv/shop'), answer('a1', 'Looking.'), answer('a2', 'Shall I fix it?'), output(200_000), ''].join('\n'));
-  const day = join(codexRoot, '2026', '10', '09');
-  await mkdir(day, { recursive: true });
-  await writeFile(join(day, `rollout-2026-10-09T07-02-11-${codexId}.jsonl`), [
-    line({ timestamp: at, type: 'session_meta', payload: { id: codexId, cwd: '/srv/shop', originator: 'codex_cli_rs' } }),
-    line({ timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Check the shop' }] } }),
-    line({ timestamp: at, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'The shop is fine.' }] } }),
-    '',
-  ].join('\n'));
-  const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
-
-  assert.equal(await index.lastAnswer(claudeId), 'Shall I fix it?');
-  assert.equal(await index.lastAnswer(codexId), 'The shop is fine.');
-  assert.equal(await index.lastAnswer('33333333-3333-4333-8333-333333333333'), undefined);
-
-  await appendFile(path, `${prompt('Yes', '/srv/shop')}\n`);
-  assert.equal(await index.lastAnswer(claudeId), undefined);
 });

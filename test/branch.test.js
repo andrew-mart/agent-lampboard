@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { linkOf, rewoundEntries, takenBackPrompt, unansweredPrompt } from '../server/branch.js';
+import { countedEntries, createPageRewind, linkOf, rewoundEntries, stoppedPrompt, unansweredPrompt } from '../server/branch.js';
+import { entriesOf } from '../test-support/transcripts.js';
 
 /** @param {string} uuid @param {string | null} parentUuid @param {string} text */
 const prompt = (uuid, parentUuid, text) => ({ type: 'user', uuid, parentUuid, message: { role: 'user', content: text } });
@@ -9,8 +10,8 @@ const answer = (uuid, parentUuid) => ({ type: 'assistant', uuid, parentUuid, mes
 /** @param {string} uuid @param {string} parentUuid */
 const toolResult = (uuid, parentUuid) => ({ type: 'user', uuid, parentUuid, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't', content: 'done' }] } });
 
-/** @param {readonly unknown[]} records @param {string} [rewoundAt] */
-const hidden = (records, rewoundAt) => [...rewoundEntries(records.map(linkOf), rewoundAt)].sort();
+/** @param {readonly unknown[]} records @param {string} [rewoundFrom] */
+const hidden = (records, rewoundFrom) => [...rewoundEntries(records.map(linkOf), rewoundFrom)].sort();
 
 test('rewoundEntries_Should_HideBranchAPromptWasRewoundFrom', () => {
   // p2 was sent, then the conversation was rewound to before it and p3 sent instead
@@ -37,14 +38,25 @@ test('rewoundEntries_Should_HideFromPointRewoundFromThePageBeforeNextPromptArriv
   assert.deepEqual(hidden(records, 'p2'), ['a2', 'p2', 'r1']);
 });
 
-test('takenBackPrompt_Should_FindStoppedPromptOnlyIfNothingAnsweredIt', () => {
-  const stoppedLate = [prompt('p1', null, 'Build it'), answer('a1', 'p1'), prompt('p2', 'a1', 'Now test it')];
+test('stoppedPrompt_Should_FindStoppedPromptOnlyIfNothingAnsweredIt', () => {
+  const stoppedLate = entriesOf([prompt('p1', null, 'Build it'), answer('a1', 'p1'), prompt('p2', 'a1', 'Now test it')]);
   // the stopped prompt never reached the transcript; an earlier one with the same words has its answer
-  const stoppedEarly = [prompt('p1', null, 'Now test it'), answer('a1', 'p1')];
+  const stoppedEarly = entriesOf([prompt('p1', null, 'Now test it'), answer('a1', 'p1')]);
 
-  assert.equal(takenBackPrompt(stoppedLate, 'Now  test\nit'), 'p2');
-  assert.equal(takenBackPrompt(stoppedLate, 'Build it'), undefined);
-  assert.equal(takenBackPrompt(stoppedEarly, 'Now test it'), undefined);
+  assert.equal(stoppedPrompt(stoppedLate, 'Now  test\nit'), 'p2');
+  assert.equal(stoppedPrompt(stoppedLate, 'Build it'), undefined);
+  assert.equal(stoppedPrompt(stoppedEarly, 'Now test it'), undefined);
+});
+
+// A title and a prompt that waits in the queue are records without an id. They are no part of the conversation, and stay
+// whatever is rewound
+test('countedEntries_Should_LeaveOutTheRewoundBranchAlone', () => {
+  const [title, queued] = [{ type: 'ai-title', aiTitle: 'The shop' }, { type: 'queue-operation', operation: 'enqueue', content: 'And deploy it' }];
+  const entries = entriesOf([prompt('p1', null, 'Build it'), title, answer('a1', 'p1'), prompt('p2', 'a1', 'Now test it'), queued, answer('a2', 'p2')]);
+
+  const counted = countedEntries({ entries, rewoundFrom: 'p2' });
+
+  assert.deepEqual(counted.map(({ slim }) => slim?.uuid ?? slim?.type), ['p1', 'ai-title', 'a1', 'queue-operation']);
 });
 
 // agy, stopped, puts nothing back into its box: the prompt it had done nothing for yet — the latest, nothing of the
@@ -53,5 +65,24 @@ test('unansweredPrompt_Should_FindTheLatestPromptNothingAnswered', () => {
   const stoppedAtOnce = [prompt('p1', null, 'Build it'), answer('a1', 'p1'), prompt('p2', 'a1', 'Now test it')];
   const stoppedLater = [...stoppedAtOnce, answer('a2', 'p2')];
 
-  assert.deepEqual([unansweredPrompt(stoppedAtOnce), unansweredPrompt(stoppedLater), unansweredPrompt([])], [{ uuid: 'p2', text: 'Now test it' }, undefined, undefined]);
+  assert.deepEqual([stoppedAtOnce, stoppedLater, []].map((records) => unansweredPrompt(entriesOf(records))), [{ uuid: 'p2', text: 'Now test it' }, undefined, undefined]);
+});
+
+// A page's rewind is asked about at every poll of a transcript that grows all the while, so only the entries appended are
+// looked at. A transcript rewritten, or gone on in another file, is a new list of entries and is looked through anew
+test('pageRewind_Should_StandTillAPromptComes_LookingOnlyAtEntriesAppended', () => {
+  /** @param {string} uuid @param {boolean} turn */
+  const entry = (uuid, turn) => ({ link: { uuid, turn, parent: undefined, time: 1000 } });
+  let visits = 0;
+  const { link } = entry('first', true);
+  const entries = [{ get link() { visits++; return link; } }, entry('second', true)];
+  const rewound = createPageRewind({ rewoundFrom: 'first', lastPrompt: 'second' });
+
+  assert.equal(rewound(entries), 'first');
+  visits = 0;
+  entries.push(entry('answer', false));
+  assert.equal(rewound(entries), 'first');
+  entries.push(entry('third', true));
+  assert.deepEqual([rewound(entries), rewound(entries), visits], [undefined, undefined, 0]);
+  assert.equal(rewound([entry('first', true), entry('second', true)]), 'first');
 });

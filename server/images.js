@@ -3,7 +3,6 @@
 // view. The transcript cache keeps only the place of each image. A link names the session that was asked for, so whoever
 // sends an entry makes the links (withImageLinks). /api/image finds an image by its link.
 import { isRecord, text } from '../public/model/narrow.js';
-import { readLineAt } from './tail.js';
 
 /**
  * Only raster images are served: an SVG from the viewer's own address could run a script in its page.
@@ -21,19 +20,16 @@ const rasterTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp
  */
 
 /**
- * The n-th image of the entry on the transcript line that starts at byte lineStart.
- * @param {string} path
- * @param {number} lineStart
+ * Gives the n-th image of an entry.
+ * @param {unknown} record The entry as the transcript has it, whole.
  * @param {number} n
- * @returns {Promise<ImageOutcome>}
+ * @returns {ImageOutcome}
  */
-export async function readImage(path, lineStart, n) {
-  const line = await readLineAt([{ path, end: undefined }], lineStart);
-  const entry = line === undefined ? undefined : parse(line);
+export function imageOf(record, n) {
   /** @type {Record<string, unknown> | undefined} */
   let found;
-  if (isRecord(entry) && isRecord(entry.message)) {
-    mapImages(entry.message.content, (image, index) => {
+  if (isRecord(record) && isRecord(record.message)) {
+    mapImages(record.message.content, (image, index) => {
       if (index === n) found = image;
       return image;
     });
@@ -44,18 +40,6 @@ export async function readImage(path, lineStart, n) {
   if (mediaType === undefined || data === undefined) return { ok: false, error: 'not-found' };
   if (!rasterTypes.has(mediaType)) return { ok: false, error: 'not-raster' };
   return { ok: true, mediaType, bytes: Buffer.from(data, 'base64') };
-}
-
-/**
- * @param {string} line
- * @returns {unknown}
- */
-function parse(line) {
-  try {
-    return JSON.parse(line);
-  } catch {
-    return undefined; // not an entry — there is no image in it
-  }
 }
 
 /**

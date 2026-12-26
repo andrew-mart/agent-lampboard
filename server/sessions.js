@@ -1,7 +1,7 @@
 // @ts-check
 // The index of the agents' sessions. It answers which sessions there are, in which files each one is, and what the list and
 // the tabs show of a session: its title and folder, when Codex finished, the model Claude Code's last answer came from,
-// Codex's usage.
+// Codex's usage. What is in a transcript is asked of server/transcripts.js, which alone takes files from here.
 // Layout: <root>/<project folder>/<session id>.jsonl, subagents — <root>/<project folder>/<session id>/subagents/agent-<id>.jsonl;
 // Codex's: <codexRoot>/<year>/<month>/<day>/rollout-<time>-<session id>.jsonl, read as Claude Code's (codex.js); one
 // its user edited a prompt of and sent again goes on in rollout-<time>-<session id>_<its own id>.jsonl (joined.js).
@@ -28,6 +28,7 @@ import { lookBack, parseLine, readLineAt, tailsOf } from './tail.js';
  * @typedef {{ id: string, project: string, agent: Agent, title: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, kind: SessionKind, modifiedAt: number, size: number, activeAt: number, side?: string }} SessionInfo
  * @typedef {{ agentId: string, toolUseId: string | undefined, agentType: string | undefined, description: string | undefined }} SubagentInfo
  * @typedef {{ path: string, project: string, agent: Agent, id: string, modifiedAt: number, size: number }} SessionFile
+ * @typedef {import('./joined.js').TranscriptFile} TranscriptFile
  * @typedef {readonly SessionFile[]} FileGroup
  * @typedef {{ id: string, cwd: string, startedAt: number, agent: 'claude' | 'agy' }} StartedSession — an open Claude Code
  *   session, or an agy session before its first message
@@ -47,15 +48,23 @@ const recheckMs = 60_000;
 const unknownSummary = { title: undefined, cwd: undefined, startedIn: undefined, branch: undefined, kind: 'interactive', lastActivity: undefined };
 
 /**
+ * @typedef {object} SessionIndexOptions
+ * @property {number} summaryBudgetMs How long one request for the list may work on summaries.
+ * @property {number} missRetryMs How long an id that is in no file is not looked for again. The pages ask about it often, and
+ *   each look goes over all the files.
+ * @property {string | undefined} [codexRoot] ~/.codex/sessions. Without it there are no Codex sessions.
+ * @property {import('./agy-conversations.js').AgyConversations | undefined} [agy] Antigravity CLI's conversations. Without
+ *   them there are none of agy's sessions.
+ * @property {(() => Promise<readonly StartedSession[]>) | undefined} [started] It gives the sessions that are open. One that
+ *   has no transcript before its first message is listed by its folder.
+ */
+
+/**
  * Session index with a summary cache: a file is reread only if its size or modification time changed.
  * There can be thousands of sessions, so a single list request computes summaries within a time budget
  * (the first batch always), the remaining sessions go out untitled and are filled in on later requests.
  * @param {string} root — ~/.claude/projects
- * @param {{ summaryBudgetMs: number, missRetryMs: number, codexRoot?: string | undefined, agy?: import('./agy-conversations.js').AgyConversations | undefined, started?: (() => Promise<readonly StartedSession[]>) | undefined }} options
- *   — missRetryMs: how long an id found in no file is not looked for again — the pages ask about it often, and each look
- *   goes over all the files; codexRoot: ~/.codex/sessions, none: no Codex sessions; agy: Antigravity CLI's
- *   conversations (agy-conversations.js), none: none of agy's; started: the sessions Claude Code has open — one with no
- *   transcript yet, before its first message, is listed by its folder — none: only transcripts
+ * @param {SessionIndexOptions} options
  */
 export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRoot, agy, started }) {
   /** @type {Map<string, { size: number, modifiedAt: number, summary: SessionSummary, info: SessionInfo }>} */
@@ -64,19 +73,14 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   const codexCompletion = whileUnchanged(async ({ parts }) => (await lookBack(parts, codexTurnIn))?.completedAt);
   const codexUsageAt = whileUnchanged(({ parts }) => lookBack(parts, codexUsageIn));
   const claudeAnswer = whileUnchanged(({ parts }) => lookBack(parts, claudeAnswerIn));
-  /** What each session's agent said last, by its transcript, and how long that was then: it only grows. */
-  /** @type {Map<string, { size: number, text: string | undefined }>} */
-  const lastAnswers = new Map();
-  /** @type {Map<string, string>} */
-  const pathsById = new Map();
+  /** @type {Map<string, SessionFile>} */
+  const filesById = new Map();
   /** Ids found in no file, and when: not looked for again for a while. */
   /** @type {Map<string, number>} */
   const missedAt = new Map();
-  /** @type {Set<string>} */
-  const codexPaths = new Set();
-  /** A Codex session's files in turn, by its first one — the path it is known by — when it goes on in more than one. */
+  /** The files that a Codex session goes on in after its first one, by the path of the first. */
   /** @type {Map<string, readonly string[]>} */
-  const codexParts = new Map();
+  const codexNext = new Map();
   /** Where the file before a Codex session's next one leaves off: the next one's first line tells, and never changes. */
   /** @type {Map<string, number | undefined>} */
   const goesOnFrom = new Map();
@@ -125,10 +129,9 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     // and agy titles can change without any write to a transcript.
     if (scan.complete && prepared && sameGroups(prepared.claude, claude) && sameGroups(prepared.rollouts, rollouts) && sameFiles(prepared.agyFiles, agyFiles)) return prepared.sorted;
     const codex = codexSessions(rollouts.flat());
-    for (const session of codex) {
-      codexPaths.add(session.file.path);
-      if (session.paths.length > 1) codexParts.set(session.file.path, session.paths);
-      else codexParts.delete(session.file.path);
+    for (const { file, next } of codex) {
+      if (next.length > 0) codexNext.set(file.path, next);
+      else codexNext.delete(file.path);
     }
     const sorted = newestById([...claude.flat(), ...codex.map((session) => session.file), ...agyFiles].sort((a, b) => b.modifiedAt - a.modifiedAt));
     if (scan.complete) prepared = { claude, rollouts, agyFiles, sorted };
@@ -145,7 +148,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     // Include all copies and rollout parts of this id. A move can leave the old path readable.
     const file = (await filesFor(id)).find((candidate) => candidate.id === id);
     if (file !== undefined) {
-      pathsById.set(id, file.path);
+      filesById.set(id, file);
       missedAt.delete(id);
       const cached = cachedSummary(file);
       return cached === undefined ? summarize(file) : cached.info;
@@ -200,7 +203,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     directories = scan.directories;
     if (full) recheckAt = version + recheckMs;
     if (ready?.files === files && sameStarted(ready.open, open)) return { sessions, rows, revision, version };
-    for (const file of files) pathsById.set(file.id, file.path);
+    for (const file of files) filesById.set(file.id, file);
     const deadline = Date.now() + summaryBudgetMs;
     const stale = files.filter((file) => cachedSummary(file) === undefined);
     for (let start = 0; start < stale.length && (start === 0 || Date.now() < deadline); start += summaryBatch) {
@@ -277,13 +280,24 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   }
 
   /**
-   * The session's transcript file; after /cd it moves to another project's folder.
+   * Finds a session's transcript on disk, for transcripts.js to read.
    * @param {string} id
-   * @returns {Promise<string | undefined>}
+   * @returns {Promise<TranscriptFile | undefined>}
    */
   async function find(id) {
-    const known = pathsById.get(id);
-    if (known !== undefined && (await exists(known))) return known;
+    const file = await fileOf(id);
+    return file === undefined ? undefined : { agent: file.agent, parts: await partsOf(file.path) };
+  }
+
+  /**
+   * Finds a session's file. The file is looked for only when it is not where it was found last: /cd moves it to another
+   * project's folder.
+   * @param {string} id
+   * @returns {Promise<SessionFile | undefined>}
+   */
+  async function fileOf(id) {
+    const known = filesById.get(id);
+    if (known !== undefined && (await exists(known.path))) return known;
     const missed = missedAt.get(id);
     if (missed !== undefined && Date.now() - missed < missRetryMs) return undefined;
     const found = (await filesFor(id)).find((file) => file.id === id);
@@ -292,18 +306,17 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
       return undefined;
     }
     missedAt.delete(id);
-    pathsById.set(id, found.path);
-    return found.path;
+    filesById.set(id, found);
+    return found;
   }
 
   /**
-   * @param {string} id
+   * Lists the subagents that Claude Code keeps beside a session's transcript.
+   * @param {TranscriptFile} file The session's.
    * @returns {Promise<readonly SubagentInfo[]>}
    */
-  async function subagents(id) {
-    const sessionPath = await find(id);
-    if (sessionPath === undefined) return [];
-    const dir = join(sessionPath.replace(/\.jsonl$/, ''), 'subagents');
+  async function subagents(file) {
+    const dir = subagentsFolder(file);
     const names = await readdirOrEmpty(dir);
     const metas = names.filter((name) => /^agent-[0-9a-z]+\.meta\.json$/i.test(name));
     return Promise.all(metas.map(async (name) => subagentInfo(name, await readFile(join(dir, name), 'utf8'))));
@@ -312,48 +325,27 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   /**
    * Finds a subagent's transcript. Claude Code keeps it in a folder beside the session's. agy's subagent is a conversation
    * of its own, which the list of conversations leaves out.
-   * @param {string} id The session that set the subagent going.
+   * @param {TranscriptFile} file The transcript of the session that set the subagent going.
    * @param {string} agentId Claude Code's id of the subagent, or the id of agy's conversation.
-   * @returns {Promise<string | undefined>}
+   * @returns {Promise<TranscriptFile | undefined>}
    */
-  async function findSubagent(id, agentId) {
-    const sessionPath = await find(id);
+  async function findSubagent(file, agentId) {
     // the id comes from a transcript and may be anything, so it must not lead out of the folder
-    if (sessionPath === undefined || !subagentId.test(agentId)) return undefined;
-    const path = agentOf(sessionPath) === 'agy' ? agy?.transcriptPath(agentId) : join(sessionPath.replace(/\.jsonl$/, ''), 'subagents', `agent-${agentId}.jsonl`);
-    return path !== undefined && (await exists(path)) ? path : undefined;
+    if (!subagentId.test(agentId)) return undefined;
+    const path = file.agent === 'agy' ? agy?.transcriptPath(agentId) : join(subagentsFolder(file), `agent-${agentId}.jsonl`);
+    return path !== undefined && (await exists(path)) ? { agent: file.agent, parts: [{ path, end: undefined }] } : undefined;
   }
 
   /**
-   * Whose session a transcript file is: a Codex one is read through codex.js.
-   * @param {string} path
-   * @returns {Agent}
-   */
-  function agentOf(path) {
-    if (codexPaths.has(path)) return 'codex';
-    return agyFacts.has(path) ? 'agy' : 'claude';
-  }
-
-  /**
-   * The files a session is read from, in turn, each up to where the session leaves it: one, but for a Codex session
-   * that went on in more.
-   * @param {string} path — the session's, as find gives it
-   * @returns {Promise<import('./joined.js').Parts>}
+   * Gives the files that a session is read from, in turn, each up to where the session leaves it. Only a Codex session may
+   * have more than one.
+   * @param {string} path The session's first file.
+   * @returns {Promise<TranscriptFile['parts']>}
    */
   async function partsOf(path) {
-    const [, ...next] = codexParts.get(path) ?? [path];
+    const next = codexNext.get(path) ?? [];
     const [end, ...ends] = await Promise.all(next.map(goesOnAt));
     return [{ path, end }, ...next.map((part, i) => ({ path: part, end: ends[i] }))];
-  }
-
-  /**
-   * Finds a session's transcript on disk.
-   * @param {string} id
-   * @returns {Promise<import('./joined.js').TranscriptFile | undefined>}
-   */
-  async function fileOf(id) {
-    const path = await find(id);
-    return path === undefined ? undefined : { agent: agentOf(path), parts: await partsOf(path) };
   }
 
   /**
@@ -371,23 +363,23 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   }
 
   /**
-   * The model a Claude Code session last answered with, and when; none for another agent's, or before an answer.
+   * Tells which model a Claude Code session last answered with, and when.
    * @param {string} id
    * @returns {Promise<import('./claude-model.js').LastAnswer | undefined>}
    */
   async function claudeModelOf(id) {
-    const file = await fileOf(id);
-    // a transcript that cannot be read now tells nothing: its pane is shown without it
+    const file = await find(id);
+    // a pane is shown without the model while its transcript cannot be read
     return file?.agent === 'claude' ? claudeAnswer(file).catch(() => undefined) : undefined;
   }
 
   /**
-   * Codex's usage of its account, as the session it worked in last tells it: the freshest reading.
-   * @returns {Promise<import('../public/model/usage.js').Usage | undefined>} — none until Codex has told its limits
+   * Gives Codex's usage of its account. The session that Codex worked in last has the freshest numbers.
+   * @returns {Promise<import('../public/model/usage.js').Usage | undefined>}
    */
   async function codexUsage() {
     const latest = (await list()).find((session) => session.agent === 'codex');
-    const file = latest === undefined ? undefined : await fileOf(latest.id);
+    const file = latest === undefined ? undefined : await find(latest.id);
     return file === undefined ? undefined : codexUsageAt(file);
   }
 
@@ -397,8 +389,9 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    * @returns {Promise<{ cwd: string | undefined, kind: SessionKind, activeAt: number, completedAt?: number, side?: string } | undefined>}
    */
   async function summaryOf(id) {
-    const path = await find(id);
-    if (path === undefined) return undefined;
+    const found = await fileOf(id);
+    if (found === undefined) return undefined;
+    const { path, agent } = found;
     // a session's folder and who runs it do not change: a summary made before tells them, a later file or not — but one
     // made before the file held a record of it tells nothing yet: Codex holds a thread open before it writes to it
     const made = summaries.get(path);
@@ -409,7 +402,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     const known = summaries.get(path);
     if (known === undefined) return undefined;
     const { cwd, kind, lastActivity, side } = known.summary;
-    const completedAt = codexPaths.has(path) && kind === 'interactive' ? await codexCompletion({ agent: 'codex', parts: await partsOf(path) }).catch(() => undefined) : undefined;
+    const completedAt = agent === 'codex' && kind === 'interactive' ? await codexCompletion({ agent, parts: await partsOf(path) }).catch(() => undefined) : undefined;
     return { cwd, kind, activeAt: lastActivity === undefined ? known.modifiedAt : lastActivity, ...(completedAt === undefined ? {} : { completedAt }), ...(side === undefined ? {} : { side }) };
   }
 
@@ -419,32 +412,11 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     return allFiles(fileScan(directories, Date.now(), new Set([id]), id));
   }
 
-  /**
-   * What the session's agent said last, read from its transcript's end: none for a session not found, one whose user
-   * wrote since, or one that said nothing in all that is looked through.
-   * @param {string} id
-   * @returns {Promise<string | undefined>}
-   */
-  async function lastAnswer(id) {
-    const path = await find(id);
-    if (path === undefined) return undefined;
-    const joined = await openJoined(await partsOf(path));
-    try {
-      const known = lastAnswers.get(path);
-      if (known?.size === joined.size) return known.text;
-      const text = await lastWords(joined, agentOf(path));
-      lastAnswers.set(path, { size: joined.size, text });
-      return text;
-    } finally {
-      await joined.close();
-    }
-  }
-
-  return { list, info, snapshot, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf, claudeModelOf, codexUsage, lastAnswer };
+  return { list, info, snapshot, changes, summaryOf, claudeModelOf, codexUsage, find, findSubagent, subagents };
 }
 
 /**
- * The records of a transcript's edges, as Claude Code's whichever agent's it is, for a summary.
+ * Turns the lines of a transcript's start and end into Claude Code's records, for a summary.
  * @param {readonly string[]} lines
  * @param {Agent} agent
  * @returns {readonly unknown[]}
@@ -452,7 +424,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
 function edgeRecords(lines, agent) {
   const reading = formats[agent].reading();
   const records = lines.flatMap((line) => reading.translate(parseLine(line)));
-  // starting a voice call makes a Codex session before it has messages: what it says of itself names the folder already
+  // a voice call makes a Codex session before it has messages, but its own facts already name the folder
   return records.length === 0 && reading.metadata !== undefined ? [reading.metadata()] : records;
 }
 
@@ -478,9 +450,10 @@ function agyFile({ id, path, modifiedAt, size }) {
 }
 
 /**
- * Codex's sessions, each from its files: known by its first one, as new as its newest one, as long as all of them.
+ * Puts the files of Codex's sessions together. A session is known by its first file. It is as new as its newest file, and
+ * as long as all of them.
  * @param {readonly SessionFile[]} files
- * @returns {{ file: SessionFile, paths: readonly string[] }[]}
+ * @returns {{ file: SessionFile, next: readonly string[] }[]} The sessions, each with the files it goes on in.
  */
 function codexSessions(files) {
   /** @type {Map<string, SessionFile[]>} */
@@ -489,11 +462,11 @@ function codexSessions(files) {
   return [...byId.values()].flatMap((own) => {
     // the session's first file names it alone; the ones it goes on in add their own ids, made later
     const parts = [...own].sort((a, b) => (basename(a.path) < basename(b.path) ? -1 : 1));
-    const [first] = parts;
+    const [first, ...next] = parts;
     if (first === undefined) return [];
     const modifiedAt = Math.max(...parts.map((part) => part.modifiedAt));
     const size = parts.reduce((sum, part) => sum + part.size, 0);
-    return [{ file: { ...first, modifiedAt, size }, paths: parts.map((part) => part.path) }];
+    return [{ file: { ...first, modifiedAt, size }, next: next.map((part) => part.path) }];
   });
 }
 
@@ -644,19 +617,11 @@ async function edgeLines(parts) {
 }
 
 /**
- * What the agent said last: nothing once its user wrote after it, or when nothing of either is near the end.
- * @param {import('./joined.js').Joined} joined
- * @param {Agent} agent
- * @returns {Promise<string | undefined>}
+ * Gives the folder where Claude Code keeps a session's subagents. It is beside the session's transcript, by the same name.
+ * @param {TranscriptFile} file
  */
-async function lastWords(joined, agent) {
-  for await (const lines of tailsOf(joined, 0)) {
-    const reading = formats[agent].reading();
-    const records = lines.flatMap((line) => reading.translate(parseLine(line)));
-    const last = records.flatMap((record) => interpretEntry(record)).findLast((event) => event.kind === 'text' || event.kind === 'prompt');
-    if (last !== undefined) return last.kind === 'text' ? last.text : undefined;
-  }
-  return undefined;
+function subagentsFolder({ parts: [{ path }] }) {
+  return join(path.replace(/\.jsonl$/, ''), 'subagents');
 }
 
 /**

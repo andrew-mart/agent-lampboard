@@ -1,9 +1,10 @@
 // @ts-check
-// Reading a JSONL file that an agent keeps appending lines to: one of its lines again, its end.
+// Reading a JSONL file that an agent keeps appending lines to: its lines from a place on, one of them again, its end.
 import { openJoined } from './joined.js';
 
-/** One reading of a line takes this much. A line is mostly short. */
+/** One reading takes this much: a line asked for alone is mostly short, a whole transcript is long. */
 const lineBytes = 1024 * 1024;
+export const chunkBytes = 4 * 1024 * 1024;
 /** The end of a transcript is looked through from this much of it up to this much. A single line may hold a picture. */
 const firstTailBytes = 64 * 1024;
 const lastTailBytes = 4 * 1024 * 1024;
@@ -43,6 +44,30 @@ export function splitLines(carry, chunk) {
     start = end + 1;
   }
   return { lines, carry: Buffer.from(bytes.subarray(start)) };
+}
+
+/**
+ * Gives the whole lines of a transcript from a byte on, one by one. A line that is still being written is left for the next
+ * reading.
+ * @param {import('./joined.js').Joined} joined
+ * @param {{ from: number, to: number }} range A line starts at the byte `from`. The reading stops at the byte `to`.
+ * @param {(line: string) => void} take
+ * @returns {Promise<number>} The byte after the last whole line. A reading goes on from there.
+ */
+export async function eachLine(joined, { from, to }, take) {
+  let offset = from;
+  /** The start of a line whose end is in the next chunk. @type {Buffer} */
+  let carry = Buffer.alloc(0);
+  while (offset < to) {
+    const chunk = Buffer.alloc(Math.min(chunkBytes, to - offset));
+    const bytesRead = await joined.read(chunk, offset);
+    if (bytesRead === 0) break;
+    const split = splitLines(carry, chunk.subarray(0, bytesRead));
+    for (const { text } of split.lines) take(text);
+    offset += bytesRead;
+    carry = split.carry;
+  }
+  return offset - carry.length;
 }
 
 /**

@@ -5,11 +5,28 @@
 import { isRecord } from '../public/model/narrow.js';
 
 /**
- * turn — a message the user sent (not a tool result): only such siblings mean a rewind; time — when it was written, in
- * ms: none for an entry that does not tell.
- * @typedef {{ uuid: string | undefined, parent: string | undefined, turn: boolean, time: number | undefined }} Link
- * @typedef {{ prompt: string, lastPrompt: string }} RewindMark — the prompt the page took back — rewound the session
- *   to, or stopped before Claude started on it — and the latest prompt the transcript had then
+ * An entry's place in the conversation.
+ * @typedef {object} Link
+ * @property {string | undefined} uuid
+ * @property {string | undefined} parent The entry it follows.
+ * @property {boolean} turn The user sent it, and it is not a tool's result. Only such siblings mean a rewind.
+ * @property {number | undefined} time When it was written, in ms, if it tells.
+ *
+ * An entry of a transcript.
+ * @typedef {object} Entry
+ * @property {Link} link
+ * @property {Record<string, unknown> | undefined} slim What is kept of its record. One that is not shown has nothing.
+ *
+ * A transcript's entries in the file's order.
+ * @typedef {object} Recorded
+ * @property {readonly Entry[]} entries
+ * @property {string | undefined} rewoundFrom The first entry that a rewind took away, while the transcript does not tell of
+ *   the rewind itself.
+ *
+ * A rewind as it was made: to before a prompt, or by stopping a prompt that the agent had not begun on.
+ * @typedef {object} Rewind
+ * @property {string} rewoundFrom The first entry it took away, which is a prompt.
+ * @property {string} lastPrompt The latest prompt that the transcript had then.
  */
 
 /**
@@ -28,11 +45,11 @@ export function linkOf(raw) {
 
 /**
  * The text of a prompt entry: a string, or the text blocks beside its images.
- * @param {Record<string, unknown>} raw
+ * @param {unknown} raw
  * @returns {string | undefined}
  */
 export function promptText(raw) {
-  const content = isRecord(raw.message) ? raw.message.content : undefined;
+  const content = isRecord(raw) && isRecord(raw.message) ? raw.message.content : undefined;
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return undefined;
   const texts = content.flatMap((block) => (isRecord(block) && block.type === 'text' && typeof block.text === 'string' ? [block.text] : []));
@@ -42,11 +59,11 @@ export function promptText(raw) {
 /**
  * Entries off the active branch: the rewound prompts and everything that grew from them.
  * @param {readonly Link[]} links — in file order
- * @param {string | undefined} rewoundAt — a prompt this page rewound to before: hidden at once, before the next prompt
- *   arrives and makes the fork visible in the transcript
+ * @param {string | undefined} rewoundFrom The first entry of a branch that was rewound, until the next prompt arrives and
+ *   makes the fork visible in the transcript.
  * @returns {Set<string>}
  */
-export function rewoundEntries(links, rewoundAt) {
+export function rewoundEntries(links, rewoundFrom) {
   /** @type {Map<string, string[]>} */
   const children = new Map();
   /** @type {Map<string, string[]>} */
@@ -57,7 +74,7 @@ export function rewoundEntries(links, rewoundAt) {
     if (turn) turns.set(parent, [...(turns.get(parent) ?? []), uuid]);
   }
   const roots = [...turns.values()].flatMap((siblings) => siblings.slice(0, -1));
-  if (rewoundAt !== undefined) roots.push(rewoundAt);
+  if (rewoundFrom !== undefined) roots.push(rewoundFrom);
   /** @type {Set<string>} */
   const hidden = new Set();
   for (const stack = roots; stack.length > 0; ) {
@@ -70,67 +87,89 @@ export function rewoundEntries(links, rewoundAt) {
 }
 
 /**
- * The prompt the page took back, while the page alone is to hide it with all that grew from it: until a prompt comes
- * after the latest one there was then. One sent from beside it shows the fork in the transcript, which hides the branch
- * itself; one sent from within its branch means the terminal did not take it back — the conversation went on there.
- * The transcript cache appends to one array per generation. A different array starts a new search, even
- * if it has exactly as many entries. Keep no reference to a file after the cache lets it go.
+ * Gives the entries that still count. An entry without an id is no part of the conversation, and always counts: a title, a
+ * prompt in the queue.
+ * @template {{ link: Link }} One
+ * @param {readonly One[]} entries
+ * @param {ReadonlySet<string>} rewound The entries off the active branch.
+ * @returns {One[]}
  */
-export function createPageRewind() {
-  /** @typedef {readonly { link: Link }[]} Entries */
-  /** @type {WeakMap<Entries, { lastPrompt: string, count: number, phase: 'waiting' | 'standing' | 'past' }>} */
+export function withoutRewound(entries, rewound) {
+  return entries.filter(({ link }) => link.uuid === undefined || !rewound.has(link.uuid));
+}
+
+/**
+ * Gives the entries of a whole transcript that still count.
+ * @param {Recorded} recorded
+ * @returns {Entry[]}
+ */
+export function countedEntries({ entries, rewoundFrom }) {
+  return withoutRewound(entries, rewoundEntries(entries.map(({ link }) => link), rewoundFrom));
+}
+
+/**
+ * Follows a rewind that was made on a page, until the transcript tells of it itself. The next prompt does that. If it was
+ * sent from beside the branch, it shows the fork. If it was sent from within the branch, the terminal was not rewound, and
+ * the conversation went on there.
+ *
+ * Each entry is looked at once. The transcript cache appends to one array while the generation stays. Another array starts
+ * a new search, even with as many entries.
+ * @param {Rewind} rewind
+ * @returns {(entries: readonly { link: Link }[]) => string | undefined} It gives the first entry taken away while the rewind
+ *   stands.
+ */
+export function createPageRewind({ rewoundFrom, lastPrompt }) {
+  // a weak map does not keep the entries of a file that the cache has let go of
+  /** @type {WeakMap<readonly { link: Link }[], { count: number, phase: 'before' | 'standing' | 'past' }>} */
   const positions = new WeakMap();
-  /** @param {Entries} entries @param {RewindMark} mark */
-  return (entries, mark) => {
+  return (entries) => {
     let position = positions.get(entries);
-    if (!position || position.lastPrompt !== mark.lastPrompt || position.count > entries.length) {
-      position = { lastPrompt: mark.lastPrompt, count: 0, phase: 'waiting' };
+    if (!position || position.count > entries.length) {
+      position = { count: 0, phase: 'before' };
       positions.set(entries, position);
     }
     while (position.count < entries.length && position.phase !== 'past') {
       const link = entries[position.count++]?.link;
-      if (position.phase === 'waiting') {
-        if (link?.uuid === mark.lastPrompt) position.phase = 'standing';
+      if (position.phase === 'before') {
+        if (link?.uuid === lastPrompt) position.phase = 'standing';
       } else if (link?.turn) position.phase = 'past';
     }
-    return position.phase === 'past' ? undefined : mark.prompt;
+    return position.phase === 'past' ? undefined : rewoundFrom;
   };
 }
 
 /**
- * The latest prompt the user sent, of the transcript's entries.
- * @param {readonly unknown[]} records — in file order
- * @returns {string | undefined} — its uuid; none before the first
+ * Finds the latest prompt the user sent.
+ * @param {readonly Entry[]} entries
+ * @returns {string | undefined} Its id. Nothing before the first prompt.
  */
-export function latestPrompt(records) {
-  return records.map(linkOf).findLast((link) => link.turn)?.uuid;
+export function latestPrompt(entries) {
+  return entries.findLast(({ link }) => link.turn && link.uuid !== undefined)?.link.uuid;
 }
 
 /**
- * The prompt Claude Code took back into its box when the turn was stopped before Claude started on it — if it reached
- * the transcript anyway. The terminal no longer shows it in the conversation; the next prompt will point past it.
- * It is the last prompt, nothing answered it, and its words are the ones that came back.
- * @param {readonly unknown[]} records — the transcript entries in file order
- * @param {string} text — what came back into the box
- * @returns {string | undefined} — its uuid
+ * Finds the prompt that was stopped before Claude started on it, if it reached the transcript anyway. Claude Code put it
+ * back into its box and no longer shows it in the conversation; the next prompt will point past it. It is the last prompt,
+ * nothing answered it, and its words are those in the box.
+ * @param {readonly Entry[]} entries
+ * @param {string} text What came back into the box.
+ * @returns {string | undefined} Its id.
  */
-export function takenBackPrompt(records, text) {
-  const unanswered = unansweredPrompt(records);
+export function stoppedPrompt(entries, text) {
+  const unanswered = unansweredPrompt(entries);
   return unanswered !== undefined && sameWords(unanswered.text, text) ? unanswered.uuid : undefined;
 }
 
 /**
- * The latest prompt, if nothing of the model's came after it: the agent stopped had done nothing for it yet.
- * @param {readonly unknown[]} records — the transcript entries in file order
+ * Finds the latest prompt if the agent wrote nothing after it. An agent stopped then had done nothing for the prompt yet.
+ * @param {readonly Entry[]} entries
  * @returns {{ uuid: string, text: string } | undefined}
  */
-export function unansweredPrompt(records) {
-  const at = records.findLastIndex((raw) => linkOf(raw).turn);
-  const last = records[at];
-  if (!isRecord(last)) return undefined;
-  const answered = records.slice(at + 1).some((raw) => isRecord(raw) && raw.type === 'assistant');
-  const text = promptText(last);
-  const { uuid } = linkOf(last);
+export function unansweredPrompt(entries) {
+  const at = entries.findLastIndex(({ link }) => link.turn);
+  const uuid = entries[at]?.link.uuid;
+  const text = promptText(entries[at]?.slim);
+  const answered = entries.slice(at + 1).some(({ slim }) => slim?.type === 'assistant');
   return answered || text === undefined || uuid === undefined ? undefined : { uuid, text };
 }
 

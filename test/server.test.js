@@ -2414,7 +2414,7 @@ test('rewind_Should_RewindToChosenMessageAndHideItsBranchFromFeedAtOnce', async 
   assert.deepEqual(uuids(await next()), ['u1', 'a1']);
 });
 
-// A rewind the terminal did not go through — the next prompt goes on from the branch the page took back, not from beside
+// A rewind the terminal did not go through — the next prompt goes on from the branch rewound on the page, not from beside
 // it — hides that branch no longer: the feed starts over with the conversation as it goes on
 test('rewind_Should_ShowBranchConversationWentOnIn_WhenNextPromptComesFromIt', async (t) => {
   const { file, base, port } = await withServer(t);
@@ -2521,7 +2521,7 @@ test('rewind_Should_RewindAgysConversationWithItsFiles_AndHideItsBranchAtOnce', 
 });
 
 // agy rewound in its own terminal — the page did nothing: its run's log tells to which step, the transcript nothing
-// until the next message — the steps taken back are out of the feed and of the page's copy to read offline, as agy's
+// until the next message — the rewound steps are out of the feed and of the page's copy to read offline, as agy's
 // terminal shows the conversation
 test('stream_Should_HideStepsAgyRewoundInItsTerminal_AsItsLogTells', async (t) => {
   const id = '9342f993-b892-4839-845d-ce2d261b092e';

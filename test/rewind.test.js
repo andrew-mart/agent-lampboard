@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inputBox } from '../server/claude-screen.js';
 import { confirmShows, driveRewind, optionKey, rewindTarget } from '../server/rewind.js';
+import { entriesOf } from '../test-support/transcripts.js';
 
 // Screens of Claude Code 2.1 in a narrow terminal, as `herdr pane read --source visible` returns them.
 const idleTyped = `● Write(note.txt)
@@ -369,8 +370,9 @@ test('rewindTarget_Should_CountMessagesTheMenuListsAfterChosenOne', () => {
     user('p4', 'i1', 'And deploy'),
   ];
 
-  assert.deepEqual(rewindTarget(records, 'p2'), { stepsUp: 2, prompt: 'Now test it', sentAt: Date.parse('2026-11-18T18:00:08.250Z') });
-  assert.deepEqual(rewindTarget(records, 'p1'), { stepsUp: 3, prompt: 'Build it', sentAt: undefined });
-  assert.equal(rewindTarget(records, 'p3'), undefined, 'a rewound message is no longer in the menu');
-  assert.equal(rewindTarget(records, 'a1'), undefined);
+  const conversation = { entries: entriesOf(records), rewoundFrom: undefined };
+  assert.deepEqual(rewindTarget(conversation, 'p2'), { stepsUp: 2, prompt: 'Now test it', sentAt: Date.parse('2026-11-18T18:00:08.250Z') });
+  assert.deepEqual(rewindTarget(conversation, 'p1'), { stepsUp: 3, prompt: 'Build it', sentAt: undefined });
+  assert.equal(rewindTarget(conversation, 'p3'), undefined, 'a rewound message is no longer in the menu');
+  assert.equal(rewindTarget(conversation, 'a1'), undefined);
 });

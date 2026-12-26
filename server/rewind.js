@@ -2,8 +2,7 @@
 // Rewinding a live session from the page: Claude Code's /rewind menu, driven with keys in its terminal. Every step is
 // checked against the screen, the message by its full text on the confirmation; on any surprise the menu is closed and
 // nothing is restored.
-import { isRecord } from '../public/model/narrow.js';
-import { linkOf, promptText, rewoundEntries } from './branch.js';
+import { countedEntries, promptText } from './branch.js';
 import { inputBox, settleOn, settleWithin, squash, stepMs } from './claude-screen.js';
 
 /**
@@ -11,6 +10,12 @@ import { inputBox, settleOn, settleWithin, squash, stepMs } from './claude-scree
  * @typedef {import('./claude-screen.js').Terminal} Terminal
  * @typedef {'screen-unreadable' | 'box-not-cleared' | 'menu-not-shown' | 'message-not-found' | 'no-code-changes' | 'option-not-found' | 'not-finished'} RewindRefusal
  * @typedef {{ ok: true, restoredPrompt: boolean } | { ok: false, error: RewindRefusal }} RewindOutcome
+ *
+ * A message that the rewind menu lists.
+ * @typedef {object} MenuMessage
+ * @property {string} uuid
+ * @property {string} prompt Its text as the transcript has it, whole.
+ * @property {number | undefined} sentAt When it was sent, in ms. The confirmation tells its age.
  */
 
 const listMarker = 'Restore the code and/or';
@@ -341,45 +346,43 @@ function repeat(key, times) {
 }
 
 /**
- * Where the message is in the rewind menu and what its confirmation shows. The menu lists the messages of the active
- * branch; slash commands, interrupt marks and tool results are not among them. The count is checked against the
- * confirmation anyway (driveRewind), so a message the menu lists differently costs a step, not a wrong rewind.
- * @param {readonly unknown[]} records — the transcript entries in file order
- * @param {string} uuid — the message to rewind to
- * @returns {{ stepsUp: number, prompt: string, sentAt: number | undefined } | undefined} — sentAt: when it was sent, ms,
- *   as its record tells — the confirmation tells its age; undefined if the menu would not list it
+ * Finds a message in the rewind menu. The count is checked against the confirmation anyway (driveRewind), so a message that
+ * the menu lists differently costs a step, not a wrong rewind.
+ * @param {import('./branch.js').Recorded} conversation
+ * @param {string} uuid
+ * @returns {{ stepsUp: number, prompt: string, sentAt: number | undefined } | undefined} How far above "(current)" it stands,
+ *   and what its confirmation shows. Nothing if the menu does not list it.
  */
-export function rewindTarget(records, uuid) {
-  const listed = menuListed(records);
-  const index = listed.findIndex((entry) => entry.uuid === uuid);
-  const target = listed[index];
-  return target === undefined ? undefined : { stepsUp: listed.length - index, prompt: target.prompt, sentAt: target.sentAt };
+export function rewindTarget(conversation, uuid) {
+  const messages = menuMessages(conversation);
+  const index = messages.findIndex((message) => message.uuid === uuid);
+  const target = messages[index];
+  return target === undefined ? undefined : { stepsUp: messages.length - index, prompt: target.prompt, sentAt: target.sentAt };
 }
 
 /**
- * The messages the rewind menu lists, in its order, as the transcript has them, whole: the page's box takes one back.
- * @param {readonly unknown[]} records — the transcript entries in file order
- * @returns {string[]}
+ * Gives the texts of the messages that the rewind menu lists, in its order. The page's box takes one back whole.
+ * @param {import('./branch.js').Recorded} conversation
  */
-export function menuPrompts(records) {
-  return menuListed(records).map((entry) => entry.prompt);
+export function menuPrompts(conversation) {
+  return menuMessages(conversation).map(({ prompt }) => prompt);
 }
 
 /**
- * The messages the menu lists: those of the active branch the user sent — no slash commands, interrupt marks, tool
- * results — each with when it was sent, ms, as its record tells.
- * @param {readonly unknown[]} records — the transcript entries in file order
- * @returns {{ uuid: string, prompt: string, sentAt: number | undefined }[]}
+ * Lists the messages that the rewind menu lists, in its order: those the user sent on the active branch. Slash commands,
+ * marks of an interrupt and tool results are not among them.
+ * @param {import('./branch.js').Recorded} conversation
+ * @returns {MenuMessage[]}
  */
-function menuListed(records) {
-  const links = records.map(linkOf);
-  const hidden = rewoundEntries(links, undefined);
-  return records.flatMap((raw, index) => {
-    const link = links[index];
-    const prompt = link?.turn === true && link.uuid !== undefined && !hidden.has(link.uuid) && isRecord(raw) && raw.isCompactSummary !== true ? promptText(raw) : undefined;
-    const sentAt = isRecord(raw) && typeof raw.timestamp === 'string' ? Date.parse(raw.timestamp) : Number.NaN;
-    return prompt === undefined || link?.uuid === undefined || !isMenuPrompt(prompt) ? [] : [{ uuid: link.uuid, prompt, sentAt: Number.isFinite(sentAt) ? sentAt : undefined }];
-  });
+function menuMessages(conversation) {
+  /** @type {MenuMessage[]} */
+  const messages = [];
+  for (const { link, slim } of countedEntries({ ...conversation, rewoundFrom: undefined })) {
+    const prompt = link.turn && slim?.isCompactSummary !== true ? promptText(slim) : undefined;
+    if (link.uuid === undefined || prompt === undefined || !isMenuPrompt(prompt)) continue;
+    messages.push({ uuid: link.uuid, prompt, sentAt: link.time });
+  }
+  return messages;
 }
 
 /**
