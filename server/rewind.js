@@ -38,17 +38,38 @@ const optionPatterns = {
   'summarize-up-to': /(\d)\. Summarize up to here/,
 };
 
+/** The confirmation shows three rows of a message at most, and "…" at the end of them if there is more of it. */
+const mostRows = 3;
+/** Claude Code shows a message without the marks around a pasted text, and without a tag and all that is in it. */
+const pasteMark = /<\/?pasted_content\b[^>]*>/g;
+const tagWithText = /<([a-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
+
 /**
- * Whether the confirmation names this message. Only the confirmation counts: the conversation above the menu may
- * show the same words.
+ * Tells whether the confirmation shows this message: its rows are the message, or how it begins. The conversation above
+ * the menu may show the same words, so only the rows in the confirmation's frame count.
  * @param {string} screen
  * @param {string} prompt
  * @returns {boolean}
  */
 export function confirmShows(screen, prompt) {
+  const lines = framedLines(screen);
+  const rows = shownAge.test(lines.at(-1) ?? '') ? lines.slice(0, -1) : lines;
+  const shown = squash(rows.join(''));
+  if (shown === '') return false;
+  const isCut = rows.length >= mostRows && rows.at(-1)?.endsWith('…') === true;
+  const words = prompt.replace(pasteMark, '');
+  // a message that is nothing but a tag is shown with it
+  return [words, words.replace(tagWithText, '')].map(squash).some((text) => (isCut ? text.startsWith(shown) : text === shown));
+}
+
+/**
+ * Gives the lines in the confirmation's frame, without its bar: the rows of the message, and its age under them.
+ * @param {string} screen
+ */
+function framedLines(screen) {
   const from = confirmFrom(screen);
-  const wanted = squash(prompt).slice(0, 60);
-  return from !== undefined && wanted !== '' && squash(screen.slice(from)).includes(wanted);
+  const lines = from === undefined ? [] : screen.slice(from).split('\n').map((line) => line.trim());
+  return lines.filter((line) => line.startsWith('│')).map((line) => line.slice(1).trim());
 }
 
 /**
@@ -66,7 +87,7 @@ function confirmFrom(screen) {
 const showsConfirm = (screen) => confirmFrom(screen) !== undefined;
 
 /** A message's age as the confirmation tells it: (20s ago), (9m ago), (8h ago), (2d ago). */
-const shownAge = /\((\d+)([smhd]) ago\)/;
+const shownAge = /^\((\d+)([smhd]) ago\)$/;
 
 /** How much older a message may look on its confirmation than when the rewind began: the menu gone through key by key. */
 const keysMs = 60_000;
@@ -81,13 +102,25 @@ const keysMs = 60_000;
  * @returns {boolean}
  */
 function ageFits(screen, sentAt, now) {
-  const from = confirmFrom(screen);
-  const found = from === undefined ? null : shownAge.exec(screen.slice(from));
-  if (found === null || sentAt === undefined) return true;
-  const unit = found[2] === 's' ? 1000 : found[2] === 'm' ? 60_000 : found[2] === 'h' ? 3_600_000 : 86_400_000;
-  const shown = Number(found[1]);
+  const age = ageShown(screen);
+  if (age === undefined || sentAt === undefined) return true;
   const elapsed = now - sentAt;
-  return elapsed >= (shown - 1) * unit - keysMs && elapsed < (shown + 2) * unit;
+  return elapsed >= age.least - keysMs && elapsed < age.most;
+}
+
+/** @type {Readonly<Record<string, number>>} */
+const unitMs = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/**
+ * Reads how old the message was when the confirmation opened.
+ * @param {string} screen
+ * @returns {{ least: number, most: number } | undefined} Its age in ms, within a unit either way, as Claude Code rounds it.
+ *   Nothing if no age is shown.
+ */
+function ageShown(screen) {
+  const [, count, unit] = shownAge.exec(framedLines(screen).at(-1) ?? '') ?? [];
+  const ms = unitMs[unit ?? ''];
+  return ms === undefined ? undefined : { least: (Number(count) - 1) * ms, most: (Number(count) + 2) * ms };
 }
 
 /**

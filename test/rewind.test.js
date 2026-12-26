@@ -129,6 +129,25 @@ test('confirmShows_Should_FindMessageInConfirmationAsClaudeCodeNowWordsIt', () =
   assert.equal(optionKey(confirmNow, 'code'), '3');
 });
 
+/** Draws the confirmation of a message as Claude Code does now. @param {readonly string[]} rows @param {string} [age] */
+const confirmationOf = (rows, age = '45s') => confirmNow.replace(/  │ Create.*\n.*ago\)/, [...rows, `(${age} ago)`].map((row) => `  │ ${row}`).join('\n'));
+
+// The confirmation shows three rows of a message at most. It leaves out the marks around a pasted text, and a tag with all that
+// is in it, unless the message is nothing else
+for (const [what, rows, message] of /** @type {const} */ ([
+  ['of several short lines', ['Go on with the list:', '- one thing', '- another thing…'], 'Go on with the list:\n- one thing\n- another thing\n- a third thing'],
+  ['with an empty line', ['Go on', '', 'with the list…'], 'Go on\n\nwith the list\n\nof things'],
+  ['that was pasted', ['line 0 of the log', 'line 1 of the log', 'line 2 of the log…'], '\n\n<pasted_content id="576f">\nline 0 of the log\nline 1 of the log\nline 2 of the log\nline 3 of the log\n</pasted_content id="576f">\n'],
+  ['with tags in it', ['Make  bold, and the <Button> too'], 'Make <b>this</b> bold, and the <Button> too'],
+  ['of a tag alone', ['<b>this</b>'], '<b>this</b>'],
+  ['that ends in an ellipsis', ['Wait…'], 'Wait…'],
+  ['that ends as an age does', ['It broke', '(2h ago)'], 'It broke\n(2h ago)'],
+])) {
+  test(`confirmShows_Should_KnowAMessageByTheRowsOfIt (${what})`, () => {
+    assert.deepEqual(['Go on', message, 'Publish it'].map((sent) => confirmShows(confirmationOf(rows), sent)), [false, true, false]);
+  });
+}
+
 test('optionKey_Should_FindNumberOfActionAsMenuNumbersIt', () => {
   assert.equal(optionKey(confirmCode, 'both'), '1');
   assert.equal(optionKey(confirmCode, 'code'), '3');
@@ -137,6 +156,12 @@ test('optionKey_Should_FindNumberOfActionAsMenuNumbersIt', () => {
   assert.equal(optionKey(confirmNoCode, 'summarize-from'), '2');
   assert.equal(optionKey(confirmNoCode, 'code'), undefined);
 });
+
+/** Gives what the confirmation shows of a message: three rows at most, and "…" if there are more. @param {string} text */
+function shownRows(text) {
+  const rows = text.split('\n').map((row) => row.trim());
+  return rows.length <= 3 ? rows : [...rows.slice(0, 2), `${rows[2]}…`];
+}
 
 /**
  * A stand-in for Claude Code's rewind menu: the prompt box, the list of sent messages, the confirmation.
@@ -165,7 +190,7 @@ function fakeClaude(prompts, typed = '') {
       return `▔▔▔▔\n Rewind\n Restore the code and/or conversation to the point before…\n${rows.join('\n')}\n Enter to continue · Esc to cancel`;
     }
     const prompt = prompts[state.cursor];
-    return `▔▔▔▔\n  Rewind\n\n  Restore to the point before you sent this message:\n\n  │ ${prompt?.text}\n  │ (${prompt?.ago ?? '1m ago'})\n\n  The conversation goes back to before this message.\n\n${options(prompt ?? { code: false })
+    return `▔▔▔▔\n  Rewind\n\n  Restore to the point before you sent this message:\n\n${shownRows(prompt?.text ?? '').map((row) => `  │ ${row}`).join('\n')}\n  │ (${prompt?.ago ?? '1m ago'})\n\n  The conversation goes back to before this message.\n\n${options(prompt ?? { code: false })
       .map((o, i) => `  ${i + 1}. ${o}`)
       .join('\n')}`;
   };
@@ -231,6 +256,16 @@ test('driveRewind_Should_RestoreChosenMessageAndTakeItsTextOutOfTerminalBox', as
   assert.deepEqual(outcome, { ok: true, restoredPrompt: true });
   assert.deepEqual(claude.state.restored, { text: 'Reply with the single word OK', action: 'Restore conversation' });
   assert.deepEqual({ mode: claude.state.mode, input: claude.state.input }, { mode: 'input', input: '' });
+});
+
+// The confirmation shows three rows of a message at most, so a message of several short lines is known by few words
+test('driveRewind_Should_FindAMessageOfSeveralShortLines', async () => {
+  const list = 'Go on with the list:\n- one thing\n- another thing\n- a third thing\n- the last thing';
+  const claude = fakeClaude([{ text: 'Go on', code: false }, { text: list, code: false }, { text: 'Publish it', code: false }]);
+
+  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: list, sentAt: undefined, now: 0, action: 'conversation', wait: noWait });
+
+  assert.deepEqual({ outcome, restored: claude.state.restored }, { outcome: { ok: true, restoredPrompt: true }, restored: { text: list, action: 'Restore conversation' } });
 });
 
 test('driveRewind_Should_FindMessageWhenMenuListsOneMoreOrLessThanCounted', async () => {
