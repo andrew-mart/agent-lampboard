@@ -1882,6 +1882,8 @@ function createPage() {
       history = parseHistory(reply);
       renderList();
       current?.showTab();
+      // what a terminal's tab goes on with
+      currentPane?.showHerdr();
       redrawHistory();
       tabBar.refresh();
     },

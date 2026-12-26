@@ -207,6 +207,21 @@ test('A tab with nothing running in it goes on with the conversation that ran th
   assert.deepEqual([terminal, page.address()], ['shop · tests', `#/${checkout.id}`]);
 });
 
+test('A terminal an agent was quit to offers to go on with its conversation as soon as the history tells it ended', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  const offers = () => page.texts('.continue-tab');
+  page.viewer.hold('GET /api/history');
+  await page.press('Show session details');
+  await page.press('Exit to the terminal');
+  await page.press('Press again to exit');
+  await page.passes(1000);
+  const untold = [page.title(), offers()];
+
+  await page.viewer.release('GET /api/history');
+
+  assert.deepEqual([untold, offers()], [['shop · tests', []], ['Continue']]);
+});
+
 test('A tab closed opens again from the history, its conversation going on in it', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.press('tests');
