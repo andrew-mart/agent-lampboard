@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
+import { checkout } from '../test-support/sessions.js';
 
 const server = { screen: '$ npm start' };
 /**
@@ -81,6 +82,21 @@ test('A terminal whose stream alone is refused opens it anew by itself, as soon 
   }
 
   assert.deepEqual(says, [isStill, '', isStill, '']);
+});
+
+test('The first terminal of a page, opened out of reach of the viewer, is there once that is back, and so are the ones after it', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout }, server, logs: { screen: '$ tail -f' } } } }, { at: `#/${checkout.id}` });
+  await page.viewer.leaves();
+  await page.press('server', { in: '.herdr-tab-bar' });
+  await page.passes(60_000);
+  const away = terminal(page);
+
+  await page.viewer.comesBack();
+  const back = terminal(page);
+  await page.press('logs', { in: '.herdr-tab-bar' });
+
+  assert.deepEqual([away, back], [{ screen: '', says: 'The terminal could not load: the viewer is out of reach.' }, { screen: '$ npm start', says: '' }]);
+  assert.deepEqual(terminal(page), { screen: '$ tail -f', says: '' });
 });
 
 test('A terminal whose pane is closed in herdr says so, its stream let go of', async (t) => {

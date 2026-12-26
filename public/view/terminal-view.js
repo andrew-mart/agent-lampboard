@@ -37,12 +37,16 @@ export function mountTerminal({ pane, size }) {
   let disposed = false;
   /** The pane's size as last told: the terminal starts at it. */
   let sized = size;
-  void import('@xterm/xterm').then(
-    ({ Terminal }) => {
-      if (!disposed) running = startTerminal(Terminal, { pane, size: sized, host, view, say: notice.say, send: keys.send });
-    },
-    () => notice.say('The terminal could not load: the viewer is out of reach.'),
-  );
+  const start = async () => {
+    const xterm = await loadXterm();
+    if (disposed) return;
+    notice.say(xterm === undefined ? 'The terminal could not load: the viewer is out of reach.' : '');
+    if (xterm === undefined) retry.later();
+    else running = startTerminal(xterm.Terminal, { pane, size: sized, host, view, say: notice.say, send: keys.send });
+  };
+  const retry = createRetry(() => void start());
+  window.addEventListener(viewerBackEvent, retry.now);
+  void start();
   // the terminal, scrolling as it needs, over the keys a phone's keyboard lacks — style.css shows them to a finger only
   const element = h('div', { className: 'terminal-pane' }, [view, createKeyBar({ send: keys.send, paste: (text) => running?.paste(text), readClipboard: () => navigator.clipboard.readText() })]);
   return {
@@ -53,9 +57,28 @@ export function mountTerminal({ pane, size }) {
     },
     dispose() {
       disposed = true;
+      window.removeEventListener(viewerBackEvent, retry.now);
+      retry.stop();
       running?.dispose();
     },
   };
+}
+
+/** How often xterm.js was asked for in vain. */
+let xtermInVain = 0;
+
+/**
+ * @returns {Promise<typeof import('@xterm/xterm') | undefined>} — undefined: it did not come, the viewer being out of reach.
+ *   Chrome takes a module that did not come once for missing as long as the page is there, but not by an address that
+ *   differs, if only by the mark at its end
+ */
+async function loadXterm() {
+  try {
+    return await (xtermInVain === 0 ? import('@xterm/xterm') : import(`${import.meta.resolve('@xterm/xterm')}#${xtermInVain}`));
+  } catch {
+    xtermInVain += 1;
+    return undefined;
+  }
 }
 
 /** Words under the terminal, while there are any. */
