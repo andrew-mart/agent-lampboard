@@ -2898,6 +2898,18 @@ test("The open tab's menu, its icons and a new tab's folder open at what was pre
   assert.deepEqual({ menu, icons, folder: placeOf('.herdr-tab-folder') }, { menu: '140px', icons: ['350px', 'bottom 204px'], folder: ['420px', '84px'] });
 });
 
+// herdr takes a moment to open a tab: Enter pressed twice, or held down, opens one
+test('Enter pressed again while a new tab is being opened asks for no other', async () => {
+  const { bar, asked, click } = barAboveSession();
+  click('.herdr-tab-new');
+  const name = bar.element.querySelector('.herdr-tab-new-name');
+
+  for (let press = 0; press < 2; press++) name?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await settled();
+
+  assert.deepEqual(asked, [['create', 'w2:t1', 'claude', undefined], ['open', '#/pane/w2:p9']]);
+});
+
 // herdr's news draw the bar anew under the open menu: it stays, at the tab as drawn now, whose press is its own still. On
 // another tab the menu is gone
 test("The open tab's menu stays open as the bar is drawn anew, and goes with the tab", () => {

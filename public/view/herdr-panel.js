@@ -1576,6 +1576,8 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     };
     /** @param {import('../model/herdr.js').TabStart} start */
     const add = (start) => {
+      // herdr is opening one already
+      if (cancel.disabled) return;
       // a start pressed with the folder's box open takes the folder in it
       closeFolder();
       showForm({ isSending: true });
