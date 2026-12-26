@@ -88,6 +88,47 @@ test('The lines of a draft stay apart by the styles that go with a saved copy of
   assert.equal(window.getComputedStyle(draft).whiteSpace, 'pre-wrap');
 });
 
+/**
+ * Lays the notes' one section out as a browser would: a heading of 100 px, the lines of the draft, 20 px each, and the text of
+ * the version before, 20 px a letter. Scrolling lifts it all.
+ */
+function layOutSection() {
+  const parts = ['.meeting-body', '.meeting-section', '.meeting-section aside', '.meeting-content'];
+  const [body, section, draft, text] = parts.map((part) => document.querySelector(part));
+  assert.ok(body && section && draft && text);
+  const draftHeight = () => (draft.hasAttribute('hidden') ? 0 : 20 * (draft.textContent ?? '').split('\n').length);
+  const textTop = () => 100 + draftHeight() - body.scrollTop;
+  const bottom = () => textTop() + 20 * (text.textContent ?? '').length;
+  text.getBoundingClientRect = () => new window.DOMRect(0, textTop(), 600, bottom() - textTop());
+  section.getBoundingClientRect = () => new window.DOMRect(0, -body.scrollTop, 600, bottom() + body.scrollTop);
+  return { body, textTop, bottom };
+}
+
+test('The text being read stays where it is while the draft over it grows, and makes room for one in sight', (t) => {
+  const movedBy = [160, 40].map((scrolled) => {
+    const reader = open(t);
+    reader.receive({ kind: 'section', section: limits });
+    const { body, textTop } = layOutSection();
+    body.scrollTop = scrolled;
+    const before = textTop();
+    for (const draft of ['Small files: 12 min.', 'Small files: 12 min.\nArchives: 30 min.'])
+      reader.receive({ kind: 'section', section: { ...limits, status: 'writing', draft } });
+    return textTop() - before;
+  });
+  assert.deepEqual(movedBy, [0, 40]);
+});
+
+test('What is read below a section stays where it is as that gets its next version', (t) => {
+  const reader = open(t);
+  reader.receive({ kind: 'section', section: limits });
+  const { body, bottom } = layOutSection();
+  body.scrollTop = 900;
+  const before = bottom();
+  reader.receive({ kind: 'section', section: { ...limits, status: 'writing', draft: 'All files:\n45 min.' } });
+  reader.receive({ kind: 'section', section: { ...limits, revision: 2, text: 'All files: 45 min.', layout: undefined } });
+  assert.equal(bottom(), before);
+});
+
 /** What is said of what the reader shows. */
 const said = () => document.querySelector('.meeting-note')?.textContent;
 

@@ -121,10 +121,12 @@ export function meetingReader(session) {
     if (typeof section.revision === 'number' && section.revision < view.version) return;
     if (typeof section.revision === 'number') view.version = section.revision;
     sections.set(section.id, view);
-    // Keep the text being read in place if a section above the viewport changes height.
-    // Measure the visible displacement so native scroll anchoring isn't applied twice.
-    const bottom = body.scrollTop > 0 ? view.node.getBoundingClientRect().bottom : undefined;
-    const above = bottom !== undefined && bottom <= body.getBoundingClientRect().top;
+    const isUnderWay = section.status === 'waiting' || section.status === 'writing';
+    // Keep the text being read in place if what is above the viewport changes height: a whole section, or the draft over the
+    // text that stays until the next version. Measure the visible displacement so native scroll anchoring isn't applied twice.
+    const edge = () => (isUnderWay ? view.content.getBoundingClientRect().top : view.node.getBoundingClientRect().bottom);
+    const before = body.scrollTop > 0 ? edge() : undefined;
+    const isAbove = before !== undefined && before <= body.getBoundingClientRect().top;
     const label =
       section.status === 'waiting'
         ? 'Queued'
@@ -137,13 +139,13 @@ export function meetingReader(session) {
     view.label.textContent = label + (view.version ? ' · v' + view.version : '');
     view.draft.hidden = !draft;
     view.draft.textContent = draft;
-    if (!view.content.hasChildNodes() || (section.status !== 'waiting' && section.status !== 'writing')) {
+    if (!isUnderWay || !view.content.hasChildNodes()) {
       view.content.replaceChildren();
       if (section.text) view.content.append(h('p', { text: section.text }));
       const layout = meetingLayout(section.layout);
       if (layout) view.content.append(layout);
     }
-    if (above) body.scrollTop += view.node.getBoundingClientRect().bottom - bottom;
+    if (isAbove) body.scrollTop += edge() - before;
   }
 
   function showEnded() {
