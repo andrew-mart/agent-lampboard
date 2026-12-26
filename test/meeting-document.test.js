@@ -6,6 +6,33 @@ import { meetingStore } from '../server/meeting-store.js';
 
 /** @param {string} title @param {number} section */
 const route = (title, section) => ({ title, section, task: 'Check ' + title });
+
+/**
+ * Something said, with what the dispatcher made of it.
+ * @param {ReturnType<typeof createMeetingDocument>} doc
+ * @param {number} id
+ * @param {string} question
+ * @param {readonly ReturnType<typeof route>[]} routes
+ */
+const say = (doc, id, question, routes) =>
+  doc.route({ id, question, history: '', explicit: false, lines: [id], received: Date.now() }, JSON.stringify({ routes }), 0);
+
+/** What readers are shown of an answer that comes in letter by letter: its drafts, and the section in the end. @param {string} answer */
+function comingIn(answer) {
+  /** @type {import('../server/meeting-document.js').Section[]} */
+  const page = [];
+  const doc = createMeetingDocument(
+    (job) => {
+      for (let length = 1; length <= answer.length; length++) job.partial(answer.slice(0, length));
+      job.finish(answer);
+    },
+    (section) => page.push(section),
+  );
+  say(doc, 1, 'Retries?', [route('Retries', 0)]);
+  const drafts = page.filter((section) => section.status === 'writing' && section.draft).map((section) => section.draft);
+  return { drafts, end: page.at(-1) };
+}
+
 test('A dispatcher routes one exchange to two independent writers. A correction updates only its section.', () => {
   /** @type {import('../server/meeting-document.js').Work[]} */
   const work = [];
@@ -197,28 +224,84 @@ test('A complete visual replaces its preview. Agents see the underlying facts an
   assert.equal(page.at(-1)?.layout, undefined);
 });
 
-test('Only the first line streams. Layout tokens stay off the wire and the journal times the first complete hint.', (t) => {
-  const db = meetingStore(':memory:');
-  t.after(() => db.close());
-  const record = db.begin('desk', { keepJournal: true });
+test('Each draft of an answer that comes in is a beginning of the text it ends with, up to the whole of it, and is shown once', () => {
+  for (const { text, fragment } of [
+    { text: 'Retry reads only.\nWrites need a key.', fragment: '\n<p>By order</p>' },
+    { text: 'Retry reads only.', fragment: '\n```html\n<ol class="flow"><li>Client</li></ol>\n```' },
+    { text: 'Latency <b 20 ms is fine.', fragment: '' },
+    { text: 'Limits:\n< 20 ms\n`retry` twice:\n```js\nretry()\n```\nThen stop.', fragment: '' },
+    { text: '', fragment: '```html\n<p>By order</p>\n```' },
+  ]) {
+    const { drafts, end } = comingIn(text + fragment);
+    assert.equal(end?.text, text);
+    assert.equal(drafts.at(-1) ?? '', text);
+    assert.deepEqual(
+      drafts.filter((draft, at) => !text.startsWith(draft) || drafts.indexOf(draft) !== at),
+      [],
+    );
+  }
+});
+
+test('A hint given before the answer is shown until the answer itself comes in', () => {
   /** @type {string[]} */
   const drafts = [];
   const doc = createMeetingDocument(
     (job) => {
-      job.partial('Retry');
-      job.partial('Retry reads only.\n<ol class="fl');
-      job.partial('Retry reads only.\n<ol class="flow"><li>Client</li>');
+      job.partial('Check the tenant.\n');
+      job.partial('Only');
+      job.partial('Only the batch');
     },
-    (s) => {
-      if (s.draft) drafts.push(s.draft);
+    ({ draft }) => {
+      if (draft) drafts.push(draft);
     },
+  );
+  say(doc, 1, 'Can imports collide?', [route('Imports', 0)]);
+  assert.deepEqual(drafts, ['Check the tenant.', 'Only', 'Only the batch']);
+});
+
+test('The journal times the first line that has come in whole, once, and the answer: from when the writer began and from when the question came', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const db = meetingStore(':memory:');
+  t.after(() => db.close());
+  const record = db.begin('desk', { keepJournal: true });
+  /** @type {import('../server/meeting-document.js').Work[]} */
+  const work = [];
+  const doc = createMeetingDocument(
+    (job) => work.push(job),
+    () => {},
     record,
   );
-  doc.route({ id: 1, question: 'Retries?', history: '', explicit: false }, JSON.stringify({ routes: [route('Retries', 0)] }));
-  assert.deepEqual(drafts, ['Retry', 'Retry reads only.']);
-  const hint = db.events('desk', record.id, 0).find((event) => event.kind === 'preview');
-  assert.equal(hint?.text, 'Retry reads only.');
-  assert.equal(typeof hint.totalMs, 'number');
+  const question = { id: 2, question: 'Retries?', history: '', explicit: false, lines: [1, 2], received: 1000 };
+  t.mock.timers.tick(400);
+  doc.route(question, JSON.stringify({ routes: [route('Retries', 0)] }), 0);
+  t.mock.timers.tick(200);
+  work[0]?.partial('Retry reads');
+  t.mock.timers.tick(300);
+  work[0]?.partial('Retry reads only.\nWri');
+  t.mock.timers.tick(250);
+  work[0]?.partial('Retry reads only.\nWrites need a key.\n<p>By');
+  t.mock.timers.tick(50);
+  work[0]?.finish('Retry reads only.\nWrites need a key.\n<p>By order</p>');
+  const timed = db.events('desk', record.id, 0).filter((event) => event.totalMs !== null);
+  assert.deepEqual(
+    timed.map((event) => [event.kind, event.text, event.lines, event.durationMs, event.totalMs]),
+    [
+      ['preview', 'Retry reads only.', '1,2', 500, 900],
+      ['reply', 'Retry reads only.\nWrites need a key.\nBy order', '1,2', 800, 1200],
+    ],
+  );
+});
+
+test('A draft is no answer yet: it is not stored, and the dispatcher is told of no such text', (t) => {
+  const db = meetingStore(':memory:');
+  t.after(() => db.close());
+  const record = db.begin('desk');
+  const doc = createMeetingDocument(
+    (job) => job.partial('Retry reads only.\nWri'),
+    () => {},
+    record,
+  );
+  say(doc, 1, 'Retries?', [route('Retries', 0)]);
   assert.equal(doc.briefing()[0]?.accepted, '');
   assert.deepEqual(db.load('desk', record.id), []);
 });

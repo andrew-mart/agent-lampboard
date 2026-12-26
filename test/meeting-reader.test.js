@@ -80,6 +80,14 @@ test('Streaming a correction preserves the last comparison until the winning ver
   assert.doesNotMatch(document.body.textContent, /12 min|Correction/);
 });
 
+test('The lines of a draft stay apart by the styles that go with a saved copy of the notes', (t) => {
+  const reader = open(t);
+  reader.receive({ kind: 'section', section: { ...limits, status: 'writing', draft: 'Small files: 12 min.\nArchives: 30 min.' } });
+  const draft = document.querySelector('.meeting-section aside');
+  assert.ok(draft);
+  assert.equal(window.getComputedStyle(draft).whiteSpace, 'pre-wrap');
+});
+
 /** What is said of what the reader shows. */
 const said = () => document.querySelector('.meeting-note')?.textContent;
 

@@ -3,7 +3,7 @@
 /** @typedef {{id:number,title:string,context:string,image?:string,partial:(text:string)=>void,finish:(text:string)=>void,fail:(reason:string)=>void}} Work */
 /** @typedef {{id:number,question:string,history:string,explicit:boolean,image?:string,lines?:readonly number[],received?:number}} Input */
 import { isRecord } from '../public/model/narrow.js';
-import { answerText, writerAnswer } from './meeting-answer.js';
+import { answerText, writerAnswer, writerDraft } from './meeting-answer.js';
 
 export const routesSchema = {
   type: 'object',
@@ -100,23 +100,20 @@ export function createMeetingDocument(write, publish, record) {
       /** @type {Section} */
       const writing = { ...current, draft: '', status: 'writing' };
       save(writing);
-      let previewSent = false;
+      let isFirstLineNoted = false;
       /** @param {string} output */
       function preview(output) {
-        if (stopped || waiting.has(id) || previewSent) return;
-        const draft = output
-          .trimStart()
-          .split(/[\r\n]|<(?=[a-z!/]|$)/iu, 1)[0]
-          ?.trimEnd();
+        if (stopped || waiting.has(id)) return;
+        const { text: draft, firstLine } = writerDraft(output);
         if (!draft) return;
         if (draft !== sections.get(id)?.draft) save({ ...writing, draft });
-        if (!output.trimStart().includes('\n')) return;
-        previewSent = true;
+        if (!firstLine || isFirstLineNoted) return;
+        isFirstLineNoted = true;
         const now = Date.now();
         record?.note({
           ...meta,
           kind: 'preview',
-          text: draft,
+          text: firstLine,
           durationMs: now - started,
           totalMs: now - (input.received ?? started),
         });
