@@ -20,10 +20,7 @@ import { startServer } from '../server/app.js';
 import { createSessionIndex } from '../server/sessions.js';
 import { createDeskFiles } from '../server/desk-files.js';
 import { createDesks } from '../server/desks.js';
-import { createDiagnosticsLog } from '../server/diagnostics.js';
-import { createUploads } from '../server/uploads.js';
 import { openViewerState } from '../server/viewer-state.js';
-import { createPromptFiles } from '../server/prompt-files.js';
 import { createVsCode } from '../server/vscode.js';
 import { createOtherViewer } from '../server/other-viewer.js';
 import net from 'node:net';
@@ -186,8 +183,7 @@ const withPane = (tab, pane) => ({ ...webWorkspace, tabs: webWorkspace.tabs.map(
  * @property {'set' | 'none'} [editor] Whether the viewer opens files in an editor. The files it is asked to open are
  *   recorded.
  * @property {import('../server/vscode.js').VsCode | undefined} [vscode] VS Code's web server behind /vscode/.
- * @property {import('../server/language-servers.js').LanguageServers | undefined} [languageServers] It looks names up in
- *   files.
+ * @property {import('../server/language-servers.js').LanguageServers} [languageServers] It looks names up in files.
  * @property {readonly string[] | undefined} [browse] The folders whose files open by their path.
  * @property {readonly import('../server/other-viewer.js').Computer[]} [computers] The other computers whose files open here.
  * @property {string | undefined} [codexRoot] Codex's sessions folder.
@@ -226,7 +222,7 @@ async function withServer(
     sessionRunning = true,
     editor = 'set',
     vscode = undefined,
-    languageServers = undefined,
+    languageServers = { lookUp: async () => ({ ok: false, error: 'no-server' }), close: () => undefined },
     browse = undefined,
     computers = [],
     codexRoot = undefined,
@@ -324,23 +320,14 @@ async function withServer(
   const server = await startServer({
     power,
     connectVoice,
-    meetingFile: connectVoice ? join(root, 'meetings.sqlite') : undefined,
     index,
     host: '127.0.0.1',
     port: 0,
     pollMs: 30,
     changesEveryMs: 40,
     composer: { ...composer, ...terminal },
-    bookmarks: state.bookmarks,
-    checks: state.checks,
-    later: state.later,
+    state,
     desks,
-    pins: state.pins,
-    seen: state.seen,
-    kept: state.kept,
-    diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }),
-    uploads: createUploads(join(root, 'uploads')),
-    promptFiles: createPromptFiles(join(root, 'prompts')),
     about: { name: 'claude-code-webview', version: '9.9.9' },
     palette,
     publicAddresses,
@@ -363,15 +350,16 @@ async function withServer(
     agyUsage: async () => agyUsage,
     codexModels: async () => codexModels,
     ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }),
-    phrases: state.phrases,
-    agyCompact: state.agyCompact,
     agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined),
     sessionStatus: async (id) => {
       await statusRead;
       return id === sessionId ? sessionStatus : undefined;
     },
   });
-  t.after(() => server.close());
+  t.after(() => {
+    server.close();
+    state.meetings.close();
+  });
   return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, carriedOut, opened, shownInFileManager, deskLookups };
 }
 

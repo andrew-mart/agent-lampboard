@@ -5,7 +5,7 @@ import { parseFilesNamed } from '../public/model/file-ref.js';
 import { parseMachine } from '../public/model/machine.js';
 import { isRecord } from '../public/model/narrow.js';
 import { parseFolderListing } from '../public/model/project.js';
-import { createOtherViewer } from './other-viewer.js';
+import { createOtherViewer, passedOnMark } from './other-viewer.js';
 
 /**
  * @typedef {import('./other-viewer.js').Computer} Computer
@@ -20,12 +20,26 @@ import { createOtherViewer } from './other-viewer.js';
  *   other computers that the paths in a document on this one lead to, from the folders it names there (document-paths.js)
  */
 
+/** How long another computer is waited for: one asleep, or gone from the network, does not refuse a connection. */
+const asking = { connectMs: 8000, answerMs: 5000, log: (/** @type {string} */ line) => console.error(line) };
+
+/**
+ * The other computers as each request has them. One that another viewer passed on has none: it is answered here and not
+ * passed on again, for it might come back.
+ * @param {readonly Computer[]} computers
+ * @returns {(request: import('node:http').IncomingMessage) => Computers}
+ */
+export function computersByRequest(computers) {
+  const all = createComputers(computers);
+  const none = createComputers([]);
+  return (request) => (request.headers[passedOnMark] === undefined ? all : none);
+}
+
 /**
  * @param {readonly Computer[]} computers
- * @param {import('./other-viewer.js').Asking} asking
  * @returns {Computers}
  */
-export function createComputers(computers, asking) {
+function createComputers(computers) {
   const viewers = computers.map((computer) => createOtherViewer(computer, asking));
   const holderOf = (/** @type {string} */ path) => computerHolding(viewers, path);
   return {

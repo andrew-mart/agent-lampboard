@@ -1,6 +1,6 @@
 // @ts-check
-// What the viewer keeps over its restarts, the same for every device. Each thing has a file of its own in the viewer's state
-// folder, ~/.agent-lampboard. Here is told for each what becomes of its file when that turns out broken (state-file.js).
+// What the viewer keeps over its restarts, the same for every device, in its state folder, ~/.agent-lampboard. Most things have
+// a file of their own there, and here is told for each what becomes of it when it turns out broken (state-file.js).
 // The desks are not here: they are kept beside the work that they are for (desks.js).
 import { join } from 'node:path';
 import { compactAtOf } from '../public/model/agy-compact.js';
@@ -9,13 +9,18 @@ import { changeChecks, parseChecks } from '../public/model/checks.js';
 import { changeLaterPrompts, parseLaterPrompts } from '../public/model/later.js';
 import { count } from '../public/model/narrow.js';
 import { changePins, parsePins } from '../public/model/pins.js';
+import { createDiagnosticsLog } from './diagnostics.js';
 import { parseSavedHerdr } from './herdr.js';
+import { meetingStore } from './meeting-store.js';
 import { createPhrasesFile } from './phrases.js';
+import { createPromptFiles } from './prompt-files.js';
 import { createRecentIconsFile } from './recent-icons.js';
 import { createSessionHistory } from './session-history.js';
 import { createSessionLists } from './session-lists.js';
+import { readSessionStatus } from './session-status.js';
 import { createStateMap, createStateSet } from './state-collections.js';
 import { createStateFile } from './state-file.js';
+import { createUploads } from './uploads.js';
 import { createWorkspaceGroups } from './workspace-groups.js';
 import { createWorkspaceIcons } from './workspace-icons.js';
 
@@ -74,5 +79,22 @@ export function openViewerState(folder) {
     unlitTabs: createStateSet(at('unlit-tabs.json'), { what: 'tabs with their lamps off', startsOver: true }),
     /** The herdr that the viewer was started in last (findHerdr in herdr.js). */
     savedHerdr: createStateFile(at('herdr.json'), { what: 'remembered herdr', empty: undefined, parse: parseSavedHerdr, startsOver: true }),
+
+    // These are added to and never written anew as a whole.
+    /** The pictures attached to prompts: an agent opens them by their paths, and the feed shows them. */
+    uploads: createUploads(at('uploads')),
+    /** The prompts that went to an agent through a file. */
+    promptFiles: createPromptFiles(at('prompts')),
+    /** What the pages told of how they fare. */
+    diagnostics: createDiagnosticsLog(at('diagnostics.jsonl'), { maxBytes: 5_000_000 }),
+    /** The notes and the journals of meetings, in a database. It is opened once it is asked, and to be closed at the end. */
+    meetings: meetingStore(at('meetings.sqlite')),
+
+    /**
+     * The model, the effort and the context of a session, as its status line dropped them here (the README tells how). The
+     * viewer only reads them.
+     * @param {string} session
+     */
+    statusTold: (session) => readSessionStatus(at('session-status'), session),
   };
 }

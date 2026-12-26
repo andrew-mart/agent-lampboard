@@ -1,6 +1,6 @@
 // @ts-check
 // Files for the right-hand panel, opened from a link in Claude's reply: their text — UTF-8, else Windows-1251 — or a
-// picture. A document drawn in the panel and what lies beside it come by file-views' folderFileAt (app.js). A text
+// picture. A document drawn in the panel and what lies beside it come by file-views' folderFileAt (api/files.js). A text
 // edited in the panel is saved over the file, as long as the file is still the one read: its version — a hash of its
 // bytes — tells.
 import { isUtf8 } from 'node:buffer';
@@ -50,9 +50,20 @@ export async function fileAt(requested, home) {
 export async function pinnableAt(requested, home) {
   const path = wholePath(requested, home);
   if (!isAbsolute(path)) return { ok: false, error: 'not-absolute' };
-  const info = await stat(path).catch(() => undefined);
-  if (info?.isFile() === true) return { ok: true, kind: 'file' };
-  return info?.isDirectory() === true ? { ok: true, kind: 'folder' } : { ok: false, error: 'not-found' };
+  const kind = await kindAt(path);
+  return kind === undefined ? { ok: false, error: 'not-found' } : { ok: true, kind };
+}
+
+/**
+ * What an absolute path names: a file, a folder, or nothing there.
+ * @param {string} path
+ * @returns {Promise<'file' | 'folder' | undefined>}
+ */
+export async function kindAt(path) {
+  if (!isAbsolute(path)) return undefined;
+  const found = await stat(path).catch(() => undefined);
+  if (found?.isFile()) return 'file';
+  return found?.isDirectory() ? 'folder' : undefined;
 }
 
 /**

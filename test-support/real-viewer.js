@@ -8,11 +8,8 @@ import { startServer } from '../server/app.js';
 import { createComposer } from '../server/composer.js';
 import { createDeskFiles } from '../server/desk-files.js';
 import { createDesks } from '../server/desks.js';
-import { createDiagnosticsLog } from '../server/diagnostics.js';
 import { createHerdrView } from '../server/herdr-view.js';
-import { createPromptFiles } from '../server/prompt-files.js';
 import { createSessionIndex } from '../server/sessions.js';
-import { createUploads } from '../server/uploads.js';
 import { openViewerState } from '../server/viewer-state.js';
 import { tempDir } from './temp-dir.js';
 
@@ -79,16 +76,7 @@ export async function startRealViewer(t, knows) {
     herdrView,
     composer: createComposer({ herdr: run, find: herdrView.find }),
     desks: createDesks({ registry: kept('desks.json'), files: createDeskFiles(), limit: 200, place }),
-    bookmarks: state.bookmarks,
-    checks: state.checks,
-    later: state.later,
-    pins: state.pins,
-    seen: state.seen,
-    kept: state.kept,
-    phrases: state.phrases,
-    diagnostics: createDiagnosticsLog(kept('diagnostics.jsonl'), { maxBytes: 1_000_000 }),
-    uploads: createUploads(kept('uploads')),
-    promptFiles: createPromptFiles(kept('prompts')),
+    state,
     terminals: { stream: async () => undefined, type: async () => ({ ok: true }) },
     usage: async () => undefined,
     system: { read: async () => ({ cpu: 3, memory: { used: 1, total: 2 }, gpu: undefined }) },
@@ -99,6 +87,7 @@ export async function startRealViewer(t, knows) {
     fileManager: async () => true,
     commands: async () => [],
     codexInUse: async () => false,
+    languageServers: { lookUp: async () => ({ ok: false, error: 'no-server' }), close: () => undefined },
     about: { name: 'viewer', version: '1.0.0' },
     palette: 'clay',
     publicAddresses: [],
@@ -107,7 +96,10 @@ export async function startRealViewer(t, knows) {
     pollMs: 1000,
     changesEveryMs: 1000,
   });
-  t.after(() => server.close());
+  t.after(() => {
+    server.close();
+    state.meetings.close();
+  });
 
   const origin = `http://127.0.0.1:${server.port}`;
   const ask = askedBy((address, init) => fetch(`${origin}${address}`, { ...init, headers: { ...init.headers, Origin: origin } }));

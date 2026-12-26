@@ -12,6 +12,35 @@ import { isRecord } from '../public/model/narrow.js';
  */
 
 /**
+ * What a group of addresses answers, each by its address; one that ends in a star is asked with anything after it.
+ * @typedef {object} Addresses
+ * @property {Answers<Asked>} [get]
+ * @property {Answers<Told>} [post] JSON, from a page of the viewer's own.
+ * @property {Answers<Asked>} [bytes] Bytes as they are, from a page of the viewer's own as well.
+ * @property {{ get?: Answers<Asked & OfSession>, post?: Answers<Told & OfSession> }} [ofSession] The same about a session:
+ *   ?session= names it, or a field of the JSON.
+ * @property {Readonly<Record<string, number>>} [maxBytes] How much may be told where that is more than usual.
+ * @property {Answers<Asked>} [any] Whatever the method and whoever asks: the group looks at that itself.
+ * @property {Answers<AskedSocket>} [sockets] A connection that is to go on as a socket, from a page of the viewer's own.
+ * @property {() => void} [close] What the group has going ends with the server.
+ */
+/** @template Request @typedef {Readonly<Record<string, (asked: Request) => Promise<void> | void>>} Answers */
+
+/**
+ * A request that may be answered: who sent it was looked at before (app.js).
+ * @typedef {object} Asked
+ * @property {URL} url
+ * @property {string} rest What follows the address where that ends in a star.
+ * @property {IncomingMessage} request
+ * @property {ServerResponse} response
+ *
+ * @typedef {Asked & { body: unknown }} Told — body: the JSON told; undefined for what is none
+ * @typedef {{ session: string }} OfSession — its id, in the shape of one
+ * @typedef {Omit<Asked, 'response'> & { socket: import('node:stream').Duplex, head: Buffer }} AskedSocket — head: what came of
+ *   the socket's own with the request
+ */
+
+/**
  * A refusal in plain words.
  * @param {ServerResponse} response
  * @param {number} status
@@ -19,6 +48,24 @@ import { isRecord } from '../public/model/narrow.js';
  */
 export function refuse(response, status, words) {
   response.writeHead(status).end(words);
+}
+
+/**
+ * Refuses what a page of another site could have sent. Nothing is taken of it.
+ * @param {Pick<Asked, 'request' | 'response'>} asked
+ */
+export function refuseStranger({ request, response }) {
+  request.resume();
+  refuse(response, 403, 'Forbidden: request did not come from the viewer page');
+}
+
+/**
+ * A connection that was to go on as a socket refused.
+ * @param {import('node:stream').Duplex} socket
+ * @param {'403 Forbidden' | '404 Not Found'} status
+ */
+export function refuseSocket(socket, status) {
+  socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
 }
 
 /**

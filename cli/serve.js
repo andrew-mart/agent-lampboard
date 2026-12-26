@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { homedir, uptime } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { csharpKind, typescriptKind } from '../server/language-kinds.js';
 import { createLanguageServers, hasWorkedIn } from '../server/language-servers.js';
 import { createVsCode, desktopVsCode } from '../server/vscode.js';
@@ -13,10 +13,7 @@ import { startServer } from '../server/app.js';
 import { createDeskFiles } from '../server/desk-files.js';
 import { moveToDesks } from '../server/desk-migration.js';
 import { createDesks } from '../server/desks.js';
-import { createDiagnosticsLog } from '../server/diagnostics.js';
-import { createUploads } from '../server/uploads.js';
 import { openViewerState } from '../server/viewer-state.js';
-import { createPromptFiles } from '../server/prompt-files.js';
 import { createComposer } from '../server/composer.js';
 import { latestRecords, readSessionRecords, runningRecords, startedSessions } from '../server/registry.js';
 import { createHerdrRunner, findHerdr, herdrTurnedOff, paneIoOf, pasteAsTyped } from '../server/herdr.js';
@@ -34,10 +31,10 @@ import { readUsage, readChatGptUsage, readAgyUsage } from '../server/usage.js';
 import { createLocalSystemUsage } from '../server/system-usage.js';
 import { createLocalProcesses } from '../server/processes.js';
 import { createLocalTabMemory } from '../server/tab-memory.js';
-import { readSessionStatus } from '../server/session-status.js';
 import { openInEditor } from '../server/editor.js';
 import { createSystemEditor, shellOpen, startApart, windowsHandlers } from '../server/system-editor.js';
 import { openInFileManager } from '../server/file-manager.js';
+import { wholePath } from '../server/files.js';
 import { agyCommands, claudeCommands, codexCommands } from '../server/commands.js';
 import { endProcess } from '../server/end-process.js';
 
@@ -210,7 +207,7 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
   };
   /** @type {import('../server/app.js').ReadSessionStatus} */
   const sessionStatus = async (id) => {
-    const written = await readSessionStatus(join(stateDir, 'session-status'), id);
+    const written = await state.statusTold(id);
     if (written !== undefined) return written;
     for (const agent of Object.values(agents)) {
       const told = await agent.statusOf?.(id);
@@ -244,23 +241,14 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
   const languageServers = createLanguageServers({ kinds, isWorkedIn: async (folder) => hasWorkedIn(folder, (await index.snapshot()).sessions), ...languageServerLimits });
   const server = await startServer({
     index,
-    meetingFile: join(stateDir, 'meetings.sqlite'),
     power,
     host: '127.0.0.1',
     port,
     pollMs: 400,
     changesEveryMs: 2000,
     composer,
-    bookmarks: state.bookmarks,
-    checks: state.checks,
-    later: state.later,
+    state,
     desks,
-    pins: state.pins,
-    seen: state.seen,
-    kept: state.kept,
-    diagnostics: createDiagnosticsLog(join(stateDir, 'diagnostics.jsonl'), { maxBytes: 5_000_000 }),
-    uploads: createUploads(join(stateDir, 'uploads')),
-    promptFiles: createPromptFiles(join(stateDir, 'prompts')),
     about,
     palette,
     publicAddresses,
@@ -276,11 +264,9 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     codexModels: codexModels.choices,
     agyModels: agyModels === undefined ? async () => [] : agyModels.list,
     agyRewound: agyProcesses.rewound,
-    phrases: state.phrases,
-    agyCompact: state.agyCompact,
     sessionStatus,
     isRunning,
-    browse,
+    browse: browse.map((folder) => resolve(wholePath(folder, homedir()))),
     computers,
     editor: editor !== undefined ? (path, line) => openInEditor(editor, path, line) : systemEditor,
     fileManager: openInFileManager,
@@ -304,6 +290,7 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
       vscodeServer?.close();
       languageServers.close();
       server.close();
+      state.meetings.close();
     },
   };
 }
