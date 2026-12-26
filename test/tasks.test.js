@@ -128,6 +128,60 @@ test('tasks_Should_StayAsTheyWere_When_MessagesAreWrittenAgainAsSentToApi', () =
   );
 });
 
+// Opened again, Claude Code tells in one note of all the commands left running when the session closed, a mark of its own
+// after their ids: each of them was stopped
+test('tasks_Should_EndEveryCommand_When_OneNoteNamesSeveral', () => {
+  const tracker = createTaskTracker();
+  const summary = "2 background shell command tasks didn't finish before the previous session ended. Task ids: btests, bwatch.";
+  for (const entry of [
+    call('2026-10-12T12:00:00.000Z', 'toolu_tests', 'Bash', { command: 'npm test', description: 'Run the tests', run_in_background: true }),
+    result('2026-10-12T12:00:01.000Z', 'toolu_tests', 'Command running in background with ID: btests.', { stdout: '', backgroundTaskId: 'btests' }),
+    call('2026-10-12T12:01:00.000Z', 'toolu_watch', 'Bash', { command: 'npm run watch', description: 'Watch the styles', run_in_background: true }),
+    result('2026-10-12T12:01:01.000Z', 'toolu_watch', 'Command running in background with ID: bwatch.', { stdout: '', backgroundTaskId: 'bwatch' }),
+    {
+      type: 'user',
+      timestamp: '2026-10-12T12:30:00.000Z',
+      message: { role: 'user', content: `<task-notification>\n<task-id>btests</task-id>\n<task-id>bwatch</task-id>\n<task-id>__orphan_summary__:shell</task-id>\n<status>stopped</status>\n<summary>${summary}</summary>\n</task-notification>` },
+    },
+  ]) {
+    tracker.note(entry);
+  }
+
+  assert.deepEqual(
+    tracker.list().map(({ title, state, endedAt, note }) => ({ title, state, endedAt, note })),
+    [
+      { title: 'Run the tests', state: 'killed', endedAt: '2026-10-12T12:30:00.000Z', note: summary },
+      { title: 'Watch the styles', state: 'killed', endedAt: '2026-10-12T12:30:00.000Z', note: summary },
+    ],
+  );
+});
+
+// The note that a subagent finished holds its report, which may quote another's note: the command quoted runs on
+test('tasks_Should_LeaveCommandRunning_When_SubagentsReportQuotesItsId', () => {
+  const tracker = createTaskTracker();
+  for (const entry of [
+    call('2026-10-12T13:00:00.000Z', 'toolu_tests', 'Bash', { command: 'npm test', description: 'Run the tests', run_in_background: true }),
+    result('2026-10-12T13:00:01.000Z', 'toolu_tests', 'Command running in background with ID: btests.', { stdout: '', backgroundTaskId: 'btests' }),
+    call('2026-10-12T13:01:00.000Z', 'toolu_logs', 'Agent', { description: 'Read the logs', prompt: 'Read' }),
+    result('2026-10-12T13:01:01.000Z', 'toolu_logs', 'Async agent launched successfully.', { status: 'async_launched', agentId: 'alogs' }),
+    {
+      type: 'user',
+      timestamp: '2026-10-12T13:05:00.000Z',
+      message: { role: 'user', content: '<task-notification>\n<task-id>alogs</task-id>\n<tool-use-id>toolu_logs</tool-use-id>\n<status>completed</status>\n<summary>Agent "Read the logs" finished</summary>\n<result>A note opens with <task-id>btests</task-id>.</result>\n</task-notification>' },
+    },
+  ]) {
+    tracker.note(entry);
+  }
+
+  assert.deepEqual(
+    tracker.list().map(({ title, state }) => ({ title, state })),
+    [
+      { title: 'Run the tests', state: 'running' },
+      { title: 'Read the logs', state: 'completed' },
+    ],
+  );
+});
+
 /** When a step of agy's was written: at this second of a minute. @param {number} second */
 const agyAt = (second) => `2026-11-17T07:00:${String(second).padStart(2, '0')}Z`;
 /**

@@ -11,8 +11,9 @@ import { isRecord, text } from '../public/model/narrow.js';
  *   id: the call that started it; detail: a command's text; taskId: Claude Code's id of the background work; output:
  *   the file its output goes to
  * @typedef {{ title: string, detail: string | undefined, startedAt: string }} ShellCall
- * @typedef {{ taskId: string | undefined, toolUseId: string | undefined, status: string, summary: string | undefined, output: string | undefined }} Notification —
- *   toolUseId: the call that set the work going last — a message to a subagent resumes it
+ * @typedef {{ taskIds: readonly string[], toolUseId: string | undefined, status: string, summary: string | undefined, output: string | undefined }} Notification —
+ *   taskIds: the work it tells of — all the commands left running when the session closed, in one note; toolUseId: the
+ *   call that set the work going last — a message to a subagent resumes it
  */
 
 /** Tools that run a command: one runs in the background when its result names a background task. */
@@ -43,6 +44,12 @@ export function createTaskTracker() {
   const tasks = new Map();
   /** @param {string | undefined} taskId */
   const byTaskId = (taskId) => (taskId === undefined ? undefined : [...tasks.values()].find((task) => task.taskId === taskId));
+  /** The tasks a note tells of: those it names, or the one its call started. @param {Notification} told */
+  const toldOf = ({ taskIds, toolUseId }) => {
+    const named = taskIds.flatMap((taskId) => byTaskId(taskId) ?? []);
+    const started = toolUseId === undefined ? undefined : tasks.get(toolUseId);
+    return named.length > 0 || started === undefined ? named : [started];
+  };
 
   /** @param {Record<string, unknown>} block @param {string} at */
   const noteCall = (block, at) => {
@@ -92,10 +99,9 @@ export function createTaskTracker() {
   };
   /** @param {Notification} told @param {string} at */
   const noteEnd = (told, at) => {
-    const task = byTaskId(told.taskId) ?? (told.toolUseId === undefined ? undefined : tasks.get(told.toolUseId));
     const state = endings.get(told.status);
-    if (task === undefined || state === undefined) return;
-    tasks.set(task.id, { ...task, state, endedAt: at, note: told.summary, output: task.output ?? told.output });
+    if (state === undefined) return;
+    for (const task of toldOf(told)) tasks.set(task.id, { ...task, state, endedAt: at, note: told.summary, output: task.output ?? told.output });
   };
 
   return {
@@ -138,7 +144,10 @@ function blocksOf(raw) {
 function notificationOf(raw) {
   // a record translated from another agent's transcript tells it as it is (agy.js: BackgroundEnd)
   const ended = isRecord(raw.backgroundEnded) ? raw.backgroundEnded : undefined;
-  if (ended !== undefined) return { taskId: text(ended.taskId), toolUseId: undefined, status: text(ended.status) ?? '', summary: text(ended.summary), output: text(ended.output) };
+  if (ended !== undefined) {
+    const taskId = text(ended.taskId);
+    return { taskIds: taskId === undefined ? [] : [taskId], toolUseId: undefined, status: text(ended.status) ?? '', summary: text(ended.summary), output: text(ended.output) };
+  }
   const attachment = isRecord(raw.attachment) ? raw.attachment : undefined;
   const body =
     raw.type === 'user' && isRecord(raw.message)
@@ -147,7 +156,7 @@ function notificationOf(raw) {
         ? (text(attachment.prompt) ?? '')
         : '';
   if (!body.trimStart().startsWith('<task-notification>')) return undefined;
-  return { taskId: tag(body, 'task-id'), toolUseId: tag(body, 'tool-use-id'), status: tag(body, 'status') ?? '', summary: tag(body, 'summary'), output: tag(body, 'output-file') };
+  return { taskIds: namedTasks(body), toolUseId: tag(body, 'tool-use-id'), status: tag(body, 'status') ?? '', summary: tag(body, 'summary'), output: tag(body, 'output-file') };
 }
 
 /**
@@ -166,6 +175,16 @@ function resultText(content) {
  */
 function tag(body, name) {
   return new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(body)?.[1]?.trim();
+}
+
+/**
+ * The ids a note opens with, ahead of its status and its words: a subagent's report among them may quote others.
+ * @param {string} body
+ * @returns {readonly string[]}
+ */
+function namedTasks(body) {
+  const opening = body.slice(0, body.search(/<status>|$/));
+  return opening.match(/(?<=<task-id>)[^<]+(?=<\/task-id>)/g) ?? [];
 }
 
 /** The first look at a command's output takes its end, this much at most; the page reads on from there. */
