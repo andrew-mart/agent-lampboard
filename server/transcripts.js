@@ -40,9 +40,15 @@ const keptRead = 8;
  * @property {import('./tail.js').Place} place Where the transcript ended then.
  * @property {number | undefined} since When the mark was made, in ms, if the session had no transcript yet.
  *
+ * A rewind made on a page.
+ * @typedef {object} PageRewind
+ * @property {number | undefined} openSince Since when the agent had the session open, if it tells. An agent that opens the
+ *   session anew reads the transcript, and has back what was rewound.
+ * @property {ReturnType<typeof createPageRewind>} firstGone It gives the first entry taken away while the rewind stands.
+ *
  * What the module works with.
  * @typedef {object} TranscriptsDeps
- * @property {Pick<SessionIndex, 'find' | 'findSubagent' | 'subagents' | 'info'>} index It finds the files.
+ * @property {Pick<SessionIndex, 'find' | 'findSubagent' | 'subagents' | 'info' | 'openSince'>} index It finds the files.
  * @property {(session: string) => Promise<string | undefined>} forkedFrom It gives the session that another was forked from,
  *   while the fork runs.
  * @property {(session: string) => Promise<import('./agy-live.js').AgyRewind | undefined>} agyRewound It gives agy's latest
@@ -56,8 +62,7 @@ const keptRead = 8;
 /** @param {TranscriptsDeps} deps */
 export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = keptRead }) {
   const cache = createTranscriptCache({ maxFiles: maxRead });
-  /** The rewinds made on the pages, by session. Each gives the first entry it took away while it stands. */
-  /** @type {Map<string, ReturnType<typeof createPageRewind>>} */
+  /** The rewinds made on the pages, by session. @type {Map<string, PageRewind>} */
   const pageRewinds = new Map();
   const agyRewoundFrom = createAgyRewinds();
   // copied: a task's note is a piece cut out of a subagent's report, and would keep the whole report in memory
@@ -78,14 +83,24 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
   };
 
   /**
+   * Gives the rewind that a page made, while the agent has the session open since the same time.
+   * @param {string} session
+   */
+  const pageRewindOf = async (session) => {
+    const rewind = pageRewinds.get(session);
+    return rewind !== undefined && (await index.openSince(session)) === rewind.openSince ? rewind : undefined;
+  };
+
+  /**
    * Gives the first entry that a rewind on a page took away, while the rewind stands.
    * @param {string} session
    * @param {readonly CachedEntry[]} entries
    */
-  const rewoundOnPage = (session, entries) => {
-    const rewoundFrom = pageRewinds.get(session)?.(entries);
-    // the transcript tells of the rewind itself now
-    if (rewoundFrom === undefined) pageRewinds.delete(session);
+  const rewoundOnPage = async (session, entries) => {
+    const rewind = await pageRewindOf(session);
+    const rewoundFrom = rewind?.firstGone(entries);
+    // the transcript tells of the rewind itself now, unless the session was rewound again meanwhile
+    if (rewind !== undefined && rewoundFrom === undefined && pageRewinds.get(session) === rewind) pageRewinds.delete(session);
     return rewoundFrom;
   };
 
@@ -103,7 +118,7 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
    * @param {readonly CachedEntry[]} entries
    */
   const findRewoundFrom = async (session, file, entries) => {
-    const onPage = rewoundOnPage(session, entries);
+    const onPage = await rewoundOnPage(session, entries);
     if (onPage !== undefined) return onPage;
     const logged = await loggedRewind(session, file);
     return logged === undefined ? undefined : agyRewoundFrom(entries, logged);
@@ -219,7 +234,7 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
           const logged = await loggedRewind(session, own);
           // words said after a rewind were not taken away by it
           const isSaidSince = logged === undefined || (last?.time !== undefined && last.time > logged.at);
-          if (isSaidSince && !pageRewinds.has(session)) return last?.answer;
+          if (isSaidSince && (await pageRewindOf(session)) === undefined) return last?.answer;
           const conversation = await reader.read();
           if (conversation?.rewoundFrom === undefined) return last?.answer;
           return lastWords(countedEntries(conversation).map(({ slim }) => slim))?.answer;
@@ -270,13 +285,15 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
 
         /**
          * Notes that the session was rewound on a page, or that a prompt was stopped before the agent began on it. What was
-         * rewound counts no more. The note ends with the next prompt, which tells of the rewind in the transcript.
+         * rewound counts no more. The note ends with the next prompt, which tells of the rewind in the transcript, or when
+         * the agent reads the transcript again and has back what was rewound.
          * @param {import('./branch.js').Rewind} rewind
          */
         async noteRewind(rewind) {
           const file = await shownBy(session);
           if (file === undefined || !formats[file.agent].keepsRewound) return;
-          pageRewinds.set(session, createPageRewind(rewind));
+          const { entries } = await cache.read(file, 'main');
+          pageRewinds.set(session, { openSince: await index.openSince(session), firstGone: createPageRewind(rewind, entries.length) });
         },
       };
     },

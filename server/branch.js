@@ -11,6 +11,7 @@ import { isRecord } from '../public/model/narrow.js';
  * @property {string | undefined} parent The entry it follows.
  * @property {boolean} turn The user sent it, and it is not a tool's result. Only such siblings mean a rewind.
  * @property {number | undefined} time When it was written, in ms, if it tells.
+ * @property {string} [leaf] The entry that Claude Code goes on from, if this one tells it.
  *
  * An entry of a transcript.
  * @typedef {object} Entry
@@ -40,7 +41,9 @@ export function linkOf(raw) {
   const content = isRecord(raw.message) ? raw.message.content : undefined;
   const toolResults = Array.isArray(content) && content.some((block) => isRecord(block) && block.type === 'tool_result');
   const time = typeof raw.timestamp === 'string' ? Date.parse(raw.timestamp) : Number.NaN;
-  return { uuid, parent, turn: raw.type === 'user' && raw.isSidechain !== true && raw.isMeta !== true && !toolResults, time: Number.isFinite(time) ? time : undefined };
+  const turn = raw.type === 'user' && raw.isSidechain !== true && raw.isMeta !== true && !toolResults;
+  const leaf = raw.type === 'last-prompt' && typeof raw.leafUuid === 'string' ? { leaf: raw.leafUuid } : {};
+  return { uuid, parent, turn, time: Number.isFinite(time) ? time : undefined, ...leaf };
 }
 
 /**
@@ -108,33 +111,41 @@ export function countedEntries({ entries, rewoundFrom }) {
 }
 
 /**
- * Follows a rewind that was made on a page, until the transcript tells of it itself. The next prompt does that. If it was
- * sent from beside the branch, it shows the fork. If it was sent from within the branch, the terminal was not rewound, and
- * the conversation went on there.
+ * Follows a rewind that was made on a page, until the transcript tells more than the page. The next prompt does that. If it
+ * was sent from beside the branch, it shows the fork. If it was sent from within the branch, the terminal was not rewound,
+ * and the conversation went on there. Claude Code may also write down that it goes on from an entry of the branch: /resume of
+ * the session that is open reads the transcript again, and has back what was rewound.
+ *
+ * The rewind stands only in a transcript that holds the prompt it was made after. A fork gets a transcript of its own with
+ * its first rewind, and what was rewound is not in it.
  *
  * Each entry is looked at once. The transcript cache appends to one array while the generation stays. Another array starts
  * a new search, even with as many entries.
  * @param {Rewind} rewind
+ * @param {number} entriesThen How many entries the transcript had when the session was rewound.
  * @returns {(entries: readonly { link: Link }[]) => string | undefined} It gives the first entry taken away while the rewind
  *   stands.
  */
-export function createPageRewind({ rewoundFrom, lastPrompt }) {
+export function createPageRewind({ rewoundFrom, lastPrompt }, entriesThen) {
   // a weak map does not keep the entries of a file that the cache has let go of
-  /** @type {WeakMap<readonly { link: Link }[], { count: number, phase: 'before' | 'standing' | 'past' }>} */
+  /** @type {WeakMap<readonly { link: Link }[], { count: number, phase: 'before' | 'standing' | 'past', gone: Set<string> }>} */
   const positions = new WeakMap();
   return (entries) => {
     let position = positions.get(entries);
     if (!position || position.count > entries.length) {
-      position = { count: 0, phase: 'before' };
+      position = { count: 0, phase: 'before', gone: new Set([rewoundFrom]) };
       positions.set(entries, position);
     }
+    const { gone } = position;
     while (position.count < entries.length && position.phase !== 'past') {
-      const link = entries[position.count++]?.link;
+      const isSince = position.count >= entriesThen;
+      const { uuid, parent, turn, leaf } = entries[position.count++]?.link ?? {};
+      if (uuid !== undefined && parent !== undefined && gone.has(parent)) gone.add(uuid);
       if (position.phase === 'before') {
-        if (link?.uuid === lastPrompt) position.phase = 'standing';
-      } else if (link?.turn) position.phase = 'past';
+        if (uuid === lastPrompt) position.phase = 'standing';
+      } else if (turn || (isSince && leaf !== undefined && gone.has(leaf))) position.phase = 'past';
     }
-    return position.phase === 'past' ? undefined : rewoundFrom;
+    return position.phase === 'standing' ? rewoundFrom : undefined;
   };
 }
 

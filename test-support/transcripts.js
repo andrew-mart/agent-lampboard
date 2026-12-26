@@ -10,7 +10,7 @@ import { createTranscripts } from '../server/transcripts.js';
 export const fileAt = (path, agent = 'claude') => ({ agent, parts: [{ path, end: undefined }] });
 
 /**
- * Makes transcripts that are where locate tells at each look. No session is a fork.
+ * Makes transcripts that are where locate tells at each look. No session is a fork, and none is told as open.
  * @param {(session: string) => Promise<string | undefined>} locate
  * @param {{ agent?: import('../server/sessions.js').Agent, maxRead?: number }} [options]
  */
@@ -21,7 +21,7 @@ export function transcriptsAt(locate, { agent = 'claude', maxRead = 4 } = {}) {
     return path === undefined ? undefined : fileAt(path, agent);
   };
   const none = async () => undefined;
-  return createTranscripts({ index: { find, findSubagent: none, subagents: async () => [], info: none }, forkedFrom: none, agyRewound: none, maxRead });
+  return createTranscripts({ index: { find, findSubagent: none, subagents: async () => [], info: none, openSince: none }, forkedFrom: none, agyRewound: none, maxRead });
 }
 
 /**

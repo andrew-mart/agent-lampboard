@@ -2457,6 +2457,29 @@ const shownPrompts = async (base) => {
   return uuids({ data: entries }).filter((/** @type {string} */ uuid) => !uuid.startsWith('a'));
 };
 
+// Claude Code holds a rewind in memory alone. If it is restarted before the next prompt, it reads the transcript and has the
+// messages back. The feed shows them again then, and the terminal's menu counts them all
+test('rewind_Should_BeForgotten_When_ClaudeCodeOpensTheSessionAnew', async (t) => {
+  const open = { id: sessionId, cwd: 'D:\\dev\\x', startedAt: 1000, agent: /** @type {const} */ ('claude') };
+  const started = [open];
+  const { file, base, port, calls } = await withServer(t, { started });
+  await appendFile(file, threeTurns);
+  const rewindTo = (/** @type {string} */ prompt) => post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt, action: 'conversation' }));
+
+  await rewindTo('p2');
+  const rewound = await shownPrompts(base);
+  const next = await openStream(base, t);
+  const feed = [uuids(await next())];
+  await next();
+  started[0] = { ...open, startedAt: 2000 };
+  const startedOver = (await next()).event;
+  feed.push(uuids(await next()));
+  await rewindTo('u1');
+
+  assert.deepEqual({ rewound, feed, startedOver }, { rewound: ['u1'], feed: [['u1', 'a1'], ['u1', 'a1', 'p2', 'a2', 'p3', 'a3']], startedOver: 'reset' });
+  assert.deepEqual(calls.map(([, , request]) => JSON.parse(String(request)).stepsUp), [2, 3]);
+});
+
 for (const [what, action, reply] of /** @type {const} */ ([
   ['that the terminal refused', 'conversation', { ok: false, error: 'message-not-found' }],
   ['of the code alone', 'code', { ok: true, restoredPrompt: false }],

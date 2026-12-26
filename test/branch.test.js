@@ -69,14 +69,15 @@ test('unansweredPrompt_Should_FindTheLatestPromptNothingAnswered', () => {
 });
 
 // A page's rewind is asked about at every poll of a transcript that grows all the while, so only the entries appended are
-// looked at. A transcript rewritten, or gone on in another file, is a new list of entries and is looked through anew
+// looked at. A transcript rewritten, or another one, is a new list of entries and is looked through anew. The rewind stands
+// in it only if the prompt it was made after is there
 test('pageRewind_Should_StandTillAPromptComes_LookingOnlyAtEntriesAppended', () => {
   /** @param {string} uuid @param {boolean} turn */
   const entry = (uuid, turn) => ({ link: { uuid, turn, parent: undefined, time: 1000 } });
   let visits = 0;
   const { link } = entry('first', true);
   const entries = [{ get link() { visits++; return link; } }, entry('second', true)];
-  const rewound = createPageRewind({ rewoundFrom: 'first', lastPrompt: 'second' });
+  const rewound = createPageRewind({ rewoundFrom: 'first', lastPrompt: 'second' }, 2);
 
   assert.equal(rewound(entries), 'first');
   visits = 0;
@@ -84,5 +85,5 @@ test('pageRewind_Should_StandTillAPromptComes_LookingOnlyAtEntriesAppended', () 
   assert.equal(rewound(entries), 'first');
   entries.push(entry('third', true));
   assert.deepEqual([rewound(entries), rewound(entries), visits], [undefined, undefined, 0]);
-  assert.equal(rewound([entry('first', true), entry('second', true)]), 'first');
+  assert.deepEqual([rewound([entry('first', true), entry('second', true)]), rewound([entry('first', true)])], ['first', undefined]);
 });

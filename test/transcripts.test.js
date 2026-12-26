@@ -38,17 +38,23 @@ const agyStep = (index, type, fields, minute = 35) => ({ step_index: index, type
  * @typedef {object} ComputerOptions
  * @property {string} [agy] agy's home.
  * @property {number} [maxRead] How many transcripts stay in memory.
+ * @property {readonly import('../server/sessions.js').StartedSession[]} [started] The sessions that are open.
+ * @property {() => Promise<void>} [meanwhile] What goes on while the open sessions are looked up.
  * @property {Readonly<Record<string, string>>} [forks] The parents of the forks that run, by the forks' ids.
  * @property {import('../server/agy-live.js').AgyRewind} [agyRewind] What agy's logs tell of its conversation.
  */
 
 /** @param {ComputerOptions} [options] */
-async function computer({ agy = tempDir('ccw-agy-'), maxRead = 4, forks = {}, agyRewind } = {}) {
+async function computer({ agy = tempDir('ccw-agy-'), maxRead = 4, started = [], meanwhile = async () => undefined, forks = {}, agyRewind } = {}) {
   const [projects, codexRoot] = [tempDir('ccw-projects-'), tempDir('ccw-codex-')];
   const codexDay = join(codexRoot, '2026', '10', '09');
   await mkdir(codexDay, { recursive: true });
   for (const project of ['shop', 'shop-new']) await mkdir(join(projects, project));
-  const index = createSessionIndex(projects, { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot, agy: createAgyConversations(agy) });
+  const listStarted = async () => {
+    await meanwhile();
+    return started;
+  };
+  const index = createSessionIndex(projects, { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot, agy: createAgyConversations(agy), started: listStarted });
   return {
     transcripts: createTranscripts({ index, forkedFrom: async (id) => forks[id], agyRewound: async (id) => (id === agyId ? agyRewind : undefined), maxRead }),
     /** @param {string} id @param {string} [project] */
@@ -173,18 +179,101 @@ test('noteRewind_Should_HoldTillTheNextPrompt_WhereTheTranscriptKeepsTheBranch',
   assert.deepEqual([rewound, (await claude.read())?.rewoundFrom], [['u2', undefined], undefined]);
 });
 
+// Claude Code holds a rewind in memory alone. When the session is closed, or opened anew, only the transcript is left, with
+// the messages in it. The rewind still holds in a terminal that has the session open since then: a look may miss its record
+// while that is being written, or find the session in a second terminal
+test('noteRewind_Should_HoldWhileTheSessionIsOpenSinceTheSameTime', async () => {
+  const open = { id: claudeId, cwd: '/srv/shop', startedAt: 1000, agent: /** @type {const} */ ('claude') };
+  /** @type {import('../server/sessions.js').StartedSession[]} */
+  const started = [];
+  const { transcripts, claudeFile } = await computer({ started });
+  await writeFile(claudeFile(claudeId), lines([prompt('u1', 'Check the shop'), answer('a1', 'It is fine.', 'u1'), prompt('u2', 'Fix the tax', 'a1')]));
+  const session = transcripts.of(claudeId);
+  /** @param {readonly import('../server/sessions.js').StartedSession[]} now The sessions that are told as open. */
+  const rewoundFrom = async (now) => {
+    started.splice(0, started.length, ...now);
+    return (await session.read())?.rewoundFrom;
+  };
+
+  started.push(open);
+  await session.noteRewind({ rewoundFrom: 'u2', lastPrompt: 'u2' });
+
+  assert.deepEqual(
+    [await rewoundFrom([open]), await rewoundFrom([]), await rewoundFrom([open]), await rewoundFrom([{ ...open, startedAt: 2000 }]), await rewoundFrom([open])],
+    ['u2', undefined, 'u2', undefined, 'u2'],
+  );
+});
+
+// /resume with the id of the session that is open reads the transcript again, and the rewound messages are back. The registry
+// tells nothing of it: the process and the session are the same. Claude Code writes down the entry that it goes on from, and
+// this is one of those that the rewind took away. Such an entry named before the rewind tells nothing
+test('noteRewind_Should_End_When_ClaudeCodeGoesOnFromWhatWasRewound', async () => {
+  const { transcripts, claudeFile } = await computer();
+  const goesOnFrom = (/** @type {string} */ leafUuid) => ({ type: 'last-prompt', lastPrompt: 'Check the shop', leafUuid, sessionId: claudeId });
+  await writeFile(claudeFile(claudeId), lines([prompt('u1', 'Check the shop'), answer('a1', 'It is fine.', 'u1'), prompt('u2', 'Fix the tax', 'a1'), answer('a2', 'Fixed.', 'u2'), goesOnFrom('a2')]));
+  const session = transcripts.of(claudeId);
+  const rewoundFrom = async () => (await session.read())?.rewoundFrom;
+
+  await session.noteRewind({ rewoundFrom: 'u2', lastPrompt: 'u2' });
+  const rewound = await rewoundFrom();
+  await appendFile(claudeFile(claudeId), lines([goesOnFrom('a1')]));
+  const still = await rewoundFrom();
+  await appendFile(claudeFile(claudeId), lines([goesOnFrom('a2')]));
+
+  assert.deepEqual([rewound, still, await rewoundFrom()], ['u2', 'u2', undefined]);
+});
+
+// A session may be rewound again while a page's look finds out that the first rewind is over. The second one is another rewind,
+// and it stands
+test('noteRewind_Should_Hold_When_TheOneBeforeIsFoundOverMeanwhile', async () => {
+  /** @type {() => Promise<void>} */
+  let rewindAgain = async () => undefined;
+  const { transcripts, claudeFile } = await computer({ meanwhile: () => rewindAgain() });
+  await writeFile(claudeFile(claudeId), lines([prompt('u1', 'Check the shop'), answer('a1', 'It is fine.', 'u1'), prompt('u2', 'Fix the tax', 'a1')]));
+  const session = transcripts.of(claudeId);
+  await session.noteRewind({ rewoundFrom: 'u2', lastPrompt: 'u2' });
+  await appendFile(claudeFile(claudeId), lines([prompt('u3', 'Fix the total', 'a1')]));
+
+  rewindAgain = async () => {
+    rewindAgain = async () => undefined;
+    return session.noteRewind({ rewoundFrom: 'u3', lastPrompt: 'u3' });
+  };
+  await session.read();
+
+  assert.equal((await session.read())?.rewoundFrom, 'u3');
+});
+
 // Before its first message a fork shows its parent's transcript, but the last answer there is not the fork's
 test('fork_Should_LeaveItsParentsTranscript_OnceItHasItsOwn', async () => {
   const { transcripts, claudeFile } = await computer({ forks: { [otherId]: claudeId } });
   const kept = [prompt('u1', 'Check the shop'), answer('a1', 'It is fine.', 'u1')];
   await writeFile(claudeFile(claudeId), lines([...kept, prompt('u2', 'Fix the tax', 'a1'), answer('a2', 'Fixed.', 'u2')]));
   const fork = transcripts.of(otherId);
-  const told = async () => ({ entries: uuidsOf(await fork.read()), lastAnswer: await fork.lastAnswer() });
+  const told = async () => ({ rewoundFrom: (await fork.read())?.rewoundFrom, lastAnswer: await fork.lastAnswer() });
 
+  await fork.noteRewind({ rewoundFrom: 'u2', lastPrompt: 'u2' });
   const inParents = await told();
   await writeFile(claudeFile(otherId), lines(kept));
 
-  assert.deepEqual([inParents, await told()], [{ entries: ['u1', 'a1', 'u2', 'a2'], lastAnswer: undefined }, { entries: ['u1', 'a1'], lastAnswer: 'It is fine.' }]);
+  assert.deepEqual([inParents, await told()], [{ rewoundFrom: 'u2', lastAnswer: undefined }, { rewoundFrom: undefined, lastAnswer: 'It is fine.' }]);
+});
+
+// When a fork is rewound before its first message, Claude Code writes the fork's own transcript, which holds only what comes
+// before the rewind. It may be there before the rewind is noted. It has nothing to hide, so the note ends, and the last answer
+// is read from the transcript's end again
+test('noteRewind_Should_End_InATranscriptWithoutThePromptItWasMadeAfter', async () => {
+  const { transcripts, claudeFile } = await computer({ forks: { [otherId]: claudeId }, maxRead: 1 });
+  const kept = [prompt('u1', 'Check the shop'), answer('a1', 'It is fine.', 'u1')];
+  await writeFile(claudeFile(claudeId), lines([...kept, prompt('u2', 'Fix the tax', 'a1')]));
+  await writeFile(claudeFile(otherId), lines(kept));
+  const fork = transcripts.of(otherId);
+
+  await fork.noteRewind({ rewoundFrom: 'u2', lastPrompt: 'u2' });
+  const rewoundFrom = (await fork.read())?.rewoundFrom;
+  const open = await transcripts.of(claudeId).read();
+  const lastAnswer = await fork.lastAnswer();
+
+  assert.deepEqual({ rewoundFrom, lastAnswer, open: (await transcripts.of(claudeId).read())?.generation }, { rewoundFrom: undefined, lastAnswer: 'It is fine.', open: open?.generation });
 });
 
 // The last answer of a session is found near its transcript's end, whichever agent's it is and however long an output follows

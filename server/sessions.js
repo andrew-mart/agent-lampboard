@@ -31,7 +31,7 @@ import { lookBack, parseLine, readLineAt, tailsOf } from './tail.js';
  * @typedef {import('./joined.js').TranscriptFile} TranscriptFile
  * @typedef {readonly SessionFile[]} FileGroup
  * @typedef {{ id: string, cwd: string, startedAt: number, agent: 'claude' | 'agy' }} StartedSession — an open Claude Code
- *   session, or an agy session before its first message
+ *   session, or an agy session before its first message; startedAt: since when it is open, in ms
  */
 
 const sessionFileName = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
@@ -284,6 +284,16 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   }
 
   /**
+   * Tells since when an agent has a session open, in ms.
+   * @param {string} id
+   * @returns {Promise<number | undefined>} Nothing for a session that is closed, or whose agent does not tell.
+   */
+  async function openSince(id) {
+    const open = started === undefined ? [] : await started();
+    return open.find((session) => session.id === id)?.startedAt;
+  }
+
+  /**
    * Finds a session's transcript on disk, for transcripts.js to read.
    * @param {string} id
    * @returns {Promise<TranscriptFile | undefined>}
@@ -416,7 +426,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     return allFiles(fileScan(directories, Date.now(), new Set([id]), id));
   }
 
-  return { list, info, snapshot, changes, summaryOf, claudeModelOf, codexUsage, find, findSubagent, subagents };
+  return { list, info, snapshot, changes, summaryOf, claudeModelOf, codexUsage, openSince, find, findSubagent, subagents };
 }
 
 /**
