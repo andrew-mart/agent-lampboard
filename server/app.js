@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { constants as zlibConstants, createGzip, gzip } from 'node:zlib';
 import { withAttachedImages } from '../public/model/attachments.js';
+import { interpretEntry } from '../public/model/entry.js';
 import { parseBookmarkChange } from '../public/model/bookmarks.js';
 import { parseCheckChange } from '../public/model/checks.js';
 import { parseLaterChange } from '../public/model/later.js';
@@ -2070,11 +2071,30 @@ async function tabEndings(deps) {
   const open = new Set(tabsOf(await deps.herdrView.layout()).flatMap((tab) => tab.panes.flatMap((pane) => (pane.session === undefined ? [] : [pane.session]))));
   const endings = await Promise.all(
     [...open].map(async (session) => {
-      const answer = await deps.index.lastAnswer(session);
+      const answer = await lastAnswerShown(deps, session);
       return answer === undefined ? [] : [/** @type {const} */ ([session, endingOf(answer)])];
     }),
   );
   return Object.fromEntries(endings.flat());
+}
+
+/**
+ * What the session's agent said last, as the session's feed shows the conversation; none once its user wrote after it. A
+ * transcript ends with the branch rewound until the next prompt: while a rewind stands, what still counts of the whole
+ * transcript tells — else its end is enough.
+ * @param {Deps} deps
+ * @param {string} session
+ * @returns {Promise<string | undefined>}
+ */
+async function lastAnswerShown(deps, session) {
+  const mayStand = deps.rewinds.has(session) || (await deps.agyRewound(session)) !== undefined;
+  const path = mayStand ? await deps.index.find(session) : undefined;
+  if (path === undefined) return deps.index.lastAnswer(session);
+  const { entries } = await deps.transcripts.read(path, 'main');
+  const rewoundAt = await rewindReader(deps, session)(entries);
+  if (rewoundAt === undefined) return deps.index.lastAnswer(session);
+  const last = openingPart(entries, rewoundAt, undefined).entries.flatMap((entry) => interpretEntry(entry)).findLast((event) => event.kind === 'text' || event.kind === 'prompt');
+  return last?.kind === 'text' ? last.text : undefined;
 }
 
 /**

@@ -4087,6 +4087,38 @@ test('The viewer tells how the open tabs\' sessions end and what memory the tabs
   assert.deepEqual(await told('/api/tabs/memory'), Object.fromEntries(webWorkspace.tabs.map((tab) => [tab.id, tab.panes.length * 1024])));
 });
 
+// A conversation that was rewound ends with the answer before the message chosen, though its transcript tells nothing of that
+// until the next prompt. The summary of the tabs gives this answer, as the feed does. Once the user has written again, there
+// is none
+test('endings_Should_TellTheAnswerBeforeAMessageRewound_AsTheFeedShowsTheConversation', async (t) => {
+  const { file, base, port } = await withServer(t);
+  await appendFile(file, answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Now test it') + answerLine('a2', 'p2'));
+  const ending = async () => (await (await fetch(`${base}/api/tabs/endings`)).json())[sessionId]?.words;
+
+  const before = await ending();
+  await post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt: 'p2', action: 'conversation' }));
+  const rewound = await ending();
+  await appendFile(file, childPrompt('p3', 'a1', 'Now test it properly'));
+  const askedAgain = await ending();
+
+  assert.deepEqual({ before, rewound, askedAgain }, { before: 'answer a2', rewound: 'answer a1', askedAgain: undefined });
+});
+
+// agy may be rewound in its own terminal, and only its run's log tells of it. The summary goes by the log, as the feed does
+test('endings_Should_TellTheAnswerAgyWentBackTo_AsItsLogTells', async (t) => {
+  const id = '9342f993-b892-4839-845d-ce2d261b092e';
+  const home = await agyHome({ conversations: [{ id, request: 'Add the price filter', summary: { title: 'Price filter', folder: 'file:///D:/dev/shop' } }], typedIn: [id] });
+  const steps = [
+    { step_index: 1, type: 'PLANNER_RESPONSE', content: 'Added.' },
+    { step_index: 2, type: 'USER_INPUT', content: '<USER_REQUEST>Now test it</USER_REQUEST>' },
+    { step_index: 3, type: 'PLANNER_RESPONSE', content: 'Tested.' },
+  ];
+  await appendFile(agyTranscript(home, id), steps.map((step) => `${JSON.stringify({ status: 'DONE', created_at: `2026-11-10T06:35:0${step.step_index}Z`, ...step })}\n`).join(''));
+  const { base } = await withServer(t, { agy: home, resting: id, agyRewound: { conversation: id, step: 1, at: Date.parse('2026-11-10T06:40:00Z') } });
+
+  assert.deepEqual(await (await fetch(`${base}/api/tabs/endings`)).json(), { [id]: { words: 'Added.', asks: false } });
+});
+
 for (const action of /** @type {const} */ (['sleep', 'hibernate'])) {
   test(`Only a viewer given its computer's power accepts a confirmed request to ${action} for its own instance`, async (t) => {
     /** @type {string[]} */
