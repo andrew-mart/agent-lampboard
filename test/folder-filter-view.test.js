@@ -6,22 +6,24 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 // The icons are drawn when their module loads: the DOM is set up before it.
 Object.assign(globalThis, { window, document: window.document });
 const { createFolderFilter } = await import('../public/view/folder-filter.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const page = pageAround(window);
 
-/** The filter in a sidebar of tabs in three folders, what is chosen recorded. */
-function sidebarFilter() {
+/** The filter in a sidebar of tabs in three folders, what is chosen recorded. @param {readonly string[]} [paths] */
+function sidebarFilter(paths = ['/srv/shop', '/srv/shop/web', '/srv/blog']) {
   /** @type {string | undefined} */
   let folder;
   /** @type {(string | undefined)[]} */
   const chosen = [];
   const filter = createFolderFilter({
-    paths: () => ['/srv/shop', '/srv/shop/web', '/srv/blog'],
+    paths: () => paths,
     chosen: () => folder,
     choose: (next) => {
       folder = next;
       chosen.push(next);
       filter.show({ count: 1, waiting: 1 });
     },
-  });
+  }, page.overlays);
   window.document.body.replaceChildren(filter.button, filter.choices, filter.now);
   filter.show({ count: 0, waiting: 0 });
   /** @param {string} selector */
@@ -63,16 +65,29 @@ test('Letting the folder go shows every tab again', () => {
   assert.deepEqual([seen('.lists-narrowed').length, filter.button.getAttribute('aria-pressed')], [0, 'false']);
 });
 
-test('A press elsewhere or Escape puts the choices away, the page not hearing the key', () => {
+test('A press outside, on the button again, or Escape puts the choices away, the agent at work going on', () => {
   const { filter, chosen, choices } = sidebarFilter();
-  let heard = 0;
-  window.document.body.addEventListener('keydown', () => heard++);
-  filter.button.click();
-  filter.choices.querySelector('.folder-filter-choice')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  assert.deepEqual([choices(), heard], [[], 0]);
+  page.press(filter.button);
+  page.escape();
+  assert.deepEqual([choices(), window.document.activeElement === filter.button], [[], true], 'the focus is back on the button');
 
-  filter.button.click();
+  page.press(filter.button);
   assert.equal(choices().length, 3);
-  window.document.body.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
-  assert.deepEqual([choices(), chosen], [[], []]);
+  page.press(filter.button);
+  assert.equal(choices().length, 0);
+  page.press(filter.button);
+  page.press(window.document.body);
+  assert.deepEqual([choices(), chosen, page.agentStopped()], [[], [], 0]);
+});
+
+// With no folder to pick there is nothing in the list to have the focus
+test('Escape closes the choices when everything is in one folder', () => {
+  const { filter, seen } = sidebarFilter([]);
+  page.press(filter.button);
+  const told = seen('.folder-filter-none').length;
+  const before = page.agentStopped();
+
+  page.escape();
+
+  assert.deepEqual({ told, open: seen('.folder-filter-choices').length, agentStopped: page.agentStopped() - before }, { told: 1, open: 0, agentStopped: 0 });
 });

@@ -9,7 +9,7 @@ const unseen = '[hidden], dialog:not([open]), .parked';
 /** What a session is shown in, and a terminal. */
 const partsOfPage = { feed: '.scroller', box: '.composer-input', outline: '.outline', terminal: '.terminal-pane' };
 /** What can be pressed. */
-const pressable = 'a, button, label, input, textarea, summary, [role="button"], [role="option"], [role="separator"]';
+const pressable = 'a, button, label, input, textarea, summary, [contenteditable="true"], [role="button"], [role="option"], [role="separator"]';
 
 /**
  * @param {{
@@ -105,6 +105,12 @@ export function createReader({ window: windowNow, device, settled, passes }) {
       const [only] = innermost;
       if (only === undefined || innermost.length > 1) throw new Error(`${innermost.length} things to press are named "${name}"`);
       await press(only);
+    },
+    /** The first picture in the feed pressed. */
+    async pressPicture() {
+      const [picture] = shown('.scroller img');
+      if (picture === undefined) throw new Error('The feed has no picture');
+      await press(picture);
     },
     /** One of the choices of a list that drops down, by the list's name. @param {string} choice @param {{ of: string }} list */
     async choose(choice, { of: name }) {

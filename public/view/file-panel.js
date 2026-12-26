@@ -39,7 +39,6 @@ import { createShownFile } from './shown-file.js';
  * @property {() => void} notesEditorChanged — the notes' editor chosen anew, here or elsewhere: a markdown file being
  *   edited is made anew in it, its text kept
  * @property {() => void} close — put away, its documents kept
- * @property {() => void} escape — Escape pressed: what came last put away — the commit behind a line, or the panel
  * @property {() => boolean} isOpen
  * @property {() => boolean} reopen — the document shown last shown again after the panel was put away, a phone's second
  *   swipe from the right edge; whether there was one
@@ -158,9 +157,10 @@ const treeKey = 'viewer.panelTree';
 
 /**
  * @param {PanelParts} parts
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {FilePanel}
  */
-export function createFilePanel(parts) {
+export function createFilePanel(parts, overlays) {
   const { panel, layout, onDocs, keptDocs, openKeptNote, project, folder, folderOrder, pins, iconOf } = parts;
   const name = h('div', { className: 'panel-name' });
   /** What the panel shows, at the head of its title: the file's icon, or the list's */
@@ -188,7 +188,7 @@ export function createFilePanel(parts) {
   // a list's own buttons — a note's — before ↻, in one row with the panel's
   const listActions = h('span', { className: 'panel-list-actions' });
   // the file pinned beside the open session, in its outline
-  const pin = createPinButton(pins);
+  const pin = createPinButton(pins, overlays);
   // the document put away — Esc too — kept under the feed to open again; × closes it for good
   const putAway = panelButton('minimize', 'Put away (Esc): kept under the feed, to open again', 'panel-put-away');
   const close = panelButton('cross', 'Close', 'panel-close');
@@ -213,7 +213,7 @@ export function createFilePanel(parts) {
     },
     markdownEditor: parts.markdownEditor,
     notesEngine: parts.notesEngine,
-  });
+  }, overlays);
   const outside = createFileElsewhere({ editor: parts.editor, vscode: parts.vscode, fileManager: parts.fileManager, say });
   // a file link inside a document opens in the panel, keeping the way back
   body.addEventListener('click', (event) => {
@@ -406,7 +406,7 @@ export function createFilePanel(parts) {
       // the pin over the tree pins what is chosen in it
       const { shown } = trail.now();
       if (shown?.kind === 'list' && shown.list.element === view.element) drawPinOf(shown.list);
-    });
+    }, overlays);
     return { key, view };
   };
   /** @param {ProjectFiles} files @param {string} [backTitle] @returns {Listing} */
@@ -493,9 +493,6 @@ export function createFilePanel(parts) {
     pinsChanged: () => pin.refresh(),
     notesEditorChanged: file.remakeEditor,
     close: () => trail.putAway(),
-    escape() {
-      if (!file.closeCommit()) api.close();
-    },
     isOpen: () => trail.now().shown !== undefined,
     reopen() {
       const [latest] = trail.docs();

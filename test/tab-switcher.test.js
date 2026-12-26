@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
 const { createTabSwitcher } = await import('../public/view/tab-switcher.js');
+const { pageAround } = await import('../test-support/around-view.js');
 
 /** @typedef {import('../public/model/recent-tabs.js').SwitcherEntry} SwitcherEntry */
 
@@ -26,8 +27,10 @@ const tabs = [entry({ kind: 'session', id: 's1' }, 'shop-api', 'rate-limit'), en
 function switcherOver(entries) {
   /** @type {string[]} */
   const opened = [];
+  // a page of each switcher's own: those of the tests before still hear the window's keys
+  const page = pageAround(window);
   // each row as the page draws it — the session list's look: here its tab's name in a row of the list's kind
-  const switcher = createTabSwitcher({ entries: () => entries, open: (place) => void opened.push(place.id), rowOf: (one) => Object.assign(document.createElement('span'), { className: 'herdr-tab', textContent: one.tab.label }) });
+  const switcher = createTabSwitcher({ entries: () => entries, open: (place) => void opened.push(place.id), rowOf: (one) => Object.assign(document.createElement('span'), { className: 'herdr-tab', textContent: one.tab.label }) }, page.overlays);
   window.document.body.replaceChildren(switcher.element);
   /** @param {string} key @param {{ ctrlKey?: boolean, shiftKey?: boolean }} [held] */
   const press = (key, held = {}) => {
@@ -44,7 +47,7 @@ function switcherOver(entries) {
   /** @param {string} key */
   const letGo = (key) => window.document.body.dispatchEvent(new window.KeyboardEvent('keyup', { key, bubbles: true }));
   const shown = () => (switcher.element.hidden ? 'hidden' : [...switcher.element.querySelectorAll('.tab-switcher-item')].map((item) => `${item.classList.contains('selected') ? '>' : ' '}${item.querySelector(':scope > .herdr-tab')?.textContent}`).join(' '));
-  return { switcher, opened, press, wheel, letGo, shown };
+  return { page, switcher, opened, press, wheel, letGo, shown };
 }
 
 // Ctrl+Tab shows the tabs in the order they were opened, the one opened before this one marked — the browser keeps none
@@ -117,19 +120,42 @@ test('tabSwitcher_Should_CloseOnEscape_OpenOnEnterOrClick_AndShowNothingWithOneT
   assert.deepEqual({ escaped, opened, backward, alone: alone.shown() }, { escaped: 'hidden', opened: ['w1:p2', 's2'], backward: ' rate-limit  tests >node-24', alone: 'hidden' });
 });
 
+// The focus stays where it was under the switcher, in the prompt's box mostly, whose Escape stops the agent: the box does
+// not hear the Escape that puts the switcher away, nor does the page
+test('Escape puts the switcher away unheard by the box that has the focus', () => {
+  const { page, switcher, press, shown } = switcherOver(tabs);
+  const box = window.document.createElement('textarea');
+  switcher.element.before(box);
+  let heard = 0;
+  box.addEventListener('keydown', () => heard++);
+  box.focus();
+  press('Tab', { ctrlKey: true });
+
+  page.escape(box);
+  const first = { shown: shown(), heard };
+  page.escape(box);
+
+  assert.deepEqual({ first, second: heard, agentStopped: page.agentStopped() }, { first: { shown: 'hidden', heard: 0 }, second: 1, agentStopped: 1 });
+});
+
 // On a phone the strip under the box slides the switcher up from the bottom of the screen: the tabs in the order they
 // were opened, the one opened before marked; a tap on a tab opens it, a tap beside the list leaves the tab open as it was
 test('tabSwitcher_Should_SlideUpFromBottom_OpenTabTapped_AndGoOnTapBeside', () => {
-  const { switcher, opened, shown } = switcherOver(tabs);
+  const { switcher, opened, press, letGo, shown } = switcherOver(tabs);
   const tap = () => new window.MouseEvent('click', { bubbles: true });
+  const isFromBottom = () => switcher.element.classList.contains('from-bottom');
 
   switcher.openFromBottom();
   const up = shown();
-  const fromBottom = switcher.element.classList.contains('from-bottom');
+  const fromBottom = isFromBottom();
   switcher.element.querySelector('.tab-switcher-shade')?.dispatchEvent(tap());
   const tappedBeside = shown();
+  press('Tab', { ctrlKey: true });
+  const byKeys = isFromBottom();
+  press('Escape', { ctrlKey: true });
+  letGo('Control');
   switcher.openFromBottom();
   switcher.element.querySelectorAll('.tab-switcher-item')[2]?.dispatchEvent(tap());
 
-  assert.deepEqual({ up, fromBottom, tappedBeside, opened, after: shown() }, { up: ' rate-limit >tests  node-24', fromBottom: true, tappedBeside: 'hidden', opened: ['s2'], after: 'hidden' });
+  assert.deepEqual({ up, fromBottom, tappedBeside, byKeys, opened, after: shown() }, { up: ' rate-limit >tests  node-24', fromBottom: true, tappedBeside: 'hidden', byKeys: false, opened: ['s2'], after: 'hidden' });
 });

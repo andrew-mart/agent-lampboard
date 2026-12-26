@@ -38,7 +38,6 @@ import { recall, remember } from './remembered.js';
  *   while it is not drawn, and while its text is edited
  * @property {() => void} remakeEditor — a markdown file being edited made anew in the notes' editor chosen now, its text
  *   kept
- * @property {() => boolean} closeCommit — the commit behind a line put away; whether one was shown
  */
 
 /**
@@ -82,9 +81,10 @@ const coloursKeys = { pdf: 'viewer.pdfColours', docx: 'viewer.docxColours' };
  *   shows: isText: not a picture, a PDF, a Word document
  * @param {import('./file-editor.js').MakeEditor} parts.markdownEditor
  * @param {import('./file-editor.js').NotesEngine} parts.notesEngine
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {ShownFile}
  */
-export function createShownFile({ body, say, onFolder, onName, onDress, markdownEditor, notesEngine }) {
+export function createShownFile({ body, say, onFolder, onName, onDress, markdownEditor, notesEngine }, overlays) {
   // a document drawn, or its text: one button, showing and named for the view it switches to
   const viewButton = panelButton('file-code', 'Show the source', 'panel-view-toggle');
   // a page's scripts: off until asked
@@ -137,7 +137,7 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
     remember(wrapKey, isWrapped ? 'on' : '');
   });
 
-  const blameBeside = createFileBlame({ body });
+  const blameBeside = createFileBlame({ body }, overlays);
   const pressBlame = (/** @type {boolean} */ on) => {
     blame.setAttribute('aria-pressed', String(on));
     blame.title = on ? 'Hide who last changed each line' : 'Blame: who last changed each line';
@@ -190,7 +190,7 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
     onName: (intent, { name, line, column, owner, role }, text) => {
       if (file !== undefined) onName(intent, { name, path: file.path, line, column, owner, role, text });
     },
-  });
+  }, overlays);
   // a diagram drawn smaller to fit the panel shows at its own size on a click — scrolling sideways — and fits again on
   // the next (style.css)
   body.addEventListener('click', (event) => {
@@ -408,7 +408,6 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
     },
     reader: () => ({ place: drawing.place?.(), isEdited }),
     remakeEditor: () => void editor.remake(),
-    closeCommit: blameBeside.closeCommit,
   };
 }
 

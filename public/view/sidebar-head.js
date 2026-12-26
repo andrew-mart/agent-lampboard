@@ -18,8 +18,9 @@ const otherList = /** @type {const} */ ({
  *   — row: the usage's, the buttons' row put under it; searchRow: the search box's, shown in place of the buttons;
  *   options: the sessions list's, shown over the list; newWorkspace: herdr's ＋; tools: the buttons both lists have;
  *   onMode: the other list asked for
+ * @param {import('./overlays.js').Overlays} overlays
  */
-export function createSidebarHead({ row, searchRow, search, options, newWorkspace, tools, onMode }) {
+export function createSidebarHead({ row, searchRow, search, options, newWorkspace, tools, onMode }, overlays) {
   /** @param {string} className @param {Parameters<typeof icon>[0]} iconName @param {string} name */
   const button = (className, iconName, name) => h('button', { className: `icon-button ${className}`, title: name, attrs: { type: 'button', 'aria-label': name } }, [icon(iconName)]);
   const opening = button('sidebar-options', 'sliders', 'Options of the list');
@@ -57,24 +58,10 @@ export function createSidebarHead({ row, searchRow, search, options, newWorkspac
     closeSearch();
   });
 
-  /** @param {Event} press */
-  const onPress = (press) => {
-    if (press.target instanceof window.Node && (options.contains(press.target) || opening.contains(press.target))) return;
-    showOptions(false);
-  };
-  /** @param {boolean} open */
-  const showOptions = (open) => {
-    options.hidden = !open;
-    opening.setAttribute('aria-expanded', String(open));
-    if (open) window.document.addEventListener('pointerdown', onPress, true);
-    else window.document.removeEventListener('pointerdown', onPress, true);
-  };
-  showOptions(false);
-  opening.addEventListener('click', () => showOptions(options.hidden));
-  options.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape') return;
-    event.stopPropagation();
-    showOptions(false);
+  options.hidden = true;
+  opening.addEventListener('click', () => {
+    if (options.hidden) overlays.open(options, { opener: opening });
+    else overlays.close(options);
   });
 
   return {
@@ -90,7 +77,7 @@ export function createSidebarHead({ row, searchRow, search, options, newWorkspac
       switching.setAttribute('aria-label', other.title);
       switching.replaceChildren(icon(other.icon));
       opening.hidden = state.mode !== 'sessions';
-      if (state.mode !== 'sessions') showOptions(false);
+      if (state.mode !== 'sessions') overlays.close(options);
       newWorkspace.hidden = state.mode !== 'herdr';
     },
   };

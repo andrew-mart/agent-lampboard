@@ -6,6 +6,8 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url:
 Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, Element: window.Element });
 const { createProjectView } = await import('../public/view/project-view.js');
 const { projectOfFile } = await import('../public/model/project.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const page = pageAround(window);
 
 /**
  * An icon that tells what it was asked for: kind, name, open or not.
@@ -83,7 +85,7 @@ function projectOf(lines = [], transfer = {}) {
       },
       ...transfer,
     },
-  });
+  }, () => undefined, page.overlays);
   document.body.replaceChildren(view.element, view.actions);
   /** Lets the page's promises settle. */
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -418,6 +420,82 @@ test('projectView_Should_UploadFileUnderNewName_AskingAgain_While_ThatNameIsTher
   );
 });
 
+/**
+ * Files picked for the project's folder, one of which is asked about: the project, the button they were picked by, the
+ * question over the tree, and how many Escapes were left to the page since — it would put the side panel away.
+ * @param {readonly string[]} names
+ */
+async function askedAbout(names) {
+  const project = projectOf();
+  await project.view.reload();
+  const before = page.agentStopped();
+  const button = project.action('.project-upload');
+  page.press(button);
+  project.pick(names);
+  await project.settle();
+  const element = (/** @type {string} */ selector) => project.view.element.querySelector(`.project-transfer ${selector}`);
+  return { project, button, element, question: () => element('.project-transfer-question')?.textContent, leftToPage: () => page.agentStopped() - before };
+}
+
+// Escape answers as Skip does: the file there is kept, and the next one goes in. A press elsewhere is no answer
+test('Escape skips the file asked about, the side panel open still', async () => {
+  const { project, question, leftToPage } = await askedAbout(['README.md', 'notes.md']);
+
+  page.press(document.body);
+  const pressedElsewhere = question();
+  page.escape(document.body);
+  await project.settle();
+
+  assert.deepEqual(
+    { pressedElsewhere, uploads: project.uploads, told: project.transferShown().text, leftToPage: leftToPage() },
+    {
+      pressedElsewhere: 'Replace README.md in shop?',
+      uploads: [
+        ['D:/dev/shop', 'README.md', 'keep'],
+        ['D:/dev/shop', 'notes.md', 'keep'],
+      ],
+      told: 'Uploaded notes.md into shop',
+      leftToPage: 0,
+    },
+  );
+});
+
+test('Once the file asked about is replaced, Escape is the page\'s and what came of it stays told', async () => {
+  const { project, element, leftToPage } = await askedAbout(['README.md']);
+
+  page.press(element('.project-transfer-replace'));
+  await project.settle();
+  page.escape(document.body);
+
+  assert.deepEqual({ told: project.transferShown().text, leftToPage: leftToPage() }, { told: 'Uploaded README.md into shop', leftToPage: 1 });
+});
+
+// Another name for the file is asked for in the question's place: Escape there goes back to the question
+test('Escape in the name to upload a file under asks about the file again', async () => {
+  const { project, button, element, question, leftToPage } = await askedAbout(['README.md']);
+  const asked = question();
+
+  page.press(element('.project-transfer-rename'));
+  const naming = { question: question(), focus: document.activeElement === element('input') };
+  page.escape();
+  await project.settle();
+  const again = question();
+  page.escape();
+  await project.settle();
+
+  assert.deepEqual(
+    { naming, again: again === asked, uploads: project.uploads, told: project.transferShown().text, focus: document.activeElement === button, leftToPage: leftToPage() },
+    {
+      naming: { question: 'Upload README.md into shop as', focus: true },
+      again: true,
+      uploads: [['D:/dev/shop', 'README.md', 'keep']],
+      told: 'Nothing uploaded.',
+      focus: true,
+      leftToPage: 0,
+    },
+  );
+});
+
 // The project's folder shows its folders and files; a folder opens in place under its row, and closes again; a file
 // opens in the panel
 test('projectView_Should_OpenFoldersInPlace_AndFilesInPanel', async () => {
@@ -638,7 +716,7 @@ function heldProject(folders) {
     iconOf,
     // nothing goes either way here
     transfer: { address: (path) => `/download?${path}`, upload: async () => ({ ok: false, error: 'failed' }) },
-  });
+  }, () => undefined, page.overlays);
   document.body.replaceChildren(view.element);
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   /** The viewer answers every folder asked for, and those asked for meanwhile, until none waits. */
@@ -732,7 +810,7 @@ test('A folder long in reading says it is being read, until it is there', async 
     openFile: () => undefined,
     iconOf,
     transfer: { address: () => '', upload: async () => ({ ok: true }) },
-  });
+  }, () => undefined, page.overlays);
   const said = () => element.querySelector('.project-tree')?.textContent;
 
   const reading = reload();

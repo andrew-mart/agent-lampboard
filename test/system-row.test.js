@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
 const { createSystemRow } = await import('../public/view/system-row.js');
+const { pageAround } = await import('../test-support/around-view.js');
 
 const gib = 1024 ** 3;
 
@@ -78,7 +79,7 @@ test('systemRow_Should_AskHowBusyTheComputerIs_OnlyWhileInView_AndShowIt', async
     },
     readProcesses: async () => undefined,
     everyMs: 3000,
-  });
+  }, pageAround(window).overlays);
 
   shown.pass(6000);
   shown.view(true);
@@ -105,7 +106,7 @@ test('systemRow_Should_AskNoMore_OnceLetGo', async () => {
     },
     readProcesses: async () => undefined,
     everyMs: 3000,
-  });
+  }, pageAround(window).overlays);
 
   shown.view(true);
   await settled();

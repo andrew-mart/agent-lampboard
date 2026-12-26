@@ -119,8 +119,13 @@ export function createBrowser(device, kept = {}) {
           if (!this.open) return;
           this.open = false;
           const cursor = before.get(this);
+          before.delete(this);
           if (cursor instanceof window.HTMLElement) cursor.focus();
           window.setTimeout(() => this.dispatchEvent(new window.Event('close')));
+        },
+        /** One open in the page's text is no modal one. @this {HTMLDialogElement} @param {string} selector */
+        matches(selector) {
+          return selector === ':modal' ? before.has(this) : window.Element.prototype.matches.call(this, selector);
         },
       });
       // a canvas that draws nothing: a terminal measures its letters some other way

@@ -32,10 +32,11 @@ const refusals = {
  *   — folders: those the viewer was given, their whole paths; look: what it says is at a path, none when it does not
  *   answer; openFile, openFolder: shown in the side panel; byTouch: whether the page is used by a finger — its keyboard
  *   then comes up only once the field is pressed, leaving the screen to what is offered
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ button: HTMLButtonElement, element: HTMLElement }} — button: for the sidebar's head; element: for the
  *   page's body
  */
-export function createPathOpener({ folders, look, openFile, openFolder, iconOf, byTouch }) {
+export function createPathOpener({ folders, look, openFile, openFolder, iconOf, byTouch }, overlays) {
   const button = h('button', { className: 'icon-button path-opener-button', title: 'Open a file or folder by its path', attrs: { type: 'button', 'aria-label': 'Open a file or folder by its path', hidden: '' } }, [icon('folder-search')]);
   const field = h('input', { className: 'path-opener-field', attrs: { type: 'text', placeholder: 'The path of a file or folder', 'aria-label': 'The path of a file or folder', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go' } });
   const up = h('button', { className: 'icon-button path-opener-up', title: 'Up one folder', attrs: { type: 'button', 'aria-label': 'Up one folder' } }, [icon('folder-up')]);
@@ -144,25 +145,18 @@ export function createPathOpener({ folders, look, openFile, openFolder, iconOf, 
   };
 
   const show = () => {
-    element.hidden = false;
-    window.addEventListener('keydown', onEscape, true);
+    overlays.open(element, {
+      opener: button,
+      closesOn: 'shade',
+      onClose: () => {
+        turn++;
+        listed = undefined;
+      },
+    });
     if (!byTouch()) field.focus();
     goTo('');
   };
-  const putAway = () => {
-    turn++;
-    listed = undefined;
-    element.hidden = true;
-    window.removeEventListener('keydown', onEscape, true);
-  };
-  /** @param {KeyboardEvent} event */
-  const onEscape = (event) => {
-    if (event.key !== 'Escape') return;
-    // not the page's Escape, which stops the agent
-    event.preventDefault();
-    event.stopPropagation();
-    putAway();
-  };
+  const putAway = () => overlays.close(element);
 
   button.addEventListener('click', show);
   field.addEventListener('input', () => void offerOn());
@@ -181,14 +175,6 @@ export function createPathOpener({ folders, look, openFile, openFolder, iconOf, 
   up.addEventListener('click', () => goTo(folderOver(field.value, given)));
   opening.addEventListener('click', openTyped);
   closing.addEventListener('click', putAway);
-  // a press beside it from its start: the path selected by a mouse let go past the edge is none
-  let pressedBeside = false;
-  element.addEventListener('pointerdown', (event) => {
-    pressedBeside = event.target === element;
-  });
-  element.addEventListener('click', (event) => {
-    if (pressedBeside && event.target === element) putAway();
-  });
   return { button, element };
 }
 

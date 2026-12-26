@@ -6,6 +6,8 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 // the icons are drawn as their module loads: the DOM is set up first
 Object.assign(globalThis, { window, document: window.document });
 const { createPinsView } = await import('../public/view/pins-view.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const page = pageAround(window);
 
 const spec = { path: 'D:\\dev\\shop\\docs\\spec.md', at: '2026-10-28T09:00:00.000Z' };
 const design = { path: 'D:\\dev\\shop\\docs\\design.pdf', at: '2026-10-28T09:05:00.000Z' };
@@ -38,7 +40,7 @@ function pinsShown(outcomes = [], start = undefined) {
     },
     iconOf: (name) => Object.assign(window.document.createElement('span'), { className: 'file-icon', title: name }),
     startPath: () => start,
-  });
+  }, page.overlays);
   window.document.body.replaceChildren(view.element);
   /** @param {string} selector */
   const element = (selector) => {
@@ -187,7 +189,9 @@ test('pinsView_Should_NamePinnedFileInList_FileNameUnchanged', () => {
   assert.ok(field instanceof window.HTMLInputElement);
   const offered = [field.value, field.placeholder];
   field.value = 'Leave it';
-  field.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  page.escape();
+  // a browser takes the focus from the field as it goes
+  field.dispatchEvent(new window.FocusEvent('blur'));
   element('.pin-rename').click();
   element('input.pin-name-field');
   const named = element('input.pin-name-field');
@@ -197,8 +201,60 @@ test('pinsView_Should_NamePinnedFileInList_FileNameUnchanged', () => {
   view.show({ folder: [{ ...spec, name: 'Spec v2' }], session: [] });
 
   assert.deepEqual(
-    { offered, asked, label: view.element.querySelector('.pin-name')?.textContent },
-    { offered: ['', 'spec.md'], asked: [['rename', spec.path, 'Spec v2']], label: 'Spec v2' },
+    { offered, asked, label: view.element.querySelector('.pin-name')?.textContent, leftToPage: page.agentStopped() },
+    { offered: ['', 'spec.md'], asked: [['rename', spec.path, 'Spec v2']], label: 'Spec v2', leftToPage: 0 },
+  );
+});
+
+// Its user goes on to something else: a name half typed is kept, as the focus lost keeps any
+test('A press elsewhere keeps the name typed for a pin', () => {
+  const { view, asked, element } = pinsShown();
+  view.show({ folder: [spec], session: [] });
+  element('.pin-rename').click();
+  Object.assign(element('input.pin-name-field'), { value: 'Spec v2' });
+
+  page.press(window.document.body);
+
+  assert.deepEqual({ asked, naming: view.element.querySelector('input.pin-name-field') }, { asked: [['rename', spec.path, 'Spec v2']], naming: null });
+});
+
+// The list is drawn anew as the name's field closes, and the pencil pressed for it is gone
+test('The focus goes back to the pencil of the pin whose name was asked for, by Escape and by Enter', () => {
+  const { view, element } = pinsShown();
+  view.show({ folder: [design, spec], session: [] });
+  const askName = () => page.press(view.element.querySelectorAll('.pin-rename')[1]);
+  const focused = () => window.document.activeElement?.getAttribute('aria-label');
+
+  askName();
+  page.escape();
+  const byEscape = focused();
+  askName();
+  element('input.pin-name-field').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+  assert.deepEqual([byEscape, focused()], ['Name spec.md in the list', 'Name spec.md in the list']);
+});
+
+// The path asked for is put away by Escape wherever the focus is — on the + that opened it, in Safari on nothing — and the
+// agent at work goes on; a press elsewhere leaves it, what is typed in it kept
+test('Escape closes the path to pin and nothing else, a press elsewhere leaves it', () => {
+  const { view, asked, element } = pinsShown();
+  view.show({ folder: [], session: [] });
+  const field = () => view.element.querySelector('input.pins-path');
+  const before = page.agentStopped();
+
+  page.press(element('.pins-add'));
+  Object.assign(field() ?? {}, { value: '/srv/shop' });
+  page.press(window.document.body);
+  const kept = field() instanceof window.HTMLInputElement ? field()?.closest('[hidden]') === null : undefined;
+  const told = element('.pins-add').getAttribute('aria-expanded');
+  page.escape(window.document.body);
+  const onPage = field();
+  page.press(element('.pins-add'));
+  page.escape();
+
+  assert.deepEqual(
+    { kept, told, onPage, inIt: field(), focus: window.document.activeElement === element('.pins-add'), leftToPage: page.agentStopped() - before, asked },
+    { kept: true, told: 'true', onPage: null, inIt: null, focus: true, leftToPage: 0, asked: [] },
   );
 });
 

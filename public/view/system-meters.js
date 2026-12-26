@@ -31,18 +31,18 @@ const memoryWords = (bytes) => (bytes >= gib ? `${inGb(bytes)} GB` : `${Math.rou
 /**
  * @param {{ readProcesses: (by: Resource) => Promise<ProcessUse[] | undefined> }} deps — the computer's processes, the
  *   busiest with a resource first; nothing while the viewer does not tell
+ * @param {import('./overlays.js').Overlays} overlays
  */
-export function createSystemMeters({ readProcesses }) {
+export function createSystemMeters({ readProcesses }, overlays) {
   /** @param {string} name @param {Resource} resource */
   const meter = (name, resource) => {
     const value = h('span', { className: 'system-meter-value' });
     const short = h('span', { className: 'system-meter-short' });
     const fill = h('span', { className: 'system-meter-fill' });
     const element = h('button', { className: 'system-meter', attrs: { type: 'button', 'aria-expanded': 'false' } }, [h('span', { className: 'system-meter-name', text: name }), h('span', { className: 'system-meter-bar' }, [fill]), value, short]);
-    element.addEventListener('click', () => press(resource));
+    element.addEventListener('click', () => press(resource, element));
     return {
       element,
-      resource,
       /**
        * @param {number} percent — how full its bar is @param {string} words — beside the bar @param {string} details — on
        * hover @param {number} share — in a narrow row, beside the bar in place of the words
@@ -66,9 +66,9 @@ export function createSystemMeters({ readProcesses }) {
   let told = false;
   /** Whether they give way to a document the side panel shows. */
   let away = false;
-  /** What the list shows the processes by while it shows, and its asking for them. */
-  /** @type {{ by: Resource, poll: { stop: () => void } } | undefined} */
-  let listed;
+  /** What the list shows the processes by, while it shows. */
+  /** @type {Resource | undefined} */
+  let listedBy;
 
   const place = () => {
     element.hidden = away || !told;
@@ -78,7 +78,7 @@ export function createSystemMeters({ readProcesses }) {
    * @param {ProcessUse[] | undefined} processes
    */
   const draw = (by, processes) => {
-    if (listed?.by !== by) return;
+    if (listedBy !== by) return;
     if (processes === undefined) {
       list.replaceChildren(h('div', { className: 'system-processes-note', text: 'The viewer did not tell its processes.' }));
       return;
@@ -90,33 +90,22 @@ export function createSystemMeters({ readProcesses }) {
       }),
     );
   };
-  const close = () => {
-    listed?.poll.stop();
-    listed = undefined;
-    list.hidden = true;
-    for (const one of [cpu, ram, gpu]) one.element.setAttribute('aria-expanded', 'false');
-    window.document.removeEventListener('pointerdown', onPressElsewhere, true);
-    window.document.removeEventListener('keydown', onEscape, true);
-  };
-  /** @param {Event} event */
-  const onPressElsewhere = (event) => {
-    if (event.target instanceof window.Node && !element.contains(event.target)) close();
-  };
-  /** @param {KeyboardEvent} event */
-  const onEscape = (event) => {
-    if (event.key === 'Escape') close();
-  };
-  /** @param {Resource} by */
-  const press = (by) => {
-    const again = listed?.by === by;
+  const close = () => overlays.close(list);
+  /** @param {Resource} by @param {HTMLElement} meter */
+  const press = (by, meter) => {
+    const again = listedBy === by;
     close();
     if (again) return;
-    for (const one of [cpu, ram, gpu]) one.element.setAttribute('aria-expanded', String(one.resource === by));
     list.replaceChildren(h('div', { className: 'system-processes-note', text: by === 'gpu' ? 'Reading the processes… the card takes a few seconds' : 'Reading the processes…' }));
-    list.hidden = false;
-    listed = { by, poll: pollWhileShown(window, { ask: async () => draw(by, await readProcesses(by)), everyMs: processesEveryMs, first: 'now' }) };
-    window.document.addEventListener('pointerdown', onPressElsewhere, true);
-    window.document.addEventListener('keydown', onEscape, true);
+    const poll = pollWhileShown(window, { ask: async () => draw(by, await readProcesses(by)), everyMs: processesEveryMs, first: 'now' });
+    listedBy = by;
+    overlays.open(list, {
+      opener: meter,
+      onClose: () => {
+        poll.stop();
+        listedBy = undefined;
+      },
+    });
   };
 
   return {

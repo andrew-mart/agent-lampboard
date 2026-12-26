@@ -27,9 +27,10 @@ import { allowDragging } from './drag-order.js';
  *   full elsewhere; setShown: a note set apart, or back inline; showHistory: the history of the notes' changes shown
  *   elsewhere; move: a note put before another — none, last; desk: the session's desk's name, for the title, and what
  *   it lists, under it
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, show: (notes: readonly Note[]) => void }} — show: the notes as they stand now
  */
-export function createNotesView({ add, edit, remove, open, setShown, showHistory, move, editorOf, desk }) {
+export function createNotesView({ add, edit, remove, open, setShown, showHistory, move, editorOf, desk }, overlays) {
   const count = h('span', { className: 'outline-count' });
   const adding = h('button', { className: 'icon-button notes-add', title: 'Write a note — in the side panel; unfolded, it shows here in full', attrs: { type: 'button', 'aria-label': 'Write a note' } }, [icon('plus')]);
   const history = h('button', { className: 'icon-button notes-history', title: "The notes' changes — any of them undone", attrs: { type: 'button', 'aria-label': "The notes' changes" } }, [icon('history')]);
@@ -100,11 +101,13 @@ export function createNotesView({ add, edit, remove, open, setShown, showHistory
     removing.addEventListener('click', () => {
       const yes = h('button', { className: 'icon-button note-confirm-remove', title: 'Remove the note', attrs: { type: 'button', 'aria-label': 'Remove the note' } }, [icon('check')]);
       const no = h('button', { className: 'icon-button note-keep', title: 'Keep it', attrs: { type: 'button', 'aria-label': 'Keep it' } }, [icon('cross')]);
+      const answered = () => overlays.close(actions);
       yes.addEventListener('click', () => {
-        showButtons();
+        answered();
         remove(note.id);
       });
-      no.addEventListener('click', showButtons);
+      no.addEventListener('click', answered);
+      overlays.open(actions, { closesOn: 'escape', onClose: showButtons });
       actions.replaceChildren(yes, no);
       yes.focus();
     });
