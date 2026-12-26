@@ -232,6 +232,17 @@ test('rewind_Should_RefuseWhatCodexCannotRewind_BeforeAnyKey', async () => {
   assert.deepEqual({ replies, keys: [...idle.changes, ...busy.changes, ...viewing.changes] }, { replies: [{ ok: false, error: 'option-not-found' }, { ok: false, error: 'busy' }, { ok: false, error: 'subagent' }], keys: [] });
 });
 
+// Codex answers a side question in a conversation of its own: there is no panel to read it off again, and the thread
+// itself is no side conversation to archive
+test('resumeBtw_And_archiveSide_Should_RefuseCodexThread_AndTypeNothing', async () => {
+  const herdr = fakeHerdr();
+  const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, herdr);
+
+  const outcomes = [await composer.resumeBtw(thread, 'which word?'), await composer.archiveSide(thread)];
+
+  assert.deepEqual({ outcomes, changes: herdr.changes }, { outcomes: [{ ok: false, error: 'panel-closed' }, { ok: false, error: 'offline' }], changes: [] });
+});
+
 // Left in a side conversation — its /btw — Codex's terminal would take a prompt for a follow-up question: the page is
 // told, and nothing is typed
 test('liveState_And_send_Should_TellCodexShowsSideConversation', async () => {

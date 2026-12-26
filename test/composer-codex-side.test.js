@@ -150,6 +150,30 @@ test('interrupt_And_rewind_Should_KeepToTheirOwnColumn', async () => {
   assert.deepEqual({ stopped, stops: terminal.stops, toggles: terminal.toggles, rewound }, { stopped: { ok: true, pane: 'w4:p1', prompt: undefined }, stops: ['esc@main'], toggles: ['ctrl+/'], rewound: { ok: false, error: 'option-not-found' } });
 });
 
+// The keys do not come over to the column they are meant for — Codex's key for it does not reach it: nothing is typed into
+// the other one, and each command says so its own way
+test('Every command keeps out of the other column when Codexs keys do not come over', async () => {
+  /** @param {(composer: ReturnType<typeof createComposer>) => Promise<unknown>} command */
+  const kept = async (command) => {
+    const terminal = splitCodex({ focus: 'side', toggle: 'win32' });
+    terminal.boxes.side = 'Keep this';
+    const outcome = await command(composerOf(terminal, 'keys'));
+    return { outcome, untouched: terminal.boxes.side === 'Keep this' && terminal.sent.side.length === 0 && terminal.stops.length === 0 };
+  };
+
+  const outcomes = await Promise.all([
+    kept((composer) => composer.send(thread, 'Which month do tomatoes ripen?')),
+    kept((composer) => composer.sendNow(thread, '')),
+    kept((composer) => composer.takeBackQueue(thread)),
+    kept((composer) => composer.clearInput(thread)),
+    kept((composer) => composer.answer(thread, [{ key: 'enter' }], '', async () => [])),
+    kept((composer) => composer.interrupt(thread)),
+    kept((composer) => composer.rewind(thread, { stepsUp: 1, prompt: 'Name the vegetable', sentAt: undefined, action: 'conversation' })),
+  ]);
+
+  assert.deepEqual(outcomes, ['asking', 'asking', 'asking', 'asking', 'no-dialog', 'send-failed', 'busy'].map((error) => ({ outcome: { ok: false, error }, untouched: true })));
+});
+
 // The page is told what a side conversation does by its own column — at work while Codex works on its answer there —
 // and the thread's by its own: a side conversation beside it is no reason to hold the thread's box
 test('liveState_Should_TellSideConversationAndThreadEachByItsOwnColumn', async () => {

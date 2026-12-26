@@ -107,6 +107,15 @@ test('The Claude picker never presses the save key and verifies the highlighted 
   assert.deepEqual(terminal.calls.filter((args) => args[1] === 'send-keys').map((args) => args[3]), ['down']);
 });
 
+test('Esc leaves the Claude picker with nothing picked', async () => {
+  const menu = ['Select model', '❯ 1. Sonnet ✔', '  2. Opus', '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'].join('\n');
+  const terminal = fakeHerdr({ screens: [menu] });
+
+  const outcome = await composerOf([record], terminal).answer(sessionId, [{ key: 'esc' }], shownOn(menu), async () => []);
+
+  assert.deepEqual({ outcome, typed: typedInto(terminal.calls) }, { outcome: { ok: true }, typed: ['esc'] });
+});
+
 // An effort picked in Claude Code's model picker is gone to with ← or → one level at a time, each seen on the screen before
 // the next key; then the session key, for this session alone. A level the screen does not come to is not applied
 test('An effort is picked in the Claude picker level by level, for this session only', async () => {
@@ -294,6 +303,22 @@ test('send_Should_FindPaneAnew_When_ProcessNumberIsTakenByAnotherClaude', async 
   assert.deepEqual([first, second], [{ ok: true, pane: 'w3D:p1' }, { ok: true, pane: 'w2:p1' }]);
 });
 
+// herdr refuses keys for a pane that is gone: the page is told, and the session's pane is looked for anew the next time —
+// it may run in another one now
+test('A pane herdr takes no keys for is told, and looked for anew', async () => {
+  let runsIn = 'w3D:p1';
+  const herdr = fakeHerdr({ runsIn: () => runsIn });
+  const composer = createComposer({
+    readRecords: async () => [record],
+    codexPlace: async () => ({ found: 'none' }),
+    herdr: async (args) => (args[1]?.startsWith('send-') && args[2] === 'w3D:p1' ? { ok: false, error: 'pane_not_found', missing: false } : herdr.run(args)),
+  });
+  const refused = [await composer.send(sessionId, 'one'), await composer.interrupt(sessionId)];
+  runsIn = 'w2:p1';
+
+  assert.deepEqual([...refused, await composer.send(sessionId, 'two')], [{ ok: false, error: 'send-failed' }, { ok: false, error: 'send-failed' }, { ok: true, pane: 'w2:p1' }]);
+});
+
 test('liveState_Should_ExplainWhySessionCannotReceiveText', async () => {
   const elsewhere = { ...record, pid: 777 };
 
@@ -400,6 +425,14 @@ test('resumeBtw_Should_ReadPanelStillOpen_When_ViewerRestartedMeanwhile', async 
   const outcomes = [await composerOf([record], open).resumeBtw(sessionId, 'where is the retry limit?'), await composerOf([record], closed).resumeBtw(sessionId, 'where is the retry limit?')];
 
   assert.deepEqual({ outcomes, typed: [typedInto(open.calls), typedInto(closed.calls)] }, { outcomes: [{ ok: true, answer: 'The limit is in src/config.ts.' }, { ok: false, error: 'panel-closed' }], typed: [['down', 'esc'], []] });
+});
+
+// Claude Code answers a side question in a panel: there is no side conversation of it to archive
+test('archiveSide_Should_RefuseClaudeSession_AndTypeNothing', async () => {
+  const herdr = fakeHerdr();
+
+  assert.deepEqual(await composerOf([record], herdr).archiveSide(sessionId), { ok: false, error: 'offline' });
+  assert.deepEqual(typedInto(herdr.calls), []);
 });
 
 // A side panel left open in the terminal — a side question the page gave up on, an answer read there — covers the box and
