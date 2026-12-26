@@ -657,6 +657,24 @@ test('Retrying the same interrupted Codex paste completes its own prefix exactly
   });
 });
 
+// The beginning of a paste that stopped is gone on with for two minutes: the same words in the box later are someone's own
+test('An interrupted Codex paste is not gone on with after two minutes', async (t) => {
+  const terminal = fakeHerdr();
+  const prompt = 'Can you check this?\nhttps://example.org/item';
+  const composer = createComposer({
+    readRecords: async () => [],
+    codexPlace: async () => ({ found: 'pane', pane: 'w4:p1', working: false }),
+    herdr: (args) => terminal.run(args[1] === 'paste-text' ? ['pane', 'paste-text', 'w4:p1', 'Can you'] : args),
+  });
+  const first = await composer.send(thread, prompt);
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 121_000);
+
+  const later = await composer.send(thread, prompt);
+
+  assert.deepEqual({ first, later, submitted: terminal.submitted, box: terminal.box() }, { first: { ok: false, error: 'partial-draft' }, later: { ok: false, error: 'box-not-empty' }, submitted: [], box: 'Can you' });
+});
+
 test('A failed Codex send that inserted a newline leaves no first letter for the next message', async () => {
   const terminal = fakeHerdr({ stuck: 'newline' });
   const composer = composerOf({ found: 'pane', pane: 'w4:p1', working: false }, terminal);

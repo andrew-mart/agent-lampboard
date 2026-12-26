@@ -227,6 +227,16 @@ export function codexInputBox(screen) {
 }
 
 /**
+ * The text typed into Codex's prompt box: empty while the box shows its hint; none while something takes its place.
+ * @param {string} screen
+ * @returns {string | undefined}
+ */
+export function codexDraft(screen) {
+  const box = codexInputBox(screen);
+  return isCodexPlaceholder(box) ? '' : box;
+}
+
+/**
  * Where the box ends in a Codex that draws no rules around it: at the blank line over its footer — the last lines of the
  * screen, under a blank line — the blank lines of a draft of paragraphs within it; none under the box — a picker in its
  * place — the screen's end.
