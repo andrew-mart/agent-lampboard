@@ -4,7 +4,7 @@
 // time. So a command reads its session's column, and first moves the keys to its box.
 import { briefLooks, settleOn, withoutStyles } from './agent-terminal.js';
 import { archiveSide } from './codex-archive.js';
-import { clearCodexDraft, codexBox } from './codex-box.js';
+import { clearCodexDraft, codexBox, takeOut } from './codex-box.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { createCodexPrompts } from './codex-prompt.js';
 import { sendLastNow, takeBackLast } from './codex-queue.js';
@@ -46,6 +46,10 @@ export function codexSessions({ find, sideToggle = process.platform === 'win32' 
       // while Codex works Tab queues a prompt: its Enter would put it into the turn under way
       send: (prompt) => focused(terminal, 'asking', () => prompts.send(session, terminal, prompt, working ? 'tab' : 'enter')),
       sendNow: (prompt) => focused(terminal, 'asking', () => (prompt === '' ? sendLastNow(terminal) : prompts.send(session, terminal, prompt, 'enter'))),
+      async takeOut(texts) {
+        if ((await terminal.focus()) === undefined) return;
+        for (const text of texts) if (await takeOut(terminal, text)) return;
+      },
       takeBackQueue: (asked) => focused(terminal, 'asking', () => takeBackLast(terminal, asked)),
       clearInput() {
         prompts.forget(session);

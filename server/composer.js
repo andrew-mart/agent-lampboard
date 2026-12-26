@@ -45,6 +45,8 @@ import { toTerminalInput } from './herdr.js';
  *   while it works; picker: the text opened a picker of the agent's, it was no prompt
  * @property {(prompt: string) => Promise<import('./prompt-box.js').Sent>} sendNow — into the turn under way; an empty one:
  *   what waits in the agent's queue goes there
+ * @property {(texts: readonly string[]) => Promise<void>} takeOut — out of the box, where it holds one of these and nothing
+ *   else
  * @property {(asked: QueueAsked) => Promise<TakeBackOutcome>} takeBackQueue
  * @property {() => Promise<ClearInputOutcome>} clearInput
  * @property {(question: string) => Promise<BtwReply>} btw
@@ -71,7 +73,10 @@ import { toTerminalInput } from './herdr.js';
  *   rewind menu lists, whole, as the transcript has them — read only when an answer puts one back
  */
 
-/** How many of the latest prompts sent from the page are kept per session: Esc gives back the one Claude had not started on. */
+/**
+ * How many of the latest prompts from the page are kept per session: Esc gives back the one Claude had not started on, and one
+ * that did not go may be in the terminal's box.
+ */
 const keptPrompts = 5;
 
 /**
@@ -93,6 +98,8 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
   /** Prompts the page typed into each session, newest last. */
   /** @type {Map<string, readonly string[]>} */
   const sentPrompts = new Map();
+  /** Those that did not go, since the last one that did. @type {Map<string, readonly string[]>} */
+  const unsentPrompts = new Map();
   /** The side questions being answered, by session: the page asking again — its request lost — joins the one asked. */
   /** @type {Map<string, { question: string, reply: Promise<BtwReply> }>} */
   const asidesAnswered = new Map();
@@ -133,6 +140,29 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
   /** @param {string} sessionId @param {string} prompt */
   const remember = (sessionId, prompt) => sentPrompts.set(sessionId, [...sentTo(sessionId), prompt].slice(-keptPrompts));
 
+  /**
+   * A prompt from the page into a session, by one of its agent's two ways. One that did not go before — the agent asked
+   * something over it — may be in the terminal's box still: changed in the page since, the prompt takes its place there.
+   * @param {string} sessionId
+   * @param {string} prompt
+   * @param {(session: PaneSession) => ReturnType<PaneSession['send']>} send
+   * @returns {Promise<SendOutcome>}
+   */
+  function sendPrompt(sessionId, prompt, send) {
+    return drive(sessionId, async (session) => {
+      const before = (unsentPrompts.get(sessionId) ?? []).filter((one) => one !== prompt);
+      if (before.length > 0) await session.takeOut(before);
+      const sent = await send(session);
+      if (!sent.ok) {
+        unsentPrompts.set(sessionId, [...before, prompt].slice(-keptPrompts));
+        return sent;
+      }
+      unsentPrompts.delete(sessionId);
+      if (prompt !== '' && sent.picker === undefined) remember(sessionId, prompt);
+      return { ok: true, pane: session.pane };
+    });
+  }
+
   return {
     /**
      * @param {string} sessionId
@@ -160,13 +190,7 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
      */
     async send(sessionId, text) {
       const prompt = toTerminalInput(text);
-      if (prompt === '') return { ok: false, error: 'empty' };
-      return drive(sessionId, async (session) => {
-        const sent = await session.send(prompt);
-        if (!sent.ok) return sent;
-        if (sent.picker === undefined) remember(sessionId, prompt);
-        return { ok: true, pane: session.pane };
-      });
+      return prompt === '' ? { ok: false, error: 'empty' } : sendPrompt(sessionId, prompt, (session) => session.send(prompt));
     },
     /**
      * A prompt into the session's turn under way, not left in the agent's queue for its end; with none, what waits in the
@@ -177,12 +201,7 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
      */
     async sendNow(sessionId, text) {
       const prompt = toTerminalInput(text);
-      return drive(sessionId, async (session) => {
-        const sent = await session.sendNow(prompt);
-        if (!sent.ok) return sent;
-        if (prompt !== '') remember(sessionId, prompt);
-        return { ok: true, pane: session.pane };
-      });
+      return sendPrompt(sessionId, prompt, (session) => session.sendNow(prompt));
     },
     /**
      * Clear the unsent draft in the session's terminal without submitting or interrupting a turn.

@@ -19,6 +19,7 @@
  * @property {() => string | undefined} answer — what was answered to that, the last one if it asked several; "moved" — nothing
  *   yet, but its cursor is no longer on the first answer
  * @property {() => string} box — the text in the agent's prompt box
+ * @property {() => readonly string[]} queued — the prompts it took, at work, for later
  */
 
 const rule = '─'.repeat(50);
@@ -78,10 +79,11 @@ const commandQuestion = (command) => createQuestion(`Run ${command}?`, ['Yes', '
  * @param {(text: string, question: Question | undefined) => void} agent.type
  * @param {(text: string, question: Question | undefined) => void} agent.paste
  * @param {() => string} agent.box
+ * @param {() => readonly string[]} agent.queued
  * @param {Trouble | undefined} trouble
  * @returns {SimulatedAgent}
  */
-function paneWith({ screen, press, type, paste, box }, trouble) {
+function paneWith({ screen, press, type, paste, box, queued }, trouble) {
   /** @type {string[]} */
   const sent = [];
   /** @type {Question | undefined} */
@@ -105,6 +107,7 @@ function paneWith({ screen, press, type, paste, box }, trouble) {
     asks: (command) => void (question = commandQuestion(command)),
     answer: () => question?.answer(),
     box,
+    queued,
     async run(args) {
       const [, command, , ...rest] = args;
       if (command === 'read') return { ok: true, json: undefined, text: earlier !== undefined && Date.now() < earlier.until ? earlier.text : screen(open()) };
@@ -289,6 +292,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
       },
       paste: (text, question) => (question === undefined ? putInto : putUnder)(text),
       box: () => box,
+      queued: () => queue,
     },
     trouble,
   );
@@ -360,6 +364,7 @@ export function simulatedAgy({ box: draft = '', queue: waiting = [], shows = 'bo
       type: putInto,
       paste: putInto,
       box: () => box,
+      queued: () => queue,
     },
     trouble,
   );
@@ -461,6 +466,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
         if (question === undefined) boxes[focus] += text;
       },
       box: () => boxes.thread,
+      queued: () => queue,
     },
     trouble,
   );

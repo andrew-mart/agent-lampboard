@@ -125,6 +125,16 @@ export async function putIntoBox(terminal, prompt, held) {
 }
 
 /**
+ * Empties the box where it holds one of these texts and nothing else.
+ * @param {AgentTerminal} terminal
+ * @param {readonly string[]} texts
+ */
+export async function takeOutOneOf(terminal, texts) {
+  const shown = terminal.box.textIn((await terminal.read()) ?? '') ?? '';
+  if (shown !== '' && texts.some((text) => squash(text) === squash(shown))) await emptyBox(terminal, shown);
+}
+
+/**
  * For the server's log: what the terminal shows where something else was looked for.
  * @param {Pick<Terminal, 'read'>} terminal
  * @param {string} what

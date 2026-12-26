@@ -268,6 +268,22 @@ for (const { name, starts, over, command } of commands.filter((one) => one.name 
   });
 }
 
+// Changed in the page before it is sent again, the prompt takes the place of the one in the terminal's box; typed behind it,
+// both would go as one. A draft of someone's own there it joins, as ever
+for (const agent of agents) {
+  test(`${agent}: a prompt changed since something was asked over it goes in its place`, async () => {
+    const terminal = atWork[agent].starts({ trouble: { at: 1, what: 'asked' } });
+    const composer = atWork[agent].over(terminal);
+
+    const first = await composer.send(session, 'fix the flaky test');
+    const whileAsked = await composer.send(session, 'fix the slow test');
+    await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+    const second = await composer.send(session, 'fix the slow test first');
+
+    assert.deepEqual({ first, whileAsked, second, queued: terminal.queued(), left: terminal.box() }, { first: refused, whileAsked: refused, second: queued, queued: ['fix the slow test first'], left: '' });
+  });
+}
+
 // A box has a few lines in view: a prompt with more scrolls in it, and shows its end, a few letters where its lines are short.
 // Claude Code marks none of its lines then, nor is a question it quotes one that is asked; Codex has an ↑ at the edge, no letter
 // of the prompt. A shell command has its ! in the mark's place

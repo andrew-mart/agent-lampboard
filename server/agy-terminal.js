@@ -5,7 +5,7 @@ import { driveAgyBtw, hasAgyBtwPanel, readAgyBtw, withAgyBtwClosed } from './agy
 import { driveAgyRewind } from './agy-rewind.js';
 import { agyBox, agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
 import { answerDialog } from './dialog-answer.js';
-import { clearDraft, pressUntilTaken, putIntoBox, sendTyped, takeQueueOut, warnOfScreen } from './prompt-box.js';
+import { clearDraft, pressUntilTaken, putIntoBox, sendTyped, takeOutOneOf, takeQueueOut, warnOfScreen } from './prompt-box.js';
 import { stopByEsc } from './stop.js';
 
 /**
@@ -62,6 +62,7 @@ function agySession(terminal, status, queuedMode) {
     },
     send: async (prompt) => sendPrompt(terminal, prompt, await submitKey('queue')),
     sendNow: async (prompt) => (prompt === '' ? sendQueueNow(terminal) : sendPrompt(terminal, prompt, await submitKey('send-immediately'))),
+    takeOut: (texts) => takeOutOneOf(terminal, texts),
     takeBackQueue: ({ sent }) => takeBackQueue(terminal, sent),
     clearInput: () => clearDraft(terminal, draftOf),
     btw: (question) => driveAgyBtw(terminal, question),

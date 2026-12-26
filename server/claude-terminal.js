@@ -6,7 +6,7 @@ import { answerModelPicker, openModelPicker, showsModelPicker } from './claude-m
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
 import { choiceDialog, claudeBox } from './dialog.js';
 import { answerWhileShown, typeAnswer } from './dialog-answer.js';
-import { clearDraft, putIntoBox, sendTyped, takeQueueOut } from './prompt-box.js';
+import { clearDraft, putIntoBox, sendTyped, takeOutOneOf, takeQueueOut } from './prompt-box.js';
 import { confirmShows, driveRewind, messagePutBackBy, takeBackPrompt } from './rewind.js';
 import { driveStop } from './stop.js';
 
@@ -66,6 +66,7 @@ export function claudeSession(pane, { status }) {
     },
     send: (prompt) => (prompt === '/model' ? openPicker(terminal) : sendPrompt(terminal, prompt)),
     sendNow: (prompt) => sendNow(terminal, prompt),
+    takeOut: (texts) => takeOutOneOf(terminal, texts),
     takeBackQueue: ({ sent }) => takeBackQueue(terminal, sent),
     clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, draftOf),
     btw: (question) => driveBtw(terminal, question),
