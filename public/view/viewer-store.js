@@ -305,7 +305,7 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
       waiting = [...(joined ? waiting.slice(0, -1) : waiting), next];
       onWaiting();
       show();
-      // one waiting to be told again is told now, its reader being there
+      // whatever waits to be told or asked again: this is told now, its reader being there, and its answer has the list
       retry.stop();
       void tellFirst();
       return next.outcome;

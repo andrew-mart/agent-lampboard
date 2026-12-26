@@ -128,6 +128,21 @@ test('A change the viewer does not answer stays, and is told again until it is a
   assert.deepEqual([again.body, again.changeId, typeof again.changeId], [first.body, first.changeId, 'string']);
 });
 
+test('A change that waits to be told again is told at once as another is made, or the reader or the viewer is back', async (t) => {
+  const { viewer, store, change } = storeOpened(t);
+  void store.change({ add: 'A' });
+  /** @type {string[][]} */
+  const told = [];
+
+  for (const comes of [() => void store.change({ add: 'B' }), comeBackToTheWindow, viewerComesBack]) {
+    await change().fail();
+    comes();
+    told.push(viewer.waiting());
+  }
+
+  assert.deepEqual(told, Array(3).fill(['GET /api/words', 'POST /api/words']));
+});
+
 // A phone loses requests under way as its browser is put away: such a one neither ends nor fails
 test('A change whose answer never comes is given up after a while, and told again', async (t) => {
   const { viewer, store, reading, change } = storeOpened(t);
@@ -185,7 +200,7 @@ test('A list let go of for good tells what still waits, and then asks for nothin
   await change().fail();
   t.mock.timers.tick(2000);
   await change().answer(['A', 'B']);
-  await change().answer(['A', 'B', 'C']);
+  await change().answer({ ok: false, error: 'exists' }, 409);
   comeBackToTheWindow();
   viewerComesBack();
 
@@ -250,6 +265,8 @@ test('The page is told of a change that waits for an answer in vain, until the v
   void store.change({ add: 'C' });
   await change().fail();
   t.mock.timers.tick(2000);
+  await change().fail();
+  t.mock.timers.tick(4000);
   await change().answer(['A', 'B']);
   const oneOfTwo = [...told];
   await change().answer(['A', 'B', 'C']);
@@ -267,6 +284,22 @@ test('The page is told of a change refused, and why', async (t) => {
   await change().answer({ ok: false, error: 'Too long' }, 413);
 
   assert.deepEqual(told, [{ of: `/api/words ${t.name}`, state: 'refused', why: 'Too long' }]);
+});
+
+test('A change that does not show until it is made is its maker\'s to speak of: the page is told nothing', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const { address, parse } = words;
+  const store = createViewerStore({ address, session: t.name, parse });
+  const told = toldUnsaved();
+
+  const [refused, unanswered] = [store.change({ sort: 'by size' }), store.change({ sort: 'by name' })];
+  await viewer.next('POST /api/words').answer({ ok: false, error: 'no-size' }, 404);
+  await viewer.next('POST /api/words').fail();
+  await viewer.next('POST /api/words').fail();
+
+  assert.deepEqual([await refused, await unanswered], [{ ok: false, error: 'no-size' }, { ok: false, error: 'no-answer' }]);
+  assert.deepEqual(told, []);
 });
 
 test('A refusal its caller has words for is the caller\'s to say, unless it comes after the change was told in vain', async (t) => {
@@ -383,8 +416,11 @@ test('A list asked for in vain is asked for again soon, until the viewer tells i
   const told = [store.now(), viewer.waiting()];
 
   comeBackToTheWindow();
-  await reading().fail();
+  comeBackToTheWindow();
+  const [waitedFor, onItsWay] = [reading(), reading()];
+  await waitedFor.fail();
   store.dispose();
+  await onItsWay.fail();
   t.mock.timers.tick(60_000);
 
   assert.deepEqual([atOnce, told, viewer.waiting()], [[], [['A'], []], []]);
@@ -415,6 +451,29 @@ test('A list read earlier and told later does not take the place of the later on
   await earlier.answer(['A']);
 
   assert.deepEqual(store.now(), ['A', 'added elsewhere']);
+});
+
+test('A list read in vain is not asked for again once the answer to a change has told it', async (t) => {
+  const { viewer, store, reading, change } = storeOpened(t);
+  await reading().fail();
+
+  void store.change({ add: 'A' });
+  await change().answer(['A', 'added elsewhere']);
+  t.mock.timers.tick(60_000);
+
+  assert.deepEqual([store.now(), viewer.waiting()], [['A', 'added elsewhere'], []]);
+});
+
+test('An earlier reading that comes to nothing is not made up for: a later one is on its way', async (t) => {
+  const { viewer, reading } = storeOpened(t);
+  const earlier = reading();
+  comeBackToTheWindow();
+
+  await earlier.fail();
+  await reading().answer(['A']);
+  t.mock.timers.tick(60_000);
+
+  assert.deepEqual(viewer.waiting(), []);
 });
 
 // The viewer could answer without the change, not made yet; its answer to the change has the whole list
