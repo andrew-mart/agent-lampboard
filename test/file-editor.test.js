@@ -312,3 +312,18 @@ test('A text that was not saved, and a file that did not open, say so when somet
   assert.deepEqual(saving, ['Unsaved changes', 'Not saved: the viewer did not answer.']);
   assert.deepEqual([page.status(), said()], ['', 'Could not get the file from the viewer.']);
 });
+
+test('A file that does not open for editing says why, and so does a text the viewer does not save', async () => {
+  const page = editing({ 'D:/dev/shop/limits.ts': 'export const perSecond = 10;\n' });
+  const said = () => page.files.element.querySelector('.code-edit-note')?.textContent;
+  await page.files.open({ path: 'D:/dev/shop/gone.ts', line: undefined, endLine: undefined });
+  const notOpened = said();
+  await page.files.open({ path: 'D:/dev/shop/limits.ts', line: undefined, endLine: undefined });
+  page.editor()?.typed('export const perSecond = 20;\n');
+  globalThis.fetch = async () => Response.json({ ok: false, error: 'read-only' }, { status: 403 });
+
+  page.press('Save');
+  await page.settle();
+
+  assert.deepEqual([notOpened, said()], ['File not found: it was deleted, renamed, or the path is not exact.', 'Not saved: the viewer may not write this file.']);
+});

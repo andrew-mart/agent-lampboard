@@ -51,7 +51,10 @@ test('notesStore_Should_AddNoteTheWayAsked_UndoStepAtOnce_AndReadHistory', async
   const undone = nextChange();
   const reading = store.history();
   await viewer.next('GET /api/notes/history').answer([removed, { id: 's0', action: 'fly' }]);
+  const readInVain = store.history();
+  await viewer.next('GET /api/notes/history').fail();
 
+  assert.equal(await readInVain, undefined);
   assert.deepEqual(
     { added, undone, shown: shown.slice(1), history: (await reading)?.map((step) => step.id) },
     {
