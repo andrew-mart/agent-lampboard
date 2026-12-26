@@ -107,7 +107,7 @@ export function createNotesView({ add, edit, remove, open, setShown, showHistory
         remove(note.id);
       });
       no.addEventListener('click', answered);
-      overlays.open(actions, { closesOn: 'escape', onClose: showButtons });
+      overlays.open(actions, { onClose: showButtons });
       actions.replaceChildren(yes, no);
       yes.focus();
     });
