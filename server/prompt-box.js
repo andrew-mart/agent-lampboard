@@ -53,7 +53,8 @@ export function boxHolds(shown, text) {
  * @param {string} text
  * @param {(screen: string) => boolean} [landed] - whether the screen shows it typed; unless told: in the box, or — a box drawn
  *   in a way the viewer does not make out — on the screen at all
- * @returns {Promise<Sent>} — asking: the agent asks something in the box's place
+ * @returns {Promise<{ ok: true, screen: string } | { ok: false, error: SendRefusal }>} — screen: the one that shows it; asking:
+ *   the agent asks something in the box's place
  */
 export async function typeIntoBox(terminal, text, landed = (screen) => showsTyped(terminal.box, screen, text)) {
   if (!(await terminal.text(text))) return { ok: false, error: 'send-failed' };
@@ -64,7 +65,7 @@ export async function typeIntoBox(terminal, text, landed = (screen) => showsType
     asked = box.asks(screen) ? asked + 1 : 0;
     return asked === briefLooks || (asked === 0 && landed(screen));
   }, box.textIn, typedLooks);
-  if (seen !== undefined && asked === 0) return { ok: true };
+  if (seen !== undefined && asked === 0) return { ok: true, screen: seen };
   if (seen !== undefined) {
     await takeOutOfQuestion(terminal, seen, text);
     return { ok: false, error: 'asking' };
@@ -128,13 +129,19 @@ export async function warnOfScreen(terminal, what) {
 }
 
 /**
- * A command of the agent's own — /btw, /rewind — typed into its empty box, and entered once the box shows it.
+ * A command of the agent's own — /btw, /rewind — typed into its empty box, and entered once the box shows it. One so long that
+ * the agent took it for a paste stands there as the mark of one, and would go as a prompt: it is taken out again.
  * @param {AgentTerminal} terminal
  * @param {string} command
  * @returns {Promise<boolean>} — false: it was not entered
  */
 export async function enterCommand(terminal, command) {
-  return (await typeIntoBox(terminal, command)).ok && terminal.keys('enter');
+  const typed = await typeIntoBox(terminal, command);
+  if (!typed.ok) return false;
+  const shown = terminal.box.textIn(typed.screen);
+  if (shown === undefined || showsEndOf(shown, command)) return terminal.keys('enter');
+  await emptyBox(terminal, shown);
+  return false;
 }
 
 /**

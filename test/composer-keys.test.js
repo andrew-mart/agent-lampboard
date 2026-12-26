@@ -227,6 +227,16 @@ test('A prompt that quotes a question is sent', async () => {
   assert.deepEqual([await agyIs('busy')(terminal).send(session, prompt), terminal.sent], [{ ok: true, pane: 'w1:p1' }, [prompt, 'enter']]);
 });
 
+// A side question of many words is taken for a paste, and a paste is a prompt to the agent, no command: it is not entered, to go
+// into the conversation, but taken out again
+test('A side question too long for a command is not sent as a prompt', async () => {
+  const terminal = simulatedClaude();
+
+  const outcome = await claudeIs('busy')(terminal).btw(session, 'Is the soil in this bed too dry for tomatoes? '.repeat(20));
+
+  assert.deepEqual({ outcome, entered: terminal.sent.includes('enter'), left: terminal.box() }, { outcome: { ok: false, error: 'not-asked' }, entered: false, left: '' });
+});
+
 // A box drawn in a way the viewer does not know: the prompt typed stands on the screen, nothing is asked, and it is sent
 test('A prompt is sent though the box is not made out, once it stands on the screen', async () => {
   const terminal = simulatedAgy();

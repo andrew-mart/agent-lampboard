@@ -137,6 +137,8 @@ const boxLines = (mark, text) => text.split('\n').map((line, at) => `${at === 0 
 
 /** How many lines of a draft Claude Code's box has in view, on a small screen. */
 const claudeBoxLines = 7;
+/** What Claude Code takes for a paste when more comes at once: its box shows a mark for it, and no command is read out of it. */
+const typedAtMost = 800;
 
 /**
  * Claude Code's box between its rules, over its footer: of a draft with more lines the last ones, the rule over them telling
@@ -167,6 +169,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion('Which colour do you prefer?', ['Red', 'Green', ownWords]);
   let box = draft;
+  let pasted = false;
   let queue = [...waiting];
   let back = stopped;
   /** @type {'box' | 'question' | 'models' | 'panel' | 'messages' | 'confirmation'} */
@@ -179,7 +182,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
   /** @param {Question} question */
   const asking = (question) => ['● Working on it', rule, question.words, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
   const screens = {
-    box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[2mPress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(box))],
+    box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[2mPress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(pasted ? '[Pasted text #1]' : box))],
     question: () => asking(own),
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
     panel: () => ['● Working on it', '▔'.repeat(20), `    /btw ${aside}`, '      It is in src/config.ts.', '    ↑/↓ to scroll · c to copy · f to fork · Esc to close'],
@@ -189,6 +192,11 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
   const presses = {
     /** @param {string} key */
     box(key) {
+      if (pasted && (key === 'enter' || key === 'backspace')) {
+        if (key === 'enter') queue.push(box);
+        [box, pasted] = ['', false];
+        return;
+      }
       if (key === 'enter' && box === '/model') view = 'models';
       else if (key === 'enter' && box === '/rewind') view = 'messages';
       else if (key === 'enter' && box.startsWith('/btw ')) [aside, view] = [box.slice('/btw '.length), 'panel'];
@@ -239,7 +247,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
       press: (key) => presses[view](key),
       type: (text) => {
         if (view === 'question') own.type(text);
-        else box += text;
+        else [box, pasted] = [box + text, pasted || text.length > typedAtMost];
       },
       box: () => box,
     },
