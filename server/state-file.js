@@ -24,13 +24,19 @@ const abandonedMs = 60 * 60_000;
 class Trouble extends Error {}
 
 /**
+ * Whether an error is such a trouble, of which the log need not be told once more.
+ * @param {unknown} error
+ */
+export const isTrouble = (error) => error instanceof Trouble;
+
+/**
  * Goes on in trouble, and only then: any other error is a mistake in our own code.
  * @template Told
  * @param {() => Told} tell — tells what to go on with
  * @returns {(error: unknown) => Told}
  */
 const inTrouble = (tell) => (error) => {
-  if (error instanceof Trouble) return tell();
+  if (isTrouble(error)) return tell();
   throw error;
 };
 
@@ -135,7 +141,7 @@ export function createStateFile(file, { what, empty, parse, startsOver }) {
     try {
       return { value: valueIn(text), text, isBroken: false };
     } catch (error) {
-      if (!startsOver || !(error instanceof Trouble)) throw error;
+      if (!startsOver || !isTrouble(error)) throw error;
       return { value: last, text, isBroken: true };
     }
   };

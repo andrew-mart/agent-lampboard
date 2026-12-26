@@ -379,7 +379,7 @@ async function withServer(
     },
   };
   // A pane's terminal shows one screen and closes; the keys typed into a pane are recorded
-  /** @type {string[][]} */
+  /** @type {Parameters<ReturnType<typeof import('../server/terminal.js').createTerminals>['type']>[]} */
   const typed = [];
   /** @type {Pick<ReturnType<typeof import('../server/terminal.js').createTerminals>, 'stream' | 'type'>} */
   const terminals = {
@@ -387,8 +387,8 @@ async function withServer(
       send('screen', { text: `\u001b[32m${pane}\u001b[0m $` });
       send('gone', { missing: false });
     },
-    type: async (pane, data) => {
-      typed.push([pane, data]);
+    type: async (...keys) => {
+      typed.push(keys);
       return { ok: true };
     },
   };
@@ -1701,27 +1701,42 @@ for (const [address, made, takenBack, after] of changesTakenBack) {
   });
 }
 
-test('A change refused and told again under its id is looked at anew', async (t) => {
+test('A change refused and told again under its id is looked at anew, though it was told again before it was refused', async (t) => {
   const { port, root } = await withServer(t);
   const path = join(root, 'todo.md');
   const pin = () => post(port, '/api/pins', { ...pageHeaders(port), 'x-viewer-change': 'c1' }, JSON.stringify({ session: sessionId, scope: 'session', change: { action: 'add', pin: { path, at: note.at } } }));
 
-  const refused = await pin();
+  const refused = await Promise.all(Array.from({ length: 5 }, pin));
   await writeFile(path, 'Ask Ben\n');
   const pinned = await pin();
 
-  assert.deepEqual([refused.status, pinned.status, JSON.parse(pinned.body).session.length], [404, 200, 1]);
+  assert.deepEqual(refused.map(({ status }) => status), Array(5).fill(404));
+  assert.deepEqual([pinned.status, JSON.parse(pinned.body).session.length], [200, 1]);
 });
 
-// The page tells its reader why a change was not kept, in the viewer's words, and goes on over the same connection
+// The page tells its reader why a change was not kept, in the viewer's words, and goes on over the same connection: over a slow
+// line the rest of it comes long after the viewer has had enough
 test('A change longer than the viewer takes is refused for that, and what is asked next is answered', async (t) => {
   const { port } = await withServer(t);
-  /** @param {string} text */
-  const add = (text) => post(port, '/api/notes', pageHeaders(port), JSON.stringify({ session: sessionId, change: { action: 'add', note: { ...note, text } } }));
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  /** @param {string} text @returns {Promise<{ status: number | undefined, words: string, isOverTheSame: boolean }>} */
+  const add = (text) =>
+    new Promise((resolve, reject) => {
+      const request = http.request({ host: '127.0.0.1', port, path: '/api/notes', method: 'POST', headers: pageHeaders(port), agent }, async (response) => {
+        const words = Buffer.concat(await response.toArray());
+        resolve({ status: response.statusCode, words: words.toString(), isOverTheSame: request.reusedSocket });
+      });
+      request.on('error', reject);
+      const body = JSON.stringify({ session: sessionId, change: { action: 'add', note: { ...note, text } } });
+      request.write(body.slice(0, 270 * 1024));
+      setTimeout(() => request.end(body.slice(270 * 1024)), 100);
+    });
 
   const [tooLong, next] = [await add('x'.repeat(300 * 1024)), await add('Ask Ben')];
 
-  assert.deepEqual([tooLong, next.status], [{ status: 413, body: 'Too long: the viewer takes 256 KB at once' }, 200]);
+  assert.deepEqual([tooLong.status, tooLong.words], [413, 'Too long: the viewer takes 256 KB at once']);
+  assert.deepEqual([next.status, next.isOverTheSame], [200, true]);
 });
 
 // The history of a folder's notes, asked for from one of its sessions: each change, the latest first — a note removed
@@ -1756,6 +1771,22 @@ test('one desk response resolves a session only once for both the current and of
   const response = await fetch(`${base}/api/desk?session=${sessionId}`);
   assert.deepEqual(await response.json(), { current: null, offered: [] });
   assert.deepEqual(deskLookups, [sessionId]);
+});
+
+// A desk lies in its project, and a merge may leave its marks in the file: a page asks for it again and again meanwhile
+test('A desk whose file is broken is told to the log once, however often it is asked for or changed', async (t) => {
+  const { port, work } = await withServer(t);
+  const change = JSON.stringify({ session: sessionId, change: { action: 'add', note } });
+  await post(port, '/api/notes', pageHeaders(port), change);
+  await writeFile(join(work, 'x', '.desks', 'x.json'), '<<<<<<< HEAD');
+  const log = t.mock.method(console, 'error', () => undefined);
+
+  const statuses = [];
+  for (const path of ['/api/notes', '/api/pins', '/api/desk', '/api/notes']) statuses.push((await rawGet(port, `${path}?session=${sessionId}`, {})).status);
+  statuses.push((await post(port, '/api/notes', pageHeaders(port), change)).status);
+
+  assert.deepEqual(statuses, Array(5).fill(500));
+  assert.deepEqual(log.mock.calls.map(({ arguments: [told] }) => told instanceof Error && told.message.includes('x.json')), [true]);
 });
 
 test('desk_Should_TellSessionsDesk_TakeUpOneMadeOrChosen_AndMoveItOrANote', async (t) => {
@@ -3019,13 +3050,16 @@ test('pane_Should_StreamScreenOfPaneUntilItIsGone', async (t) => {
 // Keys go into a terminal — with the power of whoever sits at it — only from the viewer's own page
 test('pane_Should_TypeKeysFromViewerPage_And_RefuseOtherSites', async (t) => {
   const { port, typed } = await withServer(t);
-  const body = JSON.stringify({ pane: 'w1:p2', data: 'ls\r' });
+  const body = { pane: 'w1:p2', data: 'ls\r', typist: 'phone', turn: 7 };
+  /** @param {object} what @param {Record<string, string>} [headers] */
+  const tell = (what, headers) => post(port, '/api/pane/input', { ...pageHeaders(port), ...headers }, JSON.stringify(what));
 
-  const typedFromPage = await post(port, '/api/pane/input', pageHeaders(port), body);
-  const forged = await post(port, '/api/pane/input', { ...pageHeaders(port), origin: 'https://evil.example' }, body);
+  const typedFromPage = await tell(body);
+  const forged = await tell(body, { origin: 'https://evil.example' });
+  await tell({ pane: 'w1:p2', data: 'q' });
 
   assert.deepEqual([typedFromPage.status, JSON.parse(typedFromPage.body), forged.status], [200, { ok: true }, 403]);
-  assert.deepEqual(typed, [['w1:p2', 'ls\r']]);
+  assert.deepEqual(typed, [['w1:p2', 'ls\r', { typist: 'phone', turn: 7 }], ['w1:p2', 'q', undefined]]);
 });
 
 // The page imports the terminal as an ES module: a CommonJS file would leave the whole page script unloaded

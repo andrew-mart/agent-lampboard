@@ -10,7 +10,7 @@ test('only a confirmed folder pin calls for a desk refresh', async (t) => {
   openBarePage(t);
   let writes = 0;
   globalThis.fetch = async () => new Response(JSON.stringify({ folder: [], session: [] }));
-  const store = createPinsStore('s1', () => {}, () => { writes++; });
+  const store = createPinsStore(t.name, () => {}, () => { writes++; });
   await store.pin('session', spec);
   assert.equal(writes, 0);
   await store.pin('folder', spec);
@@ -26,7 +26,7 @@ test('pinsStore_Should_PinFileWhereAsked_AndUnpinItFromEverywhere', async (t) =>
   const viewer = createViewerByHand();
   /** @type {string[]} */
   const shown = [];
-  const store = createPinsStore('s1', (pins) => shown.push(`folder ${pins.folder.length}, session ${pins.session.length}`), nothing);
+  const store = createPinsStore(t.name, (pins) => shown.push(`folder ${pins.folder.length}, session ${pins.session.length}`), nothing);
   await viewer.next('GET /api/pins').answer({ folder: [], session: [{ path: spec, at: '2026-10-28T09:00:00.000Z' }] });
 
   store.pin('folder', spec);
@@ -47,7 +47,7 @@ test('pinsStore_Should_MovePinWhereItIsLetGo_InEachListItIsIn', async (t) => {
   const notes = { path: 'D:\\dev\\shop\\notes.md', at: '2026-10-28T09:00:00.000Z' };
   const plan = { path: 'D:\\dev\\shop\\plan.md', at: '2026-10-28T09:00:00.000Z' };
   const todo = { path: 'D:\\dev\\shop\\todo.md', at: '2026-10-28T09:00:00.000Z' };
-  const store = createPinsStore('s1', nothing, nothing);
+  const store = createPinsStore(t.name, nothing, nothing);
   await viewer.next('GET /api/pins').answer({ folder: [plan, todo], session: [notes, plan] });
 
   store.move(plan.path, 0);
@@ -64,10 +64,11 @@ test('pinsStore_Should_MovePinWhereItIsLetGo_InEachListItIsIn', async (t) => {
 
 // A path typed by hand is pinned once the viewer finds a file there — then "pinned" comes back; with no file there the
 // pin goes again and why comes back. A pinned file named by hand is named wherever it is pinned
-test('pinsStore_Should_TellWhetherPathIsPinned_AndNamePinWhereverItIsPinned', async () => {
+test('pinsStore_Should_TellWhetherPathIsPinned_AndNamePinWhereverItIsPinned', async (t) => {
+  openBarePage(t);
   const pinned = { path: spec, at: '2026-10-28T09:00:00.000Z' };
   // the last for a reason the page does not know of
-  const refusals = new Map([['D:/dev/shop/gone.md', 'not-found'], ['shop/api.md', 'not-absolute'], ['D:/dev/shop/busy.md', 'busy']]);
+  const refusals = new Map([['D:/dev/shop/gone.md', 'not-found'], ['shop/api.md', 'not-absolute'], ['/srv/shop/api.md', 'computer-away'], ['D:/dev/shop/busy.md', 'busy']]);
   /** @type {{ scope: unknown, change: Record<string, unknown> }[]} */
   const sent = [];
   globalThis.fetch = async (url, init) => {
@@ -78,21 +79,21 @@ test('pinsStore_Should_TellWhetherPathIsPinned_AndNamePinWhereverItIsPinned', as
     if (refused !== undefined) return new Response(JSON.stringify({ ok: false, error: refused }), { status: 404 });
     return new Response(JSON.stringify({ folder: [pinned], session: [pinned, change.pin ?? pinned] }));
   };
-  const store = createPinsStore('s1', nothing, nothing);
-  const settled = () => new Promise((done) => setTimeout(done, 0));
+  const store = createPinsStore(t.name, nothing, nothing);
+  const settled = () => new Promise((done) => setImmediate(done));
   await settled();
 
   const gone = await store.pin('session', 'D:/dev/shop/gone.md');
   await settled();
   const afterGone = store.now().session.map((pin) => pin.path);
-  const outcomes = [gone, await store.pin('session', 'shop/api.md'), await store.pin('session', 'D:/dev/shop/busy.md'), await store.pin('session', 'D:/dev/shop/api.md')];
+  const outcomes = [gone, await store.pin('session', 'shop/api.md'), await store.pin('session', '/srv/shop/api.md'), await store.pin('session', 'D:/dev/shop/busy.md'), await store.pin('session', 'D:/dev/shop/api.md')];
   store.rename(spec, 'Spec v2');
   await settled();
 
   assert.deepEqual(
     { outcomes, afterGone, named: sent.filter(({ change }) => change.action === 'name').map(({ scope, change }) => [scope, change.path, change.name]) },
     {
-      outcomes: ['not-found', 'not-absolute', 'failed', 'pinned'],
+      outcomes: ['not-found', 'not-absolute', 'computer-away', 'failed', 'pinned'],
       afterGone: [spec],
       named: [
         ['folder', spec, 'Spec v2'],

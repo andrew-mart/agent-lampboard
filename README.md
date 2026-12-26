@@ -173,7 +173,7 @@ Search the project with regular expressions. On upload conflicts, choose **Repla
 
 Pin a spec to one session or share it across sessions with a project **Desk** (`.desks/<name>.json`). The **Outline** keeps pinned files, notes, bookmarks and your prompts within reach.
 
-Notes save automatically. Export a note to a file or open **Notes history** to compare changes and restore deleted notes. Each Desk keeps the last 200 changes.
+Notes save automatically. If a note was changed on another device while you wrote in it, your words become a note of their own. Export a note to a file or open **Notes history** to compare changes and restore deleted notes. Each Desk keeps the last 200 changes.
 
 <details>
 <summary><strong>More: pinned files, Markdown editors and note history</strong></summary>

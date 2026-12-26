@@ -1,7 +1,7 @@
 // @ts-check
 // The pin over a file in the side panel — or over a folder's files, the folder — pins it beside the open session — on the session's desk (desks.js), every
 // session at the desk showing it, or to the session alone, chosen once it is pressed — and, pressed while it is pinned,
-// unpins it from everywhere it is. A pin the viewer refused, or did not answer, says why under it. There over a file or
+// unpins it from everywhere it is. A pin the viewer refused says why under it. There over a file or
 // a folder's files while a session is open, none otherwise.
 import { h } from './dom.js';
 import { icon } from './icons.js';

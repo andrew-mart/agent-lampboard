@@ -2,31 +2,34 @@
 // The history of a project folder's notes: each change a step — the note as it was before it and as it became — kept
 // the latest first, so that any step can be undone: the note put back as it was, itself a step of its own.
 import { isRecord, text } from './narrow.js';
-import { parseNotes } from './notes.js';
+import { changeMadeOf, parseNotes } from './notes.js';
 
 /**
  * @typedef {import('./notes.js').Note} Note
  * @typedef {import('./notes.js').NoteChange} NoteChange
- * @typedef {{ id: string, at: string, action: NoteChange['action'] } & ({ before: Note, after: Note | undefined } | { before: undefined, after: Note })} NoteStep
- *   — at: when it was made; action: the change; before, after: the note as it was and as it became — none before it
- *   was added, none after it was removed
+ * @typedef {Exclude<NoteChange['action'], 'name'>} StepAction — the change; a note named is one edited
+ * @typedef {{ id: string, at: string, action: StepAction } & ({ before: Note, after: Note | undefined } | { before: undefined, after: Note })} NoteStep
+ *   — at: when it was made; before, after: the note as it was and as it became — none before it was added, none after it was
+ *   removed
  */
 
 /**
  * The step a change made: its note before and after it; none when the change changed nothing.
  * @param {readonly Note[]} before — the notes before the change
  * @param {readonly Note[]} after — the notes it left
- * @param {NoteChange} change
+ * @param {NoteChange} told
  * @param {{ id: string, at: string }} stamp — the step's id, and when it was made
  * @returns {NoteStep | undefined}
  */
-export function stepOf(before, after, change, stamp) {
+export function stepOf(before, after, told, stamp) {
+  const change = changeMadeOf(before, told);
   const noteId = change.action === 'add' || change.action === 'put' ? change.note.id : change.id;
   const was = before.find((note) => note.id === noteId);
   const now = after.find((note) => note.id === noteId);
   if (sameNote(was, now)) return undefined;
-  if (was !== undefined) return { ...stamp, action: change.action, before: was, after: now };
-  return now === undefined ? undefined : { ...stamp, action: change.action, before: undefined, after: now };
+  const action = change.action === 'name' ? 'edit' : change.action;
+  if (was !== undefined) return { ...stamp, action, before: was, after: now };
+  return now === undefined ? undefined : { ...stamp, action, before: undefined, after: now };
 }
 
 /**
@@ -94,7 +97,7 @@ function stepFrom(item) {
 
 /**
  * @param {unknown} value
- * @returns {NoteChange['action'] | undefined}
+ * @returns {StepAction | undefined}
  */
 function actionOf(value) {
   return value === 'add' || value === 'edit' || value === 'remove' || value === 'show' || value === 'put' ? value : undefined;

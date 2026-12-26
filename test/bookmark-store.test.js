@@ -10,7 +10,7 @@ const bookmark = (id) => ({ id, kind: 'answer', label: `Answer ${id}`, at: '2026
 test('A message flagged is one of those of its session until its flag is taken off', async (t) => {
   openBarePage(t);
   const viewer = createViewerByHand();
-  const store = createBookmarkStore('s1');
+  const store = createBookmarkStore(t.name);
   const ids = () => store.list().map(({ id }) => id);
   await viewer.next('GET /api/bookmarks').answer([bookmark('A')]);
 
@@ -27,7 +27,7 @@ test('A message flagged is one of those of its session until its flag is taken o
 test('The flags of a session are told each time they show anew, and read no more once let go of', async (t) => {
   openBarePage(t);
   const viewer = createViewerByHand();
-  const store = createBookmarkStore('s1');
+  const store = createBookmarkStore(t.name);
   /** @type {number[]} */
   const told = [];
   store.onChange(() => told.push(store.list().length));

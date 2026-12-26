@@ -8,17 +8,22 @@ import { createViewerStore } from './viewer-store.js';
  * @typedef {import('../model/pins.js').SessionPins} SessionPins
  * @typedef {import('../model/pins.js').PinScope} PinScope
  * @typedef {import('../model/pins.js').PinChange} PinChange
- * @typedef {'pinned' | 'not-found' | 'not-absolute' | 'failed'} PinOutcome — how a change went: done, or refused — no
- *   file or folder at the path, a path not absolute — or the viewer not answering
+ * @typedef {'not-found' | 'not-absolute' | 'computer-away' | 'failed'} PinRefusal — why a file or folder was not pinned:
+ *   there is none at the path, the path is not absolute, the other computer it is on does not answer, or some other reason,
+ *   which the page has been told
+ * @typedef {'pinned' | PinRefusal} PinOutcome — how a change went
  */
 
-/** Why a file or folder was not pinned — a path typed in the outline, the one shown in the side panel. */
-/** @type {Readonly<Record<Exclude<PinOutcome, 'pinned'>, string>>} */
+/** Why a file or folder was not pinned, for whoever typed its path, or has it in the side panel. */
+/** @type {Readonly<Record<PinRefusal, string>>} */
 export const pinRefusals = {
   'not-found': 'Nothing there: no file or folder.',
   'not-absolute': 'The whole path, please: from a drive, from /, or from ~/.',
-  failed: 'The viewer did not answer.',
+  'computer-away': 'The computer it is on does not answer.',
+  failed: 'The viewer did not pin it.',
 };
+/** @param {string} error @returns {error is PinRefusal} */
+const isPinRefusal = (error) => Object.hasOwn(pinRefusals, error);
 
 /**
  * @param {string} sessionId
@@ -39,7 +44,7 @@ export function createPinsStore(sessionId, onChange, onDeskWrite) {
   /** @param {PinScope} scope @param {PinChange} change @returns {Promise<PinOutcome>} */
   const change = async (scope, change) => {
     const outcome = await pins.change({ scope, change });
-    if (!outcome.ok) return outcome.error === 'not-found' || outcome.error === 'not-absolute' ? outcome.error : 'failed';
+    if (!outcome.ok) return isPinRefusal(outcome.error) ? outcome.error : 'failed';
     if (scope === 'folder') onDeskWrite();
     return 'pinned';
   };
