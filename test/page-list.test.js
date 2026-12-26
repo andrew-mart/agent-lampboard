@@ -57,7 +57,7 @@ for (const { how, isBehindProxy } of [
     const away = outOfReach();
     await page.viewer.writes(icons, answer('Drawn.'));
     await page.viewer.comesBack();
-    await page.passes(3000);
+    await page.passes(5000);
 
     assert.deepEqual([away, outOfReach()], [[['Offline · reading saved copies'], [icons.title]], [[], []]]);
     assert.deepEqual(page.list(), [icons.title, checkout.title]);
@@ -75,22 +75,23 @@ test('Opened out of reach of the viewer, the page is in reach again as soon as t
   assert.deepEqual([away, page.texts('.offline-notice')], [['Offline · reading saved copies'], []]);
 });
 
-test('Opened while a proxy answers for a viewer that is off, the page is in reach again soon after the viewer is', async (t) => {
-  const page = await openPage(t, { sessions: [checkout] });
-  page.viewer.answers('GET /api/system', { cpu: 35, memory: { used: 8, total: 32 } });
-  await page.viewer.leaves({ isBehindProxy: true });
-  await page.reload();
-  const away = page.texts('.offline-notice');
-  await page.passes(3_600_000);
+for (const device of /** @type {const} */ (['computer', 'phone'])) {
+  test(`Opened on a ${device} while a proxy answers for a viewer that is off, the page is in reach again soon after the viewer is`, async (t) => {
+    const page = await openPage(t, { sessions: [checkout] }, { device });
+    await page.viewer.leaves({ isBehindProxy: true });
+    await page.reload();
+    const away = page.texts('.offline-notice');
+    await page.passes(3_600_000);
 
-  await page.viewer.comesBack();
-  await page.passes(3000);
-  const back = page.texts('.offline-notice');
-  await page.viewer.writes(icons, answer('Drawn.'));
+    await page.viewer.comesBack();
+    await page.passes(5000);
+    const back = page.texts('.offline-notice');
+    await page.viewer.writes(icons, answer('Drawn.'));
 
-  assert.deepEqual([away, back], [['Offline · reading saved copies'], []]);
-  assert.deepEqual(page.list(), [icons.title, checkout.title], 'not told of what changed since');
-});
+    assert.deepEqual([away, back], [['Offline · reading saved copies'], []]);
+    assert.deepEqual(page.list(), [icons.title, checkout.title], 'not told of what changed since');
+  });
+}
 
 test('Out of sight the page asks for nothing; back in sight it brings its list up to date over the stream it has', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons] });

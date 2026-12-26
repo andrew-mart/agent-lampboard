@@ -2996,10 +2996,19 @@ input.herdr-row-name.failed {
   background: #1e1d1c;
 }
 
+/* At the foot of what is in sight, over the rows there: a tall terminal goes on below. */
 .terminal-notice {
-  margin: 12px 4px;
+  position: sticky;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  background: #1e1d1c;
   color: #c2c0b6;
   font-size: 13px;
+}
+
+.terminal-notice > div {
+  padding: 12px 4px;
 }
 
 /* The keys a phone's keyboard lacks, at the foot of the terminal, which scrolls over them; a mouse and a keyboard need none. */
@@ -7921,8 +7930,8 @@ table.diff tr.gap td {
   padding-left: 40px;
 }
 
-/* a note's buttons over the card's corner on hover — always there on a touch screen; unseen, they take no click: it goes
-   to the note under them */
+/* a note's buttons over the card's corner on hover — always there on a touch screen, and as they ask whether to remove the
+   note; unseen, they take no click: it goes to the note under them */
 .note-actions {
   position: absolute;
   top: 3px;
@@ -7948,7 +7957,8 @@ table.diff tr.gap td {
 }
 
 .note:hover .note-actions,
-.note-actions:focus-within {
+.note-actions:focus-within,
+.note-actions:has(.note-confirm-remove) {
   opacity: 1;
   pointer-events: auto;
 }
@@ -8972,6 +8982,17 @@ a.file-link:hover {
 
 .panel-line:empty {
   display: none;
+}
+
+/* the other computer the file is on */
+.panel-computer {
+  flex: none;
+  padding: 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--text-2);
+  font-size: 11.5px;
+  white-space: nowrap;
 }
 
 /* the file's path, and a small button beside it that copies it */
@@ -15531,6 +15552,27 @@ div.blame-run {
   background: var(--accent);
   color: #fff;
   cursor: pointer;
+}
+
+/* What was changed on the page and is not saved: in the same place, and over it. Why it was refused may take a few lines. */
+.unsaved-notice {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top));
+  left: 50%;
+  z-index: 51;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: min(560px, calc(100vw - 24px));
+  padding: 8px 16px;
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--border));
+  border-radius: 18px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+  color: var(--text-2);
+  font-size: 13.5px;
+  transform: translateX(-50%);
 }
 
 /* Drawer buttons and their backdrop exist only on a narrow screen. */

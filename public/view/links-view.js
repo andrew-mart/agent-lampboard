@@ -2,6 +2,7 @@
 // A file's links in the side panel: what it imports — each import's path as written, and the file it leads to, or that
 // it is a package's, or a file not there — and the files that import it, at the line of the import. Each opens in the
 // panel.
+import { pathFrom } from '../model/project.js';
 import { h } from './dom.js';
 
 /**
@@ -41,7 +42,7 @@ export function createLinksView({ path, root, load, openFile, iconOf }) {
         h('span', { className: 'links-spec', text: link.spec }),
         link.path === undefined
           ? h('span', { className: 'links-target none', text: /^[./]/.test(link.spec) ? 'not found' : 'package' })
-          : h('span', { className: 'links-target' }, [iconOfFile(link.path), relativeTo(root, link.path)]),
+          : h('span', { className: 'links-target' }, [iconOfFile(link.path), pathFrom(root, link.path)]),
       ]);
       const target = link.path;
       if (target === undefined) row.disabled = true;
@@ -50,7 +51,7 @@ export function createLinksView({ path, root, load, openFile, iconOf }) {
     });
     const importers = links.importedBy.map((link) => {
       const row = h('button', { className: 'links-row', title: `${link.path}:${link.line}`, attrs: { type: 'button' } }, [
-        h('span', { className: 'links-file' }, [iconOfFile(link.path), relativeTo(root, link.path)]),
+        h('span', { className: 'links-file' }, [iconOfFile(link.path), pathFrom(root, link.path)]),
         h('span', { className: 'project-line', text: String(link.line) }),
         h('span', { className: 'links-text', text: link.text.trim() }),
       ]);
@@ -65,7 +66,7 @@ export function createLinksView({ path, root, load, openFile, iconOf }) {
       ]),
     );
   };
-  return { element, reload, summary: () => relativeTo(root, path) };
+  return { element, reload, summary: () => pathFrom(root, path) };
 }
 
 /**
@@ -75,12 +76,4 @@ export function createLinksView({ path, root, load, openFile, iconOf }) {
  */
 function section(title, content) {
   return h('section', { className: 'links-section' }, [h('div', { className: 'project-section-title', text: title }), ...content]);
-}
-
-/**
- * @param {string} root
- * @param {string} path
- */
-function relativeTo(root, path) {
-  return path.startsWith(root) ? path.slice(root.length).replace(/^[\\/]/, '') : path;
 }

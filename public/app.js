@@ -42,6 +42,7 @@ import { createGroupFilter } from './view/group-filter.js';
 import { createHerdrSidebar, createTabBar } from './view/herdr-panel.js';
 import { parseEndings, parseMemory } from './model/open-tabs.js';
 import { createOpenTabs } from './view/open-tabs.js';
+import { createOtherComputers } from './view/other-computers.js';
 import { createPathOpener } from './view/path-opener.js';
 import { createSystemMeters } from './view/system-meters.js';
 import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js';
@@ -66,6 +67,7 @@ import { createOverlays } from './view/overlays.js';
 import { createNotesStore } from './view/notes-store.js';
 import { createPinsStore } from './view/pins-store.js';
 import { createViewerStore } from './view/viewer-store.js';
+import { createUnsavedNotice } from './view/unsaved-notice.js';
 import { createPinsView } from './view/pins-view.js';
 import { showPicturesPressed } from './view/picture.js';
 import { pathOffers, pathTyped, scopesOf } from './model/pins.js';
@@ -89,6 +91,7 @@ import { parseFileLinks, parseFolderListing, parseSearchFound, parseUploadOutcom
 import { createFileIcons } from './view/file-icons.js';
 import { parseMachine } from './model/machine.js';
 import { asListing, parseBrowsed } from './model/browse.js';
+import { parseComputersNow } from './model/computers.js';
 import { splitTabIcon } from './model/tab-icon.js';
 import { waverInOwnTime } from './view/lamp-time.js';
 import { workspaceIconOf } from './view/workspace-icon.js';
@@ -174,6 +177,7 @@ const overlays = createOverlays();
 /** How busy the viewer's computer is, in the corner of the tabs' row (view/system-meters.js). */
 const systemMeters = createSystemMeters({ readProcesses }, overlays);
 const updateNotice = createUpdateNotice();
+createUnsavedNotice();
 // Out of the viewer's reach — the computer is off — the page shows what it saved: the session list and the sessions'
 // feeds (view/offline-store.js); it reconnects by itself.
 const offline = openOfflineStore();
@@ -290,6 +294,8 @@ const seenAnswers = createSeenStore(storageOrNone());
  * parts a path — asked before the page is made, which waits for it.
  */
 const machine = askViewer('/api/machine').then(parseMachine);
+/** The other computers whose files open here. */
+const otherComputers = createOtherComputers(machine, async () => parseComputersNow(await askViewer('/api/computers')));
 /** The sessions and terminals opened lately, the latest first, as the browser keeps them for Ctrl+Tab — read as the page is made. */
 const recentTabsKey = 'viewer.recentTabs';
 /** How long after a session is shown on a phone the feeds of the tabs beside it are put together, for a swipe. */
@@ -320,7 +326,7 @@ const mountNotesEditor = async (host, options) =>
     : (await import('./view/note-editor-cm.js')).mountNoteEditor(host, options);
 /** The documents the side panel showed, put away under the feed as cards to open again, in any session (doc-dock.js). */
 const dock = createDocDock({ docs: () => filePanel.docs(), open: (key) => filePanel.showDoc(key), close: (key) => filePanel.forgetDoc(key), iconOf: (name) => iconOf(name, 'file', false) });
-const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor: async (host, options) => (await import('./view/markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount: mountNotesEditor, onOpen: (target) => openFromNote(target, 'panel') }), notesEngine, keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) }, openKeptNote: (noteId, sessionId) => page.openNote(noteId, sessionId), panel: byId('file-panel', HTMLElement), layout, editor: createEditorOpener(machine, places), fileManager: { places, show: (path) => void openFileManager({ path }) }, vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)), project: (path) => projectSource(projectOfFile(path, page.folder())), folder: projectSource, iconOf, pins: { scopesOf: (path) => { const pins = page.pins(); return pins === undefined ? undefined : scopesOf(pins.now(), path); }, pin: async (path, scope) => { const pins = page.pins(); return pins === undefined ? 'failed' : pins.pin(scope, path); }, unpin: (path) => page.pins()?.unpin(path) }, folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) } }, overlays);
+const filePanel = createFilePanel({ onDocs: () => docsChanged(), markdownEditor: async (host, options) => (await import('./view/markdown-file-editor.js')).mountMarkdownFileEditor(host, options, { mount: mountNotesEditor, onOpen: (target) => openFromNote(target, 'panel') }), notesEngine, keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) }, openKeptNote: (noteId, sessionId) => page.openNote(noteId, sessionId), panel: byId('file-panel', HTMLElement), layout, editor: createEditorOpener(machine, places), fileManager: { places, show: (path) => void openFileManager({ path }) }, computers: otherComputers, vscode: machine.then((known) => (known?.vscode === true ? (path, line) => vscodeOpener.open({ path, line }) : undefined)), project: (path) => projectSource(projectOfFile(path, page.folder())), folder: projectSource, iconOf, pins: { scopesOf: (path) => { const pins = page.pins(); return pins === undefined ? undefined : scopesOf(pins.now(), path); }, pin: async (path, scope) => { const pins = page.pins(); return pins === undefined ? 'failed' : pins.pin(scope, path); }, unpin: (path) => page.pins()?.unpin(path) }, folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) } }, overlays);
 // the documents put away before a reload, kept by this browser: in the dock as the page opens
 docsChanged();
 // the notes' editor switched — behind ⋯, over a note, over a markdown file: the file being edited goes over to it
@@ -717,6 +723,7 @@ function createPage() {
   // a file or folder opened by its path, in the folders the viewer was given for it (--browse), shown in the side panel
   const pathOpener = createPathOpener({
     folders: machine.then((known) => known?.browse ?? []),
+    foldersElsewhere: otherComputers.browse,
     look: (path) => fetchBrowsed(path, 'name'),
     openFile: (target) => {
       drawers.close();
@@ -1490,6 +1497,9 @@ function createPage() {
     });
     const deskView = createDeskView({
       change: async (what) => {
+        // what was changed at this desk is told first: the viewer takes a change to the one the session is at by then
+        const [hasNotes, hasPins] = await Promise.all([notes.flush(), pins.flush()]);
+        if (!hasNotes || !hasPins) return 'failed';
         const outcome = await desk.change(what);
         // whatever came of it: one the viewer did not answer may have been made all the same
         notes.reload();
@@ -2388,10 +2398,7 @@ async function readProcesses(by) {
 
 /** How busy the viewer's computer is now; nothing while the viewer does not tell. */
 async function readSystem() {
-  const answer = await askViewer('/api/system');
-  // asked for far more often than anything else, it is the first to hear that the viewer is back
-  feedHub.viewerAnswers(answer !== undefined);
-  return parseSystemUsage(answer);
+  return parseSystemUsage(await askViewer('/api/system'));
 }
 
 async function refreshUsage() {
@@ -2473,7 +2480,7 @@ function usageMeter(meter) {
 
 /** A strip at the top of the page while the viewer is out of reach. */
 function createOfflineNotice() {
-  const element = h('div', { className: 'offline-notice', title: 'The viewer is out of reach: the sessions saved in this browser can be read, and prompts sent wait here to go once it is back. It reconnects by itself.', attrs: { role: 'status', hidden: '' } }, [
+  const element = h('div', { className: 'offline-notice', title: 'The viewer is out of reach: the sessions saved in this browser can be read, and prompts sent, notes and whatever else you change wait here to go once it is back. It reconnects by itself.', attrs: { role: 'status', hidden: '' } }, [
     h('span', { className: 'offline-dot' }),
     h('span', { text: 'Offline · reading saved copies' }),
   ]);

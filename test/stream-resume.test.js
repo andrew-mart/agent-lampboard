@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { appendFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
+import { transcriptsAt } from '../test-support/transcripts.js';
 import { createFeedCopy } from '../public/model/feed-copy.js';
 import { openingPart, streamTranscript } from '../server/stream.js';
-import { createTranscriptCache } from '../server/transcript-cache.js';
 
 /** @param {number} seed — the same seed, the same numbers */
 function randomFrom(seed) {
@@ -24,8 +24,9 @@ const stamp = (n) => new Date(Date.UTC(2026, 9, 16, 8, 0, 0) + n * 1000).toISOSt
 
 /**
  * A transcript written as Claude Code writes one, step by step at random: prompts, answers, tool calls and their
- * results, records of no conversation, prompts sent again from an earlier point — a rewind in the terminal — and the
- * file rewritten shorter, or the session going on in another file.
+ * results, records of no conversation. The conversation is rewound in the terminal, and goes on from an earlier point with a
+ * prompt, a command or a compaction. In a second terminal it goes on from any entry. The file is rewritten shorter, or the
+ * session goes on in another file.
  * @param {() => number} random
  */
 function transcriptAt(random) {
@@ -60,6 +61,19 @@ function transcriptAt(random) {
     entry({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: 'D:/dev/x/a.ts' } }] } });
     entry({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'file text' }] } });
   };
+  const command = () => {
+    entry({ type: 'system', subtype: 'local_command', content: `<command-name>/rename</command-name> ${made}` });
+    entry({ type: 'user', isMeta: true, message: { role: 'user', content: `<renamed ${made}>` } });
+  };
+  const compact = () => {
+    const stood = leaf;
+    const [mark, summary] = [`e${++made}`, `e${made + 1}`];
+    // it may be a summary from a message on, which does not tell where the conversation stood
+    const kept = random() < 0.4 ? { preservedSegment: { headUuid: stood, anchorUuid: random() < 0.5 ? mark : summary, tailUuid: stood } } : {};
+    lines.push(line({ type: 'system', subtype: 'compact_boundary', uuid: mark, parentUuid: null, logicalParentUuid: stood, timestamp: stamp(made), compactMetadata: kept }));
+    leaf = mark;
+    entry({ type: 'user', isCompactSummary: true, message: { role: 'user', content: `summary ${made}` } });
+  };
   const aside = () => {
     // records of no conversation: no uuid, or not shown
     if (random() < 0.5) lines.push(line({ type: 'summary', summary: `summary ${++made}`, leafUuid: leaf ?? null }));
@@ -76,11 +90,16 @@ function transcriptAt(random) {
       if (kind < 0.45) {
         for (let n = 1 + Math.floor(random() * 4); n > 0; n--) pick([prompt, answer, answer, tool, aside])();
       } else if (kind < 0.62 && turns.length > 0) {
-        // a rewind in the terminal: a prompt sent again from where an earlier one was sent
+        // a rewind in the terminal: the conversation goes on from where an earlier prompt was sent. The next prompt may come later
         leaf = pick(turns).parent;
-        prompt();
+        pick([() => undefined, () => undefined, command, compact])();
+        if (random() < 0.7) prompt();
         answer();
-      } else if (kind < 0.7 && lines.length > 2) {
+      } else if (kind < 0.65 && made > 0) {
+        // a second terminal has the session open: it goes on from where it stands
+        leaf = `e${1 + Math.floor(random() * made)}`;
+        prompt();
+      } else if (kind < 0.72 && lines.length > 2) {
         // the file rewritten shorter, then going on
         const keep = Math.floor(random() * lines.length);
         lines = lines.slice(0, keep);
@@ -89,7 +108,7 @@ function transcriptAt(random) {
         prompt();
         await writeFile(path, lines.join(''));
         return 'rewritten';
-      } else if (kind < 0.75) {
+      } else if (kind < 0.77) {
         // the session goes on in another file, what it held copied over
         path = join(dir, `session-${++files}.jsonl`);
         answer();
@@ -104,12 +123,31 @@ function transcriptAt(random) {
   };
 }
 
-/** @param {number} lineStart @param {number} n */
-const imageUrl = (lineStart, n) => `/api/image?at=${lineStart}&n=${n}`;
+/** @param {import('../server/images.js').ImagePlace} place */
+const imageLink = ({ at, n }) => `/api/image?at=${at}&n=${n}`;
+
+/** @typedef {Parameters<typeof streamTranscript>[0]['transcript']} Followed */
+
+/**
+ * Makes a transcript that the test can rewind and wind on at will. A rewind on a page would stand until the next prompt.
+ * @param {Followed} transcript
+ * @param {() => string | undefined} rewoundFrom
+ * @returns {Followed}
+ */
+const rewound = (transcript, rewoundFrom) => ({
+  follow() {
+    const following = transcript.follow();
+    const read = async () => {
+      const conversation = await following.read();
+      return conversation === undefined ? undefined : { ...conversation, rewoundFrom: rewoundFrom() };
+    };
+    return { read, letGo: following.letGo };
+  },
+});
 
 /**
  * A page following the session: its copy of the feed as the stream's events keep it, from a copy it goes on from.
- * @param {{ transcripts: ReturnType<typeof createTranscriptCache>, locate: () => Promise<string>, rewoundAt: () => Promise<string | undefined>, tail: number | undefined, version: string }} viewer
+ * @param {{ transcript: Followed, tail: number | undefined, version: string }} viewer
  * @param {import('../public/model/feed-copy.js').KeptFeed | undefined} from
  */
 function follow(viewer, from) {
@@ -120,18 +158,15 @@ function follow(viewer, from) {
   /** The events sent, by name. @type {string[]} */
   const events = [];
   const done = streamTranscript({
-    locate: viewer.locate,
+    transcript: viewer.transcript,
     running: async () => true,
-    scope: 'main',
-    imageUrl,
-    rewoundAt: viewer.rewoundAt,
+    imageLink,
     send: (event, data) => {
       events.push(event);
       if (copy.take(event, data) === 'out-of-step') outOfStep.push(`${event} ${JSON.stringify(data).slice(0, 200)}`);
     },
     signal: controller.signal,
     pollMs: 3,
-    transcripts: viewer.transcripts,
     tail: viewer.tail,
     version: viewer.version,
     from: from?.token,
@@ -150,11 +185,11 @@ function follow(viewer, from) {
 /**
  * The feed a page opening the session now gets whole: what every copy is to match.
  * @param {string} path
- * @param {string | undefined} point
+ * @param {string | undefined} rewoundFrom
  */
-async function wholeFeed(path, point) {
-  const read = await createTranscriptCache({ maxFiles: 1 }).read(path, { scope: 'main', imageUrl });
-  return openingPart(read.entries, point, undefined).entries;
+async function wholeFeed(path, rewoundFrom) {
+  const conversation = await transcriptsAt(async () => path).of('s1').read();
+  return openingPart({ entries: conversation?.entries ?? [], rewoundFrom }, undefined).entries;
 }
 
 /**
@@ -187,9 +222,9 @@ test('streamTranscript_Should_KeepEveryCopyTheSameAsTheWholeFeed_ThroughRandomSe
     const transcript = transcriptAt(random);
     await writeFile(transcript.path(), '');
     /** @type {string | undefined} */
-    let point;
+    let rewoundFrom;
     const tail = random() < 0.3 ? undefined : 2 + Math.floor(random() * 8);
-    const viewer = { transcripts: createTranscriptCache({ maxFiles: 4 }), locate: async () => transcript.path(), rewoundAt: async () => point, tail, version: 'v1' };
+    const viewer = { transcript: rewound(transcriptsAt(async () => transcript.path()).of('s1'), () => rewoundFrom), tail, version: 'v1' };
     const staying = follow(viewer, undefined);
     /** @type {ReturnType<typeof follow> | undefined} */
     let leaving = follow(viewer, undefined);
@@ -198,7 +233,7 @@ test('streamTranscript_Should_KeepEveryCopyTheSameAsTheWholeFeed_ThroughRandomSe
     try {
       for (let step = 0; step < 14; step++) {
         const turns = transcript.turns();
-        const what = random() < 0.12 ? ((point = random() < 0.4 || turns.length === 0 ? undefined : turns[Math.floor(random() * turns.length)]?.uuid), 'rewound on the page') : await transcript.step();
+        const what = random() < 0.12 ? ((rewoundFrom = random() < 0.4 || turns.length === 0 ? undefined : turns[Math.floor(random() * turns.length)]?.uuid), 'rewound on the page') : await transcript.step();
         if (leaving !== undefined && random() < 0.35) {
           // the page leaves, keeping its copy as a browser keeps it: the latest few entries the token covers
           keptAway = leaving.copy.kept(3 + Math.floor(random() * 12));
@@ -208,7 +243,7 @@ test('streamTranscript_Should_KeepEveryCopyTheSameAsTheWholeFeed_ThroughRandomSe
         } else if (leaving === undefined && random() < 0.5) {
           leaving = follow(viewer, keptAway);
         }
-        const whole = await wholeFeed(transcript.path(), point);
+        const whole = await wholeFeed(transcript.path(), rewoundFrom);
         for (const [name, page] of [['staying', staying], ['leaving', leaving]]) {
           if (page === undefined || typeof page === 'string') continue;
           assert.ok(await caughtUp(page.copy, whole), `seed ${seed} step ${step} (${what}): the ${name} page holds ${page.copy.earlier()} + ${JSON.stringify(page.copy.entries().map((one) => (one && typeof one === 'object' && 'uuid' in one ? one.uuid : '?')))}, the whole feed ${JSON.stringify(whole.map((one) => ('uuid' in one ? one.uuid : '?')))}`);
@@ -227,7 +262,7 @@ test('streamTranscript hides siblings in a single append and later replies to th
   /** @param {string} uuid @param {string} parentUuid */
   const line = (uuid, parentUuid) => JSON.stringify({ type: 'user', uuid, parentUuid, timestamp: stamp(1), message: { role: 'user', content: uuid } }) + '\n';
   await writeFile(path, line('first', 'root'));
-  const viewer = { transcripts: createTranscriptCache({ maxFiles: 1 }), locate: async () => path, rewoundAt: async () => undefined, tail: 1, version: 'v1' };
+  const viewer = { transcript: transcriptsAt(async () => path).of('s1'), tail: 1, version: 'v1' };
   const page = follow(viewer, undefined);
   try {
     for (const batch of ['', line('old', 'first') + line('new', 'first'), line('hidden', 'old') + line('last', 'new')]) {
@@ -249,7 +284,7 @@ test('streamTranscript_Should_SendNothingAgain_ButResetCopyOfAnotherBuildOrWithN
   const path = join(tempDir('ccw-resume-'), 'session.jsonl');
   const line = (/** @type {string} */ uuid, /** @type {string | null} */ parent) => `${JSON.stringify({ type: 'user', uuid, parentUuid: parent, timestamp: stamp(1), message: { role: 'user', content: `question ${uuid}` } })}\n`;
   await writeFile(path, line('u1', null) + line('u2', 'u1') + line('u3', 'u2'));
-  const viewer = { transcripts: createTranscriptCache({ maxFiles: 4 }), locate: async () => path, rewoundAt: async () => undefined, tail: undefined, version: 'v1' };
+  const viewer = { transcript: transcriptsAt(async () => path).of('s1'), tail: undefined, version: 'v1' };
   const whole = await wholeFeed(path, undefined);
   const first = follow(viewer, undefined);
   await caughtUp(first.copy, whole);
@@ -273,7 +308,7 @@ test('streamTranscript_Should_SendLatestTailFirst_When_CopyIsFurtherBehindThanTa
   const path = join(tempDir('ccw-resume-'), 'session.jsonl');
   const line = (/** @type {string} */ uuid, /** @type {string | null} */ parent) => `${JSON.stringify({ type: 'user', uuid, parentUuid: parent, timestamp: stamp(1), message: { role: 'user', content: `question ${uuid}` } })}\n`;
   await writeFile(path, line('u1', null) + line('u2', 'u1'));
-  const viewer = { transcripts: createTranscriptCache({ maxFiles: 4 }), locate: async () => path, rewoundAt: async () => undefined, tail: 2, version: 'v1' };
+  const viewer = { transcript: transcriptsAt(async () => path).of('s1'), tail: 2, version: 'v1' };
   const first = follow(viewer, undefined);
   await caughtUp(first.copy, await wholeFeed(path, undefined));
   await first.stop();

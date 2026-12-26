@@ -2,6 +2,22 @@
 import { WebSocket } from 'ws';
 
 /** @typedef {{id:number, speaker:'user'|'assistant', text:string, final:boolean, answer?:string, state?:'pending'|'ready'|'quiet'|'error', image?:boolean}} Row */
+/** @typedef {import('./meeting-document.js').Section} Section */
+
+/**
+ * What a reader is told of a section it has as it was before. An answer comes in hundreds of pieces: of a draft that grows only
+ * what is new is sent, and an accepted layout only when it is another one.
+ * @param {Section} section
+ * @param {Section | undefined} previous
+ */
+function newsOf(section, previous) {
+  const isStillWritten = section.status === 'writing' && previous?.status === 'writing';
+  if (isStillWritten && section.draft.startsWith(previous.draft)) {
+    return { kind: 'draft', id: section.id, added: section.draft.slice(previous.draft.length) };
+  }
+  const isLayoutKnown = section.status === 'writing' && previous?.layout === section.layout;
+  return { kind: 'section', section: isLayoutKnown ? { ...section, layout: undefined } : section };
+}
 
 /** A per-call text-only replay buffer. Never forward a signaling message, audio or an image. */
 export function meetingFeed() {
@@ -15,7 +31,7 @@ export function meetingFeed() {
   let documentMode = false;
   /** @type {{meeting:string,seq:number}|undefined} */
   let journal;
-  /** @type {Map<number,import('./meeting-document.js').Section>} */
+  /** @type {Map<number, Section>} */
   const sections = new Map();
 
   /** @param {Row} row */
@@ -44,14 +60,11 @@ export function meetingFeed() {
       publish({ id, speaker, text: text.slice(-6000), final });
       return id;
     },
-    /** @param {import('./meeting-document.js').Section} section */
+    /** @param {Section} section */
     section(section) {
       const previous = sections.get(section.id);
       sections.set(section.id, section);
-      // Current readers retain the accepted layout. Snapshots always include it.
-      const unchanged = section.status === 'writing' && previous?.layout === section.layout;
-      const update = unchanged ? { ...section, layout: undefined } : section;
-      broadcast(JSON.stringify({ kind: 'section', section: update }));
+      broadcast(JSON.stringify(newsOf(section, previous)));
     },
     /** @param {string} text */
     manual(text) {

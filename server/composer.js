@@ -22,7 +22,8 @@ import { createTurnsByPlace } from './turns.js';
  * @typedef {import('../public/model/composer.js').ArchiveReply} ArchiveReply
  * @typedef {import('../public/model/composer.js').StopOutcome} StopReply
  * @typedef {import('../public/model/composer.js').BtwReply} BtwReply
- * @typedef {import('../public/model/dialog.js').DialogReply} DialogReply
+ * @typedef {import('../public/model/dialog.js').DialogReply & { rewind?: import('./branch.js').Rewind }} AnswerOutcome The
+ *   reply to the page. If the answer rewound the session, `rewind` is what the viewer has to note of it.
  * @typedef {import('./session-panes.js').NoPlace['kind']} NoPane — why a session has no pane to type into
  * @typedef {(session: string) => Promise<import('./session-panes.js').SessionPlace | import('./session-panes.js').NoPlace>} Find
  * @typedef {{ stepsUp: number, prompt: string, sentAt: number | undefined, action: import('./rewind.js').RewindAction }} RewindRequest
@@ -52,7 +53,7 @@ import { createTurnsByPlace } from './turns.js';
  * @property {() => Promise<ClearInputOutcome>} clearInput
  * @property {(question: string) => Promise<BtwReply>} btw
  * @property {(question: string) => Promise<BtwReply>} [resumeBtw] - the answer read off the panel open for the question
- * @property {(answer: DialogAnswer) => Promise<DialogReply>} answer
+ * @property {(answer: DialogAnswer) => Promise<AnswerOutcome>} answer
  * @property {() => Promise<ArchiveReply>} [archiveSide]
  * @property {(sent: readonly string[]) => Promise<import('./stop.js').StopOutcome>} interrupt — sent: the prompts the page
  *   sent the session, the latest last
@@ -69,8 +70,8 @@ import { createTurnsByPlace } from './turns.js';
  *
  * @typedef {{ sent: readonly string[], offered: string | undefined }} QueueAsked — sent: the prompts the page sent the
  *   session, the latest last; offered: the message the page offered to edit, where it is one
- * @typedef {import('../public/model/dialog.js').DialogAnswer & { messages: () => Promise<readonly string[]> }} DialogAnswer
- *   — messages: those the rewind menu lists, whole, as the transcript has them — read only when an answer puts one back
+ * @typedef {import('../public/model/dialog.js').DialogAnswer & { messages: () => Promise<readonly import('./rewind.js').MenuMessage[]> }} DialogAnswer
+ *   — messages: those the rewind menu lists (rewind.js) — read only when an answer puts one back
  */
 
 /**
@@ -254,7 +255,7 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
      * @param {string} sessionId
      * @param {import('../public/model/dialog.js').DialogAnswer} answer
      * @param {DialogAnswer['messages']} messages
-     * @returns {Promise<DialogReply>}
+     * @returns {Promise<AnswerOutcome>}
      */
     answer: (sessionId, answer, messages) => drive(sessionId, (session) => session.answer({ ...answer, messages })),
     /**

@@ -6,13 +6,20 @@ import { isRecord, text } from '../model/narrow.js';
 
 /** Told on the window once the viewer is heard from after it was out of reach: what waited for that goes on. */
 export const viewerBackEvent = 'viewer:back';
+/**
+ * How long an answer is waited for where another question, or a change, waits for it to end: a phone loses requests under way
+ * as its browser is put away, and nothing comes of one, not even that it failed.
+ */
+export const answerMs = 20_000;
+/** …and as much longer for each character of what is told: a slow line is minutes at a long note. */
+const msPerCharacter = 1;
 
 /**
  * Asks the viewer for something.
  * @param {string} address — "/api/branch", or a file of the page's own
  * @param {Readonly<Record<string, string | number | undefined>>} [query] - what is undefined is left out
  * @param {{ signal?: AbortSignal, withinMs?: number }} [how] - signal: once it is aborted, the question is given up;
- *   withinMs: so it is when not answered in so long
+ *   withinMs: so it is when nothing of an answer comes for so long
  * @returns {Promise<unknown>} — the JSON the viewer answered, a refusal it explains too: { ok: false, error }; undefined —
  *   no answer: the viewer is out of reach, a proxy or a login in front of it sent a page of its own, or the viewer refused
  *   in plain words, the request not being one it knows
@@ -30,14 +37,18 @@ export async function askViewer(address, query = {}, how = {}) {
  * Tells the viewer something: a change, an order, or a question too long for an address.
  * @param {string} address
  * @param {Readonly<Record<string, unknown>>} what
- * @param {{ keepalive?: boolean, withinMs?: number }} [how] - keepalive: it goes though the page is closed meanwhile;
- *   withinMs: given up when not answered in so long
- * @returns {Promise<unknown>} — what the viewer answered, as askViewer gives it
+ * @param {{ keepalive?: boolean, withinMs?: number, changeId?: string }} [how] - keepalive: it goes though the page is
+ *   closed meanwhile; withinMs: given up when nothing of an answer comes for so long, and a second more for each thousand
+ *   characters told; changeId: a change's own, for it to be made once however often it is told (server/told-once.js)
+ * @returns {Promise<unknown>} — what the viewer answered, as askViewer gives it; a refusal in plain words is an answer here,
+ *   those words its reason: { ok: false, error }
  */
-export async function tellViewer(address, what, how = {}) {
+export async function tellViewer(address, what, { withinMs, changeId, ...how } = {}) {
   // the viewer takes these from its own page alone, and knows it by the headers (server/app.js: handleWrite)
-  const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1' };
-  return answerTo(address, { ...how, method: 'POST', headers, body: JSON.stringify(what) });
+  const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1', ...(changeId === undefined ? {} : { 'X-Viewer-Change': changeId }) };
+  const body = JSON.stringify(what);
+  const inTime = withinMs === undefined ? {} : { withinMs: withinMs + body.length * msPerCharacter };
+  return answerTo(address, { ...how, ...inTime, method: 'POST', headers, body });
 }
 
 /**
@@ -59,10 +70,18 @@ async function answerTo(address, { signal, withinMs, ...init }) {
   const givingUp = new AbortController();
   const giveUp = () => givingUp.abort();
   signal?.addEventListener('abort', giveUp);
-  const timer = withinMs === undefined ? undefined : setTimeout(giveUp, withinMs);
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  const waitOn = () => {
+    clearTimeout(timer);
+    if (withinMs !== undefined) timer = setTimeout(giveUp, withinMs);
+  };
+  waitOn();
   try {
     signal?.throwIfAborted();
-    const response = await fetch(address, { ...init, signal: givingUp.signal });
+    const answer = await fetch(address, { ...init, signal: givingUp.signal });
+    const response = withinMs === undefined ? answer : heardAs(answer, waitOn);
+    if (init.method === 'POST' && isPlainRefusal(response)) return { ok: false, error: await response.text() };
     /** @type {unknown} */
     const json = await response.json();
     // JSON with an error's status may be a proxy's: the viewer's own says that it refuses
@@ -72,4 +91,29 @@ async function answerTo(address, { signal, withinMs, ...init }) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * An answer, each piece of it told as it comes: a long one is a while on a slow line.
+ * @param {Response} response @param {() => void} onPiece
+ */
+function heardAs(response, onPiece) {
+  if (response.body === null) return response;
+  /** @type {Transformer<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>} */
+  const telling = {
+    transform(piece, onward) {
+      onPiece();
+      onward.enqueue(piece);
+    },
+  };
+  return new Response(response.body.pipeThrough(new TransformStream(telling)), response);
+}
+
+/**
+ * Whether the viewer itself refuses in plain words: one it explains comes as JSON, and a proxy's page is not marked as the
+ * viewer marks all its answers (server/app.js).
+ * @param {Response} response
+ */
+function isPlainRefusal({ status, headers }) {
+  return status >= 400 && status < 500 && headers.has('X-Viewer-Build') && headers.get('Content-Type')?.startsWith('application/json') !== true;
 }

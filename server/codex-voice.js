@@ -115,10 +115,11 @@ function call(browser, threadId, connect, release, store, projectFolder) {
     clearTimeout(drainTimer);
     speech.stop();
     hints?.close(reason);
+    // Before the feed: it closes the lines of all it tells, the owner's too, and gives no reason.
+    if (browser.readyState === WebSocket.OPEN) browser.close(reason ? 4010 : 1000, reason);
     feed.close();
     clearInterval(heartbeat);
     clearTimeout(timeout);
-    if (browser.readyState === WebSocket.OPEN) browser.close(reason ? 4010 : 1000, reason);
     if (daemon?.readyState !== WebSocket.OPEN || (state !== 'active' && state !== 'starting')) return dispose();
     // Stop only a call that the daemon accepted. A rejected start can mean someone else owns it.
     stopTimer = setTimeout(dispose, 5000);

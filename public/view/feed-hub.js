@@ -69,6 +69,10 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
   };
   /** When the stream last told anything, a ping too. */
   let heardAt = now();
+  const isSilent = () => now() - heardAt > silentMs;
+  /** The stream looked at once more, the page back in sight (resume). */
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let lookingAgain;
   /** Those told what changed of what the page shows (server/changes.js). */
   /** @type {((topics: readonly string[] | 'all', observed?: string) => void)[]} */
   const changeListeners = [];
@@ -77,8 +81,6 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
    * failed to open, the viewer out of reach. At the first try it is none: the page has just asked for everything itself.
    */
   let isNews = false;
-  /** Whether the viewer answered what the page asked it last beside the stream (viewerAnswers). */
-  let isAnswering = true;
   // A watch reply can arrive after a replacement or a native reconnect of the same EventSource.
   let generation = 0;
   let interrupted = false;
@@ -184,11 +186,19 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
     for (const name of feeds.keys()) tell(name, 'error', null);
   };
   const resume = () => {
+    clearTimeout(lookingAgain);
     if (source === undefined || !needed()) return;
     const stalled = foreground !== undefined && interrupted && source.readyState !== open;
-    if (source.readyState === closed || now() - heardAt > silentMs || stalled) return reconnect();
+    if (source.readyState === closed || isSilent() || stalled) return reconnect();
+    if (foreground === undefined) {
+      // gone unnoticed a moment ago, it says nothing more: looked at again once a ping is overdue
+      lookingAgain = setTimeout(() => {
+        if (isSilent()) reconnect();
+      }, heardAt + silentMs + 1 - now());
+      return;
+    }
     const feed = activeFeed();
-    if (foreground === undefined || feed === undefined || pending || source.readyState !== open) return;
+    if (feed === undefined || pending || source.readyState !== open) return;
     // Queued heartbeats can arrive after the phone wakes. Only a new echo confirms delivery.
     const check = String(++checks);
     pending = { feed, check, timer: setTimeout(reconnect, foreground.timeoutMs) };
@@ -198,6 +208,7 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
   };
   onBackInSight(resume, () => {
     interrupted = true;
+    clearTimeout(lookingAgain);
     cancelCheck();
   });
 
@@ -234,15 +245,6 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
         const at = changeListeners.indexOf(listener);
         if (at >= 0) changeListeners.splice(at, 1);
       };
-    },
-    /**
-     * Whether the viewer answers something else that the page asks all the while: once it does again, a stream refused is
-     * opened anew at once.
-     * @param {boolean} does
-     */
-    viewerAnswers(does) {
-      if (does && !isAnswering) retry.now();
-      isAnswering = does;
     },
     /**
      * A session's feed, followed over the page's stream.

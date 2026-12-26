@@ -115,7 +115,7 @@ function kindOf(value) {
  */
 function plain(path) {
   const slashed = path.replaceAll('\\', '/').replace(/\/+$/, '');
-  return /^[A-Za-z]:\//.test(slashed) ? slashed.toLowerCase() : slashed;
+  return /^[A-Za-z]:(?:\/|$)/.test(slashed) ? slashed.toLowerCase() : slashed;
 }
 
 /**
@@ -134,6 +134,16 @@ export function samePath(one, other) {
  */
 export function holdsPath(folder, path) {
   return `${plain(path)}/`.startsWith(`${plain(folder)}/`);
+}
+
+/**
+ * A path from the folder that holds it; whole, if that one does not.
+ * @param {string} folder
+ * @param {string} path — its slashes may lean otherwise than the folder's
+ * @returns {string}
+ */
+export function pathFrom(folder, path) {
+  return holdsPath(folder, path) ? path.slice(folder.length).replace(/^[\\/]/, '') : path;
 }
 
 /**

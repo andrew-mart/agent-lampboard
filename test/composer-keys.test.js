@@ -27,16 +27,24 @@ const codexIs = (status) => (agent) =>
     find: (id) => inPane({ agent: 'codex', pane: 'w1:p1', status, ...(id === side ? { column: 'side' } : agent.sent.includes('enter') ? { side } : {}) })(id),
   });
 
+/** The message that the rewind's menu lists. @type {readonly import('../server/rewind.js').MenuMessage[]} */
+const listed = [{ prompt: 'Add a price filter', sentAt: undefined, rewind: { rewoundFrom: 'p1', lastPrompt: 'p2' } }];
+
 /** What the page is told the session asks. @param {Composer} composer */
 const askedIn = async (composer) => {
   const live = await composer.liveState(session);
   return live.state === 'live' ? live.dialog : undefined;
 };
-/** An answer to it, this pressed there — or to a question the page still shows, once nothing is asked. @param {string} name @param {string} [words] - one's own */
-const answering = (name, words) => async (/** @type {Composer} */ composer) => {
+/**
+ * An answer to it, this pressed there — or to a question the page still shows, once nothing is asked.
+ * @param {string} name
+ * @param {string} [words] - one's own
+ * @param {Parameters<Composer['answer']>[2]} [messages] It reads what the rewind's menu lists.
+ */
+const answering = (name, words, messages = async () => listed) => async (/** @type {Composer} */ composer) => {
   const asked = await askedIn(composer);
   const answer = asked === undefined ? { dialog: 'gone', pressed: { option: 0 }, words: '' } : pressing(asked, name, words);
-  return composer.answer(session, answer, async () => ['Add a price filter']);
+  return composer.answer(session, answer, messages);
 };
 /** @param {string} prompt @param {'both' | 'conversation'} action */
 const rewinding = (prompt, action) => (/** @type {Composer} */ composer) => composer.rewind(session, { stepsUp: 1, prompt, sentAt: undefined, action });
@@ -92,6 +100,14 @@ const inClaude = [
     command: rewinding('Add a price filter', 'conversation'),
     sent: ['/rewind', 'enter', 'down×4 up', 'enter', '1', 'esc×2'],
     refused: ['menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'message-not-found, esc', 'not-finished, esc, esc', 'ok'],
+  }),
+  // /rewind is typed into the box: a draft there goes first, and one that does not go is left
+  claude('rewound after a draft in the terminal', {
+    start: { box: 'half a thought' },
+    status: 'idle',
+    command: rewinding('Add a price filter', 'conversation'),
+    sent: ['esc×2', '/rewind', 'enter', 'down×4 up', 'enter', '1', 'esc×2'],
+    refused: ['box-not-cleared', 'menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'message-not-found, esc', 'not-finished, esc, esc', 'ok'],
   }),
   claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering('Restore conversation'), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
   claude('stopped', { start: { stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2'], refused: ['send-failed', 'box-not-cleared'] }),
@@ -579,6 +595,50 @@ test('A message put back by a rewind is told only once it is out of the terminal
     { name: 'Claude Code: rewound', outcome: { ok: true, restoredPrompt: false }, left: 'Add a price filter' },
     { name: 'Codex: rewound', outcome: { ok: true, restoredPrompt: false }, left: 'Name the vegetable' },
   ]);
+});
+
+// Once the rewind's confirmation is answered the conversation is rewound, whether or not the message goes out of the box after
+// that: the feed is to leave out what is gone
+test('An answer tells what it rewound though the message stays in the terminal', async () => {
+  const terminal = simulatedClaude({ shows: 'confirmation', trouble: { at: 2, what: 'refused' } });
+
+  const outcome = await answering('Restore conversation')(claudeIs('idle')(terminal));
+
+  assert.deepEqual({ outcome, left: terminal.box() }, { outcome: { ok: true, rewind: { rewoundFrom: 'p1', lastPrompt: 'p2' } }, left: 'Add a price filter' });
+});
+
+// A message with more lines than the box has room for comes back with its first ones out of view, and a long one as the mark of a
+// paste. Left in the box, it would go to Claude once more, in front of the next prompt
+test('A rewound message is taken out of the terminal however its box shows it', async () => {
+  const things = (/** @type {number} */ count) => Array.from({ length: count }, (_, at) => `- the thing number ${at + 1}`).join('\n');
+  const rewind = { rewoundFrom: 'p1', lastPrompt: 'p2' };
+  const [tall, long] = [things(20), things(60)];
+
+  const seen = await Promise.all([tall, long].map(async (message) => {
+    const [byButton, byCard] = [simulatedClaude({ message }), simulatedClaude({ message, shows: 'confirmation' })];
+    const button = await rewinding(message, 'conversation')(claudeIs('idle')(byButton));
+    const card = await answering('Restore conversation', undefined, async () => [{ prompt: message, sentAt: undefined, rewind }])(claudeIs('idle')(byCard));
+    return { button, card, left: [byButton.box(), byCard.box()] };
+  }));
+
+  assert.deepEqual(seen, [
+    { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: tall, rewind }, left: ['', ''] },
+    { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: long, rewind }, left: ['', ''] },
+  ]);
+});
+
+// The message that the confirmation is about is looked up in the transcript, and a long one takes a while to read. The key goes
+// only if the confirmation shows still
+test('A rewind is not confirmed once its confirmation is gone', async () => {
+  const terminal = simulatedClaude({ shows: 'confirmation' });
+  const escMeanwhile = async () => {
+    await terminal.run(['pane', 'send-keys', 'w1:p1', 'esc']);
+    return listed;
+  };
+
+  const outcome = await answering('Restore conversation', undefined, escMeanwhile)(claudeIs('idle')(terminal));
+
+  assert.deepEqual({ outcome, sent: terminal.sent }, { outcome: { ok: false, error: 'no-dialog' }, sent: ['esc'] });
 });
 
 // herdr's failure in one command is told to the page that asked for it: the terminal is free for the next one

@@ -420,6 +420,13 @@ test('choiceDialog_Should_ReadRewindMenus_When_KeysAreInLowerCase', () => {
   ]);
 });
 
+// The rows in the confirmation's frame are one message, and its age stands under them. A message may tell such an age itself
+test('choiceDialog_Should_JoinTheRowsOfARewoundMessage_ThatTellsAnAgeItself', () => {
+  const confirmation = [...above, mcpEdge, '  Rewind', '', '  Restore to the point before you sent this message:', '', '  │ The shop went down (2h ago) and', '  │ is down still', '  │ (1m ago)', '', '  ❯ 1. Restore conversation', '    2. Never mind', ''].join('\n');
+
+  assert.deepEqual(choiceDialog(confirmation)?.lines, ['Rewind', 'Restore to the point before you sent this message:', 'The shop went down (2h ago) and is down still', '(1m ago)']);
+});
+
 // /rewind with nothing to rewind to says so: a card to leave with Esc
 test('choiceDialog_Should_SayRewindHasNothingToGoBackTo', () => {
   const nothing = [...above, mcpEdge, '  Rewind', '', '  Nothing to rewind to yet.', '', '  Esc to cancel', ''].join('\n');
