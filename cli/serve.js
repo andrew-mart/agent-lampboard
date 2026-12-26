@@ -155,7 +155,7 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     agyCommand: agyHere ? agyCommand : undefined,
     agyRuns: agyProcesses.open,
     agySeen: agyCheck.vouch,
-    listed: () => index.list(),
+    sessions: index,
     restart: { env: restartEnv, shell: process.platform === 'win32' ? 'powershell' : 'posix', endProcess: (pid, program) => endProcess(pid, claudeEndPace, program) },
   });
   // the notes and files pinned for a piece of work, on desks in the folders worked in (desks.js): a session's is its herdr

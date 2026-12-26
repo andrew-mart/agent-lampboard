@@ -305,7 +305,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       return { ok: true };
     },
     ...createMemoryDesks(desks, { placeOf, disk }),
-    ...herdr.commands,
+    ...herdr.replies,
   };
 
   const line = createMemoryLine({

@@ -120,7 +120,7 @@ test('A tab closed leaves the bar, the page going on to the one beside it', asyn
 
 test('A tab herdr does not close stays open, the page saying so', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
-  page.viewer.answers('POST /api/tab/close', { ok: false, error: 'failed' });
+  page.viewer.answers('POST /api/herdr/closeTab', { ok: false, error: 'failed' });
 
   await page.press('tests');
   await page.press('Close this tab');
@@ -185,7 +185,7 @@ test('A tab duplicated has its copy beside it, and the page goes to the copy', a
 
 test('An agent is restarted from the page once a second press confirms it', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
-  const asked = () => page.viewer.asked('POST /api/session/restart').map(({ body }) => body);
+  const asked = () => page.viewer.asked('POST /api/herdr/restartSession').map(({ body }) => body);
 
   await page.press('Show session details');
   await page.press('Restart the session');
@@ -245,7 +245,7 @@ test('The button over a session, and over a terminal, takes herdr to its tab', a
   await page.press('server', { in: '.herdr-tab-bar' });
   await page.press('Open the tab in herdr');
 
-  assert.deepEqual(page.viewer.asked('POST /api/tab/focus').map(({ body }) => body), [{ tab: 'w1:t1' }, { tab: 'w1:t2' }]);
+  assert.deepEqual(page.viewer.asked('POST /api/herdr/focusTab').map(({ body }) => body), [{ tab: 'w1:t1' }, { tab: 'w1:t2' }]);
 });
 
 test('The history in the side panel follows the tabs as they close and as another is opened; a conversation chosen there opens', async (t) => {

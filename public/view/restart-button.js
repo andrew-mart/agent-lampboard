@@ -58,7 +58,7 @@ const askingMs = 5000;
 /**
  * @param {HTMLButtonElement} button
  * @param {string} sessionId
- * @param {{ variables: 'given' | 'none', launcher: 'as-it-ran' | 'other', throughGpt: () => boolean, restart: (launcher: import('../model/herdr.js').RestartLauncher) => Promise<import('../model/herdr.js').TabChange> }} how
+ * @param {{ variables: 'given' | 'none', launcher: 'as-it-ran' | 'other', throughGpt: () => boolean, restart: (launcher: import('../model/herdr-commands.js').RestartLauncher) => Promise<import('../model/herdr-commands.js').Done> }} how
  *   — variables: those the viewer was given set ahead of Claude Code, or none; launcher: the one it runs in, or the other;
  *   throughGpt: whether the session runs through GPT now; restart: the session restarted, once confirmed
  * @returns {(layout: import('../model/herdr.js').HerdrLayout) => void} — the button shown anew for what herdr has now
@@ -71,7 +71,7 @@ export function restartButton(button, sessionId, { variables: set, launcher, thr
   let variables = [];
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let asking;
-  /** @returns {import('../model/herdr.js').RestartLauncher} */
+  /** @returns {import('../model/herdr-commands.js').RestartLauncher} */
   const target = () => (launcher === 'as-it-ran' ? 'as-it-ran' : throughGpt() ? 'claude' : 'claude-gpt');
   /** @param {'ready' | 'asking' | 'failed'} state */
   const draw = (state) => {
@@ -130,7 +130,7 @@ export function restartButton(button, sessionId, { variables: set, launcher, thr
  * to quit — and the page goes on to the tab's terminal.
  * @param {HTMLButtonElement} button
  * @param {string} sessionId
- * @param {{ exit: () => Promise<import('../model/herdr.js').TabChange>, onExited: (paneId: string) => void }} how — exit:
+ * @param {{ exit: () => Promise<import('../model/herdr-commands.js').Done>, onExited: (paneId: string) => void }} how — exit:
  *   the agent quit, once confirmed; onExited: it quit — its pane as herdr told it when Exit was pressed: herdr looked at
  *   again once it quit has the session in no pane
  * @returns {(layout: import('../model/herdr.js').HerdrLayout) => void} — the button shown anew for what herdr has now

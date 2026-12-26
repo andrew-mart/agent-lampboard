@@ -17,7 +17,7 @@ import { tintByWorkspace } from './workspace-tint.js';
  * @typedef {import('../model/history.js').History} History
  * @typedef {import('../model/history.js').Conversation} Conversation
  * @typedef {{ title: string | undefined, activeAt: number }} Listed — a session as the session list has it
- * @typedef {{ shown: () => string | undefined, history: () => History, listed: (id: string) => Listed | undefined, open: (id: string) => void, reopen: (id: string) => Promise<import('../model/herdr.js').NewTab>, now: () => number, iconOf: (workspace: string) => string | undefined }} HistorySource
+ * @typedef {{ shown: () => string | undefined, history: () => History, listed: (id: string) => Listed | undefined, open: (id: string) => void, reopen: (id: string) => Promise<import('../model/herdr-commands.js').NewTab>, now: () => number, iconOf: (workspace: string) => string | undefined }} HistorySource
  *   — shown: the session the page shows; listed: none for a session the viewer has no transcript of — nothing to read;
  *   open: a conversation shown on the page; reopen: a closed tab opened again in herdr, this conversation resumed in it;
  *   iconOf: a workspace's icon, by its name — none for one with none

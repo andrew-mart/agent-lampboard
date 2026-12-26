@@ -59,7 +59,7 @@ test('tabBar_Should_OfferSeparateGptStartOnlyWhenConfigured', async () => {
 
 test('herdrSidebar_Should_StartWorkspaceWithGpt_WhenConfigured', async () => {
   const element = window.document.createElement('div');
-  /** @type {import('../public/model/herdr.js').TabStart[]} */
+  /** @type {import('../public/model/herdr-commands.js').TabStart[]} */
   const started = [];
   const sidebar = createHerdrSidebar(element, { ...noActions, createWorkspace: async (label, folder, start) => { started.push(start); return { ok: true, target: '#/pane/w5:p1' }; } }, page.overlays);
   sidebar.render({ herdr: true, claudeGpt: true, workspaces: [web] }, undefined, '', new Map());
@@ -82,7 +82,7 @@ test('tabBar_And_herdrSidebar_Should_OfferAgyStart_OnlyWhereAgyIs', async () => 
   const mark = agy?.querySelector('svg[role="img"]')?.getAttribute('aria-label');
   if (agy instanceof window.HTMLButtonElement) agy.click();
   const element = window.document.createElement('div');
-  /** @type {import('../public/model/herdr.js').TabStart[]} */
+  /** @type {import('../public/model/herdr-commands.js').TabStart[]} */
   const started = [];
   const sidebar = createHerdrSidebar(element, { ...noActions, createWorkspace: async (label, folder, start) => { started.push(start); return { ok: true, target: '#/pane/w5:p1' }; } }, page.overlays);
   sidebar.render({ herdr: true, agy: true, workspaces: [web] }, undefined, '', new Map());
@@ -2192,7 +2192,7 @@ function groupedSidebar() {
   window.document.body.replaceChildren(element);
   /** @type {(string | number | undefined)[][]} */
   const changes = [];
-  /** @param {(string | number | undefined)[]} change @returns {Promise<import('../public/model/herdr.js').TabChange>} */
+  /** @param {(string | number | undefined)[]} change @returns {Promise<import('../public/model/herdr-commands.js').Done>} */
   const done = async (...change) => {
     changes.push(change);
     return { ok: true };
@@ -2653,7 +2653,7 @@ for (const { what, start } of namings.slice(0, 2)) {
 function namingAtSlowHerdr() {
   /** @type {string[]} */
   const asked = [];
-  /** @type {(outcome: import('../public/model/herdr.js').TabChange) => void} */
+  /** @type {(outcome: import('../public/model/herdr-commands.js').Done) => void} */
   let answer = () => undefined;
   const element = window.document.createElement('div');
   window.document.body.append(element);
@@ -2669,7 +2669,7 @@ function namingAtSlowHerdr() {
     element,
     asked,
     box: () => element.querySelector('.herdr-row-name'),
-    /** @param {import('../public/model/herdr.js').TabChange} outcome */
+    /** @param {import('../public/model/herdr-commands.js').Done} outcome */
     herdrAnswers: async (outcome) => {
       answer(outcome);
       await settled();

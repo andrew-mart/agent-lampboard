@@ -68,8 +68,19 @@ const stateIn = (folder, workspaceIcons = { iconsOf: async () => new Map(), setI
 /** @typedef {import('../server/herdr-view.js').HerdrViewParts} HerdrViewParts */
 
 /**
- * A view of a herdr, as most tests need it: nothing runs in its panes but what they give, herdr is asked at every look, and
- * what the viewer keeps is in a new folder.
+ * The sessions listed: Claude Code's, in D:/shop, but for what is told of each.
+ * @param {readonly (Partial<import('../server/herdr-view.js').KnownSession> & { id: string })[]} known
+ * @returns {import('../server/herdr-view.js').KnownSessions}
+ */
+const sessionsOf = (...known) => {
+  /** @type {import('../server/herdr-view.js').KnownSession[]} */
+  const sessions = known.map((one) => ({ agent: 'claude', title: undefined, cwd: 'D:/shop', kind: 'interactive', modifiedAt: 1, ...one }));
+  return { list: async () => sessions, info: async (id) => sessions.find((one) => one.id === id) };
+};
+
+/**
+ * A view of a herdr, as most tests need it: nothing runs in its panes but what they give, no session is listed, herdr is
+ * asked at every look, and what the viewer keeps is in a new folder.
  * @param {Pick<HerdrViewParts, 'herdr'> & Partial<HerdrViewParts> & { records?: readonly unknown[], dir?: string }} varied
  *   records: what Claude Code tells of its sessions that run; dir: the folder with what the viewer keeps
  */
@@ -77,6 +88,7 @@ const viewOf = ({ records = [], dir = tempDir('ccw-herdr-view-'), ...parts }) =>
   createHerdrView({
     readRecords: async () => records,
     codexThreads: async () => [],
+    sessions: sessionsOf(),
     state: stateIn(dir),
     refreshMs: 0,
     trust: { looks: 3, stepMs: 1 },
@@ -409,7 +421,7 @@ test('setWorkspaceIcon_Should_KeepIconForWorkspacesFolder', async () => {
   const folder = tempDir('ccw-workspaces-');
   const view = viewOf({ herdr: fakeHerdr(tripPlans), state: stateIn(folder, icons) });
 
-  const outcomes = [await view.setWorkspaceIcon('w2', 'lucide:wallet@green'), await view.setWorkspaceIcon('w2', undefined), await view.setWorkspaceIcon('w9', 'lucide:wallet')];
+  const outcomes = [await view.carryOut('setWorkspaceIcon', { workspace: 'w2', icon: 'lucide:wallet@green' }), await view.carryOut('setWorkspaceIcon', { workspace: 'w2', icon: null }), await view.carryOut('setWorkspaceIcon', { workspace: 'w9', icon: 'lucide:wallet' })];
 
   assert.deepEqual({ outcomes, kept }, { outcomes: [{ ok: true }, { ok: true }, { ok: false, error: 'failed' }], kept: ['D:\\trip_plans: lucide:wallet@green', 'D:\\trip_plans: undefined'] });
 });
@@ -536,10 +548,10 @@ test('restart_Should_EndClaudeInItsTab_AndResumeSessionThere_WithVariablesSet', 
 
   const told = (await viewer('posix', true).layout()).restartEnv;
   const outcomes = [
-    await viewer('powershell', true).restart(running, 'given', 'as-it-ran'),
-    await viewer('posix', true).restart(running, 'given', 'as-it-ran'),
-    await viewer('posix', true).restart('9a1c2a10-1111-4222-8333-000000000099', 'given', 'as-it-ran'),
-    await viewer('posix', false).restart(running, 'given', 'as-it-ran'),
+    await viewer('powershell', true).carryOut('restartSession', { session: running, variables: 'given', launcher: 'as-it-ran' }),
+    await viewer('posix', true).carryOut('restartSession', { session: running, variables: 'given', launcher: 'as-it-ran' }),
+    await viewer('posix', true).carryOut('restartSession', { session: '9a1c2a10-1111-4222-8333-000000000099', variables: 'given', launcher: 'as-it-ran' }),
+    await viewer('posix', false).carryOut('restartSession', { session: running, variables: 'given', launcher: 'as-it-ran' }),
   ];
 
   assert.deepEqual(
@@ -560,7 +572,7 @@ test('createTab_Should_StartClaudeGptSeparatelyFromOrdinaryClaude', async () => 
   const herdr = tabsHerdr();
   const view = viewOf({ herdr: herdr.run, claudeCommand: 'claude-normal', claudeGptCommand: 'claude-via-gpt' });
 
-  const outcomes = [await view.createTab('w2:t1', 'claude-gpt', undefined, undefined), await view.createTab('w2:t1', 'claude', undefined, undefined)];
+  const outcomes = [await view.carryOut('createTab', { tab: 'w2:t1', start: 'claude-gpt' }), await view.carryOut('createTab', { tab: 'w2:t1', start: 'claude' })];
 
   assert.deepEqual({ outcomes, commands: herdr.changes.filter((change) => change.startsWith('pane send-text')) }, {
     outcomes: [{ ok: true, target: '#/pane/w2:p3' }, { ok: true, target: '#/pane/w2:p4' }],
@@ -573,9 +585,9 @@ test('createTab_Should_StartClaudeGptSeparatelyFromOrdinaryClaude', async () => 
 test('createTab_Should_StartAgy_AndReopenItsConversationByItsId', async () => {
   const herdr = tabsHerdr();
   const conversation = '9342f993-b892-4839-845d-ce2d261b092e';
-  const view = viewOf({ herdr: herdr.run, agyCommand: 'agy-yolo' });
+  const view = viewOf({ herdr: herdr.run, agyCommand: 'agy-yolo', sessions: sessionsOf({ id: conversation, agent: 'agy' }) });
 
-  const outcomes = [await view.createTab('w2:t1', 'agy', undefined, undefined), await view.reopen(conversation, 'D:/shop', 'agy')];
+  const outcomes = [await view.carryOut('createTab', { tab: 'w2:t1', start: 'agy' }), await view.carryOut('reopenSession', { session: conversation })];
 
   assert.deepEqual({ outcomes, commands: herdr.changes.filter((change) => change.startsWith('pane send-text')) }, {
     outcomes: [{ ok: true, target: '#/pane/w2:p3' }, { ok: true, target: `#/${conversation}` }],
@@ -594,9 +606,10 @@ test('reopen_Should_ResumeAgyConversationWithItsThreshold_ForThatStartAlone', as
   /** @param {'posix' | 'powershell'} shell */
   const commandsIn = async (shell) => {
     const herdr = tabsHerdr();
-    const view = viewOf({ herdr: herdr.run, state, agyCommand: 'agy-yolo', restart: { env: [], shell, endProcess: async () => true } });
-    await view.reopen(conversation, 'D:/shop', 'agy');
-    await view.reopen(other, 'D:/shop', 'agy');
+    const sessions = sessionsOf({ id: conversation, agent: 'agy' }, { id: other, agent: 'agy' });
+    const view = viewOf({ herdr: herdr.run, state, sessions, agyCommand: 'agy-yolo', restart: { env: [], shell, endProcess: async () => true } });
+    await view.carryOut('reopenSession', { session: conversation });
+    await view.carryOut('reopenSession', { session: other });
     return herdr.changes.filter((change) => change.startsWith('pane send-text'));
   };
 
@@ -612,16 +625,35 @@ test('reopen_Should_ResumeAgyConversationWithItsThreshold_ForThatStartAlone', as
   );
 });
 
+// The page sends where an agy session is to compact with its restart
+test('An agy session restarts with the threshold told, kept for it until another one is, or null for its own', async () => {
+  const conversation = 'c2da1db1-1271-4baa-aac2-0f4026b2453a';
+  const agyRuns = async () => [{ serverPid: 101, folder: 'D:\\shop', conversation, print: false, ended: false, startedAt: 1000 }];
+  const state = stateIn(tempDir('ccw-agy-compact-'));
+  /** @param {{ compactAt?: string | null }} told */
+  const restartedWith = async (told) => {
+    const { view, typed } = runningTab({ pane: { agent: 'agy' } }, { state, agyRuns, agyCommand: 'agy' });
+    await view.carryOut('restartSession', { session: conversation, variables: 'none', launcher: 'as-it-ran', ...told });
+    return typed();
+  };
+
+  const started = [await restartedWith({ compactAt: '800K' }), await restartedWith({}), await restartedWith({ compactAt: null }), await restartedWith({})];
+
+  const [with800K, plainly] = [[`pane send-text w2:p1 AGY_CLI_AUTO_COMPACT_OVERRIDE=800K agy --conversation ${conversation}`], [`pane send-text w2:p1 agy --conversation ${conversation}`]];
+  assert.deepEqual(started, [with800K, with800K, plainly, plainly]);
+});
+
 test('reopen_Should_KeepGptLauncherAndModel_ForSessionStartedOutsideViewer', async () => {
   const herdr = tabsHerdr();
   const view = viewOf({
     herdr: herdr.run,
+    sessions: sessionsOf({ id: running }),
     claudeCommand: 'claude-normal',
     claudeGptCommand: 'claude-via-gpt',
     claudeModelOf: async () => ({ model: 'gpt-6.1-sol', at: Date.parse('2026-10-31T10:00:00Z') }),
   });
 
-  const outcome = await view.reopen(running, 'D:/shop', 'claude');
+  const outcome = await view.carryOut('reopenSession', { session: running });
 
   assert.deepEqual({ outcome, commands: herdr.changes.filter((change) => change.startsWith('pane send-text')) }, {
     outcome: { ok: true, target: `#/${running}` },
@@ -638,7 +670,7 @@ test('reopen_Should_KeepGptLauncherAfterRestart_WhenSessionHasNotAnsweredYet', a
   const dir = tempDir('ccw-gpt-');
   const startViewer = () => viewOf({ herdr: herdr.run, readRecords: async () => records, dir, claudeCommand: 'claude-normal', claudeGptCommand: 'claude-via-gpt' });
   const view = startViewer();
-  await view.createTab('w2:t1', 'claude-gpt', undefined, undefined);
+  await view.carryOut('createTab', { tab: 'w2:t1', start: 'claude-gpt' });
   panes.push({ pane_id: 'w2:p3', workspace_id: 'w2', tab_id: 'w2:t3', cwd: 'D:/shop', agent: 'claude', pid: 101 });
   records.push(runningRecord);
   await view.history();
@@ -646,7 +678,7 @@ test('reopen_Should_KeepGptLauncherAfterRestart_WhenSessionHasNotAnsweredYet', a
   records.pop();
   await view.history();
 
-  await startViewer().reopen(running, 'D:/shop', 'claude');
+  await startViewer().carryOut('reopenSession', { session: running });
 
   assert.deepEqual(herdr.changes.filter((change) => change.startsWith('pane send-text')), [
     'pane send-text w2:p3 claude-via-gpt',
@@ -663,7 +695,7 @@ test('renameTab_Should_NameTabInHerdr_And_ShowNameAtOnce', async () => {
   const view = await tabsView(herdr);
   await view.layout();
 
-  const outcome = await view.renameTab('w2:t1', '  checkout\n  fix ');
+  const outcome = await view.carryOut('renameTab', { tab: 'w2:t1', label: '  checkout\n  fix ' });
 
   assert.deepEqual({ outcome, changes: herdr.changes, names: tabNames(await view.layout()) }, { outcome: { ok: true }, changes: ['tab rename w2:t1 checkout fix'], names: ['checkout fix', 'tests'] });
 });
@@ -676,11 +708,11 @@ test('recentIcons_Should_KeepIconsPutOnTabsAndWorkspaces_TheLatestFirst', async 
   const view = viewOf({ herdr: herdr.run, dir: folder, refreshMs: 60_000 });
   const none = (await view.layout()).recentIcons;
 
-  await view.renameTab('w2:t1', '🧪 checkout');
-  await view.setWorkspaceIcon('w2', 'lucide:wallet@green');
-  await view.renameTab('w2:t2', '🐞 tests');
-  await view.renameTab('w2:t1', '🧪 checkout fix');
-  await view.renameWorkspace('w2', 'web');
+  await view.carryOut('renameTab', { tab: 'w2:t1', label: '🧪 checkout' });
+  await view.carryOut('setWorkspaceIcon', { workspace: 'w2', icon: 'lucide:wallet@green' });
+  await view.carryOut('renameTab', { tab: 'w2:t2', label: '🐞 tests' });
+  await view.carryOut('renameTab', { tab: 'w2:t1', label: '🧪 checkout fix' });
+  await view.carryOut('renameWorkspace', { workspace: 'w2', label: 'web' });
 
   assert.deepEqual(
     { none, told: (await view.layout()).recentIcons, kept: await openViewerState(folder).recentIcons.all() },
@@ -695,7 +727,7 @@ test('moveTab_Should_MoveTabInHerdr_And_ShowOrderAtOnce', async () => {
   const view = await tabsView(herdr);
   await view.layout();
 
-  const outcome = await view.moveTab('w2:t1', 2);
+  const outcome = await view.carryOut('moveTab', { tab: 'w2:t1', place: 2 });
 
   assert.deepEqual({ outcome, changes: herdr.changes, names: tabNames(await view.layout()) }, { outcome: { ok: true }, changes: ['tab move w2:t1 2'], names: ['tests', '1'] });
 });
@@ -704,7 +736,7 @@ test('moveTab_Should_MoveTabInHerdr_And_ShowOrderAtOnce', async () => {
 test('moveWorkspace_Should_MoveWorkspaceInHerdr', async () => {
   const herdr = tabsHerdr();
   const view = await tabsView(herdr);
-  assert.deepEqual({ outcome: await view.moveWorkspace('w2', 1), changes: herdr.changes }, { outcome: { ok: true }, changes: ['workspace move w2 1'] });
+  assert.deepEqual({ outcome: await view.carryOut('moveWorkspace', { workspace: 'w2', place: 1 }), changes: herdr.changes }, { outcome: { ok: true }, changes: ['workspace move w2 1'] });
 });
 
 // The workspaces' groups come with what herdr shows — the ones with a workspace open, in their order — a workspace put in
@@ -720,9 +752,9 @@ test('groups_Should_ComeWithLayout_AsWorkspacesArePutInThem', async () => {
   };
   const none = await told();
 
-  const outcomes = [await view.groupWorkspace('w1', ' Side \n projects '), await view.groupWorkspace('w3', 'Work'), await view.groupWorkspace('w2', '  '), await view.groupWorkspace('w9', 'Work')];
+  const outcomes = [await view.carryOut('groupWorkspace', { workspace: 'w1', group: ' Side \n projects ' }), await view.carryOut('groupWorkspace', { workspace: 'w3', group: 'Work' }), await view.carryOut('groupWorkspace', { workspace: 'w2', group: '  ' }), await view.carryOut('groupWorkspace', { workspace: 'w9', group: 'Work' })];
   const made = await told();
-  outcomes.push(await view.moveGroup('Work', 'Side projects'), await view.renameGroup('Side projects', 'Home'), await view.renameGroup('Home', ' '), await view.groupWorkspace('w3', undefined));
+  outcomes.push(await view.carryOut('moveGroup', { group: 'Work', before: 'Side projects' }), await view.carryOut('renameGroup', { group: 'Side projects', name: 'Home' }), await view.carryOut('renameGroup', { group: 'Home', name: ' ' }), await view.carryOut('groupWorkspace', { workspace: 'w3', group: null }));
 
   assert.deepEqual({ none, made, now: await told() }, { none: [undefined, [undefined, undefined, undefined]], made: [['Side projects', 'Work'], ['Side projects', undefined, 'Work']], now: [['Home'], ['Home', undefined, undefined]] });
   assert.deepEqual(outcomes.map((outcome) => (outcome.ok ? 'ok' : outcome.error)), ['ok', 'ok', 'empty', 'failed', 'ok', 'ok', 'empty', 'ok']);
@@ -761,7 +793,7 @@ test('moveTabToWorkspace_Should_MoveItsPanesIntoNewTabThere_NamedAsItWas', async
   };
   const view = viewOf({ herdr: run });
 
-  const outcomes = [await view.moveTabToWorkspace('w2:t1', 'w3'), await view.moveTabToWorkspace('w2:t2', 'w3'), await view.moveTabToWorkspace('w3:t1', 'w3'), await view.moveTabToWorkspace('w2:t9', 'w3'), await view.moveTabToWorkspace('w2:t1', 'w9')];
+  const outcomes = [await view.carryOut('moveTabToWorkspace', { tab: 'w2:t1', workspace: 'w3' }), await view.carryOut('moveTabToWorkspace', { tab: 'w2:t2', workspace: 'w3' }), await view.carryOut('moveTabToWorkspace', { tab: 'w3:t1', workspace: 'w3' }), await view.carryOut('moveTabToWorkspace', { tab: 'w2:t9', workspace: 'w3' }), await view.carryOut('moveTabToWorkspace', { tab: 'w2:t1', workspace: 'w9' })];
 
   assert.deepEqual(
     { outcomes, changes },
@@ -788,7 +820,7 @@ test('closeTab_Should_CloseTabInHerdr_And_LeaveItOutAtOnce', async () => {
   const view = await tabsView(herdr);
   await view.layout();
 
-  const outcome = await view.closeTab('w2:t2');
+  const outcome = await view.carryOut('closeTab', { tab: 'w2:t2' });
 
   assert.deepEqual({ outcome, changes: herdr.changes, names: tabNames(await view.layout()) }, { outcome: { ok: true }, changes: ['tab close w2:t2'], names: ['1'] });
 });
@@ -798,7 +830,7 @@ test('focusTab_Should_TakeHerdrToTab_And_TellWhatWasNotDone', async () => {
   const herdr = tabsHerdr();
   const refusing = tabsHerdr({ fails: true });
 
-  const outcomes = [await (await tabsView(herdr)).focusTab('w2:t2'), await (await tabsView(refusing)).focusTab('w2:t2')];
+  const outcomes = [await (await tabsView(herdr)).carryOut('focusTab', { tab: 'w2:t2' }), await (await tabsView(refusing)).carryOut('focusTab', { tab: 'w2:t2' })];
 
   assert.deepEqual({ outcomes, changes: herdr.changes }, { outcomes: [{ ok: true }, { ok: false, error: 'failed' }], changes: ['tab focus w2:t2'] });
 });
@@ -809,7 +841,7 @@ test('renameTab_And_closeTab_Should_TellWhatWasNotDone', async () => {
   const refusing = tabsHerdr({ fails: true });
   const refusingView = await tabsView(refusing);
 
-  const outcomes = [await (await tabsView(quiet)).renameTab('w2:t1', ' \n '), await refusingView.renameTab('w2:t1', 'checkout'), await refusingView.closeTab('w2:t2')];
+  const outcomes = [await (await tabsView(quiet)).carryOut('renameTab', { tab: 'w2:t1', label: ' \n ' }), await refusingView.carryOut('renameTab', { tab: 'w2:t1', label: 'checkout' }), await refusingView.carryOut('closeTab', { tab: 'w2:t2' })];
 
   assert.deepEqual({ outcomes, unsent: quiet.changes }, { outcomes: [{ ok: false, error: 'empty' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }], unsent: [] });
 });
@@ -822,8 +854,8 @@ test('createTab_Should_AnswerYes_When_ClaudeOrAgyStartedInItAsksToTrustFolder', 
   const agyHerdr = tabsHerdr({ screens: ['ann@box:~$ ', 'Do you trust the contents of this project?\n\n> Yes, I trust this folder\n  No, exit\n\n  ↑/↓ Navigate · enter Confirm'] });
   const commands = { claudeCommand: 'claude-fast', agyCommand: 'agy-yolo' };
 
-  await viewOf({ herdr: claudeHerdr.run, ...commands }).createTab('w2:t1', 'claude', undefined, undefined);
-  await viewOf({ herdr: agyHerdr.run, ...commands }).createTab('w2:t1', 'agy', undefined, undefined);
+  await viewOf({ herdr: claudeHerdr.run, ...commands }).carryOut('createTab', { tab: 'w2:t1', start: 'claude' });
+  await viewOf({ herdr: agyHerdr.run, ...commands }).carryOut('createTab', { tab: 'w2:t1', start: 'agy' });
   for (let wait = 0; wait < 50 && (!claudeHerdr.changes.includes('pane send-keys w2:p3 down') || agyHerdr.changes.filter((change) => change === 'pane send-keys w2:p3 enter').length < 2); wait++) {
     await new Promise((done) => setTimeout(done, 5));
   }
@@ -848,7 +880,7 @@ test('renameWorkspace_And_closeWorkspace_Should_ChangeWorkspaceInHerdr', async (
   const refusing = tabsHerdr({ fails: true });
   const view = await tabsView(herdr);
 
-  const outcomes = [await view.renameWorkspace('w2', '  shop\n  front '), await view.renameWorkspace('w2', ' \n '), await view.closeWorkspace('w2'), await (await tabsView(refusing)).closeWorkspace('w2')];
+  const outcomes = [await view.carryOut('renameWorkspace', { workspace: 'w2', label: '  shop\n  front ' }), await view.carryOut('renameWorkspace', { workspace: 'w2', label: ' \n ' }), await view.carryOut('closeWorkspace', { workspace: 'w2' }), await (await tabsView(refusing)).carryOut('closeWorkspace', { workspace: 'w2' })];
 
   assert.deepEqual({ outcomes, changes: herdr.changes }, { outcomes: [{ ok: true }, { ok: false, error: 'empty' }, { ok: true }, { ok: false, error: 'failed' }], changes: ['workspace rename w2 shop front', 'workspace close w2'] });
 });
@@ -861,7 +893,7 @@ test('createTab_Should_OpenTabRightAfterOne_And_StartClaudeWithItsCommand', asyn
   const view = await tabsView(herdr, 'claude-fast');
   await view.layout();
 
-  const outcomes = [await view.createTab('w2:t1', 'shell', undefined, undefined), await view.createTab('w2:t1', 'claude', '  slow  tests ', undefined)];
+  const outcomes = [await view.carryOut('createTab', { tab: 'w2:t1', start: 'shell' }), await view.carryOut('createTab', { tab: 'w2:t1', start: 'claude', label: '  slow  tests ' })];
 
   assert.deepEqual(
     { outcomes, started: herdr.changes.filter((change) => change.startsWith('pane ')), tabs: tabNames(await view.layout()) },
@@ -891,7 +923,7 @@ test('createTab_Should_TypeItsCommand_OnceTheShellShowsItsPrompt', async () => {
     },
   });
 
-  await view.createTab('w2:t1', 'codex', undefined, undefined);
+  await view.carryOut('createTab', { tab: 'w2:t1', start: 'codex' });
 
   assert.deepEqual(order, ['', '', 'PS D:\\shop> ', 'typed']);
 });
@@ -905,9 +937,9 @@ test('createTab_Should_OpenTabInFolderAskedFor_AndRefuseOneNotThere', async () =
   const folder = tempDir('ccw-tab-folder-');
 
   const outcomes = [
-    await view.createTab('w2:t1', 'shell', undefined, `  ${folder} `),
-    await view.createTab('w2:t1', 'shell', undefined, join(folder, 'missing')),
-    await view.createTab('w2:t1', 'shell', undefined, '~'),
+    await view.carryOut('createTab', { tab: 'w2:t1', start: 'shell', folder: `  ${folder} ` }),
+    await view.carryOut('createTab', { tab: 'w2:t1', start: 'shell', folder: join(folder, 'missing') }),
+    await view.carryOut('createTab', { tab: 'w2:t1', start: 'shell', folder: '~' }),
   ];
 
   assert.deepEqual(
@@ -984,12 +1016,13 @@ test('history_Should_StayTheSame_WhileNothingChanges', async () => {
  * @param {ReturnType<typeof tabsHerdr>} herdr
  * @param {Record<string, Partial<import('../public/model/history.js').Place>>} closed
  * @param {readonly import('../server/codex-live.js').LiveThread[]} [threads]
+ * @param {import('../server/herdr-view.js').KnownSessions} [sessions] - none is listed unless told
  */
-async function viewWithHistory(herdr, closed, threads = []) {
+async function viewWithHistory(herdr, closed, threads = [], sessions = sessionsOf()) {
   const folder = tempDir('ccw-workspaces-');
   const kept = Object.fromEntries(Object.entries(closed).map(([session, place]) => [session, { earlierTabs: [], open: false, firstSeen: 1, lastSeen: 2, ...place }]));
   await writeFile(join(folder, 'workspaces.json'), JSON.stringify(kept));
-  return viewOf({ herdr: herdr.run, codexThreads: async () => threads, dir: folder, refreshMs: 60_000, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo' });
+  return viewOf({ herdr: herdr.run, codexThreads: async () => threads, sessions, dir: folder, refreshMs: 60_000, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo' });
 }
 
 /** A session that ran before. */
@@ -999,9 +1032,9 @@ const closed = 'c105ed00-1111-4222-8333-944455556609';
 // it; the page stays on its feed
 test('reopen_Should_OpenSessionInItsWorkspace_InTabNamedAsBefore', async () => {
   const herdr = tabsHerdr();
-  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'checkout fix', folder: 'D:/web' } });
+  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'checkout fix', folder: 'D:/web' } }, [], sessionsOf({ id: closed, cwd: 'D:/elsewhere' }));
 
-  const outcome = await view.reopen(closed, 'D:/elsewhere', 'claude');
+  const outcome = await view.carryOut('reopenSession', { session: closed });
 
   assert.deepEqual({ outcome, changes: herdr.changes }, {
     outcome: { ok: true, target: `#/${closed}` },
@@ -1015,7 +1048,7 @@ test('reopen_Should_NameNewTabAsCopy_When_TabItRanInIsStillOpen', async () => {
   const herdr = tabsHerdr();
   const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'tests', folder: 'D:/web' } });
 
-  await view.reopen(closed, 'D:/web', 'claude');
+  await view.carryOut('reopenSession', { session: closed });
 
   assert.deepEqual(herdr.changes.filter((change) => change.startsWith('tab rename')), ['tab rename w2:t3 tests::1']);
 });
@@ -1024,10 +1057,10 @@ test('reopen_Should_NameNewTabAsCopy_When_TabItRanInIsStillOpen', async () => {
 // session opens where it ran, Codex resuming it
 test('createTab_And_reopen_Should_StartCodexWithItsCommand_AndResumeCodexSession', async () => {
   const herdr = tabsHerdr();
-  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'limits', folder: 'D:/web' } });
+  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'limits', folder: 'D:/web' } }, [], sessionsOf({ id: closed, agent: 'codex' }));
   await view.layout();
 
-  const outcomes = [await view.createTab('w2:t1', 'codex', undefined, undefined), await view.reopen(closed, 'D:/web', 'codex')];
+  const outcomes = [await view.carryOut('createTab', { tab: 'w2:t1', start: 'codex' }), await view.carryOut('reopenSession', { session: closed })];
 
   assert.deepEqual(
     { outcomes, changes: herdr.changes },
@@ -1058,7 +1091,7 @@ test('createTab_Should_ShowCodexStartedThere_ByTheFirstThreadMadeAfterItStarted'
   const sessionOf = async () => (await view.layout()).workspaces.flatMap((workspace) => workspace.tabs.flatMap((tab) => tab.panes)).find((pane) => pane.id === 'w2:p3')?.session;
 
   const before = await sessionOf();
-  await view.createTab('w2:t1', 'codex', undefined, undefined);
+  await view.carryOut('createTab', { tab: 'w2:t1', start: 'codex' });
   const fresh = unwritten(Date.now() + 500, '000000000003');
   threads.push(fresh);
   const after = await sessionOf();
@@ -1091,7 +1124,7 @@ test('duplicateTab_Should_OpenTabInItsFolder_ForkingItsSession', async () => {
     codexCommand: 'codex-yolo',
   });
 
-  const outcomes = [await view.duplicateTab('w2:t1'), await view.duplicateTab('w2:t3'), await view.duplicateTab('w2:t4'), await view.duplicateTab('w2:t2')];
+  const outcomes = [await view.carryOut('duplicateTab', { tab: 'w2:t1' }), await view.carryOut('duplicateTab', { tab: 'w2:t3' }), await view.carryOut('duplicateTab', { tab: 'w2:t4' }), await view.carryOut('duplicateTab', { tab: 'w2:t2' })];
 
   assert.deepEqual(
     { outcomes, changes: herdr.changes.filter((change) => !change.startsWith('tab move')) },
@@ -1123,7 +1156,7 @@ test('duplicateTab_Should_OpenCopyRightAfterItsTab', async () => {
   const view = await tabsView(herdr);
   await view.layout();
 
-  const outcome = await view.duplicateTab('w2:t1');
+  const outcome = await view.carryOut('duplicateTab', { tab: 'w2:t1' });
 
   assert.deepEqual({ outcome, tabs: tabNames(await view.layout()) }, { outcome: { ok: true, target: '#/pane/w2:p3' }, tabs: ['1', '1::1', 'tests'] });
 });
@@ -1142,7 +1175,7 @@ test('duplicateTab_Should_OpenNothing_When_SessionIdIsNoId', async () => {
     codexCommand: 'codex-yolo',
   });
 
-  assert.deepEqual({ outcome: await view.duplicateTab('w2:t1'), changes: herdr.changes }, { outcome: { ok: false, error: 'failed' }, changes: [] });
+  assert.deepEqual({ outcome: await view.carryOut('duplicateTab', { tab: 'w2:t1' }), changes: herdr.changes }, { outcome: { ok: false, error: 'failed' }, changes: [] });
 });
 
 // Its workspace closed meanwhile — or the session never ran in herdr — it gets its workspace again, named as before or
@@ -1150,9 +1183,10 @@ test('duplicateTab_Should_OpenNothing_When_SessionIdIsNoId', async () => {
 test('reopen_Should_OpenWorkspaceAgain_When_ItIsGone', async () => {
   const neverSeen = '0e5e2a10-1111-4222-8333-944455556607';
   const herdr = tabsHerdr();
-  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'billing' } });
+  const sessions = sessionsOf({ id: closed, cwd: 'D:/dev/billing' }, { id: neverSeen, cwd: 'D:/dev/reports' });
+  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'billing' } }, [], sessions);
 
-  const outcomes = [await view.reopen(closed, 'D:/dev/billing', 'claude'), await view.reopen(neverSeen, 'D:/dev/reports', 'claude')];
+  const outcomes = [await view.carryOut('reopenSession', { session: closed }), await view.carryOut('reopenSession', { session: neverSeen })];
 
   assert.deepEqual({ outcomes, changes: herdr.changes }, {
     outcomes: [{ ok: true, target: `#/${closed}` }, { ok: true, target: `#/${neverSeen}` }],
@@ -1175,10 +1209,10 @@ test('createWorkspace_Should_OpenWorkspaceInFolder_And_StartClaudeOnRequest', as
   const folder = tempDir('ccw-new-workspace-');
 
   const outcomes = [
-    await view.createWorkspace('  billing\n api ', folder, 'claude', 'refuse'),
-    await view.createWorkspace('notes', folder, 'shell', 'refuse'),
-    await view.createWorkspace('gone', join(folder, 'missing'), 'shell', 'refuse'),
-    await view.createWorkspace('  ', folder, 'shell', 'refuse'),
+    await view.carryOut('createWorkspace', { label: '  billing\n api ', folder, start: 'claude', create: false }),
+    await view.carryOut('createWorkspace', { label: 'notes', folder, start: 'shell', create: false }),
+    await view.carryOut('createWorkspace', { label: 'gone', folder: join(folder, 'missing'), start: 'shell', create: false }),
+    await view.carryOut('createWorkspace', { label: '  ', folder, start: 'shell', create: false }),
   ];
 
   assert.deepEqual(
@@ -1199,7 +1233,7 @@ test('createWorkspace_Should_MakeFolderThatIsNotThere_WhenAsked', async () => {
   const fresh = join(root, 'agents', 'max');
   await writeFile(join(root, 'notes.txt'), 'x');
 
-  const outcomes = [await view.createWorkspace('max', fresh, 'shell', 'create'), await view.createWorkspace('notes', join(root, 'notes.txt', 'inner'), 'shell', 'create')];
+  const outcomes = [await view.carryOut('createWorkspace', { label: 'max', folder: fresh, start: 'shell', create: true }), await view.carryOut('createWorkspace', { label: 'notes', folder: join(root, 'notes.txt', 'inner'), start: 'shell', create: true })];
 
   assert.deepEqual(
     { outcomes, made: await stat(fresh).then((found) => found.isDirectory(), () => false), changes: herdr.changes },
@@ -1414,8 +1448,8 @@ test('herdrView_Should_TitleAgyPanesByTheirConversations_NotByTheirShells', asyn
     { serverPid: 104, folder: 'D:\\dev\\shop', conversation: filter, print: false, ended: false, startedAt: 4000 },
     { serverPid: 105, folder: 'D:\\dev\\maps', conversation: undefined, print: false, ended: false, startedAt: 5000 },
   ];
-  const listed = [{ id: filter, title: 'Add the price filter' }, { id: running, title: 'Plan the trip to Tbilisi' }];
-  const view = viewOf({ herdr, records: [runningRecord], agyRuns: async () => agy, agyCommand: 'agy', listed: async () => listed });
+  const sessions = sessionsOf({ id: filter, title: 'Add the price filter' }, { id: running, title: 'Plan the trip to Tbilisi' });
+  const view = viewOf({ herdr, records: [runningRecord], agyRuns: async () => agy, agyCommand: 'agy', sessions });
 
   const layout = await view.layout();
   assert.deepEqual(
@@ -1471,11 +1505,11 @@ test('hideWorkspace_Should_HideThatWorkspaceAlone_UntilShownAgain', async () => 
   const folder = tempDir('ccw-hidden-workspaces-');
   const view = workspacesView(folder);
 
-  const outcomes = [await view.hideWorkspace('w2'), await view.hideWorkspace('w9')];
+  const outcomes = [await view.carryOut('hideWorkspace', { workspace: 'w2' }), await view.carryOut('hideWorkspace', { workspace: 'w9' })];
   const hidden = hiddenWorkspaces(await view.layout());
   const again = workspacesView(folder);
   const afterRestart = hiddenWorkspaces(await again.layout());
-  const showing = await again.showWorkspace('w2');
+  const showing = await again.carryOut('showWorkspace', { workspace: 'w2' });
   const shown = hiddenWorkspaces(await again.layout());
 
   assert.deepEqual({ outcomes, hidden, afterRestart, showing, shown }, { outcomes: [{ ok: true }, { ok: false, error: 'failed' }], hidden: ['web'], afterRestart: ['web'], showing: { ok: true }, shown: [] });
@@ -1517,11 +1551,11 @@ test('setTabLamps_Should_TurnThatTabsLampsOff_UntilTurnedOnAgain', async () => {
   const view = startViewer();
   await view.layout();
 
-  const outcomes = [await view.setTabLamps('w2:t1', 'off'), await view.setTabLamps('w2:t9', 'off')];
+  const outcomes = [await view.carryOut('setTabLamps', { tab: 'w2:t1', lamps: 'off' }), await view.carryOut('setTabLamps', { tab: 'w2:t9', lamps: 'off' })];
   const off = unlitTabs(await view.layout());
   const again = startViewer();
   const afterRestart = unlitTabs(await again.layout());
-  const turningOn = await again.setTabLamps('w2:t1', 'on');
+  const turningOn = await again.carryOut('setTabLamps', { tab: 'w2:t1', lamps: 'on' });
   const on = unlitTabs(await again.layout());
 
   assert.deepEqual({ outcomes, off, afterRestart, turningOn, on }, { outcomes: [{ ok: true }, { ok: false, error: 'failed' }], off: ['garden/seeds'], afterRestart: ['garden/seeds'], turningOn: { ok: true }, on: [] });
@@ -1533,8 +1567,8 @@ test('moveTabToWorkspace_Should_KeepTabsLampsAsTheyWere', async () => {
   /** @param {'on' | 'off'} lamps */
   const movedWith = async (lamps) => {
     const view = gardenWithLamps()();
-    await view.setTabLamps('w2:t1', lamps);
-    const moved = await view.moveTabToWorkspace('w2:t1', 'w3');
+    await view.carryOut('setTabLamps', { tab: 'w2:t1', lamps });
+    const moved = await view.carryOut('moveTabToWorkspace', { tab: 'w2:t1', workspace: 'w3' });
     return { moved: moved.ok, unlit: unlitTabs(await view.layout()) };
   };
 
@@ -1558,11 +1592,11 @@ test('A tab goes to another workspace with all its panes, though its lamps canno
     return { ok: true, json: { result: { type: 'pane_moved', move_result: { created_tab: there === 1 ? { tab_id: 'w3:t2' } : null, pane: { pane_id: `w3:p${there}` } } } }, text: '' };
   };
   const view = viewOf({ herdr, dir: folder, refreshMs: 60_000 });
-  await view.setTabLamps('w2:t1', 'off');
+  await view.carryOut('setTabLamps', { tab: 'w2:t1', lamps: 'off' });
   await view.layout();
   lockForReading(t, folder);
 
-  assert.deepEqual(await view.moveTabToWorkspace('w2:t1', 'w3'), { ok: true, panes: [{ from: 'w2:p1', to: 'w3:p1' }, { from: 'w2:p2', to: 'w3:p2' }] });
+  assert.deepEqual(await view.carryOut('moveTabToWorkspace', { tab: 'w2:t1', workspace: 'w3' }), { ok: true, panes: [{ from: 'w2:p1', to: 'w3:p1' }, { from: 'w2:p2', to: 'w3:p2' }] });
 });
 
 /** @param {import('../public/model/herdr.js').HerdrLayout} layout */
@@ -1576,7 +1610,7 @@ test('hidePane_Should_HidePaneUntilItsAgentChangesState', async () => {
   const pane = { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:\trip_plans', agent: 'claude', agent_status: 'done', state_change_seq: 50 };
   const view = hidingView(folder, pane);
 
-  const outcomes = [await view.hidePane('w2:p1'), await view.hidePane('w9:p1')];
+  const outcomes = [await view.carryOut('hidePane', { pane: 'w2:p1' }), await view.carryOut('hidePane', { pane: 'w9:p1' })];
   const hidden = hiddenPanes(await view.layout());
   const afterRestart = hiddenPanes(await hidingView(folder, pane).layout());
   Object.assign(pane, { agent_status: 'working', state_change_seq: 51 });
@@ -1594,9 +1628,9 @@ test('hidePane_Should_HidePaneUntilItsAgentChangesState', async () => {
 test('showHidden_Should_ShowEveryHiddenPaneAgain', async () => {
   const folder = tempDir('ccw-hidden-');
   const view = hidingView(folder, { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:\trip_plans', agent: 'claude', agent_status: 'idle', state_change_seq: 7 });
-  await view.hidePane('w2:p1');
+  await view.carryOut('hidePane', { pane: 'w2:p1' });
 
-  const outcome = await view.showHidden();
+  const outcome = await view.carryOut('showHiddenPanes', {});
 
   assert.deepEqual({ outcome, hidden: hiddenPanes(await view.layout()) }, { outcome: { ok: true }, hidden: [] });
 });
@@ -1607,7 +1641,7 @@ test('hidePane_Should_ShowPaneAgainOnceItsAgentWorks_When_HerdrTellsNoCount', as
   /** @type {FakePane} */
   const pane = { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:\trip_plans', agent: 'claude', agent_status: 'idle' };
   const view = hidingView(folder, pane);
-  await view.hidePane('w2:p1');
+  await view.carryOut('hidePane', { pane: 'w2:p1' });
 
   const idle = hiddenPanes(await view.layout());
   pane.agent_status = 'working';
@@ -1622,7 +1656,7 @@ test('restart_Should_ResumeSessionWithNoVariables_When_RestartedPlainly', async 
   const env = [{ name: 'CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP', value: '1' }];
   const view = viewOf({ herdr: herdr.run, records: [runningRecord], claudeCommand: 'my-claude', restart: { env, shell: 'powershell', endProcess: async () => true } });
 
-  const outcome = await view.restart(running, 'none', 'as-it-ran');
+  const outcome = await view.carryOut('restartSession', { session: running, variables: 'none', launcher: 'as-it-ran' });
 
   assert.deepEqual({ outcome, typed: herdr.changes.filter((change) => change.startsWith('pane send-text')) }, { outcome: { ok: true }, typed: [`pane send-text w2:p1 my-claude --resume ${running}`] });
 });
@@ -1652,9 +1686,9 @@ test('restart_Should_ResumeSessionInLauncherAsked_AndKeepItThere_BeforeAndAfterI
     const throughGpt = async () => (await view.history())[running]?.claudeGpt === true;
 
     const ranThroughGpt = await throughGpt();
-    await view.restart(running, 'none', launcher);
+    await view.carryOut('restartSession', { session: running, variables: 'none', launcher });
     const atOnce = await throughGpt();
-    await view.restart(running, 'none', 'as-it-ran');
+    await view.carryOut('restartSession', { session: running, variables: 'none', launcher: 'as-it-ran' });
     answer = { model: after, at: Date.now() + 60_000 };
     const answered = await throughGpt();
     answer = { model: before, at: Date.now() + 120_000 };
@@ -1675,7 +1709,7 @@ test('restart_Should_LeaveSessionRunning_When_ViewerCannotStartItThroughGpt', as
   const ended = [];
   const view = viewOf({ herdr: herdr.run, records: [runningRecord], claudeCommand: 'claude-normal', claudeModelOf: async () => ({ model: 'gpt-6-sol', at: 1 }), restart: { env: [], shell: 'posix', endProcess: async (pid) => (ended.push(pid), true) } });
 
-  const outcomes = [await view.restart(running, 'none', 'claude-gpt'), await view.restart(running, 'none', 'as-it-ran')];
+  const outcomes = [await view.carryOut('restartSession', { session: running, variables: 'none', launcher: 'claude-gpt' }), await view.carryOut('restartSession', { session: running, variables: 'none', launcher: 'as-it-ran' })];
 
   assert.deepEqual({ outcomes, ended, typed: herdr.changes }, { outcomes: [{ ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [], typed: [] });
 });
@@ -1724,7 +1758,7 @@ test('restart_Should_EndCodexAlone_ByItsProgramsName', async () => {
   const twoRunning = { ok: /** @type {const} */ (true), json: { result: { process_info: { shell_pid: 7, foreground_processes: [{ pid: 101 }, { pid: 102 }] } } }, text: '' };
   const beside = runningTab({ pane: { agent: 'codex' }, herdr: (run) => async (args) => (args[1] === 'process-info' ? twoRunning : run(args)) }, deps);
 
-  const outcomes = [await alone.view.restart(codexThread.id, 'given', 'as-it-ran'), await beside.view.restart(codexThread.id, 'given', 'as-it-ran')];
+  const outcomes = [await alone.view.carryOut('restartSession', { session: codexThread.id, variables: 'given', launcher: 'as-it-ran' }), await beside.view.carryOut('restartSession', { session: codexThread.id, variables: 'given', launcher: 'as-it-ran' })];
 
   assert.deepEqual(
     { outcomes, ended: [alone.ended, beside.ended], typed: [alone.typed(), beside.typed()] },
@@ -1737,7 +1771,7 @@ test('A side conversation is not quit or restarted by itself, nor is its thread 
   const side = { ...codexThread, id: '01a13634-c4d9-7a00-8b57-13f9e1d02b11', side: codexThread.id };
   const { view, ended, typed } = runningTab({ pane: { agent: 'codex' } }, { codexThreads: async () => [codexThread, side] });
 
-  const outcomes = [await view.exit(side.id), await view.restart(side.id, 'none', 'as-it-ran')];
+  const outcomes = [await view.carryOut('exitSession', { session: side.id }), await view.carryOut('restartSession', { session: side.id, variables: 'none', launcher: 'as-it-ran' })];
 
   assert.deepEqual({ outcomes, ended, typed: typed() }, { outcomes: [{ ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [], typed: [] });
 });
@@ -1753,7 +1787,7 @@ test('restart_Should_WaitForTheShell_AfterCodexIsGone', async () => {
     { codexThreads: async () => [codexThread] },
   );
 
-  assert.deepEqual([await view.restart(codexThread.id, 'none', 'as-it-ran'), typed()], [{ ok: true }, [`pane send-text w2:p1 codex resume ${codexThread.id}`]]);
+  assert.deepEqual([await view.carryOut('restartSession', { session: codexThread.id, variables: 'none', launcher: 'as-it-ran' }), typed()], [{ ok: true }, [`pane send-text w2:p1 codex resume ${codexThread.id}`]]);
 });
 
 // A session's id is typed into a shell: one that is no id — a record nobody but Claude Code should write — is not, nor is the
@@ -1763,7 +1797,7 @@ test('restart_Should_TypeNoIdThatIsNone_AndTellKeysRefused', async () => {
   const odd = runningTab({}, { readRecords: async () => [{ ...runningRecord, sessionId: strange }] });
   const refused = runningTab({ herdr: (run) => async (args) => (args[1]?.startsWith('send-') ? { ok: false, error: 'pane_not_found', missing: false } : run(args)) });
 
-  const outcomes = [await odd.view.restart(strange, 'given', 'as-it-ran'), await refused.view.restart(running, 'given', 'as-it-ran')];
+  const outcomes = [await odd.view.carryOut('restartSession', { session: strange, variables: 'given', launcher: 'as-it-ran' }), await refused.view.carryOut('restartSession', { session: running, variables: 'given', launcher: 'as-it-ran' })];
 
   assert.deepEqual({ outcomes, ended: odd.ended, typed: odd.typed() }, { outcomes: [{ ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [], typed: [] });
 });
@@ -1774,7 +1808,7 @@ test('exit_Should_BeSeenAtTheNextLook', async () => {
   const session = async () => (await view.layout()).workspaces[0]?.tabs[0]?.panes[0]?.session;
   const before = await session();
 
-  await view.exit(running);
+  await view.carryOut('exitSession', { session: running });
   panes.splice(0, 1);
 
   assert.deepEqual([before, await session()], [running, undefined]);
@@ -1785,7 +1819,7 @@ test('exit_Should_BeSeenAtTheNextLook', async () => {
 test('restart_Should_StartTheSessionOnce_When_AskedTwiceAtOnce', async () => {
   const { view, typed } = runningTab({}, { claudeGptCommand: 'claude-via-gpt' });
 
-  const outcomes = await Promise.all([view.restart(running, 'given', 'as-it-ran'), view.restart(running, 'given', 'as-it-ran'), view.restart(running, 'given', 'claude-gpt')]);
+  const outcomes = await Promise.all([view.carryOut('restartSession', { session: running, variables: 'given', launcher: 'as-it-ran' }), view.carryOut('restartSession', { session: running, variables: 'given', launcher: 'as-it-ran' }), view.carryOut('restartSession', { session: running, variables: 'given', launcher: 'claude-gpt' })]);
 
   assert.deepEqual({ outcomes, typed: typed() }, { outcomes: [{ ok: true }, { ok: true }, { ok: false, error: 'failed' }], typed: [`pane send-text w2:p1 claude --resume ${running}`] });
 });
@@ -1793,9 +1827,9 @@ test('restart_Should_StartTheSessionOnce_When_AskedTwiceAtOnce', async () => {
 // Claude Code shows in herdr some seconds after its tab is opened, and the page has its button back before: pressed again, it
 // opens the session once. Nor is the session restarted meanwhile: the command would be typed into it
 test('reopen_Should_OpenTheSessionOnce_When_AskedAgainBeforeItShows', async () => {
-  const { view, typed, changes } = runningTab({}, { readRecords: async () => [] });
+  const { view, typed, changes } = runningTab({}, { readRecords: async () => [], sessions: sessionsOf({ id: running }) });
 
-  const outcomes = [await view.reopen(running, 'D:/shop', 'claude'), await view.reopen(running, 'D:/shop', 'claude'), await view.restart(running, 'none', 'as-it-ran')];
+  const outcomes = [await view.carryOut('reopenSession', { session: running }), await view.carryOut('reopenSession', { session: running }), await view.carryOut('restartSession', { session: running, variables: 'none', launcher: 'as-it-ran' })];
 
   assert.deepEqual(
     { outcomes, opened: changes.filter((one) => one.startsWith('workspace create')).length, typed: typed() },
@@ -1806,19 +1840,19 @@ test('reopen_Should_OpenTheSessionOnce_When_AskedAgainBeforeItShows', async () =
 // The page may have a session closed that runs by now: in a herdr tab it is there to go to; elsewhere it is let be, for two
 // processes on one conversation each write it their own way
 test('reopen_Should_StartNothing_When_TheSessionRuns', async () => {
-  const inTab = runningTab();
-  const elsewhere = runningTab({ pane: { agent: undefined, pid: 7 } });
+  const sessions = sessionsOf({ id: running });
+  const inTab = runningTab({}, { sessions });
+  const elsewhere = runningTab({ pane: { agent: undefined, pid: 7 } }, { sessions });
 
-  const outcomes = [await inTab.view.reopen(running, 'D:/shop', 'claude'), await elsewhere.view.reopen(running, 'D:/shop', 'claude')];
+  const outcomes = [await inTab.view.carryOut('reopenSession', { session: running }), await elsewhere.view.carryOut('reopenSession', { session: running })];
 
   assert.deepEqual({ outcomes, changes: [...inTab.changes, ...elsewhere.changes] }, { outcomes: [{ ok: true, target: `#/${running}` }, { ok: false, error: 'failed' }], changes: [] });
 });
 
 test('continueTab_Should_ResumeTheSessionOnce_When_AskedTwiceAtOnce', async () => {
-  const { view, typed } = runningTab({ pane: { agent: undefined, pid: 7 } }, { readRecords: async () => [] });
-  const sessions = [{ id: running, agent: /** @type {const} */ ('claude'), cwd: 'D:/shop', kind: /** @type {const} */ ('interactive'), modifiedAt: 1 }];
+  const { view, typed } = runningTab({ pane: { agent: undefined, pid: 7 } }, { readRecords: async () => [], sessions: sessionsOf({ id: running }) });
 
-  const outcomes = await Promise.all([view.continueTab('w2:t1', sessions), view.continueTab('w2:t1', sessions)]);
+  const outcomes = await Promise.all([view.carryOut('continueTab', { tab: 'w2:t1' }), view.carryOut('continueTab', { tab: 'w2:t1' })]);
 
   assert.deepEqual({ outcomes, typed: typed() }, { outcomes: [{ ok: true }, { ok: true }], typed: [`pane send-text w2:p1 claude --resume ${running}`] });
 });
@@ -1837,7 +1871,7 @@ for (const { what, pane, deps, line } of [
     const restarted = runningTab({ pane }, deps);
     const copied = runningTab({ pane }, deps);
 
-    const outcomes = [await restarted.view.restart(session, 'none', 'as-it-ran'), await copied.view.duplicateTab('w2:t1')];
+    const outcomes = [await restarted.view.carryOut('restartSession', { session, variables: 'none', launcher: 'as-it-ran' }), await copied.view.carryOut('duplicateTab', { tab: 'w2:t1' })];
 
     assert.deepEqual({ outcomes, typed: [restarted.typed(), copied.typed()] }, { outcomes: [{ ok: true }, { ok: true, target: '#/pane/w2:p3' }], typed: [[`pane send-text w2:p1 ${line}`], [`pane send-text w2:p3 ${line}`]] });
   });
@@ -1847,7 +1881,7 @@ for (const { what, pane, deps, line } of [
 test('restart_Should_QuoteAModelsName_ForTheShell', async () => {
   const { view, typed } = runningTab({}, { claudeGptCommand: 'claude-via-gpt', claudeModelOf: async () => ({ model: 'gpt-6-sol[1m]', at: 1 }) });
 
-  await view.restart(running, 'given', 'as-it-ran');
+  await view.carryOut('restartSession', { session: running, variables: 'given', launcher: 'as-it-ran' });
 
   assert.deepEqual(typed(), [`pane send-text w2:p1 claude-via-gpt --resume ${running} --model 'gpt-6-sol[1m]'`]);
 });
@@ -1855,11 +1889,11 @@ test('restart_Should_QuoteAModelsName_ForTheShell', async () => {
 // What cannot be started — Claude Code through GPT by a viewer with no command for that — opens no tab or workspace either:
 // an empty one would be left behind
 test('A tab or workspace is not opened for an agent the viewer cannot start', async () => {
-  const { view, changes } = runningTab({}, { claudeModelOf: async () => ({ model: 'gpt-6-sol', at: 1 }) });
+  const { view, changes } = runningTab({}, { claudeModelOf: async () => ({ model: 'gpt-6-sol', at: 1 }), sessions: sessionsOf({ id: closed }) });
   await view.layout();
   const folder = join(tempDir('ccw-none-'), 'new');
 
-  const outcomes = [await view.createTab('w2:t1', 'claude-gpt', undefined, undefined), await view.duplicateTab('w2:t1'), await view.createWorkspace('garden', folder, 'claude-gpt', 'create'), await view.reopen(closed, 'D:/shop', 'claude')];
+  const outcomes = [await view.carryOut('createTab', { tab: 'w2:t1', start: 'claude-gpt' }), await view.carryOut('duplicateTab', { tab: 'w2:t1' }), await view.carryOut('createWorkspace', { label: 'garden', folder, start: 'claude-gpt', create: true }), await view.carryOut('reopenSession', { session: closed })];
 
   assert.deepEqual({ outcomes, changes, folderMade: existsSync(folder) }, { outcomes: outcomes.map(() => ({ ok: false, error: 'failed' })), changes: [], folderMade: false });
 });
@@ -1875,7 +1909,7 @@ test('layout_Should_KeepSessionOfClaude_When_ItsPaneHasANewId', async () => {
   const tabs = (await view.layout()).workspaces[0]?.tabs ?? [];
 
   assert.deepEqual(
-    { sessions: tabs.map((tab) => tab.panes.map((pane) => [pane.id, pane.session])), exited: await view.exit(running), ended },
+    { sessions: tabs.map((tab) => tab.panes.map((pane) => [pane.id, pane.session])), exited: await view.carryOut('exitSession', { session: running }), ended },
     { sessions: [[['w3:p9', running]], [['w2:p1', undefined]]], exited: { ok: true }, ended: ['101'] },
   );
 });
@@ -1898,23 +1932,27 @@ test('continueTab_Should_ResumeTabsLatestConversationInItsShell_NeverOverWhatRun
   await writeFile(join(folder, 'workspaces.json'), JSON.stringify({ [checkout]: ran('checkout'), [mail]: ran('mail', { claudeGpt: true }), [limits]: ran('limits'), [deploy]: ran('deploy'), [editor]: ran('editor') }));
   // the deploy tab's conversation runs now in a terminal of its own
   const records = [{ pid: 900, sessionId: deploy, kind: 'interactive', status: 'idle', updatedAt: 1 }];
+  const inWeb = { cwd: 'D:\\web' };
   const view = viewOf({
     herdr: herdr.run,
     readRecords: async () => records,
     codexThreads: async () => [{ id: limits, cwd: 'D:/web', name: undefined, activeAt: 1 }],
+    sessions: sessionsOf(
+      { id: limits, ...inWeb, agent: 'codex', modifiedAt: 20 },
+      { id: notesEarlier, ...inWeb, modifiedAt: 5 },
+      { id: notesLatest, ...inWeb, modifiedAt: 9 },
+      { id: shop, cwd: 'D:\\shop', modifiedAt: 30 },
+    ),
     dir: folder,
     refreshMs: 60_000,
     claudeCommand: 'claude-fast',
     claudeGptCommand: 'claude-via-gpt',
     codexCommand: 'codex-yolo',
   });
-  /** @param {string} id @param {Partial<import('../server/sessions.js').SessionInfo>} [more] */
-  const listed = (id, more = {}) => ({ id, agent: /** @type {import('../server/sessions.js').Agent} */ ('claude'), cwd: 'D:\\web', kind: /** @type {import('../server/sessions.js').SessionKind} */ ('interactive'), modifiedAt: 1, ...more });
-  const sessions = [listed(limits, { agent: 'codex', modifiedAt: 20 }), listed(notesEarlier, { modifiedAt: 5 }), listed(notesLatest, { modifiedAt: 9 }), listed(shop, { cwd: 'D:\\shop', modifiedAt: 30 })];
 
-  /** @type {import('../public/model/herdr.js').TabChange[]} */
+  /** @type {import('../public/model/herdr-commands.js').Done[]} */
   const outcomes = [];
-  for (let at = 1; at <= names.length; at++) outcomes.push(await view.continueTab(`w2:t${at}`, sessions));
+  for (let at = 1; at <= names.length; at++) outcomes.push(await view.carryOut('continueTab', { tab: `w2:t${at}` }));
 
   assert.deepEqual({ outcomes, typed: herdr.changes.filter((change) => change.startsWith('pane send-text')) }, {
     outcomes: [{ ok: true }, { ok: true }, { ok: true }, { ok: true }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }],
@@ -1937,13 +1975,13 @@ test('continueTab_Should_ResumeAgysConversationInAgy_UnlessAgyHoldsItNow', async
   const view = viewOf({
     herdr: herdr.run,
     agyRuns: async () => [{ serverPid: 51520, folder: 'D:\\shop', conversation: search, print: true, ended: false, startedAt: 1000 }],
+    sessions: sessionsOf({ id: filters, agent: 'agy' }, { id: search, agent: 'agy' }),
     dir: folder,
     refreshMs: 60_000,
     agyCommand: 'agy',
   });
-  const listed = (/** @type {string} */ id) => ({ id, agent: /** @type {import('../server/sessions.js').Agent} */ ('agy'), cwd: 'D:\\shop', kind: /** @type {import('../server/sessions.js').SessionKind} */ ('interactive'), modifiedAt: 1 });
 
-  const outcomes = [await view.continueTab('w2:t1', [listed(filters), listed(search)]), await view.continueTab('w2:t2', [listed(filters), listed(search)])];
+  const outcomes = [await view.carryOut('continueTab', { tab: 'w2:t1' }), await view.carryOut('continueTab', { tab: 'w2:t2' })];
 
   assert.deepEqual({ outcomes, typed: herdr.changes.filter((change) => change.startsWith('pane send-text')) }, { outcomes: [{ ok: true }, { ok: false, error: 'failed' }], typed: [`pane send-text w2:p1 agy --conversation ${filters}`] });
 });
@@ -1974,7 +2012,7 @@ test('exit_Should_EndWhatRunsOverTabsShell_ForClaudeAndCodex_LeavingTheShell', a
     restart: { env: [], shell: 'posix', endProcess: async (pid, program) => (ended.push(program === undefined ? pid : `${pid} ${program}`), true) },
   });
 
-  const outcomes = [await view.exit(running), await view.exit(thread), await view.exit(unknownShell), await view.exit('9a1c2a10-1111-4222-8333-000000000999')];
+  const outcomes = [await view.carryOut('exitSession', { session: running }), await view.carryOut('exitSession', { session: thread }), await view.carryOut('exitSession', { session: unknownShell }), await view.carryOut('exitSession', { session: '9a1c2a10-1111-4222-8333-000000000999' })];
 
   assert.deepEqual({ outcomes, ended }, { outcomes: [{ ok: true }, { ok: true }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [101, '201 codex'] });
 });
@@ -2025,18 +2063,18 @@ test('restart_Should_EndAgyOverItsShell_AndResumeConversationOrStartFreshInItsTa
   // cached view & agyProcessesTold before restart: once restarted with a new process, the next layout sees it
   const cached = viewer({ refreshMs: 60_000 });
   await cached.layout();
-  const resumed = await cached.restart(filters, 'none', 'as-it-ran');
+  const resumed = await cached.carryOut('restartSession', { session: filters, variables: 'none', launcher: 'as-it-ran' });
   filtersPane.pid = 51599;
   await cached.layout();
   const vouchedAfterRestart = vouched.includes(51599);
   filtersRun.serverPid = 51599;
 
-  const fresh = await viewer().restart(freshId, 'given', 'as-it-ran');
+  const fresh = await viewer().carryOut('restartSession', { session: freshId, variables: 'given', launcher: 'as-it-ran' });
   const refused = [
-    await viewer({ hasAgy: false }).restart(filters, 'none', 'as-it-ran'),
-    await viewer().restart(filters, 'none', 'claude-gpt'),
-    await viewer().restart(unknownShell, 'none', 'as-it-ran'),
-    await viewer({ ends: false }).restart(filters, 'none', 'as-it-ran'),
+    await viewer({ hasAgy: false }).carryOut('restartSession', { session: filters, variables: 'none', launcher: 'as-it-ran' }),
+    await viewer().carryOut('restartSession', { session: filters, variables: 'none', launcher: 'claude-gpt' }),
+    await viewer().carryOut('restartSession', { session: unknownShell, variables: 'none', launcher: 'as-it-ran' }),
+    await viewer({ ends: false }).carryOut('restartSession', { session: filters, variables: 'none', launcher: 'as-it-ran' }),
   ];
 
   assert.deepEqual(
@@ -2165,16 +2203,16 @@ test('Restart resumes only the selected Codex thread in its own pane after the p
       return ends;
     } },
   });
-  assert.equal((await view.restart(thread, 'none', 'claude-gpt')).ok, false);
-  assert.equal((await view.restart(thread, 'none', 'as-it-ran')).ok, false);
+  assert.equal((await view.carryOut('restartSession', { session: thread, variables: 'none', launcher: 'claude-gpt' })).ok, false);
+  assert.equal((await view.carryOut('restartSession', { session: thread, variables: 'none', launcher: 'as-it-ran' })).ok, false);
   assert.deepEqual(herdr.changes, []);
   ends = true;
   foreground = 302;
-  assert.equal((await view.restart(thread, 'none', 'as-it-ran')).ok, false);
+  assert.equal((await view.carryOut('restartSession', { session: thread, variables: 'none', launcher: 'as-it-ran' })).ok, false);
   assert.deepEqual(herdr.changes, []);
   pane.pid = 201;
   foreground = pane.shell_pid;
-  assert.deepEqual(await view.restart(thread, 'none', 'as-it-ran'), { ok: true });
+  assert.deepEqual(await view.carryOut('restartSession', { session: thread, variables: 'none', launcher: 'as-it-ran' }), { ok: true });
   assert.deepEqual(ended, [201, 201, 201]);
   assert.deepEqual(herdr.changes, [`pane send-text w2:p2 my-codex resume ${thread}`, 'pane send-keys w2:p2 enter']);
 });

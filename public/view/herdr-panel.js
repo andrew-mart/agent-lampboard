@@ -31,7 +31,7 @@ import { labelWithIcon, splitTabIcon, tabIcons, workspaceIcons } from '../model/
 
 /**
  * What a new tab can start with, drawn: a terminal by its icon, the agents by their own marks — as in the usage rows.
- * @param {import('../model/herdr.js').TabStart} start
+ * @param {import('../model/herdr-commands.js').TabStart} start
  * @returns {Element}
  */
 function startMark(start) {
@@ -419,7 +419,7 @@ function link(target, className, children) {
 
 /**
  * Where a tab dragged off its list may be let go: on another workspace's row in the sidebar — not on its own.
- * @param {{ elementAt: (x: number, y: number) => Element | undefined, layout: () => import('../model/herdr.js').HerdrLayout | undefined, moveToWorkspace: (tabId: string, workspaceId: string) => Promise<import('../model/herdr.js').TabChange>, done: () => void }} parts
+ * @param {{ elementAt: (x: number, y: number) => Element | undefined, layout: () => import('../model/herdr.js').HerdrLayout | undefined, moveToWorkspace: (tabId: string, workspaceId: string) => Promise<import('../model/herdr-commands.js').Done>, done: () => void }} parts
  *   — elementAt: what the page shows at a point; layout: herdr's, as drawn last; moveToWorkspace: resolves once the page
  *   shows the change; done: the list drawn again once it is over
  * @returns {import('./drag-order.js').Onto}
@@ -439,8 +439,8 @@ function ontoOtherWorkspace({ elementAt, layout, moveToWorkspace, done }) {
 }
 
 /**
- * @typedef {import('../model/herdr.js').TabChange} TabChange
- * @typedef {{ createWorkspace: (label: string, folder: string, start: import('../model/herdr.js').TabStart, missing: import('../model/herdr.js').MissingFolder) => Promise<import('../model/herdr.js').NewWorkspace>, open: (target: string) => void, folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, closeWorkspace: (workspaceId: string) => Promise<TabChange>, hideWorkspace: (workspaceId: string) => Promise<TabChange>, showWorkspace: (workspaceId: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, renameTab: (tabId: string, label: string) => Promise<TabChange>, closeTab: (tabId: string) => Promise<TabChange>, hidePane: (paneId: string) => Promise<TabChange>, showHidden: () => Promise<TabChange>, keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, sessionOrder: { value: () => import('../model/herdr.js').SessionOrder, choose: (order: import('../model/herdr.js').SessionOrder) => void }, groupsShown: { value: () => import('../model/group-filter.js').GroupsShown, choose: (shown: import('../model/group-filter.js').GroupsShown) => void }, recentIcons: () => readonly string[], recentTabs: () => readonly import('../model/herdr.js').Opened[], moveToWorkspace: (tabId: string, workspaceId: string) => Promise<TabChange>, moveWorkspace: (workspaceId: string, place: number) => Promise<TabChange>, groupWorkspace: (workspaceId: string, group: string | undefined) => Promise<TabChange>, renameGroup: (name: string, to: string) => Promise<TabChange>, moveGroup: (name: string, before: string | undefined) => Promise<TabChange>, elementAt: (x: number, y: number) => Element | undefined }} SidebarActions
+ * @typedef {import('../model/herdr-commands.js').Done} TabChange
+ * @typedef {{ createWorkspace: (label: string, folder: string, start: import('../model/herdr-commands.js').TabStart, missing: 'refuse' | 'create') => Promise<import('../model/herdr-commands.js').NewWorkspace>, open: (target: string) => void, folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, closeWorkspace: (workspaceId: string) => Promise<TabChange>, hideWorkspace: (workspaceId: string) => Promise<TabChange>, showWorkspace: (workspaceId: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, renameTab: (tabId: string, label: string) => Promise<TabChange>, closeTab: (tabId: string) => Promise<TabChange>, hidePane: (paneId: string) => Promise<TabChange>, showHidden: () => Promise<TabChange>, keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, sessionOrder: { value: () => import('../model/herdr.js').SessionOrder, choose: (order: import('../model/herdr.js').SessionOrder) => void }, groupsShown: { value: () => import('../model/group-filter.js').GroupsShown, choose: (shown: import('../model/group-filter.js').GroupsShown) => void }, recentIcons: () => readonly string[], recentTabs: () => readonly import('../model/herdr.js').Opened[], moveToWorkspace: (tabId: string, workspaceId: string) => Promise<TabChange>, moveWorkspace: (workspaceId: string, place: number) => Promise<TabChange>, groupWorkspace: (workspaceId: string, group: string | undefined) => Promise<TabChange>, renameGroup: (name: string, to: string) => Promise<TabChange>, moveGroup: (name: string, before: string | undefined) => Promise<TabChange>, elementAt: (x: number, y: number) => Element | undefined }} SidebarActions
  *   — createWorkspace, and the renames and closings, resolve once the page shows the change; open goes to a page address;
  *   folders: the folders to offer for a new workspace — typed before, where sessions ran; foldersThere: which of them
  *   are folders on the viewer's computer, as asked — none: it could not tell; foldersOnDisk: those on the
@@ -975,7 +975,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     // a folder that is not there: offered to be made, the workspace opened there as it was asked for
     const create = h('button', { className: 'herdr-new-create', text: 'Create the folder', attrs: { type: 'button', hidden: '' } });
     /** What was to start in the workspace refused for its folder: the same starts once the folder is made. */
-    /** @type {import('../model/herdr.js').TabStart} */
+    /** @type {import('../model/herdr-commands.js').TabStart} */
     let refusedStart = 'shell';
     const choices = offerFolders({
       folders,
@@ -989,7 +989,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
       },
     });
     let sending = false;
-    /** @param {import('../model/herdr.js').TabStart} start @param {import('../model/herdr.js').MissingFolder} missing */
+    /** @param {import('../model/herdr-commands.js').TabStart} start @param {'refuse' | 'create'} missing */
     const submit = async (start, missing) => {
       if (sending) return;
       sending = true;
@@ -1014,7 +1014,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
     create.addEventListener('click', () => void submit(refusedStart, 'create'));
     // what to start there, and Cancel: icons named on hover, as in a new tab's choices — they fit on one line in a
     // narrow sidebar
-    /** @param {string} className @param {string} label @param {import('../model/herdr.js').TabStart} start */
+    /** @param {string} className @param {string} label @param {import('../model/herdr-commands.js').TabStart} start */
     const choice = (className, label, start) => {
       const button = drawnButton(className, startMark(start), label);
       button.addEventListener('click', () => void submit(start, 'refuse'));
@@ -1197,7 +1197,7 @@ export function createHerdrSidebar(element, { createWorkspace, open, folders, fo
 }
 
 /**
- * @typedef {{ keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, rename: (tabId: string, label: string) => Promise<import('../model/herdr.js').TabChange>, close: (tabId: string) => Promise<import('../model/herdr.js').TabChange>, setLamps: (tabId: string, lamps: 'on' | 'off') => Promise<import('../model/herdr.js').TabChange>, move: (tabId: string, place: number) => Promise<import('../model/herdr.js').TabChange>, open: (target: string) => void, create: (besideTab: string, start: import('../model/herdr.js').TabStart, label: string | undefined, folder: string | undefined) => Promise<import('../model/herdr.js').NewTab>, duplicate: (tabId: string) => Promise<import('../model/herdr.js').NewTab>, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, corner: HTMLElement, recentIcons: () => readonly string[], moveToWorkspace: (tabId: string, workspaceId: string) => Promise<TabChange>, elementAt: (x: number, y: number) => Element | undefined, folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator }} TabActions
+ * @typedef {{ keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, rename: (tabId: string, label: string) => Promise<import('../model/herdr-commands.js').Done>, close: (tabId: string) => Promise<import('../model/herdr-commands.js').Done>, setLamps: (tabId: string, lamps: 'on' | 'off') => Promise<import('../model/herdr-commands.js').Done>, move: (tabId: string, place: number) => Promise<import('../model/herdr-commands.js').Done>, open: (target: string) => void, create: (besideTab: string, start: import('../model/herdr-commands.js').TabStart, label: string | undefined, folder: string | undefined) => Promise<import('../model/herdr-commands.js').NewTab>, duplicate: (tabId: string) => Promise<import('../model/herdr-commands.js').NewTab>, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, corner: HTMLElement, recentIcons: () => readonly string[], moveToWorkspace: (tabId: string, workspaceId: string) => Promise<TabChange>, elementAt: (x: number, y: number) => Element | undefined, folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator }} TabActions
  *   — keptLit: whether an agent is kept lit to come back to now; keepLit: it marked so, or its mark taken off
  *   (model/lamps.js); rename, close, setLamps, move, create and duplicate resolve once the page shows the change;
  *   setLamps: all the tab's lamps turned off, or on again; move: to a place between the tabs as they stand, 0 before the first; duplicate: a copy of the tab, the session in it forked;
@@ -1579,7 +1579,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
       for (const button of choices.querySelectorAll('button')) button.disabled = isSending;
       openPopup({ closesOn: isSending ? 'escape' : 'click', onClose: redraw });
     };
-    /** @param {import('../model/herdr.js').TabStart} start */
+    /** @param {import('../model/herdr-commands.js').TabStart} start */
     const add = (start) => {
       // herdr is opening one already
       if (cancel.disabled) return;
@@ -1601,7 +1601,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
         message.textContent = outcome.error === 'no-folder' ? `No folder ${asked ?? ''}` : 'herdr did not open a tab.';
       });
     };
-    /** @param {import('../model/herdr.js').TabStart} start @param {string} text @param {string} className */
+    /** @param {import('../model/herdr-commands.js').TabStart} start @param {string} text @param {string} className */
     const choice = (start, text, className) => {
       const made = drawnButton(className, startMark(start), text);
       made.addEventListener('click', () => add(start));

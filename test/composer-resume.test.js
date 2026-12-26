@@ -18,7 +18,7 @@ test('composer_Should_OfferToOpenSessionAgain_InPlaceOfBox_WhenItIsNotRunning', 
     matchMedia: () => ({ matches: false }),
     fetch: async (/** @type {string} */ path) => {
       asked.push(path);
-      const body = path === '/api/history/reopen' ? { ok: true, target: `#/${sessionId}` } : { state: 'offline' };
+      const body = path === '/api/herdr/reopenSession' ? { ok: true, target: `#/${sessionId}` } : { state: 'offline' };
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
@@ -34,9 +34,9 @@ test('composer_Should_OfferToOpenSessionAgain_InPlaceOfBox_WhenItIsNotRunning', 
   await new Promise((resolve) => setTimeout(resolve, 20));
   composer.dispose();
 
-  assert.deepEqual({ shown, reopened: asked.filter((path) => path === '/api/history/reopen') }, {
+  assert.deepEqual({ shown, reopened: asked.filter((path) => path === '/api/herdr/reopenSession') }, {
     shown: { box: false, card: true, where: 'trip_plans · route planner' },
-    reopened: ['/api/history/reopen'],
+    reopened: ['/api/herdr/reopenSession'],
   });
 });
 

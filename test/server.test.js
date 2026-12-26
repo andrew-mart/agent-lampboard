@@ -13,6 +13,7 @@ import {execFileSync} from 'node:child_process';
 import { agyHome } from '../test-support/agy-home.js';
 import { gitRepo } from '../test-support/git-repo.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
+import { readReply } from '../public/model/herdr-commands.js';
 import { isRecord } from '../public/model/narrow.js';
 import { palettes } from '../public/model/palettes.js';
 import { startServer } from '../server/app.js';
@@ -196,10 +197,10 @@ async function withServer(t, { power, connectVoice, takenBack, refused, palette 
   await writeFile(file, promptLine('u1', 'First question'));
   const { composer, calls } = fakeComposer(takenBack, refused);
   // herdr puts every listed session into the workspace "web", whose one tab runs the session
-  // tabs renamed and closed are recorded
-  /** @type {string[][]} */
-  const tabChanges = [];
-  /** @type {Pick<ReturnType<typeof import('../server/herdr-view.js').createHerdrView>, 'workspacesOf' | 'forkedFrom' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'groupWorkspace' | 'renameGroup' | 'moveGroup' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} */
+  // its commands are recorded, and each done
+  /** @type {[name: string, parts: object][]} */
+  const carriedOut = [];
+  /** @type {import('../server/app.js').HerdrView} */
   const herdrView = {
     forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
     workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
@@ -210,101 +211,9 @@ async function withServer(t, { power, connectVoice, takenBack, refused, palette 
       ],
     }),
     history: async () => ({ [sessionId]: closedPlace }),
-    reopen: async (session, cwd, agent) => {
-      tabChanges.push(['reopen', session, String(cwd), agent]);
-      return { ok: true, target: `#/${session}` };
-    },
-    renameTab: async (tab, label) => {
-      tabChanges.push(['rename', tab, label]);
-      return { ok: true };
-    },
-    closeTab: async (tab) => {
-      tabChanges.push(['close', tab]);
-      return { ok: true };
-    },
-    focusTab: async (tab) => {
-      tabChanges.push(['focus', tab]);
-      return { ok: true };
-    },
-    restart: async (session, variables, launcher) => {
-      tabChanges.push(['restart', session, variables, launcher]);
-      return { ok: true };
-    },
-    exit: async (session) => {
-      tabChanges.push(['exit', session]);
-      return { ok: true };
-    },
-    moveTab: async (tab, place) => {
-      tabChanges.push(['move', tab, String(place)]);
-      return { ok: true };
-    },
-    groupWorkspace: async (workspace, group) => {
-      tabChanges.push(['group', workspace, group ?? 'none']);
-      return { ok: true };
-    },
-    renameGroup: async (group, name) => {
-      tabChanges.push(['rename group', group, name]);
-      return { ok: true };
-    },
-    moveGroup: async (group, before) => {
-      tabChanges.push(['move group', group, before ?? 'none']);
-      return { ok: true };
-    },
-    moveWorkspace: async (workspace, place) => {
-      tabChanges.push(['move workspace', workspace, String(place)]);
-      return { ok: true };
-    },
-    moveTabToWorkspace: async (tab, workspace) => {
-      tabChanges.push(['move to workspace', tab, workspace]);
-      return { ok: true, panes: [{ from: 'w1:p1', to: 'w3:p2' }] };
-    },
-    setWorkspaceIcon: async (workspace, icon) => {
-      tabChanges.push(['icon', workspace, icon ?? 'none']);
-      return { ok: true };
-    },
-    hidePane: async (pane) => {
-      tabChanges.push(['hide', pane]);
-      return { ok: true };
-    },
-    showHidden: async () => {
-      tabChanges.push(['show hidden']);
-      return { ok: true };
-    },
-    renameWorkspace: async (workspace, label) => {
-      tabChanges.push(['rename workspace', workspace, label]);
-      return { ok: true };
-    },
-    closeWorkspace: async (workspace) => {
-      tabChanges.push(['close workspace', workspace]);
-      return { ok: true };
-    },
-    hideWorkspace: async (workspace) => {
-      tabChanges.push(['hide workspace', workspace]);
-      return { ok: true };
-    },
-    showWorkspace: async (workspace) => {
-      tabChanges.push(['show workspace', workspace]);
-      return { ok: true };
-    },
-    setTabLamps: async (tab, lamps) => {
-      tabChanges.push(['lamps', tab, lamps]);
-      return { ok: true };
-    },
-    createTab: async (beside, start, label, folder) => {
-      tabChanges.push(['create', beside, start, String(label), String(folder)]);
-      return { ok: true, target: '#/pane/w1:p2' };
-    },
-    duplicateTab: async (tab) => {
-      tabChanges.push(['duplicate', tab]);
-      return { ok: true, target: '#/pane/w1:p3' };
-    },
-    continueTab: async (tab, sessions) => {
-      tabChanges.push(['continue', tab, sessions.map((listed) => listed.id).join(' ')]);
-      return { ok: true };
-    },
-    createWorkspace: async (label, folder, start, missing) => {
-      tabChanges.push(['workspace', label, folder, start, missing]);
-      return { ok: true, target: '#/pane/w5:p1' };
+    carryOut: async (name, parts) => {
+      carriedOut.push([name, parts]);
+      return readReply(name, { ok: true, target: '#/pane/w1:p2' });
     },
   };
   // A pane's terminal shows one screen and closes; the keys typed into a pane are recorded
@@ -339,7 +248,7 @@ async function withServer(t, { power, connectVoice, takenBack, refused, palette 
       return id === sessionId ? sessionStatus : undefined;
     } });
   t.after(() => server.close());
-  return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, tabChanges, opened, shownInFileManager, deskLookups };
+  return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, carriedOut, opened, shownInFileManager, deskLookups };
 }
 
 /**
@@ -425,258 +334,65 @@ test('btw_Should_ResumeSideQuestionAskedBefore_When_PageAsksAgain', async (t) =>
   assert.deepEqual({ status: response.status, body: JSON.parse(response.body), calls }, { status: 200, body: { ok: true, answer: 'In src/config.ts.' }, calls: [['resumeBtw', sessionId, 'Where is the retry limit?']] });
 });
 
-// A herdr tab named or closed from the page is named or closed in herdr; what is no tab id is refused before herdr
-test('tabs_Should_PassRenameAndCloseFromViewerPage_And_RefuseWhatIsNoTab', async (t) => {
-  const { port, tabChanges } = await withServer(t);
+/** A command asked for by the page. @param {number} port @param {string} name @param {unknown} told @param {Record<string, string>} [headers] */
+const askFor = (port, name, told, headers = pageHeaders(port)) => post(port, `/api/herdr/${name}`, headers, JSON.stringify(told));
 
-  const renamed = await post(port, '/api/tab/rename', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', label: 'viewer' }));
-  const closed = await post(port, '/api/tab/close', pageHeaders(port), JSON.stringify({ tab: 'w1:t1' }));
-  const strange = await post(port, '/api/tab/close', pageHeaders(port), JSON.stringify({ tab: '../w1 t1' }));
-  const nameless = await post(port, '/api/tab/rename', pageHeaders(port), JSON.stringify({ tab: 'w1:t1' }));
+// What each command takes, and what of it is refused, is its description's (herdr-commands.test.js)
+test('A command of the page is carried out by the view of herdr, and what came of it is told', async (t) => {
+  const { port, carriedOut } = await withServer(t);
 
-  assert.deepEqual(
-    { replies: [renamed, closed].map((reply) => [reply.status, JSON.parse(reply.body)]), refused: [strange.status, nameless.status], tabChanges },
-    { replies: [[200, { ok: true }], [200, { ok: true }]], refused: [400, 400], tabChanges: [['rename', 'w1:t1', 'viewer'], ['close', 'w1:t1']] },
+  const replies = [await askFor(port, 'renameTab', { tab: 'w1:t1', label: 'viewer' }), await askFor(port, 'duplicateTab', { tab: 'w1:t1' })];
+
+  assert.deepEqual(replies.map(({ status, body }) => [status, JSON.parse(body)]), [[200, { ok: true }], [200, { ok: true, target: '#/pane/w1:p2' }]]);
+  assert.deepEqual(carriedOut, [['renameTab', { tab: 'w1:t1', label: 'viewer' }], ['duplicateTab', { tab: 'w1:t1' }]]);
+});
+
+test('What is no command, or cannot be read as one, is refused in plain words and not carried out', async (t) => {
+  const { port, carriedOut } = await withServer(t);
+
+  const refused = [await askFor(port, 'closeTab', { tab: '../w1 t1' }), await askFor(port, 'restartSession', { session: sessionId, compactAt: '800K; rm -rf ~' }), await askFor(port, 'reboot', { tab: 'w1:t1' }), await askFor(port, '', {})];
+
+  assert.deepEqual(refused.map(({ status, body }) => [status, body]), [[400, 'Bad tab'], [400, 'Bad threshold to compact at'], [404, 'Not found'], [404, 'Not found']]);
+  assert.deepEqual(carriedOut, []);
+});
+
+test('A command is taken from a page of the viewer alone', async (t) => {
+  const { port, carriedOut } = await withServer(t);
+  const { origin, ...withoutOrigin } = pageHeaders(port);
+
+  const forged = await Promise.all(
+    [{ ...withoutOrigin, origin: 'https://evil.example' }, withoutOrigin, { ...withoutOrigin, origin, 'x-viewer': '' }, { ...withoutOrigin, origin, 'content-type': 'text/plain' }].map((headers) => askFor(port, 'closeTab', { tab: 'w1:t1' }, headers)),
   );
+
+  assert.deepEqual([forged.map(({ status }) => status), carriedOut], [[403, 403, 403, 403], []]);
 });
 
-// A session's agent quit to its tab's shell from its page; what is no session id is refused before herdr
-test('sessionExit_Should_PassFromViewerPage_And_RefuseWhatIsNoSession', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const exited = await post(port, '/api/session/exit', pageHeaders(port), JSON.stringify({ session: sessionId }));
-  const strange = await post(port, '/api/session/exit', pageHeaders(port), JSON.stringify({ session: '$(reboot)' }));
-
-  assert.deepEqual({ reply: [exited.status, JSON.parse(exited.body)], refused: strange.status, tabChanges }, { reply: [200, { ok: true }], refused: 400, tabChanges: [['exit', sessionId]] });
-});
-
-// An agy session restarted from its page with a threshold to compact at keeps it from then on, the page told it back:
-// sent with none, it stays as kept; null, agy's own again; what is no threshold — it is typed into a shell — is refused
-// before anything restarts
-test('agyCompact_Should_KeepThresholdSentWithRestart_AndTellItBack', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-  const restart = (/** @type {Record<string, unknown>} */ more) => post(port, '/api/session/restart', pageHeaders(port), JSON.stringify({ session: sessionId, variables: 'none', ...more }));
-  const told = async () => JSON.parse((await rawGet(port, `/api/agy-compact?session=${sessionId}`, {})).body.toString());
-
-  await restart({ compactAt: ' 800k ' });
-  const set = await told();
-  await restart({});
-  const kept = await told();
-  const refused = (await restart({ compactAt: '800K; rm -rf ~' })).status;
-  const stillKept = await told();
-  await restart({ compactAt: null });
-
-  assert.deepEqual(
-    { set, kept, refused, stillKept, cleared: await told(), restarts: tabChanges.filter(([change]) => change === 'restart').length },
-    { set: { compactAt: '800K' }, kept: { compactAt: '800K' }, refused: 400, stillKept: { compactAt: '800K' }, cleared: { compactAt: null }, restarts: 3 },
-  );
-});
-
-// A session restarted from its page: herdr's view restarts it where it runs — plainly, or with the variables given, as a
-// page that tells neither asks; in the launcher it ran in, or in ordinary Claude Code or through GPT, as the page asks;
-// what is no session id is refused before herdr
-test('sessionRestart_Should_PassFromViewerPage_PlainOrWithVariables_InLauncherAsked_And_RefuseWhatIsNoSession', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const restarted = await post(port, '/api/session/restart', pageHeaders(port), JSON.stringify({ session: sessionId }));
-  await post(port, '/api/session/restart', pageHeaders(port), JSON.stringify({ session: sessionId, variables: 'none' }));
-  await post(port, '/api/session/restart', pageHeaders(port), JSON.stringify({ session: sessionId, variables: 'given' }));
-  await post(port, '/api/session/restart', pageHeaders(port), JSON.stringify({ session: sessionId, variables: 'none', launcher: 'claude-gpt' }));
-  await post(port, '/api/session/restart', pageHeaders(port), JSON.stringify({ session: sessionId, variables: 'none', launcher: 'claude' }));
-  const strange = await post(port, '/api/session/restart', pageHeaders(port), JSON.stringify({ session: '$(reboot)' }));
-
-  assert.deepEqual(
-    { reply: [restarted.status, JSON.parse(restarted.body)], refused: strange.status, tabChanges },
-    {
-      reply: [200, { ok: true }],
-      refused: 400,
-      tabChanges: [
-        ['restart', sessionId, 'given', 'as-it-ran'],
-        ['restart', sessionId, 'none', 'as-it-ran'],
-        ['restart', sessionId, 'given', 'as-it-ran'],
-        ['restart', sessionId, 'none', 'claude-gpt'],
-        ['restart', sessionId, 'none', 'claude'],
-      ],
-    },
-  );
-});
-
-// "Open in herdr" from the page takes herdr to the tab; what is no tab id is refused before herdr
-test('tabFocus_Should_PassFromViewerPage_And_RefuseWhatIsNoTab', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const focused = await post(port, '/api/tab/focus', pageHeaders(port), JSON.stringify({ tab: 'w1:t2' }));
-  const strange = await post(port, '/api/tab/focus', pageHeaders(port), JSON.stringify({ tab: '../w1 t2' }));
-
-  assert.deepEqual(
-    { reply: [focused.status, JSON.parse(focused.body)], refused: strange.status, tabChanges },
-    { reply: [200, { ok: true }], refused: 400, tabChanges: [['focus', 'w1:t2']] },
-  );
-});
-
-// A herdr workspace is renamed and closed from the page's sidebar; what is no workspace, or a name of nothing, is refused
-test('workspaces_Should_PassRenameAndCloseFromViewerPage_And_RefuseWhatIsNoWorkspace', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const renamed = await post(port, '/api/workspace/rename', pageHeaders(port), JSON.stringify({ workspace: 'w1', label: 'shop' }));
-  const closed = await post(port, '/api/workspace/close', pageHeaders(port), JSON.stringify({ workspace: 'w1' }));
-  const strange = await post(port, '/api/workspace/close', pageHeaders(port), JSON.stringify({ workspace: '../w1 x' }));
-  const nameless = await post(port, '/api/workspace/rename', pageHeaders(port), JSON.stringify({ workspace: 'w1' }));
-
-  assert.deepEqual(
-    { replies: [renamed, closed].map((reply) => [reply.status, JSON.parse(reply.body)]), refused: [strange.status, nameless.status], tabChanges },
-    { replies: [[200, { ok: true }], [200, { ok: true }]], refused: [400, 400], tabChanges: [['rename workspace', 'w1', 'shop'], ['close workspace', 'w1']] },
-  );
-});
-
-// A herdr workspace is hidden from the page's sidebar and shown there again; what is no workspace is refused
-test('workspaces_Should_PassHideAndShowFromViewerPage_And_RefuseWhatIsNoWorkspace', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const replies = [await post(port, '/api/workspace/hide', pageHeaders(port), JSON.stringify({ workspace: 'w1' })), await post(port, '/api/workspace/show', pageHeaders(port), JSON.stringify({ workspace: 'w1' }))];
-  const strange = await post(port, '/api/workspace/hide', pageHeaders(port), JSON.stringify({ workspace: '../w1 x' }));
-
-  assert.deepEqual(
-    { replies: replies.map((reply) => [reply.status, reply.status === 200 ? JSON.parse(reply.body) : reply.body]), refused: strange.status, tabChanges },
-    { replies: [[200, { ok: true }], [200, { ok: true }]], refused: 400, tabChanges: [['hide workspace', 'w1'], ['show workspace', 'w1']] },
-  );
-});
-
-// A tab's lamps are turned off from the page and on again; what is no tab, and what is neither on nor off, is refused
-test('tabs_Should_PassLampsTurnedOffAndOnFromViewerPage_And_RefuseWhatIsNeither', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-  /** @param {unknown} change */
-  const asking = (change) => post(port, '/api/tab/lamps', pageHeaders(port), JSON.stringify(change));
-
-  const replies = [await asking({ tab: 'w1:t1', lamps: 'off' }), await asking({ tab: 'w1:t1', lamps: 'on' })];
-  const strange = [await asking({ tab: '../w1 x', lamps: 'off' }), await asking({ tab: 'w1:t1', lamps: 'dim' }), await asking({ tab: 'w1:t1' })];
-
-  assert.deepEqual(
-    { replies: replies.map((reply) => [reply.status, reply.status === 200 ? JSON.parse(reply.body) : reply.body]), refused: strange.map((reply) => reply.status), tabChanges },
-    { replies: [[200, { ok: true }], [200, { ok: true }]], refused: [400, 400, 400], tabChanges: [['lamps', 'w1:t1', 'off'], ['lamps', 'w1:t1', 'on']] },
-  );
-});
-
-// A workspace's icon picked by hand on the page is kept for it — none takes it back; what is no icon is refused before
-// it is kept
-test('workspaces_Should_PassIconPickedOnViewerPage_And_RefuseWhatIsNoIcon', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const picked = await post(port, '/api/workspace/icon', pageHeaders(port), JSON.stringify({ workspace: 'w1', icon: 'lucide:wallet@green' }));
-  const none = await post(port, '/api/workspace/icon', pageHeaders(port), JSON.stringify({ workspace: 'w1', icon: null }));
-  const strange = await post(port, '/api/workspace/icon', pageHeaders(port), JSON.stringify({ workspace: 'w1', icon: 'lucide:../x' }));
-
-  assert.deepEqual(
-    { replies: [picked, none].map((reply) => [reply.status, JSON.parse(reply.body)]), refused: strange.status, tabChanges },
-    { replies: [[200, { ok: true }], [200, { ok: true }]], refused: 400, tabChanges: [['icon', 'w1', 'lucide:wallet@green'], ['icon', 'w1', 'none']] },
-  );
-});
-
-// A tab dragged on the page goes to its place among its workspace's tabs; a place that is none — below the first, part
-// of one, not a number — is refused before herdr is asked
-test('tabs_Should_MoveTabDraggedOnViewerPage_And_RefuseWhatIsNoPlace', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const moved = await post(port, '/api/tab/move', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', place: 2 }));
-  const refused = await Promise.all([-1, 1.5, '2'].map(async (place) => (await post(port, '/api/tab/move', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', place }))).status));
-
-  assert.deepEqual(
-    { moved: [moved.status, JSON.parse(moved.body)], refused, tabChanges },
-    { moved: [200, { ok: true }], refused: [400, 400, 400], tabChanges: [['move', 'w1:t1', '2']] },
-  );
-});
-
-// A workspace dragged in the page's sidebar goes to its place among the workspaces; what is no workspace or no place is
-// refused before herdr is asked
-test('workspaces_Should_MoveOneDraggedOnViewerPage_And_RefuseWhatIsNoPlace', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-  const move = (/** @type {unknown} */ body) => post(port, '/api/workspace/move', pageHeaders(port), JSON.stringify(body));
-
-  const moved = await move({ workspace: 'w1', place: 2 });
-  const refused = await Promise.all([{ workspace: 'w1', place: -1 }, { workspace: 'w1', place: 1.5 }, { workspace: 'w1' }, { workspace: '../x', place: 0 }].map(async (body) => (await move(body)).status));
-
-  assert.deepEqual({ moved: [moved.status, moved.body], refused, tabChanges }, { moved: [200, '{"ok":true}'], refused: [400, 400, 400, 400], tabChanges: [['move workspace', 'w1', '2']] });
-});
-
-// A workspace is put in a group, or in none, from the page; a group is renamed and moved among them. What names no group is
-// refused before the viewer changes any
-test('workspaces_Should_BeGroupedFromViewerPage_And_RefuseWhatNamesNoGroup', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-  const asked = (/** @type {string} */ path, /** @type {unknown} */ body) => post(port, path, pageHeaders(port), JSON.stringify(body)).then((reply) => reply.status);
-
-  const done = [
-    await asked('/api/workspace/group', { workspace: 'w1', group: 'Work' }),
-    await asked('/api/workspace/group', { workspace: 'w1', group: null }),
-    await asked('/api/workspace-group/rename', { group: 'Work', name: 'Office' }),
-    await asked('/api/workspace-group/move', { group: 'Office', before: 'Home' }),
-    await asked('/api/workspace-group/move', { group: 'Office', before: null }),
-  ];
-  const refused = [
-    await asked('/api/workspace/group', { workspace: 'w1' }),
-    await asked('/api/workspace/group', { workspace: '../x', group: 'Work' }),
-    await asked('/api/workspace/group', { workspace: 'w1', group: 'x'.repeat(200) }),
-    await asked('/api/workspace-group/rename', { group: 'Work' }),
-    await asked('/api/workspace-group/move', { group: 7, before: null }),
+// It asks for a command where the viewer took it then, until it is reloaded
+test('A page from before the viewer was updated is refused in plain words, nothing done for it', async (t) => {
+  const { port, carriedOut } = await withServer(t);
+  /** @type {readonly [address: string, told: unknown][]} */
+  const asked = [
+    ['/api/tab/rename', { tab: 'w1:t1', label: 'viewer' }],
+    ['/api/workspace/close', { workspace: 'w1' }],
+    ['/api/herdr/hide', { pane: 'w1:p1' }],
+    ['/api/herdr/show', {}],
+    ['/api/session/restart', { session: sessionId, variables: 'none', launcher: 'as-it-ran' }],
+    ['/api/history/reopen', { session: sessionId }],
   ];
 
-  assert.deepEqual({ done, refused, tabChanges }, { done: [200, 200, 200, 200, 200], refused: [400, 400, 400, 400, 400], tabChanges: [['group', 'w1', 'Work'], ['group', 'w1', 'none'], ['rename group', 'Work', 'Office'], ['move group', 'Office', 'Home'], ['move group', 'Office', 'none']] });
+  const replies = await Promise.all(asked.map(([address, told]) => post(port, address, pageHeaders(port), JSON.stringify(told))));
+
+  assert.deepEqual(replies.map(({ status, body }) => [status, body]), [[400, 'Bad session id'], [400, 'Bad session id'], [404, 'Not found'], [404, 'Not found'], [404, 'Not found'], [404, 'Not found']]);
+  assert.deepEqual(carriedOut, []);
 });
 
-// A tab dragged onto another workspace on the page goes there, the page told its panes' new ids; what is no tab or no
-// workspace is refused before herdr is asked
-test('tabs_Should_MoveTabDraggedOntoWorkspace_And_RefuseWhatIsNone', async (t) => {
-  const { port, tabChanges } = await withServer(t);
+test('The page is told where an agy session compacts, null for one kept at its own', async (t) => {
+  const { base, root } = await withServer(t);
+  await writeFile(join(root, 'agy-compact.json'), JSON.stringify({ [sessionId]: '800K' }));
 
-  const moved = await post(port, '/api/tab/to-workspace', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', workspace: 'w3' }));
-  const refused = await Promise.all([{ tab: 'w1:t1' }, { workspace: 'w3' }, { tab: 'w1:t1', workspace: 'w3:t1' }].map(async (body) => (await post(port, '/api/tab/to-workspace', pageHeaders(port), JSON.stringify(body))).status));
+  const told = await Promise.all([sessionId, forkedSession].map(async (session) => (await fetch(`${base}/api/agy-compact?session=${session}`)).json()));
 
-  assert.deepEqual(
-    { moved: [moved.status, JSON.parse(moved.body)], refused, tabChanges },
-    { moved: [200, { ok: true, panes: [{ from: 'w1:p1', to: 'w3:p2' }] }], refused: [400, 400, 400], tabChanges: [['move to workspace', 'w1:t1', 'w3']] },
-  );
-});
-
-// A tab duplicated on the page: herdr's copy of it is asked for and the page told where it opened; what is no tab is
-// refused before herdr is asked
-test('tabs_Should_DuplicateTabOnViewerPagesAsking_And_RefuseWhatIsNoTab', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const copied = await post(port, '/api/tab/duplicate', pageHeaders(port), JSON.stringify({ tab: 'w1:t1' }));
-  const refused = (await post(port, '/api/tab/duplicate', pageHeaders(port), JSON.stringify({ tab: 7 }))).status;
-
-  assert.deepEqual(
-    { copied: [copied.status, JSON.parse(copied.body)], refused, tabChanges },
-    { copied: [200, { ok: true, target: '#/pane/w1:p3' }], refused: 400, tabChanges: [['duplicate', 'w1:t1']] },
-  );
-});
-
-// A tab with nothing running in it goes on with its conversation on the page's asking, the viewer telling it the
-// sessions it lists — the folder's latest among them; what is no tab is refused before anything is asked
-test('tabs_Should_ContinueTabOnViewerPagesAsking_WithSessionsListed_And_RefuseWhatIsNoTab', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const continued = await post(port, '/api/tab/continue', pageHeaders(port), JSON.stringify({ tab: 'w1:t2' }));
-  const refused = (await post(port, '/api/tab/continue', pageHeaders(port), JSON.stringify({ tab: 7 }))).status;
-
-  assert.deepEqual(
-    { continued: [continued.status, JSON.parse(continued.body)], refused, tabChanges },
-    { continued: [200, { ok: true }], refused: 400, tabChanges: [['continue', 'w1:t2', sessionId]] },
-  );
-});
-
-// An idle session is hidden from herdr's list on the page's asking, and the ones hidden shown again; what is no pane is
-// refused before anything is hidden
-test('herdr_Should_HidePaneOnViewerPagesAsking_AndShowHiddenAgain', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const hidden = await post(port, '/api/herdr/hide', pageHeaders(port), JSON.stringify({ pane: 'w1:p1' }));
-  const shown = await post(port, '/api/herdr/show', pageHeaders(port), JSON.stringify({}));
-  const strange = await post(port, '/api/herdr/hide', pageHeaders(port), JSON.stringify({ pane: '../x' }));
-
-  assert.deepEqual(
-    { replies: [hidden, shown].map((reply) => [reply.status, JSON.parse(reply.body)]), refused: strange.status, tabChanges },
-    { replies: [[200, { ok: true }], [200, { ok: true }]], refused: 400, tabChanges: [['hide', 'w1:p1'], ['show hidden']] },
-  );
+  assert.deepEqual(told, [{ compactAt: '800K' }, { compactAt: null }]);
 });
 
 // Lucide's icons to pick a workspace's from come from the viewer itself: the sprite they are drawn from, the words they
@@ -748,46 +464,6 @@ test('dialog_Should_PassAnswerFromViewerPage_And_RefuseOtherKeys', async (t) => 
   assert.deepEqual(
     { answered: [answered.status, JSON.parse(answered.body)], walked: walked.status, refused: refused.map((reply) => reply.status), calls },
     { answered: [200, { ok: true }], walked: 200, refused: [400, 400, 400, 400], calls: [['answer', sessionId, JSON.stringify(answer), shown], ['answer', sessionId, JSON.stringify(arrowed), shown]] },
-  );
-});
-
-// A new workspace is asked for with its name and folder, and a shell or Claude Code in it — its folder made first when
-// asked; anything else is refused before herdr
-test('workspaces_Should_OpenNewWorkspace_And_RefuseUnknownStart', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-  const ask = (/** @type {unknown} */ body) => post(port, '/api/workspace/new', pageHeaders(port), JSON.stringify(body));
-
-  const opened = await ask({ label: 'billing', folder: 'D:/dev/billing', start: 'shell' });
-  await ask({ label: 'notes', folder: 'D:/dev/notes', start: 'claude', create: true });
-  const strange = await Promise.all([ask({ label: 'billing', folder: 'D:/dev/billing', start: 'rm -rf' }), ask({ label: 'billing', start: 'shell' })]);
-
-  assert.deepEqual(
-    { opened: [opened.status, JSON.parse(opened.body)], strange: strange.map(({ status }) => status), tabChanges },
-    {
-      opened: [200, { ok: true, target: '#/pane/w5:p1' }],
-      strange: [400, 400],
-      tabChanges: [
-        ['workspace', 'billing', 'D:/dev/billing', 'shell', 'refuse'],
-        ['workspace', 'notes', 'D:/dev/notes', 'claude', 'create'],
-      ],
-    },
-  );
-});
-
-// A new tab is asked for beside the open one, under a name or none, in a folder of its own or none, with a shell, Claude
-// Code, Codex or Antigravity CLI in it; anything else is refused before herdr
-test('tabs_Should_OpenNewTabBesideOne_And_RefuseUnknownStart', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const opened = await post(port, '/api/tab/new', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', start: 'claude', label: 'api' }));
-  const unnamed = await post(port, '/api/tab/new', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', start: 'shell', folder: 'D:/dev/api' }));
-  const codex = await post(port, '/api/tab/new', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', start: 'codex' }));
-  const agy = await post(port, '/api/tab/new', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', start: 'agy' }));
-  const strange = await post(port, '/api/tab/new', pageHeaders(port), JSON.stringify({ tab: 'w1:t1', start: 'rm -rf' }));
-
-  assert.deepEqual(
-    { opened: [opened.status, JSON.parse(opened.body)], unnamed: unnamed.status, codex: codex.status, agy: agy.status, strange: strange.status, tabChanges },
-    { opened: [200, { ok: true, target: '#/pane/w1:p2' }], unnamed: 200, codex: 200, agy: 200, strange: 400, tabChanges: [['create', 'w1:t1', 'claude', 'api', 'undefined'], ['create', 'w1:t1', 'shell', 'undefined', 'D:/dev/api'], ['create', 'w1:t1', 'codex', 'undefined', 'undefined'], ['create', 'w1:t1', 'agy', 'undefined', 'undefined']] },
   );
 });
 
@@ -922,31 +598,6 @@ test('system_Should_TellHowBusyTheComputerIs', async (t) => {
   const response = await fetch(`${base}/api/system`);
 
   assert.deepEqual({ status: response.status, usage: await response.json() }, { status: 200, usage: { cpu: 31, memory: { used: 24_000, total: 32_000 } } });
-});
-
-// A session closed in herdr is opened there again from the page, in the folder its transcript names
-test('history_Should_OpenClosedSessionAgain_InItsFolder', async (t) => {
-  const { port, tabChanges } = await withServer(t);
-
-  const reply = await post(port, '/api/history/reopen', pageHeaders(port), JSON.stringify({ session: sessionId }));
-
-  assert.deepEqual({ status: reply.status, body: JSON.parse(reply.body), tabChanges }, { status: 200, body: { ok: true, target: `#/${sessionId}` }, tabChanges: [['reopen', sessionId, 'D:\\dev\\x', 'claude']] });
-});
-
-// A closed Codex session is opened again by Codex
-test('history_Should_OpenClosedCodexSessionAgain_ByCodex', async (t) => {
-  const codexRoot = tempDir('csv-codex-');
-  const day = join(codexRoot, '2026', '10', '14');
-  await mkdir(day, { recursive: true });
-  const id = '01a13a06-5376-7481-9aa7-ec19297d2f7c';
-  const meta = { timestamp: at, ordinal: 0, type: 'session_meta', payload: { id, cwd: 'D:/gits/maptool', source: 'cli' } };
-  const asked = { timestamp: at, ordinal: 1, type: 'response_item', payload: { type: 'message', id: 'msg_1', role: 'user', content: [{ type: 'input_text', text: 'Redraw the old map' }] } };
-  await writeFile(join(day, `rollout-2026-10-14T15-47-35-${id}.jsonl`), `${JSON.stringify(meta)}\n${JSON.stringify(asked)}\n`);
-  const { port, tabChanges } = await withServer(t, { codexRoot });
-
-  await post(port, '/api/history/reopen', pageHeaders(port), JSON.stringify({ session: id }));
-
-  assert.deepEqual(tabChanges, [['reopen', id, 'D:/gits/maptool', 'codex']]);
 });
 
 test('send_Should_RejectRequestsThatOtherSitesCouldForge', async (t) => {

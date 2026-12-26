@@ -32,23 +32,7 @@ import { isRecord, text } from './narrow.js';
  *   restarted from the page starts with, each NAME=VALUE, none when there are none; recentIcons: the icons put on tabs
  *   and workspaces last, the latest first (model/recent-icons.js), none before any; groups: the workspaces' groups by
  *   name, in their order, none before any
- * @typedef {{ ok: true, target: string } | { ok: false, error: 'no-folder' | 'failed' }} NewTab — a tab opened from the page; target:
- *   its page address; no-folder: the folder it was asked for in is not there
  * @typedef {'lamps' | 'activity'} SessionOrder — the sessions with their lamp lit first, or by the latest change alone
- * @typedef {'shell' | 'claude' | 'claude-gpt' | 'codex' | 'agy'} TabStart — the shell, ordinary Claude Code, Claude Code through GPT, Codex, or
- *   Antigravity CLI
- * @typedef {'as-it-ran' | 'claude' | 'claude-gpt'} RestartLauncher — what a Claude Code session restarts in: the launcher
- *   it ran in, ordinary Claude Code, or Claude Code through GPT
- * @typedef {'refuse' | 'create'} MissingFolder — what a new workspace does of a folder that is not there: opens nothing,
- *   or makes it first
- * @typedef {{ ok: true, target: string } | { ok: false, error: 'empty' | 'no-folder' | 'not-created' | 'failed' }} NewWorkspace — a
- *   workspace opened from the page; target: its first pane's page address; no-folder: the folder is not there;
- *   not-created: it could not be made
- * @typedef {{ ok: true } | { ok: false, error: 'empty' | 'failed' }} TabChange — a tab renamed or closed from the page; empty: a name of
- *   nothing but spaces; failed: herdr did not do it
- * @typedef {{ from: string, to: string }} PaneMoved — a pane herdr moved: its id before, and the new one it gave it
- * @typedef {{ ok: true, panes: readonly PaneMoved[] } | { ok: false, error: 'failed' }} TabMoved — a tab moved to another
- *   workspace from the page; panes: its panes, under their new ids — none told by herdr left out
  * @typedef {{ kind: 'session', id: string } | { kind: 'pane', id: string }} Opened — what the page shows: a session's
  *   feed, or a pane's terminal
  */
@@ -371,71 +355,16 @@ export function sessionsByActivity(workspaces, search, seen, order) {
 }
 
 /**
- * Reply of /api/tab/rename and /api/tab/close; any other — or none, the viewer out of reach — is a change not made.
- * @param {unknown} json
- * @returns {TabChange}
- */
-export function parseTabChange(json) {
-  if (isRecord(json) && json.ok === true) return { ok: true };
-  return { ok: false, error: isRecord(json) && json.error === 'empty' ? 'empty' : 'failed' };
-}
-
-/**
- * Reply of /api/tab/to-workspace: the tab's panes under their new ids — one told without them left out; any other reply —
- * or none, the viewer out of reach — is a tab not moved.
- * @param {unknown} json
- * @returns {TabMoved}
- */
-export function parseTabMoved(json) {
-  if (!isRecord(json) || json.ok !== true || !Array.isArray(json.panes)) return { ok: false, error: 'failed' };
-  return { ok: true, panes: json.panes.flatMap(paneMovedOf) };
-}
-
-/**
- * @param {unknown} json — a pane in the /api/tab/to-workspace reply
- * @returns {PaneMoved[]} — none: not one
- */
-function paneMovedOf(json) {
-  const from = isRecord(json) ? text(json.from) : undefined;
-  const to = isRecord(json) ? text(json.to) : undefined;
-  return from === undefined || to === undefined ? [] : [{ from, to }];
-}
-
-/**
  * Where the page goes once a tab moved to another workspace: on one of its terminals, on to it under the new id herdr
  * gave it; none — it stays — on a session's feed, which follows its session, or on anything else.
  * @param {string} hash — location.hash
- * @param {readonly PaneMoved[]} panes — the tab's
+ * @param {readonly import('./herdr-commands.js').PaneMoved[]} panes — the tab's
  * @returns {string | undefined}
  */
 export function addressAfterMove(hash, panes) {
   const opened = openedAt(hash);
   const moved = opened?.kind === 'pane' ? panes.find(({ from }) => from === opened.id) : undefined;
   return moved === undefined ? undefined : `#/pane/${moved.to}`;
-}
-
-/**
- * Reply of /api/tab/new — a tab opened, or not for its folder; any other — or none, the viewer out of reach — is a tab
- * not opened.
- * @param {unknown} json
- * @returns {NewTab}
- */
-export function parseNewTab(json) {
-  const target = isRecord(json) && json.ok === true ? text(json.target) : undefined;
-  if (target !== undefined) return { ok: true, target };
-  return { ok: false, error: isRecord(json) && json.error === 'no-folder' ? 'no-folder' : 'failed' };
-}
-
-/**
- * The /api/workspace/new reply.
- * @param {unknown} json
- * @returns {NewWorkspace}
- */
-export function parseNewWorkspace(json) {
-  const target = isRecord(json) && json.ok === true ? text(json.target) : undefined;
-  if (target !== undefined) return { ok: true, target };
-  const error = isRecord(json) ? json.error : undefined;
-  return { ok: false, error: error === 'empty' || error === 'no-folder' || error === 'not-created' ? error : 'failed' };
 }
 
 /**
