@@ -210,7 +210,7 @@ export function codexDialog(screen) {
   const answers = byArrows(options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) });
   if (asyncQuestion !== undefined) return { lines: asked, options: answers, ways: waysFromAsync(asyncQuestion) };
   const isOneOfSeveral = lines.slice(last + 1).some((line) => /←\/→ to navigate questions/.test(line));
-  return { lines: asked, question: isOneOfSeveral ? asked.at(-1) : undefined, options: answers, ways: [...(isOneOfSeveral ? besideQuestions : []), cancelling] };
+  return { lines: asked, isOneOfSeveral, options: answers, ways: [...(isOneOfSeveral ? besideQuestions : []), cancelling] };
 }
 
 /**

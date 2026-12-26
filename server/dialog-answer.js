@@ -118,13 +118,13 @@ function holdsWords(terminal, screen, words) {
 }
 
 /**
- * Whether what the agent asks now is what was asked: all it said over the answers it says still — of one of several
- * questions, their tabs changing, the question itself. The answers change with the keys: the cursor goes along them, one is
- * ticked, own words take a choice's place.
+ * Whether what the agent asks now is what was asked: all it said over the answers it says still. Of one of several questions the
+ * last line alone: their tabs over it are ticked as they are answered, and a long one loses its first line in a low terminal. The
+ * answers change with the keys: the cursor goes along them, one is ticked, own words take a choice's place.
  * @param {TerminalDialog | undefined} now
  * @param {TerminalDialog} asked
  */
-function asksStill(now, { lines, question }) {
-  const stays = question === undefined ? lines : [question];
+function asksStill(now, { lines, isOneOfSeveral }) {
+  const stays = isOneOfSeveral ? lines.slice(-1) : lines;
   return now !== undefined && stays.every((line) => now.lines.includes(line));
 }

@@ -17,8 +17,7 @@
  *
  * @typedef {object} TerminalDialog
  * @property {readonly string[]} lines
- * @property {string | undefined} [question] - of one of several questions, the last line of it: that stays while it is answered.
- *   What stands over it may not: their tabs, ticked as they are answered, or the first line of a long one, in a low terminal
+ * @property {boolean} [isOneOfSeveral] - one of several questions: over it, among its lines, stand their tabs, or how many are left
  * @property {readonly TerminalOption[]} options
  * @property {{ levels: readonly TerminalLevel[], about: string | undefined } | undefined} [effort]
  * @property {readonly TerminalWay[]} ways

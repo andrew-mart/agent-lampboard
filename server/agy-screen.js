@@ -174,7 +174,7 @@ export function agyDialog(screen) {
   const isOneOfSeveral = betweenQuestions.test(lines[keys] ?? '');
   return {
     lines: said,
-    question: isOneOfSeveral ? said.at(-1) : undefined,
+    isOneOfSeveral,
     options: byArrows(options, { pick: pickOf }),
     ways: [...(isOneOfSeveral ? besideQuestions : []), ...(sending === undefined ? [] : [toSend(sending)]), cancelling],
   };

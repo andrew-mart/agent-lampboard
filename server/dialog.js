@@ -75,12 +75,12 @@ function numberedDialog(screen) {
   if (top < 0) return undefined;
   const { said, options, goesOn, isBesidePreviews } = answersIn(lines.slice(top + 1, footer));
   if (options.length === 0) return undefined;
-  const isTabbed = said.some((line) => questionTabs.test(line));
+  const isOneOfSeveral = said.some((line) => questionTabs.test(line));
   const keys = withNext(lines, footer);
   const answers = options.some((option) => option.checked !== undefined)
-    ? tickedAnswers(options, goesOn, isTabbed)
-    : pickedAnswers(options, { keys, isTabbed, takesDigits: !isBesidePreviews && said[0] !== 'Switch model?' });
-  return { lines: said, question: isTabbed ? said.at(-1) : undefined, options: answers.options, ways: [...answers.ways, wayOut(keys)] };
+    ? tickedAnswers(options, goesOn, isOneOfSeveral)
+    : pickedAnswers(options, { keys, isOneOfSeveral, takesDigits: !isBesidePreviews && said[0] !== 'Switch model?' });
+  return { lines: said, isOneOfSeveral, options: answers.options, ways: [...answers.ways, wayOut(keys)] };
 }
 
 /**
@@ -127,15 +127,15 @@ const takesOwnWords = (option) => option.label.startsWith('Type something');
  * or under it: digits are typed into them there or do nothing, and ← and → go to no other question, until the arrows have gone
  * off that line. The key that takes the words to an editor tells of it, told only there — but of a plan, all the time.
  * @param {readonly Answer[]} options
- * @param {{ keys: string, isTabbed: boolean, takesDigits: boolean }} question — keys: told under it; isTabbed: one of several
+ * @param {{ keys: string, isOneOfSeveral: boolean, takesDigits: boolean }} question — keys: told under it
  * @returns {Answers}
  */
-function pickedAnswers(options, { keys, isTabbed, takesDigits }) {
+function pickedAnswers(options, { keys, isOneOfSeveral, takesDigits }) {
   const isOnWords = editorKey.test(keys) && options[0]?.current === false;
   /** @param {Answer} option @returns {Steps} */
   const pick = (option) => (takesOwnWords(option) ? ['words', 'enter'] : ['enter']);
   const picked = takesDigits && !isOnWords ? byDigits(options, takesOwnWords) : byArrows(options, { pick });
-  if (!isTabbed) return { options: picked, ways: [] };
+  if (!isOneOfSeveral) return { options: picked, ways: [] };
   const offWords = isOnWords ? arrows(cursorIn(options), 0) : [];
   return { options: picked, ways: [toPrevious([...offWords, 'left']), toNext([...offWords, 'right'])] };
 }
@@ -147,10 +147,10 @@ function pickedAnswers(options, { keys, isTabbed, takesDigits }) {
  * line as they are typed; ↑ goes off it then, for the next digit not to be one of them.
  * @param {readonly Answer[]} options
  * @param {RowGoingOn | undefined} goesOn
- * @param {boolean} isTabbed — it is one of several questions
+ * @param {boolean} isOneOfSeveral — of several questions
  * @returns {Answers}
  */
-function tickedAnswers(options, goesOn, isTabbed) {
+function tickedAnswers(options, goesOn, isOneOfSeveral) {
   /** The row an answer is on: the one that goes on may be over it. @param {number} at — its place among the answers */
   const rowOf = (at) => (goesOn !== undefined && at >= goesOn.at ? at + 1 : at);
   const current = options.findIndex((option) => option.current);
@@ -171,7 +171,7 @@ function tickedAnswers(options, goesOn, isTabbed) {
   };
   const waysOn = () => {
     // with none ticked, the review it goes to would have nothing in it
-    if (!isTabbed) return onward !== undefined && options.some((option) => option.checked) ? [onward] : [];
+    if (!isOneOfSeveral) return onward !== undefined && options.some((option) => option.checked) ? [onward] : [];
     if (isOnAnswer || onward === undefined) return besideQuestions;
     return [toPrevious([...arrows(cursor, 0), 'left']), toNext(onward.steps)];
   };
