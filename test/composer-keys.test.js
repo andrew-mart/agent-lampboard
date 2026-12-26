@@ -583,6 +583,26 @@ test('An answer tells what it rewound though the message stays in the terminal',
   assert.deepEqual({ outcome, left: terminal.box() }, { outcome: { ok: true, rewind: { rewoundFrom: 'p1', lastPrompt: 'p2' } }, left: 'Add a price filter' });
 });
 
+// A message with more lines than the box has room for comes back with its first ones out of view, and a long one as the mark of a
+// paste. Left in the box, it would go to Claude once more, in front of the next prompt
+test('A rewound message is taken out of the terminal however its box shows it', async () => {
+  const things = (/** @type {number} */ count) => Array.from({ length: count }, (_, at) => `- the thing number ${at + 1}`).join('\n');
+  const rewind = { rewoundFrom: 'p1', lastPrompt: 'p2' };
+  const [tall, long] = [things(20), things(60)];
+
+  const seen = await Promise.all([tall, long].map(async (message) => {
+    const [byButton, byCard] = [simulatedClaude({ message }), simulatedClaude({ message, shows: 'confirmation' })];
+    const button = await rewinding(message, 'conversation')(claudeIs('idle')(byButton));
+    const card = await answering([{ key: '1' }], async () => [{ prompt: message, sentAt: undefined, rewind }])(claudeIs('idle')(byCard));
+    return { button, card, left: [byButton.box(), byCard.box()] };
+  }));
+
+  assert.deepEqual(seen, [
+    { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: tall, rewind }, left: ['', ''] },
+    { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: long, rewind }, left: ['', ''] },
+  ]);
+});
+
 // The message that the confirmation is about is looked up in the transcript, and a long one takes a while to read. The key goes
 // only if the confirmation shows still
 test('A rewind is not confirmed once its confirmation is gone', async () => {

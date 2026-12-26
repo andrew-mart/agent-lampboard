@@ -573,10 +573,10 @@ test('answer_Should_LookTheMessageUp_BeforeTheTerminalIsRewound', async () => {
   assert.equal(outcome.ok && outcome.prompt, 'Add a price filter to the list');
 });
 
-// A pasted message comes back as a mark of it, which does not tell that it is the message. Nothing is told of the rewind then, and
-// the terminal's box is left as it is
+// Claude Code may not do what its menu says. Nothing is told of a rewind if the message is not in the box after it, and the box is
+// left as it is
 test('answer_Should_TellNoMessage_When_TheBoxDoesNotHoldIt', async () => {
-  const herdr = confirming(rewindConfirmation, '[Pasted text #2 +59 lines]');
+  const herdr = confirming(rewindConfirmation, 'Something else');
 
   const outcome = await composerOf(atWork, herdr).answer(sessionId, [{ key: '1' }], shownOn(rewindConfirmation), async () => [listed('Add a price filter to the list')]);
 
