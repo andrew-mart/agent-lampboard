@@ -123,6 +123,23 @@ function counted(keys) {
  */
 const boxLines = (mark, text) => text.split('\n').map((line, at) => `${at === 0 ? mark : ' '} ${line}`.trimEnd());
 
+/** How many lines of a draft Claude Code's box has in view, on a small screen. */
+const claudeBoxLines = 7;
+
+/**
+ * Claude Code's box between its rules, over its footer: of a draft with more lines the last ones, the rule over them telling
+ * how many are out of view, none of them marked; a shell command with its ! in the mark's place.
+ * @param {string} text
+ */
+function claudeBox(text) {
+  const lines = text.split('\n');
+  const out = Math.max(0, lines.length - claudeBoxLines);
+  const shell = text.startsWith('!');
+  const [first = '', ...rest] = lines.slice(out);
+  const marked = out > 0 ? `  ${first}` : shell ? `! ${first.slice(1)}` : `❯ ${first}`;
+  return [out > 0 ? `─── ↑ ${out} more ${'─'.repeat(37)}` : rule, marked.trimEnd(), ...rest.map((line) => `  ${line}`), rule, shell ? '  ! for shell mode' : '  ⏵⏵ auto mode on'];
+}
+
 /**
  * Claude Code at work, a message waiting to be rewound to. What it asks stands in its box's place.
  * @param {object} [start]
@@ -151,7 +168,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
   /** @param {Question} question */
   const asking = (question) => ['● Working on it', rule, question.words, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${words !== '' && answer === ownWords ? words : answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
   const screens = {
-    box: () => ['● Working on it', rule, ...(box === '' && queue.length > 0 ? ['❯ \u001b[2mPress up to edit queued messages\u001b[22m'] : boxLines('❯', box)), rule, '  ⏵⏵ auto mode on'],
+    box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[2mPress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(box))],
     question: () => asking(own),
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
     panel: () => ['● Working on it', '▔'.repeat(20), `    /btw ${aside}`, '      It is in src/config.ts.', '    ↑/↓ to scroll · c to copy · f to fork · Esc to close'],

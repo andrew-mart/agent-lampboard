@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inputBox, plainScreen } from '../server/claude-screen.js';
+import { inputBox, plainScreen, shownInBox } from '../server/claude-screen.js';
 
 // Claude Code's prompt box is between two rules; browsing its prompt history it titles the top one — still its box,
 // not a menu over it
@@ -9,6 +9,28 @@ test('inputBox_Should_ReadBoxBetweenItsRules_TheTopOneTitledWhileHistoryIsBrowse
   const browsing = ['● Done.', '', '─── History 89/89 ────────────', '❯ /btw where is it written?', '────────────────', '  ⏵⏵ bypass permissions on'].join('\n');
 
   assert.deepEqual([inputBox(plain), inputBox(browsing)], ['fix the test', '/btw where is it written?']);
+});
+
+// A shell command — ! typed first — has its ! in the mark's place, whatever the footer tells: for some seconds after a paste it is
+// how to expand it. Words opened by ! over the keys of a dialog are the dialog's
+test('inputBox_Should_ReadShellCommand_WithItsMark', () => {
+  const over = (/** @type {string} */ footer) => inputBox(['● Done.', '────────────────', '! npm test', '────────────────', footer].join('\n'));
+
+  assert.deepEqual(
+    ['  ! for shell mode', '                         paste again to expand', '  ⏵⏵ auto mode on · esc to interrupt', '  Enter to confirm · Esc to cancel'].map(over),
+    ['! npm test', '! npm test', '! npm test', undefined],
+  );
+});
+
+// A draft with more lines than the box has scrolls in it, the rule over it or under it telling how many are out of view: what
+// shows there is known, the draft is not
+test('shownInBox_Should_TellThePartInView_OfADraftTallerThanTheBox', () => {
+  const end = ['● Done.', '─── ↑ 5 more ─────────', '  water the beans', '  and the tomatoes', '────────────────', '  ⏵⏵ bypass permissions on'].join('\n');
+  const start = ['● Done.', '────────────────', '❯ first open the tap,', '  then', '─── ↓ 5 more ─────────', '  ⏵⏵ bypass permissions on'].join('\n');
+
+  const dialog = end.replace('⏵⏵ bypass permissions on', 'Enter to select · Esc to cancel');
+
+  assert.deepEqual([end, start, dialog].map((screen) => [shownInBox(screen), inputBox(screen)]), [['water the beans and the tomatoes', undefined], ['first open the tap, then', undefined], [undefined, undefined]]);
 });
 
 // An empty box shows a reply Claude Code suggests — dim, Tab takes it — which is not in the box until taken: read with

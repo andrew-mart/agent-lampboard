@@ -6,7 +6,7 @@
 // drawn their own way: the /model picker; lists with no digits — /mcp's servers, a server's tools, /cd's question
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js).
-import { inputBox } from './claude-screen.js';
+import { shownInBox } from './claude-screen.js';
 import { rewindDialog } from './rewind.js';
 
 const rule = /^\s*[─▔]{4,}\s*$/;
@@ -35,7 +35,7 @@ const edgeSlack = 20;
  * @returns {import('../public/model/dialog.js').Dialog | undefined}
  */
 export function choiceDialog(screen) {
-  if (inputBox(screen) !== undefined) return undefined;
+  if (shownInBox(screen) !== undefined) return undefined;
   // /rewind's screens, the /model picker, /mcp's lists and pages: each drawn its own way
   const own = rewindDialog(screen) ?? modelDialog(screen) ?? cursorList(screen) ?? pageToGoBackFrom(screen);
   if (own !== undefined) return own;

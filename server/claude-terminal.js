@@ -6,7 +6,7 @@
 import { paneTerminal, settleOn } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, readBtw, withPanelClosed } from './btw.js';
 import { answerModelPicker, openModelPicker, showsModelPicker } from './claude-model-picker.js';
-import { holdsQueued, inputBox, plainScreen } from './claude-screen.js';
+import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
 import { choiceDialog } from './dialog.js';
 import { foregroundPids, panesRunning, succeeded } from './herdr.js';
 import { answerWhileShown, clearDraft, sendTyped, takeQueueOut, typeAnswer, typeIntoBox } from './prompt-box.js';
@@ -117,7 +117,7 @@ function claudeSession(terminal, status) {
  */
 async function sendPrompt(terminal, prompt) {
   const typed = await typePrompt(terminal, prompt);
-  return typed.ok ? sendTyped(terminal, prompt, { boxOf: inputBox, key: 'enter' }) : typed;
+  return typed.ok ? sendTyped(terminal, prompt, { boxOf: shownInBox, key: 'enter' }) : typed;
 }
 
 /**
@@ -145,7 +145,7 @@ async function sendNow(terminal, prompt) {
  */
 async function typePrompt(terminal, prompt) {
   const screen = await withPanelClosed(terminal);
-  return typeIntoBox(terminal, prompt, { boxOf: inputBox, mustShow: screen !== undefined && inputBox(screen) !== undefined });
+  return typeIntoBox(terminal, prompt, { boxOf: shownInBox, mustShow: screen !== undefined && shownInBox(screen) !== undefined });
 }
 
 /**

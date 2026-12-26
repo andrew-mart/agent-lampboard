@@ -2,22 +2,52 @@
 // What Claude Code's screen shows of its prompt box: the text in it, or its hint about the messages waiting in its queue.
 import { withoutStyles } from './agent-terminal.js';
 
-/** The rule lines above and below Claude Code's prompt box — the top one titled while its prompt history is browsed. */
-const rule = /^\s*─{3,}(?: History \d+\/\d+ ─+)?\s*$/;
+/**
+ * The rule lines above and below Claude Code's prompt box: the top one titled while its prompt history is browsed; either
+ * tells how many lines are out of view of a draft with more than the box has — "─── ↑ 5 more ───".
+ */
+const rule = /^\s*─{3,}(?: (?:History \d+\/\d+|[↑↓] \d+ more) ─+)?\s*$/;
+const linesOutOfView = /[↑↓] \d+ more/;
+/** The keys a dialog tells under it: what is over them is no box. */
+const dialogKeys = /\benter to \w+|\besc to (?:cancel|close|go back)\b/i;
 
 /**
  * The text in Claude Code's prompt box, its lines joined by spaces; undefined when the box is not on the screen (a menu
- * or a dialog is open).
+ * or a dialog is open), or shows a part of a taller draft alone.
  * @param {string} screen
  * @returns {string | undefined}
  */
 export function inputBox(screen) {
+  const box = boxOn(screen);
+  return box?.whole === true ? box.text : undefined;
+}
+
+/**
+ * What Claude Code's prompt box shows: its text, or the part in view of a draft taller than the box.
+ * @param {string} screen
+ * @returns {string | undefined}
+ */
+export function shownInBox(screen) {
+  return boxOn(screen)?.text;
+}
+
+/**
+ * Claude Code's prompt box, between its two rules: opened by ❯, or by the ! of a shell command, which stands in the mark's place,
+ * or — its first lines out of view — by neither.
+ * @param {string} screen
+ * @returns {{ text: string, whole: boolean } | undefined}
+ */
+function boxOn(screen) {
   const lines = screen.split('\n');
   const [top, bottom] = lastRules(lines);
   if (top === undefined || bottom === undefined) return undefined;
-  const [first, ...rest] = lines.slice(top + 1, bottom).map((line) => line.trim());
-  if (first === undefined || !first.startsWith('❯')) return undefined;
-  return [first.slice(1), ...rest].join(' ').trim();
+  const [first = '', ...rest] = lines.slice(top + 1, bottom).map((line) => line.trim());
+  const cutAbove = linesOutOfView.test(lines[top] ?? '');
+  const isDialog = lines.slice(bottom + 1).some((line) => dialogKeys.test(line));
+  const isBox = first.startsWith('❯') || (!isDialog && (cutAbove || /^!(?:\s|$)/.test(first)));
+  if (!isBox) return undefined;
+  const text = [first.replace(/^❯/, ''), ...rest].join(' ').trim();
+  return { text, whole: !cutAbove && !linesOutOfView.test(lines[bottom] ?? '') };
 }
 
 /** Dim text — SGR 2 — up to the next escape: where its style is reset, or the line ends. */
@@ -63,10 +93,12 @@ function promptLine(lines) {
 }
 
 /**
- * Where the last two rules of the screen are: the box is between them.
+ * Where the last two rules of the screen are: the box is between them. One in the draft itself stands further in.
  * @param {readonly string[]} lines
  * @returns {number[]}
  */
 function lastRules(lines) {
-  return lines.flatMap((line, index) => (rule.test(line) ? [index] : [])).slice(-2);
+  const rules = lines.flatMap((line, index) => (rule.test(line) ? [index] : []));
+  const indent = lines[rules.at(-1) ?? -1]?.search(/\S/);
+  return rules.filter((index) => lines[index]?.search(/\S/) === indent).slice(-2);
 }
