@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { viewerBackEvent } from '../public/view/ask-viewer.js';
 import { createViewerStore } from '../public/view/viewer-store.js';
 import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 
@@ -28,6 +29,8 @@ function storeOpened() {
 }
 
 const comeBackToTheWindow = () => window.dispatchEvent(new Event('focus'));
+/** Out of reach before, the viewer is heard from again. */
+const viewerComesBack = () => window.dispatchEvent(new Event(viewerBackEvent));
 
 test('A list is empty until the viewer tells it', async () => {
   const { store, shown, reading } = storeOpened();
@@ -173,6 +176,22 @@ test('What was changed on another device shows as the window is come back to, un
 
   assert.deepEqual(store.now(), ['A', 'added elsewhere']);
   assert.deepEqual(viewer.waiting(), []);
+});
+
+test('A list asked for in vain is asked for again once the viewer is back; one it told is not, nor one let go of', async () => {
+  const { viewer, store, reading } = storeOpened();
+  await reading().fail();
+
+  viewerComesBack();
+  await reading().answer(['A']);
+  viewerComesBack();
+  const told = [store.now(), viewer.waiting()];
+  comeBackToTheWindow();
+  await reading().fail();
+  store.dispose();
+  viewerComesBack();
+
+  assert.deepEqual([told, viewer.waiting()], [[['A'], []], []]);
 });
 
 test('A list read earlier and told later does not take the place of the later one', async () => {

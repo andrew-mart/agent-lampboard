@@ -4,6 +4,9 @@
 // much of an upload has gone — is made by fetch where it is needed.
 import { isRecord } from '../model/narrow.js';
 
+/** Told on the window once the viewer is heard from after it was out of reach: what waited for that goes on. */
+export const viewerBackEvent = 'viewer:back';
+
 /**
  * Asks the viewer for something.
  * @param {string} address — "/api/branch", or a file of the page's own

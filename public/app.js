@@ -16,7 +16,7 @@ import { createVoiceDock } from './view/voice.js';
 import { createComposer } from './view/composer-view.js';
 import { createAsideStore } from './view/aside-store.js';
 import { foldUsageMeters } from './view/usage-folds.js';
-import { askViewer, tellViewer } from './view/ask-viewer.js';
+import { askViewer, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
 import { createAttachmentStore } from './view/attachment-store.js';
 import { continueOffer, createContinueButton } from './view/continue-button.js';
 import { createSendingStore } from './view/sending-store.js';
@@ -448,6 +448,7 @@ const workspacesPoll = pollWhileShown(window, { ask: () => page.refreshWorkspace
 // herdr's layout comes with the answers seen and kept: told any of them changed, the three are asked for
 const herdrPoll = pollWhileShown(window, { ask: () => page.refreshHerdr(), everyMs: toldEveryMs, first: 'now' });
 feedHub.onChanged((topics) => {
+  if (topics === 'all') window.dispatchEvent(new Event(viewerBackEvent));
   // out of sight — a tab behind others — the page asks no more, but for the chime: herdr's agents are asked for as they
   // change, while it is on
   const herdrChanged = topics === 'all' || topics.includes('herdr');

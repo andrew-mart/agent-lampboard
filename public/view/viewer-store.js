@@ -2,9 +2,10 @@
 // What the viewer keeps of a session, the same on every device — its notes, the files pinned beside it, the messages
 // flagged, its desk — as the page shows and changes it. A change shows at once; the viewer's answer, all it keeps with the
 // change made, then takes the place of what shows. What is changed on another device shows as the window is come back to. An
-// answer that may be without a change that shows — asked for before it, or before the viewer had made it — is dropped.
+// answer that may be without a change that shows — asked for before it, or before the viewer had made it — is dropped. What
+// was asked for in vain, the viewer out of reach, is asked for again once it is back.
 import { isRecord, text } from '../model/narrow.js';
-import { askViewer, tellViewer } from './ask-viewer.js';
+import { askViewer, tellViewer, viewerBackEvent } from './ask-viewer.js';
 
 /**
  * How long the viewer's answer is waited for: a phone loses requests under way as its browser is put away, and nothing
@@ -39,7 +40,7 @@ const answerMs = 20_000;
  *   was asked for or told before is not shown
  * @property {(listener: (value: Value) => void) => () => void} onChange — the listener called with it each time it shows
  *   anew, until the function given back is called
- * @property {() => void} dispose — it is read no more as the window is come back to
+ * @property {() => void} dispose — it is read no more
  */
 
 /**
@@ -75,7 +76,12 @@ export function createViewerStore({ address, session, parse, apply, body = (chan
     // read before the viewer has made a change on its way, it would come without it; the answer to the change brings it all
     if (onTheirWay === 0) void read();
   };
+  const askAgain = () => {
+    // the latest reading was not answered: the page was opened out of reach of the viewer, or came back too early
+    if (shownTurn < turns) comeBack();
+  };
   window.addEventListener('focus', comeBack);
+  window.addEventListener(viewerBackEvent, askAgain);
   void read();
 
   return {
@@ -106,7 +112,10 @@ export function createViewerStore({ address, session, parse, apply, body = (chan
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    dispose: () => window.removeEventListener('focus', comeBack),
+    dispose() {
+      window.removeEventListener('focus', comeBack);
+      window.removeEventListener(viewerBackEvent, askAgain);
+    },
   };
 }
 
