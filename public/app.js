@@ -14,7 +14,7 @@ import { createVoiceDock } from './view/voice.js';
 import { createComposer } from './view/composer-view.js';
 import { createAsideStore } from './view/aside-store.js';
 import { foldUsageMeters } from './view/usage-folds.js';
-import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
+import { askViewer, refusalIn, tellHerdr, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
 import { createAttachmentStore } from './view/attachment-store.js';
 import { continueOffer, createContinueButton } from './view/continue-button.js';
 import { createSendingStore } from './view/sending-store.js';
@@ -32,14 +32,14 @@ import { createSwipeAlong } from './view/swipe-along.js';
 import { createPageAddress } from './view/page-address.js';
 import { createListCatchUp } from './view/list-catch-up.js';
 import { createPageState } from './view/page-state.js';
-import { addressAfterMove, sideLinks, openedAt, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, onOneLine, runningSessionFolder, tabBeside, tabName } from './model/herdr.js';
+import { sideLinks, openedAt, parseHerdrLayout, placeOf, runningSessionFolder, tabBeside } from './model/herdr.js';
 import { folderChoices, folderSearch, foundFolders, rememberFolder, systemFolder } from './model/folders.js';
 import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
 import { createPhraseCount, parsePhrases } from './model/phrases.js';
 import { createFolderFilter } from './view/folder-filter.js';
 import { createGroupFilter } from './view/group-filter.js';
-import { createHerdrSidebar, createTabBar } from './view/herdr-panel.js';
+import { createHerdrSidebar } from './view/herdr-sidebar.js';
 import { parseEndings, parseMemory } from './model/open-tabs.js';
 import { createOpenTabs } from './view/open-tabs.js';
 import { createOtherComputers } from './view/other-computers.js';
@@ -74,6 +74,7 @@ import { browserLocks, browserStorage, createOutbox, waitingSessions } from './v
 import { askerNames, parseArchiveReply, parseOutcome } from './model/composer.js';
 import { sideButtons } from './view/side-buttons.js';
 import { deskRefusalOf, parseDeskState } from './model/desks.js';
+import { createTabBar } from './view/tab-bar.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
 import { createNotePanel } from './view/note-panel.js';
@@ -89,6 +90,7 @@ import { createFileIcons } from './view/file-icons.js';
 import { parseMachine } from './model/machine.js';
 import { asListing, parseBrowsed } from './model/browse.js';
 import { parseComputersNow } from './model/computers.js';
+import { tabName } from './model/tab-name.js';
 import { vscodeAddress } from './model/vscode.js';
 import { createEditorOpener, createPlaceFinder } from './view/editor-opener.js';
 import { createVsCodeOpener } from './view/vscode-opener.js';
@@ -563,7 +565,7 @@ function createPage() {
       if (matchMedia('(max-width: 820px)').matches) filePanel.close();
       address.go(`#/${id}`);
     },
-    reopen: reopenSession,
+    reopen: (session) => carryOut('reopenSession', { session }),
     now: () => Date.now(),
   });
   /** @param {import('./model/group-filter.js').GroupsShown} groupsChosen */
@@ -625,52 +627,37 @@ function createPage() {
     const listed = await Promise.all(search.lists.map(async (folder) => /** @type {const} */ ([folder, await subfolderNames(folder)])));
     return foundFolders(search, new Map(listed));
   };
-  const herdrSidebar = createHerdrSidebar(herdrPanel, {
-    createWorkspace: async (label, folder, start, missing) => {
-      const written = systemFolder(folder, pathSeparator);
-      const outcome = await newWorkspace(label, written, start, missing);
-      if (outcome.ok) writeStorage(foldersKey, JSON.stringify(rememberFolder(typedFolders(), written)));
-      return outcome;
-    },
-    open: (target) => {
-      address.go(target);
-    },
-    folders: knownFolders,
-    foldersThere,
-    foldersOnDisk,
+  /** The folders to open a new workspace or a new tab in. @type {import('./view/folder-offers.js').Folders} */
+  const folders = {
+    workedIn: knownFolders,
+    there: foldersThere,
+    onDisk: foldersOnDisk,
     separator: () => pathSeparator,
-    renameWorkspace: (workspace, label) => changeTab('/api/workspace/rename', { workspace, label }),
-    closeWorkspace: (workspace) => changeTab('/api/workspace/close', { workspace }),
-    moveWorkspace: (workspace, place) => changeTab('/api/workspace/move', { workspace, place }),
-    groupWorkspace: (workspace, group) => changeTab('/api/workspace/group', { workspace, group: group ?? null }),
-    renameGroup: async (group, name) => {
-      const outcome = await changeTab('/api/workspace-group/rename', { group, name });
-      // shown alone, or hidden, by its new name
-      if (outcome.ok) showGroups(withGroupRenamed(state.now().groupsChosen, { from: group, to: onOneLine(name) }));
-      return outcome;
+    remember: (folder) => writeStorage(foldersKey, JSON.stringify(rememberFolder(typedFolders(), folder))),
+  };
+  /** @type {import('./view/icon-picker.js').Icons} */
+  const icons = { recent: () => state.now().layout.recentIcons ?? [], lucideTags };
+  /** @type {import('./view/herdr-lamps.js').KeptLamps} */
+  const lampsKept = { isLit: (pane) => keptNow(pane, state.now().kept), toggle: (pane) => page.toggleKept(pane) };
+  const herdrSidebar = createHerdrSidebar(herdrPanel, {
+    carryOut,
+    open: address.go,
+    folders,
+    icons,
+    keptLamps: lampsKept,
+    lists: {
+      recentTabs: () => state.now().recentTabs,
+      // their lamps lit first until another order is chosen
+      sessionOrder: {
+        value: () => (readStorage(sessionOrderKey) === 'activity' ? 'activity' : 'lamps'),
+        choose: (order) => writeStorage(sessionOrderKey, order),
+      },
+      groupsShown: {
+        value: () => state.now().groups,
+        choose: showGroups,
+        rename: (names) => showGroups(withGroupRenamed(state.now().groupsChosen, names)),
+      },
     },
-    moveGroup: (group, before) => changeTab('/api/workspace-group/move', { group, before: before ?? null }),
-    hideWorkspace: (workspace) => changeTab('/api/workspace/hide', { workspace }),
-    showWorkspace: (workspace) => changeTab('/api/workspace/show', { workspace }),
-    setWorkspaceIcon: (workspace, icon) => changeTab('/api/workspace/icon', { workspace, icon: icon === undefined ? null : icon }),
-    iconTags: lucideTags,
-    renameTab: (tab, label) => changeTab('/api/tab/rename', { tab, label }),
-    closeTab: (tab) => changeTab('/api/tab/close', { tab }),
-    hidePane: (pane) => changeTab('/api/herdr/hide', { pane }),
-    showHidden: () => changeTab('/api/herdr/show', {}),
-    moveToWorkspace: moveTabToWorkspace,
-    elementAt,
-    // the icons put on tabs and workspaces last, at hand first: none told, none used yet
-    recentIcons: () => state.now().layout.recentIcons ?? [],
-    recentTabs: () => state.now().recentTabs,
-    keptLit: (pane) => keptNow(pane, state.now().kept),
-    keepLit: (pane) => page.toggleKept(pane),
-    // the browser keeps the order chosen; their lamps lit first until another is
-    sessionOrder: {
-      value: () => (readStorage(sessionOrderKey) === 'activity' ? 'activity' : 'lamps'),
-      choose: (order) => writeStorage(sessionOrderKey, order),
-    },
-    groupsShown: { value: () => state.now().groups, choose: showGroups },
   }, overlays);
   const openTabs = createOpenTabs({
     readEndings: async () => parseEndings(await askViewer('/api/tabs/endings')),
@@ -727,35 +714,7 @@ function createPage() {
     if (next.kind === 'latest-in-folder') return { title: `Claude Code resumes ${named}, the latest conversation of this tab's folder, as claude --continue does` };
     return { title: `${info === undefined ? askerNames.claude : askerNames[info.agent]} resumes ${named}, the conversation that ran here last` };
   };
-  const tabBar = createTabBar({
-    keptLit: (pane) => keptNow(pane, state.now().kept),
-    keepLit: (pane) => page.toggleKept(pane),
-    rename: (tab, label) => changeTab('/api/tab/rename', { tab, label }),
-    close: (tab) => changeTab('/api/tab/close', { tab }),
-    setLamps: (tab, lamps) => changeTab('/api/tab/lamps', { tab, lamps }),
-    move: (tab, place) => changeTab('/api/tab/move', { tab, place }),
-    open: (target) => {
-      address.go(target);
-    },
-    create: async (tab, start, label, folder) => {
-      const written = folder === undefined ? undefined : systemFolder(folder, pathSeparator);
-      const outcome = await newTab(tab, start, label, written);
-      if (outcome.ok && written !== undefined) writeStorage(foldersKey, JSON.stringify(rememberFolder(typedFolders(), written)));
-      return outcome;
-    },
-    folders: knownFolders,
-    foldersThere,
-    foldersOnDisk,
-    separator: () => pathSeparator,
-    duplicate: (tab) => duplicateTab(tab),
-    renameWorkspace: (workspace, label) => changeTab('/api/workspace/rename', { workspace, label }),
-    setWorkspaceIcon: (workspace, icon) => changeTab('/api/workspace/icon', { workspace, icon: icon === undefined ? null : icon }),
-    iconTags: lucideTags,
-    corner: systemMeters.element,
-    recentIcons: () => state.now().layout.recentIcons ?? [],
-    moveToWorkspace: moveTabToWorkspace,
-    elementAt,
-  }, overlays);
+  const tabBar = createTabBar({ carryOut, open: address.go, folders, icons, keptLamps: lampsKept, corner: systemMeters.element }, overlays);
   /** The side questions (/btw) of the sessions opened: an answer outlives the session's box. */
   const asides = createAsideStore();
   /** The images attached in the sessions' boxes: in a box again when its session is opened again. */
@@ -833,7 +792,7 @@ function createPage() {
     const herdrTab = herdrTabButtonFor(opened);
     const keepLit = keepLitButtonFor(opened);
     // a tab with nothing running in it offers to go on with its conversation, under the terminal's name
-    const going = createContinueButton((tab) => changeTab('/api/tab/continue', { tab }));
+    const going = createContinueButton((tab) => carryOut('continueTab', { tab }));
     const system = createSystemRow({ page: window, read: readSystem, readProcesses, everyMs: systemEveryMs }, overlays);
     const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
@@ -2467,7 +2426,7 @@ function herdrTabButtonFor(opened) {
   button.classList.add('head-herdr-tab');
   button.title = opened.kind === 'session' ? "Open the session's tab in herdr" : 'Open the tab in herdr';
   button.setAttribute('aria-label', button.title);
-  return { button, show: herdrTabButton(button, opened, (tab) => void changeTab('/api/tab/focus', { tab })) };
+  return { button, show: herdrTabButton(button, opened, (tab) => void carryOut('focusTab', { tab })) };
 }
 
 /**
@@ -2482,13 +2441,13 @@ function herdrTabButtonFor(opened) {
 function restartButtonFor(sessionId) {
   // where an agy session compacts — kept for it by the viewer — set with its restart: the box is there for agy alone
   const compact = compactAtBox(sessionId, readAgyCompact(sessionId));
-  /** @param {import('./model/herdr.js').RestartLauncher} asked @param {'none' | 'given'} variables */
-  const restartAs = (asked, variables) => {
-    if (compact.element.hidden) return changeTab('/api/session/restart', { session: sessionId, variables, launcher: asked });
+  /** @param {import('./model/herdr-commands.js').RestartLauncher} launcher @param {'none' | 'given'} variables */
+  const restartAs = (launcher, variables) => {
+    if (compact.element.hidden) return carryOut('restartSession', { session: sessionId, variables, launcher });
     const at = compact.asked();
     // what is no threshold restarts nothing: the box says why
     if (!at.ok) return Promise.resolve(/** @type {const} */ ({ ok: false, error: 'failed' }));
-    return changeTab('/api/session/restart', { session: sessionId, variables, launcher: asked, compactAt: at.compactAt });
+    return carryOut('restartSession', { session: sessionId, variables, launcher, compactAt: at.compactAt });
   };
   /** @param {'none' | 'given'} variables @param {'as-it-ran' | 'other'} launcher */
   const made = (variables, launcher) => {
@@ -2499,7 +2458,7 @@ function restartButtonFor(sessionId) {
   // and beside them Claude Code, Codex or agy quit to the tab's shell
   const exiting = h('button', { className: 'head-restart head-exit', attrs: { type: 'button' } });
   // the agent quit, the page goes on to the tab's terminal: the tab stays at its shell, in its workspace
-  const showExit = exitButton(exiting, sessionId, { exit: () => changeTab('/api/session/exit', { session: sessionId }), onExited: (pane) => address.go(`#/pane/${pane}`) });
+  const showExit = exitButton(exiting, sessionId, { exit: () => carryOut('exitSession', { session: sessionId }), onExited: (pane) => address.go(`#/pane/${pane}`) });
   const named = h('dt', { text: 'Restart' });
   const row = h('div', { className: 'head-detail' }, [named, h('dd', { className: 'head-restarts' }, [compact.element, ...buttons.map(({ button }) => button), exiting])]);
   return {
@@ -2726,16 +2685,12 @@ function typedFolders() {
 }
 
 /**
- * A herdr tab or workspace named or closed — or a tab's lamps turned off, a workspace's icon picked, an idle session
- * hidden, the hidden shown again, herdr taken to a tab — from the tab bar, the sidebar or over a session; once done the
- * page looks at herdr again, so the change shows at once.
- * @param {'/api/tab/rename' | '/api/tab/close' | '/api/tab/focus' | '/api/tab/move' | '/api/tab/lamps' | '/api/tab/continue' | '/api/workspace/rename' | '/api/workspace/close' | '/api/workspace/move' | '/api/workspace/group' | '/api/workspace-group/rename' | '/api/workspace-group/move' | '/api/workspace/hide' | '/api/workspace/show' | '/api/workspace/icon' | '/api/herdr/hide' | '/api/herdr/show' | '/api/session/restart' | '/api/session/exit'} path
- * @param {{ tab: string, label?: string } | { tab: string, place: number } | { tab: string, lamps: 'on' | 'off' } | { workspace: string, label?: string } | { workspace: string, icon: string | null } | { workspace: string, group: string | null } | { group: string, name: string } | { group: string, before: string | null } | { pane: string } | { session: string, variables: 'none' | 'given', launcher: import('./model/herdr.js').RestartLauncher, compactAt?: string | null } | { session: string } | Record<string, never>} change
- *   — an icon: one of Lucide's, kept for the workspace; null: none
- * @returns {Promise<import('./model/herdr.js').TabChange>}
+ * A command carried out in herdr; once it is, the page looks at herdr again, so the change shows at once — in the sessions'
+ * own list too, where the robots of a tab go out with its lamps.
+ * @type {import('./model/herdr-commands.js').CarryOut}
  */
-async function changeTab(path, change) {
-  const outcome = parseTabChange(await tellViewer(path, change));
+async function carryOut(name, parts) {
+  const outcome = await tellHerdr(name, parts);
   if (outcome.ok) await herdrPoll.look();
   return outcome;
 }
@@ -2749,83 +2704,4 @@ async function archiveSide(session) {
   const reply = parseArchiveReply(await tellViewer('/api/side/archive', { session }));
   if (reply?.ok) await herdrPoll.look();
   return reply ?? { ok: false, error: 'send-failed' };
-}
-
-/**
- * A herdr tab dragged onto another workspace in the sidebar: it goes there. Once done the page looks at herdr again and,
- * on one of the tab's terminals, goes on to it — herdr gives the panes it moves new ids.
- * @param {string} tab
- * @param {string} workspace
- * @returns {Promise<import('./model/herdr.js').TabMoved>}
- */
-async function moveTabToWorkspace(tab, workspace) {
-  const outcome = parseTabMoved(await tellViewer('/api/tab/to-workspace', { tab, workspace }));
-  if (!outcome.ok) return outcome;
-  await herdrPoll.look();
-  const next = addressAfterMove(location.hash, outcome.panes);
-  if (next !== undefined) address.go(next);
-  return outcome;
-}
-
-/**
- * What the page shows at a point: where a tab is dragged to.
- * @param {number} x
- * @param {number} y
- * @returns {Element | undefined}
- */
-function elementAt(x, y) {
-  return document.elementFromPoint(x, y) ?? undefined;
-}
-
-/**
- * A herdr tab opened from the tab bar, beside the open one; once herdr has it the page looks at herdr again.
- * @param {string} tab — the open tab
- * @param {import('./model/herdr.js').TabStart} start
- * @param {string | undefined} label — the new tab's name; none: herdr numbers it
- * @param {string | undefined} folder — the folder it opens in; none: the open tab's
- * @returns {Promise<import('./model/herdr.js').NewTab>}
- */
-async function newTab(tab, start, label, folder) {
-  const outcome = parseNewTab(await tellViewer('/api/tab/new', { tab, start, label, folder }));
-  if (outcome.ok) await herdrPoll.look();
-  return outcome;
-}
-
-/**
- * A closed tab opened again in herdr, this conversation of it resumed there; once herdr has it the page looks at herdr
- * again.
- * @param {string} session
- * @returns {Promise<import('./model/herdr.js').NewTab>}
- */
-async function reopenSession(session) {
-  const outcome = parseNewTab(await tellViewer('/api/history/reopen', { session }));
-  if (outcome.ok) await herdrPoll.look();
-  return outcome;
-}
-
-/**
- * A copy of a herdr tab, the session in it forked, opened from the tab bar; once herdr has it the page looks at herdr
- * again.
- * @param {string} tab — the open tab
- * @returns {Promise<import('./model/herdr.js').NewTab>}
- */
-async function duplicateTab(tab) {
-  const outcome = parseNewTab(await tellViewer('/api/tab/duplicate', { tab }));
-  if (outcome.ok) await herdrPoll.look();
-  return outcome;
-}
-
-/**
- * A herdr workspace opened from the sidebar — its folder made first when asked; the page looks at herdr again before it
- * goes there.
- * @param {string} label
- * @param {string} folder
- * @param {import('./model/herdr.js').TabStart} start
- * @param {import('./model/herdr.js').MissingFolder} missing
- * @returns {Promise<import('./model/herdr.js').NewWorkspace>}
- */
-async function newWorkspace(label, folder, start, missing) {
-  const outcome = parseNewWorkspace(await tellViewer('/api/workspace/new', { label, folder, start, create: missing === 'create' }));
-  if (outcome.ok) await herdrPoll.look();
-  return outcome;
 }

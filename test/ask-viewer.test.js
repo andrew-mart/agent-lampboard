@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { askViewer, refusalIn, tellViewer } from '../public/view/ask-viewer.js';
+import { askViewer, refusalIn, tellHerdr, tellViewer } from '../public/view/ask-viewer.js';
 import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 
 /**
@@ -49,6 +49,25 @@ test('What is told goes as JSON, with what the viewer knows its own page by', as
   assert.deepEqual(await request?.json(), { pane: 'w1:p1', count: null });
   assert.deepEqual([request?.headers.get('content-type'), request?.headers.get('x-viewer')], ['application/json', '1']);
   assert.deepEqual(answer, { ok: true });
+});
+
+test('A command of herdr’s goes to the viewer by its name, and what came of it is read as that command tells it', async () => {
+  const got = viewerGiving(Response.json({ ok: true, target: '#/pane/w1:p2' }));
+
+  const outcomes = [await tellHerdr('duplicateTab', { tab: 'w1:t1' }), await tellHerdr('closeTab', { tab: 'w1:t1' })];
+
+  assert.deepEqual(outcomes, [{ ok: true, target: '#/pane/w1:p2' }, { ok: true }]);
+  assert.deepEqual(got.map(({ method, url }) => `${method} ${url}`), ['POST http://localhost/api/herdr/duplicateTab', 'POST http://localhost/api/herdr/closeTab']);
+  assert.deepEqual(await got[0]?.json(), { tab: 'w1:t1' });
+});
+
+test('A command the viewer refuses in plain words, or does not answer, is one that failed', async () => {
+  viewerGiving(new Response('Not found', { status: 404 }));
+  const refused = await tellHerdr('closeTab', { tab: 'w1:t1' });
+  viewerGiving();
+  const outOfReach = await tellHerdr('createWorkspace', { label: 'notes', folder: '~/notes', start: 'shell', create: false });
+
+  assert.deepEqual([refused, outOfReach], [{ ok: false, error: 'failed' }, { ok: false, error: 'failed' }]);
 });
 
 test('What is told as the page may be closed still goes when it is', async () => {

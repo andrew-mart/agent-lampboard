@@ -27,7 +27,7 @@ export function continueOffer(layout, opened, continuing) {
 }
 
 /**
- * @param {(tabId: string) => Promise<import('../model/herdr.js').TabChange>} continueTab — the tab's conversation
+ * @param {(tabId: string) => Promise<import('../model/herdr-commands.js').Done>} continueTab — the tab's conversation
  *   started in it
  * @returns {{ element: HTMLElement, show: (offer: ContinueOffer | undefined) => void }} — show: what the open tab would
  *   go on with now, none hiding the button

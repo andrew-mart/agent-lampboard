@@ -61,7 +61,7 @@ const askingMs = 5000;
  * @param {{
  *   variables: 'given' | 'none',
  *   launcher: 'as-it-ran' | 'other',
- *   restart: (launcher: import('../model/herdr.js').RestartLauncher) => Promise<import('../model/herdr.js').TabChange>,
+ *   restart: (launcher: import('../model/herdr-commands.js').RestartLauncher) => Promise<import('../model/herdr-commands.js').Done>,
  * }} how — variables: those the viewer was given set ahead of Claude Code, or none; launcher: the one it runs in, or the
  *   other; restart: the session restarted, once confirmed
  * @returns {(layout: import('../model/herdr.js').HerdrLayout, isThroughGpt?: boolean) => void} — the button shown anew for what
@@ -76,7 +76,7 @@ export function restartButton(button, sessionId, { variables: set, launcher, res
   let variables = [];
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let asking;
-  /** @returns {import('../model/herdr.js').RestartLauncher} */
+  /** @returns {import('../model/herdr-commands.js').RestartLauncher} */
   const target = () => {
     if (launcher === 'as-it-ran') return launcher;
     return runsThroughGpt ? 'claude' : 'claude-gpt';
@@ -139,7 +139,7 @@ export function restartButton(button, sessionId, { variables: set, launcher, res
  * to quit — and the page goes on to the tab's terminal.
  * @param {HTMLButtonElement} button
  * @param {string} sessionId
- * @param {{ exit: () => Promise<import('../model/herdr.js').TabChange>, onExited: (paneId: string) => void }} how — exit:
+ * @param {{ exit: () => Promise<import('../model/herdr-commands.js').Done>, onExited: (paneId: string) => void }} how — exit:
  *   the agent quit, once confirmed; onExited: it quit — its pane as herdr told it when Exit was pressed: herdr looked at
  *   again once it quit has the session in no pane
  * @returns {(layout: import('../model/herdr.js').HerdrLayout) => void} — the button shown anew for what herdr has now

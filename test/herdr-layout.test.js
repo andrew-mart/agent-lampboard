@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressAfterMove, agentOfSession, openedAt, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, searchLayout, sessionsByActivity, sideLinks, splitIdPrefix, tabBeside, tabName, tabTarget, withIdPrefix, workspacesShown } from '../public/model/herdr.js';
+import { addressAfterMove, agentOfSession, openedAt, parseHerdrLayout, placeOf, searchLayout, sessionsByActivity, sideLinks, tabBeside, tabTarget, workspacesShown } from '../public/model/herdr.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 
@@ -35,33 +35,6 @@ test('tabTarget_Should_OpenSessionOfClaudeTab_AndTerminalOfAnyOther', () => {
   const [checklist] = notebook.tabs;
 
   assert.deepEqual([resume, apply, search, checklist].map((tab) => tab && tabTarget(tab)), [`#/${session}`, '#/pane/w2:p2', '#/pane/w2:p3', '#/pane/w3:p1']);
-});
-
-// A tab is named as it was named; one nobody named — herdr numbers it by its place — by the session running in it, its
-// id's first characters, and by its number while none runs there
-test('tabName_Should_NameUnnamedTabBySessionInIt_ElseByItsNumber', () => {
-  /** @type {import('../public/model/herdr.js').HerdrWorkspace} */
-  const unnamed = {
-    ...notebook,
-    tabs: [
-      { id: 'w3:t1', number: 1, label: '1', status: 'idle', panes: [{ id: 'w3:p1', agent: 'claude', status: 'idle', title: 'Checklist', session, size: undefined, activity: 60 }] },
-      { id: 'w3:t2', number: 2, label: '2', status: 'unknown', panes: [{ id: 'w3:p2', agent: undefined, status: 'unknown', title: 'powershell', session: undefined, size: undefined, activity: undefined }] },
-    ],
-  };
-
-  const [hotels] = tripPlans.tabs;
-  assert.ok(hotels !== undefined);
-
-  assert.deepEqual([tabName(tripPlans, hotels), ...unnamed.tabs.map((tab) => tabName(unnamed, tab))], ['hotels', '7d4e1b20', '2']);
-});
-
-// A tab's name may have the id of its session ahead of it — the id's first characters, as a tab nobody named shows:
-// the name is told apart from it, and the id is put ahead of a name again
-test('splitIdPrefix_And_withIdPrefix_Should_TellAndPutSessionsIdAheadOfName', () => {
-  assert.deepEqual(
-    [splitIdPrefix('7d4e1b20 hotels', '7d4e1b20'), splitIdPrefix('hotels', '7d4e1b20'), splitIdPrefix('7d4e1b20hotels', '7d4e1b20'), withIdPrefix('7d4e1b20', ' hotels ')],
-    [{ prefixed: true, name: 'hotels' }, { prefixed: false, name: 'hotels' }, { prefixed: false, name: '7d4e1b20hotels' }, '7d4e1b20 hotels'],
-  );
 });
 
 // A swipe goes to the tab beside the one open, in herdr's order of its workspace's tabs — its session's feed, or the
@@ -270,49 +243,14 @@ test('sessionsByActivity_Should_FindSessionByItsIdStart_IgnoringCase', () => {
   assert.deepEqual([found(' 7D4E1B20 '), found('1b20')], [['w2:p1'], []]);
 });
 
-// What the viewer says about a tab named or closed; a reply it does not know — or none — is a change not made
-test('parseTabChange_Should_TakeKnownReplies_And_CountAnyOtherAsFailed', () => {
-  assert.deepEqual(
-    [{ ok: true }, { ok: false, error: 'empty' }, { ok: false, error: 'exploded' }, undefined].map(parseTabChange),
-    [{ ok: true }, { ok: false, error: 'empty' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }],
-  );
-});
-
-// A tab opened from the page comes back with its page address, or as not opened for its folder, not there; a reply
-// without an address — or none — is a tab not opened
-test('parseNewTab_Should_TakeAddressOfNewTab_And_CountAnyOtherAsFailed', () => {
-  assert.deepEqual(
-    [{ ok: true, target: '#/pane/w2:p9' }, { ok: false, error: 'no-folder' }, { ok: true }, { ok: false, error: 'failed' }, { ok: false, error: 'boom' }, undefined].map(parseNewTab),
-    [{ ok: true, target: '#/pane/w2:p9' }, { ok: false, error: 'no-folder' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }],
-  );
-});
-
-// A tab moved to another workspace comes back with its panes' new ids — a pane told without one left out; a reply
-// without them — or none — is a tab not moved
-test('parseTabMoved_Should_TakePanesNewIds_And_CountAnyOtherAsFailed', () => {
-  assert.deepEqual(
-    [{ ok: true, panes: [{ from: 'w2:p1', to: 'w3:p4' }, { from: 'w2:p2' }] }, { ok: true }, { ok: false, error: 'failed' }, undefined].map(parseTabMoved),
-    [{ ok: true, panes: [{ from: 'w2:p1', to: 'w3:p4' }] }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }],
-  );
-});
-
 // The page on a terminal of a tab moved to another workspace goes on to it under its new id; on a session's feed — it
 // follows its session — or on a terminal not moved, it stays where it is
 test('addressAfterMove_Should_FollowTerminalShown_And_LeaveOthersBe', () => {
   const panes = [{ from: 'w2:p1', to: 'w3:p4' }, { from: 'w2:p2', to: 'w3:p5' }];
 
   assert.deepEqual(
-    ['#/pane/w2:p2', '#/pane/w2:p9', `#/${session}`, ''].map((hash) => addressAfterMove(hash, panes)),
+    ['#/pane/w2:p2', '#/pane/w2:p9', `#/${session}`, ''].map((hash) => addressAfterMove(openedAt(hash), panes)),
     ['#/pane/w3:p5', undefined, undefined, undefined],
-  );
-});
-
-// A workspace opened from the page comes back with its page address, or why it was not opened; anything else — or no
-// reply — is a workspace not opened
-test('parseNewWorkspace_Should_TakeAddressOrReason_And_CountAnyOtherAsFailed', () => {
-  assert.deepEqual(
-    [{ ok: true, target: '#/pane/w5:p1' }, { ok: false, error: 'no-folder' }, { ok: false, error: 'not-created' }, { ok: false, error: 'empty' }, { ok: false, error: 'boom' }, undefined].map(parseNewWorkspace),
-    [{ ok: true, target: '#/pane/w5:p1' }, { ok: false, error: 'no-folder' }, { ok: false, error: 'not-created' }, { ok: false, error: 'empty' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }],
   );
 });
 

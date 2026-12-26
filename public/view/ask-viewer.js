@@ -2,6 +2,7 @@
 // The page's requests to its viewer: something asked for, something told. What comes back is the viewer's answer or
 // nothing; what HTTP has to say of it ends here. A request that needs a status or a header of its answer reads it itself
 // (answerOf); one that needs the bytes of a picture, or how much of an upload has gone, is made by fetch where it is needed.
+import { commandsAddress, readReply } from '../model/herdr-commands.js';
 import { isRecord, text } from '../model/narrow.js';
 
 /** Told on the window once the viewer is heard from after it was out of reach: what waited for that goes on. */
@@ -49,6 +50,14 @@ export async function tellViewer(address, what, { withinMs, changeId, ...how } =
   const body = JSON.stringify(what);
   const inTime = withinMs === undefined ? {} : { withinMs: withinMs + body.length * msPerCharacter };
   return answerOf(address, { ...how, ...inTime, method: 'POST', headers, body }, readTold);
+}
+
+/**
+ * Has the viewer carry out a command in herdr.
+ * @type {import('../model/herdr-commands.js').CarryOut}
+ */
+export async function tellHerdr(name, parts) {
+  return readReply(name, await tellViewer(`${commandsAddress}${name}`, parts));
 }
 
 /**
