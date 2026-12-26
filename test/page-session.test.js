@@ -109,13 +109,14 @@ test('Sessions worked on lately can be read out of reach though never opened', a
 
 test('A session goes on with what was written meanwhile soon after the viewer is back, a proxy having answered for it', async (t) => {
   const page = await openPage(t, { sessions: [checkout] }, { at: `#/${checkout.id}` });
+  page.viewer.answers('GET /api/system', { cpu: 35, memory: { used: 8, total: 32 } });
   await page.viewer.leaves({ isBehindProxy: true });
   await page.passes(60_000);
   await page.viewer.writes(checkout, answer('Fixed.'));
   const away = page.feed();
 
   await page.viewer.comesBack();
-  await page.passes(2000);
+  await page.passes(3000);
 
   assert.deepEqual([away, page.feed()], [['Why is it flaky?', 'It waits for a real clock.'], ['Why is it flaky?', 'It waits for a real clock.', 'Fixed.']]);
 });

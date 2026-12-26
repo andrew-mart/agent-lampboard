@@ -71,13 +71,14 @@ test('Opened out of reach of the viewer, the page is in reach again as soon as t
 
 test('Opened while a proxy answers for a viewer that is off, the page is in reach again soon after the viewer is', async (t) => {
   const page = await openPage(t, { sessions: [checkout] });
+  page.viewer.answers('GET /api/system', { cpu: 35, memory: { used: 8, total: 32 } });
   await page.viewer.leaves({ isBehindProxy: true });
   await page.reload();
   const away = page.texts('.offline-notice');
-  await page.passes(20_000);
+  await page.passes(3_600_000);
 
   await page.viewer.comesBack();
-  await page.passes(2000);
+  await page.passes(3000);
   const back = page.texts('.offline-notice');
   await page.viewer.writes(icons, answer('Drawn.'));
 

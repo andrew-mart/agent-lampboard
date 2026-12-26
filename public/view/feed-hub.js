@@ -5,11 +5,12 @@
 // feed alone. The stream reconnected, every feed opens again and is asked for anew from the token of its copy as it is
 // then: it goes on where it stopped. A feed the viewer refuses — it no longer knows the page's stream, restarted — and
 // the stream is opened anew. So is a stream refused itself, the page of a proxy's error coming in its place while the viewer
-// is off: the browser tries it no more. So is a stream that heard nothing, not even the viewer's pings, for a while before
-// the page came back into sight: a phone's browser may not notice a stream gone while its app was away, the feeds standing
-// still.
+// is off: the browser tries it no more, and it is tried again until it opens (retry.js). So is a stream that heard nothing,
+// not even the viewer's pings, for a while before the page came back into sight: a phone's browser may not notice a stream
+// gone while its app was away, the feeds standing still.
 // Over it too the viewer tells what changed of what the page shows (server/changes.js), where the page asked every few
 // seconds whether anything had.
+import { createRetry } from './retry.js';
 
 /**
  * @typedef {{ addEventListener: (type: string, listener: (message: { data: string }) => void) => void, close: () => void, readonly readyState: number }} SourceLike
@@ -30,21 +31,21 @@ const open = 1;
 const closed = 2;
 
 /**
- * @param {{ page: string, connect: (url: string) => SourceLike, post: (path: string, body: Record<string, unknown>) => Promise<boolean>, retryMs: number, onBackInSight: (resume: () => void, hide: () => void) => void, now: () => number, silentMs: number, foreground?: { session: () => string | undefined, timeoutMs: number } }} parts
+ * @param {{ page: string, connect: (url: string) => SourceLike, post: (path: string, body: Record<string, unknown>) => Promise<boolean>, onBackInSight: (resume: () => void, hide: () => void) => void, now: () => number, silentMs: number, foreground?: { session: () => string | undefined, timeoutMs: number } }} parts
  *   — page: the page's name for itself; connect: opens an EventSource; post: asks the viewer, whether it agreed;
- *   retryMs: how long after a feed or the stream itself was refused the stream is opened anew; onBackInSight: tells when
- *   the page comes back into sight; now: the page's clock; silentMs: how long a stream that hears nothing is taken for gone
- *   — longer than the viewer's pings come apart. A home-screen app also checks delivery to its foreground conversation.
+ *   onBackInSight: tells when the page comes back into sight; now: the page's clock; silentMs: how long a stream that hears
+ *   nothing is taken for gone — longer than the viewer's pings come apart. A home-screen app also checks delivery to its
+ *   foreground conversation.
  */
-export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now, silentMs, foreground }) {
+export function createFeedHub({ page, connect, post, onBackInSight, now, silentMs, foreground }) {
   /** The feeds followed, by their names. */
   /** @type {Map<string, { wanted: Wanted, listeners: Map<string, ((data: unknown) => void)[]> }>} */
   const feeds = new Map();
   let named = 0;
   /** @type {SourceLike | undefined} */
   let source;
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let reopening;
+  /** The stream opened anew, it or a feed over it refused. */
+  const retry = createRetry(replaceStream);
   let checks = 0;
   /** @type {{ feed: string, check: string, timer: ReturnType<typeof setTimeout> } | undefined} */
   let pending;
@@ -63,6 +64,8 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
    * failed to open, the viewer out of reach. At the first try it is none: the page has just asked for everything itself.
    */
   let isNews = false;
+  /** Whether the viewer answered what the page asked it last beside the stream (viewerAnswers). */
+  let isAnswering = true;
   // A watch reply can arrive after a replacement or a native reconnect of the same EventSource.
   let generation = 0;
   let interrupted = false;
@@ -99,22 +102,14 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     const requestedOn = generation;
     tell(name, 'open', { resumed: token !== undefined });
     void post('/api/feeds/watch', { page, feed: name, ...wanted, ...(token === undefined ? {} : { from: token }) }).then((agreed) => {
-      if (!agreed && requestedOn === generation && feeds.has(name)) reopenSoon();
+      if (!agreed && requestedOn === generation && feeds.has(name)) retry.later();
     });
   };
-  const reopenSoon = () => {
-    if (reopening !== undefined) return;
-    reopening = setTimeout(replaceStream, retryMs);
-  };
-  const cancelRecovery = () => {
-    cancelCheck();
-    clearTimeout(reopening);
-    reopening = undefined;
-  };
-  /** The page's stream, opened if it is not. */
+  /** The page's stream, opened if it is not: one refused is opened anew at once, now that it is wanted for something more. */
   const stream = () => {
     if (source !== undefined && source.readyState !== closed) return source;
-    cancelRecovery();
+    if (source !== undefined) retry.stop();
+    cancelCheck();
     const opened = connect(`/api/feeds?${new URLSearchParams({ page })}`);
     generation++;
     source = opened;
@@ -126,7 +121,8 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     });
     listen('open', () => {
       generation++;
-      cancelRecovery();
+      cancelCheck();
+      retry.stop();
       interrupted = false;
       heardAt = now();
       const active = activeFeed();
@@ -151,7 +147,7 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
       interrupted = true;
       isNews = true;
       for (const name of feeds.keys()) tell(name, 'error', null);
-      if (opened.readyState === closed) reopenSoon();
+      if (opened.readyState === closed) retry.later();
     });
     for (const event of feedEvents) {
       listen(event, (message) => {
@@ -164,12 +160,13 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
     return opened;
   };
   function replaceStream() {
-    cancelRecovery();
+    cancelCheck();
     source?.close();
     source = undefined;
     if (needed()) stream();
   }
   const reconnect = () => {
+    retry.stop();
     replaceStream();
     for (const name of feeds.keys()) tell(name, 'error', null);
   };
@@ -224,6 +221,15 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
         const at = changeListeners.indexOf(listener);
         if (at >= 0) changeListeners.splice(at, 1);
       };
+    },
+    /**
+     * Whether the viewer answers something else that the page asks all the while: once it does again, a stream refused is
+     * opened anew at once.
+     * @param {boolean} does
+     */
+    viewerAnswers(does) {
+      if (does && !isAnswering) retry.now();
+      isAnswering = does;
     },
     /**
      * A session's feed, followed over the page's stream.

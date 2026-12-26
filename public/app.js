@@ -184,7 +184,6 @@ const feedHub = createFeedHub({
     const answer = await tellViewer(path, body);
     return isRecord(answer) && answer.ok === true;
   },
-  retryMs: 2000,
   ...(standalone ? { foreground: { session: () => page.openId(), timeoutMs: 1500 } } : {}),
   onBackInSight: (resume, hide) => {
     const visibility = () => {
@@ -2388,7 +2387,10 @@ async function readProcesses(by) {
 
 /** How busy the viewer's computer is now; nothing while the viewer does not tell. */
 async function readSystem() {
-  return parseSystemUsage(await askViewer('/api/system'));
+  const answer = await askViewer('/api/system');
+  // asked for far more often than anything else, it is the first to hear that the viewer is back
+  feedHub.viewerAnswers(answer !== undefined);
+  return parseSystemUsage(answer);
 }
 
 async function refreshUsage() {
