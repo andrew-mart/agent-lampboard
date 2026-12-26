@@ -106,6 +106,7 @@ function fixture(options = {}, record) {
     requests,
     results,
     closed,
+    drain: (/** @type {() => void} */ done) => hints.drain(done),
     close: () => hints.close(),
     async speak(/** @type {string} */ text) {
       hints.spoken(feed.caption('user', text, true));
@@ -252,4 +253,21 @@ test('Reopening an evicted topic restores its private evidence even after the ro
   assert.doesNotMatch(String(current?.prompt.recent), /orbit 807/);
   assert.match(JSON.stringify(current?.prompt.topicHistory ?? ''), /orbit 807/);
   assert.doesNotMatch(JSON.stringify(current?.prompt.topicHistory ?? ''), /filler/);
+});
+
+test('The journal says a meeting finished when its last section was written, and not when the connection closed before that', async (t) => {
+  for (const { isWritten, end } of [
+    { isWritten: true, end: 'Meeting finished' },
+    { isWritten: false, end: 'Connection closed' },
+  ]) {
+    const db = meetingStore(':memory:');
+    t.after(() => db.close());
+    const record = db.begin('desk', { keepJournal: true });
+    const room = fixture({ fast: true }, record);
+    await room.speak('How can we detect duplicate imports?');
+    room.drain(room.close);
+    if (isWritten) room.requests[0]?.reply('Use a batch key.');
+    room.close();
+    assert.equal(db.events('desk', record.id, 0).at(-1)?.text, end);
+  }
 });
