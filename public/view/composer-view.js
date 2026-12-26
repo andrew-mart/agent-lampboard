@@ -104,6 +104,19 @@ function tellClipboardRefused(error, pressed) {
 const noPhrases = { count: createPhraseCount(async () => []), shown: () => false, watch: () => () => undefined };
 
 /**
+ * What the page asks for in a session's terminal, but for an answer to a question.
+ * @typedef {object} ForTheTerminal
+ * @property {string} [text]
+ * @property {readonly never[]} [images]
+ * @property {string} [id] - a prompt's: it is typed once, however often it is sent
+ * @property {true} [now] - past Claude Code's queue
+ * @property {false} [phrase] - it is not counted among the phrases sent most
+ * @property {string} [shown] - the queued message the page offered to edit
+ * @property {string} [question] - a side question
+ * @property {true} [resume] - its answer is asked for again, the question not asked anew
+ */
+
+/**
  * @typedef {{ workspace: string, tab: string | undefined, runningNow: { id: string, title: string, agent: import('../model/composer.js').Agent } | undefined }} Ran — where
  *   a session ran in herdr: its workspace, its tab's name — when it had one; runningNow: the conversation its tab went
  *   on with — /clear, /new or /resume typed there — while it runs, and whose it is
@@ -626,9 +639,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   };
   /**
    * @param {'/api/send' | '/api/interrupt' | '/api/input/clear' | '/api/btw' | '/api/dialog' | '/api/history/reopen' | '/api/cut-taken' | '/api/queue/back'} path
-   * @param {{ text?: string, phrase?: false, images?: readonly never[], uploads?: readonly string[], now?: true, id?: string, question?: string, resume?: true, shown?: string } | import('../model/dialog.js').DialogAnswer} payload — now: past
-   *   Claude Code's queue; id: a prompt's, typed once however often it is sent; shown: the queued message the page offered to edit; resume: a side question's answer asked
-   *   for again, the question not asked anew
+   * @param {ForTheTerminal | import('../model/dialog.js').DialogAnswer} payload
    * @param {string} [session] - whose: the box's session unless another
    * @returns {Promise<unknown>} — what the viewer answered, as tellViewer gives it
    */

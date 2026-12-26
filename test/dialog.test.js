@@ -77,10 +77,10 @@ test('choiceDialog_Should_ReadQuestionAndItsChoices_AsClaudeCodeDrawsThem', () =
     {
       lines: [tabs, 'Which colour do you prefer?'],
       options: [
-        { number: '1', label: 'Red', detail: 'Warm', checked: undefined, current: true },
-        { number: '2', label: 'Green', detail: 'Calm', checked: undefined, current: false },
-        { number: '3', label: 'Type something.', detail: undefined, checked: undefined, current: false },
-        { number: '4', label: 'Chat about this', detail: undefined, checked: undefined, current: false },
+        { number: '1', label: 'Red', detail: 'Warm', current: true },
+        { number: '2', label: 'Green', detail: 'Calm', current: false },
+        { number: '3', label: 'Type something.', current: false },
+        { number: '4', label: 'Chat about this', current: false },
       ],
       ways: ['← Previous', 'Next →', 'Cancel (Esc)'],
     },
@@ -88,18 +88,18 @@ test('choiceDialog_Should_ReadQuestionAndItsChoices_AsClaudeCodeDrawsThem', () =
       lines: ['←  ☒ Colour  ☒ Sizes  ✔ Submit  →', 'Which sizes do you need?'],
       options: [
         { number: '1', label: 'Small', detail: 'Fits a pocket', checked: true, current: false },
-        { number: '2', label: 'Medium', detail: undefined, checked: false, current: true },
-        { number: '3', label: 'Large', detail: undefined, checked: true, current: false },
-        { number: '4', label: 'Type something', detail: undefined, checked: false, current: false },
-        { number: '5', label: 'Chat about this', detail: undefined, checked: undefined, current: false },
+        { number: '2', label: 'Medium', checked: false, current: true },
+        { number: '3', label: 'Large', checked: true, current: false },
+        { number: '4', label: 'Type something', checked: false, current: false },
+        { number: '5', label: 'Chat about this', current: false },
       ],
       ways: ['← Previous', 'Next →', 'Cancel (Esc)'],
     },
     {
       lines: ['←  ☒ Colour  ☒ Sizes  ✔ Submit  →', 'Review your answers', '● Which colour do you prefer?', '→ Green', 'Ready to submit your answers?'],
       options: [
-        { number: '1', label: 'Submit answers', detail: undefined, checked: undefined, current: true },
-        { number: '2', label: 'Cancel', detail: undefined, checked: undefined, current: false },
+        { number: '1', label: 'Submit answers', current: true },
+        { number: '2', label: 'Cancel', current: false },
       ],
       ways: ['← Previous', 'Next →', 'Cancel (Esc)'],
     },
@@ -113,7 +113,7 @@ test('choiceDialog_Should_ReadQuestionsInTabs_And_TheRowUnderAnswersThatGoesOn',
   /** @param {string} header @param {readonly string[]} answers @param {string} row */
   const several = (header, answers, row) => read([...above, rule, `  ${header}`, '', '  Which sizes?', ...answers, row, '', '  ↑/↓ to navigate · esc to cancel', ''].join('\n'));
   const small = { number: '1', label: 'Small', detail: 'Fits a pocket', checked: true, current: true };
-  const own = { number: '2', label: 'Type something else', detail: undefined, checked: false, current: false };
+  const own = { number: '2', label: 'Type something else', checked: false, current: false };
 
   const dialogs = [
     several('Ask  Sizes ✔   Finish   Submit', ['  ❯ 1. [✔] Small', '           Fits a pocket', '    2. [ ] Type something else'], '       Next'),
@@ -137,9 +137,9 @@ test('choiceDialog_Should_ReadQuestion_DrawnUnderItsHeader_WithFooterInLowerCase
   assert.deepEqual(read(asked), {
     lines: ['Ask · Font', 'The comment field is 16 px and the comments are 14 px. Smaller than', '16 px zooms the page on an iPhone. How to make them equal?'],
     options: [
-      { number: '1', label: 'Comments at 16 px too (Recommended)', detail: 'The comments grow to 16 px, as the field.', checked: undefined, current: true },
-      { number: '2', label: 'Field at 14 px by scale', detail: 'Looks like 14 px, the iPhone sees 16 px.', checked: undefined, current: false },
-      { number: '3', label: 'Type something else', detail: undefined, checked: undefined, current: false },
+      { number: '1', label: 'Comments at 16 px too (Recommended)', detail: 'The comments grow to 16 px, as the field.', current: true },
+      { number: '2', label: 'Field at 14 px by scale', detail: 'Looks like 14 px, the iPhone sees 16 px.', current: false },
+      { number: '3', label: 'Type something else', current: false },
     ],
     ways: ['Cancel (Esc)'],
   });
@@ -173,9 +173,9 @@ test('choiceDialog_Should_ReadQuestionAndChoices_DrawnBesidePreviews', () => {
   assert.deepEqual(read(withPreviews), {
     lines: ['☐ Storage', 'Where should the cache live? Redis needs a server; files need', 'a folder the app can write to.'],
     options: [
-      { number: '1', label: 'Redis (Recommended)', detail: undefined, checked: undefined, current: true },
-      { number: '2', label: 'Files on disk', detail: undefined, checked: undefined, current: false },
-      { number: '3', label: 'No cache', detail: undefined, checked: undefined, current: false },
+      { number: '1', label: 'Redis (Recommended)', current: true },
+      { number: '2', label: 'Files on disk', current: false },
+      { number: '3', label: 'No cache', current: false },
     ],
     ways: ['Cancel (Esc)'],
   });
@@ -210,10 +210,10 @@ test('choiceDialog_Should_ReadMcpServers_LeavingOutTheirHeadingsAndHelp', () => 
   assert.deepEqual(read(servers), {
     lines: ['Manage MCP servers', '4 servers'],
     options: [
-      { number: '', label: '✔ weather', detail: '3 tools', checked: undefined, current: true },
-      { number: '', label: '✘ tickets', detail: undefined, checked: undefined, current: false },
-      { number: '', label: '✔ browser', detail: '12 tools', checked: undefined, current: false },
-      { number: '', label: '⚠ docs', detail: 'needs authentication', checked: undefined, current: false },
+      { label: '✔ weather', detail: '3 tools', current: true },
+      { label: '✘ tickets', current: false },
+      { label: '✔ browser', detail: '12 tools', current: false },
+      { label: '⚠ docs', detail: 'needs authentication', current: false },
     ],
     ways: ['Cancel (Esc)'],
   });
@@ -229,18 +229,18 @@ test('choiceDialog_Should_ReadMcpServerMenuAndTools_WhereEscGoesBack', () => {
     {
       lines: ['Weather MCP Server', 'Status:           ✔ connected', 'Tools: 3 tools'],
       options: [
-        { number: '1', label: 'View tools', detail: undefined, checked: undefined, current: true },
-        { number: '2', label: 'Reconnect', detail: undefined, checked: undefined, current: false },
-        { number: '3', label: 'Disable', detail: undefined, checked: undefined, current: false },
+        { number: '1', label: 'View tools', current: true },
+        { number: '2', label: 'Reconnect', current: false },
+        { number: '3', label: 'Disable', current: false },
       ],
       ways: ['Back (Esc)'],
     },
     {
       lines: ['Tools for weather', '3 tools'],
       options: [
-        { number: '', label: 'get_forecast', detail: 'read-only', checked: undefined, current: true },
-        { number: '', label: 'get_alerts', detail: 'read-only · open-world', checked: undefined, current: false },
-        { number: '', label: 'set_units', detail: 'destructive', checked: undefined, current: false },
+        { label: 'get_forecast', detail: 'read-only', current: true },
+        { label: 'get_alerts', detail: 'read-only · open-world', current: false },
+        { label: 'set_units', detail: 'destructive', current: false },
       ],
       ways: ['Back (Esc)'],
     },
@@ -314,8 +314,8 @@ test('choiceDialog_Should_ReadMoveToNewDirectory', () => {
   assert.deepEqual(read(moving), {
     lines: ['Moving to a new directory:', 'D:\\work\\ledger-reports', "This session hasn't worked here before. Is this a directory you created or one you trust?", "Claude Code'll be able to read, edit, and execute files here.", 'Security guide'],
     options: [
-      { number: '', label: 'No, stay put', detail: undefined, checked: undefined, current: true },
-      { number: '', label: 'Yes, move here', detail: undefined, checked: undefined, current: false },
+      { label: 'No, stay put', current: true },
+      { label: 'Yes, move here', current: false },
     ],
     ways: ['Cancel (Esc)'],
   });
@@ -348,9 +348,9 @@ test('choiceDialog_Should_ReadRewindMenusMessages', () => {
   assert.deepEqual(read(menu), {
     lines: ['Rewind', 'Restore the code and/or conversation to the point before…'],
     options: [
-      { number: '', label: 'Create a file note.txt containing the word one. Reply with one word.', detail: 'note.txt +1', checked: undefined, current: false },
-      { number: '', label: 'Reply with the single word OK', detail: 'No code changes', checked: undefined, current: true },
-      { number: '', label: '(current)', detail: undefined, checked: undefined, current: false },
+      { label: 'Create a file note.txt containing the word one. Reply with one word.', detail: 'note.txt +1', current: false },
+      { label: 'Reply with the single word OK', detail: 'No code changes', current: true },
+      { label: '(current)', current: false },
     ],
     ways: ['Cancel (Esc)'],
   });
@@ -394,12 +394,12 @@ test('choiceDialog_Should_ReadRewindConfirmation_AndItsActions', () => {
       '⚠ Restored files go back whole, losing later changes by anyone. Bash changes to other files are not undone.',
     ],
     options: [
-      { number: '1', label: 'Restore code and conversation', detail: undefined, checked: undefined, current: true },
-      { number: '2', label: 'Restore conversation', detail: undefined, checked: undefined, current: false },
-      { number: '3', label: 'Restore code', detail: undefined, checked: undefined, current: false },
-      { number: '4', label: 'Summarize from here', detail: undefined, checked: undefined, current: false },
-      { number: '5', label: 'Summarize up to here', detail: undefined, checked: undefined, current: false },
-      { number: '6', label: 'Never mind', detail: undefined, checked: undefined, current: false },
+      { number: '1', label: 'Restore code and conversation', current: true },
+      { number: '2', label: 'Restore conversation', current: false },
+      { number: '3', label: 'Restore code', current: false },
+      { number: '4', label: 'Summarize from here', current: false },
+      { number: '5', label: 'Summarize up to here', current: false },
+      { number: '6', label: 'Never mind', current: false },
     ],
     ways: ['Back (Esc)'],
   });
@@ -413,8 +413,8 @@ test('choiceDialog_Should_ReadRewindMenus_When_KeysAreInLowerCase', () => {
 
   assert.deepEqual([read(list)?.options, read(confirmation)?.lines], [
     [
-      { number: '', label: 'Reply with the single word OK', detail: 'No code changes', checked: undefined, current: false },
-      { number: '', label: '(current)', detail: undefined, checked: undefined, current: true },
+      { label: 'Reply with the single word OK', detail: 'No code changes', current: false },
+      { label: '(current)', current: true },
     ],
     ['Rewind', 'Restore to the point before you sent this message:', 'Reply with the single word OK', '(1m ago)', 'The code will be unchanged.'],
   ]);

@@ -109,7 +109,7 @@ test('composer_Should_IgnoreStaleOutOfOrderLiveReply_So_GoneDialogNeverReappears
   const staleDialog = {
     id: 'rewind',
     lines: ['Rewind Conversation', 'A message picked rewinds at once.'],
-    options: [{ number: '', label: 'Run the tests', detail: '(just now)', current: true }],
+    options: [{ label: 'Run the tests', detail: '(just now)', current: true }],
     ways: [{ label: 'Cancel (Esc)', leaves: true }],
   };
   Object.assign(globalThis, {

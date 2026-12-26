@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
 import { choiceDialog } from '../server/dialog.js';
 import { toldOf } from '../server/dialog-answer.js';
-import { pressing } from '../test-support/dialogs.js';
+import { overTheWire, pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
 import { simulatedClaude } from '../test-support/simulated-agents.js';
 
@@ -409,20 +409,19 @@ test('liveState_Should_TellChoiceClaudeCodeWaitsFor', async () => {
   const asking = ['● Let me ask.', '─'.repeat(40), 'Which colour do you prefer?', '❯ 1. Red', '  2. Green', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'].join('\n');
   const herdr = fakeHerdr({ screens: [asking] });
 
-  const live = await composerOf(atWork, herdr).liveState(sessionId);
+  const live = overTheWire(await composerOf(atWork, herdr).liveState(sessionId));
 
   assert.deepEqual(live, {
     state: 'live',
     status: 'busy',
     pane: 'w3D:p1',
     dialog: {
-      id: live.state === 'live' ? live.dialog?.id : undefined,
+      id: live.dialog.id,
       lines: ['Which colour do you prefer?'],
       options: [
-        { number: '1', label: 'Red', detail: undefined, checked: undefined, current: true, takesWords: false },
-        { number: '2', label: 'Green', detail: undefined, checked: undefined, current: false, takesWords: false },
+        { number: '1', label: 'Red', current: true, takesWords: false },
+        { number: '2', label: 'Green', current: false, takesWords: false },
       ],
-      effort: undefined,
       ways: [{ label: 'Cancel (Esc)', leaves: true }],
       sessionOnly: false,
     },

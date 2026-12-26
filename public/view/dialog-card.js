@@ -83,7 +83,7 @@ export function createDialogCard({ asker, answer }) {
   /** @param {DialogOption} option @param {number} at — its place among the dialog's */
   const choice = (option, at) => {
     const made = h('button', { className: 'dialog-option', attrs: { type: 'button', 'aria-pressed': String(option.checked === true) } }, [
-      h('span', { className: 'dialog-option-number', text: option.number }),
+      ...(option.number === undefined ? [] : [h('span', { className: 'dialog-option-number', text: option.number })]),
       h('span', { className: 'dialog-option-text' }, [
         h('span', { className: 'dialog-option-label', text: `${tickOf(option)}${option.label}` }),
         ...(option.detail === undefined ? [] : [h('span', { className: 'dialog-option-detail', text: option.detail })]),

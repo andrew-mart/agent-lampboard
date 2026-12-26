@@ -97,7 +97,7 @@ async function toldOfDialog(dialog) {
 // The terminal showing a dialog — which a slash command sent may have opened, /mcp — the feed is told: what it shows as
 // sent may never be written down
 test('composer_Should_TellTheFeed_WhenTerminalShowsDialog', async () => {
-  const servers = { id: 'servers', lines: ['Manage MCP servers'], options: [{ number: '', label: '✔ weather', current: true }], ways: [{ label: 'Cancel (Esc)', leaves: true }] };
+  const servers = { id: 'servers', lines: ['Manage MCP servers'], options: [{ label: '✔ weather', current: true }], ways: [{ label: 'Cancel (Esc)', leaves: true }] };
 
   assert.deepEqual({ shown: await toldOfDialog(servers), none: await toldOfDialog(undefined) }, { shown: true, none: false });
 });

@@ -9,9 +9,9 @@
  *   by herdr's names
  * @typedef {readonly (Key | 'words')[]} Steps — the keys, one after another; words: one's own, typed in that place
  *
- * @typedef {Omit<import('../public/model/dialog.js').DialogOption, 'takesWords'>} Answer — as it stands on the screen; whether it
- *   takes one's own words, its steps tell
- * @typedef {Answer & { steps: Steps }} TerminalOption
+ * @typedef {Omit<import('../public/model/dialog.js').DialogOption, 'takesWords'>} ScreenOption — an answer as it stands on the
+ *   screen; whether it takes one's own words, its steps tell
+ * @typedef {ScreenOption & { steps: Steps }} TerminalOption
  * @typedef {import('../public/model/dialog.js').DialogEffort['levels'][number] & { steps: Steps }} TerminalLevel
  * @typedef {import('../public/model/dialog.js').DialogWay & { steps: Steps }} TerminalWay
  *
@@ -19,7 +19,7 @@
  * @property {readonly string[]} lines
  * @property {boolean} [isOneOfSeveral] - one of several questions: over it, among its lines, stand their tabs, or how many are left
  * @property {readonly TerminalOption[]} options
- * @property {{ levels: readonly TerminalLevel[], about: string | undefined } | undefined} [effort]
+ * @property {{ levels: readonly TerminalLevel[], about?: string | undefined } | undefined} [effort]
  * @property {readonly TerminalWay[]} ways
  * @property {boolean} [sessionOnly]
  */
@@ -34,7 +34,16 @@ export const sideways = ['left', 'right'];
 /** @type {readonly Key[]} */
 const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
-/** The digit of a numbered answer; the tenth and those after it have none. @param {Answer} option */
+/**
+ * What stands in a row of a list: its name and, after a gap, what the terminal says of it.
+ * @param {string} row
+ */
+export function labelAndDetail(row) {
+  const [label = '', ...notes] = row.split(/\s{2,}/);
+  return { label, detail: notes.length === 0 ? undefined : notes.join(' ') };
+}
+
+/** The digit of a numbered answer; the tenth and those after it have none. @param {ScreenOption} option */
 export const digitOf = (option) => digits.find((digit) => digit === option.number);
 
 /**
@@ -48,13 +57,13 @@ export function arrows(from, to, [back, ahead] = upAndDown) {
   return Array.from({ length: Math.abs(to - from) }, () => (to < from ? back : ahead));
 }
 
-/** Where the cursor is in a list; on its first answer when none is marked. @param {readonly Answer[]} options */
+/** Where the cursor is in a list; on its first answer when none is marked. @param {readonly ScreenOption[]} options */
 export const cursorIn = (options) => Math.max(0, options.findIndex((option) => option.current));
 
 /**
  * Answers gone to with the arrows, and picked there.
- * @param {readonly Answer[]} options
- * @param {{ pick?: (option: Answer) => Steps, along?: Direction }} [list] - pick: what picks the answer once the cursor is
+ * @param {readonly ScreenOption[]} options
+ * @param {{ pick?: (option: ScreenOption) => Steps, along?: Direction }} [list] - pick: what picks the answer once the cursor is
  *   on it — Enter, unless told
  * @returns {TerminalOption[]}
  */
@@ -66,8 +75,8 @@ export function byArrows(options, { pick = () => ['enter'], along = upAndDown } 
 /**
  * Numbered answers, picked by their digits: that of one's own words opens the line for them, and Enter sends them. One without
  * a digit is gone to with the arrows.
- * @param {readonly Answer[]} options
- * @param {(option: Answer) => boolean} [takesWords] - none does, unless told
+ * @param {readonly ScreenOption[]} options
+ * @param {(option: ScreenOption) => boolean} [takesWords] - none does, unless told
  * @returns {TerminalOption[]}
  */
 export function byDigits(options, takesWords = () => false) {

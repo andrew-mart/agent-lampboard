@@ -53,7 +53,7 @@ import { createTurnsByPlace } from './turns.js';
  * @property {() => Promise<ClearInputOutcome>} clearInput
  * @property {(question: string) => Promise<BtwReply>} btw
  * @property {(question: string) => Promise<BtwReply>} [resumeBtw] - the answer read off the panel open for the question
- * @property {(answer: DialogAnswer) => Promise<AnswerOutcome>} answer
+ * @property {(answer: import('../public/model/dialog.js').DialogAnswer, menu: RewindMenu) => Promise<AnswerOutcome>} answer
  * @property {() => Promise<ArchiveReply>} [archiveSide]
  * @property {(sent: readonly string[]) => Promise<import('./stop.js').StopOutcome>} interrupt — sent: the prompts the page
  *   sent the session, the latest last
@@ -70,8 +70,8 @@ import { createTurnsByPlace } from './turns.js';
  *
  * @typedef {{ sent: readonly string[], offered: string | undefined }} QueueAsked — sent: the prompts the page sent the
  *   session, the latest last; offered: the message the page offered to edit, where it is one
- * @typedef {import('../public/model/dialog.js').DialogAnswer & { messages: () => Promise<readonly import('./rewind.js').MenuMessage[]> }} DialogAnswer
- *   — messages: those the rewind menu lists (rewind.js) — read only when an answer puts one back
+ * @typedef {() => Promise<readonly import('./rewind.js').MenuMessage[]>} RewindMenu — the messages the rewind menu lists; read only
+ *   when an answer puts one back
  */
 
 /**
@@ -254,10 +254,10 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
      * terminal would get it.
      * @param {string} sessionId
      * @param {import('../public/model/dialog.js').DialogAnswer} answer
-     * @param {DialogAnswer['messages']} messages
+     * @param {RewindMenu} menu
      * @returns {Promise<AnswerOutcome>}
      */
-    answer: (sessionId, answer, messages) => drive(sessionId, (session) => session.answer({ ...answer, messages })),
+    answer: (sessionId, answer, menu) => drive(sessionId, (session) => session.answer(answer, menu)),
     /**
      * A side conversation archived in its terminal.
      * @param {string} sessionId — the side conversation's

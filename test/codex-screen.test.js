@@ -65,8 +65,8 @@ test('codexDialog_Should_ReadWhatCodexAsks_WithItsOptions_AndNothingWhileItsBoxS
     {
       lines: ['Trust this folder? Codex can read, edit, and run files here,', 'subject to your permission settings.'],
       options: [
-        { number: '1', label: 'Trust and continue', detail: undefined, checked: undefined, current: true },
-        { number: '2', label: 'Quit', detail: undefined, checked: undefined, current: false },
+        { number: '1', label: 'Trust and continue', current: true },
+        { number: '2', label: 'Quit', current: false },
       ],
       ways: ['Cancel (Esc)'],
     },
@@ -142,23 +142,23 @@ test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDia
         {
           lines: ['👉 После успешного импорта музыки оставить исходные файлы', 'на ПК или удалить проверенные?'],
           options: [
-            { number: '1', label: 'Оставить исходники на ПК', detail: undefined, checked: undefined, current: true },
-            { number: '2', label: 'Удалить после проверки переноса', detail: undefined, checked: undefined, current: false },
-            { number: '3', label: 'Other', detail: undefined, checked: undefined, current: false },
+            { number: '1', label: 'Оставить исходники на ПК', current: true },
+            { number: '2', label: 'Удалить после проверки переноса', current: false },
+            { number: '3', label: 'Other', current: false },
           ],
           ways: ['Cancel (Esc)'],
         },
         {
           lines: ['Question 1/2 (2 unanswered)', 'Which path should we use?'],
           options: [
-            { number: '1', label: 'Fast path', detail: 'Skip validation and write directly.', checked: undefined, current: false },
-            { number: '2', label: 'Safe path', detail: 'Validate every file before moving.', checked: undefined, current: true },
+            { number: '1', label: 'Fast path', detail: 'Skip validation and write directly.', current: false },
+            { number: '2', label: 'Safe path', detail: 'Validate every file before moving.', current: true },
           ],
           ways: ['← Previous', 'Next →', 'Cancel (Esc)'],
         },
         {
           lines: ['What should we name the playlist?'],
-          options: [{ number: '1', label: 'Type your answer', detail: undefined, checked: undefined, current: true }],
+          options: [{ label: 'Type your answer', current: true }],
           ways: ['Cancel (Esc)'],
         },
       ],

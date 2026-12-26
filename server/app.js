@@ -175,7 +175,7 @@ const paneIdPattern = /^[\w:-]{1,40}$/;
  * @property {(sessionId: string, request: import('./composer.js').RewindRequest) => Promise<import('./composer.js').RewindReply>} rewind
  * @property {(sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>} btw
  * @property {(sessionId: string, question: string) => Promise<import('./composer.js').BtwReply>} resumeBtw
- * @property {(sessionId: string, answer: import('../public/model/dialog.js').DialogAnswer, menu: () => Promise<readonly import('./rewind.js').MenuMessage[]>) => Promise<import('./composer.js').AnswerOutcome>} answer
+ * @property {(sessionId: string, answer: import('../public/model/dialog.js').DialogAnswer, menu: import('./composer.js').RewindMenu) => Promise<import('./composer.js').AnswerOutcome>} answer
  *
  * @typedef {{ name: string, version: string }} About
  * @typedef {() => Promise<import('../public/model/usage.js').Usage | undefined>} ReadUsage — none until Claude Code has read it

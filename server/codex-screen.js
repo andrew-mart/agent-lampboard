@@ -7,7 +7,7 @@
 import { besideQuestions, byArrows, cancelling, toNext, toPrevious } from './dialog-steps.js';
 
 /**
- * @typedef {import('./dialog-steps.js').Answer} Answer
+ * @typedef {import('./dialog-steps.js').ScreenOption} ScreenOption
  * @typedef {{ previous: boolean, next: boolean }} QuestionsBeside — which of the questions beside one Codex asked while it
  *   works there are to go to
  */
@@ -199,7 +199,7 @@ export function codexDialog(screen) {
   while (chosen !== -1 && last < lines.length - 1 && (optionLine.test(lines[last + 1] ?? '') || detailLine.test(lines[last + 1] ?? ''))) last++;
   const options =
     chosen === -1
-      ? [{ number: '1', label: (lines[openEnded] ?? '').replace(/^› /, '').trim(), detail: undefined, checked: undefined, current: true }]
+      ? [{ label: (lines[openEnded] ?? '').replace(/^› /, '').trim(), current: true }]
       : optionsOf(lines.slice(first, last + 1));
   // the question: the block of lines over the options, a blank line or two between them
   let end = first;
@@ -225,16 +225,16 @@ function waysFromAsync({ previous, next }) {
 
 /**
  * @param {readonly string[]} lines
- * @returns {Answer[]}
+ * @returns {ScreenOption[]}
  */
 function optionsOf(lines) {
-  /** @type {Answer[]} */
+  /** @type {ScreenOption[]} */
   const options = [];
   for (const line of lines) {
     const [, mark, number, label] = optionLine.exec(line) ?? [];
     const [, detail] = detailLine.exec(line) ?? [];
     const previous = options.at(-1);
-    if (number !== undefined && label !== undefined) options.push({ number, label: label.trim(), detail: undefined, checked: undefined, current: mark === '›' });
+    if (number !== undefined && label !== undefined) options.push({ number, label: label.trim(), current: mark === '›' });
     else if (detail !== undefined && previous !== undefined) options[options.length - 1] = { ...previous, detail: previous.detail === undefined ? detail.trim() : `${previous.detail} ${detail.trim()}` };
   }
   return options;

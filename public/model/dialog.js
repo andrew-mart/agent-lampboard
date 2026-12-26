@@ -6,16 +6,16 @@ import { isRecord, text } from './narrow.js';
 
 /**
  * @typedef {object} DialogOption — an answer of the terminal's list
- * @property {string} number — its number there; empty in a list without numbers
  * @property {string} label
- * @property {string | undefined} detail — what the terminal says of it, under it or beside it
- * @property {boolean | undefined} checked — in a question of several answers, whether it is ticked
+ * @property {string | undefined} [number] - its number there, in a list that has numbers
+ * @property {string | undefined} [detail] - what the terminal says of it, under it or beside it
+ * @property {boolean | undefined} [checked] - in a question of several answers, whether it is ticked
  * @property {boolean} current — the terminal's cursor is on it
  * @property {boolean} takesWords — one's own words are the answer
  *
  * @typedef {object} DialogEffort — the effort of the model under the cursor
  * @property {readonly { name: string, current: boolean }[]} levels — current: the one set
- * @property {string | undefined} about — what it does
+ * @property {string | undefined} [about] - what it does
  *
  * @typedef {object} DialogWay — a way on from what is asked, beside its answers: to the question before or after it, to send
  *   the answers ticked, further along a list with more than it shows, out of it
@@ -27,7 +27,7 @@ import { isRecord, text } from './narrow.js';
  * @property {readonly string[]} lines — what it says over its answers: the tabs of several questions, the question, a review of
  *   the answers
  * @property {readonly DialogOption[]} options — none on a screen only to be read
- * @property {DialogEffort | undefined} effort
+ * @property {DialogEffort | undefined} [effort]
  * @property {readonly DialogWay[]} ways
  * @property {boolean} sessionOnly — a model is picked, for this session alone
  *
@@ -109,11 +109,10 @@ function listOf(json, itemOf) {
  */
 function optionOf(json) {
   if (!isRecord(json) || typeof json.current !== 'boolean') return undefined;
-  const number = text(json.number);
   const label = text(json.label);
-  if (number === undefined || label === undefined) return undefined;
+  if (label === undefined) return undefined;
   const checked = typeof json.checked === 'boolean' ? json.checked : undefined;
-  return { number, label, detail: text(json.detail), checked, current: json.current, takesWords: json.takesWords === true };
+  return { label, number: text(json.number), detail: text(json.detail), checked, current: json.current, takesWords: json.takesWords === true };
 }
 
 /**

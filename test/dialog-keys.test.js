@@ -7,6 +7,7 @@ import { JSDOM } from 'jsdom';
 import { createComposer } from '../server/composer.js';
 import { parseLiveState } from '../public/model/composer.js';
 import { parseDialogAnswer, parseDialogReply } from '../public/model/dialog.js';
+import { overTheWire } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
@@ -77,9 +78,6 @@ async function keysOfEachButton({ agent, screen }) {
   }
   return pressed;
 }
-
-/** What the other side gets of it. @param {unknown} told @returns {unknown} */
-const overTheWire = (told) => JSON.parse(JSON.stringify(told));
 
 const rule = '─'.repeat(60);
 /** The edge Claude Code draws its own screens under. */

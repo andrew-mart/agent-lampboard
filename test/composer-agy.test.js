@@ -2,7 +2,7 @@ import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createComposer } from '../server/composer.js';
-import { pressing } from '../test-support/dialogs.js';
+import { overTheWire, pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
 
 const conversation = 'c2da1db1-1271-4baa-aac2-0f4026b2453a';
@@ -58,7 +58,7 @@ const composerOf = (find, herdr) => createComposer({ herdr: herdr.run, find });
 // What agy does in its pane, and what it asks there, read off its screen
 test('liveState_Should_TellWhetherAgyWorksInItsPane_AndWhatItAsks', async () => {
   const states = await Promise.all([atWork, atRest].map((find) => composerOf(find, fakeHerdr()).liveState(conversation)));
-  const asking = await composerOf(atRest, fakeHerdr({ asking: true })).liveState(conversation);
+  const asking = overTheWire(await composerOf(atRest, fakeHerdr({ asking: true })).liveState(conversation));
 
   assert.deepEqual(
     { states, asking },
@@ -69,13 +69,9 @@ test('liveState_Should_TellWhetherAgyWorksInItsPane_AndWhatItAsks', async () => 
         status: 'idle',
         pane: 'w2:p1',
         dialog: {
-          id: asking.state === 'live' ? asking.dialog?.id : undefined,
+          id: asking.dialog.id,
           lines: ['Run command?', 'npm test'],
-          options: [
-            { number: '', label: 'Allow once', detail: undefined, checked: undefined, current: true, takesWords: false },
-            { number: '', label: 'Deny', detail: undefined, checked: undefined, current: false, takesWords: false },
-          ],
-          effort: undefined,
+          options: [{ label: 'Allow once', current: true, takesWords: false }, { label: 'Deny', current: false, takesWords: false }],
           ways: [{ label: 'Cancel (Esc)', leaves: true }],
           sessionOnly: false,
         },

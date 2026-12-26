@@ -259,7 +259,7 @@ test('composer_Should_TellWhetherAgentIsAtItsPrompt', async () => {
     composer.element.remove();
     return said.at(-1);
   };
-  const asking = { id: 'run-command', lines: ['Run command?'], options: [{ number: '', label: 'Allow once', current: true }], ways: [{ label: 'Cancel (Esc)', leaves: true }] };
+  const asking = { id: 'run-command', lines: ['Run command?'], options: [{ label: 'Allow once', current: true }], ways: [{ label: 'Cancel (Esc)', leaves: true }] };
 
   assert.deepEqual(
     [

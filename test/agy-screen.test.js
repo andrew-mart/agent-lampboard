@@ -58,25 +58,25 @@ test('agyDialog_Should_ReadWhatAgyAsks_AndItsChoices', () => {
     {
       lines: ['Run command?', 'npm test -- --watch=false'],
       options: [
-        { number: '', label: 'Allow once', detail: undefined, checked: undefined, current: false },
-        { number: '', label: 'Allow for this conversation', detail: undefined, checked: undefined, current: true },
-        { number: '', label: 'Deny', detail: undefined, checked: undefined, current: false },
+        { label: 'Allow once', current: false },
+        { label: 'Allow for this conversation', current: true },
+        { label: 'Deny', current: false },
       ],
       ways: ['Cancel (Esc)'],
     },
     {
       lines: ['Which catalog page gets the filter?'],
       options: [
-        { number: '', label: 'Shoes', detail: 'the busiest page', checked: undefined, current: true },
-        { number: '', label: 'Bags', detail: undefined, checked: undefined, current: false },
+        { label: 'Shoes', detail: 'the busiest page', current: true },
+        { label: 'Bags', current: false },
       ],
       ways: ['Cancel (Esc)'],
     },
     {
       lines: ['Do you trust the contents of this project?', 'agy may read and run files in ~/shop.'],
       options: [
-        { number: '', label: 'Yes, I trust this folder', detail: undefined, checked: undefined, current: true },
-        { number: '', label: 'No, exit', detail: undefined, checked: undefined, current: false },
+        { label: 'Yes, I trust this folder', current: true },
+        { label: 'No, exit', current: false },
       ],
       ways: ['Cancel (Esc)'],
     },
@@ -90,9 +90,9 @@ test('agyDialog_Should_ReadOneOfSeveralQuestions_AndTheWaysToThoseBeside', () =>
   /** @param {string} keys */
   const question = (keys) => screenOf(['? Who comes to the meeting?', '? What is it for?', '', 'Question', rule, '', 'Question 2/3: What is it for?', '', '> 1. (Recommended) Agree on a pilot', '  2. A demo only', '  3. Write-in...', '', `  ${keys}`, 'esc to cancel']);
   const options = [
-    { number: '', label: '(Recommended) Agree on a pilot', detail: undefined, checked: undefined, current: true },
-    { number: '', label: 'A demo only', detail: undefined, checked: undefined, current: false },
-    { number: '', label: 'Write-in...', detail: undefined, checked: undefined, current: false },
+    { label: '(Recommended) Agree on a pilot', current: true },
+    { label: 'A demo only', current: false },
+    { label: 'Write-in...', current: false },
   ];
 
   assert.deepEqual(
@@ -130,9 +130,9 @@ test('agyDialog_Should_ReadQuestionOfSeveralAnswers_LongChoicesWhole', () => {
   assert.deepEqual(read(screen), {
     lines: ['Question 2/2: How are the pictures made?'],
     options: [
-      { number: '', label: '(Recommended) Taken by a script on a demo collection with the interface in English, the export formats too', detail: undefined, checked: false, current: true },
-      { number: '', label: 'Taken by hand', detail: undefined, checked: true, current: false },
-      { number: '', label: 'Write-in...', detail: undefined, checked: undefined, current: false },
+      { label: '(Recommended) Taken by a script on a demo collection with the interface in English, the export formats too', checked: false, current: true },
+      { label: 'Taken by hand', checked: true, current: false },
+      { label: 'Write-in...', current: false },
     ],
     ways: ['← Previous', 'Next →', 'Submit All (Enter)', 'Cancel (Esc)'],
   });
@@ -165,7 +165,7 @@ test('agyDialog_Should_ReadOpenedWriteInBox_AsOwnWordsDialogWithBack', () => {
       box: undefined,
       dialog: {
         lines: ['Question 1/1: What is the destination of this map?'],
-        options: [{ number: '', label: 'Type your answer', detail: undefined, checked: undefined, current: true }],
+        options: [{ label: 'Type your answer', current: true }],
         ways: ['Back (Esc)'],
       },
     },
@@ -193,17 +193,17 @@ test('agyMcp_Should_ReadServersAndTheirActions_AsWhatAgyAsks_TheBoxTakingNoKeysM
       {
         lines: ['MCP Servers', 'Plugins (~/.gemini/config/plugins)'],
         options: [
-          { number: '', label: '✓ shop-db', detail: 'Tools: list_orders, refund_order, +12 more', checked: undefined, current: true },
-          { number: '', label: '✓ browser', detail: 'Tools: browser_open, browser_click, +30 more', checked: undefined, current: false },
-          { number: '', label: '⣯ notes', detail: 'initializing...', checked: undefined, current: false },
+          { label: '✓ shop-db', detail: 'Tools: list_orders, refund_order, +12 more', current: true },
+          { label: '✓ browser', detail: 'Tools: browser_open, browser_click, +30 more', current: false },
+          { label: '⣯ notes', detail: 'initializing...', current: false },
         ],
         ways: ['Cancel (Esc)'],
       },
       {
         lines: ['MCP Servers', '✓ shop-db', 'Tools: list_orders, refund_order, +12 more'],
         options: [
-          { number: '', label: 'Restart', detail: undefined, checked: undefined, current: true },
-          { number: '', label: 'Disable', detail: undefined, checked: undefined, current: false },
+          { label: 'Restart', current: true },
+          { label: 'Disable', current: false },
         ],
         ways: ['Back (Esc)'],
       },
@@ -222,9 +222,9 @@ test('agyRewind_Should_ReadTheMessagesToRewindTo_AsWhatAgyAsks_SayingEnterRewind
     dialog: {
       lines: ['Rewind Conversation', 'A message picked rewinds at once: the conversation, and the file edits made since.'],
       options: [
-        { number: '', label: 'Add the price filter to the catalo...', detail: '(2h ago)', checked: undefined, current: false },
-        { number: '', label: 'Run the tests', detail: '(1h ago)', checked: undefined, current: false },
-        { number: '', label: '(current)', detail: undefined, checked: undefined, current: true },
+        { label: 'Add the price filter to the catalo...', detail: '(2h ago)', current: false },
+        { label: 'Run the tests', detail: '(1h ago)', current: false },
+        { label: '(current)', current: true },
       ],
       ways: ['Cancel (Esc)'],
     },
@@ -245,7 +245,7 @@ test('agyModel_Should_ReadTheModelsAndTheChosenOnesEffort_AsWhatAgyAsks_TheBoxTa
   const noGauge = modelPanel(['  Gemini 4 Carbon', '  Gemini 4 Argon        (current)', '> GPT-OSS 120B (Medium)'], [], 'Keyboard: ↑/↓ Navigate  enter Select  esc Go Back');
   /** @param {number} at — the row the cursor is on */
   const models = (at) =>
-    ['Gemini 4 Carbon', 'Gemini 4 Argon', 'GPT-OSS 120B (Medium)'].map((label, index) => ({ number: '', label, detail: index === 1 ? '(current)' : undefined, checked: undefined, current: index === at }));
+    [{ label: 'Gemini 4 Carbon' }, { label: 'Gemini 4 Argon', detail: '(current)' }, { label: 'GPT-OSS 120B (Medium)' }].map((model, index) => ({ ...model, current: index === at }));
 
   assert.deepEqual({ dialogs: [read(withGauge), read(noGauge)], boxes: [agyInputBox(withGauge), agyInputBox(noGauge)] }, {
     dialogs: [

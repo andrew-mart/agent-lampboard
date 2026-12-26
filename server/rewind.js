@@ -213,7 +213,7 @@ function messagesDialog(panel) {
   const options = messages.map(([first = '', ...under]) => {
     const words = first.trim();
     const detail = under.length === 0 ? undefined : under.map((line) => line.trim()).join(' ');
-    return { number: '', label: words.replace(/^❯\s+/, ''), detail, checked: undefined, current: words.startsWith('❯') };
+    return { label: words.replace(/^❯\s+/, ''), detail, current: words.startsWith('❯') };
   });
   return options.length === 0 ? undefined : { lines: ['Rewind', said.map((line) => line.trim()).join(' ')], options: byArrows(options), ways: [cancelling] };
 }
@@ -232,7 +232,7 @@ function confirmationDialog(panel) {
   while (actionLine.test(panel[last + 1] ?? '')) last++;
   const options = panel.slice(first, last + 1).flatMap((line) => {
     const action = actionLine.exec(line);
-    return action === null ? [] : [{ number: action[2] ?? '', label: action[3] ?? '', detail: undefined, checked: undefined, current: action[1] === '❯' }];
+    return action === null ? [] : [{ number: action[2], label: action[3] ?? '', current: action[1] === '❯' }];
   });
   const warned = panel.slice(last + 1).map((line) => line.trim()).filter((line) => line !== '' && !confirmKeys.test(line));
   return { lines: ['Rewind', ...framedJoined(panel.slice(opening, first)), ...warned], options: byDigits(options), ways: [goingBack] };

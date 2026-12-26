@@ -17,9 +17,9 @@ const { createDialogCard } = await import('../public/view/dialog-card.js');
  * @param {Partial<import('../public/model/dialog.js').DialogOption> & { label: string }} option
  * @returns {import('../public/model/dialog.js').DialogOption}
  */
-const optionOf = (option) => ({ number: '', detail: undefined, checked: undefined, current: false, takesWords: false, ...option });
+const optionOf = (option) => ({ current: false, takesWords: false, ...option });
 /** @param {Partial<Dialog> & Pick<Dialog, 'id' | 'lines' | 'options' | 'ways'>} dialog @returns {Dialog} */
-const dialogOf = (dialog) => ({ effort: undefined, sessionOnly: false, ...dialog });
+const dialogOf = (dialog) => ({ sessionOnly: false, ...dialog });
 /** @param {string} label */
 const way = (label) => ({ label, leaves: false });
 /** @param {string} label */
@@ -264,7 +264,8 @@ test('dialogCard_Should_FoldToItsHead_StayFoldedWhileAsked_AndUnfoldForWhatIsAsk
   );
 });
 
-// The effort of the model under the cursor stands right under it, the level set lit, what it does beside them
+// The effort of the model under the cursor stands right under it, the level set lit, what it does beside them. The models have no
+// numbers here, and no badge for one
 test('The effort of a model stands under the model it is for', async () => {
   const models = dialogOf({
     id: 'models',
@@ -278,7 +279,8 @@ test('The effort of a model stands under the model it is for', async () => {
 
   await press('high');
 
-  assert.deepEqual({ order, set: texts('.dialog-level.current'), about: texts('.dialog-levels-about') }, { order: ['Carbon', 'Argon', 'effort', 'Neon'], set: ['medium'], about: ['Balanced speed and quality'] });
+  assert.deepEqual(order, ['Carbon', 'Argon', 'effort', 'Neon']);
+  assert.deepEqual({ set: texts('.dialog-level.current'), about: texts('.dialog-levels-about'), numbers: texts('.dialog-option-number') }, { set: ['medium'], about: ['Balanced speed and quality'], numbers: [] });
   assert.deepEqual(answers.map(({ pressed }) => pressed), [{ level: 2 }]);
 });
 

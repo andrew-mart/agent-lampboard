@@ -10,10 +10,10 @@
 // and its panels drawn under the box, the box still on the screen though keys go to the panel — /mcp's servers over
 // "Keyboard: ↑/↓ Navigate  enter Actions  esc Exit", a server's actions over "Keyboard: ↑/↓ Navigate  ←/→ Action  enter
 // Select  esc Cancel" (from a live pane of agy 1.5.4)
-import { besideQuestions, byArrows, cancelling, effortLevels, goingBack, sideways } from './dialog-steps.js';
+import { besideQuestions, byArrows, cancelling, effortLevels, goingBack, labelAndDetail, sideways } from './dialog-steps.js';
 
 /**
- * @typedef {import('./dialog-steps.js').Answer} Answer
+ * @typedef {import('./dialog-steps.js').ScreenOption} ScreenOption
  * @typedef {import('./dialog-steps.js').Steps} Steps
  * @typedef {import('./dialog-steps.js').TerminalDialog} TerminalDialog
  */
@@ -163,8 +163,8 @@ export function agyDialog(screen) {
   const sending = tickingKeys.exec(lines[keys] ?? '')?.[1];
   const options = rows.map(({ text, current }) => {
     const box = sending === undefined ? null : tickBox.exec(text);
-    const [label = '', ...notes] = text.slice(box === null ? 0 : box[0].length).split(/\s{2,}/);
-    return { number: '', label, detail: notes.length === 0 ? undefined : notes.join(' '), checked: box === null ? undefined : box[1] !== ' ', current };
+    if (box === null) return { ...labelAndDetail(text), current };
+    return { ...labelAndDetail(text.slice(box[0].length)), checked: box[1] !== ' ', current };
   });
   // what it says: the lines above the rows, up to the rule over the dialog — or, with none, the gap under the banner
   const ruleAbove = lines.findLastIndex((line, at) => at < first && rule.test(line));
@@ -181,14 +181,14 @@ export function agyDialog(screen) {
 }
 
 /** The line for one's own words, once it is open. @type {TerminalDialog['options'][number]} */
-const writingLine = { number: '', label: 'Type your answer', detail: undefined, checked: undefined, current: true, steps: ['words', 'enter'] };
+const writingLine = { label: 'Type your answer', current: true, steps: ['words', 'enter'] };
 
 /** The answers ticked sent, as Enter does it there. @param {string} name @returns {TerminalDialog['ways'][number]} */
 const toSend = (name) => ({ label: `${name} (Enter)`, leaves: false, steps: ['enter'] });
 
 /**
  * What picks a choice once the cursor is on it, or ticks it.
- * @param {Answer} option
+ * @param {ScreenOption} option
  * @returns {Steps}
  */
 function pickOf({ label, checked }) {
@@ -228,21 +228,20 @@ function mcpPanel(lines) {
   if (servers.length === 0) return undefined;
   // what it says above its first server: the group they are in — the plugins' folder
   const head = body.slice(0, servers[0]?.at).map((line) => line.trim()).filter((line) => line !== '');
-  const options = servers.map(({ label, detail, current }) => ({ number: '', label, detail, checked: undefined, current }));
-  return { lines: ['MCP Servers', ...head], options: byArrows(options), ways: [cancelling] };
+  return { lines: ['MCP Servers', ...head], options: byArrows(servers.map(({ at, ...server }) => server)), ways: [cancelling] };
 }
 
 /**
  * The actions in the row under /mcp's chosen server — "[Restart]   Disable" — the bracketed one chosen; none for a
  * row of anything else.
  * @param {string} line
- * @returns {Answer[]}
+ * @returns {ScreenOption[]}
  */
 function actionsOf(line) {
   const words = line.trim().split(/\s{2,}/);
   const found = words.flatMap((word) => {
     const named = action.exec(word);
-    return named === null ? [] : [{ number: '', label: named[2] ?? '', detail: undefined, checked: undefined, current: named[1] !== undefined }];
+    return named === null ? [] : [{ label: named[2] ?? '', current: named[1] !== undefined }];
   });
   return line.startsWith('  ') && found.length === words.length && found.filter((one) => one.current).length === 1 ? found : [];
 }
@@ -283,7 +282,7 @@ export function rewindRows(screen) {
 function rewindPanel(screen) {
   const rows = rewindRows(screen);
   if (rows === undefined || rows.length === 0) return undefined;
-  const options = rows.map(({ text, when, current }) => ({ number: '', label: text, detail: when, checked: undefined, current }));
+  const options = rows.map(({ text, when, current }) => ({ label: text, detail: when, current }));
   return { lines: [rewindTitle, 'A message picked rewinds at once: the conversation, and the file edits made since.'], options: byArrows(options), ways: [cancelling] };
 }
 
@@ -311,8 +310,7 @@ function modelPanel(lines) {
   const gauge = body.findIndex((line) => effortGauge.test(line));
   const models = body.slice(body.findIndex((line) => searchLine.test(line)) + 1, gauge === -1 ? body.length : gauge).flatMap((line) => {
     const row = rewindRow.exec(line);
-    const [label = '', ...rest] = (row?.[2] ?? '').split(/\s{2,}/);
-    return row === null ? [] : [{ number: '', label, detail: rest.length === 0 ? undefined : rest.join(' '), checked: undefined, current: row[1] === '>' }];
+    return row === null ? [] : [{ ...labelAndDetail(row[2] ?? ''), current: row[1] === '>' }];
   });
   if (models.length === 0) return undefined;
   const marks = [...(effortGauge.exec(body[gauge] ?? '')?.[1] ?? '')].filter((mark) => mark === '●' || mark === '◉' || mark === '○');

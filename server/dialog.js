@@ -7,15 +7,15 @@
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js). Each answer comes with the keys Claude Code takes for it.
 import { endsInDialogKeys, isBoxCutAbove, showsTranscript, shownInBox } from './claude-screen.js';
-import { arrows, besideQuestions, byArrows, byDigits, cancelling, cursorIn, digitOf, effortLevels, goingBack, toNext, toPrevious } from './dialog-steps.js';
+import { arrows, besideQuestions, byArrows, byDigits, cancelling, cursorIn, digitOf, effortLevels, goingBack, labelAndDetail, toNext, toPrevious } from './dialog-steps.js';
 import { rewindDialog } from './rewind.js';
 
 /**
- * @typedef {import('./dialog-steps.js').Answer} Answer
+ * @typedef {import('./dialog-steps.js').ScreenOption} ScreenOption
  * @typedef {import('./dialog-steps.js').Steps} Steps
  * @typedef {import('./dialog-steps.js').TerminalDialog} TerminalDialog
  * @typedef {import('./dialog-steps.js').TerminalWay} TerminalWay
- * @typedef {Pick<TerminalDialog, 'options' | 'ways'>} Answers — of a question, and the ways on from it
+ * @typedef {Pick<TerminalDialog, 'options' | 'ways'>} OptionsAndWays
  * @typedef {{ label: string, at: number }} RowGoingOn — under the answers of a question of several, the row that goes on from
  *   it: what it says, and how many answers are over it
  */
@@ -91,7 +91,7 @@ function numberedDialog(screen) {
 function answersIn(body) {
   /** @type {string[]} */
   const said = [];
-  /** @type {Answer[]} */
+  /** @type {ScreenOption[]} */
   const options = [];
   /** @type {RowGoingOn | undefined} */
   let goesOn;
@@ -118,7 +118,7 @@ function answersIn(body) {
   return { said, options, goesOn, isBesidePreviews: frames.length > 0 };
 }
 
-/** Whether an answer is the line for one's own words, with none on it yet. @param {Answer} option */
+/** Whether an answer is the line for one's own words, with none on it yet. @param {ScreenOption} option */
 const takesOwnWords = (option) => option.label.startsWith('Type something');
 
 /**
@@ -126,13 +126,13 @@ const takesOwnWords = (option) => option.label.startsWith('Type something');
  * beside previews, nor as it is asked whether to switch the model. Nor does it with the cursor on the line for one's own words,
  * or under it: digits are typed into them there or do nothing, and ← and → go to no other question, until the arrows have gone
  * off that line. The key that takes the words to an editor tells of it, told only there — but of a plan, all the time.
- * @param {readonly Answer[]} options
+ * @param {readonly ScreenOption[]} options
  * @param {{ keys: string, isOneOfSeveral: boolean, takesDigits: boolean }} question — keys: told under it
- * @returns {Answers}
+ * @returns {OptionsAndWays}
  */
 function pickedAnswers(options, { keys, isOneOfSeveral, takesDigits }) {
   const isOnWords = editorKey.test(keys) && options[0]?.current === false;
-  /** @param {Answer} option @returns {Steps} */
+  /** @param {ScreenOption} option @returns {Steps} */
   const pick = (option) => (takesOwnWords(option) ? ['words', 'enter'] : ['enter']);
   const picked = takesDigits && !isOnWords ? byDigits(options, takesOwnWords) : byArrows(options, { pick });
   if (!isOneOfSeveral) return { options: picked, ways: [] };
@@ -145,10 +145,10 @@ function pickedAnswers(options, { keys, isOneOfSeveral, takesDigits }) {
  * beside it, only while the cursor is on an answer: one's own words, on the last line with a box, take them for letters, and
  * what is under them takes neither. The arrows go to an answer from there, and Space ticks it. One's own words tick their
  * line as they are typed; ↑ goes off it then, for the next digit not to be one of them.
- * @param {readonly Answer[]} options
+ * @param {readonly ScreenOption[]} options
  * @param {RowGoingOn | undefined} goesOn
  * @param {boolean} isOneOfSeveral — of several questions
- * @returns {Answers}
+ * @returns {OptionsAndWays}
  */
 function tickedAnswers(options, goesOn, isOneOfSeveral) {
   /** The row an answer is on: the one that goes on may be over it. @param {number} at — its place among the answers */
@@ -161,7 +161,7 @@ function tickedAnswers(options, goesOn, isOneOfSeveral) {
   /** @type {TerminalWay | undefined} */
   const onward = goesOn && { label: goesOn.label, leaves: false, steps: [...arrows(cursor, goesOn.at), 'enter'] };
 
-  /** @param {Answer} option @param {number} at @returns {Steps} */
+  /** @param {ScreenOption} option @param {number} at @returns {Steps} */
   const stepsOf = (option, at) => {
     const there = arrows(cursor, rowOf(at));
     if (takesOwnWords(option)) return [...there, 'words', 'up'];
@@ -215,7 +215,7 @@ const alongModels = [{ label: '↑ Previous', leaves: false, steps: ['up'] }, { 
 function effortIn(lines) {
   const set = lines.map((line) => /^\s*\S\s+(\w+) effort\b.*←\/→ to adjust/.exec(line)?.[1]?.toLowerCase()).find((level) => level !== undefined);
   const chosen = set === undefined ? -1 : claudeEfforts.indexOf(set);
-  return chosen === -1 ? undefined : { levels: effortLevels(claudeEfforts, { chosen, pick: thisSession }), about: undefined };
+  return chosen === -1 ? undefined : { levels: effortLevels(claudeEfforts, { chosen, pick: thisSession }) };
 }
 
 /**
@@ -250,12 +250,11 @@ function modelDialog(screen) {
 /**
  * A model's row of the picker: its number and name and, after a gap, what it is for; none for any other line.
  * @param {string} line
- * @returns {Answer[]}
+ * @returns {ScreenOption[]}
  */
 function modelOf(line) {
-  const [, cursor, number = '', row = ''] = /^\s*(?:([❯>])|[↑↓])?\s*(\d+)\.\s+(\S.*)$/.exec(line) ?? [];
-  const [label, ...detail] = row.trim().split(/\s{2,}/);
-  return label ? [{ number, label, detail: detail.length ? detail.join(' ') : undefined, checked: undefined, current: cursor !== undefined }] : [];
+  const [, cursor, number, row] = /^\s*(?:([❯>])|[↑↓])?\s*(\d+)\.\s+(\S.*)$/.exec(line) ?? [];
+  return row === undefined ? [] : [{ number, ...labelAndDetail(row.trim()), current: cursor !== undefined }];
 }
 
 /**
@@ -273,10 +272,7 @@ function cursorList(screen) {
   const chosen = chosenRow(body, withNext(lines, footer));
   if (footer < 0 || top < 0 || chosen === undefined || body.some(hasBox)) return undefined;
   const rows = body.filter((line) => isRowBeside(chosen, line));
-  const options = rows.map((line) => {
-    const [label = '', ...rest] = line.replace('❯', ' ').trim().split(/\s{2,}/);
-    return { number: '', label, detail: rest.length === 0 ? undefined : rest.join(' '), checked: undefined, current: line === chosen };
-  });
+  const options = rows.map((line) => ({ ...labelAndDetail(line.replace('❯', ' ').trim()), current: line === chosen }));
   const start = cursorRow.exec(chosen)?.[0].length ?? 0;
   const said = body.slice(0, body.indexOf(rows[0] ?? chosen)).filter((line) => line.trim() !== '' && indentOf(line) < start);
   return { lines: said.map((line) => line.trim()), options: byArrows(options), ways: [wayOut(withNext(lines, footer))] };
@@ -387,11 +383,11 @@ function indentOf(line) {
 
 /**
  * @param {RegExpExecArray} match — of optionLine
- * @returns {Answer}
+ * @returns {ScreenOption}
  */
 function optionOf(match) {
-  const [, cursor, number = '', tick, line = ''] = match;
+  const [, cursor, number, tick, line = ''] = match;
   // beside previews the answer's line runs on into the preview's frame
   const label = line.replace(/\s{3,}[┌│└].*$/, '');
-  return { number, label, detail: undefined, checked: tick === undefined ? undefined : tick === '✔', current: cursor !== undefined };
+  return { number, label, checked: tick === undefined ? undefined : tick === '✔', current: cursor !== undefined };
 }

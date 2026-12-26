@@ -71,7 +71,7 @@ export function claudeSession(pane, { status }) {
     clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, draftOf),
     btw: (question) => driveBtw(terminal, question),
     resumeBtw: (question) => readBtw(terminal, question),
-    answer: (answer) => answerClaude(terminal, answer),
+    answer: (answer, menu) => answerClaude(terminal, answer, menu),
     interrupt: (sent) => driveStop(terminal, sent),
     async rewind(request) {
       // the keys would interrupt a turn under way
@@ -191,17 +191,18 @@ async function takeBackQueue(terminal, sent) {
  * message Claude Code puts back into its box goes to the page's, taken out of the terminal's, as a rewind from the page
  * gives it.
  * @param {ClaudeTerminal} terminal
- * @param {import('./composer.js').DialogAnswer} answer
+ * @param {import('../public/model/dialog.js').DialogAnswer} answer
+ * @param {import('./composer.js').RewindMenu} menu
  * @returns {Promise<import('./composer.js').AnswerOutcome>}
  */
-function answerClaude(terminal, { messages, ...answer }) {
+function answerClaude(terminal, answer, menu) {
   return answerWhileShown(terminal, answer, async (typing) => {
     const { asked, screen, steps } = typing;
     if (asked.sessionOnly) return answerModelPicker(terminal, asked, steps);
     const putBackBy = messagePutBackBy(screen, steps);
     if (putBackBy === undefined) return typeAnswer(terminal, typing);
     // the message is looked up before the key goes: a fork that is rewound gets a transcript of its own without it
-    const message = confirmedMessage(screen, await messages(), Date.now());
+    const message = confirmedMessage(screen, await menu(), Date.now());
     // a long transcript takes a while to read, so the terminal is looked at once more
     const typed = await answerDialog(terminal, answer);
     if (!typed.ok || message === undefined || !(await isPutBack(terminal, message.prompt, putBackBy))) return typed;
