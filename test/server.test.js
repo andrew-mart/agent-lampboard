@@ -2227,7 +2227,7 @@ test('uploadImage_Should_RejectInvalidChunkParameters_And_OversizedChunks', asyn
   );
 });
 
-/** @param {string} uuid @param {string} parentUuid @param {string} text */
+/** @param {string} uuid @param {string | null} parentUuid @param {string} text */
 const childPrompt = (uuid, parentUuid, text) =>
   `${JSON.stringify({ type: 'user', uuid, parentUuid, timestamp: at, promptSource: 'typed', message: { role: 'user', content: text } })}\n`;
 /** @param {string} uuid @param {string} parentUuid */
@@ -2460,6 +2460,19 @@ const shownPrompts = async (base) => {
   const { entries } = await (await fetch(`${base}/api/snapshot?session=${sessionId}`)).json();
   return uuids({ data: entries }).filter((/** @type {string} */ uuid) => !uuid.startsWith('a'));
 };
+
+// After a rewind to the first message the next prompt follows no entry: the conversation begins anew with it. What was rewound
+// does not come back into the feed then, though the page's own note of the rewind ends
+test('rewind_Should_LeaveTheNewConversationAlone_When_TheFirstMessageWasRewound', async (t) => {
+  const { file, base, port } = await withServer(t);
+  await writeFile(file, childPrompt('p1', null, 'Build it') + answerLine('a1', 'p1') + childPrompt('p2', 'a1', 'Now test it') + answerLine('a2', 'p2'));
+
+  await post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt: 'p1', action: 'conversation' }));
+  const rewound = await shownPrompts(base);
+  await appendFile(file, childPrompt('p3', null, 'Build another') + answerLine('a3', 'p3'));
+
+  assert.deepEqual([rewound, await shownPrompts(base)], [[], ['p3']]);
+});
 
 // Claude Code holds a rewind in memory alone. If it is restarted before the next prompt, it reads the transcript and has the
 // messages back. The feed shows them again then, and the terminal's menu counts them all

@@ -24,8 +24,9 @@ const stamp = (n) => new Date(Date.UTC(2026, 9, 16, 8, 0, 0) + n * 1000).toISOSt
 
 /**
  * A transcript written as Claude Code writes one, step by step at random: prompts, answers, tool calls and their
- * results, records of no conversation, prompts sent again from an earlier point — a rewind in the terminal — and the
- * file rewritten shorter, or the session going on in another file.
+ * results, records of no conversation. The conversation is rewound in the terminal, and goes on from an earlier point with a
+ * prompt, a command or a compaction. In a second terminal it goes on from any entry. The file is rewritten shorter, or the
+ * session goes on in another file.
  * @param {() => number} random
  */
 function transcriptAt(random) {
@@ -60,6 +61,19 @@ function transcriptAt(random) {
     entry({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: 'D:/dev/x/a.ts' } }] } });
     entry({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'file text' }] } });
   };
+  const command = () => {
+    entry({ type: 'system', subtype: 'local_command', content: `<command-name>/rename</command-name> ${made}` });
+    entry({ type: 'user', isMeta: true, message: { role: 'user', content: `<renamed ${made}>` } });
+  };
+  const compact = () => {
+    const stood = leaf;
+    const [mark, summary] = [`e${++made}`, `e${made + 1}`];
+    // it may be a summary from a message on, which does not tell where the conversation stood
+    const kept = random() < 0.4 ? { preservedSegment: { headUuid: stood, anchorUuid: random() < 0.5 ? mark : summary, tailUuid: stood } } : {};
+    lines.push(line({ type: 'system', subtype: 'compact_boundary', uuid: mark, parentUuid: null, logicalParentUuid: stood, timestamp: stamp(made), compactMetadata: kept }));
+    leaf = mark;
+    entry({ type: 'user', isCompactSummary: true, message: { role: 'user', content: `summary ${made}` } });
+  };
   const aside = () => {
     // records of no conversation: no uuid, or not shown
     if (random() < 0.5) lines.push(line({ type: 'summary', summary: `summary ${++made}`, leafUuid: leaf ?? null }));
@@ -76,11 +90,16 @@ function transcriptAt(random) {
       if (kind < 0.45) {
         for (let n = 1 + Math.floor(random() * 4); n > 0; n--) pick([prompt, answer, answer, tool, aside])();
       } else if (kind < 0.62 && turns.length > 0) {
-        // a rewind in the terminal: a prompt sent again from where an earlier one was sent
+        // a rewind in the terminal: the conversation goes on from where an earlier prompt was sent. The next prompt may come later
         leaf = pick(turns).parent;
-        prompt();
+        pick([() => undefined, () => undefined, command, compact])();
+        if (random() < 0.7) prompt();
         answer();
-      } else if (kind < 0.7 && lines.length > 2) {
+      } else if (kind < 0.65 && made > 0) {
+        // a second terminal has the session open: it goes on from where it stands
+        leaf = `e${1 + Math.floor(random() * made)}`;
+        prompt();
+      } else if (kind < 0.72 && lines.length > 2) {
         // the file rewritten shorter, then going on
         const keep = Math.floor(random() * lines.length);
         lines = lines.slice(0, keep);
@@ -89,7 +108,7 @@ function transcriptAt(random) {
         prompt();
         await writeFile(path, lines.join(''));
         return 'rewritten';
-      } else if (kind < 0.75) {
+      } else if (kind < 0.77) {
         // the session goes on in another file, what it held copied over
         path = join(dir, `session-${++files}.jsonl`);
         answer();

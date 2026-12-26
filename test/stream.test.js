@@ -9,8 +9,8 @@ import { isRecord } from '../public/model/narrow.js';
 import { streamTranscript } from '../server/stream.js';
 
 const at = '2026-10-10T07:02:11.686Z';
-/** @param {string} uuid @param {string} text */
-const promptLine = (uuid, text) => `${JSON.stringify({ type: 'user', uuid, timestamp: at, cwd: 'D:\\dev\\x', message: { role: 'user', content: text } })}\n`;
+/** @param {string} uuid @param {string} text @param {string | null} [parentUuid] The entry it follows. The conversation begins with one that follows none. */
+const promptLine = (uuid, text, parentUuid = null) => `${JSON.stringify({ type: 'user', uuid, parentUuid, timestamp: at, cwd: 'D:\\dev\\x', message: { role: 'user', content: text } })}\n`;
 /** @param {import('../server/images.js').ImagePlace} place */
 const imageLink = ({ at, n }) => `/api/image?at=${at}&n=${n}`;
 
@@ -35,7 +35,7 @@ for (const poll of ['idle', 'append']) {
     let revisited = 0;
     const observed = followedAround(transcriptsAt(async () => path), async (read) => {
       if (++polls === 2) {
-        if (poll === 'append') await appendFile(path, promptLine('u2', 'Second question'));
+        if (poll === 'append') await appendFile(path, promptLine('u2', 'Second question', 'u1'));
         controller.abort();
       }
       const conversation = await read();
@@ -160,7 +160,7 @@ test('streamTranscript_Should_GoOnFromWhereItWas_When_MoreFilesReadMeanwhileThan
   await page.until((sent) => sent.some(({ event }) => event === 'ready'));
 
   await transcripts.of('another').read();
-  await appendFile(String(paths.get('followed')), promptLine('u2', 'Next question'));
+  await appendFile(String(paths.get('followed')), promptLine('u2', 'Next question', 'u1'));
   await page.until((sent) => sent.some(({ uuids }) => uuids?.includes('u2')));
 
   assert.deepEqual(page.events, [{ event: 'entries', uuids: ['u1'] }, { event: 'ready' }, { event: 'entries', uuids: ['u2'] }]);

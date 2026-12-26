@@ -1,16 +1,18 @@
 // @ts-check
-// The active branch of a conversation. A transcript only grows: rewinding in Claude Code does not delete anything,
-// the next prompt simply points (parentUuid) to the same entry as the rewound one did. Of several prompts sent from
-// one point the last one counts; the earlier ones, with everything that grew from them, are no longer the conversation.
-import { isRecord } from '../public/model/narrow.js';
+// The active branch of a conversation. A transcript only grows: rewinding in Claude Code deletes nothing. What comes next
+// simply follows (parentUuid) the entry that the conversation went back to, or none after a rewind to the first message. So
+// the conversation is its latest prompt and all that this follows. A branch beside it that prompts were sent in was rewound.
+import { isRecord, text } from '../public/model/narrow.js';
 
 /**
  * An entry's place in the conversation.
  * @typedef {object} Link
  * @property {string | undefined} uuid
- * @property {string | undefined} parent The entry it follows.
- * @property {boolean} turn The user sent it, and it is not a tool's result. Only such siblings mean a rewind.
+ * @property {string | undefined} parent The entry it follows. The mark of a compaction follows the one that the conversation
+ *   stood at.
+ * @property {boolean} turn The user sent it, and it is not a tool's result.
  * @property {number | undefined} time When it was written, in ms, if it tells.
+ * @property {true} [isFirst] It follows no entry: the conversation begins with it.
  * @property {string} [leaf] The entry that Claude Code goes on from, if this one tells it.
  *
  * An entry of a transcript.
@@ -36,14 +38,28 @@ import { isRecord } from '../public/model/narrow.js';
  */
 export function linkOf(raw) {
   if (!isRecord(raw)) return { uuid: undefined, parent: undefined, turn: false, time: undefined };
-  const uuid = typeof raw.uuid === 'string' ? raw.uuid : undefined;
-  const parent = typeof raw.parentUuid === 'string' ? raw.parentUuid : undefined;
+  const uuid = text(raw.uuid);
+  const isCompaction = raw.type === 'system' && raw.subtype === 'compact_boundary';
+  const parent = isCompaction ? compactedAt(raw) : text(raw.parentUuid);
   const content = isRecord(raw.message) ? raw.message.content : undefined;
   const toolResults = Array.isArray(content) && content.some((block) => isRecord(block) && block.type === 'tool_result');
   const time = typeof raw.timestamp === 'string' ? Date.parse(raw.timestamp) : Number.NaN;
   const turn = raw.type === 'user' && raw.isSidechain !== true && raw.isMeta !== true && !toolResults;
+  const first = raw.parentUuid === null && !isCompaction ? { isFirst: /** @type {const} */ (true) } : {};
   const leaf = raw.type === 'last-prompt' && typeof raw.leafUuid === 'string' ? { leaf: raw.leafUuid } : {};
-  return { uuid, parent, turn, time: Number.isFinite(time) ? time : undefined, ...leaf };
+  return { uuid, parent, turn, time: Number.isFinite(time) ? time : undefined, ...first, ...leaf };
+}
+
+/**
+ * Tells which entry the conversation stood at when it was compacted.
+ * @param {Record<string, unknown>} mark The mark of the compaction.
+ * @returns {string | undefined} Nothing for a summary "from here". It keeps the messages before the one it was asked at, and
+ *   names the last of these alone.
+ */
+function compactedAt(mark) {
+  const kept = isRecord(mark.compactMetadata) ? mark.compactMetadata.preservedSegment : undefined;
+  if (!isRecord(kept)) return text(mark.logicalParentUuid);
+  return kept.anchorUuid === mark.uuid ? undefined : text(kept.tailUuid);
 }
 
 /**
@@ -60,33 +76,94 @@ export function promptText(raw) {
 }
 
 /**
- * Entries off the active branch: the rewound prompts and everything that grew from them.
- * @param {readonly Link[]} links — in file order
- * @param {string | undefined} rewoundFrom The first entry of a branch that was rewound, until the next prompt arrives and
- *   makes the fork visible in the transcript.
+ * Finds the entries off the active branch: the branches that were rewound.
+ * @param {readonly Link[]} links In the file's order.
+ * @param {string | undefined} rewoundFrom The first entry of a branch that was rewound, while the transcript does not tell of
+ *   that itself.
  * @returns {Set<string>}
  */
 export function rewoundEntries(links, rewoundFrom) {
-  /** @type {Map<string, string[]>} */
-  const children = new Map();
-  /** @type {Map<string, string[]>} */
-  const turns = new Map();
-  for (const { uuid, parent, turn } of links) {
-    if (uuid === undefined || parent === undefined) continue;
-    children.set(parent, [...(children.get(parent) ?? []), uuid]);
-    if (turn) turns.set(parent, [...(turns.get(parent) ?? []), uuid]);
-  }
-  const roots = [...turns.values()].flatMap((siblings) => siblings.slice(0, -1));
-  if (rewoundFrom !== undefined) roots.push(rewoundFrom);
+  const tree = treeOf(links);
+  const path = pathOfLatestPrompt(tree);
+  const holding = placesHoldingPrompts(tree);
+  const isBegunOnPath = tree.links.some(({ isFirst }, at) => isFirst === true && path.has(at));
   /** @type {Set<string>} */
-  const hidden = new Set();
-  for (const stack = roots; stack.length > 0; ) {
-    const uuid = stack.pop();
-    if (uuid === undefined || hidden.has(uuid)) continue;
-    hidden.add(uuid);
-    stack.push(...(children.get(uuid) ?? []));
+  const rewound = new Set();
+  tree.links.forEach(({ uuid, parent, isFirst }, at) => {
+    const above = tree.parents[at];
+    const hangsOnPath = above === undefined ? isFirst === true && isBegunOnPath : path.has(above);
+    // a branch without a prompt was not rewound: tools ran side by side, or a hook was done late
+    const isBranch = hangsOnPath && !path.has(at) && holding.has(at);
+    const followsRewound = parent !== undefined && rewound.has(parent);
+    if (uuid !== undefined && (uuid === rewoundFrom || isBranch || followsRewound)) rewound.add(uuid);
+  });
+  return rewound;
+}
+
+/**
+ * The entries that have an id, in the file's order, and for each the place of the one it follows. It has none if it follows
+ * none, or one that does not stand before it in the file.
+ * @typedef {{ links: readonly Link[], parents: readonly (number | undefined)[] }} Tree
+ */
+
+/** @param {readonly Link[]} all @returns {Tree} */
+function treeOf(all) {
+  /** Where each id was given last. Older Codex sessions give one to many records. @type {Map<string, number>} */
+  const places = new Map();
+  /** @type {Link[]} */
+  const links = [];
+  /** @type {(number | undefined)[]} */
+  const parents = [];
+  for (const link of all) {
+    if (link.uuid === undefined) continue;
+    const above = link.parent === undefined ? undefined : places.get(link.parent);
+    const before = places.get(link.uuid);
+    // a line written twice is one entry
+    if (before !== undefined && parents[before] === above) continue;
+    places.set(link.uuid, links.length);
+    links.push(link);
+    parents.push(above);
   }
-  return hidden;
+  return { links, parents };
+}
+
+/**
+ * Finds the latest prompt and all that it follows. An entry may not tell what it follows: the path goes on from the latest
+ * prompt before it in the file then.
+ * @param {Tree} tree
+ * @returns {Set<number>} The places of the entries.
+ */
+function pathOfLatestPrompt({ links, parents }) {
+  /** @param {number} end */
+  const latestPromptBefore = (end) => {
+    let at = end - 1;
+    while (at >= 0 && links[at]?.turn !== true) at--;
+    return at < 0 ? undefined : at;
+  };
+  /** @type {Set<number>} */
+  const path = new Set();
+  let at = latestPromptBefore(links.length);
+  while (at !== undefined) {
+    path.add(at);
+    at = parents[at] ?? (links[at]?.isFirst === true ? undefined : latestPromptBefore(at));
+  }
+  return path;
+}
+
+/**
+ * Finds the entries that are a prompt, or that a prompt follows.
+ * @param {Tree} tree
+ * @returns {Set<number>} Their places.
+ */
+function placesHoldingPrompts({ links, parents }) {
+  /** @type {Set<number>} */
+  const holding = new Set();
+  for (let at = links.length - 1; at >= 0; at--) {
+    if (links[at]?.turn === true) holding.add(at);
+    const above = parents[at];
+    if (above !== undefined && holding.has(at)) holding.add(above);
+  }
+  return holding;
 }
 
 /**

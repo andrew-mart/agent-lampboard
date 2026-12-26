@@ -28,8 +28,15 @@ const batchSize = 1000;
  * @property {string} chain Those entries, chained one on another (feed-check.js).
  * @property {string | undefined} rewoundFrom The rewind that they were read under.
  *
+ * What a page was sent of a conversation.
+ * @typedef {object} BranchState
+ * @property {ReadonlySet<string>} hidden The entries off the active branch.
+ * @property {number} shown How many entries the page should hold.
+ * @property {readonly unknown[]} latest The latest of them.
+ * @property {Set<string>} sincePrompt The latest prompt, and the entries that follow it. What goes on from one of them goes
+ *   on with the branch.
+ *
  * @typedef {import('./transcript-cache.js').CachedEntry} CachedEntry
- * @typedef {{ hidden: ReadonlySet<string>, shown: number, latest: readonly unknown[] }} BranchState
  */
 
 /**
@@ -66,9 +73,6 @@ export async function streamTranscript({ transcript, running, sessionStatus = as
   let missingSaid = false;
   let readySaid = false;
   let statusTold = '';
-  /** Entries that already have a prompt sent from them: another prompt from there means the conversation was rewound. */
-  /** @type {Set<string>} */
-  let promptParents = new Set();
   /** @type {BranchState | undefined} */
   let branch;
   /** The first entry of the branch that this page's feed leaves out because it was rewound. @type {string | undefined} */
@@ -78,7 +82,6 @@ export async function streamTranscript({ transcript, running, sessionStatus = as
     sent = 0;
     chain = chainStart;
     told = undefined;
-    promptParents = new Set();
     branch = undefined;
     send('reset', null);
   };
@@ -109,7 +112,7 @@ export async function streamTranscript({ transcript, running, sessionStatus = as
             sent = place.sent;
             chain = place.chain;
             rewoundFrom = place.rewoundFrom;
-            promptParents = parentsOfPrompts(read.entries.slice(0, sent));
+            branch = readBranch(read.entries.slice(0, sent), rewoundFrom).state;
             generation = read.generation;
           } else send('reset', null);
         }
@@ -119,15 +122,13 @@ export async function streamTranscript({ transcript, running, sessionStatus = as
         generation = read.generation;
         rewoundFrom = read.rewoundFrom;
         if (branch === undefined || read.entries.length > sent) {
-          const fresh = sent === 0 ? read.entries : read.entries.slice(sent);
-          // A prompt from an entry that already had one, whose branch the page has already shown: rebuild the feed.
-          if (fresh.some(({ link }) => link.turn && link.parent !== undefined && promptParents.has(link.parent))) {
+          const next = branch === undefined ? readBranch(read.entries, rewoundFrom) : readOn(read.entries, sent, rewoundFrom, branch);
+          // The conversation went back to an earlier point, and what the page has of it is not the conversation any more.
+          if (next === undefined) {
             restart();
             continue;
           }
-          for (const { link } of fresh) if (link.turn && link.parent !== undefined) promptParents.add(link.parent);
           // A long session opens with its latest entries; the page asks for the rest when the reader wants it.
-          const next = readBranch(read.entries, fresh, rewoundFrom, branch);
           branch = next.state;
           const part = latestPart(next.visible, sent === 0 ? tail : undefined);
           if (part.earlier > 0) send('earlier', { count: part.earlier });
@@ -209,53 +210,65 @@ function chainOver(entries, start, end, chain) {
 }
 
 /**
- * The entries prompts were sent from, as the stream gathers them while it sends these entries: another prompt from
- * one of them is a rewind.
+ * Reads the active branch of a whole transcript.
  * @param {readonly CachedEntry[]} entries
- * @returns {Set<string>}
- */
-function parentsOfPrompts(entries) {
-  return new Set(entries.flatMap(({ link }) => (link.turn && link.parent !== undefined ? [link.parent] : [])));
-}
-
-/**
- * On an ordinary append the old branch still stands. Keep only the count and the tail needed for the next cursor.
- * A page that reconnects needs a new count over the whole branch, even when it needs no new entries.
- * @param {readonly CachedEntry[]} entries
- * @param {readonly CachedEntry[]} fresh
  * @param {string | undefined} rewoundFrom
- * @param {BranchState | undefined} previous
- * @returns {{ state: BranchState, visible: readonly Record<string, unknown>[] }}
+ * @returns {{ state: BranchState, visible: readonly Record<string, unknown>[] }} All that a page shows of it.
  */
-function readBranch(entries, fresh, rewoundFrom, previous) {
-  if (previous !== undefined && extendsBranch(fresh, previous.hidden)) {
-    const visible = shownEntries(fresh, previous.hidden);
-    const latest = previous.latest.concat(visible.slice(-checkedEntries)).slice(-checkedEntries);
-    return { state: { hidden: previous.hidden, shown: previous.shown + visible.length, latest }, visible };
-  }
+function readBranch(entries, rewoundFrom) {
   const hidden = rewoundEntries(entries.map(({ link }) => link), rewoundFrom);
-  const shown = shownEntries(entries, hidden);
-  const visible = fresh.length === entries.length ? shown : shownEntries(fresh, hidden);
-  return { state: { hidden, shown: shown.length, latest: shown.slice(-checkedEntries) }, visible };
+  const visible = shownEntries(entries, hidden);
+  /** @type {Set<string>} */
+  const sincePrompt = new Set();
+  const latestPrompt = entries.findLastIndex(({ link }) => link.turn && link.uuid !== undefined);
+  for (const { link: { uuid, parent } } of latestPrompt === -1 ? [] : entries.slice(latestPrompt)) {
+    if (uuid !== undefined && (sincePrompt.size === 0 || (parent !== undefined && sincePrompt.has(parent)))) sincePrompt.add(uuid);
+  }
+  return { state: { hidden, shown: visible.length, latest: visible.slice(-checkedEntries), sincePrompt }, visible };
 }
 
 /**
- * An old prompt getting a sibling already restarts the stream. Two siblings in the same batch, or a child
- * of a hidden entry, can change what must stay hidden without restarting it.
- * @param {readonly CachedEntry[]} fresh
- * @param {ReadonlySet<string>} hidden
+ * Reads what was written since a page was sent some of a transcript. As a rule the new entries go on with the branch, and the
+ * earlier ones are not looked at again.
+ * @param {readonly CachedEntry[]} entries The whole transcript.
+ * @param {number} sent How many of the entries the page was sent.
+ * @param {string | undefined} rewoundFrom
+ * @param {BranchState} before
+ * @returns {{ state: BranchState, visible: readonly Record<string, unknown>[] } | undefined} What a page shows of the new
+ *   entries. Nothing if some that it was sent are off the branch now, or are on it again.
  */
-function extendsBranch(fresh, hidden) {
-  /** @type {Set<string>} */
-  const parents = new Set();
-  for (const { link } of fresh) {
-    if (link.parent === undefined) continue;
-    if (hidden.has(link.parent)) return false;
-    if (!link.turn) continue;
-    if (parents.has(link.parent)) return false;
-    parents.add(link.parent);
+function readOn(entries, sent, rewoundFrom, before) {
+  const fresh = entries.slice(sent);
+  const sincePrompt = followOn(fresh, before);
+  if (sincePrompt !== undefined) {
+    const visible = shownEntries(fresh, before.hidden);
+    const latest = before.latest.concat(visible.slice(-checkedEntries)).slice(-checkedEntries);
+    return { state: { hidden: before.hidden, shown: before.shown + visible.length, latest, sincePrompt }, visible };
   }
-  return true;
+  const { state } = readBranch(entries, rewoundFrom);
+  const hasChanged = entries.slice(0, sent).some(({ link: { uuid } }) => uuid !== undefined && state.hidden.has(uuid) !== before.hidden.has(uuid));
+  return hasChanged ? undefined : { state, visible: shownEntries(fresh, state.hidden) };
+}
+
+/**
+ * Follows the latest prompt into new entries, as long as they only go on with the branch.
+ * @param {readonly CachedEntry[]} fresh
+ * @param {BranchState} before Its set of ids is added to.
+ * @returns {Set<string> | undefined} The latest prompt now, and what follows it. Nothing if an entry follows one that is off
+ *   the branch, or if a prompt goes on from elsewhere than the prompt before it.
+ */
+function followOn(fresh, { hidden, sincePrompt }) {
+  let since = sincePrompt;
+  for (const { link: { uuid, parent, turn, isFirst } } of fresh) {
+    if (uuid === undefined) continue;
+    if (parent !== undefined && hidden.has(parent)) return undefined;
+    const goesOn = parent !== undefined && since.has(parent);
+    // a prompt that does not tell what it follows says nothing of the branch
+    if (turn && !goesOn && (parent !== undefined || isFirst === true)) return undefined;
+    if (turn) since = new Set([uuid]);
+    else if (goesOn) since.add(uuid);
+  }
+  return since;
 }
 
 /**
