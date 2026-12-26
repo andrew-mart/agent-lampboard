@@ -754,9 +754,14 @@ test('groups_Should_ComeWithLayout_AsWorkspacesArePutInThem', async () => {
 
   const outcomes = [await view.carryOut('groupWorkspace', { workspace: 'w1', group: ' Side \n projects ' }), await view.carryOut('groupWorkspace', { workspace: 'w3', group: 'Work' }), await view.carryOut('groupWorkspace', { workspace: 'w2', group: '  ' }), await view.carryOut('groupWorkspace', { workspace: 'w9', group: 'Work' })];
   const made = await told();
-  outcomes.push(await view.carryOut('moveGroup', { group: 'Work', before: 'Side projects' }), await view.carryOut('renameGroup', { group: 'Side projects', name: 'Home' }), await view.carryOut('renameGroup', { group: 'Home', name: ' ' }), await view.carryOut('groupWorkspace', { workspace: 'w3', group: null }));
+  outcomes.push(await view.carryOut('moveGroup', { group: 'Work', before: 'Side projects' }));
+  const [moved] = await told();
+  outcomes.push(await view.carryOut('renameGroup', { group: 'Side projects', name: 'Home' }), await view.carryOut('renameGroup', { group: 'Home', name: ' ' }), await view.carryOut('groupWorkspace', { workspace: 'w3', group: null }));
 
-  assert.deepEqual({ none, made, now: await told() }, { none: [undefined, [undefined, undefined, undefined]], made: [['Side projects', 'Work'], ['Side projects', undefined, 'Work']], now: [['Home'], ['Home', undefined, undefined]] });
+  assert.deepEqual(
+    { none, made, moved, now: await told() },
+    { none: [undefined, [undefined, undefined, undefined]], made: [['Side projects', 'Work'], ['Side projects', undefined, 'Work']], moved: ['Work', 'Side projects'], now: [['Home'], ['Home', undefined, undefined]] },
+  );
   assert.deepEqual(outcomes.map((outcome) => (outcome.ok ? 'ok' : outcome.error)), ['ok', 'ok', 'empty', 'failed', 'ok', 'ok', 'empty', 'ok']);
 });
 
@@ -1225,7 +1230,7 @@ test('createWorkspace_Should_OpenWorkspaceInFolder_And_StartClaudeOnRequest', as
 });
 
 // A folder that is not there is made when asked — the folders above it too — and the workspace opens in it; one that
-// cannot be made — a file is in its place — opens nothing
+// cannot be made — a file is in its place — opens nothing, nor does one told without where it is
 test('createWorkspace_Should_MakeFolderThatIsNotThere_WhenAsked', async () => {
   const herdr = tabsHerdr();
   const view = await tabsView(herdr, 'claude-fast');
@@ -1233,11 +1238,12 @@ test('createWorkspace_Should_MakeFolderThatIsNotThere_WhenAsked', async () => {
   const fresh = join(root, 'agents', 'max');
   await writeFile(join(root, 'notes.txt'), 'x');
 
-  const outcomes = [await view.carryOut('createWorkspace', { label: 'max', folder: fresh, start: 'shell', create: true }), await view.carryOut('createWorkspace', { label: 'notes', folder: join(root, 'notes.txt', 'inner'), start: 'shell', create: true })];
+  const outcomes = [];
+  for (const folder of [fresh, join(root, 'notes.txt', 'inner'), join('agents', 'max')]) outcomes.push(await view.carryOut('createWorkspace', { label: 'max', folder, start: 'shell', create: true }));
 
   assert.deepEqual(
     { outcomes, made: await stat(fresh).then((found) => found.isDirectory(), () => false), changes: herdr.changes },
-    { outcomes: [{ ok: true, target: '#/pane/w5:p1' }, { ok: false, error: 'not-created' }], made: true, changes: [`workspace create --label max --cwd ${fresh}`] },
+    { outcomes: [{ ok: true, target: '#/pane/w5:p1' }, { ok: false, error: 'not-created' }, { ok: false, error: 'no-folder' }], made: true, changes: [`workspace create --label max --cwd ${fresh}`] },
   );
 });
 
@@ -1500,7 +1506,7 @@ const hiddenWorkspaces = (layout) => layout.workspaces.filter((workspace) => wor
 
 // A workspace hidden from the page's list is hidden alone — another open in its folder stays listed — and stays hidden,
 // for the viewer started again too: it is kept by its id, which herdr keeps over its restarts — until it is shown again;
-// a workspace herdr does not have is not hidden
+// a workspace herdr does not have is neither hidden nor shown
 test('hideWorkspace_Should_HideThatWorkspaceAlone_UntilShownAgain', async () => {
   const folder = tempDir('ccw-hidden-workspaces-');
   const view = workspacesView(folder);
@@ -1509,10 +1515,11 @@ test('hideWorkspace_Should_HideThatWorkspaceAlone_UntilShownAgain', async () => 
   const hidden = hiddenWorkspaces(await view.layout());
   const again = workspacesView(folder);
   const afterRestart = hiddenWorkspaces(await again.layout());
-  const showing = await again.carryOut('showWorkspace', { workspace: 'w2' });
+  const showing = [await again.carryOut('showWorkspace', { workspace: 'w2' }), await again.carryOut('showWorkspace', { workspace: 'w9' })];
   const shown = hiddenWorkspaces(await again.layout());
 
-  assert.deepEqual({ outcomes, hidden, afterRestart, showing, shown }, { outcomes: [{ ok: true }, { ok: false, error: 'failed' }], hidden: ['web'], afterRestart: ['web'], showing: { ok: true }, shown: [] });
+  const oneOfTwo = [{ ok: true }, { ok: false, error: 'failed' }];
+  assert.deepEqual({ outcomes, hidden, afterRestart, showing, shown }, { outcomes: oneOfTwo, hidden: ['web'], afterRestart: ['web'], showing: oneOfTwo, shown: [] });
 });
 
 /**
