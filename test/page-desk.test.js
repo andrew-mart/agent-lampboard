@@ -185,6 +185,17 @@ test('A path with nothing there is not pinned, and says so', async (t) => {
   assert.deepEqual(desk(page).pins, ['CHANGELOG.md']);
 });
 
+test('A file of another computer that is away is not pinned, and says so where it was to be, once', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.answers('POST /api/pins', { ok: false, error: 'computer-away' }, { status: 502 });
+
+  await page.press('Pin a file or folder by its path');
+  await page.type('README.md');
+  await page.press('To this session');
+
+  assert.deepEqual([page.texts('.pins-told'), page.texts('.unsaved-notice'), desk(page).pins], [['The computer it is on does not answer.'], [], ['CHANGELOG.md']]);
+});
+
 test('A note put away stands under any session, over a reload too, and opens again in the session it is of, once', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   /** The session shown, the note in the side panel, and the one put away. */
