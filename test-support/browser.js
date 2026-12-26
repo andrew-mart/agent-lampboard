@@ -23,12 +23,23 @@ const phoneScreen = ['(max-width: 820px)', '(pointer: coarse)', '(any-pointer: c
 /** The page's media queries that hold on each device. @type {Readonly<Record<Device, readonly string[]>>} */
 const holding = { computer: [], phone: phoneScreen, 'home-screen app': [...phoneScreen, '(display-mode: standalone)'] };
 
-/** @param {Device} device */
-export function createBrowser(device) {
-  /** What the pages stored, by the storage's name on their windows. @type {Map<'localStorage' | 'sessionStorage', Record<string, string>>} */
-  const stored = new Map();
+/**
+ * @typedef {{
+ *   localStorage?: Readonly<Record<string, string>>,
+ *   sessionStorage?: Readonly<Record<string, string>>,
+ *   databases?: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>>,
+ * }} Kept — what pages before left in a browser; databases: by its name, the values in each of its stores by their keys
+ */
+
+/** @param {Device} device @param {Kept} [kept] */
+export function createBrowser(device, kept = {}) {
+  /** What the pages stored, by the storage's name on their windows. @type {Map<'localStorage' | 'sessionStorage', Readonly<Record<string, string>>>} */
+  const stored = new Map([['localStorage', kept.localStorage ?? {}], ['sessionStorage', kept.sessionStorage ?? {}]]);
   /** @type {Databases} */
   const databases = new Map();
+  for (const [name, stores] of Object.entries(kept.databases ?? {})) {
+    databases.set(name, new Map(Object.entries(stores).map(([store, values]) => [store, new Map(Object.entries(values))])));
+  }
   /** What the pages left in its caches, by the cache's name: the addresses held. @type {Map<string, Set<string>>} */
   const caches = new Map();
   /** @param {string} name */

@@ -41,11 +41,17 @@ let pagesOpened = 0;
  * in the page — thrown, or told on its console — fails the test.
  * @param {import('node:test').TestContext} t
  * @param {import('./memory-viewer.js').Knows} knows — what the viewer knows
- * @param {{ at?: string, device?: import('./browser.js').Device }} [how] - at: the address it is opened at, a session's
+ * @param {{
+ *   at?: string,
+ *   device?: import('./browser.js').Device,
+ *   kept?: import('./browser.js').Kept,
+ *   isOutOfReach?: boolean,
+ * }} [how] - at: the address it is opened at, a session's; kept: what its browser has from pages before; isOutOfReach: the
+ *   viewer is, from before the page opens
  */
-export async function openPage(t, knows, { at = '', device = 'computer' } = {}) {
+export async function openPage(t, knows, { at = '', device = 'computer', kept = {}, isOutOfReach = false } = {}) {
   const clock = createClock();
-  const browser = createBrowser(device);
+  const browser = createBrowser(device, kept);
   /** @type {unknown[]} */
   const errors = [];
 
@@ -85,6 +91,7 @@ export async function openPage(t, knows, { at = '', device = 'computer' } = {}) 
     }
     return { window, close };
   };
+  if (isOutOfReach) await viewer.byTest.leaves();
   let opened = await open(at);
   t.after(() => {
     if (otherOrder !== '' && Reflect.get(t, 'passed') === false) t.diagnostic(`The viewer answered in the order PAGE_ORDER=${otherOrder} gives this test`);

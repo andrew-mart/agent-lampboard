@@ -95,6 +95,15 @@ test('The work of a subagent opens under the feed, in its own words', async (t) 
   assert.deepEqual(page.texts('.subagent .md.answer'), ['The clock is a real one.']);
 });
 
+test('What is kept of a session is asked for once as it opens', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+
+  await page.open(checkout);
+
+  const kept = ['GET /api/desk', 'GET /api/notes', 'GET /api/pins', 'GET /api/bookmarks', 'GET /api/later'];
+  assert.deepEqual(kept.map((request) => page.viewer.asked(request).length), [1, 1, 1, 1, 1]);
+});
+
 test('The model of an answer stands over its session, and how much of its context is taken', async (t) => {
   const page = await openPage(t, { sessions: [checkout] }, { at: `#/${checkout.id}` });
   const message = { role: 'assistant', model: 'claude-sonnet-4-5', content: [], usage: { input_tokens: 50_000 } };
