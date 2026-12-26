@@ -78,6 +78,17 @@ function placedBefore(list, note, before) {
 }
 
 /**
+ * Two changes that wait to be told one right after the other, told as one: a note written on, its later text in place of the
+ * earlier, under the name given with either.
+ * @param {NoteChange} earlier
+ * @param {NoteChange} later
+ * @returns {NoteChange | undefined} — undefined: each is told by itself
+ */
+export function joinNoteChanges(earlier, later) {
+  return earlier.action === 'edit' && later.action === 'edit' && earlier.id === later.id ? { ...earlier, ...later } : undefined;
+}
+
+/**
  * A change sent by the page; anything of another shape — undefined.
  * @param {unknown} value — from the request's JSON
  * @returns {NoteChange | undefined}

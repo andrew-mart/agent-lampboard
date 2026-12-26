@@ -97,6 +97,26 @@ test('notesStore_Should_SendNoteName_WithNoteWrittenOrEdited', async (t) => {
   );
 });
 
+// Its whole text goes with each pause in the typing: over a slow line, or with the viewer away, they would pile up
+test('A note written on while a change of it waits is told as it stands by then, not text by text', async (t) => {
+  const { store, viewer, nextChange } = await storeOver(t, [note('# Plan', '1'), note('# Ideas', '2')]);
+
+  store.edit('1', '# Plan\n- rent');
+  store.edit('1', '# Plan\n- rent a room', 'Week plan');
+  store.edit('1', '# Plan\n- rent a room, soon');
+  store.edit('2', '# Ideas\n- more');
+  store.edit('1', '# Plan\n- done');
+  const told = [];
+  while (viewer.waiting().length > 0) told.push(await nextChange());
+
+  assert.deepEqual(told, [
+    { action: 'edit', id: '1', text: '# Plan\n- rent' },
+    { action: 'edit', id: '1', text: '# Plan\n- rent a room, soon', name: 'Week plan' },
+    { action: 'edit', id: '2', text: '# Ideas\n- more' },
+    { action: 'edit', id: '1', text: '# Plan\n- done' },
+  ]);
+});
+
 // A note moved shows in its new place at once — before the one it is let go before, or last — the server told the move
 test('notesStore_Should_ShowNoteMovedAtOnce_AndTellServer', async (t) => {
   const { store, shown, nextChange } = await storeOver(t, [note('# Plan', '3'), note('# Ideas', '2'), note('# Deploy', '1')]);

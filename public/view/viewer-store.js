@@ -19,6 +19,8 @@ import { createRetry } from './retry.js';
  * @property {(value: Value, change: Change) => Value} [apply] - a change made on what shows; without it a change shows once
  *   the viewer has made it, and one not answered is not told again: its reader has seen nothing come of it, and may have
  *   gone on
+ * @property {(earlier: Change, later: Change) => Change | undefined} [join] - two changes that wait one behind the other told
+ *   as one; undefined: each by itself, as they all are without it
  * @property {(change: Change) => object} [body] - what the viewer is told of a change, beside the session: { change } unless
  *   given
  */
@@ -103,12 +105,13 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
 
 /**
  * @template Value, Change
- * @typedef {object} Shared — how it is asked for and changed; parse, apply: as in Kept
+ * @typedef {object} Shared — how it is asked for and changed; parse, apply, join: as in Kept
  * @property {() => Promise<unknown>} ask — the viewer's answer, undefined for none
  * @property {(change: Change, id: string) => Promise<unknown>} tell — its answer to a change; id: the change's own, by which
  *   the viewer makes it once, however often it is told (server/told-once.js)
  * @property {(answer: unknown) => Value} parse
  * @property {(value: Value, change: Change) => Value} [apply]
+ * @property {(earlier: Change, later: Change) => Change | undefined} [join]
  * @property {() => void} onToldAll — no change waits any more
  */
 
@@ -123,16 +126,40 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
  */
 
 /**
+ * @template Change
+ * @typedef {object} Waiting — a change the viewer has not answered
+ * @property {string} id
+ * @property {Change} change
+ * @property {Promise<ChangeOutcome>} outcome
+ * @property {(outcome: ChangeOutcome) => void} answered — says how it went
+ */
+
+/**
+ * @template Change
+ * @param {Change} change
+ * @returns {Waiting<Change>}
+ */
+function waitingOf(change) {
+  /** @type {Waiting<Change>['answered']} */
+  let answered = () => undefined;
+  /** @type {Promise<ChangeOutcome>} */
+  const outcome = new Promise((resolve) => {
+    answered = resolve;
+  });
+  return { id: newId(), change, outcome, answered };
+}
+
+/**
  * What the viewer keeps for its pages, as this one shows and changes it.
  * @template Value, Change
  * @param {Shared<Value, Change>} shared
  * @returns {SharedValue<Value, Change>}
  */
-function createSharedValue({ ask, tell, parse, apply, onToldAll }) {
+function createSharedValue({ ask, tell, parse, apply, join, onToldAll }) {
   /** What the viewer told last. */
   let told = parse(undefined);
   /** What was changed here since, in its order: the first is on its way, or waits to be told again. */
-  /** @type {readonly { id: string, change: Change, answered: (outcome: ChangeOutcome) => void }[]} */
+  /** @type {readonly Waiting<Change>[]} */
   let waiting = [];
   let value = told;
   /** @type {Set<(value: Value) => void>} */
@@ -206,14 +233,18 @@ function createSharedValue({ ask, tell, parse, apply, onToldAll }) {
   return {
     now: () => value,
     isWaiting: () => waiting.length > 0,
-    change: (change) =>
-      new Promise((answered) => {
-        waiting = [...waiting, { id: newId(), change, answered }];
-        show();
-        // one waiting to be told again is told now, its reader being there
-        retry.stop();
-        void tellFirst();
-      }),
+    change(change) {
+      // the first was told, and may be made already
+      const last = waiting.length > 1 ? waiting.at(-1) : undefined;
+      const joined = last === undefined ? undefined : join?.(last.change, change);
+      const next = last === undefined || joined === undefined ? waitingOf(change) : { ...last, change: joined };
+      waiting = [...waiting.filter((one) => one.id !== next.id), next];
+      show();
+      // one waiting to be told again is told now, its reader being there
+      retry.stop();
+      void tellFirst();
+      return next.outcome;
+    },
     flush() {
       retry.now();
       return new Promise((tell) => {

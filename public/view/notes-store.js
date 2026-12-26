@@ -3,7 +3,7 @@
 // device, sees the same ones. The history of their changes is read from the viewer too; a step of it undone is a change as
 // any other.
 import { newId } from '../model/new-id.js';
-import { changeNotes, parseNotes, withName } from '../model/notes.js';
+import { changeNotes, joinNoteChanges, parseNotes, withName } from '../model/notes.js';
 import { parseSteps, undoStep } from '../model/notes-history.js';
 import { answerMs, askViewer, refusalIn, tellViewer } from './ask-viewer.js';
 import { createViewerStore } from './viewer-store.js';
@@ -22,7 +22,7 @@ import { createViewerStore } from './viewer-store.js';
  * @param {() => void} onDeskWrite — a change was written to the desk: the first one makes it
  */
 export function createNotesStore(sessionId, onChange, onDeskWrite) {
-  const notes = createViewerStore({ address: '/api/notes', session: sessionId, parse: parseNotes, apply: changeNotes });
+  const notes = createViewerStore({ address: '/api/notes', session: sessionId, parse: parseNotes, apply: changeNotes, join: joinNoteChanges });
   notes.onChange(onChange);
   /** @param {NoteChange} change */
   const change = async (change) => {
