@@ -118,6 +118,21 @@ test('A note written on while a change of it waits is told as it stands by then,
   ]);
 });
 
+// A long log pasted into a note is more than the viewer takes: what was written before it is not lost with it
+test('Of the texts of a note told as one and refused, the one before the last is told then', async (t) => {
+  const { store, shown, viewer, nextChange } = await storeOver(t, [note('# Plan', '1')]);
+  store.edit('1', '# Plan\n- rent');
+  store.edit('1', '# Plan\n- rent a room');
+  store.edit('1', '# Plan\n- rent a room\n…and a long log');
+
+  await nextChange();
+  await viewer.next('POST /api/notes').answer({ ok: false, error: 'Too long' }, 413);
+  const taken = shown.at(-1);
+  const told = await nextChange();
+
+  assert.deepEqual([taken, told.text, viewer.waiting()], [['# Plan\n- rent a room'], '# Plan\n- rent a room', []]);
+});
+
 // A note moved shows in its new place at once — before the one it is let go before, or last — the server told the move
 test('notesStore_Should_ShowNoteMovedAtOnce_AndTellServer', async (t) => {
   const { store, shown, nextChange } = await storeOver(t, [note('# Plan', '3'), note('# Ideas', '2'), note('# Deploy', '1')]);

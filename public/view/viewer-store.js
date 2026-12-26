@@ -173,6 +173,7 @@ function createUnsavedTeller(of, refusals) {
  * @typedef {object} Waiting — a change the viewer has not answered
  * @property {string} id
  * @property {Change} change
+ * @property {Waiting<Change>} [before] - what it was before the latest change was joined to it
  * @property {Promise<ChangeOutcome>} outcome
  * @property {(outcome: ChangeOutcome) => void} answered — says how it went
  */
@@ -257,11 +258,13 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
       tellAsking(false);
       return retry.later();
     }
-    waiting = waiting.slice(1);
+    // refused, it may be taken as it was before the latest change was joined to it
+    const before = error === undefined ? undefined : first.before;
+    waiting = before === undefined ? waiting.slice(1) : [before, ...waiting.slice(1)];
     const isToldAll = error === undefined && take(turn, answer);
     // made, and answered too late: it stands until the list is read, which has it
     if (isToldAll || error !== undefined) show();
-    first.answered(error === undefined ? { ok: true } : { ok: false, error });
+    if (before === undefined) first.answered(error === undefined ? { ok: true } : { ok: false, error });
     if (waiting.length > 0) return tellFirst();
     if (!isToldAll) void read();
     tellAsking(true);
@@ -278,9 +281,9 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     change(change) {
       // the first was told, and may be made already
       const last = waiting.length > 1 ? waiting.at(-1) : undefined;
-      const joined = last === undefined ? undefined : join?.(last.change, change);
-      const next = last === undefined || joined === undefined ? waitingOf(change) : { ...last, change: joined };
-      waiting = [...waiting.filter((one) => one.id !== next.id), next];
+      const joined = last && join?.(last.change, change);
+      const next = last && joined ? { ...last, id: newId(), change: joined, before: last } : waitingOf(change);
+      waiting = [...(joined ? waiting.slice(0, -1) : waiting), next];
       onWaiting();
       show();
       // one waiting to be told again is told now, its reader being there
