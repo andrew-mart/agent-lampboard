@@ -287,8 +287,7 @@ export async function takeBackPrompt(terminal, prompt, action) {
   const back = await settleOn(terminal, shown, action === 'summarize-from' ? summaryLooks : undefined);
   if (back === undefined) return false;
   await terminal.keys('esc', 'esc');
-  await settleOn(terminal, (next) => inputBox(next) === '');
-  return true;
+  return (await settleOn(terminal, (next) => inputBox(next) === '')) !== undefined;
 }
 
 /**

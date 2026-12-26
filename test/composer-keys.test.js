@@ -111,7 +111,7 @@ const commands = [
     status: 'idle',
     command: rewinding('Add a price filter', 'both'),
     sent: ['/rewind', 'enter', 'down×4 up', 'enter', 'backspace×28'],
-    refused: ['menu-not-shown', 'menu-not-shown', 'ok, down×4 up×2, enter, backspace×28', 'not-finished, esc', 'ok'],
+    refused: ['menu-not-shown', 'menu-not-shown', 'ok, down×4 up×2, enter, backspace×28', 'not-finished, esc', 'ok, backspace×28'],
   }),
   agy('stopped', { command: (c) => c.interrupt(session), sent: ['esc'] }),
 
@@ -326,6 +326,45 @@ test('Enter is not pressed again once the agent asks something', async () => {
   await composer.send(session, 'fix the flaky test');
 
   assert.deepEqual({ answered: terminal.answer(), sent: terminal.sent }, { answered: undefined, sent: ['fix the flaky test', 'f1'] });
+});
+
+// A message an agent put back into its box for a rewind is the page's once it is out of the terminal's: the page is not
+// told so while it is still there, to be typed after it the next time
+test('A message put back by a rewind is told only once it is out of the terminal', async () => {
+  const rewinds = commands.filter(({ name }) => name === 'Claude Code: rewound' || name === 'Codex: rewound');
+  const seen = await Promise.all(rewinds.map(async ({ name, starts, over, command, sent }) => {
+    const agent = starts({ at: sent.length, what: 'refused' });
+    return { name, outcome: await command(over(agent)), left: agent.box() };
+  }));
+
+  assert.deepEqual(seen, [
+    { name: 'Claude Code: rewound', outcome: { ok: true, restoredPrompt: false }, left: 'Add a price filter' },
+    { name: 'Codex: rewound', outcome: { ok: true, restoredPrompt: false }, left: 'Name the vegetable' },
+  ]);
+});
+
+// herdr's failure in one command is told to the page that asked for it: the terminal is free for the next one
+test('A command that fails does not hold up the next', async () => {
+  const terminal = simulatedClaude();
+  let broken = true;
+  const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
+    if (broken && args[1] === 'send-text') throw new Error('herdr is gone');
+    return terminal.run(args);
+  } });
+  const failed = composer.send(session, 'one');
+  await assert.rejects(failed, /herdr is gone/);
+  broken = false;
+
+  assert.deepEqual(await composer.send(session, 'two'), { ok: true, pane: 'w1:p1' });
+});
+
+// Someone types in the terminal just as the page clears its box: what is being typed is let be
+test('A draft being typed in the terminal is not cleared', async () => {
+  const terminal = simulatedClaude({ box: 'Half' });
+  const composer = claudeIs('busy')(terminal);
+  setTimeout(() => void terminal.run(['pane', 'send-text', 'w1:p1', ' a thought']), 60);
+
+  assert.deepEqual({ outcome: await composer.clearInput(session), left: terminal.box() }, { outcome: { ok: false, error: 'input-changed' }, left: 'Half a thought' });
 });
 
 // Long words in an answer of one's own push the question off a small screen: they are entered all the same, standing where

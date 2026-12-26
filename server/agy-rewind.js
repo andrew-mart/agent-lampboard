@@ -6,7 +6,7 @@
 // before Enter, once the cursor stands still. On any surprise the panel is closed and nothing is rewound.
 import { settleOn, squash, stepMs } from './agent-terminal.js';
 import { agyInputBox, rewindRows } from './agy-screen.js';
-import { enterCommand, erase } from './prompt-box.js';
+import { emptyBox, enterCommand, erase } from './prompt-box.js';
 
 /** How far from the counted row to look for the message: the panel may list a message or two the count did not. */
 const searchSteps = [0, 1, -1, 2, -2, 3, -3];
@@ -42,10 +42,9 @@ export async function driveAgyRewind(terminal, { stepsUp, prompt }) {
 
   // the message comes back into agy's box: the page takes it over, and the box is emptied
   const back = await settleOn(terminal, (next) => squash(agyInputBox(next) ?? '').startsWith(squash(prompt).slice(0, 40)));
-  if (back === undefined) return { ok: true, restoredPrompt: false };
-  await erase(terminal, Math.max(prompt.length, (agyInputBox(back) ?? '').length) + 10);
-  await settleOn(terminal, (next) => agyInputBox(next) === '');
-  return { ok: true, restoredPrompt: true };
+  const shown = back === undefined ? '' : (agyInputBox(back) ?? '');
+  // a long message may show a part of itself alone
+  return { ok: true, restoredPrompt: shown !== '' && (await emptyBox(terminal, shown.length < prompt.length ? prompt : shown)) };
 }
 
 /**

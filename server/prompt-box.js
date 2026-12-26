@@ -256,7 +256,7 @@ export async function takeQueueOut(terminal, { shown, sent }) {
  * @param {string} shown
  * @returns {Promise<boolean>} — whether it is empty
  */
-async function emptyBox(terminal, shown) {
+export async function emptyBox(terminal, shown) {
   const { box } = terminal;
   let left = shown;
   for (let tries = 0; tries < eraseTries && left !== ''; tries++) {
