@@ -2,7 +2,7 @@
 // Claude Code's /model picker, driven for one session alone: its Enter saves the model as the default of every session,
 // so it is never pressed there. The picker is opened with a single Enter, gone along with the arrows, each seen on the
 // screen before the next, and answered with the key that applies the model and its effort to this session.
-import { briefLooks, settleOn } from './agent-terminal.js';
+import { settleOn } from './agent-terminal.js';
 import { inputBox } from './claude-screen.js';
 import { choiceDialog } from './dialog.js';
 
@@ -32,23 +32,16 @@ export async function openModelPicker(terminal) {
 }
 
 /**
- * The picker answered: left with Esc, gone along by an arrow, or a model picked at its effort for this session — arrows to
- * it, then the session key. The view may scroll while moving, so each step's model is known by its number and label.
- * @param {Terminal} terminal
- * @param {TerminalDialog} picker — as the terminal shows it
- * @param {Steps} steps
- * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
+ * Whether the picker is where these arrows lead: from anywhere else the next key would pick a model, or an effort, nobody chose. The
+ * view may scroll on the way, so the model is known by its number and label.
+ * @param {TerminalDialog | undefined} now
+ * @param {{ from: TerminalDialog, arrows: Steps }} way — from: the picker as it was before them
  */
-export async function answerModelPicker(terminal, picker, steps) {
-  /** Where the arrows so far lead. @type {Choice | undefined} */
-  let goal = chosenIn(picker);
-  for (const [at, key] of steps.entries()) {
-    // no key goes on from where the picker did not come to
-    if (at > 0 && (await settleOn(terminal, (screen) => isAt(choiceDialog(screen), goal), briefLooks)) === undefined) return { ok: false, error: 'no-dialog' };
-    if (!(await terminal.keys(key))) return { ok: false, error: 'send-failed' };
-    goal = goal && beside(picker, goal, key);
-  }
-  return { ok: true };
+export function isWhereArrowsLead(now, { from, arrows }) {
+  /** @type {Choice | undefined} */
+  let goal = chosenIn(from);
+  for (const key of arrows) goal = goal && beside(from, goal, key);
+  return isAt(now, goal);
 }
 
 /**

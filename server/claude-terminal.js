@@ -2,7 +2,7 @@
 // Claude Code in a herdr pane, as the page drives it.
 import { settleOn, squash } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
-import { answerModelPicker, openModelPicker, showsModelPicker } from './claude-model-picker.js';
+import { isWhereArrowsLead, openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
 import { choiceDialog, claudeBox } from './dialog.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
@@ -198,7 +198,7 @@ async function takeBackQueue(terminal, sent) {
 function answerClaude(terminal, answer, menu) {
   return answerWhileShown(terminal, answer, async (typing) => {
     const { asked, screen, steps } = typing;
-    if (asked.sessionOnly) return answerModelPicker(terminal, asked, steps);
+    if (asked.sessionOnly) return typeAnswer(terminal, typing, (now, typed) => isWhereArrowsLead(now, { from: asked, arrows: typed }));
     const putBackBy = messagePutBackBy(screen, steps);
     if (putBackBy === undefined) return typeAnswer(terminal, typing);
     // the message is looked up before the key goes: a fork that is rewound gets a transcript of its own without it

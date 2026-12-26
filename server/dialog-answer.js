@@ -87,18 +87,19 @@ function stepsOf({ options, effort, ways }, pressed) {
 }
 
 /**
- * The keys and words of an answer, one after another, while the agent asks the same.
+ * The keys and words of an answer, one after another, each while the terminal shows what the ones before it lead to.
  * @param {AgentTerminal} terminal
  * @param {Typing} typing
+ * @param {(now: TerminalDialog | undefined, typed: Steps) => boolean} [follows] - whether what is asked now follows from the steps
+ *   typed so far; unless told, it is the same question
  * @returns {Promise<DialogReply>}
  */
-export async function typeAnswer(terminal, { asked, steps, words }) {
-  const { dialogOf } = terminal.box;
+export async function typeAnswer(terminal, { asked, steps, words }, follows = (now) => asksStill(now, asked)) {
   for (const [at, step] of steps.entries()) {
-    const before = steps[at - 1];
+    const typed = steps.slice(0, at);
     /** @param {string} screen */
-    const goesOn = (screen) => asksStill(dialogOf(screen), asked) || (before === 'words' && holdsWords(terminal, screen, words));
-    if (before !== undefined && (await settleOn(terminal, goesOn, briefLooks)) === undefined) return { ok: false, error: 'no-dialog' };
+    const goesOn = (screen) => follows(terminal.box.dialogOf(screen), typed) || (typed.at(-1) === 'words' && holdsWords(terminal, screen, words));
+    if (at > 0 && (await settleOn(terminal, goesOn, briefLooks)) === undefined) return { ok: false, error: 'no-dialog' };
     const taken = step === 'words' ? await terminal.text(words) : await terminal.keys(step);
     if (!taken) return { ok: false, error: 'send-failed' };
     await terminal.wait(answerStepMs);
