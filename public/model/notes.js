@@ -7,9 +7,16 @@ import { isRecord, text } from './narrow.js';
  * @typedef {'inline' | 'panel'} NoteShown — in full in the outline, or listed there by its name, opening in the side panel
  * @typedef {{ id: string, text: string, at: string, shown: NoteShown, name?: string }} Note — text: markdown; at: when it
  *   was written; name: given by hand, to list it by instead of its first line
- * @typedef {{ action: 'add', note: Note } | { action: 'edit', id: string, text: string, name?: string } | { action: 'remove', id: string } | { action: 'show', id: string, shown: NoteShown } | { action: 'put', note: Note } | { action: 'move', id: string, before?: string }} NoteChange
- *   — edit: name — the note's name now, a blank one none; no name, the name as it was; put: a note as it was, back in
- *   its place or over what it became; move: a note put before another — with none, last
+ * @typedef {{ action: 'add', note: Note }
+ *   | { action: 'edit', id: string, text: string, name?: string }
+ *   | { action: 'name', id: string, name: string }
+ *   | { action: 'remove', id: string }
+ *   | { action: 'show', id: string, shown: NoteShown }
+ *   | { action: 'put', note: Note }
+ *   | { action: 'move', id: string, before?: string }} NoteChange
+ *   — edit: a note's new text; name: its new name, a blank one none — a page loaded before there was that change tells the
+ *   name with the text; put: a note as it was, back in its place or over what it became; move: a note put before another —
+ *   with none, last
  */
 
 /**
@@ -47,6 +54,8 @@ export function changeNotes(list, change) {
       return [change.note, ...list];
     case 'edit':
       return list.map((note) => (note.id === change.id ? withName({ ...note, text: change.text }, change.name ?? note.name) : note));
+    case 'name':
+      return list.map((note) => (note.id === change.id ? withName(note, change.name) : note));
     case 'remove':
       return list.filter((note) => note.id !== change.id);
     case 'show':
@@ -78,14 +87,15 @@ function placedBefore(list, note, before) {
 }
 
 /**
- * Two changes that wait to be told one right after the other, told as one: a note written on, its later text in place of the
- * earlier, under the name given with either.
+ * Two changes that wait to be told one right after the other, told as one: a note written on, or its name typed on, the
+ * later text or name in place of the earlier.
  * @param {NoteChange} earlier
  * @param {NoteChange} later
  * @returns {NoteChange | undefined} — undefined: each is told by itself
  */
 export function joinNoteChanges(earlier, later) {
-  return earlier.action === 'edit' && later.action === 'edit' && earlier.id === later.id ? { ...earlier, ...later } : undefined;
+  const goesOn = (earlier.action === 'edit' && later.action === 'edit') || (earlier.action === 'name' && later.action === 'name');
+  return goesOn && earlier.id === later.id ? later : undefined;
 }
 
 /**
@@ -99,6 +109,7 @@ export function parseNoteChange(value) {
   if (value.action === 'edit' && typeof value.id === 'string' && typeof value.text === 'string') {
     return { action: 'edit', id: value.id, text: value.text, ...(typeof value.name === 'string' ? { name: value.name } : {}) };
   }
+  if (value.action === 'name' && typeof value.id === 'string' && typeof value.name === 'string') return { action: 'name', id: value.id, name: value.name };
   if (value.action === 'show' && typeof value.id === 'string' && (value.shown === 'inline' || value.shown === 'panel')) return { action: 'show', id: value.id, shown: value.shown };
   if (value.action === 'move' && typeof value.id === 'string') return { action: 'move', id: value.id, ...(typeof value.before === 'string' ? { before: value.before } : {}) };
   const [note] = value.action === 'add' || value.action === 'put' ? parseNotes([value.note]) : [];

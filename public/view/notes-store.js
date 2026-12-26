@@ -52,22 +52,13 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
       void change({ action: 'add', note: withName({ id, text, at: new Date().toISOString(), shown }, name) });
       return id;
     },
-    /**
-     * A note's new text, and the name it has now — a blank one none, its first line then naming it; no name given, the
-     * name as it was: the note was edited where its name is not shown.
-     * @param {string} id @param {string} text @param {string} [name]
-     */
-    edit(id, text, name) {
-      void change({ action: 'edit', id, text, ...(name === undefined ? {} : { name }) });
+    /** A note's new text. @param {string} id @param {string} text */
+    edit(id, text) {
+      void change({ action: 'edit', id, text });
     },
-    /**
-     * A note's new name — a blank one none, its first line then naming it — its text as it stands; a note removed
-     * meanwhile is renamed nothing.
-     * @param {string} id @param {string} name
-     */
+    /** A note's new name, a blank one none: its first line then names it. @param {string} id @param {string} name */
     rename(id, name) {
-      const note = notes.now().find((one) => one.id === id);
-      if (note !== undefined) void change({ action: 'edit', id, text: note.text, name });
+      void change({ action: 'name', id, name });
     },
     /** @param {string} id */
     remove(id) {

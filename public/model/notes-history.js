@@ -7,9 +7,10 @@ import { parseNotes } from './notes.js';
 /**
  * @typedef {import('./notes.js').Note} Note
  * @typedef {import('./notes.js').NoteChange} NoteChange
- * @typedef {{ id: string, at: string, action: NoteChange['action'] } & ({ before: Note, after: Note | undefined } | { before: undefined, after: Note })} NoteStep
- *   — at: when it was made; action: the change; before, after: the note as it was and as it became — none before it
- *   was added, none after it was removed
+ * @typedef {Exclude<NoteChange['action'], 'name'>} StepAction — the change; a note named is one edited
+ * @typedef {{ id: string, at: string, action: StepAction } & ({ before: Note, after: Note | undefined } | { before: undefined, after: Note })} NoteStep
+ *   — at: when it was made; before, after: the note as it was and as it became — none before it was added, none after it was
+ *   removed
  */
 
 /**
@@ -25,8 +26,9 @@ export function stepOf(before, after, change, stamp) {
   const was = before.find((note) => note.id === noteId);
   const now = after.find((note) => note.id === noteId);
   if (sameNote(was, now)) return undefined;
-  if (was !== undefined) return { ...stamp, action: change.action, before: was, after: now };
-  return now === undefined ? undefined : { ...stamp, action: change.action, before: undefined, after: now };
+  const action = change.action === 'name' ? 'edit' : change.action;
+  if (was !== undefined) return { ...stamp, action, before: was, after: now };
+  return now === undefined ? undefined : { ...stamp, action, before: undefined, after: now };
 }
 
 /**
@@ -94,7 +96,7 @@ function stepFrom(item) {
 
 /**
  * @param {unknown} value
- * @returns {NoteChange['action'] | undefined}
+ * @returns {StepAction | undefined}
  */
 function actionOf(value) {
   return value === 'add' || value === 'edit' || value === 'remove' || value === 'show' || value === 'put' ? value : undefined;

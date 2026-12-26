@@ -28,7 +28,7 @@ test('stepOf_Should_KeepNoteBeforeAndAfterChange_AndNoStepForChangeOfNothing', (
       stepped([ideas, plan], { action: 'edit', id: 'n1', text: '# Plan v2' }).step,
       stepped([ideas, plan], { action: 'remove', id: 'n2' }).step,
       stepped([plan], { action: 'show', id: 'n1', shown: 'panel' }).step,
-      stepped([plan], { action: 'edit', id: 'n1', text: '# Plan', name: 'Week plan' }).step,
+      stepped([plan], { action: 'name', id: 'n1', name: 'Week plan' }).step,
       stepped([plan], { action: 'edit', id: 'n1', text: '# Plan' }).step,
       stepped([plan], { action: 'remove', id: 'n9' }).step,
     ],

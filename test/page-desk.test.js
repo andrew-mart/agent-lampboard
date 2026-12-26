@@ -309,6 +309,20 @@ test('A note named in the side panel is listed by that name, and removed there l
   assert.deepEqual([desk(page).notes, page.texts('.panel-name')], [['Ask Ben about the clock'], []]);
 });
 
+test('A note named keeps what was written in it on another device meanwhile', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.viewer.noteIsChangedElsewhere(checkout, { action: 'edit', id: 'Release-1', text: 'Freeze on Friday, says Ann' });
+
+  await page.press('Name — its first line names the note if none');
+  await page.type('!');
+  await page.key('Enter');
+  await page.reload();
+  await page.press('Freeze on Friday!');
+
+  assert.deepEqual(page.texts('.note-panel .cm-content'), ['Freeze on Friday, says Ann']);
+});
+
 test('A note shown in full stands so beside the session, over a reload too, and is removed there', async (t) => {
   const page = await openPage(t, { sessions: [checkout], desks: [{ ...release, notes: ['Freeze on Friday'] }] }, { at: `#/${checkout.id}` });
   /** The notes listed by their names, and those in full. */

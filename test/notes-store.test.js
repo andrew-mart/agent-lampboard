@@ -79,23 +79,23 @@ function isoOf(sent) {
   return sent !== null && typeof sent === 'object' && 'at' in sent && typeof sent.at === 'string' ? sent.at : 'no time';
 }
 
-// A note is written under a name, or named and renamed as it is edited: the name goes to the server with the change; a
-// note written with its name left blank goes without one
-test('notesStore_Should_SendNoteName_WithNoteWrittenOrEdited', async (t) => {
+// A note is written under a name; one written with its name left blank goes without one
+test('notesStore_Should_SendNoteName_WithNoteWritten', async (t) => {
   const { store, nextChange } = await storeOver(t, []);
 
   const id = store.add('# Ideas', 'panel', 'Backlog');
-  const added = (await nextChange()).note;
-  store.edit(id, '# Ideas\n- more', 'Ideas backlog');
-  const edited = await nextChange();
+  const named = (await nextChange()).note;
   const other = store.add('# Plan', 'panel', ' ');
   const unnamed = (await nextChange()).note;
 
-  assert.notEqual(other, id);
   assert.deepEqual(
-    { added, edited, unnamed: unnamed !== null && typeof unnamed === 'object' && 'name' in unnamed },
-    { added: { id, text: '# Ideas', at: isoOf(added), shown: 'panel', name: 'Backlog' }, edited: { action: 'edit', id, text: '# Ideas\n- more', name: 'Ideas backlog' }, unnamed: false },
+    [named, unnamed],
+    [
+      { id, text: '# Ideas', at: isoOf(named), shown: 'panel', name: 'Backlog' },
+      { id: other, text: '# Plan', at: isoOf(unnamed), shown: 'panel' },
+    ],
   );
+  assert.notEqual(other, id);
 });
 
 // Its whole text goes with each pause in the typing: over a slow line, or with the viewer away, they would pile up
@@ -103,7 +103,7 @@ test('A note written on while a change of it waits is told as it stands by then,
   const { store, viewer, nextChange } = await storeOver(t, [note('# Plan', '1'), note('# Ideas', '2')]);
 
   store.edit('1', '# Plan\n- rent');
-  store.edit('1', '# Plan\n- rent a room', 'Week plan');
+  store.edit('1', '# Plan\n- rent a room');
   store.edit('1', '# Plan\n- rent a room, soon');
   store.edit('2', '# Ideas\n- more');
   store.edit('1', '# Plan\n- done');
@@ -112,7 +112,7 @@ test('A note written on while a change of it waits is told as it stands by then,
 
   assert.deepEqual(told, [
     { action: 'edit', id: '1', text: '# Plan\n- rent' },
-    { action: 'edit', id: '1', text: '# Plan\n- rent a room, soon', name: 'Week plan' },
+    { action: 'edit', id: '1', text: '# Plan\n- rent a room, soon' },
     { action: 'edit', id: '2', text: '# Ideas\n- more' },
     { action: 'edit', id: '1', text: '# Plan\n- done' },
   ]);
@@ -149,19 +149,19 @@ test('notesStore_Should_ShowNoteMovedAtOnce_AndTellServer', async (t) => {
   );
 });
 
-// A note renamed — in the field above it — keeps its text as it stands, typed into since, the name going with it; a note
-// removed meanwhile is renamed nothing
-test('notesStore_Should_RenameNote_KeepingItsTextAsItStands', async (t) => {
+test('A note renamed as its new name is typed is told the last of the names that wait, and its name alone', async (t) => {
   const { store, viewer, nextChange } = await storeOver(t, [note('# Plan', '1')]);
 
   store.edit('1', '# Plan\n- more');
+  store.rename('1', 'Week');
   store.rename('1', 'Week plan');
-  await nextChange();
-  const renamed = await nextChange();
-  store.rename('9', 'Gone');
+  const told = [];
+  while (viewer.waiting().length > 0) told.push(await nextChange());
 
-  assert.deepEqual(renamed, { action: 'edit', id: '1', text: '# Plan\n- more', name: 'Week plan' });
-  assert.deepEqual(viewer.waiting(), []);
+  assert.deepEqual(told, [
+    { action: 'edit', id: '1', text: '# Plan\n- more' },
+    { action: 'name', id: '1', name: 'Week plan' },
+  ]);
 });
 
 for (const [how, answer, outcome] of /** @type {const} */ ([

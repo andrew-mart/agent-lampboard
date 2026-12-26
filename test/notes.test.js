@@ -93,18 +93,21 @@ test('changeNotes_Should_PutNoteBackAsItWas_InItsPlace', () => {
   );
 });
 
-// A change the page sends, read as it is or not at all
-// A note may be named by hand, and is listed by that name — else by its first line: an edit names it, renames it or
-// leaves it to its first line again with a blank name; an edit from a page that knows no names leaves the name as it was
-test('changeNotes_Should_NameNoteByHand_AndKeepName_When_EditSaysNothingOfIt', () => {
-  const named = changeNotes([older], { action: 'edit', id: 'n1', text: older.text, name: ' Build checks ' });
-  const textOnly = changeNotes(named, { action: 'edit', id: 'n1', text: '**TODO** check the deploy' });
-  const unnamed = changeNotes(textOnly, { action: 'edit', id: 'n1', text: '**TODO** check the deploy', name: ' ' });
+// A note may be named by hand, and is listed by that name, else by its first line, as it is again once its name is blank. A
+// page loaded before a name was told by itself tells it with the text
+test('changeNotes_Should_NameNoteByHand_AndKeepName_When_ItsTextIsEdited', () => {
+  const named = changeNotes([newer, older], { action: 'name', id: 'n1', name: ' Build checks ' });
+  const edited = changeNotes(named, { action: 'edit', id: 'n1', text: '**TODO** check the deploy' });
+  const unnamed = changeNotes(edited, { action: 'name', id: 'n1', name: ' ' });
+  const namedWithText = changeNotes([older], { action: 'edit', id: 'n1', text: older.text, name: 'Build checks' });
 
-  assert.deepEqual(
-    { listedBy: [named, textOnly, unnamed].map(([note]) => note && noteName(note)), unnamed },
-    { listedBy: ['Build checks', 'Build checks', 'TODO check the deploy'], unnamed: [{ ...older, text: '**TODO** check the deploy' }] },
-  );
+  assert.deepEqual([named, edited, unnamed, namedWithText].map((notes) => notes.map(noteName)), [
+    ['idea: herdr tab focus', 'Build checks'],
+    ['idea: herdr tab focus', 'Build checks'],
+    ['idea: herdr tab focus', 'TODO check the deploy'],
+    ['Build checks'],
+  ]);
+  assert.deepEqual([named.at(-1)?.text, unnamed.at(-1)], [older.text, { ...older, text: '**TODO** check the deploy' }]);
 });
 
 // A name comes and goes with its note — in the server's file, in a note added or an edit sent by the page — without the
@@ -143,11 +146,14 @@ test('changeNotes_Should_MoveNoteBeforeAnother_AndKeepTheOrderMovedTo', () => {
   );
 });
 
+// A change the page sends, read as it is or not at all
 test('parseNoteChange_Should_ReadOnlyWellFormedChanges', () => {
   assert.deepEqual(
     [
       parseNoteChange({ action: 'add', note: older }),
       parseNoteChange({ action: 'edit', id: 'n1', text: 'new text' }),
+      parseNoteChange({ action: 'name', id: 'n1', name: 'Build checks' }),
+      parseNoteChange({ action: 'name', id: 'n1' }),
       parseNoteChange({ action: 'remove', id: 'n1' }),
       parseNoteChange({ action: 'show', id: 'n1', shown: 'panel' }),
       parseNoteChange({ action: 'show', id: 'n1', shown: 'sideways' }),
@@ -164,6 +170,8 @@ test('parseNoteChange_Should_ReadOnlyWellFormedChanges', () => {
     [
       { action: 'add', note: older },
       { action: 'edit', id: 'n1', text: 'new text' },
+      { action: 'name', id: 'n1', name: 'Build checks' },
+      undefined,
       { action: 'remove', id: 'n1' },
       { action: 'show', id: 'n1', shown: 'panel' },
       undefined,

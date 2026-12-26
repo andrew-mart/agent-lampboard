@@ -384,6 +384,14 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
         mark('kept', { pane: herdr.paneOf(tab).pane, count: null });
         await changed();
       },
+      /**
+       * On another device a note at the desk of a session is changed.
+       * @param {Session} session @param {import('../public/model/notes.js').NoteChange} change
+       */
+      async noteIsChangedElsewhere({ id }, change) {
+        replies['POST /api/notes']?.({ request: 'POST /api/notes', query: {}, body: { session: id, change } });
+        await changed();
+      },
     },
   };
 }
