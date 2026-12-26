@@ -68,6 +68,22 @@ test('A dispatcher routes one exchange to two independent writers. A correction 
   assert.equal(work.length, 3);
 });
 
+test('Sections are written though the dispatcher asks for one more than the document has room for', () => {
+  /** @type {import('../server/meeting-document.js').Work[]} */
+  const work = [];
+  const doc = createMeetingDocument(
+    (job) => work.push(job),
+    () => {},
+  );
+  doc.seed(Array.from({ length: 48 }, (_, at) => ({ title: 'Topic ' + (at + 1), text: 'Known' })));
+  const areAllTaken = say(doc, 1, 'What about retries?', [route('Topic 7', 7), route('Retries', 0), route('Topic 9', 9)]);
+  assert.equal(areAllTaken, false);
+  assert.deepEqual(
+    work.map((job) => job.title),
+    ['Topic 7', 'Topic 9'],
+  );
+});
+
 test('The journal distinguishes skipped speech, a late reply, and a failed replacement without publishing any', (t) => {
   const db = meetingStore(':memory:');
   t.after(() => db.close());

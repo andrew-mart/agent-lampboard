@@ -200,17 +200,22 @@ export function createMeetingDocument(write, publish, record) {
           text: 'No task selected by the dispatcher.',
           ...(durationMs === undefined ? {} : { durationMs }),
         });
+      let areAllTaken = true;
       for (const route of routes) {
         const existing =
           sections.get(route.section) ?? [...sections.values()].find((s) => s.title.toLowerCase() === route.title.toLowerCase());
-        if (!existing && sections.size >= 48) return false;
+        if (!existing && sections.size >= 48) {
+          areAllTaken = false;
+          continue;
+        }
         const id = existing?.id ?? sections.size + 1;
         const title = existing?.title ?? route.title;
         let revision;
         try {
           revision = record ? record.reserve(id, title) : (existing?.revision ?? 0) + 1;
         } catch {
-          return false;
+          areAllTaken = false;
+          continue;
         }
         record?.note({
           kind: 'assignment',
@@ -241,7 +246,7 @@ export function createMeetingDocument(write, publish, record) {
         } else waiting.set(id, { input: { ...input, question }, task: route.task });
       }
       pump();
-      return true;
+      return areAllTaken;
     },
     close() {
       for (const row of sections.values()) {
