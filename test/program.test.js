@@ -16,14 +16,15 @@ const said = (command, folder, env) =>
   });
 
 // On Windows a tool is often a .cmd beside what it runs — .NET's are — found by its name alone among the PATH's folders,
-// a space in their names: it finds what is beside it, not in the folder it is started in, and takes its arguments
+// a space in their names: it finds what is beside it, not in the folder it is started in, and takes its arguments. Of
+// two PATHs, in different case, it is looked for on the one node gives the program
 test('startProgram_Should_RunCmdFoundByName_BesideWhatItRuns', { skip: process.platform !== 'win32' }, async () => {
   const tools = join(tempDir('ccw-tools-'), 'my tools');
   const work = tempDir('ccw-work-');
   await mkdir(tools);
   await writeFile(join(tools, 'beside.txt'), 'found');
   await writeFile(join(tools, 'look.cmd'), '@echo off\r\ntype "%~dp0beside.txt"\r\necho  %*\r\n');
-  const env = { ...process.env, PATH: ['', tools, process.env.PATH].join(delimiter) };
+  const env = { Path: '', ...process.env, PATH: ['', tools, process.env.PATH].join(delimiter) };
 
   assert.deepEqual([await said(['look', '--stdio'], work, env), await said([join(tools, 'look.cmd'), '--stdio'], work, env)], ['found "--stdio"', 'found "--stdio"']);
 });

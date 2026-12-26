@@ -3044,7 +3044,7 @@ test('search_Should_CoverFilesRepository_When_FileIsNamed', async (t) => {
 test('names_Should_BeLookedUpByLanguageServers_ForViewersPage', async (t) => {
   /** @type {unknown[]} */
   const asked = [];
-  const { base } = await withServer(t, {
+  const { base, root } = await withServer(t, {
     languageServers: {
       lookUp: async (question) => {
         asked.push(question);
@@ -3053,7 +3053,7 @@ test('names_Should_BeLookedUpByLanguageServers_ForViewersPage', async (t) => {
       close: () => undefined,
     },
   });
-  const question = { name: 'save', path: 'D:/dev/shop/src/app.ts', line: 7, column: 9, intent: 'definition' };
+  const question = { name: 'save', path: join(root, 'shop', 'src', 'app.ts'), line: 7, column: 9, intent: 'definition' };
   /** @param {unknown} body @param {Record<string, string>} headers */
   const post = async (body, headers = { Origin: base, 'X-Viewer': '1' }) => {
     const reply = await fetch(`${base}/api/names`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });

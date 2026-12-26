@@ -31,7 +31,9 @@ export function startProgram([name = '', ...args], { folder, env }) {
 function windowsProgram(name, env) {
   const files = extname(name) === '' ? programKinds.map((kind) => `${name}${kind}`) : [name];
   if (/[\\/]/.test(name)) return files.find((file) => existsSync(file)) ?? name;
-  const path = Object.entries(env).find(([variable]) => variable.toUpperCase() === 'PATH')?.[1] ?? '';
+  // of variables whose names differ in case alone node gives the program the first in order: it is looked for on that one
+  const [variable = 'PATH'] = Object.keys(env).filter((one) => one.toUpperCase() === 'PATH').sort();
+  const path = env[variable] ?? '';
   const folders = path.split(delimiter).filter((folder) => folder !== '');
   return folders.flatMap((folder) => files.map((file) => join(folder, file))).find((file) => existsSync(file)) ?? name;
 }
