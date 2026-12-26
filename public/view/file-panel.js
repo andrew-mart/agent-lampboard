@@ -14,6 +14,7 @@ import { createFileElsewhere } from './file-elsewhere.js';
 import { fileLinkTarget } from './file-links.js';
 import { icon } from './icons.js';
 import { createLinksView } from './links-view.js';
+import { createComputerMark } from './other-computers.js';
 import { panelButton } from './panel-button.js';
 import { createPanelTrail, docName } from './panel-trail.js';
 import { createPinButton } from './pin-button.js';
@@ -151,6 +152,8 @@ const treeKey = 'viewer.panelTree';
  *   computer, from a browser there
  * @property {Promise<OpenInVsCode | undefined>} vscode — none when the viewer runs no VS Code
  * @property {FileManager} fileManager — the file shown in its folder, from a browser on the viewer's computer
+ * @property {Pick<import('./other-computers.js').OtherComputers, 'nameOf' | 'answers'>} computers — whose files open here
+ *   besides the viewer's own
  * @property {import('./pin-button.js').PinFiles} pins — the files pinned beside the open session
  * @property {import('./file-icons.js').IconOf} iconOf
  */
@@ -161,7 +164,7 @@ const treeKey = 'viewer.panelTree';
  * @returns {FilePanel}
  */
 export function createFilePanel(parts, overlays) {
-  const { panel, layout, onDocs, keptDocs, openKeptNote, project, folder, folderOrder, pins, iconOf } = parts;
+  const { panel, layout, onDocs, keptDocs, openKeptNote, project, folder, folderOrder, pins, iconOf, computers } = parts;
   const name = h('div', { className: 'panel-name' });
   /** What the panel shows, at the head of its title: the file's icon, or the list's */
   const headIcon = h('span', { className: 'panel-icon' }, [icon('read')]);
@@ -180,6 +183,7 @@ export function createFilePanel(parts, overlays) {
     pathText.scrollLeft = 0;
   };
   const where = h('span', { className: 'panel-line' });
+  const computer = createComputerMark(computers);
   // what the file imports and what imports it
   const linksButton = panelButton('links', 'Links: what the file imports, and what imports it', 'panel-links');
   // beside the project's files: the file the whole panel, the files hidden — and back
@@ -236,7 +240,7 @@ export function createFilePanel(parts, overlays) {
     label: 'File panel width',
     className: 'panel-resizer',
   });
-  const title = h('div', { className: 'panel-title' }, [h('div', { className: 'panel-name-row' }, [headIcon, name, where]), path]);
+  const title = h('div', { className: 'panel-title' }, [h('div', { className: 'panel-name-row' }, [headIcon, name, where, computer.name]), path]);
   const tools = h('div', { className: 'panel-tools' }, [...file.looks, linksButton, ...outside.buttons, listActions, reload, pin.element, file.copy]);
   // the panel's top: a grip — on a phone, where the panel is a sheet to pull down — and the head, its buttons in a row of
   // their own there, under the file's name
@@ -244,7 +248,7 @@ export function createFilePanel(parts, overlays) {
     h('div', { className: 'panel-grip', attrs: { 'aria-hidden': 'true' } }),
     h('header', { className: 'panel-head' }, [back, treeToggle, title, tools, putAway, close]),
   ]);
-  panel.replaceChildren(resizer, side, h('div', { className: 'panel-main' }, [top, note, body, ...file.under]));
+  panel.replaceChildren(resizer, side, h('div', { className: 'panel-main' }, [top, note, computer.silence, body, ...file.under]));
 
   /** What the panel shows and where Back leads: each way in or out of it is a step here, drawn by draw. */
   /** @type {import('./panel-trail.js').PanelTrail<Listing>} */
@@ -292,14 +296,21 @@ export function createFilePanel(parts, overlays) {
       // beside the file too, the project's files keep their buttons in the head: they go by the file, chosen in the tree
       drawListActions(list?.actions);
       const target = shown?.kind === 'file' ? shown.target : undefined;
-      outside.show(target);
+      // what opens it on the viewer's computer is for a file that is there
+      outside.show(target !== undefined && computers.nameOf(target.path) === undefined ? target : undefined);
       copyPath.hidden = target === undefined;
       if (shown?.kind === 'file') drawFile(shown);
       else if (shown !== undefined) drawList(shown.list, shown.place);
+      drawComputer();
     }
     putAway.hidden = doc === undefined;
     drawBack(behind);
     onDocs();
+  };
+  /** Whose the file shown is, or the folder whose files are listed. */
+  const drawComputer = () => {
+    const { shown } = trail.now();
+    computer.show(shown?.kind === 'file' ? shown.target.path : shown?.list.pinned?.().path);
   };
   /**
    * The way back, if there is one: beside the project's files, one to them alone is left out (style.css).
@@ -523,6 +534,7 @@ export function createFilePanel(parts, overlays) {
   });
   reload.addEventListener('click', () => {
     const { shown } = trail.now();
+    drawComputer();
     if (shown?.kind === 'file') file.reload();
     else if (shown !== undefined) void read(shown.list);
   });

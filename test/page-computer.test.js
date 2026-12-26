@@ -93,3 +93,45 @@ test('A file opens by its path in the folders given for that, or says why it doe
   assert.deepEqual(page.viewer.asked('GET /api/browse').at(-1)?.query, { path, order: 'name' });
   assert.match(page.texts('.panel-body').join(), /perMinute = 60;/);
 });
+
+// The files of another computer (--computers) open here through the viewer there
+const farther = '/srv/far/shop/src/limits.ts';
+const farAway = session({ title: 'Raise the limits there', cwd: '/home/ann/shop', minutesAgo: 200, said: [answer(`See ${farther}:2`)] });
+
+/** @param {import('node:test').TestContext} t @param {{ name: string, answers: boolean, browse: readonly string[] }} far - as it is now */
+async function openedWithAnother(t, far) {
+  const page = await openPage(t, { sessions: [farAway], files: { [farther]: files[path] } });
+  page.viewer.answers('GET /api/machine', { ...machine, browse: [], computers: [{ name: far.name, folders: ['/srv/far'] }] });
+  page.viewer.answers('GET /api/computers', [far]);
+  await page.reload();
+  return page;
+}
+
+test('A file on another computer opens in the side panel under the name of that computer, and nothing opens it on this one', async (t) => {
+  const page = await openedWithAnother(t, { name: 'Big one', answers: true, browse: [] });
+  await page.open(farAway);
+  await page.press(`${farther}:2`);
+
+  assert.match(page.texts('.panel-body').join(), /perMinute = 60;/);
+  assert.deepEqual([page.texts('.panel-computer'), page.texts('.panel-away')], [['Big one'], []]);
+  await assert.rejects(page.press('Open in the editor at this line'), /0 things to press/);
+});
+
+test('A computer that does not answer is told by its name over the file that did not come from it', async (t) => {
+  const page = await openedWithAnother(t, { name: 'Big one', answers: false, browse: [] });
+  await page.open(farAway);
+  await page.press(`${farther}:2`);
+
+  assert.match(page.texts('.panel-away').join(), /Big one does not answer/);
+});
+
+test('The folders another computer gives open by their paths, though the viewer has none of its own to give', async (t) => {
+  const page = await openedWithAnother(t, { name: 'Big one', answers: true, browse: ['/srv/far'] });
+  page.viewer.answers('GET /api/browse', { ok: true, kind: 'file', path: farther });
+
+  await page.press('Open a file or folder by its path');
+  await page.type(farther);
+  await page.key('Enter');
+
+  assert.match(page.texts('.panel-body').join(), /perMinute = 60;/);
+});

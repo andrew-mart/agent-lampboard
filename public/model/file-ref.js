@@ -1,5 +1,6 @@
 // @ts-check
 // File references in answer text: "D:/dev/x/a.cs:42" → path and line.
+import { isRecord, text } from './narrow.js';
 
 /**
  * @typedef {{ text: string, path: string, line: number | undefined, endLine: number | undefined }} LongerRef — the
@@ -76,6 +77,24 @@ const throughFolders = new RegExp(String.raw`^((?: ${pathSegmentWord}){0,12}? ${
 
 /** How many of a document's paths the viewer looks for at once, at most: those past them stay text. */
 export const maxDocumentPaths = 1000;
+
+/**
+ * @typedef {{ path: string, file: string }} FileNamed — path: as the document has it; file: the file's whole path
+ */
+
+/**
+ * The /api/paths/in-document reply, shared with the server: the files the paths in a document lead to; none for a reply of
+ * another shape.
+ * @param {unknown} json
+ * @returns {FileNamed[]}
+ */
+export function parseFilesNamed(json) {
+  const files = isRecord(json) && Array.isArray(json.files) ? json.files.filter(isRecord) : [];
+  return files.flatMap((found) => {
+    const [path, file] = [text(found.path), text(found.file)];
+    return path === undefined || file === undefined ? [] : [{ path, file }];
+  });
+}
 
 /**
  * @param {string} source

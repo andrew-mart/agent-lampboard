@@ -109,10 +109,10 @@ const claudeEndPace = { waitMs: 10_000, stepMs: 100 };
  */
 
 /**
- * @param {{ port: number, about: import('../server/app.js').About, power?: import('../server/app.js').Power | undefined, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: import('../server/editor.js').EditorCommand | undefined, vscode: string | undefined, csharpServer: string | undefined, browse: readonly string[] }} options
+ * @param {{ port: number, about: import('../server/app.js').About, power?: import('../server/app.js').Power | undefined, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: import('../server/editor.js').EditorCommand | undefined, vscode: string | undefined, csharpServer: string | undefined, browse: readonly string[], computers: readonly import('../server/other-viewer.js').Computer[] }} options
  * @returns {Promise<{ url: string, close: () => void }>}
  */
-export async function serve({ port, about, power, palette, publicAddresses, herdr, claudeCommand, claudeGptCommand, chatgptUsageFile, codexCommand, agyCommand, restartEnv, editor, vscode, csharpServer, browse }) {
+export async function serve({ port, about, power, palette, publicAddresses, herdr, claudeCommand, claudeGptCommand, chatgptUsageFile, codexCommand, agyCommand, restartEnv, editor, vscode, csharpServer, browse, computers }) {
   await mkdir(stateDir, { recursive: true });
   const state = openViewerState(stateDir);
   const { run, via, note } = await herdrToUse(herdr, state.savedHerdr);
@@ -282,6 +282,7 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     sessionStatus,
     isRunning,
     browse,
+    computers,
     editor: editor !== undefined ? (path, line) => openInEditor(editor, path, line) : systemEditor,
     fileManager: openInFileManager,
     commands: ({ agent, cwd }) => agents[agent].commands(cwd),
@@ -297,6 +298,7 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
   if (vscode !== undefined) console.log(`VS Code: ${vscode} — in the browser at ${url}vscode/ once a page asks for it.`);
   if (csharpServer !== undefined) console.log(`C# language server: ${csharpServer} — started once a name is looked up in a C# file.`);
   if (browse.length > 0) console.log(`Files open by their path in: ${browse.join(', ')}`);
+  for (const { name, folders, viewer } of computers) console.log(`Files of ${name} — ${folders.join(', ')} — open through the viewer there, ${viewer.origin}/`);
   return {
     url,
     close: () => {
