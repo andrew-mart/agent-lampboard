@@ -86,10 +86,13 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     /**
      * What is named so pressed: a button, a link, a field — by the words on it, or its name on hover. In a row with
      * buttons of its own a button's name is the button's.
-     * @param {string} name @param {{ in?: string }} [where] - in: the selector of what holds it, for a name many have
+     * @param {string} name @param {{ in?: string, of?: string }} [where] - for a name many have; in: the selector of what
+     *   holds it; of: the message of the feed it belongs to
      */
-    async press(name, { in: holder = 'body' } = {}) {
-      const found = shown(pressable).filter((element) => namesOf(element).includes(name) && element.closest(holder) !== null);
+    async press(name, { in: holder = 'body', of: message } = {}) {
+      /** @param {Element} element */
+      const isOfMessage = (element) => message === undefined || messageOf(element) === message;
+      const found = shown(pressable).filter((element) => namesOf(element).includes(name) && element.closest(holder) !== null && isOfMessage(element));
       const innermost = found.filter((element) => !found.some((other) => other !== element && element.contains(other)));
       const [only] = innermost;
       if (only === undefined || innermost.length > 1) throw new Error(`${innermost.length} things to press are named "${name}"`);
@@ -227,6 +230,12 @@ function keyOf(name) {
  */
 function namesOf(element) {
   return [element, ...element.querySelectorAll('*')].map(textOf).concat(element.getAttribute('title') ?? [], element.getAttribute('aria-label') ?? []);
+}
+
+/** The words of the message of the feed something belongs to, none for what is of no message. @param {Element} element */
+function messageOf(element) {
+  const message = element.closest('.scroller [data-anchor]');
+  return message === null ? undefined : textOf(message);
 }
 
 /** The one of some elements known by a name, none of them maybe. @param {readonly Element[]} elements @param {string} name */

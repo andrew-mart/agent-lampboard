@@ -4,6 +4,7 @@
 import { changeBookmarks, parseBookmarkChange } from '../public/model/bookmarks.js';
 import { checkedEntries, tailCheck } from '../public/model/feed-check.js';
 import { changeLaterPrompts, parseLaterChange } from '../public/model/later.js';
+import { isRecord } from '../public/model/narrow.js';
 import { opensAt } from './clock.js';
 import { createMemoryDesks } from './memory-desks.js';
 import { createMemoryDisk } from './memory-disk.js';
@@ -141,8 +142,9 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   };
 
   /**
-   * @typedef {{ name: string, stream: import('./memory-line.js').Stream, session: string, isReady: boolean }} Feed — name: the
-   *   page's for it; session: or a subagent of one; isReady: whether the page was told that it has all there is
+   * @typedef {{ name: string, stream: import('./memory-line.js').Stream, session: string, tail: number, isReady: boolean }} Feed —
+   *   name: the page's for it; session: or a subagent of one; tail: with how many of the latest entries it starts;
+   *   isReady: whether the page was told that it has all there is
    */
   /** The feeds the page follows, by their names. @type {Map<string, Feed>} */
   const feeds = new Map();
@@ -154,6 +156,12 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     if (start < entries.length) tell(feed, 'entries', entries.slice(start));
     tell(feed, 'cursor', { token: String(entries.length), shown: entries.length, check: tailCheck(entries.slice(-checkedEntries)) });
   };
+  /** The latest entries of a feed's session, those before them counted. @param {Feed} feed */
+  const tellLatest = (feed) => {
+    const earlier = Math.max(0, (transcripts.get(feed.session)?.length ?? 0) - feed.tail);
+    if (earlier > 0) tell(feed, 'earlier', { count: earlier });
+    tellEntries(feed, earlier);
+  };
   /**
    * A feed asked for: the session's latest entries — or, a token told, what came since. One with nothing written yet is
    * ready for it while its agent runs, and missing otherwise (server/stream.js).
@@ -163,18 +171,35 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     const stream = line.streamOf(page);
     if (stream === undefined) return undefined;
     /** @type {Feed} */
-    const feed = { name: String(name), stream, session: String(agent ?? session), isReady: true };
+    const feed = { name: String(name), stream, session: String(agent ?? session), tail: Number(tail ?? Number.POSITIVE_INFINITY), isReady: true };
     feeds.set(feed.name, feed);
-    const entries = transcripts.get(feed.session);
-    if (entries === undefined) {
-      feed.isReady = herdr.liveState(feed.session).state === 'live';
-    } else if (from === undefined) {
-      const earlier = typeof tail === 'number' ? Math.max(0, entries.length - tail) : 0;
-      if (earlier > 0) tell(feed, 'earlier', { count: earlier });
-      tellEntries(feed, earlier);
-    } else tellEntries(feed, Number(from));
+    if (!transcripts.has(feed.session)) feed.isReady = herdr.liveState(feed.session).state === 'live';
+    else if (from === undefined) tellLatest(feed);
+    else tellEntries(feed, Number(from));
     tell(feed, feed.isReady ? 'ready' : 'missing');
     return { ok: true };
+  };
+
+  /**
+   * A session rewound to before a prompt, its message given back: what came from there on is told of no more, and the
+   * feeds that showed it start over (server/app.js: rewind). The files alone rewound, the conversation stays.
+   * @param {Asked['body']} asked
+   */
+  const rewind = ({ session, prompt: from, action }) => {
+    const id = String(session);
+    const entries = transcripts.get(id) ?? [];
+    const at = entries.findIndex(({ uuid }) => uuid === from);
+    const live = herdr.liveState(id);
+    if (at === -1) return refusal('not-listed', 404);
+    if (live.state !== 'live') return { ok: false, error: live.state };
+    if (action !== 'conversation' && action !== 'both') return { ok: true };
+    transcripts.set(id, entries.slice(0, at));
+    for (const feed of feeds.values()) {
+      if (feed.session !== id) continue;
+      tell(feed, 'reset');
+      tellLatest(feed);
+    }
+    return { ok: true, prompt: textOf(entries[at]) };
   };
 
   /** What the viewer answers, by the request. @type {Record<string, (asked: Asked) => unknown>} */
@@ -209,6 +234,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       line.streamOf(body.page)?.tell('ping', body.check);
       return { ok: true };
     },
+    'POST /api/rewind': ({ body }) => rewind(body),
     ...createMemoryDesks(desks, { placeOf, disk }),
     ...herdr.commands,
   };
@@ -301,6 +327,12 @@ function listOfEachSession(address, parse, apply) {
       return listOf(session);
     },
   };
+}
+
+/** What a prompt says. @param {Entry | undefined} entry */
+function textOf(entry) {
+  const message = entry?.message;
+  return isRecord(message) && typeof message.content === 'string' ? message.content : undefined;
 }
 
 /** An entry with what Claude Code writes on each. @param {Entry} entry @param {number} at @returns {Entry} */

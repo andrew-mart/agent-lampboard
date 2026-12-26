@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { answer, askedAtOnce, prompt } from '../test-support/memory-viewer.js';
+import { answer, askedAtOnce, prompt, session } from '../test-support/memory-viewer.js';
 import { checkout, icons, questions } from '../test-support/sessions.js';
 
 test('A session chosen in the list shows what was said in it, under its title, at an address of its own', async (t) => {
@@ -149,19 +149,23 @@ test('A session goes on with what was written meanwhile soon after the viewer is
   assert.deepEqual([away, page.feed()], [['Why is it flaky?', 'It waits for a real clock.'], ['Why is it flaky?', 'It waits for a real clock.', 'Fixed.']]);
 });
 
-test('A session rewound to a prompt has that prompt back in the box; Escape leaves it as it is', async (t) => {
-  const herdr = { shop: { tests: { session: checkout } } };
-  const page = await openPage(t, { sessions: [checkout], herdr }, { at: `#/${checkout.id}` });
-  page.viewer.answers('POST /api/rewind', { ok: true, prompt: 'Why is it flaky?' });
+test('A session rewound to a prompt goes on from before it, the prompt back in the box; Escape leaves it as it is', async (t) => {
+  const said = [prompt('Why is it flaky?'), answer('It waits for a real clock.'), prompt('Then use a fake one'), answer('Done.')];
+  const fixed = session({ title: 'Fix the test', cwd: '/home/ann/shop', minutesAgo: 5, said });
+  const page = await openPage(t, { sessions: [fixed], herdr: { shop: { tests: { session: fixed } } } }, { at: `#/${fixed.id}` });
+  /** The feed, the prompts in the outline, and the box. */
+  const shows = () => [page.feed(), page.texts('.outline-item.prompt .outline-label'), page.box().text];
+  const before = shows();
 
-  await page.press('Rewind to before this message');
+  await page.press('Rewind to before this message', { of: 'Then use a fake one' });
   await page.key('Escape');
-  const left = [page.texts('.rewind-dialog'), page.box().text];
-  await page.press('Rewind to before this message');
+  const left = [...shows(), page.texts('.rewind-dialog')];
+  await page.press('Rewind to before this message', { of: 'Then use a fake one' });
   await page.press('Restore conversation');
 
-  assert.deepEqual(left, [[], '']);
-  assert.equal(page.box().text, 'Why is it flaky?');
+  assert.deepEqual(left, [...before, []]);
+  assert.deepEqual(shows(), [['Why is it flaky?', 'It waits for a real clock.'], ['Why is it flaky?'], 'Then use a fake one']);
+  assert.match(page.texts('.composer-status').join(), /Rewound/);
 });
 
 test('Of a session left only the feed goes on: what stood around it is asked for no more', async (t) => {
