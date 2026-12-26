@@ -1,6 +1,6 @@
 // @ts-check
 // The modules reached from some by their imports outright, over and over: the page's at its start, to be named for the
-// browser to ask for at once (app.js: servePage), and the files that read a transcript into entries (feed-version.js).
+// browser to ask for at once (page-files.js), and the files that read a transcript into entries (feed-version.js).
 // An import() is not one: it waits until asked.
 
 /** An import or re-export outright, its module as written. */

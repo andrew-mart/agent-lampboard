@@ -2,10 +2,10 @@
 // The viewer's HTTP server: static files, the session list, the stream of transcript entries.
 // Transcripts contain everything the agent saw, secrets included, so the server listens only on a local address
 // and answers only requests whose Host is that address: a page from another site cannot read it via DNS rebinding.
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import http from 'node:http';
 import { createVoiceGateway } from './codex-voice.js';
@@ -13,7 +13,7 @@ import { meetingStore } from './meeting-store.js';
 import {projectIdentity} from './meeting-project.js';
 import net from 'node:net';
 import { homedir } from 'node:os';
-import { dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withAttachedImages } from '../public/model/attachments.js';
 import { parseBookmarkChange } from '../public/model/bookmarks.js';
@@ -34,14 +34,12 @@ import { subagentsWorkOn, withSubagentsAtWork } from './subagent-turns.js';
 import { createCutWatch } from './prompt-cuts.js';
 import { parseSteps } from '../public/model/dialog.js';
 import { vscodeFileAddress } from '../public/model/vscode.js';
-import { assetFile, folderFileAt, sandboxPolicy, scrollBridge } from 'file-views/server';
-import { editorImports, editorModuleFile, editorModuleFiles, editorModulesPrefix } from './editor-modules.js';
-import { createFileIcons, fileIconAnswer, fileIconsManifest, fileIconsPrefix } from './file-icons.js';
+import { folderFileAt, sandboxPolicy, scrollBridge } from 'file-views/server';
 import { createTextFile, fileAt, pinnableAt, readImageFile, readTextFile, saveTextFile, wholePath } from './files.js';
 import { folderAsked, folderPrefix, pathsAsked, pathsTold } from './asked-path.js';
 import { createBrowse } from './browse.js';
 import { createComputers, pinnableThere } from './computers.js';
-import { eventStream, hasAlready, parseJson, readBody, refuse, sendBody, sendJson, sendPicture, sendRevalidated, tagOf } from './http.js';
+import { eventStream, parseJson, readBody, refuse, sendJson, sendPicture, sendRevalidated } from './http.js';
 import { fileLinks } from './links.js';
 import { filesNamedIn } from './document-paths.js';
 import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from './project.js';
@@ -54,99 +52,13 @@ import { createFeedPages } from './feeds.js';
 import { earlierPrompts, openingPart, streamTranscript } from './stream.js';
 import { feedVersion } from './feed-version.js';
 import { createChanges } from './changes.js';
-import { moduleGraph } from './module-graph.js';
+import { createPageFiles } from './page-files.js';
 import { createTranscripts } from './transcripts.js';
 import { readTaskOutput, seenTasks } from './tasks.js';
 import { maxChunkBytes, maxImageBytes as maxUploadImageBytes, maxUploads, parseImages, parseImageType, parseUploadChunk, parseUploadNames } from './uploads.js';
 import { passedOnMark } from './other-viewer.js';
 import { needsPromptFileForImages, readPromptLine } from './prompt-files.js';
 import { vscodeBasePath } from './vscode.js';
-
-const publicDir = fileURLToPath(new URL('../public', import.meta.url));
-
-/**
- * Third-party modules for the browser: URL → ES build file. Node finds the path by its module resolution rules:
- * when installed as a package (npx, npm i -g), dependencies live one level up, not in our own node_modules.
- */
-const vendor = new Map([
-  ['/vendor/marked.js', fileURLToPath(import.meta.resolve('marked'))],
-  ['/vendor/purify.js', fileURLToPath(import.meta.resolve('dompurify'))],
-  ['/vendor/highlight.js', fileURLToPath(import.meta.resolve('@highlightjs/cdn-assets/es/highlight.min.js'))],
-  // the ES module: the package's main file is the CommonJS one, which a browser cannot import from
-  ['/vendor/xterm.js', fileURLToPath(import.meta.resolve('@xterm/xterm/lib/xterm.mjs'))],
-  ['/vendor/xterm.css', fileURLToPath(import.meta.resolve('@xterm/xterm/css/xterm.css'))],
-  // the icon picker's full choice of emoji: the picker, the database module it imports beside it, the emoji's data
-  ['/vendor/emoji-picker/picker.js', fileURLToPath(import.meta.resolve('emoji-picker-element/picker.js'))],
-  ['/vendor/emoji-picker/database.js', fileURLToPath(import.meta.resolve('emoji-picker-element/database.js'))],
-  ['/vendor/emoji-picker/data.json', fileURLToPath(import.meta.resolve('emoji-picker-element-data/en/emojibase/data.json'))],
-  // Lucide's icons for a workspace's: the sprite they are drawn from, the words they are found by
-  ['/vendor/lucide/sprite.svg', fileURLToPath(import.meta.resolve('lucide-static/sprite.svg'))],
-  ['/vendor/lucide/tags.json', fileURLToPath(import.meta.resolve('lucide-static/tags.json'))],
-  // KaTeX, for the formulas in answers (public/view/markdown.js: typesetMath): its module and its styles, the fonts they
-  // name beside them below
-  ['/vendor/katex/katex.js', fileURLToPath(import.meta.resolve('katex/dist/katex.mjs'))],
-  ['/vendor/katex/katex.css', fileURLToPath(import.meta.resolve('katex/dist/katex.min.css'))],
-]);
-
-/** KaTeX's fonts, as its styles name them: fonts/<name> beside the styles. */
-const katexFontAddress = /^\/vendor\/katex\/fonts\/(KaTeX_[\w-]+\.(?:woff2|woff|ttf))$/;
-const katexFonts = join(dirname(fileURLToPath(import.meta.resolve('katex/dist/katex.min.css'))), 'fonts');
-
-/**
- * @param {string} pathname
- * @returns {string | undefined}
- */
-function katexFontFile(pathname) {
-  const name = katexFontAddress.exec(pathname)?.[1];
-  return name === undefined ? undefined : join(katexFonts, name);
-}
-
-/** Lucide's icons one by one: the page asks for those it draws (public/view/lucide.js), not for the whole sprite. */
-const lucideIconAddress = /^\/vendor\/lucide\/icons\/([a-z0-9-]+)\.svg$/;
-const lucideIcons = join(dirname(fileURLToPath(import.meta.resolve('lucide-static/sprite.svg'))), 'icons');
-
-/**
- * @param {string} pathname
- * @returns {string | undefined}
- */
-function lucideIconFile(pathname) {
-  const name = lucideIconAddress.exec(pathname)?.[1];
-  return name === undefined ? undefined : join(lucideIcons, `${name}.svg`);
-}
-
-/** The file panel's views (file-views): the bundle, its styles, and what they load as they go — pdf.js, mermaid. */
-const fileViewsPrefix = '/vendor/file-views/';
-
-/**
- * @param {string} pathname
- * @returns {string | undefined}
- */
-function fileViewsFile(pathname) {
-  return pathname.startsWith(fileViewsPrefix) ? assetFile(decodeURIComponent(pathname.slice(fileViewsPrefix.length))) : undefined;
-}
-
-/**
- * @param {string} pathname
- * @returns {string | undefined}
- */
-function editorFile(pathname) {
-  return pathname.startsWith(editorModulesPrefix) ? editorModuleFile(decodeURIComponent(pathname.slice(editorModulesPrefix.length))) : undefined;
-}
-
-/** @type {Readonly<Record<string, string>>} */
-const contentTypes = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.woff2': 'font/woff2',
-  '.woff': 'font/woff',
-  '.ttf': 'font/ttf',
-  // compiled as it streams in only with its own type: pdf.js's decoders
-  '.wasm': 'application/wasm',
-};
 
 /** How many prompts, and how many changes, told under an id are kept, to type or to make each once. */
 const toldOnceKept = 500;
@@ -220,8 +132,7 @@ const keepsNoCompacting = { get: async () => undefined };
  */
 export async function startServer({ index, host, port, pollMs, changesEveryMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, uploads, promptFiles, about, palette, publicAddresses, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage = async () => undefined, agyUsage = async () => undefined, meetingFile, connectVoice, power, codexModels = async () => [], agyModels = async () => [], agyRewound = async () => undefined, phrases = noPhrases, agyCompact = keepsNoCompacting, sessionStatus = async () => undefined, isRunning, editor, fileManager, commands, vscode, languageServers, browse = [], computers = [], codexInUse }) {
   const instance = randomUUID();
-  const build = await pageBuild();
-  const pageModules = await modulesAtStart();
+  const page = await createPageFiles(palette);
   const feeds = createFeedPages();
   // What every page asked about every few seconds is looked at here, once for all of them, while one is open: each is
   // told what changed (changes.js), and asks for it then.
@@ -259,7 +170,6 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   const allowedHosts = new Set();
   /** @type {Set<string>} */
   const allowedOrigins = new Set();
-  const fileIcons = createFileIcons();
   // a folder's date — the latest file in it — found for a repository at once, kept while the tree reads its folders
   const folderDates = createFolderDates({ now: () => Date.now(), keptMs: folderDatesKeptMs, forgetMs: folderDatesForgetMs, maxFiles: maxDatedFiles });
   /** The prompts sent under an id, so that one sent again — its reply lost on the way — is typed once. */
@@ -283,10 +193,10 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   /** @type {Deps} */
   const deps = {
     meetings, index, allowedHosts, allowedOrigins, pollMs, composer, bookmarks, checks, later, desks, pins, seen,
-    kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, transcripts, feeds,
-    palette, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage, agyUsage, power, codexModels,
+    kept, diagnostics, codexInUse, uploads, promptFiles, about, page, feedEntries, transcripts, feeds,
+    herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage, agyUsage, power, codexModels,
     agyModels, phrases, agyCompact, sessionStatus, isRunning, editor, fileManager, commands, vscode, languageServers,
-    instance, fileIcons, folderDates, sentPrompts, changesMade, promptCuts,
+    instance, folderDates, sentPrompts, changesMade, promptCuts,
     browse: createBrowse(browse, { home: homedir(), maxEntries: maxFolderEntries, dates: folderDates }),
     computers: createComputers(computers, askingOtherViewers),
   };
@@ -362,12 +272,10 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
  * @property {Uploads} uploads
  * @property {PromptFiles} promptFiles
  * @property {About} about
- * @property {string} build
- * @property {readonly string[]} pageModules
+ * @property {import('./page-files.js').PageFiles} page
  * @property {string} feedEntries
  * @property {Transcripts} transcripts
  * @property {ReturnType<typeof createFeedPages>} feeds
- * @property {import('../public/model/palettes.js').Palette} palette
  * @property {HerdrView} herdrView
  * @property {Terminals} terminals
  * @property {ReadUsage} usage
@@ -390,7 +298,6 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
  * @property {import('./language-servers.js').LanguageServers | undefined} languageServers They look names in files up, as an
  *   editor does.
  * @property {string} instance It tells this run of the viewer from any other (/api/machine).
- * @property {ReturnType<typeof createFileIcons>} fileIcons
  * @property {import('./project.js').FolderDates} folderDates
  * @property {import('./browse.js').Browse} browse It opens files and folders by their paths, in the folders given for it.
  * @property {import('./computers.js').Computers} computers The other computers whose files open here.
@@ -420,7 +327,7 @@ async function handle(deps, request, response) {
     return refuse(response, 403, 'Forbidden host');
   }
   // An open page compares this with the build it was loaded from and offers to reload after an update.
-  response.setHeader('X-Viewer-Build', deps.build);
+  response.setHeader('X-Viewer-Build', deps.page.build);
   const url = new URL(request.url ?? '/', 'http://localhost');
   if (isVsCodePath(url.pathname)) return passToVsCode(deps, request, response);
   if (request.method === 'POST') return handleWrite(deps, url, request, response);
@@ -620,7 +527,7 @@ async function answerQuestion(deps, url, request, response) {
       return withSession(url, response, async (id) => sendEarlierPrompts(deps, url, id, response));
     default:
       if (url.pathname.startsWith(folderPrefix)) return sendFolderFile(url, response);
-      return servePage(deps, url.pathname, response);
+      return deps.page.serve(url.pathname, response);
   }
 }
 
@@ -2217,140 +2124,3 @@ const imageFileRefusalStatus = { 'not-absolute': 400, 'not-a-file': 400, 'not-fo
 /** Screenshots run to several megabytes. */
 const maxImageBytes = 20 * 1024 * 1024;
 
-/** A page file under the build path: /b/<build>/app.js is /app.js of that build. */
-const buildPath = /^\/b\/[0-9a-f]{1,64}(\/.+)$/;
-
-/**
- * The page links its files under the current build path, so after an update they have new URLs and no cache —
- * the browser's or a proxy's — can serve the old ones; under such a URL a file never changes and may be kept.
- * @param {Pick<Deps, 'build' | 'palette' | 'fileIcons' | 'pageModules'>} deps — palette: the page's colours and tab icon;
- *   pageModules: the modules the page loads at its start (modulesAtStart)
- * @param {string} pathname
- * @param {http.ServerResponse} response
- */
-async function servePage({ build, palette, fileIcons, pageModules }, pathname, response) {
-  if (pathname === '/' || pathname === '/index.html') {
-    const assets = `/b/${build}`;
-    // CodeMirror's modules, for the file panel's editor: the import map names each
-    const editor = Object.entries(editorImports(assets)).map(([name, address]) => `,
-        ${JSON.stringify(name)}: ${JSON.stringify(address)}`).join('');
-    const preloads = pageModules.map((address) => `<link rel="modulepreload" href="${assets}${address}">`).join('\n  ');
-    const html = (await readFile(join(publicDir, 'index.html'), 'utf8')).replaceAll('{{editorImports}}', editor).replaceAll('{{modulePreloads}}', preloads).replaceAll('{{assets}}', assets).replaceAll('{{palette}}', palette);
-    return sendBody(response, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, Buffer.from(html));
-  }
-  const built = buildPath.exec(pathname)?.[1];
-  const file = built ?? pathname;
-  const cacheControl = built === undefined ? 'no-cache' : 'private, max-age=31536000, immutable';
-  if (file.startsWith(fileIconsPrefix)) return serveFileIcon(fileIcons, file.slice(fileIconsPrefix.length), response, cacheControl);
-  return serveFile(file, response, cacheControl);
-}
-
-/**
- * The icon theme's choices, or one of its icons.
- * @param {Deps['fileIcons']} fileIcons
- * @param {string} rest — the address past the prefix
- * @param {http.ServerResponse} response
- * @param {string} cacheControl
- */
-async function serveFileIcon(fileIcons, rest, response, cacheControl) {
-  const answer = await fileIconAnswer(fileIcons, decodeURIComponent(rest));
-  if (answer === undefined) {
-    return refuse(response, 404, 'Not found');
-  }
-  if (answer.kind === 'theme') return sendBody(response, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': cacheControl }, Buffer.from(answer.json));
-  return sendBody(response, 200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': cacheControl, 'X-Content-Type-Options': 'nosniff' }, await readFile(answer.file));
-}
-
-/**
- * A fingerprint of the page files: it changes whenever one of them changes, and the page's file URLs change with it.
- * @returns {Promise<string>}
- */
-async function pageBuild() {
-  const names = await readdir(publicDir, { recursive: true });
-  const views = ['file-views.js', 'file-views.css'].flatMap((name) => assetFile(name) ?? []);
-  const files = [...names.map((name) => join(publicDir, name)), ...vendor.values(), ...views, ...editorModuleFiles(), fileIconsManifest].sort();
-  const hash = createHash('sha256');
-  for (const file of files) {
-    const info = await stat(file).catch(() => undefined);
-    if (info?.isFile()) hash.update(`${file}:${info.size}:${info.mtimeMs}\n`);
-  }
-  return hash.digest('hex').slice(0, 12);
-}
-
-/**
- * @param {string} pathname
- * @param {http.ServerResponse} response
- * @param {string} cacheControl
- */
-async function serveFile(pathname, response, cacheControl) {
-  const file = pageFile(pathname === '/' ? '/index.html' : pathname);
-  const info = file === undefined ? undefined : await stat(file).catch(() => undefined);
-  if (file === undefined || info === undefined || !info.isFile()) {
-    return refuse(response, 404, 'Not found');
-  }
-  // Without the build path the browser asks every time (no-cache) but downloads the file again only when it has changed;
-  // under a new build path the page's service worker asks whether the file it kept from the build before has. The tag
-  // is of what the file holds, not of when it was written: an update of the viewer writes every file anew.
-  const body = await readFile(file);
-  const etag = tagOf(body);
-  if (hasAlready(response, etag)) {
-    response.writeHead(304, { ETag: etag, 'Cache-Control': cacheControl }).end();
-    return;
-  }
-  const headers = { 'Content-Type': contentTypes[extname(file)] ?? 'application/octet-stream', 'Cache-Control': cacheControl, ETag: etag };
-  await sendBody(response, 200, headers, body);
-}
-
-/**
- * The file a page's address names, under the build path: a package's the page loads, or one of public/.
- * @param {string} pathname
- * @returns {string | undefined}
- */
-function pageFile(pathname) {
-  return vendor.get(pathname) ?? lucideIconFile(pathname) ?? katexFontFile(pathname) ?? fileViewsFile(pathname) ?? editorFile(pathname) ?? publicFile(pathname);
-}
-
-/**
- * The modules the page loads at its start, besides app.js: those it imports outright, and theirs, over and over — by a
- * relative path, or by a name the page's import map gives. The page names them for the browser to ask for at once, not
- * a step at a time as each one's imports come to light: seven steps deep, a round trip each over a slow link, and after
- * an update of the viewer each file asked about again so (sw.js).
- * @returns {Promise<string[]>} — their addresses under the build path: /view/session-view.js
- */
-async function modulesAtStart() {
-  const template = await readFile(join(publicDir, 'index.html'), 'utf8');
-  const named = importMapOf(template);
-  const graph = await moduleGraph(['/app.js'], {
-    read: (address) => {
-      const file = pageFile(address);
-      if (file === undefined) throw new Error(`The page imports ${address}, which is no file of the page's`);
-      return readFile(file, 'utf8');
-    },
-    follow: (specifier, importer) => (specifier.startsWith('.') ? new URL(specifier, `http://page${importer}`).pathname : named.get(specifier)),
-  });
-  return [...graph.keys()].filter((address) => address !== '/app.js');
-}
-
-/**
- * The names the page's import map gives modules — those of index.html, the build path left out — by name.
- * @param {string} template — index.html as it is in public/
- * @returns {Map<string, string>}
- */
-function importMapOf(template) {
-  const map = /<script type="importmap">([\s\S]*?)<\/script>/.exec(template)?.[1];
-  if (map === undefined) throw new Error('index.html has no import map');
-  /** @type {unknown} */
-  const parsed = JSON.parse(map.replaceAll('{{editorImports}}', '').replaceAll('{{assets}}', ''));
-  if (!isRecord(parsed) || !isRecord(parsed.imports)) throw new Error("index.html's import map names no imports");
-  return new Map(Object.entries(parsed.imports).flatMap(([name, address]) => (typeof address === 'string' ? [[name, address]] : [])));
-}
-
-/**
- * A file from public/; a path outside it ("..") is not served.
- * @param {string} pathname
- * @returns {string | undefined}
- */
-function publicFile(pathname) {
-  const file = resolve(publicDir, `.${decodeURIComponent(pathname)}`);
-  return file.startsWith(publicDir + sep) ? file : undefined;
-}

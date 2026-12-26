@@ -23,7 +23,7 @@ import { createMemoryViewer } from './memory-viewer.js';
 import { lendNames, runScript } from './page-modules.js';
 import { createReader } from './reader.js';
 
-/** The page as the viewer sends it (server/app.js: servePage), but for the files a browser would load by its head. */
+/** The page as the viewer sends it (server/page-files.js), but for the files a browser would load by its head. */
 const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').replace(/\{\{\w+\}\}/g, '');
 /** What is due this soon is part of what the page does at once: its next frames, what it puts off until they are drawn. */
 const soonMs = 50;
