@@ -131,7 +131,7 @@ test('A threshold to compact at is a threshold, null for agy’s own, or left ou
 });
 
 // The viewer may be out of reach, or something in front of it answer in its place
-const noReply = [{ ok: true, more: 'x' }, undefined, 'Log in', null, { ok: false, error: 'boom' }];
+const noReply = [{ ok: true, more: 'x' }, undefined, 'Log in', null, { ok: false, error: 'boom', target: '#/pane/w2:p9' }];
 
 test('A command is done or not, a name left blank told apart; any other reply is one not done', () => {
   const failed = { ok: false, error: 'failed' };
