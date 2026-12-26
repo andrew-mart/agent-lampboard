@@ -15,8 +15,6 @@ import net from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
-import { constants as zlibConstants, createGzip, gzip } from 'node:zlib';
 import { withAttachedImages } from '../public/model/attachments.js';
 import { parseBookmarkChange } from '../public/model/bookmarks.js';
 import { parseCheckChange } from '../public/model/checks.js';
@@ -43,6 +41,7 @@ import { createTextFile, fileAt, pinnableAt, readImageFile, readTextFile, saveTe
 import { folderAsked, folderPrefix, pathsAsked, pathsTold } from './asked-path.js';
 import { createBrowse } from './browse.js';
 import { createComputers, pinnableThere } from './computers.js';
+import { eventStream, hasAlready, parseJson, readBody, refuse, sendBody, sendJson, sendPicture, sendRevalidated, tagOf } from './http.js';
 import { fileLinks } from './links.js';
 import { filesNamedIn } from './document-paths.js';
 import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from './project.js';
@@ -418,8 +417,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
  */
 async function handle(deps, request, response) {
   if (!deps.allowedHosts.has(request.headers.host ?? '')) {
-    response.writeHead(403).end('Forbidden host');
-    return;
+    return refuse(response, 403, 'Forbidden host');
   }
   // An open page compares this with the build it was loaded from and offers to reload after an update.
   response.setHeader('X-Viewer-Build', deps.build);
@@ -479,8 +477,7 @@ async function answerQuestion(deps, url, request, response) {
       return withFolder(deps, url, response, async (cwd) => {
         const file = changedFileOf(url);
         if (file === undefined) {
-          response.writeHead(400).end('Bad file or base');
-          return;
+          return refuse(response, 400, 'Bad file or base');
         }
         return sendJson(response, cwd === undefined ? { ok: false, error: 'not-a-repository' } : await branchFileDiff(cwd, file));
       });
@@ -513,8 +510,7 @@ async function answerQuestion(deps, url, request, response) {
     case '/api/system/processes': {
       const by = url.searchParams.get('by');
       if (by !== 'cpu' && by !== 'memory' && by !== 'gpu') {
-        response.writeHead(400).end('Bad resource');
-        return;
+        return refuse(response, 400, 'Bad resource');
       }
       return sendJson(response, { by, processes: await deps.processes.read(by) });
     }
@@ -708,11 +704,11 @@ function pageAuthority(headers) {
  * @param {http.ServerResponse} response
  */
 async function openInVsCode(deps, request, url, response) {
-  if (deps.vscode === undefined) return void response.writeHead(404).end('The viewer runs no VS Code: start it with --vscode');
+  if (deps.vscode === undefined) return refuse(response, 404, 'The viewer runs no VS Code: start it with --vscode');
   const authority = pageAuthority(request.headers);
-  if (authority === undefined) return void response.writeHead(400).end('No host');
+  if (authority === undefined) return refuse(response, 400, 'No host');
   const path = url.searchParams.get('path') ?? '';
-  if ((await kindAt(path)) !== 'file') return void response.writeHead(404).end('No such file');
+  if ((await kindAt(path)) !== 'file') return refuse(response, 404, 'No such file');
   const lineText = url.searchParams.get('line') ?? '';
   const line = /^[1-9]\d*$/.test(lineText) ? Number(lineText) : undefined;
   response.writeHead(302, { Location: vscodeFileAddress({ folder: await projectFolderOf(path), path, line, authority }) }).end();
@@ -735,7 +731,7 @@ async function openDesktopVsCode(deps, body, response) {
   const told = (started) => sendJson(response, started ? { ok: true } : { ok: false, error: 'not-started' });
   const notThere = { ok: false, error: 'not-there' };
   if (folder !== undefined) return (await kindAt(folder)) === 'folder' ? told(await vscode.openDesktop(folder, undefined)) : sendJson(response, notThere);
-  if (path === undefined) return void response.writeHead(400).end('Bad folder or file');
+  if (path === undefined) return refuse(response, 400, 'Bad folder or file');
   return (await kindAt(path)) === 'file' ? told(await vscode.openDesktop(await projectFolderOf(path), { path, line })) : sendJson(response, notThere);
 }
 
@@ -753,7 +749,7 @@ async function openFileManager(deps, body, response) {
   let target;
   if (folder !== undefined) target = (await kindAt(folder)) === 'folder' ? { folder } : undefined;
   else if (path !== undefined) target = (await kindAt(path)) === 'file' ? { path } : undefined;
-  else return void response.writeHead(400).end('Bad folder or file');
+  else return refuse(response, 400, 'Bad folder or file');
   if (target === undefined) return sendJson(response, { ok: false, error: 'not-there' });
   return sendJson(response, (await deps.fileManager(target)) ? { ok: true } : { ok: false, error: 'not-started' });
 }
@@ -786,24 +782,21 @@ async function kindAt(path) {
  */
 async function passToVsCode(deps, request, response) {
   if (deps.vscode === undefined) {
-    response.writeHead(404).end('The viewer runs no VS Code: start it with --vscode');
-    return;
+    return refuse(response, 404, 'The viewer runs no VS Code: start it with --vscode');
   }
   if (!fromViewerPages(deps, request, 'request')) {
-    response.writeHead(403).end('Forbidden: VS Code is reached from the viewer only');
-    return;
+    return refuse(response, 403, 'Forbidden: VS Code is reached from the viewer only');
   }
   const target = await deps.vscode.target();
   if (target === undefined) {
-    response.writeHead(503).end('VS Code did not start');
-    return;
+    return refuse(response, 503, 'VS Code did not start');
   }
   const upstream = http.request({ host: '127.0.0.1', port: target.port, method: request.method, path: request.url, headers: vscodeHeaders(request.headers, target) }, (reply) => {
     response.writeHead(reply.statusCode ?? 502, reply.headers);
     reply.pipe(response);
   });
   upstream.on('error', () => {
-    if (!response.headersSent) response.writeHead(502).end('VS Code did not answer');
+    if (!response.headersSent) refuse(response, 502, 'VS Code did not answer');
     else response.end();
   });
   request.pipe(upstream);
@@ -863,14 +856,12 @@ async function handleWrite(deps, url, request, response) {
     (request.headers['content-type'] ?? '').startsWith('application/json') &&
     request.headers['x-viewer'] === '1';
   if (!fromViewer) {
-    response.writeHead(403).end('Forbidden: request did not come from the viewer page');
-    return;
+    return refuse(response, 403, 'Forbidden: request did not come from the viewer page');
   }
   const limit = url.pathname === '/api/send' ? maxSendBytes : url.pathname === '/api/file/save' || url.pathname === '/api/file/create' ? maxSaveBytes : maxBodyBytes;
   const bytes = await readBody(request, limit);
   if (bytes === undefined) {
-    response.writeHead(413).end(`Too long: the viewer takes ${limit / 1024} KB at once`);
-    return;
+    return refuse(response, 413, `Too long: the viewer takes ${limit / 1024} KB at once`);
   }
   const body = parseJson(bytes);
   const there = deps.computers.holding(pathsTold(url.pathname, body));
@@ -896,8 +887,7 @@ async function handleWrite(deps, url, request, response) {
   if (url.pathname === '/api/hibernate') return changePower(deps, body, 'hibernate', response);
   const sessionId = isRecord(body) && typeof body.session === 'string' && sessionIdPattern.test(body.session) ? body.session : undefined;
   if (sessionId === undefined) {
-    response.writeHead(400).end('Bad session id');
-    return;
+    return refuse(response, 400, 'Bad session id');
   }
   const write = () => writeOfSession(deps, sessionId, url, body, response);
   // a change of what the viewer keeps comes under an id of the page's: told again, its answer lost on the way, or come late,
@@ -930,8 +920,7 @@ async function writeOfSession(deps, sessionId, url, body, response) {
     case '/api/send': {
       const attached = parseImages(isRecord(body) ? body.images : undefined);
       if (!attached.ok) {
-        response.writeHead(400).end(attached.error);
-        return;
+        return refuse(response, 400, attached.error);
       }
       const uploaded = parseUploadNames(isRecord(body) ? body.uploads : undefined);
       if (!uploaded.ok) return sendJson(response, { ok: false, error: 'bad-uploads', message: uploaded.error }, 400);
@@ -987,8 +976,7 @@ async function writeOfSession(deps, sessionId, url, body, response) {
       // what the page showed: the keys go only while the terminal shows the same
       const shown = isRecord(body) && typeof body.shown === 'string' ? body.shown : undefined;
       if (steps === undefined || shown === undefined) {
-        response.writeHead(400).end('Bad answer');
-        return;
+        return refuse(response, 400, 'Bad answer');
       }
       // the answer to /rewind, typed in the page's box, puts a message back: the page gets it whole, from the transcript
       const outcome = await deps.composer.answer(sessionId, steps, shown, async () => menuMessages(await conversationOf(deps, sessionId)));
@@ -1001,8 +989,7 @@ async function writeOfSession(deps, sessionId, url, body, response) {
       const scope = isRecord(body) && (body.scope === 'folder' || body.scope === 'session') ? body.scope : undefined;
       const change = parsePinChange(isRecord(body) ? body.change : undefined);
       if (scope === undefined || change === undefined) {
-        response.writeHead(400).end('Bad change of the pinned files');
-        return;
+        return refuse(response, 400, 'Bad change of the pinned files');
       }
       // a file or folder pinned is one there — a path typed by hand may name none — and pinned as what it is
       const found = change.action === 'add' ? await pinnable(deps, change.pin.path) : undefined;
@@ -1013,8 +1000,7 @@ async function writeOfSession(deps, sessionId, url, body, response) {
         return sendJson(response, await sessionPins(deps, sessionId));
       }
       if ((await deps.desks.changePins(sessionId, made)) === undefined) {
-        response.writeHead(404).end('No folder known for the session to keep its desk in');
-        return;
+        return refuse(response, 404, 'No folder known for the session to keep its desk in');
       }
       return sendJson(response, await sessionPins(deps, sessionId));
     }
@@ -1024,37 +1010,32 @@ async function writeOfSession(deps, sessionId, url, body, response) {
     case '/api/bookmarks': {
       const change = parseBookmarkChange(isRecord(body) ? body.change : undefined);
       if (change === undefined) {
-        response.writeHead(400).end('Bad bookmark change');
-        return;
+        return refuse(response, 400, 'Bad bookmark change');
       }
       return sendJson(response, await deps.bookmarks.change(sessionId, change));
     }
     case '/api/checks': {
       const change = parseCheckChange(isRecord(body) ? body.change : undefined);
       if (change === undefined) {
-        response.writeHead(400).end('Bad check change');
-        return;
+        return refuse(response, 400, 'Bad check change');
       }
       return sendJson(response, await deps.checks.change(sessionId, change));
     }
     case '/api/later': {
       const change = parseLaterChange(isRecord(body) ? body.change : undefined);
       if (change === undefined) {
-        response.writeHead(400).end('Bad change of the prompts set aside');
-        return;
+        return refuse(response, 400, 'Bad change of the prompts set aside');
       }
       return sendJson(response, await deps.later.change(sessionId, change));
     }
     case '/api/notes': {
       const change = parseNoteChange(isRecord(body) ? body.change : undefined);
       if (change === undefined) {
-        response.writeHead(400).end('Bad change of the notes');
-        return;
+        return refuse(response, 400, 'Bad change of the notes');
       }
       const notes = await deps.desks.changeNotes(sessionId, change);
       if (notes === undefined) {
-        response.writeHead(404).end('No folder known for the session to keep its desk in');
-        return;
+        return refuse(response, 404, 'No folder known for the session to keep its desk in');
       }
       return sendJson(response, notes);
     }
@@ -1064,8 +1045,7 @@ async function writeOfSession(deps, sessionId, url, body, response) {
       const to = isRecord(body) ? text(body.to) : undefined;
       const left = id === undefined || to === undefined ? undefined : await deps.desks.moveNote(sessionId, id, to);
       if (left === undefined) {
-        response.writeHead(404).end('No such note on the session\'s desk, or no such desk to put it on');
-        return;
+        return refuse(response, 404, 'No such note on the session\'s desk, or no such desk to put it on');
       }
       return sendJson(response, left);
     }
@@ -1073,7 +1053,7 @@ async function writeOfSession(deps, sessionId, url, body, response) {
     case '/api/desk':
       return changeDesk(deps, sessionId, body, response);
     default:
-      response.writeHead(404).end('Not found');
+      refuse(response, 404, 'Not found');
   }
 }
 
@@ -1121,8 +1101,8 @@ const keepAliveMs = 15_000;
  */
 async function carryOut(deps, name, body, response) {
   const asked = readCommand(name, body);
-  if (asked === undefined) return void response.writeHead(404).end('Not found');
-  if ('refusal' in asked) return void response.writeHead(400).end(asked.refusal);
+  if (asked === undefined) return refuse(response, 404, 'Not found');
+  if ('refusal' in asked) return refuse(response, 400, asked.refusal);
   return sendJson(response, await deps.herdrView.carryOut(asked.name, asked.parts));
 }
 
@@ -1149,8 +1129,7 @@ async function changePower(deps, body, action, response) {
 async function typeIntoPane(deps, body, response) {
   const pane = isRecord(body) && typeof body.pane === 'string' && paneIdPattern.test(body.pane) ? body.pane : undefined;
   if (pane === undefined || !isRecord(body) || typeof body.data !== 'string') {
-    response.writeHead(400).end('Bad pane input');
-    return;
+    return refuse(response, 400, 'Bad pane input');
   }
   return sendJson(response, await deps.terminals.type(pane, body.data));
 }
@@ -1169,8 +1148,7 @@ const rewindActions = ['both', 'conversation', 'code', 'summarize-from', 'summar
 async function rewind(deps, sessionId, body, response) {
   const action = rewindActions.find((known) => known === body.action);
   if (action === undefined || typeof body.prompt !== 'string') {
-    response.writeHead(400).end('Bad rewind request');
-    return;
+    return refuse(response, 400, 'Bad rewind request');
   }
   // the message is looked up before the terminal is rewound: a prompt sent meanwhile comes after the rewind
   const target = rewindTarget(await conversationOf(deps, sessionId), body.prompt);
@@ -1236,18 +1214,6 @@ function tailOf(url) {
 const maxBodyBytes = 256 * 1024;
 /** A prompt with attached images: the page shrinks photos before sending, this leaves room for several. */
 const maxSendBytes = 48 * 1024 * 1024;
-
-/**
- * @param {Buffer} bytes — of a request's body
- * @returns {unknown} — undefined if it is not JSON
- */
-function parseJson(bytes) {
-  try {
-    return JSON.parse(bytes.toString('utf8'));
-  } catch {
-    return undefined; // malformed JSON — the request is rejected as bad
-  }
-}
 
 /**
  * The last folder recorded by the session, or its live terminal's before the first message.
@@ -1332,8 +1298,7 @@ async function changeDesk(deps, sessionId, body, response) {
     const moved = await deps.desks.move(sessionId, there.path);
     if (!moved.ok) return sendJson(response, moved, moved.error === 'exists' ? 409 : 404);
   } else {
-    response.writeHead(400).end('Bad change of the desk');
-    return;
+    return refuse(response, 400, 'Bad change of the desk');
   }
   return sendJson(response, { ok: true, ...(await deskOf(deps, sessionId)) });
 }
@@ -1350,8 +1315,7 @@ async function withFolder(deps, url, response, next) {
   if (url.searchParams.has('pane')) {
     const pane = url.searchParams.get('pane') ?? '';
     if (!paneIdPattern.test(pane)) {
-      response.writeHead(400).end('Bad pane id');
-      return;
+      return refuse(response, 400, 'Bad pane id');
     }
     const cwd = placeOf(await deps.herdrView.layout(), { kind: 'pane', id: pane })?.tab.folder;
     await next(cwd);
@@ -1368,8 +1332,7 @@ async function withFolder(deps, url, response, next) {
 async function withSession(url, response, next) {
   const id = url.searchParams.get('session') ?? '';
   if (!sessionIdPattern.test(id)) {
-    response.writeHead(400).end('Bad session id');
-    return;
+    return refuse(response, 400, 'Bad session id');
   }
   await next(id);
 }
@@ -1384,8 +1347,7 @@ async function withSession(url, response, next) {
 async function stream(deps, url, id, request, response) {
   const agentId = url.searchParams.get('agent');
   if (agentId !== null && !agentIdPattern.test(agentId)) {
-    response.writeHead(400).end('Bad agent id');
-    return;
+    return refuse(response, 400, 'Bad agent id');
   }
   const events = eventStream(request, response);
   await streamTranscript({ ...feedOf(deps, { id, agentId, tail: tailOf(url), from: fromOf(url.searchParams.get('from')) }), send: events.send, signal: events.signal });
@@ -1414,8 +1376,7 @@ function feedNameOf(name) {
 async function feedsStream(deps, url, request, response) {
   const page = feedNameOf(url.searchParams.get('page'));
   if (page === undefined) {
-    response.writeHead(400).end('Bad page');
-    return;
+    return refuse(response, 400, 'Bad page');
   }
   const events = eventStream(request, response);
   deps.feeds.open(page, events);
@@ -1438,8 +1399,7 @@ async function watchFeed(deps, body, response) {
   const agentId = asked.agent === undefined ? null : typeof asked.agent === 'string' && agentIdPattern.test(asked.agent) ? asked.agent : undefined;
   const tail = asked.tail === undefined ? undefined : Number.isSafeInteger(asked.tail) && Number(asked.tail) > 0 ? Number(asked.tail) : null;
   if (page === undefined || feed === undefined || id === undefined || agentId === undefined || tail === null || (asked.from !== undefined && fromOf(typeof asked.from === 'string' ? asked.from : undefined) === undefined)) {
-    response.writeHead(400).end('Bad feed');
-    return;
+    return refuse(response, 400, 'Bad feed');
   }
   const following = deps.feeds.watch(page, feed);
   if (following === undefined) return sendJson(response, { ok: false, error: 'no-stream' }, 404);
@@ -1456,8 +1416,7 @@ function probeFeed(deps, body, response) {
   const feed = isRecord(body) ? feedNameOf(body.feed) : undefined;
   const check = isRecord(body) ? feedNameOf(body.check) : undefined;
   if (page === undefined || feed === undefined || check === undefined) {
-    response.writeHead(400).end('Bad feed check');
-    return;
+    return refuse(response, 400, 'Bad feed check');
   }
   const ok = deps.feeds.probe(page, feed, check);
   return sendJson(response, { ok }, ok ? 200 : 404);
@@ -1473,8 +1432,7 @@ async function unwatchFeed(deps, body, response) {
   const page = isRecord(body) ? feedNameOf(body.page) : undefined;
   const feed = isRecord(body) ? feedNameOf(body.feed) : undefined;
   if (page === undefined || feed === undefined) {
-    response.writeHead(400).end('Bad feed');
-    return;
+    return refuse(response, 400, 'Bad feed');
   }
   deps.feeds.unwatch(page, feed);
   return sendJson(response, { ok: true });
@@ -1531,56 +1489,11 @@ function fromOf(asked) {
 async function streamPane(deps, url, request, response) {
   const pane = url.searchParams.get('pane');
   if (pane === null || !paneIdPattern.test(pane)) {
-    response.writeHead(400).end('Bad pane id');
-    return;
+    return refuse(response, 400, 'Bad pane id');
   }
   const events = eventStream(request, response);
   await deps.terminals.stream(pane, events.send, events.signal);
   events.end();
-}
-
-/**
- * Server-sent events: every one flushed at once, and gzipped when the browser takes it — a session's history is
- * megabytes of text that gzip shrinks several times, a terminal's screen is mostly colour codes.
- * @param {http.IncomingMessage} request
- * @param {http.ServerResponse} response
- * @returns {{ send: (event: string, data: unknown) => void, signal: AbortSignal, end: () => void }} — signal: aborted
- *   when the page closes the stream
- */
-function eventStream(request, response) {
-  const zipped = acceptsGzip(response);
-  response.writeHead(200, {
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-store',
-    Connection: 'keep-alive',
-    ...(zipped ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {}),
-  });
-  response.flushHeaders();
-  const out = zipped ? createGzip({ flush: zlibConstants.Z_SYNC_FLUSH }) : response;
-  if (out !== response) out.pipe(response);
-  const controller = new AbortController();
-  // what comes after the stream has ended goes nowhere: a feed over a page's stream may have been reading — the
-  // session's status, its file — when the page closed it, and tells what it read once it has it
-  const write = (/** @type {string} */ text) => {
-    if (!out.writableEnded) out.write(text);
-  };
-  // begun at once, by a comment: Firefox tells its page that a stream is open once the first byte of it is there
-  write(':\n\n');
-  // alive, with nothing else to say: an event the page hears — a comment it would not — to tell a stream gone from a
-  // quiet one when it comes back into sight (public/view/feed-hub.js)
-  const ping = setInterval(() => write('event: ping\ndata: null\n\n'), 15_000);
-  request.on('close', () => {
-    controller.abort();
-    clearInterval(ping);
-  });
-  return {
-    send: (event, data) => write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`),
-    signal: controller.signal,
-    end: () => {
-      clearInterval(ping);
-      out.end();
-    },
-  };
 }
 
 /**
@@ -1592,11 +1505,9 @@ function eventStream(request, response) {
 async function sendUpload(deps, name, response) {
   const image = await deps.uploads.read(name);
   if (image === undefined) {
-    response.writeHead(404).end('Not found');
-    return;
+    return refuse(response, 404, 'Not found');
   }
-  response.writeHead(200, { 'Content-Type': image.mediaType, 'Content-Length': image.bytes.length, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
-  response.end(image.bytes);
+  return sendPicture(response, image, { cacheControl: 'private, max-age=86400' });
 }
 
 /**
@@ -1612,8 +1523,7 @@ async function sendImage(deps, url, id, response) {
   const n = Number(url.searchParams.get('n'));
   const valid = (agentId === null || agentIdPattern.test(agentId)) && Number.isSafeInteger(at) && at >= 0 && Number.isSafeInteger(n) && n >= 0;
   if (!valid) {
-    response.writeHead(400).end('Bad image link');
-    return;
+    return refuse(response, 400, 'Bad image link');
   }
   const outcome = await transcriptOf(deps, id, agentId).imageAt({ at, n });
   if (!outcome.ok) {
@@ -1621,8 +1531,7 @@ async function sendImage(deps, url, id, response) {
     return;
   }
   // A transcript line never changes once written, so the browser may keep the image.
-  response.writeHead(200, { 'Content-Type': outcome.mediaType, 'Content-Length': outcome.bytes.length, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
-  response.end(outcome.bytes);
+  return sendPicture(response, outcome, { cacheControl: 'private, max-age=86400' });
 }
 
 /** @type {Readonly<Record<'not-found' | 'not-raster', number>>} */
@@ -1640,13 +1549,11 @@ async function sendEntry(deps, url, id, response) {
   const agentId = url.searchParams.get('agent');
   const at = Number(url.searchParams.get('at'));
   if ((agentId !== null && !agentIdPattern.test(agentId)) || !Number.isSafeInteger(at) || at < 0) {
-    response.writeHead(400).end('Bad entry link');
-    return;
+    return refuse(response, 400, 'Bad entry link');
   }
   const entry = await transcriptOf(deps, id, agentId).entryAt(at);
   if (entry === undefined) {
-    response.writeHead(404).end('Not found');
-    return;
+    return refuse(response, 404, 'Not found');
   }
   return sendJson(response, withImageLinks(entry, imageLinks(id, agentId)));
 }
@@ -1662,8 +1569,7 @@ async function sendEntry(deps, url, id, response) {
 async function sendSnapshot(deps, url, id, response) {
   const conversation = await deps.transcripts.of(id).read();
   if (conversation === undefined) {
-    response.writeHead(404).end('Not found');
-    return;
+    return refuse(response, 404, 'Not found');
   }
   const { earlier, entries } = openingPart(conversation, tailOf(url));
   return sendJson(response, { earlier, entries: entries.map((entry) => withImageLinks(entry, imageLinks(id, null))) });
@@ -1680,13 +1586,11 @@ async function sendSnapshot(deps, url, id, response) {
 async function sendEarlierPrompts(deps, url, id, response) {
   const first = Number(url.searchParams.get('first'));
   if (!Number.isSafeInteger(first) || first < 0) {
-    response.writeHead(400).end('Bad count of earlier entries');
-    return;
+    return refuse(response, 400, 'Bad count of earlier entries');
   }
   const conversation = await deps.transcripts.of(id).read();
   if (conversation === undefined) {
-    response.writeHead(404).end('Not found');
-    return;
+    return refuse(response, 404, 'Not found');
   }
   return sendJson(response, { prompts: earlierPrompts(conversation, first) });
 }
@@ -1717,8 +1621,7 @@ async function openFile(deps, body, response) {
   const path = isRecord(body) ? text(body.path) : undefined;
   const line = isRecord(body) && typeof body.line === 'number' && Number.isInteger(body.line) && body.line >= 1 ? body.line : undefined;
   if (path === undefined || line === undefined) {
-    response.writeHead(400).end('Bad file or line');
-    return;
+    return refuse(response, 400, 'Bad file or line');
   }
   if (deps.editor === undefined) return sendJson(response, { ok: false, error: 'no-editor' });
   return sendJson(response, await deps.editor(path, line));
@@ -1804,8 +1707,7 @@ async function sendTaskOutput(deps, url, id, response) {
   const tasks = await deps.transcripts.of(id).tasks();
   const task = tasks.find((one) => one.id === url.searchParams.get('task'));
   if (task?.output === undefined) {
-    response.writeHead(404).end('Not found');
-    return;
+    return refuse(response, 404, 'Not found');
   }
   const from = Number(url.searchParams.get('from') ?? Number.NaN);
   const output = await readTaskOutput(task.output, Number.isInteger(from) && from >= 0 ? from : undefined);
@@ -1844,8 +1746,7 @@ async function sendFileCommit(url, response) {
   const commit = url.searchParams.get('commit') ?? '';
   const path = url.searchParams.get('file') ?? '';
   if (!commitPattern.test(commit) || path === '') {
-    response.writeHead(400).end('Bad commit or file');
-    return;
+    return refuse(response, 400, 'Bad commit or file');
   }
   return sendJson(response, await fileCommit(url.searchParams.get('path') ?? '', { home: homedir(), commit, path, oldPath: url.searchParams.get('old') || undefined }));
 }
@@ -1861,8 +1762,7 @@ async function sendFileCommit(url, response) {
 async function sendDownload(url, request, response) {
   const found = await fileToDownload(url.searchParams.get('path') ?? '', homedir());
   if (!found.ok) {
-    response.writeHead(downloadRefusalStatus[found.error]).end(`Cannot download: ${found.error}`);
-    return;
+    return refuse(response, downloadRefusalStatus[found.error], `Cannot download: ${found.error}`);
   }
   const etag = `"${found.size.toString(16)}-${Math.trunc(found.modifiedAt).toString(16)}"`;
   const lastModified = new Date(found.modifiedAt).toUTCString();
@@ -1887,8 +1787,7 @@ async function sendDownload(url, request, response) {
 async function sendFolderZip(url, response) {
   const found = await folderToZip(url.searchParams.get('path') ?? '', { home: homedir(), maxBytes: maxZipBytes, maxEntries: maxZipEntries });
   if (!found.ok) {
-    response.writeHead(zipRefusalStatus[found.error]).end(`Cannot download the folder: ${found.error}`);
-    return;
+    return refuse(response, zipRefusalStatus[found.error], `Cannot download the folder: ${found.error}`);
   }
   response.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': attachment(found.name), 'Cache-Control': 'no-store' });
   try {
@@ -1912,8 +1811,7 @@ async function receiveImageUpload(deps, url, request, response) {
   const fromViewer = deps.allowedOrigins.has(request.headers.origin ?? '') && request.headers['x-viewer'] === '1';
   if (!fromViewer) {
     request.resume();
-    response.writeHead(403).end('Forbidden: request did not come from the viewer page');
-    return;
+    return refuse(response, 403, 'Forbidden: request did not come from the viewer page');
   }
   const mediaType = parseImageType(request.headers['content-type']);
   if (mediaType === undefined) {
@@ -1958,30 +1856,6 @@ async function receiveImageUpload(deps, url, request, response) {
 }
 
 /**
- * @param {http.IncomingMessage} request
- * @param {number} limit
- * @returns {Promise<Buffer | undefined>} — undefined if the body exceeds limit; read to its end all the same, for the
- *   answer to reach a page still sending it, and what the page asks next to come over the same connection
- */
-async function readBody(request, limit) {
-  /** @type {Buffer[]} */
-  const chunks = [];
-  let size = 0;
-  let tooLarge = false;
-  for await (const chunk of request) {
-    if (!(chunk instanceof Buffer)) continue;
-    size += chunk.length;
-    if (size > limit) {
-      tooLarge = true;
-      chunks.length = 0;
-      continue;
-    }
-    if (!tooLarge) chunks.push(chunk);
-  }
-  return tooLarge ? undefined : Buffer.concat(chunks);
-}
-
-/**
  * A file uploaded from the panel into a folder, its bytes as they are: accepted, as the page's JSON is, only from the
  * viewer's page — its Origin ours, the X-Viewer header there, which no other site can send without a CORS preflight.
  * One too big is refused by its length before anything of it is read.
@@ -1994,8 +1868,7 @@ async function receiveUpload(deps, url, request, response) {
   const fromViewer = deps.allowedOrigins.has(request.headers.origin ?? '') && request.headers['x-viewer'] === '1' && (request.headers['content-type'] ?? '').startsWith('application/octet-stream');
   if (!fromViewer) {
     request.resume();
-    response.writeHead(403).end('Forbidden: request did not come from the viewer page');
-    return;
+    return refuse(response, 403, 'Forbidden: request did not come from the viewer page');
   }
   if (Number(request.headers['content-length'] ?? 0) > maxUploadBytes) {
     request.resume();
@@ -2057,8 +1930,7 @@ const browseRefusalStatus = { 'not-absolute': 400, outside: 403, 'not-found': 40
 async function sendSearch(url, response) {
   const text = url.searchParams.get('q') ?? '';
   if (text === '' || text.length > maxSearchChars) {
-    response.writeHead(400).end('Bad search');
-    return;
+    return refuse(response, 400, 'Bad search');
   }
   const query = { text, mode: url.searchParams.get('mode') === 'regex' ? /** @type {const} */ ('regex') : /** @type {const} */ ('text'), caseSensitive: url.searchParams.get('case') === '1', wholeWord: url.searchParams.get('word') === '1' };
   const file = url.searchParams.get('file');
@@ -2076,8 +1948,7 @@ async function sendSearch(url, response) {
 async function lookUpInServers(deps, body, response) {
   const question = nameQuestionOf(body);
   if (question === undefined) {
-    response.writeHead(400).end('Bad name to look up');
-    return;
+    return refuse(response, 400, 'Bad name to look up');
   }
   return sendJson(response, deps.languageServers === undefined ? { ok: false, error: 'no-server' } : await deps.languageServers.lookUp(question));
 }
@@ -2155,8 +2026,7 @@ function askedPaths(asked, most) {
 async function sendExisting(deps, body, response) {
   const paths = askedPaths(isRecord(body) ? body.paths : undefined, maxPathsAsked);
   if (paths === undefined) {
-    response.writeHead(400).end('Bad paths');
-    return;
+    return refuse(response, 400, 'Bad paths');
   }
   return sendJson(response, { existing: await deps.computers.existing(paths, { address: '/api/paths/existing', isHere: async (path) => (await fileAt(path, homedir())).ok }) });
 }
@@ -2175,8 +2045,7 @@ async function sendFilesNamed(deps, body, response) {
   const paths = askedPaths(isRecord(body) ? body.paths : undefined, maxDocumentPaths);
   const folders = askedPaths(isRecord(body) ? body.folders : undefined, maxDocumentPaths);
   if (document === undefined || !isAbsolute(wholePath(document, homedir())) || paths === undefined || folders === undefined) {
-    response.writeHead(400).end('Bad paths');
-    return;
+    return refuse(response, 400, 'Bad paths');
   }
   const here = await filesNamedIn(document, { paths, folders }, { home: homedir() });
   const missing = paths.filter((path) => !here.some((found) => found.path === path));
@@ -2197,8 +2066,7 @@ const maxFoldersAsked = 1000;
 async function sendFoldersThere(deps, body, response) {
   const paths = askedPaths(isRecord(body) ? body.paths : undefined, maxFoldersAsked);
   if (paths === undefined) {
-    response.writeHead(400).end('Bad paths');
-    return;
+    return refuse(response, 400, 'Bad paths');
   }
   return sendJson(response, { existing: await deps.computers.existing(paths, { address: '/api/folders/existing', isHere: async (path) => (await folderAt(path, homedir())).ok }) });
 }
@@ -2212,8 +2080,7 @@ async function sendFoldersThere(deps, body, response) {
  */
 async function recordDiagnostics(deps, request, body, response) {
   if (!isRecord(body)) {
-    response.writeHead(400).end('Bad diagnostics');
-    return;
+    return refuse(response, 400, 'Bad diagnostics');
   }
   await deps.diagnostics.record(body, { at: Date.now(), agent: text(request.headers['user-agent']) ?? 'unknown' });
   return sendJson(response, { ok: true });
@@ -2229,8 +2096,7 @@ async function markSeen(deps, body, response) {
   const pane = isRecord(body) ? text(body.pane) : undefined;
   const count = isRecord(body) && typeof body.count === 'number' && Number.isSafeInteger(body.count) ? body.count : undefined;
   if (pane === undefined || pane.length > 100 || count === undefined) {
-    response.writeHead(400).end('Bad answer seen');
-    return;
+    return refuse(response, 400, 'Bad answer seen');
   }
   await deps.seen.set(pane, count);
   return sendJson(response, { ok: true });
@@ -2246,8 +2112,7 @@ async function markKept(deps, body, response) {
   const pane = isRecord(body) ? text(body.pane) : undefined;
   const count = isRecord(body) && typeof body.count === 'number' && Number.isSafeInteger(body.count) ? body.count : undefined;
   if (pane === undefined || pane.length > 100 || (count === undefined && !(isRecord(body) && body.count === null))) {
-    response.writeHead(400).end('Bad mark to keep lit');
-    return;
+    return refuse(response, 400, 'Bad mark to keep lit');
   }
   await deps.kept.set(pane, count);
   return sendJson(response, { ok: true });
@@ -2266,8 +2131,7 @@ async function saveFile(body, response) {
   const content = isRecord(body) ? text(body.content) : undefined;
   const version = isRecord(body) ? text(body.version) : undefined;
   if (path === undefined || content === undefined || version === undefined) {
-    response.writeHead(400).end('Bad file save');
-    return;
+    return refuse(response, 400, 'Bad file save');
   }
   const outcome = await saveTextFile(path, { content, version }, { maxBytes: maxFileBytes, home: homedir() });
   return sendJson(response, outcome, outcome.ok ? 200 : saveRefusalStatus[outcome.error]);
@@ -2282,8 +2146,7 @@ async function createFile(body, response) {
   const path = isRecord(body) ? text(body.path) : undefined;
   const content = isRecord(body) ? text(body.content) : undefined;
   if (path === undefined || content === undefined || !isRecord(body) || typeof body.replace !== 'boolean') {
-    response.writeHead(400).end('Bad file to create');
-    return;
+    return refuse(response, 400, 'Bad file to create');
   }
   const outcome = await createTextFile(path, { content, replace: body.replace }, { maxBytes: maxFileBytes, home: homedir() });
   return sendJson(response, outcome, outcome.ok ? 200 : createRefusalStatus[outcome.error]);
@@ -2304,8 +2167,7 @@ const saveRefusalStatus = { 'not-absolute': 400, 'not-a-file': 400, 'not-found':
 async function sendFileImage(url, response) {
   const outcome = await readImageFile(url.searchParams.get('path') ?? '', { maxBytes: maxImageBytes, home: homedir() });
   if (!outcome.ok) return sendJson(response, outcome, imageFileRefusalStatus[outcome.error]);
-  response.writeHead(200, { 'Content-Type': outcome.mediaType, 'Content-Length': outcome.bytes.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-  response.end(outcome.bytes);
+  return sendPicture(response, outcome, { cacheControl: 'no-store' });
 }
 
 /**
@@ -2355,70 +2217,6 @@ const imageFileRefusalStatus = { 'not-absolute': 400, 'not-a-file': 400, 'not-fo
 /** Screenshots run to several megabytes. */
 const maxImageBytes = 20 * 1024 * 1024;
 
-/**
- * @param {http.ServerResponse} response
- * @param {unknown} body
- * @param {number} [status]
- */
-async function sendJson(response, body, status = 200) {
-  await sendBody(response, status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }, Buffer.from(JSON.stringify(body)));
-}
-
-/**
- * JSON the browser keeps and asks about again: the same reply as last time comes back as 304 Not Modified.
- * @param {http.ServerResponse} response
- * @param {unknown} body
- */
-async function sendRevalidated(response, body) {
-  const json = Buffer.from(JSON.stringify(body));
-  // weak: the same tag for the reply gzipped and not; a strong one Cloudflare drops or weakens as it recompresses
-  const etag = `W/"${createHash('sha256').update(json).digest('base64url').slice(0, 27)}"`;
-  // the tag in a header of the viewer's own as well: Cloudflare does not pass ETag on to Safari, and the page sends the
-  // tag back itself (view/revalidated-polls.js)
-  const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache', ETag: etag, 'X-Viewer-Tag': etag };
-  if (isUnchanged(response.req.headers['if-none-match'], etag)) {
-    response.writeHead(304, headers).end();
-    return;
-  }
-  await sendBody(response, 200, headers, json);
-}
-
-/**
- * Whether the browser's If-None-Match names this tag among those it lists. Compared weakly, as RFC 9110 has it: a proxy
- * that recompresses the reply — Cloudflare, gzip into brotli — hands the tag back weakened, W/"…".
- * @param {string | undefined} ifNoneMatch
- * @param {string} etag
- */
-function isUnchanged(ifNoneMatch, etag) {
-  const opaque = (/** @type {string} */ tag) => tag.replace(/^W\//, '');
-  return [...(ifNoneMatch ?? '').matchAll(/(?:W\/)?"[^"]*"/g)].some(([tag]) => opaque(tag) === opaque(etag));
-}
-
-/** Bodies smaller than this gain nothing from gzip. */
-const minGzipBytes = 1024;
-const gzipAsync = promisify(gzip);
-
-/**
- * A reply, gzipped when the browser accepts it and the body is worth compressing.
- * @param {http.ServerResponse} response
- * @param {number} status
- * @param {Record<string, string>} headers
- * @param {Buffer} body
- */
-async function sendBody(response, status, headers, body) {
-  if (body.length < minGzipBytes || !acceptsGzip(response)) {
-    response.writeHead(status, headers).end(body);
-    return;
-  }
-  const zipped = await gzipAsync(body);
-  response.writeHead(status, { ...headers, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' }).end(zipped);
-}
-
-/** @param {http.ServerResponse} response */
-function acceptsGzip(response) {
-  return /\bgzip\b/.test(response.req.headers['accept-encoding'] ?? '');
-}
-
 /** A page file under the build path: /b/<build>/app.js is /app.js of that build. */
 const buildPath = /^\/b\/[0-9a-f]{1,64}(\/.+)$/;
 
@@ -2457,8 +2255,7 @@ async function servePage({ build, palette, fileIcons, pageModules }, pathname, r
 async function serveFileIcon(fileIcons, rest, response, cacheControl) {
   const answer = await fileIconAnswer(fileIcons, decodeURIComponent(rest));
   if (answer === undefined) {
-    response.writeHead(404).end('Not found');
-    return;
+    return refuse(response, 404, 'Not found');
   }
   if (answer.kind === 'theme') return sendBody(response, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': cacheControl }, Buffer.from(answer.json));
   return sendBody(response, 200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': cacheControl, 'X-Content-Type-Options': 'nosniff' }, await readFile(answer.file));
@@ -2489,15 +2286,14 @@ async function serveFile(pathname, response, cacheControl) {
   const file = pageFile(pathname === '/' ? '/index.html' : pathname);
   const info = file === undefined ? undefined : await stat(file).catch(() => undefined);
   if (file === undefined || info === undefined || !info.isFile()) {
-    response.writeHead(404).end('Not found');
-    return;
+    return refuse(response, 404, 'Not found');
   }
   // Without the build path the browser asks every time (no-cache) but downloads the file again only when it has changed;
   // under a new build path the page's service worker asks whether the file it kept from the build before has. The tag
   // is of what the file holds, not of when it was written: an update of the viewer writes every file anew.
   const body = await readFile(file);
-  const etag = `W/"${createHash('sha256').update(body).digest('base64url').slice(0, 27)}"`;
-  if (isUnchanged(response.req.headers['if-none-match'], etag)) {
+  const etag = tagOf(body);
+  if (hasAlready(response, etag)) {
     response.writeHead(304, { ETag: etag, 'Cache-Control': cacheControl }).end();
     return;
   }
