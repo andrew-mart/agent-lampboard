@@ -6,7 +6,7 @@
 // drawn their own way: the /model picker; lists with no digits — /mcp's servers, a server's tools, /cd's question
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js).
-import { shownInBox } from './claude-screen.js';
+import { endsInDialogKeys, shownInBox } from './claude-screen.js';
 import { rewindDialog } from './rewind.js';
 
 const rule = /^\s*[─▔]{4,}\s*$/;
@@ -241,7 +241,7 @@ function topOf(lines, footer) {
 export const claudeBox = {
   textIn: shownInBox,
   dialogOf: choiceDialog,
-  asks: (screen) => choiceDialog(screen) !== undefined,
+  asks: (screen) => choiceDialog(screen) !== undefined || (shownInBox(screen) === undefined && endsInDialogKeys(screen)),
 };
 
 /** @param {string} line */

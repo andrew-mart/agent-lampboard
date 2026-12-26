@@ -18,7 +18,8 @@ import { succeeded } from './herdr.js';
  *   while something else takes its place
  * @property {(screen: string) => import('../public/model/dialog.js').Dialog | undefined} dialogOf — what the agent asks
  *   there instead
- * @property {(screen: string) => boolean} asks — whether it asks anything there
+ * @property {(screen: string) => boolean} asks — whether it asks anything there, a question too tall for the screen to be read
+ *   included
  *
  * @typedef {Terminal & { pane: string, box: PromptBox }} AgentTerminal — with the agent's prompt box, to type into
  */

@@ -65,10 +65,35 @@ export async function typeIntoBox(terminal, text, landed = (screen) => showsType
     return asked === briefLooks || (asked === 0 && landed(screen));
   }, box.textIn, typedLooks);
   if (seen !== undefined && asked === 0) return { ok: true };
-  if (seen !== undefined) return { ok: false, error: 'asking' };
+  if (seen !== undefined) {
+    await takeOutOfQuestion(terminal, seen, text);
+    return { ok: false, error: 'asking' };
+  }
   // what the box showed instead: something over it the viewer does not know, or an agent slower still
   await warnOfScreen(terminal, `text typed into pane ${terminal.pane} never showed in its box`);
   return { ok: false, error: 'not-typed' };
+}
+
+/**
+ * Takes a text out of the question it went into. One of Claude Code's has a line for words of one's own: what is typed goes there,
+ * the cursor with it, and a digit would pick no answer then.
+ * @param {AgentTerminal} terminal
+ * @param {string} screen — the question, just read
+ * @param {string} text
+ */
+async function takeOutOfQuestion(terminal, screen, text) {
+  const { dialogOf, asks } = terminal.box;
+  /** What stands under the cursor; all that shows of a question too tall to be read. @param {string} now */
+  const chosen = (now) => {
+    if (dialogOf(now) === undefined) return now;
+    const answer = dialogOf(now)?.options.find((option) => option.current);
+    return `${answer?.label ?? ''} ${answer?.detail ?? ''}`;
+  };
+  if (!showsEndOf(chosen(screen), text) || !(await erase(terminal, [...text].length))) return;
+  // a long text goes letter by letter, for seconds
+  const isOut = (/** @type {string} */ now) => !asks(now) || (dialogOf(now) !== undefined && !squash(text).startsWith(squash(chosen(now))));
+  const without = await settleWhileChanging(terminal, isOut, chosen, typedLooks);
+  if (without !== undefined && dialogOf(without) !== undefined) await terminal.keys('up');
 }
 
 /**

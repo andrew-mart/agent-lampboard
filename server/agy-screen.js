@@ -35,6 +35,11 @@ const serverRow = /^(?:(>)\s+|\s{2,})(\S)\s(\S+)(?:\s{2,}(\S.*?))?\s*$/;
 /** An action under the chosen server: a word or a few, the chosen one in brackets. */
 const action = /^(\[)?(\p{L}[\p{L} -]*?)\]?$/u;
 
+/** A row of keys of a dialog or a panel. @param {string} line */
+const takesKeys = (line) => askingKeys.test(line) || writeInKeys.test(line) || panelKeys.test(line);
+/** The lines at the screen's end that hold it, the footer under it one more. */
+const footerLines = 3;
+
 /** Footer under agy's prompt box while follow-up messages wait in its queue (or are being flushed). */
 const editQueuedFooter = /^\s*Press\s+\S+\s+to edit queued messages\b/;
 /** Line drawn directly below queued messages once alt+m starts sending them into the active turn. */
@@ -53,7 +58,6 @@ export function agyBoxBounds(lines) {
   const found = boxRules(lines);
   // a panel under the box takes the keys: the box is on the screen, out of reach — as is a message sent, drawn as the box was,
   // over a dialog. A row of such keys in the box or over it is quoted
-  const takesKeys = (/** @type {string} */ line) => askingKeys.test(line) || writeInKeys.test(line) || panelKeys.test(line);
   return found === undefined || lines.slice(found.bottom + 1).some(takesKeys) ? undefined : found;
 }
 
@@ -164,7 +168,7 @@ export function agyDialog(screen) {
 export const agyBox = {
   textIn: agyInputBox,
   dialogOf: agyDialog,
-  asks: (screen) => agyDialog(screen) !== undefined,
+  asks: (screen) => agyDialog(screen) !== undefined || (agyInputBox(screen) === undefined && screen.trimEnd().split('\n').slice(-footerLines).some(takesKeys)),
 };
 
 /**

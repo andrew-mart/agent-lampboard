@@ -240,6 +240,33 @@ test('A prompt is sent though the box is not made out, once it stands on the scr
   assert.deepEqual({ outcome, sent: terminal.sent.length, last: terminal.sent.at(-1) }, { outcome: { ok: true, pane: 'w1:p1' }, sent: 2, last: 'enter' });
 });
 
+// A prompt that went into a question of choices stands on its line for words of one's own, the cursor there, where a digit picks no
+// answer: the letters are taken out again, and the page can answer the question. One of many lines makes the question taller than
+// the screen: its keys alone tell of it then
+test('A question a prompt went into is left to be answered', async () => {
+  const short = 'fix the flaky test';
+  const tall = Array.from({ length: 60 }, (_, at) => `Water bed ${at + 1}`).join('\n');
+  const outcomes = await Promise.all([short, tall].map(async (prompt) => {
+    const terminal = simulatedClaude({ shows: 'question' });
+    let looks = 0;
+    const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
+      if (args[1] !== 'read') return terminal.run(args);
+      // the question comes up right after the look at the box
+      if (++looks === 1) return { ok: true, json: undefined, text: ['────────', '❯', '────────'].join('\n') };
+      if (prompt === tall && terminal.sent.length === 1) return { ok: true, json: undefined, text: [...tall.split('\n').slice(-20), ' ↑ 40 more lines · +2 more options', '  ↑/↓ to navigate · enter to submit · esc to cancel'].join('\n') };
+      return terminal.run(args);
+    } });
+
+    const sent = await composer.send(session, prompt);
+    const answered = await answering([{ key: '2' }])(composer);
+    const live = await composer.liveState(session);
+    return { sent, answered, asksStill: live.state === 'live' && live.dialog !== undefined, entered: terminal.sent.includes('enter'), last: terminal.sent.slice(-2) };
+  }));
+
+  const left = { sent: { ok: false, error: 'asking' }, answered: { ok: true }, asksStill: false, entered: false, last: ['up', '2'] };
+  assert.deepEqual(outcomes, [left, left]);
+});
+
 // Asking whether to run a command, Claude Code gives what is typed back to its box, and waits with the question until that is
 // sent or cleared: Enter sends the prompt then, and answers nothing
 test('A prompt given back to the box by a question is sent', async () => {
@@ -253,12 +280,22 @@ test('A prompt given back to the box by a question is sent', async () => {
   assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: true, pane: 'w1:p1' }, ['fix the flaky test', 'enter']]);
 });
 
-test('A prompt is not typed into what Claude Code asks', async () => {
-  const terminal = simulatedClaude({ shows: 'question' });
-  const composer = claudeIs('busy')(terminal);
-  const asking = { ok: false, error: 'asking' };
+// Claude Code asks already: in view; or with more to tell than the screen has lines for, its top out of view
+test('A prompt is not typed into what Claude Code asks, however it shows', async () => {
+  /** @typedef {(args: readonly string[]) => string | undefined} Shown — what is read instead of its screen */
+  /** @type {Shown} */
+  const tooTall = (args) => (args[1] === 'read' ? ['  and the last of its forty lines', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'].join('\n') : undefined);
+  const outcomes = await Promise.all([() => undefined, tooTall].map(async (/** @type {Shown} */ shown) => {
+    const terminal = simulatedClaude({ shows: 'question' });
+    const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
+      const instead = shown(args);
+      return instead === undefined ? terminal.run(args) : { ok: true, json: undefined, text: instead };
+    } });
+    return { sent: await composer.send(session, 'fix the flaky test'), now: await composer.sendNow(session, ''), typed: terminal.sent };
+  }));
 
-  assert.deepEqual([await composer.send(session, 'fix the flaky test'), await composer.sendNow(session, ''), terminal.sent], [asking, asking, []]);
+  const asking = { ok: false, error: 'asking' };
+  assert.deepEqual(outcomes, outcomes.map(() => ({ sent: asking, now: asking, typed: [] })));
 });
 
 // An Enter the agent took for none is pressed again a second later: not into a question that came up by then. Here the first
