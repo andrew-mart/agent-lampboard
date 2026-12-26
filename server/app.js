@@ -50,7 +50,7 @@ import { createBrowse } from './browse.js';
 import { fileLinks } from './links.js';
 import { filesNamedIn } from './document-paths.js';
 import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from './project.js';
-import { createSentPrompts } from './sent-prompts.js';
+import { createToldOnce } from './told-once.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from './transfer.js';
 import { readBranch, workTreeOf } from './git.js';
 import { readImage } from './images.js';
@@ -155,8 +155,8 @@ const contentTypes = {
   '.wasm': 'application/wasm',
 };
 
-/** How many prompts sent under an id are kept, to type each once. */
-const sentPromptsKept = 500;
+/** How many prompts, and how many changes, told under an id are kept, to type or to make each once. */
+const toldOnceKept = 500;
 /** How often a transcript is read for the prompt sent into it, and how long the prompt is waited for: Claude Code writes
  * one it queued only once it takes it. */
 const cutPollMs = 250;
@@ -278,7 +278,11 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   // a folder's date — the latest file in it — found for a repository at once, kept while the tree reads its folders
   const folderDates = createFolderDates({ now: () => Date.now(), keptMs: folderDatesKeptMs, forgetMs: folderDatesForgetMs, maxFiles: maxDatedFiles });
   /** The prompts sent under an id, so that one sent again — its reply lost on the way — is typed once. */
-  const sentPrompts = createSentPrompts(sentPromptsKept);
+  /** @type {import('./told-once.js').ToldOnce<import('../public/model/composer.js').SendOutcome>} */
+  const sentPrompts = createToldOnce(toldOnceKept);
+  /** The changes of what the viewer keeps, told under an id as well. */
+  /** @type {import('./told-once.js').ToldOnce<{ ok: boolean }>} */
+  const changesMade = createToldOnce(toldOnceKept);
   // a prompt Claude Code wrote down with a piece gone: Claude stopped, the prompt held whole for a page (prompt-cuts.js)
   /** @type {PromptCuts} */
   const promptCuts = createCutWatch({
@@ -292,7 +296,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   });
   const meetings = meetingFile ? meetingStore(meetingFile) : undefined;
   /** @type {Deps} */
-  const deps = { meetings, index, allowedHosts, allowedOrigins, pollMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, rewinds, transcripts, feeds, palette, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage, agyUsage, power, codexModels, agyModels, agyRewound, phrases, agyCompact, subagentsWork, sessionStatus, isRunning, editor, fileManager, commands, vscode, languageServers, instance, fileIcons, folderDates, browse: createBrowse(browse, { home: homedir(), maxEntries: maxFolderEntries, dates: folderDates }), sentPrompts, promptCuts };
+  const deps = { meetings, index, allowedHosts, allowedOrigins, pollMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, rewinds, transcripts, feeds, palette, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage, agyUsage, power, codexModels, agyModels, agyRewound, phrases, agyCompact, subagentsWork, sessionStatus, isRunning, editor, fileManager, commands, vscode, languageServers, instance, fileIcons, folderDates, browse: createBrowse(browse, { home: homedir(), maxEntries: maxFolderEntries, dates: folderDates }), sentPrompts, changesMade, promptCuts };
   const server = http.createServer((request, response) => {
     handle(deps, request, response).catch((error) => {
       console.error(`${request.method} ${request.url} failed`, error);
@@ -343,7 +347,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
 
 /**
  * @typedef {ReturnType<typeof createSessionIndex>} SessionIndex — Claude Code's sessions and Codex's (sessions.js)
- * @typedef {{ meetings: import('./meeting-store.js').MeetingStore | undefined, index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: ViewerState['bookmarks'], checks: ViewerState['checks'], later: ViewerState['later'], desks: import('./desks.js').Desks, pins: ViewerState['pins'], uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage: ReadUsage, agyUsage: ReadUsage, power: Power | undefined, codexModels: ReadCodexModels, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, agyCompact: AgyCompact, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, languageServers: import('./language-servers.js').LanguageServers | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, browse: import('./browse.js').Browse, seen: ViewerState['seen'], kept: ViewerState['kept'], diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
+ * @typedef {{ meetings: import('./meeting-store.js').MeetingStore | undefined, index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: ViewerState['bookmarks'], checks: ViewerState['checks'], later: ViewerState['later'], desks: import('./desks.js').Desks, pins: ViewerState['pins'], uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, rewinds: Map<string, import('./branch.js').RewindMark>, transcripts: import('./stream.js').TranscriptCache, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage: ReadUsage, agyUsage: ReadUsage, power: Power | undefined, codexModels: ReadCodexModels, agyModels: ReadAgyModels, agyRewound: AgyRewound, phrases: Phrases, agyCompact: AgyCompact, subagentsWork: (session: string) => Promise<boolean>, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, languageServers: import('./language-servers.js').LanguageServers | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, browse: import('./browse.js').Browse, seen: ViewerState['seen'], kept: ViewerState['kept'], diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./told-once.js').ToldOnce<import('../public/model/composer.js').SendOutcome>, changesMade: import('./told-once.js').ToldOnce<{ ok: boolean }>, promptCuts: PromptCuts }} Deps
  *   instance: this run of the viewer, told apart from any other — see /api/machine; vscode: VS Code's web server
  *   behind /vscode/, none when the viewer runs none; languageServers: what looks names in files up as an editor does
  * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'groupWorkspace' | 'renameGroup' | 'moveGroup' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
@@ -373,6 +377,16 @@ async function handle(deps, request, response) {
     response.writeHead(405).end();
     return;
   }
+  return answerQuestion(deps, url, request, response);
+}
+
+/**
+ * @param {Deps} deps
+ * @param {URL} url — what is asked for
+ * @param {http.IncomingMessage} request
+ * @param {http.ServerResponse} response
+ */
+async function answerQuestion(deps, url, request, response) {
   if (url.pathname.startsWith('/api/upload/')) return sendUpload(deps, decodeURIComponent(url.pathname.slice('/api/upload/'.length)), response);
   switch (url.pathname) {
     case '/api/health':
@@ -831,6 +845,33 @@ async function handleWrite(deps, url, request, response) {
     response.writeHead(400).end('Bad session id');
     return;
   }
+  const write = () => writeOfSession(deps, sessionId, url, body, response);
+  // a change of what the viewer keeps comes under an id of the page's: told again, its answer lost on the way, or come late,
+  // after it was told again, it is not made again, for it would undo what was changed since
+  const id = request.headers['x-viewer-change'];
+  if (typeof id !== 'string') return write();
+  let isMadeNow = false;
+  const { ok } = await deps.changesMade.once(sessionId, id, async () => {
+    isMadeNow = true;
+    await write();
+    return { ok: response.statusCode === 200 };
+  });
+  if (isMadeNow) return;
+  if (!ok) return write();
+  // made before: what is kept by now is its answer, as to the question at the same address
+  url.searchParams.set('session', sessionId);
+  return answerQuestion(deps, url, request, response);
+}
+
+/**
+ * What a page tells of a session of its own accord: a prompt, a key, a change of what the viewer keeps of it.
+ * @param {Deps} deps
+ * @param {string} sessionId
+ * @param {URL} url
+ * @param {unknown} body
+ * @param {http.ServerResponse} response
+ */
+async function writeOfSession(deps, sessionId, url, body, response) {
   switch (url.pathname) {
     case '/api/send': {
       const attached = parseImages(isRecord(body) ? body.images : undefined);
