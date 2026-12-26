@@ -303,7 +303,22 @@ test('changes scans afresh for a full list, an obsolete snapshot or a page alrea
   const full = await index.changes(undefined, latest.observed);
   const stale = await index.changes(900, latest.observed);
 
-  assert.deepEqual([ahead.version, missing.version, full.total, stale.total], [1200, 1200, 1, 1]);
+  assert.deepEqual([ahead.version, missing.version, full.total, stale.total], [1200, 1201, 1, 1]);
+});
+
+// Two looks at the list may come within one millisecond. What changed between them is told all the same to a page that has the
+// first look's version
+test('changes_Should_TellASessionStartedSinceTheLastLook_WithinTheSameMillisecond', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  /** @type {import('../server/sessions.js').StartedSession[]} */
+  const open = [];
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, started: async () => open });
+
+  const first = await index.changes(undefined);
+  open.push({ id: 'new', agent: 'claude', cwd: '/shop', startedAt: 1000 });
+  const next = await index.changes(first.version);
+
+  assert.deepEqual(next.sessions.map(({ id }) => id), ['new']);
 });
 
 test('changes_Should_GiveOnlySessionsWrittenSinceVersionCallerHas', async () => {

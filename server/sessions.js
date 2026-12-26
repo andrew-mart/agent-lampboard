@@ -100,6 +100,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   /** Rows are reusable only after a scan with no unfinished summaries. @type {{ files: FileGroup, open: readonly StartedSession[] } | undefined} */
   let ready;
   let recheckAt = 0;
+  let lastVersion = 0;
   let tail = Promise.resolve();
   /** @type {ReturnType<typeof scanListing> | undefined} */
   let queued;
@@ -195,7 +196,10 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   }
 
   async function scanListing() {
-    const version = Date.now();
+    // the version is the time when the scan begins, and always a later one than the last: what changed between two scans of
+    // one version would be told to nobody
+    const version = Math.max(Date.now(), lastVersion + 1);
+    lastVersion = version;
     const full = version >= recheckAt;
     const open = started === undefined ? [] : await started();
     const scan = fileScan(full ? new Map() : directories, version, new Set(open.map(({ id }) => id)));
