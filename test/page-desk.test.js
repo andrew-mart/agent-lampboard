@@ -268,7 +268,10 @@ test('A change of the notes is undone from their history', async (t) => {
   await page.press("The notes' changes");
   const steps = () => page.texts('.notes-step-head > span');
   const removed = steps();
+  // the history is asked for as the change shows, and again once the viewer has made it: answered in turn here
+  page.viewer.hold('POST /api/notes');
   await page.press('Undo it');
+  await page.viewer.release('POST /api/notes');
 
   assert.deepEqual([removed, steps()], [['Removed', 'Freeze on Friday'], ['Put back', 'Freeze on Friday', 'Removed', 'Freeze on Friday']]);
   assert.deepEqual(desk(page).notes.toSorted(), ['Ask Ben about the clock', 'Freeze on Friday']);
