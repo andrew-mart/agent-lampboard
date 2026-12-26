@@ -95,9 +95,7 @@ export function createDialogCard({ asker, answer }) {
     made.classList.toggle('current', option.current);
     // the terminal's cursor on it: lit again once one's own words no longer take Enter
     made.dataset.current = String(option.current);
-    // an answer of several ticked with Space, as agy ticks them, or where a digit would tick none; in a picker one gone to, its levels shown under it — agy
-    // shows a choice's default there, not the one in use — the one under the cursor picked; any other picked
-    made.addEventListener('click', () => send(option.checked !== undefined && (dialog.toggles !== undefined || !cursorOnAnswer(dialog)) ? [...arrowsTo(dialog, option), { key: 'space' }] : dialog.picker !== undefined && dialog.sessionOnly !== true ? (option.current ? [{ key: 'enter' }] : arrowsTo(dialog, option)) : dialog.previews ? walkTo(dialog, option) : [{ key: digitOf(option.key) }]));
+    made.addEventListener('click', () => send(choiceSteps(dialog, option)));
     return made;
   };
 
@@ -227,8 +225,9 @@ export function createDialogCard({ asker, answer }) {
 }
 
 /**
+ * The digit that picks an answer; the tenth and those after it have none.
  * @param {string} key — an option's, as read off the screen
- * @returns {import('../model/dialog.js').DialogKey}
+ * @returns {import('../model/dialog.js').DialogKey | undefined}
  */
 function digitOf(key) {
   switch (key) {
@@ -243,12 +242,28 @@ function digitOf(key) {
     case '9':
       return key;
     default:
-      return 'esc';
+      return undefined;
   }
 }
 
 /**
- * Beside previews a digit picks nothing: the arrows go from the answer under the cursor to the one wanted, Enter picks it.
+ * The keys of a choice pressed: an answer of several ticked with Space, as agy ticks them, or where a digit would tick none;
+ * in a picker one gone to, its levels shown under it — agy shows a choice's default there, not the one in use — the one under
+ * the cursor picked; any other picked.
+ * @param {import('../model/dialog.js').Dialog} dialog
+ * @param {import('../model/dialog.js').DialogOption} option
+ * @returns {import('../model/dialog.js').DialogStep[]}
+ */
+function choiceSteps(dialog, option) {
+  const digit = digitOf(option.key);
+  if (option.checked !== undefined && (dialog.toggles !== undefined || !cursorOnAnswer(dialog) || (digit === undefined && !dialog.previews))) return [...arrowsTo(dialog, option), { key: 'space' }];
+  if (dialog.picker !== undefined && dialog.sessionOnly !== true) return option.current ? [{ key: 'enter' }] : arrowsTo(dialog, option);
+  return dialog.previews || digit === undefined ? walkTo(dialog, option) : [{ key: digit }];
+}
+
+/**
+ * Where no digit picks the answer wanted — beside previews, or after the ninth — the arrows go to it from the one under the
+ * cursor, and Enter picks it.
  * @param {import('../model/dialog.js').Dialog} dialog
  * @param {import('../model/dialog.js').DialogOption} option
  * @returns {import('../model/dialog.js').DialogStep[]}
@@ -270,8 +285,8 @@ function walkTo(dialog, option) {
 function ownSteps(dialog, option, text) {
   if (option.checked !== undefined) return [...arrowsTo(dialog, option), { text }, { key: 'up' }];
   if (option.label === 'Write-in...') return [...arrowsTo(dialog, option), { key: 'enter' }, { text }, { key: 'enter' }];
-  if (dialog.previews) return [...arrowsTo(dialog, option), { text }, { key: 'enter' }];
-  return [{ key: digitOf(option.key) }, { text }, { key: 'enter' }];
+  const digit = digitOf(option.key);
+  return [...(dialog.previews || digit === undefined ? arrowsTo(dialog, option) : [{ key: digit }]), { text }, { key: 'enter' }];
 }
 
 /**

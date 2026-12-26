@@ -89,6 +89,8 @@ const manyClaudeModels = (sent) => {
   return [edge, '  Select model', '', `  ↑ ${above}`, `  ❯ ${chosen}`, `  ↓ ${below}`, '    … +2 models', '', modelKeys];
 };
 
+const beds = ['Tomatoes', 'Beans', 'Peas', 'Carrots', 'Onions', 'Beets', 'Leeks', 'Chard', 'Kale', 'Basil'];
+
 const agyRule = ['      Antigravity CLI 1.5.8', '', rule];
 /** agy's prompt box, and a panel under it. @param {readonly string[]} panel */
 const underBox = (panel) => [...agyRule, '>', rule, ...panel, `${' '.repeat(30)}Gemini 4 Argon · high`];
@@ -145,6 +147,19 @@ const questions = [
     agent: 'claude',
     screen: [rule, '←  ☒ Colour  ☒ Sizes  ✔ Submit  →', '', 'Review your answers', '', ' ● Which colour do you prefer?', '   → Green', '', 'Ready to submit your answers?', '', '❯ 1. Submit answers', '  2. Cancel', ''],
     keys: { 'Submit answers': '1', Cancel: '2', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
+  },
+  // a digit picks its answer at once: the tenth, and those after it, have none
+  {
+    what: 'Claude Code: more than nine answers',
+    agent: 'claude',
+    screen: [rule, 'Which bed?', ...beds.map((bed, at) => `${at === 1 ? '❯' : ' '} ${at + 1}. ${bed}`), '  11. Type something.', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'],
+    keys: { Tomatoes: '1', Beans: '2', Peas: '3', Carrots: '4', Onions: '5', Beets: '6', Leeks: '7', Chard: '8', Kale: '9', Basil: `${'down '.repeat(8)}enter`, Answer: `${'down '.repeat(9)}"Purple" enter`, 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: more than nine answers to tick',
+    agent: 'claude',
+    screen: sizes('Ask · Beds', [...beds.map((bed, at) => `  ${at === 1 ? '❯' : ' '} ${at + 1}. [ ] ${bed}`), '    11. [ ] Type something else', '       Submit']),
+    keys: { '☐ Tomatoes': '1', '☐ Beans': '2', '☐ Peas': '3', '☐ Carrots': '4', '☐ Onions': '5', '☐ Beets': '6', '☐ Leeks': '7', '☐ Chard': '8', '☐ Kale': '9', '☐ Basil': `${'down '.repeat(8)}space`, Add: `${'down '.repeat(9)}"Purple" up`, 'Cancel (Esc)': 'esc' },
   },
   // beside previews a digit picks nothing
   {
