@@ -103,7 +103,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     },
     /** @returns {Promise<readonly NoteStep[] | undefined>} — the folder's changes, the latest first; none if the server did not answer */
     async history() {
-      const steps = await askViewer('/api/notes/history', { session: sessionId });
+      const steps = await askViewer('/api/notes/history', { session: sessionId }, { withinMs: answerMs });
       return steps === undefined ? undefined : parseSteps(steps);
     },
     dispose: notes.dispose,

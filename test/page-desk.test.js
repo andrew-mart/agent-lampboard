@@ -378,7 +378,7 @@ test('A note moved to another desk, the answer lost under way, leaves its panel;
   assert.deepEqual(shows(), [['Ask Ben about the clock'], [], []]);
 });
 
-test('A change of the notes is undone from their history', async (t) => {
+test('A change of the notes is undone from their history, whichever of the readings of it is answered last', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.press('Freeze on Friday');
   await page.press('Remove the note');
@@ -387,10 +387,10 @@ test('A change of the notes is undone from their history', async (t) => {
   await page.press("The notes' changes");
   const steps = () => page.texts('.notes-step-head > span');
   const removed = steps();
-  // the history is asked for as the change shows, and again once the viewer has made it: answered in turn here
-  page.viewer.hold('POST /api/notes');
+  // asked for as the change shows, and again once the viewer has made it
+  page.viewer.hold('GET /api/notes/history', { times: 1 });
   await page.press('Undo it');
-  await page.viewer.release('POST /api/notes');
+  await page.viewer.release('GET /api/notes/history');
 
   assert.deepEqual([removed, steps()], [['Removed', 'Freeze on Friday'], ['Put back', 'Freeze on Friday', 'Removed', 'Freeze on Friday']]);
   assert.deepEqual(desk(page).notes.toSorted(), ['Ask Ben about the clock', 'Freeze on Friday']);
