@@ -263,7 +263,14 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   });
   const meetings = meetingFile ? meetingStore(meetingFile) : undefined;
   /** @type {Deps} */
-  const deps = { meetings, index, allowedHosts, allowedOrigins, pollMs, composer, bookmarks, checks, later, desks, pins, seen, kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, transcripts, feeds, palette, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage, agyUsage, power, codexModels, agyModels, phrases, agyCompact, sessionStatus, isRunning, editor, fileManager, commands, vscode, languageServers, instance, fileIcons, folderDates, browse: createBrowse(browse, { home: homedir(), maxEntries: maxFolderEntries, dates: folderDates }), sentPrompts, promptCuts };
+  const deps = {
+    meetings, index, allowedHosts, allowedOrigins, pollMs, composer, bookmarks, checks, later, desks, pins, seen,
+    kept, diagnostics, codexInUse, uploads, promptFiles, about, build, pageModules, feedEntries, transcripts, feeds,
+    palette, herdrView, terminals, usage, system, processes, tabMemory, chatgptUsage, agyUsage, power, codexModels,
+    agyModels, phrases, agyCompact, sessionStatus, isRunning, editor, fileManager, commands, vscode, languageServers,
+    instance, fileIcons, folderDates, sentPrompts, promptCuts,
+    browse: createBrowse(browse, { home: homedir(), maxEntries: maxFolderEntries, dates: folderDates }),
+  };
   const server = http.createServer((request, response) => {
     handle(deps, request, response).catch((error) => {
       console.error(`${request.method} ${request.url} failed`, error);
@@ -316,9 +323,62 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
  * @typedef {ReturnType<typeof import('./sessions.js').createSessionIndex>} SessionIndex — the agents' sessions (sessions.js)
  * @typedef {import('./transcripts.js').Transcripts} Transcripts
  * @typedef {ReturnType<typeof createCutWatch<import('./transcripts.js').Mark>>} PromptCuts
- * @typedef {{ meetings: import('./meeting-store.js').MeetingStore | undefined, index: SessionIndex, allowedHosts: ReadonlySet<string>, allowedOrigins: ReadonlySet<string>, pollMs: number, composer: Composer, bookmarks: ViewerState['bookmarks'], checks: ViewerState['checks'], later: ViewerState['later'], desks: import('./desks.js').Desks, pins: ViewerState['pins'], uploads: Uploads, promptFiles: PromptFiles, about: About, build: string, pageModules: readonly string[], feedEntries: string, transcripts: Transcripts, feeds: ReturnType<typeof createFeedPages>, palette: import('../public/model/palettes.js').Palette, herdrView: HerdrView, terminals: Terminals, usage: ReadUsage, system: SystemUsage, processes: Processes, tabMemory: import('./tab-memory.js').ReadTabMemory, chatgptUsage: ReadUsage, agyUsage: ReadUsage, power: Power | undefined, codexModels: ReadCodexModels, agyModels: ReadAgyModels, phrases: Phrases, agyCompact: AgyCompact, sessionStatus: ReadSessionStatus, isRunning: IsRunning, editor: OpenEditor | undefined, fileManager: OpenFileManager, commands: SessionCommands, vscode: import('./vscode.js').VsCode | undefined, languageServers: import('./language-servers.js').LanguageServers | undefined, instance: string, fileIcons: ReturnType<typeof createFileIcons>, folderDates: import('./project.js').FolderDates, browse: import('./browse.js').Browse, seen: ViewerState['seen'], kept: ViewerState['kept'], diagnostics: Diagnostics, codexInUse: () => Promise<boolean>, sentPrompts: import('./sent-prompts.js').SentPrompts, promptCuts: PromptCuts }} Deps
- *   instance: this run of the viewer, told apart from any other — see /api/machine; vscode: VS Code's web server
- *   behind /vscode/, none when the viewer runs none; languageServers: what looks names in files up as an editor does
+ *
+ * What the handlers work with: what the server was given (startServer), and what it made as it started.
+ * @typedef {object} Deps
+ * @property {import('./meeting-store.js').MeetingStore | undefined} meetings
+ * @property {Pick<SessionIndex, 'list' | 'info' | 'changes' | 'codexUsage'>} index The handlers look no files up, so its
+ *   lookup of them is left out. What is in a transcript, they ask of `transcripts`.
+ * @property {ReadonlySet<string>} allowedHosts
+ * @property {ReadonlySet<string>} allowedOrigins
+ * @property {number} pollMs
+ * @property {Composer} composer
+ * @property {ViewerState['bookmarks']} bookmarks
+ * @property {ViewerState['checks']} checks
+ * @property {ViewerState['later']} later
+ * @property {import('./desks.js').Desks} desks
+ * @property {ViewerState['pins']} pins
+ * @property {Uploads} uploads
+ * @property {PromptFiles} promptFiles
+ * @property {About} about
+ * @property {string} build
+ * @property {readonly string[]} pageModules
+ * @property {string} feedEntries
+ * @property {Transcripts} transcripts
+ * @property {ReturnType<typeof createFeedPages>} feeds
+ * @property {import('../public/model/palettes.js').Palette} palette
+ * @property {HerdrView} herdrView
+ * @property {Terminals} terminals
+ * @property {ReadUsage} usage
+ * @property {SystemUsage} system
+ * @property {Processes} processes
+ * @property {import('./tab-memory.js').ReadTabMemory} tabMemory
+ * @property {ReadUsage} chatgptUsage
+ * @property {ReadUsage} agyUsage
+ * @property {Power | undefined} power
+ * @property {ReadCodexModels} codexModels
+ * @property {ReadAgyModels} agyModels
+ * @property {Phrases} phrases
+ * @property {AgyCompact} agyCompact
+ * @property {ReadSessionStatus} sessionStatus
+ * @property {IsRunning} isRunning
+ * @property {OpenEditor | undefined} editor
+ * @property {OpenFileManager} fileManager
+ * @property {SessionCommands} commands
+ * @property {import('./vscode.js').VsCode | undefined} vscode VS Code's web server behind /vscode/, if there is one.
+ * @property {import('./language-servers.js').LanguageServers | undefined} languageServers They look names in files up, as an
+ *   editor does.
+ * @property {string} instance It tells this run of the viewer from any other (/api/machine).
+ * @property {ReturnType<typeof createFileIcons>} fileIcons
+ * @property {import('./project.js').FolderDates} folderDates
+ * @property {import('./browse.js').Browse} browse It opens files and folders by their paths, in the folders given for it.
+ * @property {ViewerState['seen']} seen
+ * @property {ViewerState['kept']} kept
+ * @property {Diagnostics} diagnostics
+ * @property {() => Promise<boolean>} codexInUse
+ * @property {import('./sent-prompts.js').SentPrompts} sentPrompts
+ * @property {PromptCuts} promptCuts
+ *
  * @typedef {Pick<ReturnType<typeof import('./herdr-view.js').createHerdrView>, 'forkedFrom' | 'workspacesOf' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'groupWorkspace' | 'renameGroup' | 'moveGroup' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} HerdrView
  * @typedef {Pick<ReturnType<typeof import('./terminal.js').createTerminals>, 'stream' | 'type'>} Terminals
  * @typedef {ReturnType<typeof import('./uploads.js').createUploads>} Uploads
