@@ -80,6 +80,57 @@ test('listFolder_Should_DateFolderByFilesGitSees_NotIgnoredOnes', async () => {
   assert.deepEqual(listed.ok && listed.entries.map((entry) => entry.name), ['docs', 'src', 'build', '.gitignore']);
 });
 
+// A folder of projects, in no repository itself, dates each repository in it as the repository does: by the files git sees
+// there. The dates found for all of them are the ones each goes by next
+test('A folder of repositories is dated by the files git sees in each, and so is each of them after', async () => {
+  const root = await project({ 'shop/.gitignore': 'data/\n', 'shop/src/a.ts': '', 'shop/docs/x.md': '', 'shop/data/new.csv': '', 'web/b.ts': '', 'notes/c.md': '' });
+  execFileSync('git', ['init', '-q'], { cwd: join(root, 'shop') });
+  for (const [path, when] of /** @type {const} */ ([
+    ['shop/.gitignore', '2026-01-01'],
+    ['shop/src/a.ts', '2026-02-01'],
+    ['shop/docs/x.md', '2026-03-01'],
+    ['shop/data/new.csv', '2026-09-01'],
+    ['web/b.ts', '2026-04-01'],
+    ['notes/c.md', '2026-05-01'],
+    ['shop/data', '2025-01-01'],
+  ])) await utimes(join(root, path), new Date(when), new Date(when));
+  const dates = createFolderDates({ now: () => Date.now(), keptMs: 60_000, forgetMs: 60_000, maxFiles: 1000 });
+  /** @param {string} folder */
+  const byDate = async (folder) => {
+    const listed = await listFolder(folder, { ...limits, order: 'modified', dates });
+    return listed.ok && listed.entries.map((entry) => entry.name);
+  };
+
+  assert.deepEqual([await byDate(root), await byDate(join(root, 'shop'))], [['notes', 'web', 'shop'], ['docs', 'src', 'data', '.gitignore']]);
+});
+
+// A folder holding very many files in one of its folders still dates the others: the files nearest the top are looked at
+// first. What was not looked at whole is no word on a folder under it: that is looked through itself
+test('Of more files than are looked at, those nearest the top date a folder; a folder under it has a look of its own', async () => {
+  const deep = Object.fromEntries(Array.from({ length: 20 }, (_, at) => [`archive/2020/${at}.log`, '']));
+  const root = await project({ ...deep, 'shop/x/a.ts': '', 'shop/y/src/b.ts': '', 'web/c.ts': '' });
+  for (const [path, when] of /** @type {const} */ ([
+    ['shop/x/a.ts', '2026-02-01'],
+    ['shop/y/src/b.ts', '2026-03-01'],
+    ['web/c.ts', '2026-04-01'],
+    ...Object.keys(deep).map((path) => /** @type {const} */ ([path, '2026-01-01'])),
+    // the folders' own dates tell nothing
+    ['archive', '2020-01-01'],
+    ['shop', '2020-01-01'],
+    ['shop/x', '2020-01-02'],
+    ['shop/y', '2020-01-01'],
+    ['web', '2020-01-01'],
+  ])) await utimes(join(root, path), new Date(when), new Date(when));
+  const dates = createFolderDates({ now: () => Date.now(), keptMs: 60_000, forgetMs: 60_000, maxFiles: 4 });
+  /** @param {string} folder */
+  const byDate = async (folder) => {
+    const listed = await listFolder(folder, { ...limits, order: 'modified', dates });
+    return listed.ok && listed.entries.map((entry) => entry.name);
+  };
+
+  assert.deepEqual({ root: await byDate(root), shop: await byDate(join(root, 'shop')) }, { root: ['web', 'archive', 'shop'], shop: ['y', 'x'] });
+});
+
 /**
  * A repository whose folders are dated by their files: src's file older than docs', build's — ignored — the newest of
  * all; the folders themselves older still, all of one date.

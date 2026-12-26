@@ -36,8 +36,9 @@ import { icon } from './icons.js';
  *   download; saved: the name it is saved under
  * @typedef {{ kind: 'upload', name: string, existing: 'keep' | 'replace' } | { kind: 'skip' }} UploadAnswer — what to do
  *   with a file whose name is there already
- * @typedef {{ root: string, listFolder: (path: string, order: FolderOrder) => Promise<FolderListing | undefined>, search: (query: SearchQuery) => Promise<SearchFound | undefined>, lookUp: (asked: NameAsked) => Promise<NameFound | undefined>, openFile: (target: FileTarget) => void, iconOf: import('./file-icons.js').IconOf, transfer: Transfer, order: { value: () => FolderOrder, choose: (order: FolderOrder) => void } }} ProjectSource
- *   — root: the project's folder, the session's; lookUp: a name in a file's code, in its project; openFile: a file into the panel, at a line or not; iconOf: a file's or
+ * @typedef {{ root: string, key?: string, listFolder: (path: string, order: FolderOrder) => Promise<FolderListing | undefined>, search: (query: SearchQuery) => Promise<SearchFound | undefined>, lookUp: (asked: NameAsked) => Promise<NameFound | undefined>, openFile: (target: FileTarget) => void, iconOf: import('./file-icons.js').IconOf, transfer: Transfer, order: { value: () => FolderOrder, choose: (order: FolderOrder) => void } }} ProjectSource
+ *   — root: the project's folder, the session's; key: how its files are listed, when otherwise than any folder's are —
+ *   those of a folder opened by its path (browse.js); lookUp: a name in a file's code, in its project; openFile: a file into the panel, at a line or not; iconOf: a file's or
  *   folder's icon; transfer: its files downloaded and uploaded; order: how the tree is listed, as the page keeps it
  */
 
@@ -46,6 +47,8 @@ const refusals = {
   'not-absolute': 'The folder is not an absolute path.',
   'not-found': 'The folder is not there: deleted, or renamed.',
   'not-a-folder': 'This is a file, not a folder.',
+  outside: 'The folder is not in those the viewer opens by their path.',
+  'no-access': 'The viewer may not read the folder.',
   'bad-pattern': 'The pattern is not one git can read.',
   'no-git': "git is not installed on the viewer's computer: there is no search.",
 };
@@ -58,6 +61,8 @@ const uploadRefusals = { 'too-large': 'too big', 'bad-name': 'a name no folder c
 
 /** A search waits this long after the last key, so a word typed is searched once. */
 const typingMs = 350;
+/** A folder read for longer than this says so in its place: one of very many files is long in dating. */
+const slowReadMs = 400;
 /** How many levels under a folder opened — the project's, as the tree opens — are read ahead, so they open at once. */
 const aheadLevels = 2;
 /** How many folders are read ahead at most each time: a folder of very many is not read through. */
@@ -497,7 +502,11 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
       // a search asked while the tree is read is not done twice
       const searching = field.value !== '';
       if (listings.has(root)) drawTree();
+      const slow = setTimeout(() => {
+        if (!listings.has(root)) tree.replaceChildren(h('li', { className: 'project-note', text: 'Reading the folder…' }));
+      }, slowReadMs);
       await readAgain([root, ...open]);
+      clearTimeout(slow);
       drawTree();
       if (searching) await runSearch();
       await readAhead(root);
