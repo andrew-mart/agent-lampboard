@@ -1533,7 +1533,22 @@ function createPage() {
         return { workspace: place.workspace, tab: place.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined, runningNow: runningNow === undefined ? undefined : { id: runningNow.id, title: info?.title ?? 'a new conversation', agent: info?.agent ?? 'claude' } };
       },
     });
-    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: (signal) => fetchBranch(opened, signal), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [labelled(vscode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])], chips: sides.chips, details: [restart.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } }, overlays);
+    const header = createSessionHeader({
+      sessionId: id,
+      agent,
+      place: sessionPlace(id),
+      currentBranch: (signal) => fetchBranch(opened, signal),
+      tables,
+      leading: drawerButton('sessions', 'menu', 'Sessions'),
+      navigation,
+      folds,
+      tools: settings.buttons(),
+      rare: rareTools(),
+      rareOpeners: [labelled(vscode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])],
+      chips: sides.chips,
+      details: [restart.row, system.row],
+      modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel },
+    }, overlays);
     headerRef = header;
     const tasks = createTasksView({
       // the same list again comes back with nothing in it

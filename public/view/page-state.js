@@ -117,7 +117,9 @@ const from = (names, find) => ({ names, find });
 const following = [
   from(['layout'], ({ layout }) => ({ isHerdrThere: layout.herdr })),
   from(['isHerdrThere', 'listChosen'], ({ isHerdrThere, listChosen }) => ({ mode: isHerdrThere ? listChosen : 'sessions' })),
-  from(['mode', 'layout', 'groupsChosen'], ({ mode, layout, groupsChosen }) => ({ groups: mode === 'herdr' ? groupsShownNow(groupsChosen, layout) : everyGroup })),
+  from(['mode', 'layout', 'groupsChosen'], ({ mode, layout, groupsChosen }) => ({
+    groups: mode === 'herdr' ? groupsShownNow(groupsChosen, layout) : everyGroup,
+  })),
   from(['layout', 'kept', 'calls', 'groups', 'folder'], ({ layout, kept, calls, groups, folder }) => {
     // the lamps of a tab turned off are out whatever else lights them
     const lamps = withTabLampsOff(onCalls(keptLit(layout, kept), calls));
@@ -129,13 +131,16 @@ const following = [
   })),
   // a search typed starts from the first rows again
   from(['search', 'rowsAtOnce'], ({ rowsAtOnce }) => ({ rowsAtMost: rowsAtOnce })),
-  from(['mode', 'sessions', 'visibility', 'search', 'workspaces', 'byWorkspace', 'rowsAtMost'], ({ mode, sessions, visibility, search, workspaces, byWorkspace, rowsAtMost }) => {
-    if (mode === 'herdr') return { listing: undefined };
-    const found = listedSessions(sessions, { ...visibility, search, workspaces: workspaces.of });
-    const isGrouped = byWorkspace && workspaces.herdr;
-    const groups = isGrouped ? groupedSessions(found, workspaces.of) : [{ workspace: undefined, sessions: found }];
-    return { listing: { ...rowsToDraw(groups, { limit: rowsAtMost, isGrouped }), isGrouped } };
-  }),
+  from(
+    ['mode', 'sessions', 'visibility', 'search', 'workspaces', 'byWorkspace', 'rowsAtMost'],
+    ({ mode, sessions, visibility, search, workspaces, byWorkspace, rowsAtMost }) => {
+      if (mode === 'herdr') return { listing: undefined };
+      const found = listedSessions(sessions, { ...visibility, search, workspaces: workspaces.of });
+      const isGrouped = byWorkspace && workspaces.herdr;
+      const groups = isGrouped ? groupedSessions(found, workspaces.of) : [{ workspace: undefined, sessions: found }];
+      return { listing: { ...rowsToDraw(groups, { limit: rowsAtMost, isGrouped }), isGrouped } };
+    },
+  ),
   from(['sessions', 'visibility'], ({ sessions, visibility }) => ({ latest: latestSession(sessions, visibility) })),
   from(['isInReach', 'saved'], ({ isInReach, saved }) => ({ copies: isInReach ? undefined : saved })),
 ];

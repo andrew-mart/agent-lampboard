@@ -22,6 +22,44 @@ import { icon } from './icons.js';
  */
 
 /**
+ * What the header of a session and that of a terminal are both made of.
+ * @typedef {object} HeaderParts
+ * @property {(signal: AbortSignal) => Promise<string | undefined>} currentBranch — the branch checked out in the folder now: a
+ *   session's transcript keeps the one it saw first
+ * @property {HTMLElement} leading — before the title: the button of the session list's drawer
+ * @property {readonly HTMLElement[]} navigation — buttons that always stay in view
+ * @property {readonly HTMLElement[]} folds — those of them used less on a narrow screen: there they fold into the view menu, as
+ *   its first group, for the title to have room, and come back to their places on a wide one
+ * @property {readonly HTMLElement[]} tools — the view settings, folded into a menu on a narrow screen
+ * @property {readonly HTMLElement[]} rare — view settings used rarely: in the menu, its last group, on a wide screen too
+ * @property {readonly HTMLElement[]} rareOpeners — buttons used rarely that open something elsewhere, VS Code: first in that
+ *   group, the menu put away once one is pressed
+ * @property {readonly HTMLElement[]} details — rows of the page's own at the end of the details, each a dt and its dd in one
+ *   element, the same ones as the details are drawn anew
+ */
+
+/**
+ * @typedef {object} OfSession
+ * @property {string} sessionId — the agent's id of it, as its transcript is named
+ * @property {import('../model/composer.js').Agent} agent — whose session it is
+ * @property {SessionPlace | undefined} place
+ * @property {SessionTables} tables — how it shows its tables, chosen in the details
+ * @property {readonly HTMLElement[]} [chips] - the page's own among the facts, first: in view on a phone too
+ * @property {{ trigger: HTMLButtonElement, panel: HTMLElement }} [modelControl] - the model and its effort to choose from, in
+ *   place of the chip that only names the model, while it is active
+ */
+
+/**
+ * @typedef {object} OfPane
+ * @property {string} paneId
+ * @property {string} title
+ * @property {string | undefined} folder
+ * @property {import('../model/herdr.js').AgentStatus} status
+ * @property {HTMLElement} going — what the page offers to go on with in the tab — Continue (continue-button.js) — in the line
+ *   of the facts, after them
+ */
+
+/**
  * The session's status as an icon; the words are in its tooltip.
  * @type {Readonly<Record<SessionStatus, { label: string, glyph: () => HTMLElement }>>}
  */
@@ -41,7 +79,7 @@ const branchRefreshMs = 60_000;
 /**
  * Shared frame for a session's and a terminal pane's header: title, facts toggle, collapsible details, status badge,
  * navigation groups that fold into the view menu on narrow screens, rare tools behind ⋯, and periodic branch polling.
- * @param {{ className: string, detailsTitle: string, currentBranch: (signal: AbortSignal) => Promise<string | undefined>, onBranch: (branch: string | undefined) => void, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[] }} parts
+ * @param {Omit<HeaderParts, 'details'> & { className: string, detailsTitle: string, onBranch: (branch: string | undefined) => void }} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
 function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, leading, navigation, folds, tools, rare, rareOpeners }, overlays) {
@@ -136,18 +174,7 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
 }
 
 /**
- * @param {{ sessionId: string, agent: import('../model/composer.js').Agent, place: SessionPlace | undefined, currentBranch: (signal: AbortSignal) => Promise<string | undefined>, tables: SessionTables, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], chips?: readonly HTMLElement[], details: readonly HTMLElement[], modelControl?: { trigger: HTMLButtonElement, panel: HTMLElement } }} parts
- *   sessionId — the agent's id of the session, as its transcript is named; agent — whose session it is;
- *   currentBranch — the branch checked out in the session's folder now (the transcript keeps the one it saw first);
- *   tables — how this session shows its tables, chosen in the details;
- *   leading — before the title (the session list's drawer button); navigation — buttons that always stay in view;
- *   folds — those of navigation's buttons used less on a narrow screen: there they fold into the view menu, as its first
- *   group, for the title to have room, and come back to their places on a wide one; tools — the view settings, folded
- *   into a menu on a narrow screen; rare — view settings used rarely: in the menu, its last group, even on a wide
- *   screen; rareOpeners — buttons used rarely that open something elsewhere, VS Code: first in that group, the menu put
- *   away once one is pressed; chips — the page's own among the facts, first: in view on a phone too; details — rows of the page's own at the end of the details, each a dt and its dd in one element, the same
- *   ones as the details are drawn anew; modelControl — interactive model & effort trigger and popover (agy or Codex), replacing
- *   the read-only model chip while active
+ * @param {HeaderParts & OfSession} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
 export function createSessionHeader({ sessionId, agent, place, currentBranch, tables, leading, navigation, folds, tools, rare, rareOpeners, chips = [], details: ownRows, modelControl }, overlays) {
@@ -216,9 +243,7 @@ export function createSessionHeader({ sessionId, agent, place, currentBranch, ta
 /**
  * The header over a herdr pane's terminal: the pane's name, its folder and git branch — opening into details with the
  * full values and the rows the page adds — and the same action buttons and view menu as a session's header.
- * @param {{ paneId: string, title: string, folder: string | undefined, status: import('../model/herdr.js').AgentStatus, currentBranch: (signal: AbortSignal) => Promise<string | undefined>, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], details: readonly HTMLElement[], going: HTMLElement }} parts
- *   — going: what the page offers to go on with in the tab — Continue (continue-button.js) — in the line of the facts,
- *   after them
+ * @param {HeaderParts & OfPane} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
 export function createPaneHeader({ paneId, title: initialTitle, folder: initialFolder, status: initialStatus, currentBranch, leading, navigation, folds, tools, rare, rareOpeners, details: ownRows, going }, overlays) {

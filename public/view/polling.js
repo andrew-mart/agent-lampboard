@@ -7,7 +7,16 @@
 import { answerMs } from './ask-viewer.js';
 
 /**
- * @typedef {{ document: { visibilityState: DocumentVisibilityState, addEventListener: (type: 'visibilitychange', listener: () => void) => void, removeEventListener: (type: 'visibilitychange', listener: () => void) => void }, setTimeout: (run: () => void, ms: number) => number, clearTimeout: (id: number) => void }} PollingPage
+ * The window a poll is of, as much of it as it needs.
+ * @typedef {{
+ *   document: {
+ *     visibilityState: DocumentVisibilityState,
+ *     addEventListener: (type: 'visibilitychange', listener: () => void) => void,
+ *     removeEventListener: (type: 'visibilitychange', listener: () => void) => void,
+ *   },
+ *   setTimeout: (run: () => void, ms: number) => number,
+ *   clearTimeout: (id: number) => void,
+ * }} PollingPage
  */
 
 /**

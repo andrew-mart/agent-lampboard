@@ -30,9 +30,14 @@ const groupWords = {
  */
 
 /**
- * @param {{ readEndings: () => Promise<ReadonlyMap<string, import('../model/open-tabs.js').Ending> | undefined>, readMemory: () => Promise<TabMemory | undefined>, now: () => number, rowOf: (tab: OpenTab) => HTMLElement, open: (target: string) => void }} source
- *   — readEndings, readMemory: asked each time the summary opens, none when the viewer does not tell; rowOf: a tab as the
- *   sidebar draws it; open: goes to a page address
+ * @param {{
+ *   readEndings: () => Promise<ReadonlyMap<string, import('../model/open-tabs.js').Ending> | undefined>,
+ *   readMemory: () => Promise<TabMemory | undefined>,
+ *   now: () => number,
+ *   rowOf: (tab: OpenTab) => HTMLElement,
+ *   open: (target: string) => void,
+ * }} source — readEndings, readMemory: asked each time the summary opens, none when the viewer does not tell; rowOf: a tab as
+ *   the sidebar draws it; open: goes to a page address
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ button: HTMLButtonElement, element: HTMLElement, show: (now: TabsNow) => void }} — button: for the sidebar's
  *   head; element: for the page's body; show: what it is of now, drawn again while it is open

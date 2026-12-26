@@ -39,9 +39,12 @@ const namedRunning = 3;
 const notKept = 'The output is no longer kept: Claude Code clears it after a while.';
 
 /**
- * @param {{ askForTasks: () => Promise<unknown>, askForOutput: (task: string, from: number | undefined) => Promise<unknown>, openSubagent: (toolUseId: string, holder: HTMLElement, signal: AbortSignal) => void }} deps —
- *   askForTasks, askForOutput: what the viewer replies, none if it did not answer; from: where a task's output was read to
- *   last; openSubagent: a subagent's live transcript into the holder, followed until the signal
+ * @param {{
+ *   askForTasks: () => Promise<unknown>,
+ *   askForOutput: (task: string, from: number | undefined) => Promise<unknown>,
+ *   openSubagent: (toolUseId: string, holder: HTMLElement, signal: AbortSignal) => void,
+ * }} deps — askForTasks, askForOutput: what the viewer replies, none if it did not answer; from: where a task's output was read
+ *   to last; openSubagent: a subagent's live transcript into the holder, followed until the signal
  */
 export function createTasksView({ askForTasks, askForOutput, openSubagent }) {
   const summary = h('span', { className: 'tasks-summary' });
