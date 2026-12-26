@@ -1627,6 +1627,19 @@ test('restart_Should_ResumeSessionInLauncherAsked_AndKeepItThere_BeforeAndAfterI
   ]);
 });
 
+// Claude Code through GPT is started by a command of its own. A viewer given none cannot start a session there: asked to
+// restart one through GPT — by a page opened before, or as the session ran — it leaves the session running
+test('restart_Should_LeaveSessionRunning_When_ViewerCannotStartItThroughGpt', async () => {
+  const herdr = tabsHerdr({ panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', agent: 'claude', pid: 101 }] });
+  /** @type {number[]} */
+  const ended = [];
+  const view = viewOf({ herdr: herdr.run, records: [runningRecord], claudeCommand: 'claude-normal', claudeModelOf: async () => ({ model: 'gpt-6-sol', at: 1 }), restart: { env: [], shell: 'posix', endProcess: async (pid) => (ended.push(pid), true) } });
+
+  const outcomes = [await view.restart(running, 'none', 'claude-gpt'), await view.restart(running, 'none', 'as-it-ran')];
+
+  assert.deepEqual({ outcomes, ended, typed: herdr.changes }, { outcomes: [{ ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [], typed: [] });
+});
+
 // A tab with nothing running in it — its shell at its prompt, as herdr brings tabs back after a restart of the computer
 // — goes on with the conversation that ran last in it: Claude Code resumes it there — through GPT when it ran so —
 // or Codex; a tab the history does not know goes on with its folder's latest Claude Code conversation, as

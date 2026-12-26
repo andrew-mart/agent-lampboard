@@ -321,6 +321,15 @@ export function createHerdrView({
   };
 
   /**
+   * Whether a Claude Code session ran through GPT: as its launch or its last answer tells — neither telling, as the
+   * history does.
+   * @param {string} session
+   * @param {import('./claude-model.js').LastAnswer | undefined} answer
+   * @returns {Promise<boolean>}
+   */
+  const ranThroughGpt = async (session, answer) => throughGptNow(answer, launches.get(session)) ?? (await state.history.all())[session]?.claudeGpt === true;
+
+  /**
    * Claude Code, Codex or Antigravity CLI in a new tab's shell: its command typed once the shell shows its prompt — what is typed before
    * it may be lost. Claude Code or Antigravity CLI asked whether to trust the folder the user chose for it is answered
    * yes, out of the reply's way.
@@ -336,10 +345,7 @@ export function createHerdrView({
     const claude = agent === 'claude' || agent === 'claude-gpt';
     const answer = claude && goOn !== undefined ? await claudeModelOf(goOn.session) : undefined;
     const gptModel = answer !== undefined && isGptModel(answer.model) ? answer.model : undefined;
-    // the session it goes on with ran through GPT as its launch or its answer tells — neither telling, as the history does
-    const told = goOn === undefined ? undefined : throughGptNow(answer, launches.get(goOn.session));
-    const ranThroughGpt = told === undefined ? goOn !== undefined && (await state.history.all())[goOn.session]?.claudeGpt === true : told;
-    const gpt = agent === 'claude-gpt' || (agent === 'claude' && launcher === 'as-it-ran' && ranThroughGpt);
+    const gpt = agent === 'claude-gpt' || (agent === 'claude' && launcher === 'as-it-ran' && goOn !== undefined && (await ranThroughGpt(goOn.session, answer)));
     const startCommand = agent === 'codex' ? codexCommand : agent === 'agy' ? agyCommand : gpt ? claudeGptCommand : claudeCommand;
     if (startCommand === undefined) return false;
     for (let look = 0; look < shellLooks; look++) {
@@ -779,6 +785,9 @@ export function createHerdrView({
       }
       const record = latestRecords(await readRecords()).get(sessionId);
       if (record === undefined) return { ok: false, error: 'failed' };
+      // a session the viewer has no command to start again stays as it is
+      const gpt = launcher === 'claude-gpt' || (launcher === 'as-it-ran' && (await ranThroughGpt(sessionId, await claudeModelOf(sessionId))));
+      if (gpt && claudeGptCommand === undefined) return { ok: false, error: 'failed' };
       if (!(await restart.endProcess(record.pid))) return { ok: false, error: 'failed' };
       latest = undefined;
       // the shell is back once Claude Code is gone: what is typed meanwhile waits for it
