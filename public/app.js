@@ -16,6 +16,7 @@ import { createVoiceDock } from './view/voice.js';
 import { createComposer } from './view/composer-view.js';
 import { createAsideStore } from './view/aside-store.js';
 import { foldUsageMeters } from './view/usage-folds.js';
+import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
 import { createAttachmentStore } from './view/attachment-store.js';
 import { continueOffer, createContinueButton } from './view/continue-button.js';
 import { createSendingStore } from './view/sending-store.js';
@@ -63,6 +64,7 @@ import { rewindMessage } from './model/rewind.js';
 import { createOutline } from './view/outline-view.js';
 import { createNotesStore } from './view/notes-store.js';
 import { createPinsStore } from './view/pins-store.js';
+import { createViewerStore } from './view/viewer-store.js';
 import { createPinsView } from './view/pins-view.js';
 import { pathOffers, pathTyped, scopesOf } from './model/pins.js';
 import { createNotesView } from './view/notes-view.js';
@@ -70,7 +72,7 @@ import { createDeskView } from './view/desk-view.js';
 import { browserLocks, browserStorage, createOutbox, waitingSessions } from './view/outbox.js';
 import { askerNames, parseArchiveReply, parseOutcome } from './model/composer.js';
 import { sideButtons } from './view/side-buttons.js';
-import { parseDeskChanged, parseDeskState } from './model/desks.js';
+import { deskRefusalOf, parseDeskState } from './model/desks.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
 import { createNotePanel } from './view/note-panel.js';
@@ -178,11 +180,7 @@ const standalone = homeScreenApp || matchMedia('(display-mode: standalone)').mat
 const feedHub = createFeedHub({
   page: [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => byte.toString(16).padStart(2, '0')).join(''),
   connect: (url) => new EventSource(url),
-  post: async (path, body) => {
-    const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify(body) }).catch(() => undefined);
-    return response?.ok === true;
-  },
-  retryMs: 2000,
+  post: async (path, body) => refusalIn(await tellViewer(path, body)) === undefined,
   ...(standalone ? { foreground: { session: () => page.openId(), timeoutMs: 1500 } } : {}),
   onBackInSight: (resume, hide) => {
     const visibility = () => {
@@ -273,7 +271,7 @@ document.addEventListener('click', (event) => {
 /** What keeps this device's page slow, measured here while turned on behind ⋯, sent to the viewer to write down. */
 const diagnostics = createDiagnostics({
   everyMs: 15_000,
-  send: (report) => void fetch('/api/diagnostics', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify(report), keepalive: true }).catch(() => undefined),
+  send: (report) => void tellViewer('/api/diagnostics', report, { keepalive: true }),
 });
 diagnostics.turn(settings.get('diagnostics') === 'on');
 document.addEventListener(diagnosticsEvent, () => diagnostics.turn(settings.get('diagnostics') === 'on'));
@@ -287,9 +285,7 @@ const seenAnswers = createSeenStore(storageOrNone());
  * What the viewer says of itself: whether it has an editor, whether it runs VS Code in the browser, how its computer
  * parts a path — asked before the page is made, which waits for it.
  */
-const machine = fetch('/api/machine')
-  .then((response) => (response.ok ? response.json() : undefined))
-  .then(parseMachine, () => undefined);
+const machine = askViewer('/api/machine').then(parseMachine);
 /** The sessions and terminals opened lately, the latest first, as the browser keeps them for Ctrl+Tab — read as the page is made. */
 const recentTabsKey = 'viewer.recentTabs';
 /** How long after a session is shown on a phone the feeds of the tabs beside it are put together, for a swipe. */
@@ -448,6 +444,7 @@ const workspacesPoll = pollWhileShown(window, { ask: () => page.refreshWorkspace
 // herdr's layout comes with the answers seen and kept: told any of them changed, the three are asked for
 const herdrPoll = pollWhileShown(window, { ask: () => page.refreshHerdr(), everyMs: toldEveryMs, first: 'now' });
 feedHub.onChanged((topics) => {
+  if (topics === 'all') window.dispatchEvent(new Event(viewerBackEvent));
   // out of sight — a tab behind others — the page asks no more, but for the chime: herdr's agents are asked for as they
   // change, while it is on
   const herdrChanged = topics === 'all' || topics.includes('herdr');
@@ -626,9 +623,7 @@ function createPage() {
   /** @type {Promise<Readonly<Record<string, readonly string[]>>> | undefined} */
   let lucideWords;
   const lucideTags = () => {
-    lucideWords ??= fetch(new URL('vendor/lucide/tags.json', document.baseURI).href)
-      .then((reply) => (reply.ok ? reply.json() : {}))
-      .then(parseLucideTags);
+    lucideWords ??= askViewer(new URL('vendor/lucide/tags.json', document.baseURI).href).then(parseLucideTags);
     return lucideWords;
   };
   /** How the viewer's computer parts a path, once it has said: until then, with forward slashes. */
@@ -696,14 +691,12 @@ function createPage() {
     },
     groupsShown: { value: groupsShown, choose: showGroups },
   });
-  /** What the viewer replies at an address: none when it does not, or refuses. @param {string} address @returns {Promise<unknown>} */
-  const replyOf = (address) => fetch(address).then((response) => (response.ok ? response.json() : undefined)).catch(() => undefined);
   const openTabs = createOpenTabs({
     layout: litLayout,
     sessions: () => new Map(sessions.map((session) => [session.id, session])),
     seen: () => seenAnswers.get(),
-    readEndings: async () => parseEndings(await replyOf('/api/tabs/endings')),
-    readMemory: async () => parseMemory(await replyOf('/api/tabs/memory')),
+    readEndings: async () => parseEndings(await askViewer('/api/tabs/endings')),
+    readMemory: async () => parseMemory(await askViewer('/api/tabs/memory')),
     now: () => Date.now(),
     // drawn as the session list draws its rows, its robots going on from where the list's are
     rowOf: (tab) => herdrSidebar.rowOf(tab, seenAnswers.get()),
@@ -1317,20 +1310,13 @@ function createPage() {
       openFeed: feedHub.open,
       // the skills a Codex answer may name by $ — $show — made buttons as its slash commands are, once the viewer tells
       // the session's (server/commands.js)
-      ...(agent === 'codex'
-        ? {
-            skills: fetch(`/api/commands?session=${encodeURIComponent(id)}`)
-              .then((response) => (response.ok ? response.json() : undefined))
-              .then(parseSkills, () => new Set()),
-          }
-        : {}),
+      ...(agent === 'codex' ? { skills: askViewer('/api/commands', { session: id }).then(parseSkills) } : {}),
       keeping: {
         load: () => offline.readFeed(id),
         save: (feed) => {
           void offline.saveFeed(id, feed).then(refreshMarks);
         },
         online: () => connection.online(),
-        onOnline: (listener) => connection.onOnline(listener),
       },
       listener: relay.listener,
     });
@@ -1377,10 +1363,7 @@ function createPage() {
     let headerRef;
     const modelPicker = createSessionModelPicker(id, {
       agent, loadAgy: fetchAgyModels,
-      loadCodex: async () => {
-        const response = await fetch('/api/codex/models');
-        return response.ok ? response.json() : undefined;
-      },
+      loadCodex: () => askViewer('/api/codex/models'),
       send: (command) => agent === 'claude' ? composer.openClaudeModels() : typeIntoSession(id, command),
       onActiveChange: () => headerRef?.refresh(),
       onOpen: () => headerRef?.closeDetails(),
@@ -1458,10 +1441,7 @@ function createPage() {
             const where = folder();
             return shown === undefined || where === undefined ? '' : noteFilePath(where, shown);
           },
-          create: async (path, content, replace) => {
-            const response = await fetch('/api/file/create', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ path, content, replace }) }).catch(() => undefined);
-            return parseFileCreated(await response?.json().catch(() => undefined));
-          },
+          create: async (path, content, replace) => parseFileCreated(await tellViewer('/api/file/create', { path, content, replace })),
         },
         engine: notesEngine,
         note: () => notesNow.find((one) => one.id === noteId),
@@ -1472,12 +1452,8 @@ function createPage() {
         leave: () => filePanel.forgetDoc(`note:${noteId}`),
         // the note put on another desk around: gone from this one, the panel leaves it as the notes are read anew
         toDesk: {
-          others: () => deskNow.offered.filter((desk) => desk.path !== deskNow.current?.path),
-          move: async (path) => {
-            const response = await fetch('/api/notes/move', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ session: id, id: noteId, to: path }) }).catch(() => undefined);
-            if (response?.ok === true) notes.reload();
-            return response?.ok === true;
-          },
+          others: () => desk.now().offered.filter(({ path }) => path !== desk.now().current?.path),
+          move: (path) => notes.toDesk(noteId, path),
         },
         editorOf: noteEditorOf('panel'),
       });
@@ -1496,37 +1472,27 @@ function createPage() {
     // The session's desk, named over its notes (desks.js): another taken up, one made, the desk moved — its notes and
     // the files pinned on it read anew. Read as the session opens, as the window is come back to, and while there is
     // none, as a note or a file pinned makes one.
-    /** @type {import('./model/desks.js').DeskState} */
-    let deskNow = { current: undefined, offered: [] };
-    let deskRequest = 0;
+    const desk = createViewerStore({
+      address: '/api/desk',
+      session: id,
+      parse: parseDeskState,
+      /** @param {import('./model/desks.js').DeskChange} what */
+      body: (what) => what,
+    });
     const deskView = createDeskView({
       change: async (what) => {
-        const response = await fetch('/api/desk', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ session: id, ...what }) }).catch(() => undefined);
-        const changed = parseDeskChanged(response?.ok === true, await response?.json().catch(() => undefined));
-        if (changed.ok) {
-          deskRequest++;
-          deskNow = changed.desk;
-          notes.reload();
-          pins.reload();
-        }
-        return changed;
+        const outcome = await desk.change(what);
+        // whatever came of it: one the viewer did not answer may have been made all the same
+        notes.reload();
+        pins.reload();
+        return outcome.ok ? undefined : deskRefusalOf(outcome.error);
       },
       foldersOnDisk: pathsOnDisk,
     });
-    const readDesk = async () => {
-      const request = ++deskRequest;
-      const response = await fetch(`/api/desk?session=${id}`).catch(() => undefined);
-      if (response?.ok !== true) return;
-      const state = parseDeskState(await response.json().catch(() => undefined));
-      if (request !== deskRequest) return;
-      deskNow = state;
-      deskView.show(deskNow);
-    };
+    desk.onChange(deskView.show);
     const afterDeskWrite = () => {
-      if (deskNow.current === undefined) void readDesk();
+      if (desk.now().current === undefined) desk.reload();
     };
-    window.addEventListener('focus', readDesk);
-    void readDesk();
     const notesView = createNotesView({
       desk: { label: deskView.label, panel: deskView.panel },
       // a note written set apart, in the side panel, the cursor in it: unfolded, it shows in full here
@@ -1576,7 +1542,7 @@ function createPage() {
       // the path to pin starts at the desk's folder — before there is a desk, the session's — as the viewer's computer
       // writes paths
       startPath: () => {
-        const where = deskNow.current === undefined ? folder() : deskNow.current.folder;
+        const where = desk.now().current?.folder ?? folder();
         return where === undefined ? undefined : `${where.replace(/[\\/]+$/, '')}${pathSeparator}`;
       },
     });
@@ -1700,7 +1666,7 @@ function createPage() {
       tasks.dispose();
       unsubscribe();
       notes.dispose();
-      window.removeEventListener('focus', readDesk);
+      desk.dispose();
       document.removeEventListener(notesEditorEvent, remakeNoteEditors);
       pins.dispose();
       spy.dispose();
@@ -2013,7 +1979,7 @@ function createPage() {
       else next.set(id, count);
       keptPanes = next;
       this.renderHerdr();
-      void fetch('/api/kept', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ pane: id, count: count ?? null }) }).catch(() => undefined);
+      void tellViewer('/api/kept', { pane: id, count: count ?? null });
     },
     /** Ctrl+Q: the agent of what the page shows — a session, a terminal — kept lit to come back to, or let go out. */
     toggleKeptOpen() {
@@ -2317,8 +2283,8 @@ function drawerButton(name, iconName, label) {
  * @returns {Promise<boolean>} — whether the terminal took it
  */
 async function typeIntoSession(sessionId, text) {
-  const response = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ session: sessionId, text, images: [], phrase: false }) }).catch(() => undefined);
-  return response?.ok === true && parseOutcome(await response.json().catch(() => undefined))?.ok === true;
+  const outcome = parseOutcome(await tellViewer('/api/send', { session: sessionId, text, images: [], phrase: false }));
+  return outcome?.ok === true;
 }
 
 /**
@@ -2326,8 +2292,7 @@ async function typeIntoSession(sessionId, text) {
  * @returns {Promise<readonly import('./model/agy-models.js').AgyModel[]>}
  */
 async function fetchAgyModels() {
-  const response = await fetch('/api/agy/models').catch(() => undefined);
-  return response?.ok === true ? parseAgyModelsReply(await response.json().catch(() => undefined)) : [];
+  return parseAgyModelsReply(await askViewer('/api/agy/models'));
 }
 
 /**
@@ -2341,10 +2306,7 @@ function sendWaitingElsewhere(openId) {
     const outbox = createOutbox(sessionId, {
       storage: browserStorage,
       locks: browserLocks(),
-      send: async ({ id, text }) => {
-        const response = await fetch('/api/send', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ session: sessionId, text, images: [], id }) }).catch(() => undefined);
-        return response?.ok === true ? parseOutcome(await response.json().catch(() => undefined)) : undefined;
-      },
+      send: async ({ id, text }) => parseOutcome(await tellViewer('/api/send', { session: sessionId, text, images: [], id })),
       onChange: () => undefined,
     });
     void outbox.flush();
@@ -2352,13 +2314,11 @@ function sendWaitingElsewhere(openId) {
 }
 
 /**
- * Whether the viewer answers: told by the session list's polls, heard by the open session to reconnect.
+ * Whether the viewer answers: told by the session list's polls.
  * @param {(online: boolean) => void} onChange
  */
 function createConnection(onChange) {
   let online = true;
-  /** @type {Set<() => void>} */
-  const waiting = new Set();
   return {
     online: () => online,
     /** @param {boolean} next */
@@ -2366,15 +2326,6 @@ function createConnection(onChange) {
       if (next === online) return;
       online = next;
       onChange(online);
-      if (online) for (const listener of [...waiting]) listener();
-    },
-    /**
-     * @param {() => void} listener — called when the viewer answers again
-     * @returns {() => void} — stops listening
-     */
-    onOnline(listener) {
-      waiting.add(listener);
-      return () => waiting.delete(listener);
     },
   };
 }
@@ -2423,14 +2374,15 @@ async function refreshSystem() {
  * @param {import('./model/system-usage.js').Resource} by
  */
 async function readProcesses(by) {
-  const response = await fetch(`/api/system/processes?${new URLSearchParams({ by })}`).catch(() => undefined);
-  return parseSystemProcesses(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  return parseSystemProcesses(await askViewer('/api/system/processes', { by }));
 }
 
 /** How busy the viewer's computer is now; nothing while the viewer does not tell. */
 async function readSystem() {
-  const response = await fetch('/api/system').catch(() => undefined);
-  return parseSystemUsage(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  const answer = await askViewer('/api/system');
+  // asked for far more often than anything else, it is the first to hear that the viewer is back
+  feedHub.viewerAnswers(answer !== undefined);
+  return parseSystemUsage(answer);
 }
 
 async function refreshUsage() {
@@ -2450,8 +2402,7 @@ const usageAgents = /** @type {const} */ ({ claude: 'Claude', codex: 'ChatGPT / 
  * @returns {Promise<{ text: string, count: number }[]>}
  */
 async function readPhrases() {
-  const response = await fetch('/api/phrases').catch(() => undefined);
-  return response === undefined || !response.ok ? [] : parsePhrases(await response.json().catch(() => undefined));
+  return parsePhrases(await askViewer('/api/phrases'));
 }
 
 /**
@@ -2459,9 +2410,8 @@ async function readPhrases() {
  * @returns {Promise<import('./model/usage.js').Usage | undefined | 'unreachable'>}
  */
 async function readUsageAt(path) {
-  const response = await fetch(path).catch(() => undefined);
-  if (response === undefined || !response.ok) return 'unreachable';
-  return parseUsage(await response.json().catch(() => undefined));
+  const answer = await askViewer(path);
+  return answer === undefined ? 'unreachable' : parseUsage(answer);
 }
 
 /**
@@ -2536,9 +2486,8 @@ function openedQuery(opened) {
  * @returns {Promise<string | undefined>}
  */
 async function fetchBranch(opened) {
-  const response = await fetch(`/api/branch?${new URLSearchParams(openedQuery(opened))}`).catch(() => undefined);
-  const json = response?.ok ? await response.json().catch(() => undefined) : undefined;
-  return isRecord(json) ? text(json.branch) : undefined;
+  const answer = await askViewer('/api/branch', openedQuery(opened));
+  return isRecord(answer) ? text(answer.branch) : undefined;
 }
 
 /**
@@ -2586,7 +2535,7 @@ function fileManagerButton(folder) {
  * @param {{ folder: string } | { path: string }} target
  */
 async function openFileManager(target) {
-  await fetch('/api/folder/open', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify(target) }).catch(() => undefined);
+  await tellViewer('/api/folder/open', target);
 }
 
 /**
@@ -2609,9 +2558,7 @@ function openWebVsCode(target) {
  * @returns {Promise<boolean>} — whether it started
  */
 async function openDesktopVsCode(target) {
-  const response = await fetch('/api/vscode/desktop', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify(target) }).catch(() => undefined);
-  const reply = response?.ok ? await response.json().catch(() => undefined) : undefined;
-  return isRecord(reply) && reply.ok === true;
+  return refusalIn(await tellViewer('/api/vscode/desktop', target)) === undefined;
 }
 
 /**
@@ -2684,8 +2631,7 @@ function uploadInto(folder, file, name, existing, progress) {
  * @param {string} path
  */
 async function fetchLinks(root, path) {
-  const response = await fetch(`/api/links?${new URLSearchParams({ path, root })}`).catch(() => undefined);
-  return parseFileLinks(await response?.json().catch(() => undefined));
+  return parseFileLinks(await askViewer('/api/links', { path, root }));
 }
 
 /**
@@ -2704,9 +2650,8 @@ async function subfolderNames(folder) {
  * @returns {Promise<readonly string[] | undefined>}
  */
 async function foldersThere(folders) {
-  const response = await fetch('/api/folders/existing', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ paths: folders }) }).catch(() => undefined);
-  const json = response?.ok === true ? await response.json().catch(() => undefined) : undefined;
-  return isRecord(json) && Array.isArray(json.existing) ? json.existing.filter((one) => typeof one === 'string') : undefined;
+  const answer = await tellViewer('/api/folders/existing', { paths: folders });
+  return isRecord(answer) && Array.isArray(answer.existing) ? answer.existing.filter((one) => typeof one === 'string') : undefined;
 }
 
 /**
@@ -2715,8 +2660,7 @@ async function foldersThere(folders) {
  * @param {import('./model/project.js').FolderOrder} order — how they are listed: by name, or by date modified
  */
 async function fetchFolder(path, order) {
-  const response = await fetch(`/api/dir?${new URLSearchParams({ path, order })}`).catch(() => undefined);
-  return parseFolderListing(await response?.json().catch(() => undefined));
+  return parseFolderListing(await askViewer('/api/dir', { path, order }));
 }
 
 /**
@@ -2725,8 +2669,7 @@ async function fetchFolder(path, order) {
  * @param {import('./model/project.js').FolderOrder} order — how a folder there is listed
  */
 async function fetchBrowsed(path, order) {
-  const response = await fetch(`/api/browse?${new URLSearchParams({ path, order })}`).catch(() => undefined);
-  return parseBrowsed(await response?.json().catch(() => undefined));
+  return parseBrowsed(await askViewer('/api/browse', { path, order }));
 }
 
 /**
@@ -2735,8 +2678,7 @@ async function fetchBrowsed(path, order) {
  * @returns {Promise<unknown>} — the reply, none when there was no answer
  */
 async function askLanguageServer({ place: { name, path, line, column }, intent }) {
-  const response = await fetch('/api/names', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ name, path, line, column, intent }) }).catch(() => undefined);
-  return response?.json().catch(() => undefined);
+  return tellViewer('/api/names', { name, path, line, column, intent });
 }
 
 /**
@@ -2746,9 +2688,8 @@ async function askLanguageServer({ place: { name, path, line, column }, intent }
  * @param {string} [file]
  */
 async function fetchSearch(root, query, file) {
-  const asked = new URLSearchParams({ root, q: query.text, mode: query.mode, case: query.caseSensitive ? '1' : '0', word: query.wholeWord ? '1' : '0', ...(file !== undefined && { file }) });
-  const response = await fetch(`/api/search?${asked}`).catch(() => undefined);
-  return parseSearchFound(await response?.json().catch(() => undefined));
+  const asked = { root, q: query.text, mode: query.mode, case: query.caseSensitive ? '1' : '0', word: query.wholeWord ? '1' : '0', file };
+  return parseSearchFound(await askViewer('/api/search', asked));
 }
 
 /**
@@ -2850,9 +2791,8 @@ function restartButtonFor(sessionId, throughGpt) {
  * @returns {Promise<string | undefined>}
  */
 async function readAgyCompact(sessionId) {
-  const response = await fetch(`/api/agy-compact?${new URLSearchParams({ session: sessionId })}`).catch(() => undefined);
-  const json = response?.ok ? await response.json().catch(() => undefined) : undefined;
-  return isRecord(json) ? compactAtOf(json.compactAt) : undefined;
+  const answer = await askViewer('/api/agy-compact', { session: sessionId });
+  return isRecord(answer) ? compactAtOf(answer.compactAt) : undefined;
 }
 
 /**
@@ -2875,9 +2815,7 @@ function keepLitButtonFor(opened) {
  * @param {string | undefined} base
  */
 async function fetchChanges(opened, base) {
-  const query = new URLSearchParams({ ...openedQuery(opened), ...(base === undefined ? {} : { base }) });
-  const response = await fetch(`/api/changes?${query}`).catch(() => undefined);
-  return parseBranchChanges(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  return parseBranchChanges(await askViewer('/api/changes', { ...openedQuery(opened), base }));
 }
 
 /**
@@ -2887,9 +2825,8 @@ async function fetchChanges(opened, base) {
  * @param {import('./model/branch-changes.js').ChangedFile} file
  */
 async function fetchFileDiff(opened, base, file) {
-  const query = new URLSearchParams({ ...openedQuery(opened), base, path: file.path, status: file.status, ...(file.oldPath === undefined ? {} : { old: file.oldPath }) });
-  const response = await fetch(`/api/changes/file?${query}`).catch(() => undefined);
-  return parseFileDiff(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  const asked = { ...openedQuery(opened), base, path: file.path, status: file.status, old: file.oldPath };
+  return parseFileDiff(await askViewer('/api/changes/file', asked));
 }
 
 /**
@@ -3125,12 +3062,7 @@ function typedFolders() {
  * @returns {Promise<import('./model/herdr.js').TabChange>}
  */
 async function changeTab(path, change) {
-  const response = await fetch(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-    body: JSON.stringify(change),
-  }).catch(() => undefined);
-  const outcome = parseTabChange(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  const outcome = parseTabChange(await tellViewer(path, change));
   if (outcome.ok) await page.refreshHerdr();
   return outcome;
 }
@@ -3141,8 +3073,7 @@ async function changeTab(path, change) {
  * @returns {Promise<import('./model/composer.js').ArchiveReply>}
  */
 async function archiveSide(session) {
-  const response = await fetch('/api/side/archive', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify({ session }) }).catch(() => undefined);
-  const reply = parseArchiveReply(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  const reply = parseArchiveReply(await tellViewer('/api/side/archive', { session }));
   if (reply?.ok) await page.refreshHerdr();
   return reply ?? { ok: false, error: 'send-failed' };
 }
@@ -3155,12 +3086,7 @@ async function archiveSide(session) {
  * @returns {Promise<import('./model/herdr.js').TabMoved>}
  */
 async function moveTabToWorkspace(tab, workspace) {
-  const response = await fetch('/api/tab/to-workspace', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-    body: JSON.stringify({ tab, workspace }),
-  }).catch(() => undefined);
-  const outcome = parseTabMoved(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  const outcome = parseTabMoved(await tellViewer('/api/tab/to-workspace', { tab, workspace }));
   if (!outcome.ok) return outcome;
   await page.refreshHerdr();
   const next = addressAfterMove(location.hash, outcome.panes);
@@ -3187,12 +3113,7 @@ function elementAt(x, y) {
  * @returns {Promise<import('./model/herdr.js').NewTab>}
  */
 async function newTab(tab, start, label, folder) {
-  const response = await fetch('/api/tab/new', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-    body: JSON.stringify({ tab, start, label, folder }),
-  }).catch(() => undefined);
-  const outcome = parseNewTab(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  const outcome = parseNewTab(await tellViewer('/api/tab/new', { tab, start, label, folder }));
   if (outcome.ok) await page.refreshHerdr();
   return outcome;
 }
@@ -3204,12 +3125,7 @@ async function newTab(tab, start, label, folder) {
  * @returns {Promise<import('./model/herdr.js').NewTab>}
  */
 async function reopenSession(session) {
-  const response = await fetch('/api/history/reopen', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-    body: JSON.stringify({ session }),
-  }).catch(() => undefined);
-  const outcome = parseNewTab(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  const outcome = parseNewTab(await tellViewer('/api/history/reopen', { session }));
   if (outcome.ok) await page.refreshHerdr();
   return outcome;
 }
@@ -3221,12 +3137,7 @@ async function reopenSession(session) {
  * @returns {Promise<import('./model/herdr.js').NewTab>}
  */
 async function duplicateTab(tab) {
-  const response = await fetch('/api/tab/duplicate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-    body: JSON.stringify({ tab }),
-  }).catch(() => undefined);
-  const outcome = parseNewTab(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  const outcome = parseNewTab(await tellViewer('/api/tab/duplicate', { tab }));
   if (outcome.ok) await page.refreshHerdr();
   return outcome;
 }
@@ -3241,12 +3152,7 @@ async function duplicateTab(tab) {
  * @returns {Promise<import('./model/herdr.js').NewWorkspace>}
  */
 async function newWorkspace(label, folder, start, missing) {
-  const response = await fetch('/api/workspace/new', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-    body: JSON.stringify({ label, folder, start, create: missing === 'create' }),
-  }).catch(() => undefined);
-  const outcome = parseNewWorkspace(response?.ok ? await response.json().catch(() => undefined) : undefined);
+  const outcome = parseNewWorkspace(await tellViewer('/api/workspace/new', { label, folder, start, create: missing === 'create' }));
   if (outcome.ok) await page.refreshHerdr();
   return outcome;
 }

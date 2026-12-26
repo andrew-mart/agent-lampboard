@@ -254,7 +254,7 @@ test('What comes for a file only once something else was opened changes nothing'
     globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
       const isLate = new URL(String(address), 'http://localhost/').searchParams.get('path') === 'slow.txt';
       if (isLate) await late;
-      return new Response(JSON.stringify(isLate ? reply : { ok: true, content: 'quick text' }));
+      return new Response(JSON.stringify(isLate ? reply : { ok: true, content: 'quick text', version: 'v1' }));
     };
     const shown = filePanel();
     shown.open('slow.txt');
@@ -265,7 +265,7 @@ test('What comes for a file only once something else was opened changes nothing'
     await settled();
     return [standing(shown).title, (shown.panel.querySelector('.fv-code code') ?? bodyOf(shown.panel).firstElementChild)?.textContent];
   };
-  const text = { ok: true, content: 'slow text' };
+  const text = { ok: true, content: 'slow text', version: 'v1' };
   const folder = { ok: false, error: 'not-a-file' };
 
   assert.deepEqual(
@@ -456,7 +456,7 @@ test('Wrapping long lines keeps numbers and the linked range aligned, then resto
   assert.deepEqual(shown(), original);
 });
 
-const rounding = { sha: 'b'.repeat(40), author: 'Ben', time: Date.parse('2026-04-02T11:30:00Z'), subject: 'Round the total', path: 'src/cart.js' };
+const rounding = { sha: 'b'.repeat(40), author: 'Ben', time: Date.parse('2026-04-02T11:30:00Z'), subject: 'Round the total', path: 'src/cart.js', oldPath: 'src/basket.js' };
 const adding = { sha: 'a'.repeat(40), author: 'Ann', time: Date.parse('2025-03-01T10:00:00Z'), subject: 'Add the cart', path: 'src/cart.js' };
 
 /**
@@ -471,9 +471,10 @@ function serveBlamed(files, commits = {}) {
     const file = files[url.searchParams.get('path') ?? ''];
     /** @type {Record<string, () => object>} */
     const replies = {
-      '/api/file': () => (file === undefined ? { ok: false, error: 'not-found' } : { ok: true, content: file.content }),
+      '/api/file': () => (file === undefined ? { ok: false, error: 'not-found' } : { ok: true, content: file.content, version: 'v1' }),
       '/api/file/blame': () => (file?.runs === undefined ? { ok: false, error: 'no-history' } : { ok: true, commits: [adding, rounding], runs: file.runs }),
-      '/api/file/commit': () => ({ ok: true, binary: false, ...commits[url.searchParams.get('commit') ?? ''] }),
+      // git finds what a commit that renamed the file changed in it by both its names
+      '/api/file/commit': () => (url.searchParams.get('commit') === rounding.sha && url.searchParams.get('old') !== rounding.oldPath ? { ok: false, error: 'not-found' } : { ok: true, binary: false, ...commits[url.searchParams.get('commit') ?? ''] }),
     };
     return new Response(JSON.stringify(replies[url.pathname]?.() ?? { ok: false }));
   };
@@ -581,11 +582,18 @@ test('filePanel_Should_TellWhyThereIsNoBlame_WhenPressedOverSuchFile', async () 
   assert.equal(blameButton(panel).getAttribute('aria-pressed'), 'false');
 });
 
-// git takes its time over a long history: its answer that comes once another file is open is not put beside that one's
-// code, and says nothing
+// git takes its time over a long history: once another file is open it is not waited for, and its answer that comes all the
+// same is not put beside that one's code, and says nothing
 test('filePanel_Should_DropBlameThatComesOnceAnotherFileIsOpen', async () => {
   serveBlamed({ 'D:/dev/x/long.js': { content: 'one\n', runs: [{ line: 1, count: 1, commit: adding.sha }] }, 'D:/dev/x/draft.js': { content: 'one\n' } });
   const release = holdBlame();
+  const answer = globalThis.fetch;
+  /** Whether git still works for it, as the viewer sees. */
+  let isWaitedFor = true;
+  globalThis.fetch = async (address, init) => {
+    if (/blame.*long/.test(String(address))) init?.signal?.addEventListener('abort', () => (isWaitedFor = false));
+    return answer(address, init);
+  };
   const { panel, open } = filePanel();
   open('D:/dev/x/long.js');
   await settled();
@@ -596,6 +604,7 @@ test('filePanel_Should_DropBlameThatComesOnceAnotherFileIsOpen', async () => {
   release();
   await settled();
 
+  assert.equal(isWaitedFor, false);
   assert.deepEqual({ blamed: blamed(panel), pressed: blameButton(panel).getAttribute('aria-pressed'), said: saidIn(panel) }, { blamed: [], pressed: 'false', said: undefined });
 });
 
@@ -1883,7 +1892,7 @@ test('filePanel_Should_ReturnToDocument_When_FollowingLinkToFolder', async (t) =
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
     const path = new URL(String(address), 'http://localhost/').searchParams.get('path') ?? '';
-    if (path === 'D:/dev/x/README.md') return new Response(JSON.stringify({ ok: true, content: '# Guide\n' }));
+    if (path === 'D:/dev/x/README.md') return new Response(JSON.stringify({ ok: true, content: '# Guide\n', version: 'v1' }));
     if (path === 'D:/dev/x/assets') return new Response(JSON.stringify({ ok: false, error: 'not-a-file' }), { status: 400 });
     return new Response(JSON.stringify({ ok: false, error: 'not-found' }), { status: 404 });
   };

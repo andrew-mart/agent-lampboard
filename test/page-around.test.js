@@ -50,6 +50,19 @@ test('The outline lists the prompts of a session and what is flagged in it', asy
   assert.deepEqual([before, kept, flagged()], [[], ['Why is it flaky?'], []]);
 });
 
+test('A message flagged while the flags of its session are on their way stays flagged as they come', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+  const flagged = () => page.texts('.outline-item.bookmark');
+  page.viewer.hold('GET /api/bookmarks');
+  await page.open(checkout);
+
+  await page.press('Bookmark this message', { in: '.msg.user' });
+  const pressed = flagged();
+  await page.viewer.release('GET /api/bookmarks');
+
+  assert.deepEqual([pressed, flagged()], [['Why is it flaky?'], ['Why is it flaky?']]);
+});
+
 test('The outline marks the prompt being read', async (t) => {
   const page = await openPage(t, { sessions: [questions] }, { at: `#/${questions.id}` });
 
@@ -90,4 +103,18 @@ test('The branch over a session is looked at again as its agent ends a turn', as
 
   assert.deepEqual([before, page.texts('.fact-branch')], [[], ['fake-clock']]);
   assert.deepEqual(page.viewer.asked('GET /api/branch').at(-1)?.query, { session: asked.id });
+});
+
+test('A conversation of agy is restarted with where it compacts, as the viewer keeps it', async (t) => {
+  const conversation = session({ title: 'Sort the photos', cwd: '/home/ann/photos', minutesAgo: 1, agent: 'agy' });
+  const page = await openPage(t, { sessions: [conversation], herdr: { photos: { sort: { session: conversation } } } });
+  page.viewer.answers('GET /api/agy-compact', { compactAt: '700000' });
+  await page.open(conversation);
+  await page.press('Show session details');
+
+  await page.press('Restart the session');
+  await page.press('Press again to restart');
+
+  assert.deepEqual(page.viewer.asked('GET /api/agy-compact').map(({ query }) => query), [{ session: conversation.id }]);
+  assert.deepEqual(page.viewer.asked('POST /api/session/restart').map(({ body }) => body.compactAt), ['700000']);
 });

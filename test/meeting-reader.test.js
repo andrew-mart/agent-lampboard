@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { meetingReader } from '../public/view/meeting-reader.js';
+import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 // jsdom requires parse5 and the server's module imports it: loaded together, Node 22.13 takes that for a cycle and fails
 const { writerAnswer } = await import('../server/meeting-answer.js');
 
@@ -77,4 +78,43 @@ test('Streaming a correction preserves the last comparison until the winning ver
   publish(limits);
   assert.match(document.body.textContent, /45 min/);
   assert.doesNotMatch(document.body.textContent, /12 min|Correction/);
+});
+
+/** What is said of what the reader shows. */
+const said = () => document.querySelector('.meeting-note')?.textContent;
+
+test('Saved meetings that could not be read are not said to be none', async (t) => {
+  const viewer = createViewerByHand();
+  const reader = open(t);
+
+  reader.archive();
+  await viewer.next('GET /api/meetings').fail();
+  const outOfReach = said();
+  reader.archive();
+  await viewer.next('GET /api/meetings').answer([]);
+
+  assert.deepEqual([outOfReach, said()], ['Could not load saved meetings.', 'No saved meetings for this session.']);
+});
+
+test('The journal of a saved meeting is read a part after the other, and says when one could not be', async (t) => {
+  const viewer = createViewerByHand();
+  const reader = open(t);
+  /** What the viewer is asked for next, answered so. @param {unknown[]} rows */
+  const asked = async (rows) => {
+    const { query, answer } = viewer.next('GET /api/meetings');
+    await answer(rows);
+    return query;
+  };
+  const event = (/** @type {number} */ seq) => ({ seq, kind: 'speech', at: 0, text: `Line ${seq}` });
+
+  reader.archive();
+  const meetings = await asked([{ meeting: 'm1', started: 0, count: 0, events: 101 }]);
+  const notes = await asked([]);
+  const first = await asked(Array.from({ length: 100 }, (_, at) => event(at + 1)));
+  const rest = viewer.next('GET /api/meetings');
+  await rest.fail();
+
+  const meeting = { session: 'desk', meeting: 'm1' };
+  assert.deepEqual([meetings, notes, first, rest.query], [{ session: 'desk' }, meeting, { ...meeting, journal: '1', after: '0' }, { ...meeting, journal: '1', after: '100' }]);
+  assert.equal(document.querySelector('.meeting-journal-bar [role="status"]')?.textContent, 'Cannot load journal');
 });

@@ -1850,6 +1850,8 @@ function eventStream(request, response) {
   const write = (/** @type {string} */ text) => {
     if (!out.writableEnded) out.write(text);
   };
+  // begun at once, by a comment: Firefox tells its page that a stream is open once the first byte of it is there
+  write(':\n\n');
   // alive, with nothing else to say: an event the page hears — a comment it would not — to tell a stream gone from a
   // quiet one when it comes back into sight (public/view/feed-hub.js)
   const ping = setInterval(() => write('event: ping\ndata: null\n\n'), 15_000);

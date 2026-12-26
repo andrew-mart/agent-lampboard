@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { iconFor, parseIconTheme } from '../public/model/file-icons.js';
+import { createFileIcons } from '../public/view/file-icons.js';
+import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 
 /** A theme's icons for a few names, as Material Icon Theme's manifest names them. */
 /** @type {import('../public/model/file-icons.js').IconTheme} */
@@ -57,4 +60,21 @@ test('parseIconTheme_Should_KeepWhatItCanRead', () => {
     { names: parsed?.fileNames, other: parseIconTheme({ file: 'file' }) },
     { names: { 'package.json': 'nodejs' }, other: undefined },
   );
+});
+
+test('Icons are plain until the theme comes, asked for once by them all', async () => {
+  const { window } = new JSDOM('');
+  Object.assign(globalThis, { document: window.document });
+  const viewer = createViewerByHand();
+  const iconOf = createFileIcons({ light: () => false });
+  const icons = [iconOf('limits.ts', 'file', false), iconOf('src', 'folder', true)];
+  const drawn = () => icons.map((icon) => /[^/]+$/.exec(icon.getAttribute('src') ?? '')?.[0]);
+
+  const plain = drawn();
+  const asked = viewer.waiting();
+  await viewer.next(asked[0] ?? 'nothing').answer(theme);
+
+  assert.equal(asked.length, 1);
+  assert.match(asked.join(), /\/vendor\/file-icons\/theme\.json$/);
+  assert.deepEqual([plain, drawn()], [['file.svg', 'folder-open.svg'], ['typescript.svg', 'folder-src-open.svg']]);
 });

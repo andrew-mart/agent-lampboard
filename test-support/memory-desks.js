@@ -88,7 +88,7 @@ export function createMemoryDesks(known, folderOf) {
       if (from === undefined || to === undefined || note === undefined) return undefined;
       changeNotesOf(from, { action: 'remove', id: note.id });
       changeNotesOf(to, { action: 'add', note });
-      return { ok: true };
+      return from.notes;
     },
     'GET /api/notes/history': ({ query }) => at(String(query.session))?.steps ?? [],
     'GET /api/pins': ({ query }) => ({ folder: at(String(query.session))?.pins ?? [], session: [] }),

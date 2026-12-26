@@ -2,6 +2,7 @@
 // File paths in rendered text → links that open the file in the right-hand panel.
 import { fileRefFromHref, findFileRefs, findRelativeRefs, maxDocumentPaths, wholeFileRef } from '../model/file-ref.js';
 import { isRecord, text } from '../model/narrow.js';
+import { tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 
 /**
@@ -75,7 +76,7 @@ export async function linkRelativeRefs(root, documentPath) {
  * @returns {Promise<ReadonlyMap<string, string>>} — by path; none out of the viewer's reach
  */
 async function filesNamed(documentPath, paths, folders) {
-  const json = await askViewer('/api/paths/in-document', { document: documentPath, paths, folders });
+  const json = await tellViewer('/api/paths/in-document', { document: documentPath, paths, folders });
   const files = isRecord(json) && Array.isArray(json.files) ? json.files.filter(isRecord) : [];
   return new Map(
     files.flatMap((found) => {
@@ -86,24 +87,13 @@ async function filesNamed(documentPath, paths, folders) {
 }
 
 /**
- * What the viewer says of the paths found.
- * @param {string} address
- * @param {unknown} question
- * @returns {Promise<unknown>} — none out of its reach
- */
-async function askViewer(address, question) {
-  const response = await fetch(address, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' }, body: JSON.stringify(question) }).catch(() => undefined);
-  return response?.ok === true ? response.json().catch(() => undefined) : undefined;
-}
-
-/**
  * The paths through folders with spaces offered, linked whole where the viewer finds the file — asked once for them
  * all: the words after the link join it. Out of the viewer's reach, or the text changed meanwhile, they stay as they are.
  * @param {readonly Offered[]} offered
  */
 async function linkWholeWhereFound(offered) {
   const paths = [...new Set(offered.map(({ longer }) => longer.path))];
-  const json = await askViewer('/api/paths/existing', { paths });
+  const json = await tellViewer('/api/paths/existing', { paths });
   const existing = new Set(isRecord(json) && Array.isArray(json.existing) ? json.existing.filter((one) => typeof one === 'string') : []);
   for (const { link, longer } of offered) {
     const rest = longer.text.slice((link.textContent ?? '').length);

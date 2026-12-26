@@ -150,6 +150,8 @@ export function createMemoryHerdr(known, { groups, now }) {
     /** @returns {import('../public/model/herdr.js').HerdrLayout} */
     layout: () => ({
       herdr: known !== undefined,
+      // where a tab runs agy, the viewer has a command to start it
+      ...(workspaces.some(({ tabs }) => tabs.some(({ agent }) => agent === 'agy')) ? { agy: true } : {}),
       groups: groupNames.filter((name) => workspaces.some(({ group }) => group === name)),
       workspaces: workspaces.map(({ id, number, label, group, isHidden, tabs }) => ({
         id,

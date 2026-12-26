@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createFeedHub } from '../public/view/feed-hub.js';
 
+// of the page the hub needs whether it is in sight, and whether the network is there (retry.js)
+Object.assign(globalThis, { window: new EventTarget(), document: Object.assign(new EventTarget(), { visibilityState: 'visible' }) });
+
 /** The page's stream from the viewer, played by the test: it tells what the server sends. */
 class FakeSource {
   static CLOSED = 2;
@@ -52,7 +55,6 @@ function hubOf({ watched = true, now = () => 0, current } = {}) {
       asked.push({ path, body });
       return path !== '/api/feeds/watch' || watched;
     },
-    retryMs: 0,
     onBackInSight: (listener, hide) => {
       backs.push(listener);
       hides.push(hide);
@@ -71,7 +73,10 @@ function hubOf({ watched = true, now = () => 0, current } = {}) {
     for (const event of ['open', 'error', 'entries', 'cursor', 'reset', 'ready']) opened.on(event, (data) => heard.push(`${name} ${event} ${JSON.stringify(data)}`));
     return opened;
   };
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  // not by a timer: a test may have the page's timers in its hands
+  const settle = async () => {
+    for (let turn = 0; turn < 3; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+  };
   const backInSight = () => {
     for (const listener of backs) listener();
   };
@@ -145,31 +150,35 @@ test('feedHub_Should_AskForEveryFeedAgain_FromItsCopyNow_When_StreamReconnects',
 
 // The viewer refuses a feed — it no longer knows the page's stream, restarted under it: the stream is opened anew, and
 // every feed asked for again over it
-test('feedHub_Should_OpenStreamAnew_When_ViewerRefusesFeed', async () => {
+test('feedHub_Should_OpenStreamAnew_When_ViewerRefusesFeed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const page = hubOf({ watched: false });
   page.feed('a', { session: 's1' });
   const [first] = page.sources;
   assert.ok(first);
   first.emit('open');
   await page.settle();
-  await page.settle();
+  t.mock.timers.tick(2000);
 
   assert.deepEqual({ sources: page.sources.length, firstClosed: first.readyState === FakeSource.CLOSED }, { sources: 2, firstClosed: true });
 });
 
-// A stream the browser gave up on — refused outright, a proxy's error page — is opened again for a feed opened later
-test('feedHub_Should_OpenStreamAgain_ForFeedOpenedAfterItClosed', () => {
+// A stream the browser gave up on — refused outright, a proxy's error page — is opened again at once for a feed opened
+// meanwhile, and not a second time after
+test('feedHub_Should_OpenStreamAgain_ForFeedOpenedAfterItClosed', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const page = hubOf();
-  const a = page.feed('a', { session: 's1' });
+  page.feed('a', { session: 's1' });
   const [first] = page.sources;
   assert.ok(first);
   first.close();
   first.emit('error');
 
-  const closedSeen = a.closed();
   page.feed('b', { session: 's2' });
+  const atOnce = page.sources.length;
+  t.mock.timers.tick(60_000);
 
-  assert.deepEqual({ closedSeen, sources: page.sources.length }, { closedSeen: true, sources: 2 });
+  assert.deepEqual({ atOnce, after: page.sources.length }, { atOnce: 2, after: 2 });
 });
 
 test('a foreground resume asks for the visible conversation before warm feeds and list refreshes', () => {
@@ -288,7 +297,8 @@ test('a late watch refusal from the old stream cannot reopen the replacement', a
   assert.equal(page.sources[1]?.readyState, 0);
 });
 
-test('returning to a closed stream resumes immediately even after a short absence', async () => {
+test('returning to a closed stream resumes immediately even after a short absence, and once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let now = 0;
   const page = hubOf({ now: () => now });
   let token = 'first';
@@ -301,9 +311,11 @@ test('returning to a closed stream resumes immediately even after a short absenc
   first.emit('error');
   now = 5000;
   page.backInSight();
+  t.mock.timers.tick(60_000);
   page.sources[1]?.emit('open');
   await page.settle();
   assert.deepEqual(page.asked.map((item) => item.body.from), ['first', 'latest']);
+  assert.equal(page.sources.length, 2);
 });
 
 // A page brought back into sight — a phone's app put away a while — whose stream has heard nothing for longer than the
@@ -372,6 +384,76 @@ test('feedHub_Should_TellWhatChanged_AndThatAllMayHave_OnceTheStreamIsOpenedAgai
   source.emit('open');
 
   assert.deepEqual({ streams: page.sources.length, heard, heardByAway }, { streams: 1, heard: [['seen', 'herdr'], 'all'], heardByAway: [['seen', 'herdr']] });
+});
+
+// A stream that opens at the first try is no news: the page has asked for everything itself. One that opens after it
+// failed is: the page was opened out of reach, and learns that the viewer is back
+test('The first stream of a page is news once it opens after a failure, and not at the first try', () => {
+  /** What a page hears of its first stream as these come of it. @param {readonly string[]} events */
+  const heardOf = (...events) => {
+    const page = hubOf();
+    /** @type {(readonly string[] | 'all')[]} */
+    const heard = [];
+    page.hub.onChanged((topics) => void heard.push(topics));
+    for (const event of events) page.sources[0]?.emit(event);
+    return heard;
+  };
+
+  assert.deepEqual([heardOf('open'), heardOf('error', 'error', 'open')], [[], ['all']]);
+});
+
+test('A stream lost is left to the browser, which connects it again itself', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = hubOf();
+  page.hub.onChanged(() => undefined);
+  page.sources[0]?.emit('open');
+
+  Object.assign(page.sources[0] ?? {}, { readyState: 0 });
+  page.sources[0]?.emit('error');
+  t.mock.timers.tick(60_000);
+
+  assert.equal(page.sources.length, 1);
+});
+
+// The viewer off, a proxy in front of it answers with a page of its error, which closes the stream for good: the browser
+// does not try it again, as it does one that nothing answers
+test('A stream refused is opened anew, ever more seldom until it opens, and is news then; refused later, soon again', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = hubOf();
+  /** @type {(readonly string[] | 'all')[]} */
+  const heard = [];
+  page.hub.onChanged((topics) => void heard.push(topics));
+  /** The latest stream refused, how long until another is opened, s. */
+  const untilAnother = () => {
+    const opened = page.sources.length;
+    page.sources.at(-1)?.close();
+    page.sources.at(-1)?.emit('error');
+    let seconds = 0;
+    for (; page.sources.length === opened; seconds += 1) t.mock.timers.tick(1000);
+    return seconds;
+  };
+
+  const waits = [1, 2, 3, 4].map(untilAnother);
+  page.sources.at(-1)?.emit('open');
+
+  assert.deepEqual([waits, heard, untilAnother()], [[2, 4, 8, 16], ['all'], 2]);
+});
+
+// What else the page asks for all the while is answered before the stream is due to be tried. A proxy may let no stream
+// through at all, and all else: its answers are no reason
+test('A stream refused is opened anew at once when the viewer answers again, not when it did all along', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = hubOf();
+  page.hub.onChanged(() => undefined);
+  page.sources[0]?.close();
+  page.sources[0]?.emit('error');
+
+  page.hub.viewerAnswers(true);
+  const allAlong = page.sources.length;
+  page.hub.viewerAnswers(false);
+  page.hub.viewerAnswers(true);
+
+  assert.deepEqual([allAlong, page.sources.length], [1, 2]);
 });
 
 // While the page holds them — a feed swiped to the tab beside, not to stand still meanwhile — what the feeds are told

@@ -1,0 +1,90 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openPage } from '../test-support/page.js';
+import { answer, session } from '../test-support/memory-viewer.js';
+
+// What the page has done on the computer of the viewer, opened in a browser there: the viewer has an editor and VS Code
+
+const machine = { instance: '6f1c2a3b-0000-4000-8000-000000000001', port: 80, editor: true, vscode: true, separator: '/' };
+const path = '/home/ann/shop/src/limits.ts';
+const limits = session({ title: 'Raise the limits', cwd: '/home/ann/shop', minutesAgo: 200, said: [answer(`See ${path}:2`)] });
+const files = { [path]: 'export const perMinute = 60;\nexport const perHour = 900;\n' };
+
+/** @param {import('node:test').TestContext} t */
+async function openedThere(t) {
+  const page = await openPage(t, { sessions: [limits], files });
+  page.viewer.answers('GET /api/machine', machine);
+  await page.reload();
+  await page.open(limits);
+  /** What was told by a request, each time. @param {string} request */
+  const told = (request) => page.viewer.asked(request).map(({ body }) => body);
+  return { page, told };
+}
+
+test('A file in the side panel opens in the editor of the computer at its line; one the editor does not open says why', async (t) => {
+  const { page, told } = await openedThere(t);
+  await page.press(`${path}:2`);
+
+  page.viewer.answers('POST /api/open-in-editor', { ok: true });
+  await page.press('Open in the editor at this line');
+  const opened = page.texts('.panel-note');
+  page.viewer.answers('POST /api/open-in-editor', { ok: false, error: 'not-a-file' });
+  await page.press('Open in the editor at this line');
+
+  assert.deepEqual(told('POST /api/open-in-editor'), Array(2).fill({ path, line: 2 }));
+  assert.deepEqual(opened, []);
+  assert.match(page.texts('.panel-note').join(), /The editor did not open it: the file is not there/);
+});
+
+test('The folder of a session, and a file in its own, show in the file manager of the computer', async (t) => {
+  const { page, told } = await openedThere(t);
+
+  await page.press("Open the session's folder in the computer's file manager");
+  await page.press(`${path}:2`);
+  await page.press("Show the file in its folder, in the computer's file manager");
+
+  assert.deepEqual(told('POST /api/folder/open'), [{ folder: '/home/ann/shop' }, { path }]);
+});
+
+test('The folder of a session opens in the VS Code of the computer', async (t) => {
+  const { page, told } = await openedThere(t);
+  page.viewer.answers('POST /api/vscode/desktop', { ok: true });
+
+  await page.press("Open the session's folder in VS Code");
+
+  assert.deepEqual(told('POST /api/vscode/desktop'), [{ folder: '/home/ann/shop' }]);
+});
+
+test('A meter pressed lists the processes that take the most of what it measures, or says that the viewer did not tell them', async (t) => {
+  const page = await openPage(t, { herdr: { shop: { server: {} } } }, { at: '#/pane/w1:p1' });
+  page.viewer.answers('GET /api/system', { cpu: 35, memory: { used: 8 * 2 ** 30, total: 32 * 2 ** 30 } });
+  await page.passes(3000);
+
+  await page.press('Processors: 35% busy');
+  const untold = page.texts('.system-processes');
+  await page.press('Processors: 35% busy');
+  page.viewer.answers('GET /api/system/processes', { by: 'memory', processes: [{ pid: 7, name: 'node', cpu: 12, memory: 2 ** 30 }] });
+  await page.press('Memory: 8.0 of 32.0 GB taken');
+
+  assert.deepEqual(untold, ['The viewer did not tell its processes.']);
+  assert.deepEqual(page.texts('.system-process-name'), ['node']);
+  assert.deepEqual(page.viewer.asked('GET /api/system/processes').map(({ query }) => query), [{ by: 'cpu' }, { by: 'memory' }]);
+});
+
+test('A file opens by its path in the folders given for that, or says why it does not', async (t) => {
+  const page = await openPage(t, { sessions: [limits], files });
+  page.viewer.answers('GET /api/machine', { ...machine, browse: ['/home/ann'] });
+  page.viewer.answers('GET /api/browse', { ok: false, error: 'not-found' }, { status: 404 });
+  await page.reload();
+
+  await page.press('Open a file or folder by its path');
+  await page.type(path);
+  await page.key('Enter');
+  const refused = page.texts('.path-opener-told');
+  page.viewer.answers('GET /api/browse', { ok: true, kind: 'file', path });
+  await page.key('Enter');
+
+  assert.deepEqual(refused, ['Nothing there: no file or folder.']);
+  assert.deepEqual(page.viewer.asked('GET /api/browse').at(-1)?.query, { path, order: 'name' });
+  assert.match(page.texts('.panel-body').join(), /perMinute = 60;/);
+});

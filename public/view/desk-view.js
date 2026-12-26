@@ -10,14 +10,14 @@ import { icon } from './icons.js';
  * @typedef {import('../model/desks.js').DeskState} DeskState
  * @typedef {import('../model/desks.js').DeskRef} DeskRef
  * @typedef {import('../model/desks.js').DeskChange} DeskChange
- * @typedef {import('../model/desks.js').DeskChanged} DeskChanged
+ * @typedef {import('../model/desks.js').DeskRefusal} DeskRefusal
  * @typedef {import('../model/pins.js').PathOffer} PathOffer
  */
 
 /**
- * @param {{ change: (what: DeskChange) => Promise<DeskChanged>, foldersOnDisk: (typed: string) => Promise<readonly PathOffer[]> }} parts
- *   — change: another desk taken up, one made, the desk moved — the desk after it, or why not; foldersOnDisk: what is on
- *   the disk for a path typed
+ * @param {{ change: (what: DeskChange) => Promise<DeskRefusal | undefined>, foldersOnDisk: (typed: string) => Promise<readonly PathOffer[]> }} parts
+ *   — change: another desk taken up, one made, the desk moved — or why not; the desk after it comes by show;
+ *   foldersOnDisk: what is on the disk for a path typed
  * @returns {{ label: HTMLButtonElement, panel: HTMLElement, show: (state: DeskState) => void }} — label: for the notes'
  *   title; panel: under it; show: the desk as it is now
  */
@@ -65,16 +65,14 @@ export function createDeskView({ change, foldersOnDisk }) {
     if (sending) return;
     sending = true;
     told.textContent = '';
-    const done = await change(what);
+    const refusal = await change(what);
     sending = false;
-    if (!done.ok) {
-      told.textContent = deskRefusals[done.error];
+    if (refusal !== undefined) {
+      told.textContent = deskRefusals[refusal];
       return;
     }
-    shown = done.desk;
     newName.value = '';
     moveFolder.value = '';
-    draw();
     close();
   };
   /** what is on the disk for the folder typed: a folder picked goes into the field, and on into it */

@@ -2,6 +2,7 @@
 // Icons of files and folders on the page — Material Icon Theme's, from the viewer (server/file-icons.js). The theme is
 // read the first time an icon is asked for; until it comes an icon is the plain file's or folder's.
 import { iconFor, parseIconTheme } from '../model/file-icons.js';
+import { askViewer } from './ask-viewer.js';
 
 /**
  * @typedef {(name: string, kind: 'file' | 'folder', open: boolean) => HTMLElement} IconOf — a file's or folder's icon,
@@ -19,12 +20,9 @@ export function createFileIcons({ light }) {
   /** @type {Promise<void> | undefined} */
   let reading;
   const read = () => {
-    reading ??= fetch(new URL('theme.json', base))
-      .then((response) => response.json())
-      .then((json) => {
-        theme = parseIconTheme(json);
-      })
-      .catch(() => undefined);
+    reading ??= askViewer(new URL('theme.json', base).href).then((json) => {
+      theme = parseIconTheme(json);
+    });
     return reading;
   };
   /** @param {string} icon */

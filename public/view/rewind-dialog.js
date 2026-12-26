@@ -3,6 +3,7 @@
 // them, Codex's its one: the conversation, its files staying as they are; agy's its one: the conversation and the files
 // changed since, together.
 import { parseRewindReply, rewindMessage } from '../model/rewind.js';
+import { tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 
 /**
@@ -101,10 +102,5 @@ export function createRewindDialog({ onDone }) {
  * @returns {Promise<RewindReply | undefined>}
  */
 async function post(sessionId, prompt, action) {
-  const response = await fetch('/api/rewind', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-    body: JSON.stringify({ session: sessionId, prompt, action }),
-  }).catch(() => undefined);
-  return response === undefined ? undefined : parseRewindReply(await response.json().catch(() => undefined));
+  return parseRewindReply(await tellViewer('/api/rewind', { session: sessionId, prompt, action }));
 }

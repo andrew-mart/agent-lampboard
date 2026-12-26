@@ -5,7 +5,8 @@
 // button is pressed — or by itself, without troubling anyone, in a browser found on the viewer's computer before,
 // which has been let reach it.
 import { browserPlace, parseMachine } from '../model/machine.js';
-import { isRecord, text } from '../model/narrow.js';
+import { isRecord } from '../model/narrow.js';
+import { refusalIn, tellViewer } from './ask-viewer.js';
 
 /** What the browser found out last time: { instance, place } — kept per browser, the answer is the browser's. */
 const keptKey = 'viewer.browserPlace';
@@ -69,14 +70,8 @@ export function createEditorOpener(own, places = createPlaceFinder(own)) {
     reach: () => withEditor(places.known),
     check: () => withEditor(places.find),
     async open(path, line) {
-      const response = await fetch('/api/open-in-editor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-        body: JSON.stringify({ path, line }),
-      }).catch(() => undefined);
-      const reply = response?.ok ? await response.json().catch(() => undefined) : undefined;
-      if (isRecord(reply) && reply.ok === true) return { ok: true };
-      return { ok: false, error: (isRecord(reply) ? text(reply.error) : undefined) ?? 'no-answer' };
+      const error = refusalIn(await tellViewer('/api/open-in-editor', { path, line }));
+      return error === undefined ? { ok: true } : { ok: false, error };
     },
   };
 }

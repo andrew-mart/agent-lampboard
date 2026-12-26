@@ -1,6 +1,7 @@
 // @ts-check
 // The answers seen — herdr's finished agents whose session or terminal was opened in the page (model/lamps.js) — kept by
 // the browser, so the lamps put out stay out after a reload, and told to the viewer, so they stay out on every device.
+import { tellViewer } from './ask-viewer.js';
 
 const storageKey = 'viewer.seenPanes';
 
@@ -34,11 +35,7 @@ export function createSeenStore(storage) {
 export function tellSeen(before, after) {
   for (const [pane, count] of after) {
     if (before.get(pane) === count) continue;
-    void fetch('/api/seen', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-      body: JSON.stringify({ pane, count }),
-    }).catch(() => undefined);
+    void tellViewer('/api/seen', { pane, count });
   }
 }
 
