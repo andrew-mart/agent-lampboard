@@ -5,7 +5,7 @@
 import { newId } from '../model/new-id.js';
 import { changeNotes, parseNotes, withName } from '../model/notes.js';
 import { parseSteps, undoStep } from '../model/notes-history.js';
-import { askViewer } from './ask-viewer.js';
+import { askViewer, refusalIn, tellViewer } from './ask-viewer.js';
 import { createViewerStore } from './viewer-store.js';
 
 /**
@@ -28,7 +28,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite = () => undefi
     if (ok) onDeskWrite();
   };
   return {
-    /** The notes read anew: another desk taken up, a note moved to another. */
+    /** The notes read anew: another desk taken up. */
     reload: notes.reload,
     /**
      * A note written, shown the way asked from the start, under a name — a blank one none: its id, to open it by.
@@ -71,6 +71,16 @@ export function createNotesStore(sessionId, onChange, onDeskWrite = () => undefi
      */
     move(id, before) {
       void change({ action: 'move', id, ...(before === undefined ? {} : { before }) });
+    },
+    /**
+     * A note put on another desk, gone from this one.
+     * @param {string} id @param {string} desk — the other one's file
+     * @returns {Promise<boolean>} — whether the viewer moved it
+     */
+    async toDesk(id, desk) {
+      const isMoved = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, to: desk })) === undefined;
+      if (isMoved) notes.reload();
+      return isMoved;
     },
     /** A step of the history undone: its note as it was before it. @param {NoteStep} step */
     undo(step) {

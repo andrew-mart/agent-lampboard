@@ -1453,12 +1453,7 @@ function createPage() {
         // the note put on another desk around: gone from this one, the panel leaves it as the notes are read anew
         toDesk: {
           others: () => desk.now().offered.filter(({ path }) => path !== desk.now().current?.path),
-          move: async (path) => {
-            const notesLeft = await tellViewer('/api/notes/move', { session: id, id: noteId, to: path });
-            if (!Array.isArray(notesLeft)) return false;
-            notes.reload();
-            return true;
-          },
+          move: (path) => notes.toDesk(noteId, path),
         },
         editorOf: noteEditorOf('panel'),
       });
