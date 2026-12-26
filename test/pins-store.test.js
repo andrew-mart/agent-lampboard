@@ -10,7 +10,7 @@ test('only a confirmed folder pin calls for a desk refresh', async (t) => {
   openBarePage(t);
   let writes = 0;
   globalThis.fetch = async () => new Response(JSON.stringify({ folder: [], session: [] }));
-  const store = createPinsStore('s1', () => {}, () => { writes++; });
+  const store = createPinsStore(t.name, () => {}, () => { writes++; });
   await store.pin('session', spec);
   assert.equal(writes, 0);
   await store.pin('folder', spec);
@@ -26,7 +26,7 @@ test('pinsStore_Should_PinFileWhereAsked_AndUnpinItFromEverywhere', async (t) =>
   const viewer = createViewerByHand();
   /** @type {string[]} */
   const shown = [];
-  const store = createPinsStore('s1', (pins) => shown.push(`folder ${pins.folder.length}, session ${pins.session.length}`), nothing);
+  const store = createPinsStore(t.name, (pins) => shown.push(`folder ${pins.folder.length}, session ${pins.session.length}`), nothing);
   await viewer.next('GET /api/pins').answer({ folder: [], session: [{ path: spec, at: '2026-10-28T09:00:00.000Z' }] });
 
   store.pin('folder', spec);
@@ -47,7 +47,7 @@ test('pinsStore_Should_MovePinWhereItIsLetGo_InEachListItIsIn', async (t) => {
   const notes = { path: 'D:\\dev\\shop\\notes.md', at: '2026-10-28T09:00:00.000Z' };
   const plan = { path: 'D:\\dev\\shop\\plan.md', at: '2026-10-28T09:00:00.000Z' };
   const todo = { path: 'D:\\dev\\shop\\todo.md', at: '2026-10-28T09:00:00.000Z' };
-  const store = createPinsStore('s1', nothing, nothing);
+  const store = createPinsStore(t.name, nothing, nothing);
   await viewer.next('GET /api/pins').answer({ folder: [plan, todo], session: [notes, plan] });
 
   store.move(plan.path, 0);
@@ -64,7 +64,7 @@ test('pinsStore_Should_MovePinWhereItIsLetGo_InEachListItIsIn', async (t) => {
 
 // A path typed by hand is pinned once the viewer finds a file there — then "pinned" comes back; with no file there the
 // pin goes again and why comes back. A pinned file named by hand is named wherever it is pinned
-test('pinsStore_Should_TellWhetherPathIsPinned_AndNamePinWhereverItIsPinned', async () => {
+test('pinsStore_Should_TellWhetherPathIsPinned_AndNamePinWhereverItIsPinned', async (t) => {
   const pinned = { path: spec, at: '2026-10-28T09:00:00.000Z' };
   // the last for a reason the page does not know of
   const refusals = new Map([['D:/dev/shop/gone.md', 'not-found'], ['shop/api.md', 'not-absolute'], ['D:/dev/shop/busy.md', 'busy']]);
@@ -78,7 +78,7 @@ test('pinsStore_Should_TellWhetherPathIsPinned_AndNamePinWhereverItIsPinned', as
     if (refused !== undefined) return new Response(JSON.stringify({ ok: false, error: refused }), { status: 404 });
     return new Response(JSON.stringify({ folder: [pinned], session: [pinned, change.pin ?? pinned] }));
   };
-  const store = createPinsStore('s1', nothing, nothing);
+  const store = createPinsStore(t.name, nothing, nothing);
   const settled = () => new Promise((done) => setTimeout(done, 0));
   await settled();
 

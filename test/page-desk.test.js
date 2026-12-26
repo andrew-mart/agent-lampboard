@@ -282,6 +282,20 @@ test('Another desk is taken up only once the viewer has the note written at this
   assert.deepEqual(desk(page).notes, ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday']);
 });
 
+// The panel goes on showing a note as its session is left
+test('Words written in the side panel are in the note beside the session too, though it was left and come back to', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.open(icons);
+  await page.open(checkout);
+
+  await page.press('Freeze on Friday', { in: '.note-panel' });
+  await page.type('Tell Ann. ');
+  await page.passes(2000);
+
+  assert.deepEqual(desk(page).notes, ['Ask Ben about the clock', 'Tell Ann.']);
+});
+
 // Neither text takes the place of the other: whoever wrote it would not know
 for (const { how, change, others } of /** @type {const} */ ([
   { how: 'written on', change: { action: 'edit', id: 'Release-1', text: 'Freeze on Monday' }, others: ['Ask Ben about the clock', 'Freeze on Monday'] },
