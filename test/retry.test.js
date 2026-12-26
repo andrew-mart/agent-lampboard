@@ -95,6 +95,21 @@ test('Once it works, or is not needed, nothing is tried whatever comes; the next
   assert.deepEqual([stopped, triedAt], [[2, 6], [2, 6, 102]]);
 });
 
+// Whoever keeps something with the viewer has one, and most of them never wait
+test('Of a page it needs nothing as long as nothing waits', () => {
+  Reflect.deleteProperty(globalThis, 'document');
+  Reflect.deleteProperty(globalThis, 'window');
+  let tried = 0;
+  const retry = createRetry(() => {
+    tried += 1;
+  });
+
+  retry.now();
+  retry.stop();
+
+  assert.equal(tried, 0);
+});
+
 test('Told twice that it came to nothing, it is tried again once', (t) => {
   const { retry, triedAt, untilAt } = failing(t);
 

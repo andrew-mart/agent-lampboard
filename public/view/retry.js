@@ -19,6 +19,7 @@ export function createRetry(attempt) {
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let timer;
   const stopWaiting = () => {
+    if (timer === undefined) return;
     clearTimeout(timer);
     timer = undefined;
     document.removeEventListener('visibilitychange', onVisibility);
