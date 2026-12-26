@@ -71,9 +71,10 @@ import { createPinButton } from './pin-button.js';
  *   — actions: the list's own buttons — a note's — in the panel's head before ↻, in one row with the panel's
  *   — beside: a file opened from the list shows beside it, the list staying on the left — the project's files
  *   — a list in place of a file; name: the panel's title over it; back: the button's word for the way back to it
- * @typedef {{ kind: 'file', target: FileTarget, view: 'document' | 'source' | 'edit', scrollTop: number } | { kind: 'note', key: string, listing: Listing, scrollTop: number } | { kind: 'list', listing: Listing, scrollTop: number }} TrailEntry
- *   — what was left by following a link inside it, or a name in its code: returned to by the panel's Back button; list:
- *   a name's definitions and uses, one of them opened
+ * @typedef {{ listing: Listing, scrollTop: number }} ListLeft — a list a file was opened from, and where it was scrolled to
+ * @typedef {{ kind: 'file', target: FileTarget, view: 'document' | 'source' | 'edit', scrollTop: number, from: ListLeft | undefined } | { kind: 'note', note: Extract<PanelDoc, { kind: 'note' }>, listing: Listing, scrollTop: number } | { kind: 'list', listing: Listing, scrollTop: number }} TrailEntry
+ *   — what was left by following a link inside it, or a name in its code: returned to by the panel's Back button; from:
+ *   the list the file was opened from, the way back to it kept; list: a name's definitions and uses, one of them opened
  */
 
 /** The documents kept once shown, at most: the earliest go past them. */
@@ -455,6 +456,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   /** The list shown, or kept for the way back from a file opened from it. */
   /** @type {Listing | undefined} */
   let listing;
+  /** Where the list was scrolled to as a file was opened from it. */
+  let listScroll = 0;
   let showingList = false;
   let backToList = false;
   /** The documents left by following links inside them, latest last. @type {TrailEntry[]} */
@@ -840,14 +843,15 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   };
   /** What the panel shows — a file, a note, a name's places — kept on the trail as it is, to come back to. */
   const leaveShown = () => {
-    if (current !== undefined) pushTrail({ kind: 'file', target: current, view: editing ? 'edit' : mode, scrollTop: readingTop() });
+    if (current !== undefined) pushTrail({ kind: 'file', target: current, view: editing ? 'edit' : mode, scrollTop: readingTop(), from: backToList && listing !== undefined ? { listing, scrollTop: listScroll } : undefined });
     else if (showingList && listing !== undefined && docShown !== undefined) {
-      const noteDoc = docs.find((one) => one.key === docShown && one.kind === 'note');
-      if (noteDoc !== undefined) pushTrail({ kind: 'note', key: noteDoc.key, listing, scrollTop: body.scrollTop });
+      const note = docs.find((one) => one.key === docShown);
+      if (note?.kind === 'note') pushTrail({ kind: 'note', note, listing, scrollTop: body.scrollTop });
     }
   };
   /** A file opened from the list, with the way back to it — beside it, for the project's files. @param {FileTarget} target */
   const openFromList = (target) => {
+    if (showingList) listScroll = body.scrollTop;
     const onTrail = trail.findIndex((entry) => entry.kind === 'list' && entry.listing.element === listing?.element);
     // a name's places, come to from code: back to them, and from them to the code; opened from beside the file, too
     if (showingList && listing !== undefined && trail.length > 0) pushTrail({ kind: 'list', listing, scrollTop: body.scrollTop });
@@ -938,6 +942,11 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     },
     /** @param {FileTarget} target */
     follow(target) {
+      // a list with links in it — the history of the notes — is gone back to as one a file is opened from
+      if (showingList && docShown === undefined) {
+        openFromList(target);
+        return;
+      }
       if (current === undefined || !sameTarget(current, target)) leaveShown();
       showFile(target);
     },
@@ -1081,7 +1090,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     /** @param {string} key */
     forgetDoc(key) {
       if (key === docShown) api.close();
-      trail = trail.filter((entry) => entry.kind !== 'note' || entry.key !== key);
+      trail = trail.filter((entry) => entry.kind !== 'note' || entry.note.key !== key);
       updateBack();
       docs = docs.filter((one) => one.key !== key);
       keepDocsOver();
@@ -1128,23 +1137,23 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   const goBack = () => {
     const previous = trail.pop();
     if (previous === undefined) {
-      showList();
+      if (listing !== undefined) putListing(listing, listScroll);
       return;
     }
     switch (previous.kind) {
       case 'file':
+        // the list it was opened from comes back with it: beside it, or the way back
+        listing = previous.from?.listing;
+        listScroll = previous.from?.scrollTop ?? 0;
+        backToList = listing !== undefined;
+        if (listing?.beside === true) showBeside();
         showFile(previous.target, { view: previous.view, scrollTop: previous.scrollTop });
         return;
-      case 'note': {
-        listing = previous.listing;
-        backToList = false;
-        showList();
-        body.scrollTop = previous.scrollTop;
-        const noteDoc = docs.find((one) => one.key === previous.key);
-        if (noteDoc !== undefined) keepDoc(noteDoc);
+      case 'note':
+        putListing(previous.listing, previous.scrollTop);
+        keepDoc(previous.note);
         onDocs();
         return;
-      }
       case 'list':
         putListing(previous.listing, previous.scrollTop);
         return;

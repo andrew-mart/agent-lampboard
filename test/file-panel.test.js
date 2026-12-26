@@ -2067,3 +2067,186 @@ test('Putting a file away again before it loads preserves the last reading posit
   await settled();
   assert.equal(body.scrollTop, 810);
 });
+
+/** The shop's files: two at the top of its folder. @type {import('../public/view/file-panel.js').ProjectSource} */
+const shop = {
+  root: 'D:/dev/shop',
+  listFolder: async (path) => ({ ok: true, path, entries: path === 'D:/dev/shop' ? [{ name: 'README.md', kind: 'file' }, { name: 'limits.ts', kind: 'file' }] : [], more: false }),
+  search: async () => undefined,
+  lookUp: async () => undefined,
+  transfer: noTransfer,
+};
+/** A branch that changed the shop's README. */
+const shopChanges = {
+  /** @returns {Promise<import('../public/model/branch-changes.js').BranchChanges>} */
+  load: async () => ({
+    ok: true,
+    root: 'D:/dev/shop',
+    branch: 'feat',
+    base: { name: 'main', sha: 'a'.repeat(40), how: 'made-from' },
+    commits: [],
+    files: [{ path: 'README.md', oldPath: undefined, status: 'modified', added: 1, removed: 0 }],
+    branches: ['main', 'feat'],
+  }),
+  loadDiff: async () => undefined,
+};
+/** A note as the page shows it in the panel. @param {string} id @param {() => Promise<void>} [reload] */
+const noteShown = (id, reload = async () => undefined) => ({ id, session: 'a1c2a10b-1111-4222-8333-000000000001', element: window.document.createElement('div'), actions: window.document.createElement('span'), name: () => `Note ${id}`, reload, summary: () => undefined });
+/** A link's target. @param {string} path @param {number} [line] */
+const at = (path, line) => ({ path, line, endLine: undefined });
+
+/** Presses what the selector finds in the panel, and lets the panel draw. @param {HTMLElement} panel @param {string} selector */
+async function press(panel, selector) {
+  const button = panel.querySelector(selector);
+  assert.ok(button instanceof window.HTMLElement && button.closest('[hidden]') === null, `no ${selector} to press`);
+  button.click();
+  await settled();
+}
+
+/**
+ * What the panel shows and leads back to, and which document it says that is.
+ * @param {{ panel: HTMLElement, files: import('../public/view/file-panel.js').FilePanel }} shown
+ */
+function standing({ panel, files }) {
+  const back = panel.querySelector('.panel-back');
+  return {
+    title: panel.hidden ? undefined : panel.querySelector('.panel-name')?.textContent,
+    back: back?.hasAttribute('hidden') ? undefined : back?.textContent,
+    beside: panel.querySelector('.panel-side .project') !== null,
+    document: files.shownDoc(),
+    kept: files.docs().map((doc) => doc.key),
+  };
+}
+
+/** The panel's body, which scrolls what it shows. @param {HTMLElement} panel */
+function bodyOf(panel) {
+  const body = panel.querySelector('.panel-body');
+  assert.ok(body instanceof window.HTMLElement);
+  return body;
+}
+
+// Gone back to the list a file was opened from, the panel shows the list: the file is put away among the documents, and
+// × closes the list, not the file for good
+test('A list gone back to is what the panel shows, the file opened from it put away, and × closes the list alone', async () => {
+  serveTexts({ 'D:/dev/shop/README.md': '# Shop\n' });
+  /** @type {(string | undefined)[]} */
+  const told = [];
+  const shown = filePanel(undefined, [], undefined, undefined, () => void told.push(shown.files?.shownDoc()));
+  const { panel, files } = shown;
+  files.showProject(shop);
+  await settled();
+  await press(panel, '.project-entry');
+
+  await press(panel, '.panel-back');
+  const list = { ...standing(shown), offeredToPutAway: !panel.querySelector('.panel-put-away')?.hasAttribute('hidden'), dockTold: told.at(-1) };
+  await press(panel, '.panel-close');
+
+  const readme = 'file:D:/dev/shop/README.md';
+  assert.deepEqual(
+    { list, closed: standing(shown) },
+    {
+      list: { title: 'Files', back: undefined, beside: false, document: undefined, kept: [readme], offeredToPutAway: false, dockTold: undefined },
+      closed: { title: undefined, back: undefined, beside: false, document: undefined, kept: [readme] },
+    },
+  );
+});
+
+test('Going back to a list leaves the file at the place it was read, and finds the list at its own', async () => {
+  serveTexts({ 'D:/dev/shop/README.md': '# Shop\n\nA long document\n' });
+  const { panel, files } = filePanel();
+  const body = bodyOf(panel);
+  files.showChanges(shopChanges);
+  await settled();
+  body.scrollTop = 300;
+  await press(panel, '.change-open');
+  body.scrollTop = 640;
+
+  await press(panel, '.panel-back');
+  const list = body.scrollTop;
+  body.scrollTop = 120;
+  files.close();
+  files.showDoc('file:D:/dev/shop/README.md');
+  await settled();
+
+  assert.deepEqual({ list, file: body.scrollTop }, { list: 300, file: 640 });
+});
+
+// A note among the documents gives way to the files opened after it, once there are many: gone back to, it is what the
+// panel shows all the same, and one of the documents again
+test('A note gone back to is the document shown, however many files were opened from it, each left at its place', async () => {
+  const chapters = Array.from({ length: 9 }, (_, at) => `D:/dev/x/chapter-${at + 1}.md`);
+  serveTexts(Object.fromEntries(chapters.map((path) => [path, '# Chapter\n'])));
+  const shown = filePanel();
+  shown.files.showNote(noteShown('n1'));
+  for (const chapter of chapters) {
+    shown.files.follow(at(chapter));
+    await settled();
+  }
+
+  for (const _ of chapters.slice(1)) await press(shown.panel, '.panel-back');
+  bodyOf(shown.panel).scrollTop = 640;
+  await press(shown.panel, '.panel-back');
+  const note = standing(shown);
+  shown.files.showDoc(`file:${chapters[0]}`);
+  await settled();
+
+  assert.deepEqual(
+    { note, chapter: bodyOf(shown.panel).scrollTop },
+    { note: { title: 'Note n1', back: undefined, beside: false, document: 'note:n1', kept: ['note:n1', ...chapters.slice(0, 7).map((path) => `file:${path}`)] }, chapter: 640 },
+  );
+});
+
+// Another list on the way — a folder linked in the file, a name's uses — does not take away the one the file was opened
+// from: the way back leads through all of them
+test('The way back still leads to the list a file was opened from after another list was opened from the file', async (t) => {
+  serveTexts({ ...shopFiles, 'D:/dev/shop/README.md': '# Shop\n' });
+  const changed = filePanel();
+  changed.files.showChanges(shopChanges);
+  await settled();
+  await press(changed.panel, '.change-open');
+  changed.files.follow(at('D:/dev/shop/src/'));
+  await settled();
+  const folder = standing(changed);
+  await press(changed.panel, '.panel-back');
+  const file = standing(changed);
+  await press(changed.panel, '.panel-back');
+  const changes = standing(changed);
+
+  const page = await codeShown(t, { path: 'D:/dev/shop/src/limits.ts' });
+  page.files.showProject({ ...shop, listFolder: async (path) => ({ ok: true, path, entries: [{ name: 'src/app.ts', kind: 'file' }], more: false }) });
+  await settled();
+  await press(page.panel, '.project-entry');
+  page.put('allow', 4);
+  await page.press('F12', { shiftKey: true });
+  const uses = standing(page);
+  await press(page.panel, '.panel-back');
+  const code = standing(page);
+
+  const kept = ['file:D:/dev/shop/README.md'];
+  const app = 'file:D:/dev/shop/src/app.ts';
+  assert.deepEqual(
+    { folder, file, changes, uses: { title: uses.title, back: uses.back, beside: uses.beside }, code: { title: code.title, back: code.back, beside: code.beside, document: code.document } },
+    {
+      folder: { title: 'Files', back: '← README.md', beside: false, document: undefined, kept },
+      file: { title: 'README.md', back: '← Changes', beside: false, document: kept[0], kept },
+      changes: { title: 'Branch changes', back: undefined, beside: false, document: undefined, kept },
+      uses: { title: 'Files', back: '← app.ts', beside: false },
+      code: { title: 'app.ts', back: '← Files', beside: true, document: app },
+    },
+  );
+});
+
+test('A link followed in the history of the notes leads back to the history', async () => {
+  serveTexts({ 'D:/dev/shop/limits.ts': 'export const rate = 10;\n' });
+  const { panel, files } = filePanel();
+  const history = window.document.createElement('div');
+  history.innerHTML = '<a class="file-link" data-path="D:/dev/shop/limits.ts">limits.ts</a>';
+  files.showNotesHistory({ element: history, reload: async () => undefined, summary: () => undefined });
+  await settled();
+
+  await press(panel, 'a.file-link');
+  const file = standing({ panel, files });
+  await press(panel, '.panel-back');
+
+  assert.deepEqual([file.title, file.back, standing({ panel, files }).title], ['limits.ts', '← Notes history', 'Notes history']);
+});
