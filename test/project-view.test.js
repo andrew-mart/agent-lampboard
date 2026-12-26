@@ -683,3 +683,30 @@ test('projectView_Should_DrawFolderAsItIsNow_When_ItChangedSinceReadAhead', asyn
 
   assert.deepEqual(project.tree(), ['src', '  limits.ts', '  quotas.ts']);
 });
+
+// A folder of very many projects takes seconds to date: the panel is not left blank meanwhile
+test('A folder long in reading says it is being read, until it is there', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  /** @type {(listing: import('../public/model/project.js').FolderListing) => void} */
+  let arrive = () => undefined;
+  const { element, reload } = createProjectView({
+    root: '/srv',
+    listFolder: () => new Promise((resolve) => (arrive = resolve)),
+    order: { value: () => 'modified', choose: () => undefined },
+    search: async () => undefined,
+    lookUp: async () => undefined,
+    openFile: () => undefined,
+    iconOf,
+    transfer: { address: () => '', upload: async () => ({ ok: true }) },
+  });
+  const said = () => element.querySelector('.project-tree')?.textContent;
+
+  const reading = reload();
+  const atOnce = said();
+  t.mock.timers.tick(1000);
+  const meanwhile = said();
+  arrive({ ok: true, path: '/srv', entries: [{ name: 'notes.md', kind: 'file' }], more: false });
+  await reading;
+
+  assert.deepEqual({ atOnce, meanwhile, then: said() }, { atOnce: '', meanwhile: 'Reading the folder…', then: 'notes.md' });
+});

@@ -58,6 +58,8 @@ const uploadRefusals = { 'too-large': 'too big', 'bad-name': 'a name no folder c
 
 /** A search waits this long after the last key, so a word typed is searched once. */
 const typingMs = 350;
+/** A folder read for longer than this says so in its place: one of very many files is long in dating. */
+const slowReadMs = 400;
 /** How many levels under a folder opened — the project's, as the tree opens — are read ahead, so they open at once. */
 const aheadLevels = 2;
 /** How many folders are read ahead at most each time: a folder of very many is not read through. */
@@ -485,7 +487,11 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
       // a search asked while the tree is read is not done twice
       const searching = field.value !== '';
       if (listings.has(root)) drawTree();
+      const slow = setTimeout(() => {
+        if (!listings.has(root)) tree.replaceChildren(h('li', { className: 'project-note', text: 'Reading the folder…' }));
+      }, slowReadMs);
       await readAgain([root, ...open]);
+      clearTimeout(slow);
       drawTree();
       if (searching) await runSearch();
       await readAhead(root);

@@ -24,6 +24,8 @@ import { git } from './git-command.js';
 
 /** A match's line longer than this is cut around the match. */
 const maxLineChars = 240;
+/** How many folders are looked into at once for their files, a repository in each at most: git is run for it. */
+const foldersAtOnce = 64;
 /** How long a search may take: a big project is searched no longer. */
 export const searchTimeoutMs = 20_000;
 const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -101,11 +103,17 @@ function foldersFirst(a, b) {
 }
 
 /**
+ * @typedef {{ newest: ReadonlyMap<string, number>, whole: boolean }} Look — the latest file's date by folder (folderKey), as
+ *   a folder was looked through; whole: whether it tells of the folders under it too (filesUnder)
+ */
+
+/**
  * The latest file's date under each folder: in a repository, of the files git sees — its own and new ones, not those
  * it ignores — found for the whole repository at once; outside one, of the files under the folder asked about, but in
- * what is installed or built. Found once, then kept: gone stale they are given at once all the same while they are
- * found anew — a tree read folder by folder waits for the first look only; not asked about a long while, forgotten. So
- * many files at most — beyond, the dates are as far as they got.
+ * what is installed or built, those of a repository there being the ones git sees in it. Found once, then kept: gone
+ * stale they are given at once all the same while they are found anew — a tree read folder by folder waits for the first
+ * look only; not asked about a long while, forgotten. So many files at most — beyond, the dates are as far as they got,
+ * and outside a repository tell nothing of the folders under the one asked about: each has a look of its own.
  * @param {{ now: () => number, keptMs: number, forgetMs: number, maxFiles: number }} parts — keptMs: how long dates
  *   found stay good; forgetMs: how long dates not found anew are kept
  * @returns {FolderDates}
@@ -115,32 +123,38 @@ export function createFolderDates({ now, keptMs, forgetMs, maxFiles }) {
    * What is known of the folders under a folder looked through — a repository's top, or a folder outside one, as given:
    * the dates found last, and when; the look finding them now, if one does.
    */
-  /** @type {Map<string, { top: string, last: { at: number, newest: ReadonlyMap<string, number> } | undefined, looking: Promise<ReadonlyMap<string, number>> | undefined }>} */
+  /** @type {Map<string, { top: string, last: Look & { at: number } | undefined, looking: Promise<Look> | undefined }>} */
   const known = new Map();
-  /** @param {string} top @returns {Promise<ReadonlyMap<string, number>>} */
+  /** @param {string} top @returns {Promise<Look>} */
   const lookThrough = (top) => {
     const key = folderKey(top);
     const last = known.get(key)?.last;
-    const looking = filesUnder(top, maxFiles).then((files) => newestByFolder(top, files));
+    const looking = filesUnder(top, maxFiles).then(async ({ files, whole }) => ({ newest: await newestByFolder(top, files), whole }));
     known.set(key, { top, last, looking });
     void looking.then(
-      (newest) => known.set(key, { top, last: { at: now(), newest }, looking: undefined }),
+      (look) => known.set(key, { top, last: { ...look, at: now() }, looking: undefined }),
       () => known.set(key, { top, last, looking: undefined }),
     );
     return looking;
   };
+  /** @param {string} folder @returns {Promise<Look>} */
+  const lookAt = async (folder) => {
+    const key = folderKey(folder);
+    for (const [under, { last, looking }] of known) if (looking === undefined && (last === undefined || now() - last.at >= forgetMs)) known.delete(under);
+    // what is known under this folder, or under one it is in, looked through whole — or being looked through
+    const [under, kept] = [...known.entries()].find(([top, { last }]) => key === top || (last?.whole !== false && key.startsWith(`${top}${sep(top)}`))) ?? [];
+    if (kept?.last !== undefined) {
+      if (now() - kept.last.at >= keptMs && kept.looking === undefined) void lookThrough(kept.top);
+      return kept.last;
+    }
+    if (kept?.looking === undefined) return lookThrough((await repositoryTop(folder)) ?? folder);
+    const look = await kept.looking;
+    // cut short, it is no word on this one
+    return look.whole || key === under ? look : lookAt(folder);
+  };
   return {
     async newestUnder(folder) {
-      const key = folderKey(folder);
-      for (const [under, { last, looking }] of known) if (looking === undefined && (last === undefined || now() - last.at >= forgetMs)) known.delete(under);
-      // what is known under this folder, or under one it is in
-      const kept = [...known.entries()].find(([under]) => key === under || key.startsWith(`${under}${sep(under)}`))?.[1];
-      if (kept?.last !== undefined) {
-        if (now() - kept.last.at >= keptMs && kept.looking === undefined) void lookThrough(kept.top);
-        const newest = kept.last.newest;
-        return (path) => newest.get(folderKey(path));
-      }
-      const newest = await (kept?.looking ?? lookThrough((await repositoryTop(folder)) ?? folder));
+      const { newest } = await lookAt(folder);
       return (path) => newest.get(folderKey(path));
     },
   };
@@ -174,28 +188,56 @@ async function repositoryTop(folder) {
 
 /**
  * The files under a folder: in a repository those git sees, its own and new ones; outside one all, but in what is
- * installed or built; so many at most.
+ * installed or built, and of each repository there those git sees in it. So many at most, a level of folders after
+ * another: cut short, they are the ones nearest the top, not all those of the first folder there.
  * @param {string} top
  * @param {number} maxFiles
- * @returns {Promise<string[]>} — their whole paths
+ * @returns {Promise<{ files: string[], whole: boolean }>} — files: their whole paths; whole: whether this is all there is to
+ *   know of the folders under it — in a repository it is, git being asked of all of it at once anyway
  */
 async function filesUnder(top, maxFiles) {
-  const listed = await gitSays(top, ['ls-files', '-co', '--exclude-standard', '-z']);
-  if (listed !== undefined) return listed.split('\0').filter((path) => path !== '').slice(0, maxFiles).map((path) => join(top, path));
+  const seen = await filesGitSees(top);
+  if (seen !== undefined) return { files: seen.slice(0, maxFiles), whole: true };
   /** @type {string[]} */
   const files = [];
-  /** @param {string} folder */
-  const walk = async (folder) => {
-    const dirents = await readdir(folder, { withFileTypes: true }).catch(() => []);
-    for (const dirent of dirents) {
-      if (files.length >= maxFiles) return;
-      if (dirent.isDirectory()) {
-        if (dirent.name !== '.git' && !builtFolders.has(dirent.name)) await walk(join(folder, dirent.name));
-      } else if (dirent.isFile()) files.push(join(folder, dirent.name));
+  let level = [top];
+  while (level.length > 0 && files.length <= maxFiles) {
+    /** @type {string[]} */
+    const next = [];
+    for (let at = 0; at < level.length && files.length <= maxFiles; at += foldersAtOnce) {
+      for (const inside of await Promise.all(level.slice(at, at + foldersAtOnce).map((folder) => lookInto(folder)))) {
+        for (const file of inside.files) files.push(file);
+        for (const inner of inside.folders) next.push(inner);
+      }
     }
+    level = next;
+  }
+  return { files: files.slice(0, maxFiles), whole: files.length <= maxFiles };
+}
+
+/**
+ * A folder's files, and its folders to look into next; of a repository's top, all the files git sees in it.
+ * @param {string} folder
+ * @returns {Promise<{ files: readonly string[], folders: readonly string[] }>} — their whole paths
+ */
+async function lookInto(folder) {
+  const dirents = await readdir(folder, { withFileTypes: true }).catch(() => []);
+  const seen = dirents.some((dirent) => dirent.name === '.git') ? await filesGitSees(folder) : undefined;
+  if (seen !== undefined) return { files: seen, folders: [] };
+  return {
+    files: dirents.filter((dirent) => dirent.isFile()).map((dirent) => join(folder, dirent.name)),
+    folders: dirents.filter((dirent) => dirent.isDirectory() && dirent.name !== '.git' && !builtFolders.has(dirent.name)).map((dirent) => join(folder, dirent.name)),
   };
-  await walk(top);
-  return files;
+}
+
+/**
+ * The files git sees in a repository's folder: its own and new ones, not those it ignores.
+ * @param {string} folder
+ * @returns {Promise<string[] | undefined>} — their whole paths; none outside a repository, or with no git
+ */
+async function filesGitSees(folder) {
+  const listed = await gitSays(folder, ['ls-files', '-co', '--exclude-standard', '-z']);
+  return listed?.split('\0').filter((path) => path !== '').map((path) => join(folder, path));
 }
 
 /**
@@ -212,11 +254,12 @@ async function newestByFolder(top, files) {
     const dated = await Promise.all(files.slice(at, at + statsAtOnce).map(async (file) => ({ file, found: await stat(file).catch(() => undefined) })));
     for (const { file, found } of dated) {
       if (found === undefined) continue;
-      // every folder it is in, up to the top
+      // every folder it is in, up to the top — or to one with a file as late: so have those over it
       for (let folder = dirname(file); ; folder = dirname(folder)) {
         const key = folderKey(folder);
         const known = newest.get(key);
-        if (known === undefined || known < found.mtimeMs) newest.set(key, found.mtimeMs);
+        if (known !== undefined && known >= found.mtimeMs) break;
+        newest.set(key, found.mtimeMs);
         if (key === topKey || relative(topKey, key).startsWith('..') || dirname(folder) === folder) break;
       }
     }
