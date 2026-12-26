@@ -3,24 +3,29 @@
 // its user put there; else the one its folder had before — one picked by hand among them; else one picked at random
 // among those no other workspace has. Each is remembered for the workspace's folder, kept in a file: a workspace opened
 // there later gets it too.
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { isRecord } from '../public/model/narrow.js';
+import { recordOf, text } from '../public/model/narrow.js';
 import { splitTabIcon, workspaceIcons } from '../public/model/tab-icon.js';
 import { folderKey } from './folders.js';
+import { createStateFile } from './state-file.js';
 
 /**
  * @typedef {{ id: string, label: string, folder: string | undefined }} IconedWorkspace — a workspace, its name as herdr
  *   has it and its folder: the one its first tab's pane opened in; none without a pane
+ * @typedef {Readonly<Record<string, string>>} FolderIcons — are found by folderKey
  */
 
 /**
- * @param {{ file: string, random: () => number }} deps — file: where the folders' icons are kept; random: a number in
- *   [0, 1), which icon a workspace without one gets
+ * @param {string} file — keeps the icons of the folders
+ * @param {object} options
+ * @param {() => number} options.random - tells a number in [0, 1), which icon a workspace without one gets
+ * @param {boolean} options.startsOver - is told in state-file.js
  */
-export function createWorkspaceIcons({ file, random }) {
-  /** @type {Promise<Map<string, string>> | undefined} */
-  let kept;
+export function createWorkspaceIcons(file, { random, startsOver }) {
+  /** @type {import('./state-file.js').StateFile<FolderIcons>} */
+  const kept = createStateFile(file, { what: 'workspace icons', empty: {}, parse: (json) => recordOf(json, text), startsOver });
+  /** The icons picked at random in this run, by folder. A folder keeps its icon though the file cannot take it. */
+  /** @type {Map<string, string>} */
+  const picked = new Map();
   /** A workspace with no folder — no pane — keeps its random icon by its id while the viewer runs. */
   /** @type {Map<string, string>} */
   const byId = new Map();
@@ -34,6 +39,51 @@ export function createWorkspaceIcons({ file, random }) {
     return icon;
   };
 
+  /**
+   * Tells each workspace's icon by its id, in their order, and notes it for the workspace's folder.
+   * @param {readonly IconedWorkspace[]} workspaces
+   * @param {Map<string, string>} byFolder — holds the icons of the folders, and gets the new ones
+   */
+  const give = (workspaces, byFolder) => {
+    /** @param {IconedWorkspace} workspace */
+    const known = (workspace) => splitTabIcon(workspace.label).icon ?? (workspace.folder === undefined ? byId.get(workspace.id) : byFolder.get(folderKey(workspace.folder)));
+    // an icon picked at random is to differ from those that users chose, and from those that folders have
+    const chosen = new Map(workspaces.map((workspace) => [workspace.id, known(workspace)]));
+    const taken = new Set([...chosen.values()].filter((icon) => icon !== undefined));
+    /** @type {Map<string, string>} */
+    const icons = new Map();
+    for (const workspace of workspaces) {
+      const folder = workspace.folder === undefined ? undefined : folderKey(workspace.folder);
+      // another workspace of its folder may have got one just now
+      const settled = chosen.get(workspace.id) ?? known(workspace);
+      const icon = settled ?? pick(taken);
+      taken.add(icon);
+      icons.set(workspace.id, icon);
+      if (folder === undefined) {
+        byId.set(workspace.id, icon);
+        continue;
+      }
+      byFolder.set(folder, icon);
+      if (settled === undefined) picked.set(folder, icon);
+      // its user has chosen one meanwhile
+      else if (splitTabIcon(workspace.label).icon !== undefined) picked.delete(folder);
+    }
+    return icons;
+  };
+
+  /**
+   * Adds the new icons to those in the file. One picked at random gives way to the one the file has for its folder already:
+   * the file could not be read a moment ago, or another viewer has written to it since.
+   * @param {FolderIcons} held
+   * @param {readonly (readonly [folder: string, icon: string])[]} news
+   * @returns {FolderIcons}
+   */
+  const withNews = (held, news) => {
+    const icons = { ...held };
+    for (const [folder, icon] of news) if (held[folder] === undefined || picked.get(folder) !== icon) icons[folder] = icon;
+    return icons;
+  };
+
   return {
     /**
      * An icon picked by hand for a folder's workspaces — one a name cannot hold, Lucide's — or taken back: none, and the
@@ -42,66 +92,21 @@ export function createWorkspaceIcons({ file, random }) {
      * @param {string | undefined} icon — as kept (model/icon-choice.js)
      */
     async setIcon(folder, icon) {
-      kept ??= readIcons(file);
-      const byFolder = await kept;
-      if (icon === undefined) byFolder.delete(folderKey(folder));
-      else byFolder.set(folderKey(folder), icon);
-      await writeIcons(file, byFolder);
+      const key = folderKey(folder);
+      await kept.change(({ [key]: _before, ...others }) => (icon === undefined ? others : { ...others, [key]: icon }));
+      picked.delete(key);
     },
     /**
      * @param {readonly IconedWorkspace[]} workspaces
      * @returns {Promise<Map<string, string>>} — each workspace's icon, by its id, in their order
      */
     async iconsOf(workspaces) {
-      kept ??= readIcons(file);
-      const byFolder = await kept;
-      const before = JSON.stringify([...byFolder]);
-      /** @param {IconedWorkspace} workspace */
-      const known = (workspace) => splitTabIcon(workspace.label).icon ?? (workspace.folder === undefined ? byId.get(workspace.id) : byFolder.get(folderKey(workspace.folder)));
-      // the ones their users chose, and their folders', first: one picked at random is to differ from them
-      const found = new Map(workspaces.flatMap((workspace) => {
-        const icon = known(workspace);
-        return icon === undefined ? [] : [/** @type {const} */ ([workspace.id, icon])];
-      }));
-      for (const workspace of workspaces) {
-        // one picked for another workspace of its folder on this look is the folder's
-        const icon = found.get(workspace.id) ?? known(workspace) ?? pick(new Set(found.values()));
-        found.set(workspace.id, icon);
-        if (workspace.folder === undefined) byId.set(workspace.id, icon);
-        else byFolder.set(folderKey(workspace.folder), icon);
-      }
-      if (JSON.stringify([...byFolder]) !== before) await writeIcons(file, byFolder);
-      return new Map(workspaces.flatMap((workspace) => {
-        const icon = found.get(workspace.id);
-        return icon === undefined ? [] : [/** @type {const} */ ([workspace.id, icon])];
-      }));
+      const held = await kept.tryRead();
+      const byFolder = new Map([...picked, ...Object.entries(held)]);
+      const icons = give(workspaces, byFolder);
+      const news = [...byFolder].filter(([folder, icon]) => held[folder] !== icon);
+      if (news.length > 0) await kept.tryChange((now) => withNews(now, news));
+      return icons;
     },
   };
-}
-
-/**
- * The folders' icons as kept; none kept yet — or the file unreadable — none.
- * @param {string} file
- * @returns {Promise<Map<string, string>>}
- */
-async function readIcons(file) {
-  const text = await readFile(file, 'utf8').catch(() => undefined);
-  if (text === undefined) return new Map();
-  /** @type {unknown} */
-  let json;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return new Map();
-  }
-  return new Map(isRecord(json) ? Object.entries(json).flatMap(([folder, icon]) => (typeof icon === 'string' ? [/** @type {const} */ ([folder, icon])] : [])) : []);
-}
-
-/**
- * @param {string} file
- * @param {ReadonlyMap<string, string>} icons — by folder
- */
-async function writeIcons(file, icons) {
-  await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, `${JSON.stringify(Object.fromEntries(icons), null, 2)}\n`);
 }

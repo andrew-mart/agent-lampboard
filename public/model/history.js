@@ -3,11 +3,22 @@
 // it was in, and to open it there again.
 
 /**
- * @typedef {{ workspace: string, claudeGpt?: true, tab: string | undefined, earlierTabs: readonly string[], terminal: string | undefined, folder: string | undefined, firstSeen: number | undefined, lastSeen: number | undefined, open: boolean, note: string | undefined }} Place
- *   — tab: the name of the tab the session ran in; none when only its workspace was kept (older viewers); earlierTabs:
- *   names the tab had before; terminal: herdr's id of the terminal of the tab's pane — what tells the tab from others,
- *   its conversations one after another in it; none when older viewers kept it; firstSeen, lastSeen: when the viewer
- *   saw it in a pane first and last, ms; open: it is in a pane now; note: what the session is for, in the user's words
+ * Where a session ran last, and since when.
+ * @typedef {object} Place
+ * @property {string} workspace
+ * @property {boolean} [claudeGpt] - tells whether its Claude Code answers through GPT; it is missing where nobody told
+ * @property {string | undefined} tab - names the tab of its pane; older viewers kept the workspace alone
+ * @property {readonly string[]} earlierTabs - are the names the tab had before
+ * @property {string | undefined} terminal - is herdr's id of the pane's terminal. It tells the tab from others: the
+ *   conversations of a tab run in it one after another. Older viewers did not keep it
+ * @property {string | undefined} folder
+ * @property {number | undefined} firstSeen - is when the viewer saw it in a pane first, ms
+ * @property {number | undefined} lastSeen - is when the viewer saw it in a pane last, ms
+ * @property {boolean} open - tells whether it is in a pane now
+ * @property {string | undefined} note - tells what the session is for, in the user's words
+ */
+
+/**
  * @typedef {Readonly<Record<string, Place>>} History — places by session id
  * @typedef {{ id: string, agent: import('./composer.js').Agent, cwd: string | undefined, kind: 'interactive' | 'sdk', modifiedAt: number }} ListedSession
  *   — a session as the session list tells it: whose it is, the folder it ran in, whether someone worked in it or a
@@ -52,7 +63,7 @@ function placeOf(value) {
   const earlierTabs = Array.isArray(value.earlierTabs) ? value.earlierTabs.flatMap((name) => (typeof name === 'string' ? [name] : [])) : [];
   return {
     workspace,
-    ...(value.claudeGpt === true ? { claudeGpt: /** @type {const} */ (true) } : {}),
+    ...(typeof value.claudeGpt === 'boolean' ? { claudeGpt: value.claudeGpt } : {}),
     tab: text(value.tab),
     earlierTabs,
     terminal: text(value.terminal),

@@ -7,9 +7,9 @@
 //   herdr api snapshot             → workspaces, their tabs and panes
 // A session seen running keeps its workspace in a file after it ends; one never seen running is put into the workspace
 // whose panes are open in its folder, if just one workspace has panes there.
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { onOneLine } from '../public/model/herdr.js';
 import { isRecord, text } from '../public/model/narrow.js';
@@ -20,9 +20,9 @@ import { folderKey } from './folders.js';
 import { foregroundPids, foregroundPrograms, forkedFrom, overShell, shellAtPrompt, snapshotOf, succeeded } from './herdr.js';
 import { latestRecords, processKey } from './registry.js';
 import { acceptTrust } from './trust.js';
-import { parseHistory, tabToContinue } from '../public/model/history.js';
+import { tabToContinue } from '../public/model/history.js';
 import { splitTabIcon } from '../public/model/tab-icon.js';
-import { observed } from './session-history.js';
+import { createSessionHistory } from './session-history.js';
 
 /**
  * @typedef {{ id: string, cwd: string | undefined }} ListedSession
@@ -112,16 +112,10 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
    * @type {Map<string, number>}
    */
   const codexStarts = new Map();
-  /** Where every session seen running was — read from the file once, then kept here and written back. */
-  /** @type {Promise<{ history: import('../public/model/history.js').History, writtenAt: number }> | undefined} */
-  let kept;
+  /** Where every session seen running was. */
+  const history = createSessionHistory(file, { startsOver: true });
   /** @type {{ at: number, view: Promise<HerdrView> } | undefined} */
   let latest;
-
-  const keptHistory = () => {
-    kept ??= readHistory(file).then((history) => ({ history, writtenAt: Date.now() }));
-    return kept;
-  };
 
   /**
    * Which session runs in which pane: the processes of Claude Code's registry, found in herdr's panes.
@@ -151,7 +145,6 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
    * @param {ReadonlyMap<string, string>} sessionByPane
    */
   const rememberRunning = async (snapshot, sessionByPane) => {
-    const store = await keptHistory();
     const labels = workspaceLabels(snapshot);
     const tabLabels = new Map(snapshot.tabs.map((tab) => [tab.id, tab.label]));
     const sightings = await Promise.all(snapshot.panes.map(async (pane) => {
@@ -163,14 +156,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       const gpt = pane.agent !== 'claude' || claudeGptCommand === undefined ? undefined : gptPanes.delete(pane.paneId) ? true : throughGptNow(await claudeModelOf(session), launches.get(session));
       return { session, workspace, tab, terminal: pane.terminal, folder: pane.cwd, ...(gpt === undefined ? {} : { claudeGpt: gpt }) };
     }));
-    const running = sightings.filter((sighting) => sighting !== undefined);
-    const now = Date.now();
-    const { history, changed } = observed(store.history, running, now);
-    store.history = history;
-    // when running sessions were last seen is written now and then: a session closed meanwhile keeps a time near it
-    if (!changed && (running.length === 0 || now - store.writtenAt < sightingsWriteMs)) return;
-    store.writtenAt = now;
-    await writeHistory(file, history);
+    await history.saw(sightings.filter((sighting) => sighting !== undefined));
   };
 
   /**
@@ -276,7 +262,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     // a pane gone forgets when Codex was started in it
     for (const pane of codexStarts.keys()) if (!raw.panes.some((one) => one.paneId === pane)) codexStarts.delete(pane);
     const threads = raw.panes.some((pane) => pane.agent === 'codex') ? await codexThreads() : [];
-    const codex = threads.length ? codexPanes(raw.panes, threads, codexStarts, (await keptHistory()).history) : new Map();
+    const codex = threads.length ? codexPanes(raw.panes, threads, codexStarts, await history.all()) : new Map();
     // a side conversation open — /btw — runs in the pane of the thread it forks
     const sideByPane = new Map(threads.flatMap((thread) => {
       const pane = thread.side === undefined ? undefined : [...codex].find(([, id]) => id === thread.side)?.[0];
@@ -329,7 +315,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     const gptModel = answer !== undefined && isGptModel(answer.model) ? answer.model : undefined;
     // the session it goes on with ran through GPT as its launch or its answer tells — neither telling, as the history does
     const told = goOn === undefined ? undefined : throughGptNow(answer, launches.get(goOn.session));
-    const ranThroughGpt = told === undefined ? goOn !== undefined && (await keptHistory()).history[goOn.session]?.claudeGpt === true : told;
+    const ranThroughGpt = told === undefined ? goOn !== undefined && (await history.all())[goOn.session]?.claudeGpt === true : told;
     const gpt = agent === 'claude-gpt' || (agent === 'claude' && launcher === 'as-it-ran' && ranThroughGpt);
     const startCommand = agent === 'codex' ? codexCommand : agent === 'agy' ? agyCommand : gpt ? claudeGptCommand : claudeCommand;
     if (startCommand === undefined) return false;
@@ -415,9 +401,9 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
     async workspacesOf(sessions) {
       const view = await currentView();
       if (view === undefined) return { herdr: false, sessions: {}, icons: {} };
-      const { history } = await keptHistory();
+      const places = await history.all();
       /** @param {ListedSession} session */
-      const labelOf = ({ id, cwd }) => history[id]?.workspace ?? (cwd === undefined ? undefined : view.byFolder.get(folderKey(cwd)));
+      const labelOf = ({ id, cwd }) => places[id]?.workspace ?? (cwd === undefined ? undefined : view.byFolder.get(folderKey(cwd)));
       // a session's icon is its workspace's, while the workspace is open
       const iconByLabel = new Map(view.snapshot.workspaces.flatMap((workspace) => {
         const icon = view.icons.get(workspace.id);
@@ -800,7 +786,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
      */
     async reopen(sessionId, cwd, agent) {
       const view = await currentView();
-      const place = (await keptHistory()).history[sessionId];
+      const place = (await history.all())[sessionId];
       const folder = place?.folder ?? cwd;
       const label = place?.workspace ?? (folder === undefined ? undefined : folderName(folder));
       if (view === undefined || folder === undefined || label === undefined) return { ok: false, error: 'failed' };
@@ -836,7 +822,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
       const panes = view.snapshot.panes.filter((pane) => pane.tabId === tabId);
       const [pane] = panes;
       if (tab === undefined || workspace === undefined || pane === undefined) return { ok: false, error: 'failed' };
-      const next = tabToContinue((await keptHistory()).history, sessions, { workspace, tab: tab.label, folder: pane.cwd });
+      const next = tabToContinue(await history.all(), sessions, { workspace, tab: tab.label, folder: pane.cwd });
       if (next.kind === 'running' || next.kind === 'none') return { ok: false, error: 'failed' };
       const session = next.session;
       // a session's id is typed into a shell: one that is no id is not
@@ -858,8 +844,7 @@ export function createHerdrView({ herdr, readRecords, codexThreads, icons, hidde
      */
     async history() {
       await currentView();
-      const { history } = await keptHistory();
-      return Object.fromEntries(Object.entries(history).map(([session, place]) => [session, place.open ? { ...place, lastSeen: undefined } : place]));
+      return Object.fromEntries(Object.entries(await history.all()).map(([session, place]) => [session, place.open ? { ...place, lastSeen: undefined } : place]));
     },
     /**
      * Where a Codex session runs, for the composer to type into it.
@@ -1110,34 +1095,6 @@ function workspaceByFolder(panes, labels) {
   }
   return new Map([...byFolder].flatMap(([folder, found]) => (found.size === 1 ? [...found].map((label) => /** @type {const} */ ([folder, label])) : [])));
 }
-
-/**
- * The history kept in the file; a missing or broken file is an empty history — it is learned again from what runs.
- * Older viewers kept a session's workspace alone in the same file.
- * @param {string} file
- * @returns {Promise<import('../public/model/history.js').History>}
- */
-async function readHistory(file) {
-  const content = await readFile(file, 'utf8').catch(() => undefined);
-  if (content === undefined) return {};
-  try {
-    return parseHistory(JSON.parse(content));
-  } catch {
-    return {}; // a corrupt file
-  }
-}
-
-/**
- * @param {string} file
- * @param {import('../public/model/history.js').History} history
- */
-async function writeHistory(file, history) {
-  await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, `${JSON.stringify(history, undefined, 1)}\n`);
-}
-
-/** How often the last sightings of running sessions are written down. */
-const sightingsWriteMs = 60_000;
 
 /** A new tab's shell shows its prompt within a few seconds. */
 const shellStepMs = 150;
