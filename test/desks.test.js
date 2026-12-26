@@ -249,6 +249,7 @@ async function busyDesk({ inAnotherViewer = false } = {}) {
   let isKept = false;
   return {
     desks,
+    open,
     folder,
     move: () => desks.move('task', folder('shop')),
     /** Adds the note. Once that is answered, a viewer started on the desks just then has it. */
@@ -283,6 +284,29 @@ test('A note added while its desk is moved is on the desk where it is then, and 
   assert.deepEqual([await brokenAt('move', false), await brokenAt('add', false), await brokenAt('move', true)], [[], [], []]);
   // a viewer that has looked at the file for the last time does not learn that the desk goes
   assert.deepEqual(await brokenAt('add', true), ['rename']);
+});
+
+// The note is refused, or it is kept: then every page has it, wherever the desk is in the end.
+test('A note kept while a desk cannot go from its old place is shown', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  for (const inAnotherViewer of [false, true]) {
+    const moments = await atEveryMoment(t, async () => {
+      const { open, folder, move, add } = await busyDesk({ inAnotherViewer });
+      const letGo = lockForReplacing(t, deskPathIn(folder('acme/billing-fix'), 'orders'));
+      let isAnswered = false;
+      return {
+        work: () => move().catch(() => undefined),
+        other: () => add().then(() => void (isAnswered = true), () => undefined),
+        left: async () => {
+          letGo();
+          return { isAnswered, shown: (await open().notes('task')).length };
+        },
+      };
+    }, { apart: inAnotherViewer });
+
+    assert.deepEqual(moments.filter(({ left }) => left.isAnswered && left.shown !== 2), []);
+    assert.ok(moments.some(({ left }) => left.isAnswered), 'some notes are kept');
+  }
 });
 
 test('A desk moved to two folders at once goes to one of them after the other', async (t) => {

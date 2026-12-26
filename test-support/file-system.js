@@ -6,13 +6,21 @@ import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-/** @typedef {'chmod' | 'mkdir' | 'readdir' | 'readFile' | 'readlink' | 'realpath' | 'rename' | 'rm' | 'stat' | 'writeFile'} FileCall */
+/**
+ * @typedef {'chmod' | 'mkdir' | 'readdir' | 'readFile' | 'readlink' | 'realpath' | 'rename' | 'rm' | 'stat' | 'writeFile'} FileCall
+ * @typedef {(call: FileCall, asked: readonly unknown[]) => void | Promise<void>} StandIn does something before a call is
+ *   answered, or throws an error in place of the answer
+ */
 
 /** @type {readonly FileCall[]} */
 const fileCalls = ['chmod', 'mkdir', 'readdir', 'readFile', 'readlink', 'realpath', 'rename', 'rm', 'stat', 'writeFile'];
+/** The file system's own answers. */
+const own = new Map(fileCalls.map((call) => [call, fs[call]]));
+/** Those that stand in now, in the order they came. @type {Set<StandIn>} */
+const standing = new Set();
 
 /**
- * Makes reads fail until the file is let go, at the end of the test at the latest. One lock is held at a time.
+ * Makes reads fail until the file is let go, at the end of the test at the latest.
  * @param {import('node:test').TestContext} t
  * @param {string} path a file, or a folder for every file in it
  * @param {{ reads?: number }} [options] reads: how many fail before the file is let go by itself
@@ -21,23 +29,26 @@ const fileCalls = ['chmod', 'mkdir', 'readdir', 'readFile', 'readlink', 'realpat
 export function lockForReading(t, path, { reads = Infinity } = {}) {
   const isLocked = isAt(path);
   let left = reads;
-  return standIn(t, ['readFile'], (_call, [asked]) => {
-    if (isLocked(asked) && left-- > 0) throw locked(`open '${asked}'`);
+  return standIn(t, (call, [asked]) => {
+    if (call === 'readFile' && isLocked(asked) && left-- > 0) throw locked(`open '${asked}'`);
   });
 }
 
 /**
- * Makes a file impossible to replace, to rename or to remove until it is let go, at the end of the test at the latest. One
- * lock is held at a time. A file mode would lock it on other systems than Windows alone, and not for root.
+ * Makes a file impossible to replace, to rename or to remove until it is let go, at the end of the test at the latest. A
+ * file mode would lock it on other systems than Windows alone, and not for root.
  * @param {import('node:test').TestContext} t
  * @param {string} path a file, or a folder for every file in it
+ * @param {{ times?: number }} [options] times: how often it is refused before the file is let go by itself
  * @returns {() => void} lets it go
  */
-export function lockForReplacing(t, path) {
+export function lockForReplacing(t, path, { times = Infinity } = {}) {
   const isLocked = isAt(path);
-  return standIn(t, ['rename', 'rm'], (call, [from, to]) => {
+  let left = times;
+  return standIn(t, (call, [from, to]) => {
     // the new content, written beside a file, may still be removed
-    if (call === 'rm' ? from === path : isLocked(from) || isLocked(to)) throw locked(`${call} '${from}'`);
+    const isRefused = (call === 'rm' && from === path) || (call === 'rename' && (isLocked(from) || isLocked(to)));
+    if (isRefused && left-- > 0) throw locked(`${call} '${from}'`);
   });
 }
 
@@ -60,7 +71,7 @@ export async function atEveryMoment(t, start, { apart = false } = {}) {
     /** @type {{ at: FileCall, done: Promise<unknown> }[]} */
     const steps = [];
     let calls = 0;
-    const giveBack = standIn(t, fileCalls, async (at) => {
+    const giveBack = standIn(t, async (at) => {
       if (calls++ !== n) return;
       const done = other();
       steps.push({ at, done });
@@ -95,24 +106,25 @@ function locked(what) {
 }
 
 /**
- * Has something done before calls of the file system are answered. It may throw an error in place of the answer.
  * @param {import('node:test').TestContext} t
- * @param {readonly FileCall[]} calls
- * @param {(call: FileCall, asked: readonly unknown[]) => void | Promise<void>} before
+ * @param {StandIn} before
  * @returns {() => void} gives the file system its own back
  */
-function standIn(t, calls, before) {
-  const mocked = calls.map((call) => {
-    const real = fs[call];
-    return t.mock.method(fs, call, async (/** @type {unknown[]} */ ...asked) => {
-      await before(call, asked);
-      return Reflect.apply(real, fs, asked);
+function standIn(t, before) {
+  standing.add(before);
+  for (const [call, answer] of own) {
+    Reflect.set(fs, call, async (/** @type {unknown[]} */ ...asked) => {
+      // the one that came last is asked first
+      for (const one of [...standing].reverse()) await one(call, asked);
+      return Reflect.apply(answer, fs, asked);
     });
-  });
+  }
   // the modules under test import the functions by their names
   syncBuiltinESMExports();
   const giveBack = () => {
-    for (const one of mocked) one.mock.restore();
+    standing.delete(before);
+    if (standing.size > 0) return;
+    for (const [call, answer] of own) Reflect.set(fs, call, answer);
     syncBuiltinESMExports();
   };
   t.after(giveBack);

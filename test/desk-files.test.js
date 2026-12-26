@@ -144,17 +144,32 @@ test('A desk that cannot go from its old place stays there, and nowhere else', a
   assert.deepEqual(await files.move(path, shop, async () => undefined), { ok: true, path: target });
 });
 
-test('What was changed at the new place is not removed when the desk cannot go from the old one', async (t) => {
-  t.mock.method(console, 'error', () => undefined);
-  const { files, shop, path } = await draftDesk();
+// Someone has found it there and gone on with it. What waited for the file at the old place, and is put on it once the move
+// has let go of it, comes along. The file is left behind, and the log tells of it.
+test('A desk that is changed at the new place already stays there, though its file cannot go from the old one', async (t) => {
+  const told = t.mock.method(console, 'error', () => undefined);
+  const { files, shop, draft, path } = await draftDesk();
   const target = deskPathIn(shop, 'checkout');
-  lockForReplacing(t, path);
+  /** @param {string} id @returns {(desk: import('../server/desk-files.js').Desk) => import('../server/desk-files.js').Desk} */
+  const withNote = (id) => (desk) => ({ ...desk, notes: [...desk.notes, { ...plan, id }] });
+  /** @type {[from: string, to: string][]} */
+  const followed = [];
+  /** @type {Promise<unknown> | undefined} */
+  let waiting;
+  lockForReplacing(t, path, { times: 1 });
 
-  await assert.rejects(files.move(path, shop, async (from) => {
-    if (from === path) await createDeskFiles().change(target, (desk) => ({ ...desk, notes: [plan] }));
-  }), /checkout\.json/);
+  const moved = await files.move(path, shop, async (from, to) => {
+    followed.push([from, to]);
+    waiting = files.change(path, withNote('waited'));
+    await createDeskFiles().change(target, withNote('there'));
+  });
+  await waiting;
 
-  assert.deepEqual((await files.read(target))?.notes, [plan]);
+  assert.deepEqual(
+    { moved, followed, there: (await files.read(target))?.notes.map(({ id }) => id), here: await files.inFolder(draft) },
+    { moved: { ok: true, path: target }, followed: [[path, target]], there: ['there', 'waited'], here: [path] },
+  );
+  assert.ok(told.mock.calls.some(({ arguments: [line] }) => String(line).includes(path) && String(line).includes(target)), 'the log tells of both places');
 });
 
 test('A desk that nobody can follow stays where it was, and nowhere else', async () => {
@@ -201,27 +216,34 @@ test('Desks are moved one at a time', async () => {
   assert.deepEqual(followed, ['the first begins', 'the first ends', 'the second']);
 });
 
-// Each is moved by a viewer of its own. One that has looked at the new place for the last time does not learn of the other.
+// Each is moved by a viewer of its own, and those who know it by its path are led to where it is in the end. A viewer that has
+// looked at the new place for the last time does not learn of the other desk there.
 test('Of two desks of one name moved into one folder at once, one gets there and the other stays where it is', async (t) => {
   const moments = await atEveryMoment(t, async () => {
     const root = tempDir('desk-move-');
     const [draft, old] = [join(root, 'draft'), join(root, 'old')];
-    /** @param {string} folder @returns the move of a desk with a note on it out of this folder */
+    /** Where the desk of each folder is taken to be. @type {Record<string, string>} */
+    const ledTo = {};
+    /** @param {string} folder @returns the move of a desk out of this folder, with a note on it that tells the folder */
     const moveOutOf = async (folder) => {
       const files = createDeskFiles();
       const path = deskPathIn(folder, 'checkout');
+      ledTo[folder] = path;
       await files.make(path, 'checkout');
-      await files.change(path, (desk) => ({ ...desk, notes: [plan] }));
-      return () => files.move(path, root, async () => undefined).catch(() => undefined);
+      await files.change(path, (desk) => ({ ...desk, notes: [{ ...plan, id: folder }] }));
+      return () => files.move(path, root, async (_from, to) => void (ledTo[folder] = to)).catch(() => undefined);
     };
-    const notesIn = async (/** @type {string} */ folder) => (await createDeskFiles().read(deskPathIn(folder, 'checkout')))?.notes.length ?? 0;
     return {
       work: await moveOutOf(draft),
       other: await moveOutOf(old),
-      left: async () => ({ moved: await notesIn(root), stayed: (await notesIn(draft)) + (await notesIn(old)) }),
+      left: async () => {
+        const [first, second] = [ledTo[draft] ?? '', ledTo[old] ?? ''];
+        const noteAt = async (/** @type {string} */ path) => (await createDeskFiles().read(path))?.notes.map(({ id }) => id).join();
+        return { moved: [first, second].filter((path) => deskFolder(path) === root).length, isDraftThere: (await noteAt(first)) === draft, isOldThere: (await noteAt(second)) === old };
+      },
     };
   }, { apart: true });
 
-  const wrong = moments.filter(({ left }) => left.moved !== 1 || left.stayed !== 1);
+  const wrong = moments.filter(({ left }) => left.moved !== 1 || !left.isDraftThere || !left.isOldThere);
   assert.deepEqual(wrong.map(({ at }) => at), ['rename']);
 });
