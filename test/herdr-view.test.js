@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { appendFile, mkdir, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -1747,6 +1748,18 @@ test('restart_Should_QuoteAModelsName_ForTheShell', async () => {
   await view.restart(running, 'given', 'as-it-ran');
 
   assert.deepEqual(typed(), [`pane send-text w2:p1 claude-via-gpt --resume ${running} --model 'gpt-6-sol[1m]'`]);
+});
+
+// What cannot be started — Claude Code through GPT by a viewer with no command for that — opens no tab or workspace either:
+// an empty one would be left behind
+test('A tab or workspace is not opened for an agent the viewer cannot start', async () => {
+  const { view, changes } = runningTab({}, { claudeModelOf: async () => ({ model: 'gpt-6-sol', at: 1 }) });
+  await view.layout();
+  const folder = join(tempDir('ccw-none-'), 'new');
+
+  const outcomes = [await view.createTab('w2:t1', 'claude-gpt', undefined, undefined), await view.duplicateTab('w2:t1'), await view.createWorkspace('garden', folder, 'claude-gpt', 'create'), await view.reopen(running, 'D:/shop', 'claude')];
+
+  assert.deepEqual({ outcomes, changes, folderMade: existsSync(folder) }, { outcomes: outcomes.map(() => ({ ok: false, error: 'failed' })), changes: [], folderMade: false });
 });
 
 // A tab with nothing running in it — its shell at its prompt, as herdr brings tabs back after a restart of the computer
