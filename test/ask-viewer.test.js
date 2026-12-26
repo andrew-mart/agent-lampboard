@@ -103,17 +103,25 @@ const headers = { 'X-Viewer-Build': '1a2b' };
 /** What may come back for something told, and why it was not done, as the page is given it. @type {[string, Response, string][]} */
 const refusals = [
   ['The viewer refuses in plain words', new Response('Bad change of the notes', { status: 400, headers }), 'Bad change of the notes'],
-  ['It goes wrong at the viewer', new Response(null, { status: 500, headers }), 'no-answer'],
+  ['The viewer fails at it', new Response(null, { status: 500, headers }), 'viewer-failed'],
   ['A proxy refuses, with a page of its own', new Response(page, { status: 413 }), 'no-answer'],
+  ['A proxy fails, with a page of its own', new Response(page, { status: 502 }), 'no-answer'],
 ];
 
 for (const [name, reply, reason] of refusals) {
-  test(`${name}: what is told is ${reason === 'no-answer' ? 'not answered' : 'refused, those words the reason'}`, async () => {
+  test(`${name}: why what is told is not done is "${reason}"`, async () => {
     viewerGiving(reply);
 
     assert.equal(refusalIn(await tellViewer('/api/notes', {})), reason);
   });
 }
+
+// Whoever asks reads what is asked for, and has nothing to say of why there is none
+test('A question the viewer fails at has no answer', async () => {
+  viewerGiving(new Response(null, { status: 500, headers }));
+
+  assert.equal(await askViewer('/api/notes'), undefined);
+});
 
 test('Why the viewer did not do as told is told in its own word; that it did not answer is a reason too', () => {
   const answers = [{ ok: true }, [], null, { ok: false, error: 'exists' }, { ok: false }, undefined];

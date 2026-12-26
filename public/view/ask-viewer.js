@@ -42,7 +42,7 @@ export async function askViewer(address, query = {}, how = {}) {
  *   closed meanwhile; withinMs: given up when nothing of an answer comes for so long, and a second more for each thousand
  *   characters told; changeId: a change's own, for it to be made once however often it is told (server/told-once.js)
  * @returns {Promise<unknown>} — what the viewer answered, as askViewer gives it; a refusal in plain words is an answer here,
- *   those words its reason: { ok: false, error }
+ *   those words its reason, { ok: false, error }, and so is that the viewer failed at it: its log says why
  */
 export async function tellViewer(address, what, { withinMs, changeId, ...how } = {}) {
   // the viewer takes these from its own page alone, and knows it by the headers (server/app.js: handleWrite)
@@ -63,7 +63,8 @@ export async function tellHerdr(name, parts) {
 /**
  * Why the viewer did not do as it was told.
  * @param {unknown} answer — as tellViewer gave it
- * @returns {string | undefined} — in the viewer's own word, "no-answer" when there was none; undefined: it did
+ * @returns {string | undefined} — in the viewer's own word; "no-answer" when there was none, "viewer-failed" when it could
+ *   not, and undefined when it did
  */
 export function refusalIn(answer) {
   if (answer === undefined) return 'no-answer';
@@ -111,7 +112,8 @@ async function readJson(response) {
 
 /** What is told may be refused in plain words, which are the reason then. @param {Response} response @returns {Promise<unknown>} */
 async function readTold(response) {
-  return isPlainRefusal(response) ? { ok: false, error: await response.text() } : readJson(response);
+  if (!isPlainRefusal(response)) return readJson(response);
+  return { ok: false, error: response.status >= 500 ? 'viewer-failed' : await response.text() };
 }
 
 /**
@@ -132,10 +134,10 @@ function heardAs(response, onPiece) {
 }
 
 /**
- * Whether the viewer itself refuses in plain words: one it explains comes as JSON, and a proxy's page is not marked as the
- * viewer marks all its answers (server/app.js).
+ * Whether the viewer itself refuses, or fails, and not in JSON, as it does with an explanation. A proxy's page is not marked
+ * as the viewer marks all its answers (server/app.js).
  * @param {Response} response
  */
 function isPlainRefusal({ status, headers }) {
-  return status >= 400 && status < 500 && headers.has('X-Viewer-Build') && headers.get('Content-Type')?.startsWith('application/json') !== true;
+  return status >= 400 && headers.has('X-Viewer-Build') && headers.get('Content-Type')?.startsWith('application/json') !== true;
 }

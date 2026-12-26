@@ -46,6 +46,7 @@ import { createComputers, pinnableThere } from './computers.js';
 import { fileLinks } from './links.js';
 import { filesNamedIn } from './document-paths.js';
 import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from './project.js';
+import { isTrouble } from './state-file.js';
 import { createToldOnce } from './told-once.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from './transfer.js';
 import { readBranch, workTreeOf } from './git.js';
@@ -295,7 +296,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   const forOtherViewers = { ...deps, computers: createComputers([], askingOtherViewers) };
   const server = http.createServer((request, response) => {
     handle(request.headers[passedOnMark] === undefined ? deps : forOtherViewers, request, response).catch((error) => {
-      console.error(`${request.method} ${request.url} failed`, error);
+      if (!isTrouble(error)) console.error(`${request.method} ${request.url} failed`, error);
       if (!response.headersSent) response.writeHead(500).end();
       else response.end();
     });
@@ -1143,7 +1144,7 @@ async function changePower(deps, body, action, response) {
 /**
  * Keys from the page's terminal, typed into a herdr pane.
  * @param {Deps} deps
- * @param {unknown} body — { pane, data }
+ * @param {unknown} body — { pane, data, typist, turn } (terminal.js: KeysTurn)
  * @param {http.ServerResponse} response
  */
 async function typeIntoPane(deps, body, response) {
@@ -1152,7 +1153,8 @@ async function typeIntoPane(deps, body, response) {
     response.writeHead(400).end('Bad pane input');
     return;
   }
-  return sendJson(response, await deps.terminals.type(pane, body.data));
+  const order = typeof body.typist === 'string' && typeof body.turn === 'number' ? { typist: body.typist, turn: body.turn } : undefined;
+  return sendJson(response, await deps.terminals.type(pane, body.data, order));
 }
 
 /** @type {readonly import('./rewind.js').RewindAction[]} */

@@ -243,7 +243,7 @@ function keyOf(name) {
   const held = name.replaceAll('Ctrl', 'Control').split('+');
   const last = held.pop() ?? '';
   const how = { held, ctrlKey: held.includes('Control'), altKey: held.includes('Alt'), shiftKey: held.includes('Shift') };
-  if (last.length === 1) return { ...how, key: last.toLowerCase(), code: `Key${last}`, keyCode: last.charCodeAt(0) };
+  if (last.length === 1) return { ...how, key: last.toLowerCase(), code: `Key${last}`, keyCode: last.toUpperCase().charCodeAt(0) };
   return { ...how, key: last, code: last, keyCode: keyCodes[last] ?? 0 };
 }
 
