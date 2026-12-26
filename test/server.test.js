@@ -2433,6 +2433,18 @@ test('rewind_Should_ShowBranchConversationWentOnIn_WhenNextPromptComesFromIt', a
   assert.deepEqual({ rewound, wentOn }, { rewound: ['reset', ['u1', 'a1']], wentOn: ['reset', ['u1', 'a1', 'p2', 'a2', 'p3']] });
 });
 
+// A session may be rewound again before the next prompt. The terminal's menu does not list the messages that were rewound
+// already, so the chosen message is counted without them, and none of them can be rewound to
+test('rewind_Should_CountOnlyMessagesStillThere_When_RewoundAgain', async (t) => {
+  const { file, port, calls } = await withServer(t);
+  await appendFile(file, answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Now test it') + answerLine('a2', 'p2') + childPrompt('p3', 'a2', 'And publish it') + answerLine('a3', 'p3'));
+  const rewindTo = (/** @type {string} */ prompt) => post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt, action: 'conversation' }));
+
+  const statuses = [(await rewindTo('p3')).status, (await rewindTo('p2')).status, (await rewindTo('p3')).status];
+
+  assert.deepEqual({ statuses, stepsUp: calls.map(([, , request]) => JSON.parse(String(request)).stepsUp) }, { statuses: [200, 200, 404], stepsUp: [1, 1] });
+});
+
 test('rewind_Should_RefuseUnknownMessageOrActionWithoutTouchingTerminal', async (t) => {
   const { file, port, calls } = await withServer(t);
   await appendFile(file, answerLine('a1', 'u1'));

@@ -377,7 +377,7 @@ export function menuPrompts(conversation) {
 function menuMessages(conversation) {
   /** @type {MenuMessage[]} */
   const messages = [];
-  for (const { link, slim } of countedEntries({ ...conversation, rewoundFrom: undefined })) {
+  for (const { link, slim } of countedEntries(conversation)) {
     const prompt = link.turn && slim?.isCompactSummary !== true ? promptText(slim) : undefined;
     if (link.uuid === undefined || prompt === undefined || !isMenuPrompt(prompt)) continue;
     messages.push({ uuid: link.uuid, prompt, sentAt: link.time });
