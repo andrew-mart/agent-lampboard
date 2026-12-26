@@ -103,6 +103,10 @@ export async function pressUntilTaken(terminal, key, taken) {
   for (let tries = 0; tries < sendTries; tries++) {
     if (!(await terminal.keys(key))) return { ok: false, error: 'send-failed' };
     if ((await settleOn(terminal, taken, briefLooks)) !== undefined) return { ok: true };
+    // once more only if it is not taken now either
+    const now = await terminal.read();
+    if (now === undefined) break;
+    if (taken(now)) return { ok: true };
   }
   return { ok: false, error: 'not-sent' };
 }

@@ -207,3 +207,20 @@ test('Own words wait for the line they are typed on', async () => {
 
   assert.deepEqual(terminal.sent, ['3', 'Purple', 'enter']);
 });
+
+// An Enter the agent took for none is pressed again a second later: not into a question that came up by then. Here the first
+// Enter is lost, and the question comes a second later, with a key pressed in the terminal
+test('Enter is not pressed again once the agent asks something', async () => {
+  const terminal = simulatedAgy({ trouble: { at: 2, what: 'asked' } });
+  let lost = false;
+  const composer = agyIs('busy')({ ...terminal, run: async (args) => {
+    if (lost || !args.includes('enter')) return terminal.run(args);
+    lost = true;
+    setTimeout(() => void terminal.run(['pane', 'send-keys', 'w1:p1', 'f1']), 1100);
+    return { ok: true, json: undefined, text: '' };
+  } });
+
+  await composer.send(session, 'fix the flaky test');
+
+  assert.deepEqual({ answered: terminal.answer(), sent: terminal.sent }, { answered: undefined, sent: ['fix the flaky test', 'f1'] });
+});

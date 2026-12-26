@@ -472,7 +472,7 @@ test('send_Should_PressEnterAgain_When_ClaudeCodeLeftPromptInItsBox', async () =
   const box = (/** @type {string} */ typed) => ['● Done.', '────────', `❯ ${typed}`, '────────'].join('\n');
   const typed = 'nothing extra in the porridge, it seems';
   // the box before typing, with the text; after the first Enter still with it, after the second empty
-  const herdr = fakeHerdr({ screens: [box(''), box(typed), ...Array.from({ length: 8 }, () => box(typed)), box('')] });
+  const herdr = fakeHerdr({ screens: [box(''), box(typed), ...Array.from({ length: 9 }, () => box(typed)), box('')] });
 
   const outcome = await composerOf([record], herdr).send(sessionId, typed);
 
