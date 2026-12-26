@@ -9,6 +9,7 @@ import { parseDialogReply } from '../model/dialog.js';
 import { parseNewTab } from '../model/herdr.js';
 import { defaultStallTimeoutMs, parseUploadReply, uploadImages, uploadProgressText } from '../model/image-upload.js';
 import { isRecord, text as textOf } from '../model/narrow.js';
+import { newId } from '../model/new-id.js';
 import { createPhraseCount } from '../model/phrases.js';
 import { answerBlocks, sideAnswerMarkdown } from '../model/side-answer.js';
 import { completeCommand, parseCommands } from '../model/command-suggest.js';
@@ -331,7 +332,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     refreshButtons();
     say('', 'ok');
     showSending('sending');
-    void post('/api/send', { text: '', images: [], id: newPromptId(), now: true }).then((json) => {
+    void post('/api/send', { text: '', images: [], id: newId(), now: true }).then((json) => {
       sending = false;
       tellSent(parseOutcome(json));
       refreshButtons();
@@ -849,7 +850,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     const images = [...attachments.images()];
     if (!reachable) {
       if (images.length > 0) return say('Images go only while the viewer answers — the text and the images stay in the box.', 'error');
-      return waitToSend(newPromptId(), input.value, 'The viewer is out of reach: the prompt waits here and goes once the viewer is back.');
+      return waitToSend(newId(), input.value, 'The viewer is out of reach: the prompt waits here and goes once the viewer is back.');
     }
     sending = true;
     attachments.setLocked(true);
@@ -865,7 +866,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
       attached.set(sessionId, disposed ? images : attachments.images());
     };
     // the id it goes by: should its reply not come, it waits under it and, sent again, is typed once
-    const id = newPromptId();
+    const id = newId();
     const flags = { ...(now ? { now: /** @type {const} */ (true) } : {}), ...(how === 'through a file' ? { throughFile: /** @type {const} */ (true) } : {}) };
     /** @type {(end: import('./sending-store.js').SendEnd) => void} */
     let finish = () => undefined;
@@ -952,7 +953,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   const setAside = () => {
     const text = input.value.trim();
     if (!enabled || text === '') return;
-    void later.change({ action: 'add', prompt: { id: newPromptId(), text, at: new Date().toISOString() } });
+    void later.change({ action: 'add', prompt: { id: newId(), text, at: new Date().toISOString() } });
     input.value = '';
     writeDraft(draftKey, '');
     fit();
@@ -1113,7 +1114,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
       if (agent !== 'claude' || disposed || sending || asking || !reachable) return false;
       sending = true;
       refreshButtons();
-      const result = parseOutcome(await post('/api/send', { text: '/model', phrase: false, id: newPromptId() }));
+      const result = parseOutcome(await post('/api/send', { text: '/model', phrase: false, id: newId() }));
       sending = false;
       if (disposed) return false;
       refreshButtons();
@@ -1176,11 +1177,6 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
       phraseBar.dispose();
     },
   };
-}
-
-/** A prompt's id, the time and a random tail: crypto.randomUUID is only there on https and on the viewer's own computer. */
-function newPromptId() {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
 /** @param {string} key */

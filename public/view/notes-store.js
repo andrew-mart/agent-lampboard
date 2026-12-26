@@ -2,6 +2,7 @@
 // The notes of a session's desk, kept by the viewer with the desk (server/desks.js): every session at the desk, on every
 // device, sees the same ones. The history of their changes is read from the viewer too; a step of it undone is a change as
 // any other.
+import { newId } from '../model/new-id.js';
 import { changeNotes, parseNotes, withName } from '../model/notes.js';
 import { parseSteps, undoStep } from '../model/notes-history.js';
 import { askViewer } from './ask-viewer.js';
@@ -35,10 +36,8 @@ export function createNotesStore(sessionId, onChange, onDeskWrite = () => undefi
      * @returns {string}
      */
     add(text, shown, name) {
-      const at = new Date();
-      // the time and a random tail: crypto.randomUUID is only there on https and on the viewer's own computer
-      const id = `${at.getTime().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-      void change({ action: 'add', note: withName({ id, text, at: at.toISOString(), shown }, name) });
+      const id = newId();
+      void change({ action: 'add', note: withName({ id, text, at: new Date().toISOString(), shown }, name) });
       return id;
     },
     /**
