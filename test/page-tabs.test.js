@@ -248,6 +248,21 @@ test('A terminal an agent was quit to offers to go on with its conversation as s
   assert.deepEqual([untold, offers()], [['shop · tests', []], ['Continue']]);
 });
 
+test('An agent quit from the page, which herdr tells only later, has its feed again as its conversation goes on', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  // done, and herdr tells the agent in its tab for some seconds yet
+  page.viewer.answers('POST /api/session/exit', { ok: true });
+  await page.press('Show session details');
+  await page.press('Exit to the terminal');
+  await page.press('Press again to exit');
+  const quit = page.address();
+  await page.viewer.tab('tests', { session: undefined, agent: undefined, status: 'unknown' });
+
+  await page.press('Continue');
+
+  assert.deepEqual([quit, page.address()], ['#/pane/w1:p1', `#/${checkout.id}`]);
+});
+
 test('A tab closed opens again from the history, its conversation going on in it', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.press('tests');

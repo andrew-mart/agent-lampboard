@@ -71,6 +71,7 @@ const goings = [
   { what: 'A terminal opened as a session ran in it stays', shown: terminal('s1'), before: { p1: { session: 's1' } }, now: { p1: { session: 's1', status: 'working' } } },
   { what: 'A terminal opened as a session ran in it stays, herdr back after it was gone', shown: terminal('s1'), before: undefined, now: { p1: { session: 's1' } } },
   { what: 'A terminal opened as a session ran in it gives way to the next one there', shown: terminal('s1'), before: { p1: { session: 's1' } }, now: { p1: { session: 's2' } }, goTo: 's2' },
+  { what: 'A terminal gives way to the session that ran in it as it was opened, once that has quit and goes on', shown: terminal('s1'), before: { p1: shell }, now: { p1: { session: 's1' } }, goTo: 's1' },
   { what: 'A terminal stays as a session starts in another', shown: terminal(), before: { p1: shell, p2: shell }, now: { p1: shell, p2: { session: 's1' } } },
   { what: 'A terminal stays whose tab is closed', shown: terminal(), before: { p1: shell }, now: {} },
   { what: 'What stands on the page stays as herdr is gone', shown: terminal(), before: { p1: { session: 's1' } }, now: undefined },

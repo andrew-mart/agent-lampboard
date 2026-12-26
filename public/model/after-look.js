@@ -46,7 +46,7 @@ export function agentTold({ layout, sessions }, id) {
 /** @param {HerdrLayout} before @param {{ layout: HerdrLayout, shown: Shown | undefined }} now */
 function goesTo(before, { layout, shown }) {
   if (shown === undefined) return undefined;
-  return shown.kind === 'session' ? wentOnWith(shown.id, before, layout) : startedIn(shown, layout);
+  return shown.kind === 'session' ? wentOnWith(shown.id, before, layout) : startedIn(shown, before, layout);
 }
 
 /**
@@ -61,13 +61,16 @@ function wentOnWith(id, before, now) {
 }
 
 /**
- * The session started in a terminal since the page opened it — its tab opened with Claude Code, or claude typed there. One
- * that ran there already was left for its terminal, and does not take the page back.
- * @param {Extract<Shown, { kind: 'pane' }>} terminal @param {HerdrLayout} now
+ * The session started in a terminal: its tab opened with Claude Code, claude typed there, its conversation gone on with. One
+ * that ran there as the terminal was opened was left for it, and does not take the page back — unless it has quit since.
+ * @param {Extract<Shown, { kind: 'pane' }>} terminal @param {HerdrLayout} before @param {HerdrLayout} now
  */
-function startedIn(terminal, now) {
+function startedIn(terminal, before, now) {
   const running = placeOf(now, terminal)?.pane.session;
-  return running === terminal.session ? undefined : running;
+  const was = placeOf(before, terminal);
+  // herdr was not there to tell: it ran on, as far as is known
+  const ranBefore = was === undefined ? terminal.session : was.pane.session;
+  return running === ranBefore ? undefined : running;
 }
 
 /** @param {{ layout: HerdrLayout, sessions: Sessions, shown: Shown | undefined }} now */
