@@ -402,7 +402,8 @@ export function createHerdrView({
 
   /** Pages that ask at once, or within refreshMs, share one look at herdr. */
   const currentView = () => {
-    if (latest === undefined || Date.now() - latest.at >= refreshMs) latest = { at: Date.now(), view: lookAtHerdr() };
+    const now = performance.now(); // unlike the clock of the computer, it is never set back
+    if (latest === undefined || now - latest.at >= refreshMs) latest = { at: now, view: lookAtHerdr() };
     return latest.view;
   };
 

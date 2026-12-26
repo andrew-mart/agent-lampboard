@@ -190,6 +190,19 @@ test('workspaces_Should_AskHerdrAtMostOncePerRefreshPeriod', async () => {
   assert.equal(asked.filter((call) => call === 'api snapshot').length, 1);
 });
 
+// The computer sets its clock right by the network now and then, and another system on it may keep it in its own way.
+test('The page shows what herdr shows now, though the clock was set back since the last look', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 9, 12, 10) });
+  const tab = { tab_id: 'w2:t1', workspace_id: 'w2', number: 1, label: 'search', agent_status: 'idle' };
+  const view = viewOf({ herdr: fakeHerdr({ workspaces: tripPlans.workspaces, tabs: [tab] }) });
+  await view.layout();
+
+  t.mock.timers.setTime(Date.UTC(2026, 9, 12, 9));
+  tab.label = 'filters';
+
+  assert.deepEqual((await view.layout()).workspaces[0]?.tabs.map(({ label }) => label), ['filters']);
+});
+
 // The sidebar and the session header show herdr as it is: workspaces in herdr's order, the tabs as herdr lists them — a
 // tab moved keeps the number it was opened with — each tab's folder, its first pane's, the panes in each tab, and which
 // session runs in a pane with Claude Code
