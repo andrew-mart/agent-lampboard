@@ -244,6 +244,20 @@ test('A press drawn across the page leaves a form open', (t) => {
   assert.deepEqual({ drawn, pressed: !form.hidden }, { drawn: true, pressed: false });
 });
 
+// The hand slips in a click, and what was pressed does what it is for all the same: the page goes to another session, a head
+// folds. Its user has gone on to that
+test('A click that slipped on something that acts on it closes a form', (t) => {
+  const page = emptyPage(t);
+  const form = put('form', { hidden: true });
+  const isLeftOpenBy = (/** @type {'a' | 'button' | 'summary' | 'label'} */ tag) => {
+    page.overlays.open(form, { closesOn: 'click' });
+    page.press(put('span', { into: put(tag) }), { drawnBy: 12 });
+    return !form.hidden;
+  };
+
+  assert.deepEqual([isLeftOpenBy('a'), isLeftOpenBy('button'), isLeftOpenBy('summary'), isLeftOpenBy('label')], [false, false, false, false]);
+});
+
 // A phone gives a tap beside a link to the link: the click comes at some way from the finger
 test('A tap whose click comes at a link beside it closes a form', (t) => {
   const page = emptyPage(t);
@@ -272,7 +286,7 @@ test('A button elsewhere pressed by a key closes a form', (t) => {
 });
 
 // A shade over all the page is itself what is pressed beside the panel in it. It covers what is under it: the focus it
-// takes goes back. Text drawn out of the panel is let go of on the shade, and is no press there
+// takes goes back. Text drawn out of the panel is let go of on the shade, and is no press there; one that slips on the shade is
 test('A shade over the page closes at a press beside what it shows, the focus going back', (t) => {
   const page = emptyPage(t);
   const button = put('button');
@@ -280,18 +294,19 @@ test('A shade over the page closes at a press beside what it shows, the focus go
   const panel = put('section', { into: shade });
   const field = put('input', { into: panel });
   const now = () => ({ open: !shade.hidden, focus: document.activeElement === button });
-  /** @param {Element} from @param {Element} to */
-  const press = (from, to) => {
+  /** @param {Element} from @param {Element} to @param {number} [drawnBy] */
+  const press = (from, to, drawnBy = 0) => {
     button.focus();
     page.overlays.open(shade, { opener: button, closesOn: 'shade' });
     field.focus();
-    page.press(from, { letGoOn: to });
+    page.press(from, { letGoOn: to, drawnBy });
     return now();
   };
 
+  const [stays, closes] = [{ open: true, focus: false }, { open: false, focus: true }];
   assert.deepEqual(
-    { onPanel: press(panel, panel), drawnOut: press(field, shade), beside: press(shade, shade) },
-    { onPanel: { open: true, focus: false }, drawnOut: { open: true, focus: false }, beside: { open: false, focus: true } },
+    { onPanel: press(panel, panel), drawnOut: press(field, shade, 60), beside: press(shade, shade), slipped: press(shade, shade, 12) },
+    { onPanel: stays, drawnOut: stays, beside: closes, slipped: closes },
   );
 });
 

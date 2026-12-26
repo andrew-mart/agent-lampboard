@@ -50,12 +50,19 @@
  */
 
 /**
+ * What a press is as it lands, and as it is let go of: a click, or drawn across the page, which closes a shade alone.
+ * @typedef {'press' | 'click' | 'drawn'} PressKind
+ */
+
+/**
  * Where a press landed.
  * @typedef {{ target: EventTarget | null, isTouch: boolean, x: number, y: number }} Landing
  */
 
 /** A mouse let go of so far from where it was pressed, px, was drawn across the page. */
 const drawnPx = 8;
+/** What a click does something on, however far the hand slipped in it. */
+const actingOnClick = 'a, button, summary, label';
 
 export function createOverlays() {
   /**
@@ -139,13 +146,14 @@ export function createOverlays() {
     // a key presses a button with no press landing before
     const from = detail === 0 || landed === undefined ? { target, isTouch: false, x, y } : landed;
     // a finger's click comes where the finger was, or at a link beside it: drawn across the page, it scrolls
-    const isDrawn = !from.isTouch && Math.hypot(x - from.x, y - from.y) > drawnPx;
-    if (!isDrawn) onPress('click', from.target);
+    const isFar = !from.isTouch && Math.hypot(x - from.x, y - from.y) > drawnPx;
+    const acts = target instanceof window.Element && target.closest(actingOnClick) !== null;
+    onPress(isFar && !acts ? 'drawn' : 'click', from.target);
   };
   /**
    * Closes what a press closes. What was opened from an element keeps it open by staying; and an element that closes at a
    * press, but stayed for that, goes with it on the click.
-   * @param {'press' | 'click'} kind the press as it lands, or once it has come to a click
+   * @param {PressKind} kind
    * @param {EventTarget | null} target where it landed, wherever it was let go: a name is selected by drawing out of its box
    */
   const onPress = (kind, target) => {
@@ -272,10 +280,10 @@ function show(element, { insteadOf }) {
   };
 }
 
-/** @param {Overlay} overlay @param {'press' | 'click'} kind @param {EventTarget | null} target @returns {boolean} whether a press there closes it */
+/** @param {Overlay} overlay @param {PressKind} kind @param {EventTarget | null} target @returns {boolean} whether a press there closes it */
 function isClosedBy(overlay, kind, target) {
   const { element, how: { closesOn = 'press' } } = overlay;
-  return closesOn === 'shade' ? kind === 'click' && target === element : closesOn === kind && !holds(overlay, target);
+  return closesOn === 'shade' ? kind !== 'press' && target === element : closesOn === kind && !holds(overlay, target);
 }
 
 /** @param {Overlay} overlay @param {EventTarget | null} target @returns {boolean} whether it is in the element, or on its button */
