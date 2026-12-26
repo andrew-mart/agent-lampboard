@@ -406,7 +406,7 @@ export function createFilePanel(parts, overlays) {
       // the pin over the tree pins what is chosen in it
       const { shown } = trail.now();
       if (shown?.kind === 'list' && shown.list.element === view.element) drawPinOf(shown.list);
-    });
+    }, overlays);
     return { key, view };
   };
   /** @param {ProjectFiles} files @param {string} [backTitle] @returns {Listing} */
