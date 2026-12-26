@@ -6,8 +6,9 @@ import { checkedEntries, tailCheck } from '../public/model/feed-check.js';
 import { changeLaterPrompts, parseLaterChange } from '../public/model/later.js';
 import { opensAt } from './clock.js';
 import { createMemoryDesks } from './memory-desks.js';
+import { createMemoryDisk } from './memory-disk.js';
 import { createMemoryHerdr } from './memory-herdr.js';
-import { createMemoryLine } from './memory-line.js';
+import { createMemoryLine, refusal } from './memory-line.js';
 
 /**
  * @typedef {import('../server/sessions.js').SessionInfo} SessionInfo
@@ -73,6 +74,7 @@ export function turnEnd() {
  *   what it was told
  */
 export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = {}, desks = [], files = {}, subagents = {} }, { now, settled }) {
+  const disk = createMemoryDisk(files);
   /** The sessions as the list tells them, and what was said in each — in each subagent too — by their ids. */
   /** @type {Map<string, SessionInfo>} */
   const listed = new Map();
@@ -80,6 +82,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   const transcripts = new Map();
   /** A session found on the computer, with what was said in it so far. @param {Session} session */
   const find = ({ said, ...info }) => {
+    if (info.cwd !== undefined) disk.makeFolder(info.cwd);
     listed.set(info.id, info);
     transcripts.set(info.id, said.map((entry) => writtenDown(entry, info.activeAt)));
     return info;
@@ -97,13 +100,10 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     return { ok: true };
   };
 
-  /** What is in a folder of its computer, told from the files there: the folders, then the files. @param {string} folder */
-  const inFolder = (folder) => {
-    const start = folder.endsWith('/') ? folder : `${folder}/`;
-    const paths = Object.keys(files).filter((path) => path.startsWith(start)).map((path) => path.slice(start.length).split('/'));
-    const folders = new Set(paths.filter((parts) => parts.length > 1).map(([name]) => name));
-    const own = paths.filter((parts) => parts.length === 1).map(([name]) => name);
-    return [...[...folders].map((name) => ({ name, kind: 'folder' })), ...own.map((name) => ({ name, kind: 'file' }))];
+  /** Where a session runs, none for one not known. @param {string} id */
+  const placeOf = (id) => {
+    const folder = listed.get(id)?.cwd;
+    return folder === undefined ? undefined : { folder, workspace: herdr.workspaces().sessions[id] };
   };
 
   /** What the page is told of as it changes, by the server's names. */
@@ -195,10 +195,10 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     ...listOfEachSession('/api/bookmarks', parseBookmarkChange, changeBookmarks),
     ...listOfEachSession('/api/later', parseLaterChange, changeLaterPrompts),
     'GET /api/file': ({ query: { path = '' } }) => {
-      const content = files[path];
-      return content === undefined ? undefined : { ok: true, path, content, version: '1', size: content.length, modifiedAt: opensAt };
+      const content = disk.textOf(path);
+      return content === undefined ? refusal('not-found', 404) : { ok: true, path, content, version: '1', size: content.length, modifiedAt: opensAt };
     },
-    'GET /api/dir': ({ query: { path = '' } }) => ({ ok: true, path, entries: inFolder(path), more: false }),
+    'GET /api/dir': ({ query: { path = '' } }) => (disk.kindAt(path) === 'folder' ? { ok: true, path, entries: disk.entriesOf(path), more: false } : refusal('not-found', 404)),
     'POST /api/feeds/watch': ({ body }) => follow(body),
     'POST /api/feeds/unwatch': ({ body }) => ({ ok: feeds.delete(String(body.feed)) }),
     // whether the page's stream still delivers: told back over it
@@ -206,7 +206,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       line.streamOf(body.page)?.tell('ping', body.check);
       return { ok: true };
     },
-    ...createMemoryDesks(desks, (id) => listed.get(id)?.cwd),
+    ...createMemoryDesks(desks, { placeOf, disk }),
     ...herdr.commands,
   };
 

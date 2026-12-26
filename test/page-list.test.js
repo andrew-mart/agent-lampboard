@@ -42,21 +42,27 @@ test('A session deleted leaves the list: the count tells one is gone, and the wh
   assert.deepEqual(timesAsked(page), ['whole', 'what changed', 'whole']);
 });
 
-test('Out of reach of the viewer the page says so and marks the sessions it has no copy of; back in reach it catches up', async (t) => {
-  const page = await openPage(t, { sessions: [checkout, icons] });
-  /** What the page says of being out of reach, and the sessions marked. */
-  const outOfReach = () => [page.texts('.offline-notice'), page.texts('.session-item.unavailable .session-title')];
-  await page.open(checkout);
+for (const { how, isBehindProxy } of [
+  { how: 'Out of reach of the viewer', isBehindProxy: false },
+  { how: 'A proxy answering for a viewer that is off', isBehindProxy: true },
+]) {
+  test(`${how}, the page says so and marks the sessions it has no copy of; back in reach it catches up`, async (t) => {
+    const page = await openPage(t, { sessions: [checkout, icons] });
+    /** What the page says of being out of reach, and the sessions marked. */
+    const outOfReach = () => [page.texts('.offline-notice'), page.texts('.session-item.unavailable .session-title')];
+    await page.open(checkout);
 
-  await page.viewer.leaves();
-  await page.passes(60_000);
-  const away = outOfReach();
-  await page.viewer.writes(icons, answer('Drawn.'));
-  await page.viewer.comesBack();
+    await page.viewer.leaves({ isBehindProxy });
+    await page.passes(60_000);
+    const away = outOfReach();
+    await page.viewer.writes(icons, answer('Drawn.'));
+    await page.viewer.comesBack();
+    await page.passes(3000);
 
-  assert.deepEqual([away, outOfReach()], [[['Offline · reading saved copies'], [icons.title]], [[], []]]);
-  assert.deepEqual(page.list(), [icons.title, checkout.title]);
-});
+    assert.deepEqual([away, outOfReach()], [[['Offline · reading saved copies'], [icons.title]], [[], []]]);
+    assert.deepEqual(page.list(), [icons.title, checkout.title]);
+  });
+}
 
 test('Opened out of reach of the viewer, the page is in reach again as soon as the viewer is', async (t) => {
   const page = await openPage(t, { sessions: [checkout] });

@@ -1,9 +1,11 @@
-// The desks sessions are at as a viewer in memory keeps them (memory-viewer.js, for server/desks.js): the notes, their
-// history, and the files pinned on each. A session is at the first desk of its folder or one over it until it takes up
-// another; the first note or file pinned where there is none makes one, named after its folder.
+// The desks sessions are at as a viewer in memory keeps them (memory-viewer.js), by the rules of server/desks.js: the notes,
+// their history, and the files pinned on each. A session is at the desk taken up by its workspace, else by its folder or
+// one over it, else at the nearest desk found there; the first note or file pinned where there is none makes one, named
+// after its workspace, else after its folder.
 import { stepOf } from '../public/model/notes-history.js';
 import { changeNotes, parseNoteChange } from '../public/model/notes.js';
-import { changePins, parsePinChange } from '../public/model/pins.js';
+import { changePins, parsePinChange, pinAsFound } from '../public/model/pins.js';
+import { refusal } from './memory-line.js';
 
 /**
  * @typedef {import('./memory-line.js').Asked} Asked
@@ -17,6 +19,7 @@ import { changePins, parsePinChange } from '../public/model/pins.js';
  *   steps: readonly import('../public/model/notes-history.js').NoteStep[],
  *   pins: readonly import('../public/model/pins.js').Pin[],
  * }} Desk — steps: the changes made of its notes, the latest first
+ * @typedef {{ folder: string, workspace: string | undefined }} Place — the folder a session runs in, and its workspace
  */
 
 const writtenAt = '2026-11-09T09:00:00.000Z';
@@ -41,43 +44,96 @@ function changeNotesOf(desk, change) {
   desk.notes = notes;
 }
 
+/** A folder and those over it, the nearest first. @param {string} folder @returns {string[]} */
+function upward(folder) {
+  return folder === '' ? [] : [folder, ...upward(folder.slice(0, folder.lastIndexOf('/')))];
+}
+
 /**
  * @param {readonly DeskKnown[]} known
- * @param {(session: string) => string | undefined} folderOf — the folder a session runs in
+ * @param {{ placeOf: (session: string) => Place | undefined, disk: ReturnType<typeof import('./memory-disk.js').createMemoryDisk> }} computer
+ *   — placeOf: where a session runs, none for one not known
  * @returns {Record<string, (asked: Asked) => unknown>} — the replies about desks, by the request
  */
-export function createMemoryDesks(known, folderOf) {
-  const desks = known.map(deskOf);
-  /** The desks taken up, by the session. @type {Map<string, Desk>} */
-  const taken = new Map();
-  /** @param {string} session */
-  const at = (session) => {
-    const folder = folderOf(session) ?? '';
-    return taken.get(session) ?? desks.find((desk) => `${folder}/`.startsWith(`${desk.folder}/`));
-  };
-  /** @param {string} session */
-  const made = (session) => {
-    const folder = folderOf(session) ?? '';
-    const desk = deskOf({ name: folder.slice(folder.lastIndexOf('/') + 1), folder });
+export function createMemoryDesks(known, { placeOf, disk }) {
+  /** @type {Desk[]} */
+  const desks = [];
+  /** @param {Desk} desk */
+  const put = (desk) => {
     desks.push(desk);
+    disk.makeFolder(`${desk.folder}/.desks`);
     return desk;
   };
+  for (const one of known) put(deskOf(one));
+  /** The desks taken up: by a workspace, by its name, and by a folder. @type {{ workspaces: Map<string, Desk>, folders: Map<string, Desk> }} */
+  const taken = { workspaces: new Map(), folders: new Map() };
+  /** Those taken up, the latest first. @type {readonly Desk[]} */
+  let recent = [];
+  /** The files pinned beside a session alone, by its id. @type {Map<string, Desk['pins']>} */
+  const ownPins = new Map();
+
+  /** @param {string} folder */
+  const inFolder = (folder) => desks.filter((desk) => desk.folder === folder);
+  /** @param {Place} place */
+  const deskAt = ({ folder, workspace }) => {
+    const ofWorkspace = workspace === undefined ? undefined : taken.workspaces.get(workspace);
+    return ofWorkspace ?? upward(folder).flatMap((one) => taken.folders.get(one) ?? inFolder(one))[0];
+  };
   /** @param {string} session */
-  const state = (session) => ({ current: at(session) ?? null, offered: desks });
+  const at = (session) => {
+    const place = placeOf(session);
+    return place === undefined ? undefined : deskAt(place);
+  };
+  /** @param {Place} place @param {Desk} desk */
+  const takeUp = ({ folder, workspace }, desk) => {
+    if (workspace === undefined) taken.folders.set(folder, desk);
+    else taken.workspaces.set(workspace, desk);
+    recent = [desk, ...recent.filter((one) => one !== desk)];
+  };
+  /** The desk of that name in a folder, made if there is none. @param {string} folder @param {string} name */
+  const named = (folder, name) => inFolder(folder).find((desk) => desk.name === name) ?? put(deskOf({ name, folder }));
+  /** The desk of a session to change: made for one at none. @param {string} session */
+  const toChange = (session) => {
+    const place = placeOf(session);
+    if (place === undefined) return undefined;
+    const desk = deskAt(place) ?? named(place.folder, place.workspace ?? place.folder.slice(place.folder.lastIndexOf('/') + 1));
+    if (deskAt(place) === undefined) takeUp(place, desk);
+    return desk;
+  };
+
+  /** What the page is told of a desk besides what is on it. @param {Desk} desk */
+  const told = ({ path, name, folder }) => ({ path, name, folder });
+  /** @param {string} session */
+  const state = (session) => {
+    const place = placeOf(session);
+    if (place === undefined) return { current: null, offered: [] };
+    const current = deskAt(place);
+    const offered = new Set([...(current === undefined ? [] : [current]), ...upward(place.folder).flatMap(inFolder), ...recent]);
+    return { current: current === undefined ? null : told(current), offered: [...offered].map(told) };
+  };
+  /** @param {string} session */
+  const pinsOf = (session) => ({ folder: at(session)?.pins ?? [], session: ownPins.get(session) ?? [] });
 
   return {
     'GET /api/desk': ({ query }) => state(String(query.session)),
-    'POST /api/desk': ({ body }) => {
-      const session = String(body.session);
-      const chosen = desks.find((desk) => desk.path === body.path);
-      if (chosen !== undefined) taken.set(session, chosen);
+    'POST /api/desk': ({ body: { session: id, action, path, name } }) => {
+      const session = String(id);
+      const place = placeOf(session);
+      if (action === 'choose') {
+        const chosen = desks.find((desk) => desk.path === path);
+        if (place === undefined || chosen === undefined) return refusal('no-desk', 404);
+        takeUp(place, chosen);
+      } else if (action === 'create' && typeof name === 'string') {
+        if (place === undefined) return refusal('no-folder', 404);
+        takeUp(place, named(place.folder, name));
+      } else return undefined;
       return { ok: true, ...state(session) };
     },
     'GET /api/notes': ({ query }) => at(String(query.session))?.notes ?? [],
     'POST /api/notes': ({ body }) => {
       const change = parseNoteChange(body.change);
-      if (change === undefined) return undefined;
-      const desk = at(String(body.session)) ?? made(String(body.session));
+      const desk = change === undefined ? undefined : toChange(String(body.session));
+      if (change === undefined || desk === undefined) return undefined;
       changeNotesOf(desk, change);
       return desk.notes;
     },
@@ -85,19 +141,29 @@ export function createMemoryDesks(known, folderOf) {
       const from = at(String(body.session));
       const to = desks.find((desk) => desk.path === body.to);
       const note = from?.notes.find(({ id }) => id === body.id);
-      if (from === undefined || to === undefined || note === undefined) return undefined;
-      changeNotesOf(from, { action: 'remove', id: note.id });
+      if (from === undefined || to === undefined || to === from || note === undefined) return undefined;
       changeNotesOf(to, { action: 'add', note });
+      changeNotesOf(from, { action: 'remove', id: note.id });
       return from.notes;
     },
     'GET /api/notes/history': ({ query }) => at(String(query.session))?.steps ?? [],
-    'GET /api/pins': ({ query }) => ({ folder: at(String(query.session))?.pins ?? [], session: [] }),
+    'GET /api/pins': ({ query }) => pinsOf(String(query.session)),
     'POST /api/pins': ({ body }) => {
+      const session = String(body.session);
       const change = parsePinChange(body.change);
       if (change === undefined) return undefined;
-      const desk = at(String(body.session)) ?? made(String(body.session));
-      desk.pins = changePins(desk.pins, change);
-      return { folder: desk.pins, session: [] };
+      const found = change.action === 'add' ? disk.kindAt(change.pin.path) : undefined;
+      if (change.action === 'add' && found === undefined) {
+        return change.pin.path.startsWith('/') ? refusal('not-found', 404) : refusal('not-absolute', 400);
+      }
+      const made = change.action === 'add' && found !== undefined ? { ...change, pin: pinAsFound(change.pin, found) } : change;
+      if (body.scope === 'session') ownPins.set(session, changePins(ownPins.get(session) ?? [], made));
+      else {
+        const desk = toChange(session);
+        if (desk === undefined) return undefined;
+        desk.pins = changePins(desk.pins, made);
+      }
+      return pinsOf(session);
     },
   };
 }

@@ -9,6 +9,18 @@ const origin = 'http://localhost/';
  *   the page asked the viewer; request: its method and path, "GET /api/sessions"
  */
 
+/** What comes for a request: JSON — none where the viewer has no answer to it — and the status it comes with. */
+class Answer {
+  /** @param {unknown} json @param {number} [status] */
+  constructor(json, status = 200) {
+    this.json = json;
+    this.status = status;
+  }
+}
+
+/** A refusal the viewer explains, with the status the server gives it. @param {string} error @param {number} status */
+export const refusal = (error, status) => new Answer({ ok: false, error }, status);
+
 /** A stream from the viewer, as a browser's EventSource. */
 export class Stream {
   /** As EventSource counts: 0 — connecting, 1 — open, 2 — closed. */
@@ -58,13 +70,13 @@ export class Stream {
 
 /**
  * @param {{ reply: (asked: Asked) => unknown, onConnected: (stream: Stream) => void, settled: () => Promise<void> }} parts —
- *   reply: what the viewer answers, none where it has nothing at the address; onConnected: a stream of the page's just
- *   opened; settled: once the page has done with what it was told
+ *   reply: what the viewer answers: JSON, a refusal, or none where it has nothing at the address or cannot read what it is
+ *   told; onConnected: a stream of the page's just opened; settled: once the page has done with what it was told
  */
 export function createMemoryLine({ reply, onConnected, settled }) {
   /** @type {Asked[]} */
   const asked = [];
-  /** The answers a test gives in place of the viewer's, by the request. @type {Map<string, { answer: unknown, status: number }>} */
+  /** The answers a test gives in place of the viewer's, by the request. @type {Map<string, Answer>} */
   const given = new Map();
   /**
    * The answers held back, by the request, and what lets them go; left: how many more are to be held.
@@ -96,6 +108,11 @@ export function createMemoryLine({ reply, onConnected, settled }) {
     if (holding === undefined || holding.left === 0) return;
     holding.left -= 1;
     await holding.released;
+  };
+  /** @param {Asked} one */
+  const answerTo = (one) => {
+    const told = given.get(one.request) ?? reply(one);
+    return told instanceof Answer ? told : new Answer(told);
   };
   /** @param {Stream} stream */
   const connect = (stream) => {
@@ -143,12 +160,12 @@ export function createMemoryLine({ reply, onConnected, settled }) {
           if (answeredInPlace !== undefined) return new Response('<!doctype html><title>Not the viewer</title>', { status: answeredInPlace });
           if (!isInReach) throw new TypeError('Failed to fetch');
           if (!isTaken) return new Response('Forbidden: request did not come from the viewer page', { status: 403 });
-          const { answer, status } = given.get(one.request) ?? { answer: reply(one), status: 200 };
+          const { json, status } = answerTo(one);
           await letThrough(one.request);
           if (page !== pages) return new Promise(() => undefined);
           const headers = { 'X-Viewer-Build': build };
           if (one.request === 'GET /') return new Response(html, { headers });
-          return answer === undefined ? new Response('Not found', { status: 404, headers }) : Response.json(answer, { status, headers });
+          return json === undefined ? new Response('Not found', { status: 404, headers }) : Response.json(json, { status, headers });
         },
       };
     },
@@ -173,7 +190,7 @@ export function createMemoryLine({ reply, onConnected, settled }) {
        * A request answered so from now on, whatever the viewer knows.
        * @param {string} request @param {unknown} answer @param {{ status?: number }} [how]
        */
-      answers: (request, answer, { status = 200 } = {}) => void given.set(request, { answer, status }),
+      answers: (request, answer, { status = 200 } = {}) => void given.set(request, new Answer(answer, status)),
       /**
        * The answers to a request held back from now on, as over a slow link: each tells what was so as it was asked.
        * @param {string} request @param {{ times?: number }} [how] - times: so many of them, those after coming at once

@@ -122,6 +122,17 @@ test('The first file pinned, picked from those in the folder of the session, mak
   assert.deepEqual(desk(page), { name: 'site', notes: [], pins: ['logo.svg'] });
 });
 
+test('A path with nothing there is not pinned, and says so', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.press('Pin a file or folder by its path');
+  await page.type('CHANGES.md');
+  await page.key('Enter');
+
+  assert.deepEqual(page.texts('.pins-told'), ['Nothing there: no file or folder.']);
+  assert.deepEqual(desk(page).pins, ['CHANGELOG.md']);
+});
+
 test('A note put away stands under any session, over a reload too, and opens again in the session it is of', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   /** The session shown, the note in the side panel, and the one put away. */
