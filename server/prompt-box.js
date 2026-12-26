@@ -8,6 +8,7 @@ import { briefLooks, settleOn, settleWhileChanging, showsEndOf, squash, stepMs }
 /**
  * @typedef {import('./agent-terminal.js').Terminal} Terminal
  * @typedef {import('./agent-terminal.js').AgentTerminal} AgentTerminal
+ * @typedef {import('./agent-terminal.js').PromptBox} PromptBox
  * @typedef {import('../public/model/composer.js').SendRefusal} SendRefusal
  * @typedef {{ ok: true } | { ok: false, error: SendRefusal }} Sent
  * @typedef {{ ok: true, text: string } | { ok: false, error: SendRefusal }} Draft — what the box holds not sent yet, empty
@@ -33,14 +34,20 @@ const eraseTries = 3;
 /** The looks at a box being erased in all. */
 const erasedMost = 40;
 
+/** The mark Claude Code — or Codex — puts into its box for a paste. */
+const pasteMark = /\[Pasted (?:text|Content)/;
+
 /**
- * Whether a box holds the text typed into it: it shows the text's end, or the mark Claude Code — or Codex — puts for a
- * paste.
- * @param {string | undefined} shown — what the box shows; none, something in its place: it is not there to hold anything
+ * Whether the box holds the text typed into it: it shows the text's end — of one taller than the box what there is room for,
+ * a few letters where its lines are short — or the mark of a paste.
+ * @param {PromptBox} box
+ * @param {string} screen
  * @param {string} text
  */
-export function boxHolds(shown, text) {
-  return shown !== undefined && (/\[Pasted (text|Content)/.test(shown) || showsEndOf(shown, text));
+export function boxHolds(box, screen, text) {
+  const shown = box.textIn(screen);
+  if (shown === undefined) return false;
+  return pasteMark.test(shown) || showsEndOf(shown, text) || (box.isCutAbove(screen) && squash(text).endsWith(squash(shown)));
 }
 
 /**
@@ -98,13 +105,12 @@ async function takeOutOfQuestion(terminal, screen, text) {
 }
 
 /**
- * @param {import('./agent-terminal.js').PromptBox} box
+ * @param {PromptBox} box
  * @param {string} screen
  * @param {string} text
  */
 function showsTyped(box, screen, text) {
-  const shown = box.textIn(screen);
-  return shown === undefined ? showsEndOf(screen, text) : boxHolds(shown, text);
+  return box.textIn(screen) === undefined ? showsEndOf(screen, text) : boxHolds(box, screen, text);
 }
 
 /**
@@ -152,7 +158,7 @@ export async function enterCommand(terminal, command) {
  * @returns {Promise<Sent>}
  */
 export function sendTyped(terminal, text, key) {
-  return pressUntilTaken(terminal, key, (screen) => !boxHolds(terminal.box.textIn(screen), text));
+  return pressUntilTaken(terminal, key, (screen) => !boxHolds(terminal.box, screen, text));
 }
 
 /**

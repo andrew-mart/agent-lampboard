@@ -167,6 +167,7 @@ export function agyDialog(screen) {
 /** agy's prompt box, or what it asks in the box's place. @type {import('./agent-terminal.js').PromptBox} */
 export const agyBox = {
   textIn: agyInputBox,
+  isCutAbove: () => false,
   dialogOf: agyDialog,
   asks: (screen) => agyDialog(screen) !== undefined || (agyInputBox(screen) === undefined && screen.trimEnd().split('\n').slice(-footerLines).some(takesKeys)),
 };

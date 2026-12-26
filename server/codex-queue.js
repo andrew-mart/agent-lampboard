@@ -47,9 +47,9 @@ export async function sendLastNow(terminal) {
   const last = codexQueued((await terminal.read()) ?? '').at(-1);
   if (last === undefined) return { ok: false, error: 'empty' };
   if (!(await terminal.keys('shift+left'))) return { ok: false, error: 'send-failed' };
-  if ((await settleOn(terminal, (now) => boxHolds(codexDraft(now), last))) === undefined) return { ok: false, error: 'not-typed' };
+  if ((await settleOn(terminal, (now) => boxHolds(terminal.box, now, last))) === undefined) return { ok: false, error: 'not-typed' };
   if (!(await terminal.keys('enter'))) return { ok: false, error: 'send-failed' };
-  return (await settleOn(terminal, (now) => !boxHolds(codexDraft(now), last))) === undefined ? { ok: false, error: 'not-taken' } : { ok: true };
+  return (await settleOn(terminal, (now) => !boxHolds(terminal.box, now, last))) === undefined ? { ok: false, error: 'not-taken' } : { ok: true };
 }
 
 /**

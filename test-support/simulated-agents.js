@@ -137,8 +137,8 @@ function counted(keys) {
  */
 const boxLines = (mark, text) => text.split('\n').map((line, at) => `${at === 0 ? mark : ' '} ${line}`.trimEnd());
 
-/** How many lines of a draft Claude Code's box has in view, on a small screen. */
-const claudeBoxLines = 7;
+/** How many lines of a draft a box of Claude Code's, or Codex's, has in view on a small screen: the last ones. */
+const linesInView = 7;
 /** What Claude Code takes for a paste when more comes at once: its box shows a mark for it, and no command is read out of it. */
 const typedAtMost = 800;
 
@@ -158,7 +158,7 @@ const keysIn = (text) => (/^\S*(?:\n|$)/.test(text) ? text.split('\n').filter((l
  */
 function claudeBox(text, name) {
   const lines = text.split('\n');
-  const out = Math.max(0, lines.length - claudeBoxLines);
+  const out = Math.max(0, lines.length - linesInView);
   const shell = text.startsWith('!');
   const [first = '', ...rest] = lines.slice(out);
   const marked = out > 0 ? `  ${first}` : shell ? `! ${first.slice(1)}` : `❯ ${first}`;
@@ -198,7 +198,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   /** @param {Question} question */
   const asking = (question) => ['● Working on it', rule, question.words, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
   const screens = {
-    box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[2mPress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(pasted ? '[Pasted text #1]' : box, name))],
+    box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(pasted ? '[Pasted text #1]' : box, name))],
     transcript: () => ['❯ fix the flaky test', '', '● Fixed.', '', rule, '  Showing detailed transcript · ctrl+o to toggle · ? for shortcuts                          verbose'],
     question: () => asking(own),
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
@@ -399,7 +399,11 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   const asking = (question) => ['', question.words, '', ...question.rows('›').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', '  enter to submit · esc to cancel'];
   /** @param {'thread' | 'side'} which */
   const boxOf = (which) => {
-    const lines = boxLines('›', boxes[which] === '' ? (which === 'thread' ? 'Ask Codex to do anything' : 'Ask a follow-up question') : boxes[which]);
+    const hint = which === 'thread' ? 'Ask Codex to do anything' : 'Ask a follow-up question';
+    const text = (boxes[which] === '' ? hint : boxes[which]).split('\n');
+    // of a draft with more lines the first one in view has an ↑ at its edge
+    const [first = '', ...rest] = text.slice(-linesInView);
+    const lines = boxLines('›', [text.length > linesInView ? `${first.padEnd(26)}  ↑` : first, ...rest].join('\n'));
     return focus === which ? ['─'.repeat(30), ...lines, '─'.repeat(30)] : lines;
   };
   /** @param {Question | undefined} question */

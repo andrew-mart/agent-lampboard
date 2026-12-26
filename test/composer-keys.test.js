@@ -268,12 +268,33 @@ for (const { name, starts, over, command } of commands.filter((one) => one.name 
   });
 }
 
-// Claude Code's box has a few lines in view: a prompt with more scrolls in it, no line of it marked then — nor is a question it
-// quotes one that is asked. A shell command has its ! in the mark's place. Both are in the box, and are sent; an Enter taken
-// for none is pressed again
-test('A prompt taller than the box, and a shell command, are sent', async () => {
-  const tall = [...Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`), 'It asked me this:', '────────', 'Which bed?', '❯ 1. The sunny one', '  2. The other', 'Enter to select · Esc to cancel'].join('\n');
-  const outcomes = await Promise.all([tall, '!npm test'].map(async (prompt) => {
+// A box has a few lines in view: a prompt with more scrolls in it, and shows its end, a few letters where its lines are short.
+// Claude Code marks none of its lines then, nor is a question it quotes one that is asked; Codex has an ↑ at the edge, no letter
+// of the prompt. A shell command has its ! in the mark's place
+const quoting = [...Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`), 'It asked me this:', '────────', 'Which bed?', '❯ 1. The sunny one', '  2. The other', 'Enter to select · Esc to cancel'].join('\n');
+const shortLines = ['To buy now', 'tea', 'oil', 'rye', 'jam', 'ham', 'nut', 'egg', 'fig', 'yam', 'pea'].join('\n');
+/** @type {readonly [Agent, what: string, prompt: string][]} */
+const drawnInPart = [
+  ['Claude Code', 'taller than its box', quoting],
+  ['Claude Code', 'of short lines, taller than its box', shortLines],
+  ['Claude Code', 'that is a shell command', '!npm test'],
+  ['Codex', 'taller than its box', Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n')],
+  ['Codex', 'of short lines, taller than its box', shortLines],
+];
+for (const [agent, what, prompt] of drawnInPart) {
+  test(`${agent}: a prompt ${what} is sent`, async () => {
+    const terminal = atWork[agent].starts();
+
+    const outcome = await atWork[agent].over(terminal).send(session, prompt);
+
+    assert.deepEqual({ outcome, sent: terminal.sent.slice(0, 1), left: terminal.box() }, { outcome: { ok: true, pane: 'w1:p1' }, sent: [prompt], left: '' });
+  });
+}
+
+// An Enter right after a paste Claude Code may take for none: the box holds the prompt still, and it is pressed again. Of a
+// prompt sent it holds nothing, though its hint about the queue leaves a letter there — P — a prompt may well end in
+test('Enter is pressed again only while the box holds the prompt', async () => {
+  const outcomes = await Promise.all([quoting, shortLines, 'Tell me about HTTP'].map(async (prompt) => {
     const terminal = simulatedClaude();
     let lost = false;
     const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
@@ -281,10 +302,10 @@ test('A prompt taller than the box, and a shell command, are sent', async () => 
       lost = true;
       return { ok: true, json: undefined, text: '' };
     } });
-    return { outcome: await composer.send(session, prompt), sent: terminal.sent, left: terminal.box() };
+    return { outcome: await composer.send(session, prompt), sent: terminal.sent.slice(1), left: terminal.box() };
   }));
 
-  assert.deepEqual(outcomes, [tall, '!npm test'].map((prompt) => ({ outcome: { ok: true, pane: 'w1:p1' }, sent: [prompt, 'enter'], left: '' })));
+  assert.deepEqual(outcomes, outcomes.map(() => ({ outcome: { ok: true, pane: 'w1:p1' }, sent: ['enter'], left: '' })));
 });
 
 // A question the prompt quotes — of agy's own — is not one that is asked

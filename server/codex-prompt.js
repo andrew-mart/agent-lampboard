@@ -115,7 +115,7 @@ async function tookPrompt(terminal, prompt) {
   const taken = await settleOn(terminal, (now) => {
     if (isCodexPlaceholder(codexInputBox(now))) return true;
     const goneBefore = gone;
-    gone = !boxHolds(codexDraft(now), prompt);
+    gone = !boxHolds(terminal.box, now, prompt);
     return goneBefore && gone;
   });
   return taken !== undefined;

@@ -24,7 +24,7 @@ const transcriptFooter = /^\s*Showing detailed transcript\b/;
  */
 export function inputBox(screen) {
   const box = boxOn(screen);
-  return box?.whole === true ? box.text : undefined;
+  return box === undefined || box.isCutAbove || box.isCutBelow ? undefined : box.text;
 }
 
 /**
@@ -36,23 +36,28 @@ export function shownInBox(screen) {
   return boxOn(screen)?.text;
 }
 
+/** Whether the draft in Claude Code's prompt box begins out of view, over the part that shows. @param {string} screen */
+export function isBoxCutAbove(screen) {
+  return boxOn(screen)?.isCutAbove === true;
+}
+
 /**
  * Claude Code's prompt box, between its two rules: opened by ❯, or by the ! of a shell command, which stands in the mark's place,
  * or — its first lines out of view — by neither.
  * @param {string} screen
- * @returns {{ text: string, whole: boolean } | undefined}
+ * @returns {{ text: string, isCutAbove: boolean, isCutBelow: boolean } | undefined}
  */
 function boxOn(screen) {
   const lines = screen.split('\n');
   const [top, bottom] = lastRules(lines);
   if (top === undefined || bottom === undefined) return undefined;
   const [first = '', ...rest] = lines.slice(top + 1, bottom).map((line) => line.trim());
-  const cutAbove = linesOutOfView.test(lines[top] ?? '');
+  const isCutAbove = linesOutOfView.test(lines[top] ?? '');
   const isDialog = lines.slice(bottom + 1).some((line) => dialogKeys.test(line));
-  const isBox = first.startsWith('❯') || (!isDialog && (cutAbove || /^!(?:\s|$)/.test(first)));
+  const isBox = first.startsWith('❯') || (!isDialog && (isCutAbove || /^!(?:\s|$)/.test(first)));
   if (!isBox) return undefined;
   const text = [first.replace(/^❯/, ''), ...rest].join(' ').trim();
-  return { text, whole: !cutAbove && !linesOutOfView.test(lines[bottom] ?? '') };
+  return { text, isCutAbove, isCutBelow: linesOutOfView.test(lines[bottom] ?? '') };
 }
 
 /**

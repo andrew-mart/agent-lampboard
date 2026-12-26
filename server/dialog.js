@@ -6,7 +6,7 @@
 // drawn their own way: the /model picker; lists with no digits — /mcp's servers, a server's tools, /cd's question
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js).
-import { endsInDialogKeys, showsTranscript, shownInBox } from './claude-screen.js';
+import { endsInDialogKeys, isBoxCutAbove, showsTranscript, shownInBox } from './claude-screen.js';
 import { rewindDialog } from './rewind.js';
 
 const rule = /^\s*[─▔]{4,}\s*$/;
@@ -240,6 +240,7 @@ function topOf(lines, footer) {
 /** Claude Code's prompt box, or what it asks in the box's place. @type {import('./agent-terminal.js').PromptBox} */
 export const claudeBox = {
   textIn: shownInBox,
+  isCutAbove: isBoxCutAbove,
   dialogOf: choiceDialog,
   // the transcript asks nothing, but takes the keys all the same
   asks: (screen) => choiceDialog(screen) !== undefined || (shownInBox(screen) === undefined && (endsInDialogKeys(screen) || showsTranscript(screen))),

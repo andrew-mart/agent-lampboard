@@ -12,19 +12,26 @@ import { emptied, erase, steadyDraft } from './prompt-box.js';
  * @typedef {import('./prompt-box.js').Draft} Draft
  */
 
-/** @type {import('./agent-terminal.js').PromptBox} */
-export const codexBox = { textIn: codexDraft, dialogOf: codexDialog, asks: (screen) => codexDialog(screen) !== undefined };
-
 /** A text longer than this is erased by its lines: hundreds of backspaces take several seconds. */
 const backspacedAtMost = 100;
 /** The looks at a box a text is taken out of: a busy terminal takes the keys in batches, tens of seconds in all. */
 const removedLooks = { still: 20, most: 1200 };
 /** At the edge of a line of a draft taller than the box: there is more of it over that line, or under it. */
 const moreMark = / {2,}[↑↓]$/gm;
+/** The first of the two. */
+const moreAbove = / {2,}↑$/m;
 /** How many times a draft taller than its box is erased at most, a part of it in view each time. */
 const clearPasses = 3;
 /** The looks such a draft may stand still, before the lines that came into view are erased as well. */
 const scrolledStill = 4;
+
+/** @type {import('./agent-terminal.js').PromptBox} */
+export const codexBox = {
+  textIn: (screen) => codexDraft(screen)?.replace(moreMark, ''),
+  isCutAbove: (screen) => moreAbove.test(codexDraft(screen) ?? ''),
+  dialogOf: codexDialog,
+  asks: (screen) => codexDialog(screen) !== undefined,
+};
 
 /**
  * The draft in the box of a column of Codex's screen; or why no key may go there: something takes the box's place, a
@@ -54,7 +61,7 @@ export function editableDraft(screen, column) {
 
 /**
  * Whether what the box shows is this text and no other: all of it, its end alone — a long one scrolls the box — or the
- * mark of a paste. A short fragment cannot tell a longer text.
+ * mark of a paste. A short fragment cannot tell a longer text, unless the box marks that there is more over it.
  * @param {string} shown
  * @param {string} text
  */
@@ -62,7 +69,7 @@ export function shows(shown, text) {
   if (/^\[Pasted (?:text|Content) \d+ chars\]$/.test(shown.trimEnd())) return true;
   const seen = squash(shown.replace(moreMark, ''));
   const wanted = squash(text);
-  return seen === wanted || (seen.length >= 24 && wanted.endsWith(seen));
+  return seen === wanted || ((seen.length >= 24 || moreAbove.test(shown)) && wanted.endsWith(seen));
 }
 
 /**

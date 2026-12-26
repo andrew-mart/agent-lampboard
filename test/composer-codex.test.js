@@ -642,16 +642,6 @@ test('Retrying the same interrupted Codex paste completes its own prefix exactly
   });
 });
 
-// A prompt with more lines than Codex's box has scrolls in it, an ↑ at the edge telling so: that is no letter of the prompt
-test('A prompt taller than the Codex box is sent', async () => {
-  const terminal = fakeHerdr({ long: 'scrolled' });
-  const prompt = 'Water the sunny beds first, the shady ones in the evening. '.repeat(5).trim();
-
-  const outcome = await composerOf(atRest, terminal).send(thread, prompt);
-
-  assert.deepEqual({ outcome, submitted: terminal.submitted }, { outcome: { ok: true, pane: 'w4:p1' }, submitted: [prompt] });
-});
-
 // The beginning of a paste that stopped is gone on with for two minutes: the same words in the box later are someone's own
 test('An interrupted Codex paste is not gone on with after two minutes', async (t) => {
   const terminal = fakeHerdr();

@@ -16,6 +16,7 @@ import { succeeded } from './herdr.js';
  * @typedef {object} PromptBox — an agent's prompt box, as its screen shows it
  * @property {(screen: string) => string | undefined} textIn — the text in it, or the part in view of one taller than it; none
  *   while something else takes its place
+ * @property {(screen: string) => boolean} isCutAbove — whether the text begins out of view, over the part that shows
  * @property {(screen: string) => import('../public/model/dialog.js').Dialog | undefined} dialogOf — what the agent asks
  *   there instead
  * @property {(screen: string) => boolean} asks — whether it asks anything there, a question too tall for the screen to be read
