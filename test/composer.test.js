@@ -319,6 +319,27 @@ test('A pane herdr takes no keys for is told, and looked for anew', async () => 
   assert.deepEqual([...refused, await composer.send(sessionId, 'two')], [{ ok: false, error: 'send-failed' }, { ok: false, error: 'send-failed' }, { ok: true, pane: 'w2:p1' }]);
 });
 
+// A tab moved to another workspace goes on in a pane with a new id: herdr tells no screen of the old one. The page looks at
+// the session every few seconds, and its next look finds the pane; so does the next prompt after one that did not go
+test('A pane herdr tells no screen of is looked for anew', async () => {
+  const moved = async (/** @type {(composer: ReturnType<typeof createComposer>) => Promise<unknown>} */ first) => {
+    let runsIn = 'w3D:p1';
+    const herdr = fakeHerdr({ runsIn: () => runsIn });
+    const composer = createComposer({
+      readRecords: async () => [record],
+      codexPlace: async () => ({ found: 'none' }),
+      herdr: async (args) => (args[2] === 'w3D:p1' && runsIn !== 'w3D:p1' ? { ok: false, error: 'pane_not_found', missing: false } : herdr.run(args)),
+    });
+    await composer.liveState(sessionId);
+    runsIn = 'w2:p1';
+    return [await first(composer), await composer.send(sessionId, 'two')];
+  };
+
+  const [looked, sent] = [await moved((composer) => composer.liveState(sessionId)), await moved((composer) => composer.send(sessionId, 'one'))];
+
+  assert.deepEqual([looked[1], ...sent], [{ ok: true, pane: 'w2:p1' }, { ok: false, error: 'send-failed' }, { ok: true, pane: 'w2:p1' }]);
+});
+
 test('liveState_Should_ExplainWhySessionCannotReceiveText', async () => {
   const elsewhere = { ...record, pid: 777 };
 

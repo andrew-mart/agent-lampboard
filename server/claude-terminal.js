@@ -59,7 +59,7 @@ export function claudeInPanes({ herdr, readRecords }) {
       if (!herdrAnswers) return { kind: 'no-herdr', status };
       const place = await placeOf(record);
       if (place.kind !== 'pane') return { kind: place.kind, status };
-      // a pane that takes no keys may have closed: its process is looked for anew the next time
+      // a pane out of reach may have closed, or moved: its process is looked for anew the next time
       const pane = paneTerminal(herdr, place.pane, () => paneByProcess.delete(processKey(record)));
       return { kind: 'live', session: claudeSession(claudeTerminal(pane), status) };
     },

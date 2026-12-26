@@ -45,19 +45,21 @@ export const briefLooks = 8;
  * comes in whole; typed all the same where herdr is reached by its program alone (herdr.js).
  * @param {import('./composer.js').RunHerdr} herdr
  * @param {string} pane
- * @param {() => void} [refused] - called when herdr does not take keys or text: the pane may have closed
+ * @param {() => void} [unreached] - called when herdr takes no keys for the pane or tells no screen of it: it may have
+ *   closed, or have a new id since its tab was moved to another workspace
  * @typedef {ReturnType<typeof paneTerminal>} PaneTerminal
  */
-export function paneTerminal(herdr, pane, refused = () => undefined) {
+export function paneTerminal(herdr, pane, unreached = () => undefined) {
   /** @param {readonly string[]} source */
   const shown = async (...source) => {
     const reply = await herdr(['pane', 'read', pane, '--source', ...source]);
+    if (!reply.ok) unreached();
     return reply.ok ? reply.text : undefined;
   };
   /** @param {'send-keys' | 'send-text' | 'paste-text'} command @param {readonly string[]} what */
   const sent = async (command, ...what) => {
     const taken = succeeded(await herdr(['pane', command, pane, ...what]));
-    if (!taken) refused();
+    if (!taken) unreached();
     return taken;
   };
   return {
