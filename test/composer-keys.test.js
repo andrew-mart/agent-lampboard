@@ -94,6 +94,14 @@ const inClaude = [
     sent: ['/rewind', 'enter', 'down×4 up', 'enter', '1', 'esc×2'],
     refused: ['menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'message-not-found, esc', 'not-finished, esc, esc', 'ok'],
   }),
+  // /rewind is typed into the box: a draft there goes first, and one that does not go is left
+  claude('rewound after a draft in the terminal', {
+    start: { box: 'half a thought' },
+    status: 'idle',
+    command: rewinding('Add a price filter', 'conversation'),
+    sent: ['esc×2', '/rewind', 'enter', 'down×4 up', 'enter', '1', 'esc×2'],
+    refused: ['box-not-cleared', 'menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'message-not-found, esc', 'not-finished, esc, esc', 'ok'],
+  }),
   claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering([{ key: '1' }]), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
   claude('stopped', { start: { stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2'], refused: ['send-failed', 'box-not-cleared'] }),
   claude('stopped, a side question open', { start: { shows: 'panel', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
@@ -573,6 +581,26 @@ test('An answer tells what it rewound though the message stays in the terminal',
   const outcome = await answering([{ key: '1' }])(claudeIs('idle')(terminal));
 
   assert.deepEqual({ outcome, left: terminal.box() }, { outcome: { ok: true, rewind: { rewoundFrom: 'p1', lastPrompt: 'p2' } }, left: 'Add a price filter' });
+});
+
+// A message with more lines than the box has room for comes back with its first ones out of view, and a long one as the mark of a
+// paste. Left in the box, it would go to Claude once more, in front of the next prompt
+test('A rewound message is taken out of the terminal however its box shows it', async () => {
+  const things = (/** @type {number} */ count) => Array.from({ length: count }, (_, at) => `- the thing number ${at + 1}`).join('\n');
+  const rewind = { rewoundFrom: 'p1', lastPrompt: 'p2' };
+  const [tall, long] = [things(20), things(60)];
+
+  const seen = await Promise.all([tall, long].map(async (message) => {
+    const [byButton, byCard] = [simulatedClaude({ message }), simulatedClaude({ message, shows: 'confirmation' })];
+    const button = await rewinding(message, 'conversation')(claudeIs('idle')(byButton));
+    const card = await answering([{ key: '1' }], async () => [{ prompt: message, sentAt: undefined, rewind }])(claudeIs('idle')(byCard));
+    return { button, card, left: [byButton.box(), byCard.box()] };
+  }));
+
+  assert.deepEqual(seen, [
+    { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: tall, rewind }, left: ['', ''] },
+    { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: long, rewind }, left: ['', ''] },
+  ]);
 });
 
 // The message that the confirmation is about is looked up in the transcript, and a long one takes a while to read. The key goes

@@ -5,7 +5,7 @@
 import { settleOn, squash, stepMs } from './agent-terminal.js';
 import { countedEntries, latestPrompt, promptText } from './branch.js';
 import { inputBox } from './claude-screen.js';
-import { enterCommand } from './prompt-box.js';
+import { boxHolds, enterCommand } from './prompt-box.js';
 
 /**
  * @typedef {'both' | 'conversation' | 'code' | 'summarize-from' | 'summarize-up-to'} RewindAction
@@ -329,15 +329,14 @@ export function messagePutBackBy(screen, steps) {
 
 /**
  * Waits for the message that Claude Code puts back into its box: at once, or when a summary from it is written.
- * @param {Terminal} terminal
+ * @param {import('./agent-terminal.js').AgentTerminal} terminal
  * @param {string} prompt The message, whole.
  * @param {RewindAction} action The one that puts it back.
- * @returns {Promise<boolean>} Whether the box shows it.
+ * @returns {Promise<boolean>} Whether the box holds it.
  */
 export async function isPutBack(terminal, prompt, action) {
-  /** @param {string} next */
-  const shown = (next) => squash(inputBox(next) ?? '').startsWith(squash(prompt).slice(0, 40));
-  return (await settleOn(terminal, shown, action === 'summarize-from' ? summaryLooks : undefined)) !== undefined;
+  const looks = action === 'summarize-from' ? summaryLooks : undefined;
+  return (await settleOn(terminal, (screen) => boxHolds(terminal.box, screen, prompt), looks)) !== undefined;
 }
 
 /**
