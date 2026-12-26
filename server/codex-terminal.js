@@ -2,13 +2,14 @@
 // Codex in a herdr pane, as the page drives it. A side conversation — its /btw — is drawn beside the thread it forks, in
 // the same terminal: two sessions, each with its column of the screen and its box, the keys going to one of them at a
 // time. So a command reads its session's column, and first moves the keys to its box.
-import { briefLooks, paneTerminal, settleOn, stepMs, withoutStyles } from './agent-terminal.js';
+import { briefLooks, paneTerminal, settleOn, withoutStyles } from './agent-terminal.js';
+import { archiveSide } from './codex-archive.js';
 import { clearCodexDraft } from './codex-box.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { createCodexPrompts } from './codex-prompt.js';
 import { sendLastNow, takeBackLast } from './codex-queue.js';
 import { driveCodexRewind } from './codex-rewind.js';
-import { codexColumns, codexDialog, codexQueued, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
+import { codexColumns, codexDialog, codexQueued, codexSwitchKey, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
 import { answerWhileShown, typeAnswer } from './prompt-box.js';
 import { stopByEsc } from './stop.js';
 
@@ -64,7 +65,7 @@ export function codexInPanes({ herdr, placeOf, sideOf = async () => undefined, s
         return focused(terminal, 'screen-unreadable', () => driveCodexBtw(terminal, { question, beside: () => sideOf(sessionId) }));
       },
       answer: ({ steps, shown }) => focused(terminal, 'no-dialog', () => answerWhileShown(terminal, codexDialog, shown, () => typeAnswer(terminal, steps))),
-      ...(column === 'side' ? { archiveSide: () => focused(terminal, 'asking', () => archive(terminal)) } : {}),
+      ...(column === 'side' ? { archiveSide: () => focused(terminal, 'asking', () => archiveSide(terminal)) } : {}),
       interrupt: () => focused(terminal, 'send-failed', () => stopByEsc(terminal)),
       async rewind({ action, stepsUp, prompt }) {
         // Codex rewinds the conversation alone, its files staying as they are; a side conversation keeps no earlier
@@ -95,9 +96,13 @@ export function codexInPanes({ herdr, placeOf, sideOf = async () => undefined, s
  * @param {SideToggle} toggle
  */
 function columnTerminal(pane, column, toggle) {
-  const columns = async () => {
+  const whole = async () => {
     const styled = await pane.styled();
-    return styled === undefined ? undefined : codexColumns(withoutStyles(styled));
+    return styled === undefined ? undefined : withoutStyles(styled);
+  };
+  const columns = async () => {
+    const screen = await whole();
+    return screen === undefined ? undefined : codexColumns(screen);
   };
   /** @param {string} key — the one Codex names for it */
   const switchKeys = (key) => (key === 'ctrl+/' && toggle === 'win32' ? pane.type(win32CtrlSlash) : pane.keys(key));
@@ -105,6 +110,8 @@ function columnTerminal(pane, column, toggle) {
     ...pane,
     column,
     columns,
+    /** Its screen, not parted into columns: what Codex draws over both. */
+    whole,
     read: async () => (await columns())?.[column],
     /** @param {string} text */
     text: (text) => (text.includes('\n') ? pane.paste(text) : pane.type(text)),
@@ -118,8 +125,7 @@ function columnTerminal(pane, column, toggle) {
       if (now === undefined) return undefined;
       if (now.side === undefined) return column === 'main' ? now.main : undefined;
       if (now.focus === column) return now[column];
-      const named = /(\S+) to switch|(\S+) for side/.exec(`${now.side}\n${now.main}`)?.slice(1).find((name) => name !== undefined);
-      if (!(await switchKeys(named ?? 'ctrl+/'))) return undefined;
+      if (!(await switchKeys(codexSwitchKey(`${now.side}\n${now.main}`) ?? 'ctrl+/'))) return undefined;
       const after = await settleOn({ read: columns, wait: pane.wait }, ({ focus }) => focus === column, briefLooks);
       return after?.[column];
     },
@@ -190,22 +196,4 @@ async function rewindThread(terminal, to) {
   const screen = await terminal.read();
   if (screen !== undefined && showsSubagent(screen)) return { ok: false, error: 'subagent' };
   return driveCodexRewind(terminal, to);
-}
-
-/**
- * The side conversation archived, as Codex archives it: Ctrl+C in it, and Archive answered to what Codex asks then; its
- * pane shows the thread alone once it is done.
- * @param {CodexTerminal} terminal
- * @returns {Promise<import('../public/model/composer.js').ArchiveReply>}
- */
-async function archive(terminal) {
-  if (!(await terminal.keys('ctrl+c'))) return { ok: false, error: 'send-failed' };
-  if ((await settleOn(terminal, (side) => /Archive “.*”\?/.test(side))) === undefined) return { ok: false, error: 'not-taken' };
-  if (!(await terminal.keys('right')) || !(await terminal.keys('enter'))) return { ok: false, error: 'send-failed' };
-  for (let look = 0; look < briefLooks; look++) {
-    const shown = await terminal.columns();
-    if (shown !== undefined && shown.side === undefined) return { ok: true };
-    await terminal.wait(stepMs);
-  }
-  return { ok: false, error: 'not-taken' };
 }

@@ -5,7 +5,7 @@
 // page's next prompt goes there, not into the side conversation.
 import { settleOn, squash } from './agent-terminal.js';
 import { takeOut } from './codex-box.js';
-import { codexInputBox, codexPlaceholder, showsSideConversation, showsWorking } from './codex-screen.js';
+import { codexInputBox, codexPlaceholder, codexSwitchKey, showsSideConversation, showsWorking } from './codex-screen.js';
 
 /** A side answer takes as long as Codex thinks: up to a few minutes. */
 const answerStepMs = 500;
@@ -53,7 +53,8 @@ export async function driveCodexBtw(terminal, { question, beside }) {
   }
   // back to the main thread, answered or not, with the key Codex names for it — its Ctrl+/ does not come through a
   // terminal on Windows: there the terminal stays, and the page says so (codex-terminal.js)
-  const key = switchKeyOf((await terminal.read()) ?? '');
+  const screenNow = (await terminal.read()) ?? '';
+  const key = showsSideConversation(screenNow) ? codexSwitchKey(screenNow) : undefined;
   if (key !== undefined) {
     await terminal.keys(key);
     // the main thread drawn anew, its box back
@@ -61,16 +62,6 @@ export async function driveCodexBtw(terminal, { question, beside }) {
   }
   if (answer === undefined) return { ok: false, error: 'no-answer' };
   return answer === '' ? { ok: false, error: 'answer-unreadable' } : { ok: true, answer };
-}
-
-/**
- * The key Codex names to switch from its side conversation to the main thread — "ctrl+/", or one given in its keymap
- * (tui.keymap.global.toggle_side_conversation) — as herdr names keys. None off a side conversation.
- * @param {string} screen
- * @returns {string | undefined}
- */
-function switchKeyOf(screen) {
-  return /Side from main thread · (\S+) to switch/.exec(screen)?.[1];
 }
 
 /**

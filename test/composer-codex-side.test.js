@@ -14,11 +14,11 @@ const win32Toggle = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
  * A fake herdr whose pane shows Codex with a side conversation open beside the thread: two boxes, the keys going to the
  * one Codex draws between rules — Ctrl+/ moves them — what is typed into it and Enter sending it. /btw sent in the
  * thread opens one, the keys going to it; Ctrl+C in it asks whether to archive it, → and Enter archive it.
- * @param {{ focus: 'main' | 'side', toggle: 'keys' | 'win32', sideWorking?: boolean, open?: boolean, question?: boolean }} start —
+ * @param {{ focus: 'main' | 'side', toggle: 'keys' | 'win32', sideWorking?: boolean, open?: boolean, question?: boolean, since179?: boolean }} start —
  *   open: the side conversation is open, unless told; question: one waits in the thread's queue, shown while the keys go
- *   there and opened by Shift+Left
+ *   there and opened by Shift+Left; since179: Codex 0.179 on Linux, its keys named "^/", its archive asked for with a list
  */
-function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst = true, question = false }) {
+function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst = true, question = false, since179 = false }) {
   let focus = first;
   let asking = false;
   let open = openFirst;
@@ -43,10 +43,14 @@ function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst
   };
   const screen = () => {
     if (!open) return ['› Name the vegetable', '', '• Tomatoes', '  Worked for 4s', '', ...boxLines('main'), '  D:\\dev\\garden · GPT-6-Luna low'].join('\n');
+    if (archiving !== 'none' && since179) {
+      const [no, yes] = archiving === 'archive' ? [' ', '›'] : ['›', ' '];
+      return ['› Name the vegetable', '', '• Tomatoes                 Archive this session?', '                           This will remove it from Side chats.', '', `                         ${no} 1. No, don't archive  Return to the current session`, `                         ${yes} 2. Yes, archive       Archive this session now`, '', '                           enter select · esc back', `${'›'.padEnd(40)}│› Ask a follow-up question`].join('\n');
+    }
     if (archiving !== 'none') return [' Answer tomato colour ×', '', ' This will remove it from Side chats. Archive “Answer tomato colour”?', '', '  Cancel    Archive', ' ←/→ choose · Enter confirm · Esc cancel'].map((line, at) => `${(at === 1 ? '› Name the vegetable' : '').padEnd(40)}│${line}`).join('\n');
     const waiting = question && focus === 'main' ? ['• Queued follow-up inputs', '  ? 1 question', '  shift+← to answer'] : [];
     const main = asking ? ['Which bed?', '', '› 1. The sunny one', '  2. The other', '', 'enter submit · esc skip'] : ['› Name the vegetable', '', '• Tomatoes', '  Worked for 4s', '', ...waiting, ...boxLines('main'), '  D:\\dev\\garden · GPT-6-Luna low'];
-    const right = [' Answer tomato colour ×      +  ›', '', '› What colour is a ripe tomato?', '• Red', sideWorking ? 'Working (2s • esc to interrupt)' : '  Worked for 5s', ...boxLines('side'), focus === 'side' ? '  Side from main thread · ctrl+/ to switch · ctrl+c to archive' : ''];
+    const right = [' Answer tomato colour ×      +  ›', '', '› What colour is a ripe tomato?', '• Red', sideWorking ? 'Working (2s • esc to interrupt)' : '  Worked for 5s', ...boxLines('side'), focus === 'side' ? `  Side from main thread · ${since179 ? '^/ to switch · ^c' : 'ctrl+/ to switch · ctrl+c'} to archive` : ''];
     return Array.from({ length: Math.max(main.length, right.length) }, (_, at) => `${(main[at] ?? '').padEnd(40)}│${right[at] ?? ''}`).join('\n');
   };
   /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
@@ -55,6 +59,8 @@ function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst
     const keys = args.slice(3);
     if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'codex', pane_id: 'w4:p1' }] } }, text: '' };
     if (command === 'read') return { ok: true, json: undefined, text: screen() };
+    // herdr knows no key by Codex's short name
+    if (keys.some((key) => key.startsWith('^'))) return { ok: false, error: 'unsupported key', missing: false };
     if ((command === 'send-text' || command === 'paste-text') && argument === win32Toggle && toggle === 'win32') {
       toggles.push('win32');
       focus = focus === 'main' ? 'side' : 'main';
@@ -70,7 +76,7 @@ function splitCodex({ focus: first, toggle, sideWorking = false, open: openFirst
     }
     if (command === 'send-keys' && keys.includes('ctrl+u')) boxes[focus] = '';
     if (command === 'send-keys' && keys.includes('ctrl+c') && open && focus === 'side') archiving = 'asked';
-    if (command === 'send-keys' && keys.includes('right') && archiving === 'asked') archiving = 'archive';
+    if (command === 'send-keys' && keys.includes(since179 ? 'down' : 'right') && archiving === 'asked') archiving = 'archive';
     if (command === 'send-keys' && keys.includes('enter') && archiving !== 'none') {
       open = archiving !== 'archive';
       focus = open ? 'side' : 'main';
@@ -274,6 +280,17 @@ test('answer_Should_GoToTheThreadThatAsks_ThoughTheKeysAreAtItsSideConversation'
   const outcome = await composer.answer(thread, [{ key: 'enter' }], live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : '', async () => []);
 
   assert.deepEqual({ outcome, side: { box: terminal.boxes.side, sent: terminal.sent.side } }, { outcome: { ok: true }, side: { box: 'Half a thought', sent: [] } });
+});
+
+// On Linux Codex names its keys in short — "^/", which herdr does not know — and since 0.179 it asks whether to archive with a
+// list drawn over both conversations, no chosen first
+test('Codex_0_179_Should_BeSwitchedAndArchived_AsTheOnesBefore', async () => {
+  const terminal = splitCodex({ focus: 'side', toggle: 'keys', since179: true });
+  const composer = composerOf(terminal, 'keys');
+
+  const outcomes = [await composer.send(thread, 'Which month?'), await composer.archiveSide(side)];
+
+  assert.deepEqual({ outcomes, sent: terminal.sent, open: terminal.isOpen() }, { outcomes: [{ ok: true, pane: 'w4:p1' }, { ok: true }], sent: { main: ['Which month?'], side: [] }, open: false });
 });
 
 // /btw from the page opens a side conversation as Codex's own does — typed in the thread's box — and the page is told

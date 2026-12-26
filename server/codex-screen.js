@@ -29,6 +29,17 @@ export function showsCodexStartup(screen) {
   return /^─{3,}\s+\? for shortcuts$/.test(lines.slice(top + 1).join('\n').trim());
 }
 
+/**
+ * The key Codex names in its footer to move between the thread and its side conversation, as herdr names keys: Codex
+ * writes "ctrl+/" or "^/", or one given in its keymap (tui.keymap.global.toggle_side_conversation). None named: undefined.
+ * @param {string} screen — the footer is under the conversation, which may name keys as well
+ * @returns {string | undefined}
+ */
+export function codexSwitchKey(screen) {
+  const [, named] = [...screen.matchAll(/· (\S+) (?:to switch|for side)\b/g)].at(-1) ?? [];
+  return named?.replace(/^\^(?=.)/, 'ctrl+');
+}
+
 /** The mark of a prompt, in the box and in the conversation. */
 const promptMark = '› ';
 
@@ -126,7 +137,7 @@ function questionFooter(screen) {
   const start = tail.findLastIndex((line) => line.trimStart().startsWith('enter submit'));
   if (start === -1) return undefined;
   const footer = tail.slice(start).map((line) => line.trim()).join(' ');
-  if (!/^enter submit\s+ctrl\+\] skip\s+.*shift\+→ (?:main prompt|prev question)(?:\s+shift\+← (?:next question|queued messages))?$/.test(footer)) return undefined;
+  if (!/^enter submit\s+(?:ctrl\+|\^)\] skip\s+.*shift\+→ (?:main prompt|prev question)(?:\s+shift\+← (?:next question|queued messages))?$/.test(footer)) return undefined;
   return { previous: footer.includes('prev question'), next: footer.includes('next question') };
 }
 
