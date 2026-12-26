@@ -23,9 +23,9 @@ export const pinRefusals = {
 /**
  * @param {string} sessionId
  * @param {(pins: SessionPins) => void} onChange — the pins as they stand, each time they change
- * @param {() => void} [onDeskWrite] - a change was written to the desk: the first one makes it
+ * @param {() => void} onDeskWrite — a change was written to the desk: the first one makes it
  */
-export function createPinsStore(sessionId, onChange, onDeskWrite = () => undefined) {
+export function createPinsStore(sessionId, onChange, onDeskWrite) {
   const pins = createViewerStore({
     address: '/api/pins',
     session: sessionId,

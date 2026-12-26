@@ -19,6 +19,8 @@ test('only a confirmed folder pin calls for a desk refresh', async () => {
   assert.equal(writes, 1);
 });
 
+const nothing = () => undefined;
+
 /** The changes the viewer was told and has not answered. @param {ReturnType<typeof createViewerByHand>} viewer */
 const changesTold = (viewer) =>
   viewer.waiting().map((name) => {
@@ -33,7 +35,7 @@ test('pinsStore_Should_PinFileWhereAsked_AndUnpinItFromEverywhere', async () => 
   const viewer = createViewerByHand();
   /** @type {string[]} */
   const shown = [];
-  const store = createPinsStore('s1', (pins) => shown.push(`folder ${pins.folder.length}, session ${pins.session.length}`));
+  const store = createPinsStore('s1', (pins) => shown.push(`folder ${pins.folder.length}, session ${pins.session.length}`), nothing);
   await viewer.next('GET /api/pins').answer({ folder: [], session: [{ path: spec, at: '2026-10-28T09:00:00.000Z' }] });
 
   store.pin('folder', spec);
@@ -60,7 +62,7 @@ test('pinsStore_Should_MovePinWhereItIsLetGo_InEachListItIsIn', async () => {
   const notes = { path: 'D:\\dev\\shop\\notes.md', at: '2026-10-28T09:00:00.000Z' };
   const plan = { path: 'D:\\dev\\shop\\plan.md', at: '2026-10-28T09:00:00.000Z' };
   const todo = { path: 'D:\\dev\\shop\\todo.md', at: '2026-10-28T09:00:00.000Z' };
-  const store = createPinsStore('s1', () => undefined);
+  const store = createPinsStore('s1', nothing, nothing);
   await viewer.next('GET /api/pins').answer({ folder: [plan, todo], session: [notes, plan] });
 
   store.move(plan.path, 0);
@@ -88,7 +90,7 @@ test('pinsStore_Should_TellWhetherPathIsPinned_AndNamePinWhereverItIsPinned', as
     if (refused !== undefined) return new Response(JSON.stringify({ ok: false, error: refused }), { status: 404 });
     return new Response(JSON.stringify({ folder: [pinned], session: [pinned, change.pin ?? pinned] }));
   };
-  const store = createPinsStore('s1', () => undefined);
+  const store = createPinsStore('s1', nothing, nothing);
   const settled = () => new Promise((done) => setTimeout(done, 0));
   await settled();
 

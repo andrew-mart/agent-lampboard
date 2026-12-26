@@ -17,9 +17,9 @@ import { createViewerStore } from './viewer-store.js';
 /**
  * @param {string} sessionId — one at the desk
  * @param {(notes: readonly Note[]) => void} onChange — the notes as they stand, each time they change
- * @param {() => void} [onDeskWrite] - a change was written to the desk: the first one makes it
+ * @param {() => void} onDeskWrite — a change was written to the desk: the first one makes it
  */
-export function createNotesStore(sessionId, onChange, onDeskWrite = () => undefined) {
+export function createNotesStore(sessionId, onChange, onDeskWrite) {
   const notes = createViewerStore({ address: '/api/notes', session: sessionId, parse: parseNotes, apply: changeNotes });
   notes.onChange(onChange);
   /** @param {NoteChange} change */
