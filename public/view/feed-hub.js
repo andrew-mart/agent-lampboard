@@ -17,10 +17,9 @@
  * @typedef {{ session: string, agent?: string, tail?: number, from: () => string | undefined }} Wanted — the session and
  *   its subagent, how many of its latest entries it opens with, and the token of the copy it goes on from as the copy is
  *   when the feed is asked for — none: from its start
- * @typedef {{ on: (event: string, listener: (data: unknown) => void) => void, close: () => void, closed: () => boolean }} FeedSource
+ * @typedef {{ on: (event: string, listener: (data: unknown) => void) => void, close: () => void }} FeedSource
  *   — a feed as an EventSource is to the page: "open" with { resumed } — whether it goes on from a copy — "error",
- *   and the viewer's events, their data read; closed: the browser gave the stream up — it is opened anew a while after, or
- *   at once by the next feed asked for
+ *   and the viewer's events, their data read
  */
 
 /** The events a feed is sent (server/stream.js). */
@@ -246,7 +245,6 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
           if (pending?.feed === name) cancelCheck();
           void post('/api/feeds/unwatch', { page, feed: name });
         },
-        closed: () => source === undefined || source.readyState === closed,
       };
     },
   };

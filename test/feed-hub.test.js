@@ -161,18 +161,17 @@ test('feedHub_Should_OpenStreamAnew_When_ViewerRefusesFeed', async () => {
 // meanwhile, and not a second time after
 test('feedHub_Should_OpenStreamAgain_ForFeedOpenedAfterItClosed', async () => {
   const page = hubOf();
-  const a = page.feed('a', { session: 's1' });
+  page.feed('a', { session: 's1' });
   const [first] = page.sources;
   assert.ok(first);
   first.close();
   first.emit('error');
 
-  const closedSeen = a.closed();
   page.feed('b', { session: 's2' });
   const atOnce = page.sources.length;
   await page.settle();
 
-  assert.deepEqual({ closedSeen, atOnce, after: page.sources.length }, { closedSeen: true, atOnce: 2, after: 2 });
+  assert.deepEqual({ atOnce, after: page.sources.length }, { atOnce: 2, after: 2 });
 });
 
 test('a foreground resume asks for the visible conversation before warm feeds and list refreshes', () => {

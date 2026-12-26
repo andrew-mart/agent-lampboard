@@ -1302,7 +1302,6 @@ function createPage() {
           void offline.saveFeed(id, feed).then(refreshMarks);
         },
         online: () => connection.online(),
-        onOnline: (listener) => connection.onOnline(listener),
       },
       listener: relay.listener,
     });
@@ -2305,13 +2304,11 @@ function sendWaitingElsewhere(openId) {
 }
 
 /**
- * Whether the viewer answers: told by the session list's polls, heard by the open session to reconnect.
+ * Whether the viewer answers: told by the session list's polls.
  * @param {(online: boolean) => void} onChange
  */
 function createConnection(onChange) {
   let online = true;
-  /** @type {Set<() => void>} */
-  const waiting = new Set();
   return {
     online: () => online,
     /** @param {boolean} next */
@@ -2319,15 +2316,6 @@ function createConnection(onChange) {
       if (next === online) return;
       online = next;
       onChange(online);
-      if (online) for (const listener of [...waiting]) listener();
-    },
-    /**
-     * @param {() => void} listener — called when the viewer answers again
-     * @returns {() => void} — stops listening
-     */
-    onOnline(listener) {
-      waiting.add(listener);
-      return () => waiting.delete(listener);
     },
   };
 }
