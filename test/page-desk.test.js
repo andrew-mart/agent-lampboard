@@ -321,6 +321,23 @@ test('Words the viewer cannot write are said to wait for that, not for its answe
   assert.deepEqual([kept, saved, desk(page).name], [['Release', [isUnsaved]], [], 'Ideas']);
 });
 
+test('Another desk is taken up only once the viewer has what was unpinned from this one', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  failsAt(page.viewer, 'POST /api/pins');
+  await page.press('Unpin CHANGELOG.md');
+
+  await page.press('Release');
+  await page.press('/home/ann/.desks/Ideas.json');
+  const unsaved = [page.texts('.desk-told'), desk(page).name];
+  isMendedAt(page.viewer, 'POST /api/pins');
+  await page.press('/home/ann/.desks/Ideas.json');
+  const taken = desk(page).name;
+  await page.press('Ideas');
+  await page.press('/home/ann/shop/.desks/Release.json');
+
+  assert.deepEqual([unsaved, taken, desk(page).name, desk(page).pins], [[[isUnsaved], 'Release'], 'Ideas', 'Release', []]);
+});
+
 test('Out of reach first, and then failing, the viewer is said to do the one and then the other', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.viewer.leaves();

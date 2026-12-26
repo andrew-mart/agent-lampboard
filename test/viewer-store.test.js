@@ -322,7 +322,7 @@ function toldUnsaved() {
   return told;
 }
 
-test('The page is told of a change that waits for an answer in vain, until the viewer has it', async (t) => {
+test('The page is told of a change that waits for an answer in vain, until the viewer has it, and of the next one that does', async (t) => {
   const { store, reading, change } = storeOpened(t);
   await reading().answer([]);
   const told = toldUnsaved();
@@ -340,9 +340,13 @@ test('The page is told of a change that waits for an answer in vain, until the v
   await change().answer(['A', 'B']);
   const oneOfTwo = [...told];
   await change().answer(['A', 'B', 'C']);
+  const saved = [...told];
+  void store.change({ add: 'D' });
+  await change().fail();
 
   assert.deepEqual([answered, oneOfTwo], [[], [{ of, state: 'waits' }]]);
-  assert.deepEqual(told, [{ of, state: 'waits' }, { of, state: 'saved' }]);
+  assert.deepEqual(saved, [{ of, state: 'waits' }, { of, state: 'saved' }]);
+  assert.deepEqual(told, [...saved, { of, state: 'waits' }]);
 });
 
 // A desk's file broken by a merge, a folder it may not write to: its log says so, and the change is made once that is mended

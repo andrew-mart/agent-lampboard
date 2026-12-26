@@ -1701,27 +1701,42 @@ for (const [address, made, takenBack, after] of changesTakenBack) {
   });
 }
 
-test('A change refused and told again under its id is looked at anew', async (t) => {
+test('A change refused and told again under its id is looked at anew, though it was told again before it was refused', async (t) => {
   const { port, root } = await withServer(t);
   const path = join(root, 'todo.md');
   const pin = () => post(port, '/api/pins', { ...pageHeaders(port), 'x-viewer-change': 'c1' }, JSON.stringify({ session: sessionId, scope: 'session', change: { action: 'add', pin: { path, at: note.at } } }));
 
-  const refused = await pin();
+  const refused = await Promise.all(Array.from({ length: 5 }, pin));
   await writeFile(path, 'Ask Ben\n');
   const pinned = await pin();
 
-  assert.deepEqual([refused.status, pinned.status, JSON.parse(pinned.body).session.length], [404, 200, 1]);
+  assert.deepEqual(refused.map(({ status }) => status), Array(5).fill(404));
+  assert.deepEqual([pinned.status, JSON.parse(pinned.body).session.length], [200, 1]);
 });
 
-// The page tells its reader why a change was not kept, in the viewer's words, and goes on over the same connection
+// The page tells its reader why a change was not kept, in the viewer's words, and goes on over the same connection: over a slow
+// line the rest of it comes long after the viewer has had enough
 test('A change longer than the viewer takes is refused for that, and what is asked next is answered', async (t) => {
   const { port } = await withServer(t);
-  /** @param {string} text */
-  const add = (text) => post(port, '/api/notes', pageHeaders(port), JSON.stringify({ session: sessionId, change: { action: 'add', note: { ...note, text } } }));
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  t.after(() => agent.destroy());
+  /** @param {string} text @returns {Promise<{ status: number | undefined, words: string, isOverTheSame: boolean }>} */
+  const add = (text) =>
+    new Promise((resolve, reject) => {
+      const request = http.request({ host: '127.0.0.1', port, path: '/api/notes', method: 'POST', headers: pageHeaders(port), agent }, async (response) => {
+        const words = Buffer.concat(await response.toArray());
+        resolve({ status: response.statusCode, words: words.toString(), isOverTheSame: request.reusedSocket });
+      });
+      request.on('error', reject);
+      const body = JSON.stringify({ session: sessionId, change: { action: 'add', note: { ...note, text } } });
+      request.write(body.slice(0, 270 * 1024));
+      setTimeout(() => request.end(body.slice(270 * 1024)), 100);
+    });
 
   const [tooLong, next] = [await add('x'.repeat(300 * 1024)), await add('Ask Ben')];
 
-  assert.deepEqual([tooLong, next.status], [{ status: 413, body: 'Too long: the viewer takes 256 KB at once' }, 200]);
+  assert.deepEqual([tooLong.status, tooLong.words], [413, 'Too long: the viewer takes 256 KB at once']);
+  assert.deepEqual([next.status, next.isOverTheSame], [200, true]);
 });
 
 // The history of a folder's notes, asked for from one of its sessions: each change, the latest first — a note removed

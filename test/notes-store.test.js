@@ -168,16 +168,17 @@ test('Of two texts of a note that wait, the later one written over something els
 });
 
 // A long log pasted into a note is more than the viewer takes: what was written before it is not lost with it
-test('Of the texts of a note told as one and refused, the one before the last is told then', async (t) => {
+test('Of the texts of a note told as one and refused, the one before the last is told then, and what was changed after it', async (t) => {
   const { store, shown, viewer, nextChange } = await storeOver(t, [note('# Plan', '1')]);
   typedOn(store, '1', '# Plan', '# Plan\n- rent', '# Plan\n- rent a room', '# Plan\n- rent a room\n…and a long log');
+  store.rename('1', 'Week plan');
 
   await nextChange();
   await viewer.next('POST /api/notes').answer({ ok: false, error: 'Too long' }, 413);
   const taken = shown.at(-1);
-  const told = await nextChange();
+  const [text, name] = [(await nextChange()).text, (await nextChange()).name];
 
-  assert.deepEqual([taken, told.text, viewer.waiting()], [['# Plan\n- rent a room'], '# Plan\n- rent a room', []]);
+  assert.deepEqual([taken, text, name, viewer.waiting()], [['# Plan\n- rent a room'], '# Plan\n- rent a room', 'Week plan', []]);
 });
 
 // A note moved shows in its new place at once — before the one it is let go before, or last — the server told the move
