@@ -148,7 +148,9 @@ const commands = [
     sent: ['esc', 'esc', 'right×4', 'enter', 'backspace×18'],
     refused: ['menu-not-shown', 'menu-not-shown', 'ok, enter, backspace×18', 'not-finished', 'ok'],
   }),
-  codex('stopped', { command: (c) => c.interrupt(session), sent: ['esc'] }),
+  codex('stopped', { start: { isAtWork: true }, command: (c) => c.interrupt(session), sent: ['esc'] }),
+  // what Codex has open of its own takes an Esc, and the turn goes on
+  codex('stopped, its shortcuts open', { start: { isAtWork: true, isHelpOpen: true }, command: (c) => c.interrupt(session), sent: ['esc', 'esc'] }),
 ];
 
 test('Every command sends its keys, and nothing else', async () => {
@@ -398,6 +400,19 @@ test('A side conversation is told archived only once it is gone', async () => {
   const composer = codexIs('idle')(showing(terminal, ({ sent }) => (sent === 3 && open.ok ? open.text.split('\n') : undefined)));
 
   assert.deepEqual([await composer.archiveSide(side), terminal.sent], [{ ok: false, error: 'not-taken' }, ['ctrl+c', 'right', 'enter']]);
+});
+
+// Its shortcuts closed by the first Esc, Codex draws its box, and its working line a moment later: a frame without that line is
+// no sign that the turn was stopped
+test('A turn of Codex is not taken for stopped by a frame without its working line', async () => {
+  const terminal = simulatedCodex({ isAtWork: true, isHelpOpen: true });
+  const firstDrawn = ['──────────', '› Ask Codex to do anything', '──────────', '', '  ~/garden · GPT-6-Luna low', '  ? for shortcuts'];
+  let looks = 0;
+  const composer = codexIs('busy')(showing(terminal, ({ sent }) => (sent === 1 && ++looks === 1 ? firstDrawn : undefined)));
+
+  await composer.interrupt(session);
+
+  assert.deepEqual(terminal.sent, ['esc', 'esc']);
 });
 
 // herdr tells of a pane alone whether Codex works there: of the two conversations in it each says so itself

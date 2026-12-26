@@ -444,11 +444,13 @@ const codexAnswers = new Map([['y', '1'], ['n', '2']]);
  * @param {'thread' | 'side'} [start.keys] - where the keys go; told: a side conversation is open
  * @param {string} [start.sideBox]
  * @param {string} [start.switchKey] - what moves the keys between the two: Ctrl+/, unless its keymap has another
+ * @param {boolean} [start.isAtWork] - on the thread's turn, which Esc in its box stops
  * @param {boolean} [start.isSideAtWork]
+ * @param {boolean} [start.isHelpOpen] - its shortcuts, under the thread's box, till Esc closes them
  * @param {boolean} [start.asks] - it asks the thread something of its own, answered by the page
  * @param {Trouble} [start.trouble]
  */
-export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sideBox = '', switchKey = 'ctrl+/', isSideAtWork = false, asks = false, trouble } = {}) {
+export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sideBox = '', switchKey = 'ctrl+/', isAtWork = false, isSideAtWork = false, isHelpOpen = false, asks = false, trouble } = {}) {
   const prompt = 'Name the vegetable';
   const own = createQuestion(['Which bed?'], ['The sunny one', 'The other']);
   const boxes = { thread: draft, side: sideBox };
@@ -462,10 +464,20 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   /** The side conversation being archived: the choice under the cursor. */
   /** @type {'none' | 'cancel' | 'archive'} */
   let archiving = 'none';
+  let isStopped = false;
+  let helpOpen = isHelpOpen;
 
   const footers = { none: '  ? for shortcuts', primed: '  esc again to edit previous message', browsing: '  Browsing · ↑↓/jk ←→/hl · ↵ rewind · esc back', reverted: '  ? for shortcuts' };
-  /** The hint about shortcuts stands under an empty box alone. */
-  const footer = () => (boxes.thread !== '' && footers[backtrack] === footers.none ? '  tab to queue message' : footers[backtrack]);
+  const footer = () => {
+    if (helpOpen) return '  ? / esc close';
+    // the hint about shortcuts stands under an empty box alone
+    return boxes.thread !== '' && footers[backtrack] === footers.none ? '  tab to queue message' : footers[backtrack];
+  };
+  /** What it says of its turn over the box. */
+  const turn = () => {
+    if (!isAtWork) return [];
+    return [isStopped ? '■ Conversation interrupted - use /feedback if something went wrong' : '• Working (5s • esc to interrupt)', ''];
+  };
   /** @param {Question} question */
   const asking = (question) => ['', ...question.lines, '', ...question.rows('›').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', '  enter to submit · esc to cancel'];
   /** @param {'thread' | 'side'} which */
@@ -483,6 +495,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     '',
     backtrack === 'reverted' ? '• Conversation reverted to this point. File changes are unchanged.' : '• Tomatoes',
     '',
+    ...turn(),
     ...(queue.length === 0 ? [] : ['• Queued follow-up inputs', ...queue.map((text) => `  ↳ ${text}`), '    shift+← edit last queued message']),
     ...(question !== undefined ? asking(question) : asks && own.isOpen() ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footer()]),
   ];
@@ -498,7 +511,9 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   };
   /** @param {string} key */
   const pressInThread = (key) => {
-    if (backtrack !== 'none' && key === 'enter') [backtrack, boxes.thread] = ['reverted', prompt];
+    if (key === 'esc' && helpOpen) helpOpen = false;
+    else if (key === 'esc' && isAtWork && !isStopped) isStopped = true;
+    else if (backtrack !== 'none' && key === 'enter') [backtrack, boxes.thread] = ['reverted', prompt];
     else if (key === 'esc') backtrack = backtrack === 'none' ? 'primed' : backtrack === 'primed' ? 'browsing' : 'none';
     else if (key === 'shift+left' && boxes.thread === '') boxes.thread = queue.pop() ?? '';
     else pressInBox(key, 'thread');

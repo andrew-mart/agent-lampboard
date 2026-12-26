@@ -99,6 +99,11 @@ export function showsWorking(screen) {
   return top !== -1 && lines.slice(Math.max(0, top - overBox), top).some((line) => /\([^()]*•\s*esc to [^()]*\)(?:\s+·\s+.*)?\s*$/.test(line));
 }
 
+/** How many turns the screen tells were stopped: "■ Conversation interrupted" stands where each was. @param {string} screen */
+export function interruptedTurns(screen) {
+  return screen.match(/^\s*■ Conversation interrupted\b/gm)?.length ?? 0;
+}
+
 /** A line of the footer under Codex's prompt box: its status — how much of the context is used — or its shortcuts. */
 const boxFooter = /Context \d+% (?:used|left)|\? for shortcuts/;
 /** One of the items of Codex's footer, between its dots. */

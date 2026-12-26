@@ -9,7 +9,7 @@ import { driveCodexBtw } from './codex-btw.js';
 import { createCodexPrompts } from './codex-prompt.js';
 import { sendLastNow, takeBackLast } from './codex-queue.js';
 import { driveCodexRewind } from './codex-rewind.js';
-import { codexColumns, codexDialog, codexDraft, codexQueued, codexSwitchKey, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
+import { codexColumns, codexDialog, codexDraft, codexQueued, codexSwitchKey, interruptedTurns, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
 import { answerDialog } from './dialog-answer.js';
 import { stopByEsc } from './stop.js';
 
@@ -22,6 +22,9 @@ import { stopByEsc } from './stop.js';
 
 /** Ctrl+/ — down, then up — as Windows Terminal hands it to ConPTY: win32-input-mode records of the / key with Ctrl. */
 const win32CtrlSlash = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
+
+/** How many times Esc is pressed at most for a turn to stop. */
+const stopTries = 3;
 
 /**
  * @param {{ find: import('./composer.js').Find, sideToggle?: SideToggle | undefined }} deps — find: where a session runs now;
@@ -62,7 +65,7 @@ export function codexSessions({ find, sideToggle = process.platform === 'win32' 
       },
       answer: (answer) => focused(terminal, 'no-dialog', () => answerDialog(terminal, answer)),
       ...(column === 'side' ? { archiveSide: () => focused(terminal, 'asking', () => archiveSide(terminal)) } : {}),
-      interrupt: () => focused(terminal, 'send-failed', () => stopByEsc(terminal)),
+      interrupt: () => focused(terminal, 'send-failed', () => stopTurn(terminal)),
       async rewind({ action, stepsUp, prompt }) {
         // Codex rewinds the conversation alone, its files staying as they are; a side conversation keeps no earlier
         // prompts to go back to
@@ -173,6 +176,25 @@ function statusOn(screen, column, working) {
   if (column === 'side') return showsWorking(screen) ? 'busy' : 'idle';
   if (showsSideConversation(screen)) return 'side';
   return working ? 'busy' : 'idle';
+}
+
+/**
+ * Codex's turn stopped. What Codex has open of its own — a list under its box, its shortcuts, a picker — takes an Esc for itself,
+ * and the turn goes on: Esc goes again once the box is back with Codex at work over it, and nowhere else.
+ * @param {CodexTerminal} terminal
+ * @returns {Promise<import('./stop.js').StopOutcome>}
+ */
+async function stopTurn(terminal) {
+  const before = interruptedTurns((await terminal.read()) ?? '');
+  for (let tries = 0; tries < stopTries; tries++) {
+    const pressed = await stopByEsc(terminal);
+    if (!pressed.ok) return pressed;
+    // told by its words, not by its working line gone: that is drawn a moment after the box
+    const stopped = await settleOn(terminal, (screen) => interruptedTurns(screen) > before, briefLooks);
+    const now = stopped ?? (await terminal.read()) ?? '';
+    if (stopped !== undefined || codexDraft(now) === undefined || !showsWorking(now)) break;
+  }
+  return { ok: true, prompt: undefined };
 }
 
 /**
