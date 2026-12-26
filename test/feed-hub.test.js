@@ -423,13 +423,13 @@ test('A stream refused is opened anew, ever more seldom until it opens, and is n
   /** @type {(readonly string[] | 'all')[]} */
   const heard = [];
   page.hub.onChanged((topics) => void heard.push(topics));
-  /** The latest stream refused, how long until another is opened, s. */
+  /** The latest stream refused, how long until another is opened, s: a minute, none was. */
   const untilAnother = () => {
     const opened = page.sources.length;
     page.sources.at(-1)?.close();
     page.sources.at(-1)?.emit('error');
     let seconds = 0;
-    for (; page.sources.length === opened; seconds += 1) t.mock.timers.tick(1000);
+    for (; page.sources.length === opened && seconds < 60; seconds += 1) t.mock.timers.tick(1000);
     return seconds;
   };
 

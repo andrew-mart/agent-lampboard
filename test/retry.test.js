@@ -89,7 +89,7 @@ test('Told twice that it came to nothing, it is tried again once', (t) => {
   const { retry, triedAt, untilAt } = failing(t);
 
   retry.later();
-  untilAt(5);
+  untilAt(6);
 
-  assert.deepEqual(triedAt, [2]);
+  assert.deepEqual(triedAt, [2, 6]);
 });
