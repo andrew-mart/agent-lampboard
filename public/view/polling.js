@@ -3,8 +3,12 @@
 // longer than the poll's interval, and asks sent on a clock would pile up on the link, each slowing the others — and not
 // while the page is out of sight: a phone's app put away, a tab behind others. In sight again, it asks at once.
 // A phone loses requests under way as its browser is put away, and nothing comes of one, not even that it failed: an ask is
-// given up in a while, or as the page is come back to, and the poll asks anew.
+// given up in a while, or as the page is come back to, and the poll asks anew. That one is waited for longer, for on a slow
+// line an answer may just take so long: given up as soon each time, it would be asked for without end.
 import { answerMs } from './ask-viewer.js';
+
+/** The longest an answer is waited for: once the viewer is back after a long while, the page is to notice it soon. */
+const longestWaitMs = 60_000;
 
 /**
  * The window a poll is of, as much of it as it needs.
@@ -67,6 +71,8 @@ export function pollWhileShown(page, { ask, told = () => undefined, everyMs, fir
   /** @type {number | undefined} */
   let timer;
   let isStopped = false;
+  /** How many asks were given up one after another. */
+  let givenUp = 0;
   const isInSight = () => page.document.visibilityState !== 'hidden';
   const askInAWhile = () => {
     timer = page.setTimeout(() => isInSight() && start(ask), everyMs);
@@ -79,8 +85,9 @@ export function pollWhileShown(page, { ask, told = () => undefined, everyMs, fir
     timer = undefined;
     next = undefined;
     const givingUp = new AbortController();
+    const waitMs = Math.min(answerMs * (1 + givenUp), longestWaitMs);
     /** @type {OnItsWay} */
-    const started = { givingUp, lookers, limit: page.setTimeout(() => findLost(started), answerMs) };
+    const started = { givingUp, lookers, limit: page.setTimeout(() => findLost(started), waitMs) };
     onItsWay = started;
     lookers = [];
     request(givingUp.signal).then(
@@ -92,6 +99,7 @@ export function pollWhileShown(page, { ask, told = () => undefined, everyMs, fir
   const end = (asked, tell) => {
     if (asked !== onItsWay) return;
     page.clearTimeout(asked.limit);
+    givenUp = asked.givingUp.signal.aborted ? givenUp + 1 : 0;
     try {
       tell();
     } catch (error) {
@@ -118,8 +126,9 @@ export function pollWhileShown(page, { ask, told = () => undefined, everyMs, fir
   };
   const onVisibility = () => {
     if (!isInSight()) return;
-    // it may have been lost while the page was away
+    // it may have been lost while the page was away, which says nothing of the line
     letGo();
+    givenUp = 0;
     start(ask);
   };
   page.document.addEventListener('visibilitychange', onVisibility);

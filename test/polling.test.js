@@ -230,6 +230,31 @@ test('An ask not answered in a while is given up: the page is told so and asks a
   assert.deepEqual(told, [undefined, 'in time']);
 });
 
+// The whole list of the sessions, on a slow line: given up after as long each time, it would be asked for without end
+test('An answer that takes longer than an ask is waited for at first comes with the next ask', async () => {
+  const shown = pageAt('visible');
+  const { asked, told } = pollByHand(shown);
+
+  shown.pass(20_000);
+  shown.pass(35_000);
+  await asked[1]?.answer('slow');
+
+  assert.deepEqual(told, [undefined, 'slow']);
+});
+
+// The viewer gone for long: that it is back is to be noticed soon all the same
+test('Each ask after one given up is waited for longer, a minute at most, and as long as at first once one is answered', async () => {
+  const shown = pageAt('visible');
+  const { asked } = pollByHand(shown);
+
+  for (const seconds of [20, 40, 60, 60]) shown.pass(seconds * 1000);
+  await asked[4]?.answer('back');
+  shown.pass(60_000);
+  shown.pass(20_000);
+
+  assert.deepEqual(asked.map(({ at }) => at / 1000), [0, 20, 60, 120, 180, 240, 260]);
+});
+
 test('Come back to with an ask on its way, the page asks anew at once: that one may have been lost, and its answer is not told', async () => {
   const shown = pageAt('visible');
   const { asked, told } = pollByHand(shown);
@@ -255,6 +280,18 @@ test('An ask given up out of sight tells nothing, and the next one waits until t
   shown.show('visible');
 
   assert.deepEqual([away, asked.length, told], [[1, 0], 2, []]);
+});
+
+test('Come back to, the page waits for an answer as long as at first: that one was given up meanwhile says nothing of the line', async () => {
+  const shown = pageAt('visible');
+  const { asked } = pollByHand(shown);
+
+  shown.show('hidden');
+  shown.pass(300_000);
+  shown.show('visible');
+  shown.pass(20_000);
+
+  assert.deepEqual(asked.map(({ at }) => at / 1000), [0, 300, 320]);
 });
 
 test('A look asks out of sight too, after the ask on its way, and is done once its own answer is told', async () => {
