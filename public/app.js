@@ -461,6 +461,8 @@ feedHub.onChanged((topics) => {
   if (topics === 'all' || topics.some((topic) => topic === 'workspaces' || topic === 'history')) workspacesPoll.poke();
   if (topics === 'all' || topics.some((topic) => topic === 'herdr' || topic === 'seen' || topic === 'kept')) herdrPoll.poke();
 });
+// what the page shows is seen as it is come back to, though herdr has no news: an answer may have come out of sight
+document.addEventListener('visibilitychange', () => page.renderHerdr());
 pollWhileShown(window, { ask: refreshUsage, everyMs: usageEveryMs, first: 'now' });
 pollWhileShown(window, { ask: refreshSystem, everyMs: systemEveryMs, first: 'now' });
 // The page itself opens from the browser's copy when the viewer is out of reach (sw.js); the browser is asked to keep

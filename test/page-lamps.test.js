@@ -19,6 +19,19 @@ test('An answer is seen as its session is opened: its lamp goes out, here and on
   assert.deepEqual(page.viewer.asked('POST /api/seen').map(({ body }) => body.pane), ['w1:p1']);
 });
 
+// The chime listens to herdr out of sight: the page has the answer already as its reader comes back to it
+test('An answer that came with the page out of sight, the chime on, is seen once the page is come back to', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout, status: 'working' } } } }, { at: `#/${checkout.id}` });
+  await page.goesOutOfSight();
+  await page.viewer.tab('tests', { status: 'done' });
+  const [away, toldAway] = [page.lamp(checkout), page.viewer.asked('POST /api/seen').length];
+
+  await page.comesIntoSight();
+
+  assert.deepEqual([away, toldAway], ['ready', 0]);
+  assert.deepEqual([page.lamp(checkout), page.viewer.asked('POST /api/seen').length], ['idle', 1]);
+});
+
 test('An answer seen on another device puts its lamp out here, until the next one', async (t) => {
   const page = await openPage(t, knows, { at: `#/${icons.id}` });
 
