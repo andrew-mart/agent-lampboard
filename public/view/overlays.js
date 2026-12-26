@@ -225,11 +225,12 @@ export function createOverlays() {
     /**
      * An Escape that has come to the page: the one opened last is closed by it.
      * @param {KeyboardEvent} event
-     * @returns {boolean} whether the page has nothing left to do on it — so too with a dialog of the browser's own open,
-     *   which the browser closes once the page has heard the key
+     * @returns {boolean} whether the page has nothing left to do on it — so too when nothing here was closed: the key is the
+     *   browser's, for a dialog of its own, or an editor took it for a list of its own
      */
     handleEscape(event) {
-      if (isBrowsersDialogOpen()) return true;
+      // the editor keeps from the browser the key it took
+      if (event.defaultPrevented || isBrowsersDialogOpen()) return true;
       const overlay = topmost(event);
       if (overlay !== undefined) shutByEscape(overlay, event);
       return overlay !== undefined;

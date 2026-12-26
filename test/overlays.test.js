@@ -647,6 +647,20 @@ test('What is open in a view out of the page closes once the view is back, howev
   assert.deepEqual({ closed, escaped: !form.hidden, agentStopped: page.agentStopped() }, { closed: { form: false, told: 'false' }, escaped: false, agentStopped: 0 });
 });
 
+// The code editor closes its list of completions by Escape itself, and says so by keeping the key from the browser: the
+// page, which would put the editor's panel away, has nothing to do
+test('An Escape an editor took for a list of its own is not the page\'s', (t) => {
+  const page = emptyPage(t);
+  const editor = put('div');
+  editor.addEventListener('keydown', (event) => event.preventDefault(), { once: true });
+
+  page.escape(editor);
+  const listClosed = page.agentStopped();
+  page.escape(editor);
+
+  assert.deepEqual([listClosed, page.agentStopped()], [0, 1]);
+});
+
 /** A dialog in the page, open; one of the browser's own — jsdom has none — stands over all the page. @param {{ modal: boolean }} how */
 function openDialog({ modal }) {
   const dialog = put('dialog');
