@@ -181,8 +181,12 @@ test('A session at work has a robot in its row, unless the lamps of its tab are 
   const working = atWork();
   await page.press('tests', { in: '.herdr-tab-bar' });
   await page.press('Turn its lamps off');
+  const off = atWork();
+  await page.passes(1000);
+  // on again on another device
+  await page.viewer.tab('tests', { lamps: 'on' });
 
-  assert.deepEqual([before, working, atWork()], [[], [checkout.title], []]);
+  assert.deepEqual([before, working, off, atWork()], [[], [checkout.title], [], [checkout.title]]);
 });
 
 /** What the search of the list shown says it finds. @param {Awaited<ReturnType<typeof openPage>>} page */

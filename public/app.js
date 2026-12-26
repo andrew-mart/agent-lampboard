@@ -8,7 +8,7 @@ import { currentIndex, stepTarget } from './model/outline.js';
 import { keepingDue, keptEntries, sessionsToSave } from './model/offline.js';
 import { leftOut } from './model/folder-filter.js';
 import { leftOutOfGroups, parseGroupsShown, withGroupRenamed } from './model/group-filter.js';
-import { groupedSessions, latestSession, listedSessions, mergeSessions, parseWorkspaces, rowsToDraw } from './model/session-list.js';
+import { mergeSessions, parseSessions, parseWorkspaces } from './model/session-list.js';
 import { actionLabel, choices, nextChoice } from './model/view-settings.js';
 import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
@@ -118,9 +118,8 @@ import { keepLitButton } from './view/keep-lit-button.js';
 import { lockPageZoom } from './view/zoom-lock.js';
 
 /**
- * activeAt — the session's last prompt or answer; agent — whose session it is: Claude Code's, or Codex's
- * @typedef {{ id: string, project: string, agent: import('./model/composer.js').Agent, title: string | undefined, cwd: string | undefined, branch: string | undefined, kind: 'interactive' | 'sdk', modifiedAt: number, size: number, activeAt: number, side?: string }} SessionInfo
- *   side — of a Codex side conversation (/btw): the thread it forks
+ * @typedef {import('./model/session-list.js').SessionInfo} SessionInfo
+ * @typedef {import('./view/page-state.js').PageNow} PageNow
  * @typedef {{ version: number, total: number, changed: SessionInfo[], build: string | null }} ListAnswer — the viewer's of its
  *   list; total: how many sessions it has, those not changed too; build: of the page it serves now
  * @typedef {import('./model/view-settings.js').SettingKey} SettingKey
@@ -219,11 +218,6 @@ const feedKeeper = createFeedKeeper({
   waitMs: 30_000,
 });
 const offlineNotice = createOfflineNotice();
-const connection = createConnection((online) => {
-  offlineNotice.hidden = online;
-  page.renderList();
-  if (online) sendWaitingElsewhere(page.openId());
-});
 
 // In the iPhone's home-screen app another session takes the place of the one shown, with no page to go back to: the
 // swipe from the left edge — Back there, which at times leaves the page frozen under a picture of the one before — is
@@ -314,6 +308,12 @@ const state = createPageState({
   recentTabs: recentOpened(),
   isInSight: document.visibilityState === 'visible',
   search: search.value,
+  withSdk: settings.get('sdk') === 'shown',
+  closedOnly: settings.get('closed') === 'only',
+  byWorkspace: settings.get('workspaces') === 'grouped',
+  // on a touch screen the first so many — a thousand rows were most of a phone's page — more as the reader gets to the end
+  // of them
+  rowsAtOnce: matchMedia('(pointer: coarse)').matches ? 150 : Number.POSITIVE_INFINITY,
 });
 seenAnswers.onChange((seen) => state.change({ seen }));
 keptLamps.onChange((kept) => state.change({ kept }));
@@ -336,8 +336,11 @@ const besideAfterMs = 1500;
 /** How long after a swipe is let go of the feeds' events are held at most, whatever became of it. */
 const feedsHeldMostMs = 2000;
 const page = createPage();
-// prompts left waiting by a page closed out of the viewer's reach go as this one opens
-sendWaitingElsewhere(page.openId());
+state.watch(['isInReach'], ({ isInReach }) => {
+  offlineNotice.hidden = isInReach;
+  // prompts waiting for the viewer go once it answers: those left by a page closed out of its reach as this one opens
+  if (isInReach) sendWaitingElsewhere(page.openId());
+});
 const layout = byId('layout', HTMLElement);
 // a file's project: the open session's folder when the file is in it, else the file's own folder
 // files' icons, Material Icon Theme's: its light theme's own on the light page
@@ -440,29 +443,26 @@ document.addEventListener('keydown', (event) => {
   }
 });
 follow.checked = settings.get('follow') === 'on';
-showSdk.checked = settings.get('sdk') === 'shown';
-search.addEventListener('input', () => {
-  state.change({ search: search.value });
-  page.renderList();
-});
+showSdk.checked = state.now().withSdk;
+search.addEventListener('input', () => state.change({ search: search.value }));
 follow.addEventListener('change', () => {
   settings.set('follow', follow.checked ? 'on' : 'off');
   page.followLatest();
 });
 showSdk.addEventListener('change', () => {
   settings.set('sdk', showSdk.checked ? 'shown' : 'hidden');
-  page.renderList();
+  state.change({ withSdk: showSdk.checked });
   page.followLatest();
 });
-groupWorkspaces.checked = settings.get('workspaces') === 'grouped';
+groupWorkspaces.checked = state.now().byWorkspace;
 groupWorkspaces.addEventListener('change', () => {
   settings.set('workspaces', groupWorkspaces.checked ? 'grouped' : 'flat');
-  page.renderList();
+  state.change({ byWorkspace: groupWorkspaces.checked });
 });
-closedOnly.checked = settings.get('closed') === 'only';
+closedOnly.checked = state.now().closedOnly;
 closedOnly.addEventListener('change', () => {
   settings.set('closed', closedOnly.checked ? 'only' : 'all');
-  page.renderList();
+  state.change({ closedOnly: closedOnly.checked });
 });
 window.addEventListener('hashchange', () => {
   drawers.arrive();
@@ -524,14 +524,11 @@ function storageOrNone() {
 }
 
 function createPage() {
-  /** @type {readonly SessionInfo[]} */
-  let sessions = [];
   /** The version of the list the page has: the next poll asks only for what changed since. */
   /** @type {number | undefined} */
   let listVersion;
   /** Last version submitted for offline storage. Empty polls only advance the network cursor. @type {number | undefined} */
   let savedThrough;
-  let listMinute = 0;
   /** A note kept in the dock from before a reload, to open once its session's notes are read. */
   /** @type {{ noteId: string, sessionId: string } | undefined} */
   let noteToOpen;
@@ -539,7 +536,7 @@ function createPage() {
    * agent: whose the session was taken for when it was opened; putAway: out of sight, kept as shown (warm); openNote: a
    * note on its desk shown in the side panel — false for one its desk does not hold
    */
-  /** @type {{ id: string, agent: SessionInfo['agent'], pins: ReturnType<typeof createPinsStore>, openNote: (noteId: string) => boolean, answerPoint: (point: string) => void, putCommand: (command: string) => void, dispose: () => void, putAway: () => void, step: (direction: 'previous' | 'next') => void, header: ReturnType<typeof createSessionHeader>, place: () => import('./view/session-view.js').ReadingPlace, keepPlace: (change: () => void) => void, rewound: (reply: import('./model/rewind.js').RewindReply) => void, stop: () => boolean, forgetSent: () => void, showTab: () => void, showHerdr: () => void } | undefined} */
+  /** @type {{ id: string, agent: SessionInfo['agent'], pins: ReturnType<typeof createPinsStore>, openNote: (noteId: string) => boolean, answerPoint: (point: string) => void, putCommand: (command: string) => void, dispose: () => void, putAway: () => void, step: (direction: 'previous' | 'next') => void, header: ReturnType<typeof createSessionHeader>, place: () => import('./view/session-view.js').ReadingPlace, keepPlace: (change: () => void) => void, rewound: (reply: import('./model/rewind.js').RewindReply) => void, stop: () => boolean, forgetSent: () => void } | undefined} */
   let current;
   /** The session the feed was swiped to, until it is shown. */
   /** @type {string | undefined} */
@@ -573,21 +570,14 @@ function createPage() {
   /** The phrases sent most, the same for every tab's box: kept here, the viewer asked again when a prompt is sent. */
   const phraseCount = createPhraseCount(readPhrases);
 
-  /** Where sessions ran in herdr, closed ones included: the list tells their tab and finds them by it. */
-  /** @type {import('./model/history.js').History} */
-  let history = {};
-  /** Whether the page has anything of a session to show: the list has it — one with no transcript it has not. */
-  const readable = (/** @type {string} */ id) => sessions.some((session) => session.id === id);
-  /** A session as the list tells it, for the conversations of herdr's tabs. @param {string} id */
-  const listedOf = (id) => {
-    const info = sessions.find((session) => session.id === id);
-    return info === undefined ? undefined : { title: info.title, activeAt: info.activeAt };
-  };
+  /**
+   * A session as the list tells it: none for one with no transcript, of which there is nothing to show.
+   * @param {string} id
+   * @param {Pick<PageNow, 'sessions'>} [now]
+   */
+  const listedSession = (id, { sessions } = state.now()) => sessions.find((session) => session.id === id);
   /** The conversations of the open session's tab and the tabs closed, in the side panel. */
   const historyView = createHistoryView({
-    shown: () => current?.id,
-    history: () => history,
-    listed: listedOf,
     open: (id) => {
       // on a narrow screen the panel covers the feed
       if (matchMedia('(max-width: 820px)').matches) filePanel.close();
@@ -595,16 +585,7 @@ function createPage() {
     },
     reopen: reopenSession,
     now: () => Date.now(),
-    // the icon a workspace has while it is open; a closed one's, the emoji its name carries
-    iconOf: (workspace) => {
-      const open = state.now().layout.workspaces.find((one) => one.label === workspace);
-      return open === undefined ? splitTabIcon(workspace).icon : open.icon;
-    },
   });
-  /** The history panel drawn anew, while it shows: the open session, the list or the history changed. */
-  const redrawHistory = () => {
-    if (historyView.element.isConnected) void historyView.reload();
-  };
   /** @param {import('./model/group-filter.js').GroupsShown} groupsChosen */
   const showGroups = (groupsChosen) => {
     writeStorage(groupFilterKey, JSON.stringify(groupsChosen));
@@ -613,7 +594,7 @@ function createPage() {
   const folderFilter = createFolderFilter({
     // what the list shown now is of: herdr's tabs, or every session
     paths: () => {
-      const { mode, layout } = state.now();
+      const { mode, layout, sessions } = state.now();
       const folders = mode === 'herdr' ? layout.workspaces.flatMap((workspace) => workspace.tabs.map((tab) => tab.folder)) : sessions.map((session) => session.cwd);
       return folders.filter((folder) => folder !== undefined);
     },
@@ -621,7 +602,6 @@ function createPage() {
     choose: (folder) => {
       writeStorage(folderFilterKey, folder ?? '');
       state.change({ folder });
-      renderList();
     },
   }, overlays);
   const groupFilter = createGroupFilter({ choose: showGroups });
@@ -654,7 +634,7 @@ function createPage() {
     if (known !== undefined) pathSeparator = known.separator;
   });
   /** The folders worked in — typed before, where sessions ran — as the viewer's computer writes paths. */
-  const knownFolders = () => folderChoices(typedFolders(), history).map((folder) => systemFolder(folder, pathSeparator));
+  const knownFolders = () => folderChoices(typedFolders(), state.now().history).map((folder) => systemFolder(folder, pathSeparator));
   /**
    * The folders on the viewer's computer for what is typed: in the folder a path is typed in, or beside the folders
    * worked in lately for a word (model/folders.js: folderSearch).
@@ -713,9 +693,6 @@ function createPage() {
     groupsShown: { value: () => state.now().groups, choose: showGroups },
   }, overlays);
   const openTabs = createOpenTabs({
-    layout: () => state.now().lit,
-    sessions: () => new Map(sessions.map((session) => [session.id, session])),
-    seen: () => state.now().seen,
     readEndings: async () => parseEndings(await askViewer('/api/tabs/endings')),
     readMemory: async () => parseMemory(await askViewer('/api/tabs/memory')),
     now: () => Date.now(),
@@ -758,12 +735,13 @@ function createPage() {
   /**
    * What a tab with nothing running in it goes on with — the conversation that ran there last, or its folder's latest —
    * named on its Continue (continue-button.js); none, nothing to offer.
-   * @type {import('./view/continue-button.js').Continuing}
+   * @param {Pick<PageNow, 'history' | 'sessions'>} now
+   * @returns {import('./view/continue-button.js').Continuing}
    */
-  const continuing = (where) => {
-    const next = tabToContinue(history, sessions, where);
+  const continuing = (now) => (where) => {
+    const next = tabToContinue(now.history, now.sessions, where);
     if (next.kind === 'running' || next.kind === 'none') return undefined;
-    const info = sessions.find((session) => session.id === next.session);
+    const info = listedSession(next.session, now);
     const named = `“${info?.title ?? 'a conversation'}”`;
     if (next.kind === 'latest-in-folder') return { title: `Claude Code resumes ${named}, the latest conversation of this tab's folder, as claude --continue does` };
     return { title: `${info === undefined ? askerNames.claude : askerNames[info.agent]} resumes ${named}, the conversation that ran here last` };
@@ -773,12 +751,7 @@ function createPage() {
     keepLit: (pane) => page.toggleKept(pane),
     rename: (tab, label) => changeTab('/api/tab/rename', { tab, label }),
     close: (tab) => changeTab('/api/tab/close', { tab }),
-    setLamps: async (tab, lamps) => {
-      const outcome = await changeTab('/api/tab/lamps', { tab, lamps });
-      // the robots of the sessions' own list go out with them, or come back
-      if (outcome.ok) renderList();
-      return outcome;
-    },
+    setLamps: (tab, lamps) => changeTab('/api/tab/lamps', { tab, lamps }),
     move: (tab, place) => changeTab('/api/tab/move', { tab, place }),
     open: (target) => {
       address.go(target);
@@ -812,7 +785,7 @@ function createPage() {
    * The herdr pane whose terminal the page shows (#/pane/<id>) instead of a session; sessionWhenOpened: the session in it
    * then — one Claude Code starts in it later takes the page to its feed.
    */
-  /** @type {{ id: string, terminal: ReturnType<typeof mountTerminal>, showHerdr: () => void, dispose: () => void, sessionWhenOpened: string | undefined } | undefined} */
+  /** @type {{ id: string, terminal: ReturnType<typeof mountTerminal>, dispose: () => void, sessionWhenOpened: string | undefined } | undefined} */
   let currentPane;
   /**
    * The session following the active one switched to: its box does not take the focus — what the user was typing
@@ -821,23 +794,31 @@ function createPage() {
    */
   let followedTo;
   /**
+   * Whose session it is. One the list does not have yet is the agent's herdr runs it in — Codex's, its first message not
+   * sent yet — else taken for Claude Code's, the viewer's own.
+   * @param {string} id
+   */
+  const agentOf = (id) => listedSession(id)?.agent ?? agentOfSession(state.now().layout, id);
+  /**
    * Codex writes the session only with its first message. Until then the live pane tells the folder.
    * @param {string} id
+   * @param {Pick<PageNow, 'sessions' | 'layout'>} [now]
    * @returns {import('./view/session-header.js').SessionPlace}
    */
-  const sessionPlace = (id) => {
-    const listed = sessions.find((session) => session.id === id);
-    return { title: listed?.title, cwd: listed?.cwd ?? runningSessionFolder(state.now().layout, id) };
+  const sessionPlace = (id, now = state.now()) => {
+    const listed = listedSession(id, now);
+    return { title: listed?.title, cwd: listed?.cwd ?? runningSessionFolder(now.layout, id) };
   };
   /**
    * What herdr tells of a pane: its name, by its workspace and tab — its id until the page has heard from herdr — the folder
    * of its tab, what its agent does, and the size of its terminal.
    * @param {string} paneId
+   * @param {Pick<PageNow, 'layout'>} [now]
    * @returns {{ title: string, folder: string | undefined, status: import('./model/herdr.js').AgentStatus, size: import('./model/herdr.js').PaneSize | undefined }} —
    *   status: 'unknown' for a plain terminal
    */
-  const paneTold = (paneId) => {
-    const place = placeOf(state.now().layout, { kind: 'pane', id: paneId });
+  const paneTold = (paneId, { layout } = state.now()) => {
+    const place = placeOf(layout, { kind: 'pane', id: paneId });
     const pane = place?.tab.panes.find((one) => one.id === paneId);
     return {
       title: place === undefined ? paneId : `${place.workspace.label} · ${tabName(place.workspace, place.tab)}`,
@@ -854,49 +835,50 @@ function createPage() {
     powerButtons(machine),
   ];
 
-  /** @returns {import('./model/session-list.js').Visibility} */
-  const visibility = () => ({ sdk: showSdk.checked ? 'shown' : 'hidden', history, closed: closedOnly.checked && state.now().workspaces.herdr ? 'only' : 'all', folder: state.now().folder });
-
   // The list is drawn again every time a session changes — every few seconds while Claude works. A session that shows
   // the same as before keeps its element, and the list is touched only when something in it changed.
   /** @type {Map<string, { look: string, element: HTMLAnchorElement }>} */
   const items = new Map();
   /** @type {Map<string, { look: string, element: HTMLElement }>} */
   const groupHeads = new Map();
+  /** What the list is drawn from: its rows, and what each of them tells of its session. */
+  const listFrom = /** @type {const} */ (['listing', 'rowsAtOnce', 'shown', 'workspaces', 'history', 'layout', 'copies', 'minute']);
+  /** @typedef {Pick<import('./view/page-state.js').PageNow, typeof listFrom[number]>} ListNow */
   /**
    * A session's robots' story: its herdr workspace's, by the workspace's number — else by its workspace's name or its
    * folder.
+   * @param {import('./model/herdr.js').HerdrLayout} layout
    * @param {string | undefined} workspace
    * @param {string} folder
    */
-  const storyOfSession = (workspace, folder) => {
-    const known = workspace === undefined ? undefined : state.now().layout.workspaces.find((one) => one.label === workspace);
+  const storyOfSession = (layout, workspace, folder) => {
+    const known = workspace === undefined ? undefined : layout.workspaces.find((one) => one.label === workspace);
     return known === undefined ? storyOf(workspace ?? folder) : storyAt(known.number);
   };
   /**
    * @param {SessionInfo} session
-   * @param {number} now
-   * @param {string | undefined} workspace — shown under the title; none in a grouped list, whose group heads name it
+   * @param {ListNow} now
+   * @param {number} at — what time it is
    */
-  const itemOf = (session, now, workspace) => {
-    const { layout, workspaces } = state.now();
+  const itemOf = (session, { listing, shown, workspaces, history, layout, copies }, at) => {
     const title = session.title ?? 'Untitled';
     const folder = folderName(session.cwd ?? session.project);
-    const ago = formatAgo(session.activeAt, now);
+    const ago = formatAgo(session.activeAt, at);
     // its robot is a lamp too: out while its tab's lamps are off
-    const active = now - session.activeAt < activeMs && placeOf(layout, { kind: 'session', id: session.id })?.tab.lamps !== 'off';
+    const active = at - session.activeAt < activeMs && placeOf(layout, { kind: 'session', id: session.id })?.tab.lamps !== 'off';
     // Offline, a session with no saved copy cannot be read.
-    const unavailable = !connection.online() && !savedMarks.has(session.id);
-    const selected = session.id === current?.id;
-    // A workspace named as the folder is not repeated.
-    const named = workspace !== undefined && workspace.toLowerCase() !== folder.toLowerCase() ? workspace : '';
+    const unavailable = copies !== undefined && !copies.has(session.id);
+    const selected = shown?.kind === 'session' && shown.id === session.id;
+    const workspace = workspaces.of.get(session.id);
+    // A workspace named as the folder is not repeated, nor one its group's head names.
+    const named = workspace !== undefined && listing?.isGrouped !== true && workspace.toLowerCase() !== folder.toLowerCase() ? workspace : '';
     // the tab it ran in, when it had a name — a number says little — and whether it is closed now
     const place = history[session.id];
     const tab = place?.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : '';
     const closed = place?.tab !== undefined && !place.open;
     const note = place?.note ?? '';
     // the workspace it runs or ran in colours the row, named on it or not
-    const tint = workspaces.of.get(session.id) ?? place?.workspace;
+    const tint = workspace ?? place?.workspace;
     // its workspace's icon, left of its title, while the workspace is open
     const icon = workspaces.icons.get(session.id);
     const look = [session.agent, title, folder, named, tab, closed, note, ago, active, selected, unavailable, tint, icon].join('\u0000');
@@ -914,7 +896,7 @@ function createPage() {
     // being written to: a robot putting itself together
     const elapsed = workClock.elapsed(session.id, active);
     if (active) {
-      const robot = h('span', { className: 'session-robot', title: 'Being written to' }, [workingRobots(storyOfSession(tint, folder), elapsed)]);
+      const robot = h('span', { className: 'session-robot', title: 'Being written to' }, [workingRobots(storyOfSession(layout, tint, folder), elapsed)]);
       // as a lamp, it wavers in its own time
       waverInOwnTime(robot, session.id);
       link.append(robot);
@@ -944,56 +926,40 @@ function createPage() {
     groupHeads.set(workspace ?? '', { look, element: head });
     return head;
   };
-  /**
-   * How many sessions the sidebar draws: on a touch screen the first so many — a thousand rows were most of a phone's
-   * page — more as the reader gets to the end of them; a search typed starts again from the first ones.
-   */
-  const firstRows = matchMedia('(pointer: coarse)').matches ? 150 : Number.POSITIVE_INFINITY;
-  let rowsLimit = firstRows;
-  let rowsSearched = '';
+  /** Draws more of a long list. */
   const more = h('button', { className: 'session-more', attrs: { type: 'button' } });
   const drawMore = () => {
-    rowsLimit += firstRows;
-    renderList();
+    const { rowsAtMost, rowsAtOnce } = state.now();
+    state.change({ rowsAtMost: rowsAtMost + rowsAtOnce });
   };
   more.addEventListener('click', drawMore);
   // drawn as the reader scrolls to it too
   new IntersectionObserver((entries) => {
     if (entries.some((entry) => entry.isIntersecting)) drawMore();
   }).observe(more);
-  const renderList = () => {
-    const now = Date.now();
-    if (search.value !== rowsSearched) {
-      rowsSearched = search.value;
-      rowsLimit = firstRows;
-    }
-    const { workspaces } = state.now();
-    const shown = listedSessions(sessions, { ...visibility(), search: search.value, workspaces: workspaces.of });
-    const grouped = workspaces.herdr && groupWorkspaces.checked;
-    const { rows, left } = rowsToDraw(grouped ? groupedSessions(shown, workspaces.of) : [{ workspace: undefined, sessions: shown }], { limit: rowsLimit, heads: grouped ? 'shown' : 'none' });
-    const elements = rows.map((row) => (row.kind === 'head' ? headOf(row.workspace, row.count) : itemOf(row.session, now, grouped ? undefined : workspaces.of.get(row.session.id))));
-    more.textContent = left > firstRows ? `Show ${firstRows} more of ${left.toLocaleString('en-US')} sessions` : `Show ${left} more sessions`;
+  /** @param {ListNow} now */
+  const drawList = (now) => {
+    const { listing, rowsAtOnce } = now;
+    if (listing === undefined) return; // herdr's list stands in its place
+    const { rows, left } = listing;
+    const at = Date.now();
+    const elements = rows.map((row) => (row.kind === 'head' ? headOf(row.workspace, row.count) : itemOf(row.session, now, at)));
+    more.textContent = left > rowsAtOnce ? `Show ${rowsAtOnce} more of ${left.toLocaleString('en-US')} sessions` : `Show ${left} more sessions`;
     if (left > 0) elements.push(more);
     const unchanged = elements.length === list.children.length && elements.every((element, index) => list.children[index] === element);
     if (!unchanged) list.replaceChildren(...elements);
   };
 
-  /** The sessions whose feed is saved to read offline, and how fresh each copy is. */
-  /** @type {Map<string, import('./view/offline-store.js').SavedMark>} */
-  let savedMarks = new Map();
-  const refreshMarks = async () => {
-    savedMarks = await offline.marks();
-    if (!connection.online()) renderList();
-  };
+  /** Looks up which sessions have a feed saved to read offline. */
+  const refreshMarks = async () => state.change({ saved: await offline.marks() });
   void refreshMarks();
   /** The viewer does not answer: the list saved the last time it did, if the page has none yet. */
   const goOffline = async () => {
-    connection.set(false);
-    if (sessions.length > 0) return;
+    state.change({ isInReach: false });
+    if (state.now().sessions.length > 0) return;
     const saved = await offline.readList();
-    if (saved === undefined || sessions.length > 0) return;
-    sessions = parseSessions(saved.sessions);
-    renderList();
+    if (saved === undefined || state.now().sessions.length > 0) return;
+    state.change({ sessions: parseSessions(saved.sessions) });
   };
   // While the viewer answers, the copies of the latest sessions worked on are brought up to date now and then — even
   // ones this browser has not opened, and with the page put away: a session opened shows what is current at once, and
@@ -1003,12 +969,12 @@ function createPage() {
   let keptAt;
   let keepingUp = false;
   const keepRecent = async () => {
-    if (!connection.online() || keepingUp || !keepingDue(Date.now(), { startedAt, keptAt }, { everyMs: keepEveryMs, afterStartMs: keepAfterStartMs })) return;
+    if (!state.now().isInReach || keepingUp || !keepingDue(Date.now(), { startedAt, keptAt }, { everyMs: keepEveryMs, afterStartMs: keepAfterStartMs })) return;
     keptAt = Date.now();
     keepingUp = true;
     try {
       const marks = await offline.marks();
-      for (const id of sessionsToSave(sessions, marks, { now: Date.now(), limit: keptSessions, withinMs: keptWithinMs })) {
+      for (const id of sessionsToSave(state.now().sessions, marks, { now: Date.now(), limit: keptSessions, withinMs: keptWithinMs })) {
         // The open session keeps its own copy, and so does one kept as it was shown: its feed goes on out of sight.
         if (id === current?.id || warm.has(id)) continue;
         if ((await feedKeeper.catchUp(id)) === 'no-answer') break;
@@ -1057,28 +1023,31 @@ function createPage() {
       going: going.element,
     }, overlays);
     showPaneParts(header.element, terminal.element);
+    const parts = [
+      state.watch(['layout'], (now) => {
+        const { size, ...told } = paneTold(paneId, now);
+        // a terminal opened before the page heard from herdr has its size, name and folder only then
+        if (size !== undefined) terminal.resize(size);
+        header.update(told);
+      }),
+      state.watch(['layout', 'kept'], ({ layout, kept }) => {
+        herdrTab.show(layout);
+        keepLit.show(layout, kept);
+      }),
+      state.watch(['layout', 'history', 'sessions'], (now) => going.show(continueOffer(now.layout, opened, continuing(now)))),
+    ];
     currentPane = {
       id: paneId,
       terminal,
-      showHerdr() {
-        const { layout, kept } = state.now();
-        const { size, ...told } = paneTold(paneId);
-        if (size !== undefined) terminal.resize(size);
-        header.update(told);
-        herdrTab.show(layout);
-        keepLit.show(layout, kept);
-        going.show(continueOffer(layout, opened, continuing));
-      },
       dispose() {
+        for (const letGo of parts) letGo();
         terminal.dispose();
         header.dispose();
         system.dispose();
       },
       sessionWhenOpened: paneSession(state.now().layout, paneId, undefined),
     };
-    currentPane.showHerdr();
-    renderList();
-    redrawHistory();
+    state.change({ shown: opened });
     prepareBeside(() => currentPane?.id === paneId);
   };
 
@@ -1170,8 +1139,7 @@ function createPage() {
     if (opened?.kind !== 'session') return undefined;
     const kept = warm.get(opened.id);
     if (kept !== undefined) return kept.scroller;
-    const info = sessions.find((session) => session.id === opened.id);
-    const part = mountFeed(opened.id, info === undefined ? agentOfSession(state.now().layout, opened.id) : info.agent);
+    const part = mountFeed(opened.id, agentOf(opened.id));
     part.scroller.classList.add('parked');
     feedColumn.prepend(part.scroller);
     warm.keep(opened.id, part);
@@ -1189,7 +1157,7 @@ function createPage() {
     const kept = opened.kind === 'session' ? warm.get(opened.id) : undefined;
     if (kept !== undefined) return kept.scroller;
     for (const old of feedColumn.querySelectorAll(':scope > .tab-card')) old.remove();
-    const [kind, name] = opened.kind === 'pane' ? ['Terminal', paneTold(opened.id).title] : ['Session', sessions.find((session) => session.id === opened.id)?.title ?? 'Untitled'];
+    const [kind, name] = opened.kind === 'pane' ? ['Terminal', paneTold(opened.id).title] : ['Session', listedSession(opened.id)?.title ?? 'Untitled'];
     const card = h('div', { className: `tab-card ${opened.kind}` }, [h('span', { className: 'tab-card-kind', text: kind }), h('span', { className: 'tab-card-name', text: name })]);
     feedColumn.append(card);
     return card;
@@ -1244,7 +1212,7 @@ function createPage() {
     titleBeside: (direction) => {
       const opened = openedBeside(direction);
       if (opened === undefined) return undefined;
-      return opened.kind === 'pane' ? paneTold(opened.id).title : sessions.find((session) => session.id === opened.id)?.title;
+      return opened.kind === 'pane' ? paneTold(opened.id).title : listedSession(opened.id)?.title;
     },
   });
   // On a phone showing a session, its feed drawn sideways goes to the tab beside, as a pager's: drawn left, the next
@@ -1332,7 +1300,7 @@ function createPage() {
         save: (feed) => {
           void offline.saveFeed(id, feed).then(refreshMarks);
         },
-        online: () => connection.online(),
+        online: () => state.now().isInReach,
       },
       listener: relay.listener,
     });
@@ -1359,10 +1327,7 @@ function createPage() {
     currentPane = undefined;
     current?.putAway();
     current = undefined;
-    const info = sessions.find((session) => session.id === id);
-    // a session the list does not have yet is the agent's herdr runs it in — Codex's, its first message not sent yet —
-    // else taken for Claude Code's, the viewer's own
-    const agent = info === undefined ? agentOfSession(state.now().layout, id) : info.agent;
+    const agent = agentOf(id);
     // kept as it was shown, unless it was taken for another's then
     const kept = warm.takeOut(id);
     if (kept !== undefined && kept.agent !== agent) kept.dispose();
@@ -1373,7 +1338,7 @@ function createPage() {
     /** @type {import('./model/herdr.js').Opened} */
     const opened = { kind: 'session', id };
     const herdrTab = herdrTabButtonFor(opened);
-    const restart = restartButtonFor(id, () => history[id]?.claudeGpt === true);
+    const restart = restartButtonFor(id, () => state.now().history[id]?.claudeGpt === true);
     // The header sends /model directly, keeping drafts and attachments in the composer.
     /** @type {ReturnType<typeof createSessionHeader> | undefined} */
     let headerRef;
@@ -1394,7 +1359,7 @@ function createPage() {
     const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
     // a Codex thread's side conversation open beside it, a side conversation's thread — and Archive (side-buttons.js)
-    const sides = sideButtons(id, { go: (target) => address.go(`#/${target}`), archive: () => archiveSide(id), titleOf: (session) => sessions.find((one) => one.id === session)?.title });
+    const sides = sideButtons(id, { go: (target) => address.go(`#/${target}`), archive: () => archiveSide(id), titleOf: (session) => listedSession(session)?.title });
     const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, sides.archive, fileManager])];
     const outlineElement = h('aside', { className: 'outline', attrs: { 'aria-label': 'Outline' } });
     const outline = createOutline({
@@ -1601,11 +1566,12 @@ function createPage() {
       },
       // a tab numbered by herdr says little: only a named one is told; the conversation it went on with, while it runs
       placeOf: () => {
+        const { history } = state.now();
         const place = history[id];
         if (place === undefined) return undefined;
-        const { runningNow } = tabNeighbours(history, id, readable);
+        const { runningNow } = tabNeighbours(history, id, (one) => listedSession(one) !== undefined);
         // one the list does not have yet is taken for Claude Code's, as a session opened is
-        const info = runningNow === undefined ? undefined : sessions.find((session) => session.id === runningNow.id);
+        const info = runningNow === undefined ? undefined : listedSession(runningNow.id);
         return { workspace: place.workspace, tab: place.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined, runningNow: runningNow === undefined ? undefined : { id: runningNow.id, title: info?.title ?? 'a new conversation', agent: info?.agent ?? 'claude' } };
       },
     });
@@ -1669,8 +1635,31 @@ function createPage() {
       onEarlierPrompts: outline.setEarlierPrompts,
       onReset: outline.clear,
     });
+    /** What is drawn over the feed and beside it as the lists and herdr change. */
+    const parts = [
+      // the conversation its tab went on from, once the list has it
+      state.watch(['history', 'sessions', 'minute'], (now) => {
+        const { earlier } = tabNeighbours(now.history, id, (one) => listedSession(one, now) !== undefined);
+        const listed = earlier && listedSession(earlier.id, now);
+        view.setLead(listed && earlierLink({ id: listed.id, title: listed.title ?? 'Untitled', activeAt: listed.activeAt }, Date.now()));
+      }),
+      state.watch(['sessions', 'layout'], (now) => {
+        header.updatePlace(sessionPlace(id, now));
+        sides.show(now.layout, listedSession(id, now)?.side);
+      }),
+      state.watch(['layout', 'kept'], ({ layout, kept }) => {
+        herdrTab.show(layout);
+        keepLit.show(layout, kept);
+      }),
+      // the history tells which launcher it runs in, for the restart in the other
+      state.watch(['layout', 'history'], ({ layout }) => {
+        restart.show(layout);
+        modelPicker.show(layout);
+      }),
+    ];
     /** What shows the session — its header, outline, box — let go of. */
     const closeShown = () => {
+      for (const letGo of parts) letGo();
       stopHearing();
       part.relay.detach();
       part.queue.send = () => undefined;
@@ -1707,20 +1696,6 @@ function createPage() {
       answerPoint: (point) => composer.answerPoint(point),
       putCommand: (command) => composer.putCommand(command),
       forgetSent: () => view.forgetSent(),
-      // over the feed, the conversation its tab went on from
-      showTab() {
-        const { earlier } = tabNeighbours(history, id, readable);
-        const listed = earlier === undefined ? undefined : listedOf(earlier.id);
-        view.setLead(earlier === undefined || listed === undefined ? undefined : earlierLink({ id: earlier.id, title: listed.title ?? 'Untitled', activeAt: listed.activeAt }, Date.now()));
-      },
-      showHerdr() {
-        const { layout, kept } = state.now();
-        herdrTab.show(layout);
-        restart.show(layout);
-        modelPicker.show(layout);
-        keepLit.show(layout, kept);
-        sides.show(layout, sessions.find((session) => session.id === id)?.side);
-      },
       // Like the terminal, the rewound message comes back into the box to be edited and sent again.
       rewound(reply) {
         composer.say(rewindMessage(reply), 'ok');
@@ -1737,10 +1712,7 @@ function createPage() {
         part.dispose();
       },
     };
-    current.showTab();
-    current.showHerdr();
-    renderList();
-    redrawHistory();
+    state.change({ shown: opened });
     prepareBeside(() => current?.id === id);
   };
 
@@ -1782,17 +1754,12 @@ function createPage() {
     const beside = opened?.kind === 'session' ? sideLinks(lit, opened.id, undefined) : undefined;
     tabBar.render(lit, beside?.open === true && beside.thread !== undefined ? { kind: 'session', id: beside.thread } : opened, seen);
   });
-  state.watch(['lit', 'seen'], () => openTabs.refresh());
+  state.watch(['lit', 'seen', 'sessions', 'minute'], openTabs.show);
+  state.watch(['history', 'sessions', 'layout', 'shown', 'minute'], historyView.show);
+  state.watch(listFrom, drawList);
   state.watch(['layout'], ({ layout }) => voices.update(layout));
-  state.watch(['layout', 'kept'], () => {
-    current?.showHerdr();
-    current?.header.updatePlace(sessionPlace(current.id));
-    // a terminal opened before the page heard from herdr takes its pane's size, name, folder and buttons now
-    currentPane?.showHerdr();
-  });
 
   return {
-    renderList,
     /** The files pinned beside the open session, none while no session is open. */
     pins: () => current?.pins,
     /** The open session's id, none while no session is open. */
@@ -1844,11 +1811,10 @@ function createPage() {
      */
     async restoreList() {
       const saved = await offline.readList();
-      if (saved?.version === undefined || sessions.length > 0) return;
-      sessions = parseSessions(saved.sessions);
+      if (saved?.version === undefined || state.now().sessions.length > 0) return;
       listVersion = saved.version;
       savedThrough = saved.version;
-      renderList();
+      state.change({ sessions: parseSessions(saved.sessions) });
       this.openFromHash();
     },
     /**
@@ -1872,10 +1838,11 @@ function createPage() {
         void goOffline();
         return;
       }
-      connection.set(true);
+      state.change({ isInReach: true });
       updateNotice.check(answer.build);
       const { changed } = answer;
       const full = listVersion === undefined;
+      const { sessions } = state.now();
       const merged = full ? changed : changed.length === 0 ? sessions : mergeSessions(sessions, changed);
       // Deltas do not name deleted sessions. Replace the whole copy before saving another version.
       if (merged.length !== answer.total) {
@@ -1884,54 +1851,36 @@ function createPage() {
         return;
       }
       listVersion = answer.version;
-      // Re-render only when the list changed or the minute in the "5m"-style labels rolled over.
+      // the minute goes on in the "5m"-style labels with nothing changed
       const minute = Math.floor(Date.now() / 60_000);
-      if (!full && changed.length === 0 && minute === listMinute) return;
-      listMinute = minute;
-      sessions = merged;
-      renderList();
-      // a conversation of a tab is shown once the list has it — and named on a terminal's Continue
-      current?.showTab();
-      currentPane?.showHerdr();
-      redrawHistory();
-      tabBar.refresh();
+      if (!full && changed.length === 0 && minute === state.now().minute) return;
+      state.change({ sessions: merged, minute });
       if (full || changed.length > 0) {
         const delta = full || savedThrough === undefined ? undefined : { since: savedThrough, changed };
-        void offline.saveList(sessions, listVersion, delta);
+        void offline.saveList(merged, listVersion, delta);
         savedThrough = listVersion;
       }
       void keepRecent();
-      const info = sessions.find((session) => session.id === current?.id);
+      const info = current && listedSession(current.id);
       // a session opened before the list had it was taken for Claude Code's: once the list tells it is Codex's, it is
       // opened again as Codex's
       if (info !== undefined && info.agent !== current?.agent) openAgain();
-      else if (current !== undefined) current.header.updatePlace(sessionPlace(current.id));
       this.followLatest();
     },
     /** The herdr workspaces of the sessions: they group the list and are searched by. @param {AbortSignal} signal */
     async refreshWorkspaces(signal) {
       const [next] = await Promise.all([askForWorkspaces(signal), this.refreshHistory(signal)]);
       // Out of the viewer's reach the page keeps what it knew.
-      if (next === undefined || next === state.now().workspaces) return;
-      state.change({ workspaces: next });
-      renderList();
+      if (next !== undefined) state.change({ workspaces: next });
     },
     /** Where sessions ran in herdr: it changes as tabs open and close. @param {AbortSignal} [signal] */
     async refreshHistory(signal) {
       const next = await askForHistory(signal);
-      if (next === undefined || next === history) return;
-      history = next;
-      renderList();
-      current?.showTab();
-      // what a terminal's tab goes on with
-      currentPane?.showHerdr();
-      redrawHistory();
-      tabBar.refresh();
+      if (next !== undefined) state.change({ history: next });
     },
     followLatest() {
-      if (!follow.checked) return;
-      const latest = latestSession(sessions, visibility());
-      if (latest === undefined || latest.id === current?.id) return;
+      const { latest } = state.now();
+      if (!follow.checked || latest === undefined || latest.id === current?.id) return;
       followedTo = latest.id;
       address.go(`#/${latest.id}`);
     },
@@ -1955,7 +1904,7 @@ function createPage() {
       if (next === undefined || next === before) return;
       state.change({ layout: next });
       // A direct link can open before the first layout. An empty Codex session has no transcript to correct the agent.
-      if (current?.agent === 'claude' && agentOfSession(next, current.id) === 'codex' && !sessions.some((one) => one.id === current?.id)) openAgain();
+      if (current?.agent === 'claude' && agentOfSession(next, current.id) === 'codex' && listedSession(current.id) === undefined) openAgain();
       // an agent finished a turn since the last look: a chime, unless it is muted on this device or its tab's lamps are off
       if (settings.get('sound') === 'on' && finishedAgents(before, next).length > 0) chime.play();
       // Claude Code started in the terminal shown — a tab opened with Claude, or claude typed there: its feed instead
@@ -2301,23 +2250,6 @@ function sendWaitingElsewhere(openId) {
     });
     void outbox.flush();
   }
-}
-
-/**
- * Whether the viewer answers: told by the session list's polls.
- * @param {(online: boolean) => void} onChange
- */
-function createConnection(onChange) {
-  let online = true;
-  return {
-    online: () => online,
-    /** @param {boolean} next */
-    set(next) {
-      if (next === online) return;
-      online = next;
-      onChange(online);
-    },
-  };
 }
 
 /**
@@ -2862,35 +2794,6 @@ function labelled(button) {
 function parseLucideTags(json) {
   if (!isRecord(json)) return {};
   return Object.fromEntries(Object.entries(json).flatMap(([name, words]) => (Array.isArray(words) ? [[name, words.filter((word) => typeof word === 'string')]] : [])));
-}
-
-/**
- * Whose session the list says it is: one no agent is named of — a viewer's from before Codex's sessions — is Claude
- * Code's.
- * @param {unknown} named
- * @returns {SessionInfo['agent']}
- */
-function sessionAgentOf(named) {
-  if (named === 'codex' || named === 'agy') return named;
-  return 'claude';
-}
-
-/**
- * @param {unknown} json — the /api/sessions response
- * @returns {SessionInfo[]}
- */
-function parseSessions(json) {
-  if (!Array.isArray(json)) return [];
-  return json.filter(isRecord).flatMap((item) => {
-    const id = text(item.id);
-    const project = text(item.project);
-    if (id === undefined || project === undefined || typeof item.modifiedAt !== 'number' || typeof item.size !== 'number' || typeof item.activeAt !== 'number') return [];
-    const kind = item.kind === 'sdk' ? 'sdk' : 'interactive';
-    // a viewer from before Codex's sessions names no agent: its sessions are Claude Code's
-    const agent = sessionAgentOf(item.agent);
-    const side = text(item.side);
-    return [{ id, project, agent, title: text(item.title), cwd: text(item.cwd), branch: text(item.branch), kind, modifiedAt: item.modifiedAt, size: item.size, activeAt: item.activeAt, ...(side === undefined ? {} : { side }) }];
-  });
 }
 
 /**

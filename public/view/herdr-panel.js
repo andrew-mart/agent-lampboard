@@ -1280,7 +1280,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
   /** The bar follows herdr again: drawn anew only for what changed meanwhile. */
   const goOn = () => {
     busy = false;
-    bar.refresh();
+    if (given !== undefined) bar.render(given.layout, given.opened, given.seen);
   };
   /** The bar drawn anew whatever herdr has now: what took the place of the popup's buttons has ended. */
   const redraw = () => {
@@ -1708,10 +1708,6 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
      */
     addTabBeside() {
       if (!busy) addBeside?.();
-    },
-    /** Drawn again as herdr was told last: what the open tab goes on with comes with the session list and its history. */
-    refresh() {
-      if (given !== undefined) bar.render(given.layout, given.opened, given.seen);
     },
   };
   return bar;

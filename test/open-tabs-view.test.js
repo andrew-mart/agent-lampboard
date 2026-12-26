@@ -26,12 +26,15 @@ function summary({ endings = async () => new Map([['s-blog', { words: 'All posts
   const layout = { herdr: true, workspaces: [{ id: 'w1', number: 1, label: 'web', status: 'idle', activeTab: undefined, tabs: [tabOf('blog'), tabOf('shop'), tabOf('shell', { agent: undefined, session: undefined, title: undefined })] }] };
   /** @type {string[]} */
   const opened = [];
-  const sessions = new Map(['blog', 'shop'].map((id) => [`s-${id}`, { title: undefined, activeAt: now - 10 * day }]));
-  const tabs = createOpenTabs({ layout: () => layout, sessions: () => sessions, seen: () => new Map(), readEndings: endings, readMemory: memory, now: () => now, rowOf: ({ tab }) => Object.assign(window.document.createElement('span'), { textContent: tab.label }), open: (target) => opened.push(target) }, page.overlays);
+  const sessions = ['blog', 'shop'].map((id) => ({ id: `s-${id}`, title: undefined, activeAt: now - 10 * day }));
+  const tabs = createOpenTabs({ readEndings: endings, readMemory: memory, now: () => now, rowOf: ({ tab }) => Object.assign(window.document.createElement('span'), { textContent: tab.label }), open: (target) => opened.push(target) }, page.overlays);
   window.document.body.replaceChildren(tabs.button, tabs.element);
+  /** @param {import('../public/model/herdr.js').HerdrLayout} lit */
+  const herdrShows = (lit) => tabs.show({ lit, sessions, seen: new Map() });
+  herdrShows(layout);
   const shown = () => tabs.element.closest('[hidden]') === null;
   const groups = () => [...tabs.element.querySelectorAll('.open-tabs-group')].map((group) => ({ head: group.querySelector('.open-tabs-group-name')?.textContent, rows: [...group.querySelectorAll('.open-tabs-row')].map((row) => [...row.children].map((cell) => cell.textContent)) }));
-  return { tabs, layout, shown, groups, opened };
+  return { tabs, layout, herdrShows, shown, groups, opened };
 }
 
 test('The summary tells each open tab by its group: what it is, how it ends, its folder, activity and memory', async () => {
@@ -97,14 +100,13 @@ test('Escape, ✕ or a press beside it puts the summary away', async () => {
 });
 
 test('A tab closed meanwhile leaves the summary, the rest staying', async () => {
-  const { tabs, layout, groups } = summary();
+  const { tabs, layout, herdrShows, groups } = summary();
   tabs.button.click();
   await settled();
   const [workspace] = layout.workspaces;
   assert.ok(workspace);
-  Object.assign(layout, { workspaces: [{ ...workspace, tabs: workspace.tabs.slice(1) }] });
 
-  tabs.refresh();
+  herdrShows({ ...layout, workspaces: [{ ...workspace, tabs: workspace.tabs.slice(1) }] });
 
   assert.deepEqual(groups().map(({ head }) => head), ['Waiting for your answer', 'No agent']);
 });

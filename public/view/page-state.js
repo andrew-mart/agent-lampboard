@@ -1,16 +1,18 @@
 // @ts-check
 // What the page knows and what its user has chosen, in one place and apart from the page itself: what the viewer tells, what
 // is open, what the lists are narrowed to. What follows from it is told with it: which list the sidebar shows, herdr's layout
-// with its lamps. Whoever learns something changes it here, and need not know what shows it: each part of the page names what
-// it is drawn from, and is drawn anew once any of that is another.
+// with its lamps, the sessions to list. Whoever learns something changes it here, and need not know what shows it: each part of
+// the page names what it is drawn from, and is drawn anew once any of that is another.
 import { markOutside } from '../model/folder-filter.js';
 import { everyGroup, groupsShownNow, markHiddenGroups } from '../model/group-filter.js';
 import { keptLit, onCalls, withTabLampsOff } from '../model/lamps.js';
+import { groupedSessions, latestSession, listedSessions, rowsToDraw } from '../model/session-list.js';
 
 /**
  * @typedef {import('../model/herdr.js').HerdrLayout} HerdrLayout
  * @typedef {import('../model/herdr.js').Opened} Opened
  * @typedef {import('../model/group-filter.js').GroupsShown} GroupsShown
+ * @typedef {import('../model/session-list.js').SessionInfo} SessionInfo
  * @typedef {import('./sidebar-head.js').SidebarMode} SidebarMode
  */
 
@@ -18,18 +20,29 @@ import { keptLit, onCalls, withTabLampsOff } from '../model/lamps.js';
  * What is told to the page or chosen on it. A value is another once it is another object: one told again as it was is given
  * as the same.
  * @typedef {object} Told
+ * @property {readonly SessionInfo[]} sessions — those the viewer lists, the latest active first
  * @property {import('../model/session-list.js').Workspaces} workspaces — the herdr workspace of each session
+ * @property {import('../model/history.js').History} history — where the sessions ran in herdr
  * @property {HerdrLayout} layout — what herdr shows
  * @property {import('../model/lamps.js').SeenPanes} seen — the answers seen
  * @property {import('../model/lamps.js').KeptPanes} kept — the agents kept lit to come back to
  * @property {import('../model/lamps.js').Calls} calls — the sessions on a call from this page
+ * @property {number} minute — the minute it is, for what tells how long ago something was: told as the sessions are
+ * @property {boolean} isInReach — the viewer answers
+ * @property {ReadonlyMap<string, unknown>} saved — the sessions with a copy to read out of reach of the viewer, by their ids
  * @property {Opened | undefined} opened — what the address of the page names, none for the list
+ * @property {Opened | undefined} shown — what stands on the page: on a phone it stays so behind the list
  * @property {readonly Opened[]} recentTabs — what was opened, the latest first
  * @property {boolean} isInSight — the page is not behind another tab, nor put away
  * @property {string} search — the words in the search box
  * @property {SidebarMode} listChosen — the list to show in the sidebar where herdr is there
  * @property {string | undefined} folder — the one the lists are narrowed to
  * @property {GroupsShown} groupsChosen — the groups of workspaces to show in herdr's list
+ * @property {boolean} withSdk — whether the sessions a program drives are listed too
+ * @property {boolean} closedOnly — whether only the sessions closed in herdr are
+ * @property {boolean} byWorkspace — whether the sessions are listed under their workspaces
+ * @property {number} rowsAtOnce — how many sessions are drawn at first, and as more are asked for each time
+ * @property {number} rowsAtMost — how many are drawn now
  */
 
 /**
@@ -39,28 +52,53 @@ import { keptLit, onCalls, withTabLampsOff } from '../model/lamps.js';
  * @property {SidebarMode} mode — the list the sidebar shows
  * @property {GroupsShown} groups — the groups of workspaces shown: all while the sidebar lists the sessions, which are in none
  * @property {HerdrLayout} lit — herdr's layout as the lamps show it, what the lists leave out marked so
+ * @property {import('../model/session-list.js').Visibility} visibility — which sessions are listed, whatever is searched for
+ * @property {Listing | undefined} listing — the sessions to list; none while the sidebar shows herdr's list
+ * @property {SessionInfo | undefined} latest — the latest of the sessions listed, whatever is searched for
+ * @property {ReadonlyMap<string, unknown> | undefined} copies — the sessions that can be read now, by their ids; none told
+ *   while the viewer answers: every one
+ */
+
+/**
+ * @typedef {ReturnType<typeof rowsToDraw<SessionInfo>> & { isGrouped: boolean }} Listing — isGrouped: its rows stand under the
+ *   names of their workspaces
  */
 
 /** @typedef {Readonly<Told & Follows>} PageNow */
 
 /** @type {Told & Follows} */
 const nothingTold = {
+  sessions: [],
   workspaces: { herdr: false, of: new Map(), icons: new Map() },
+  history: {},
   layout: { herdr: false, workspaces: [] },
   seen: new Map(),
   kept: new Map(),
   calls: new Map(),
+  minute: 0,
+  isInReach: true,
+  saved: new Map(),
   opened: undefined,
+  shown: undefined,
   recentTabs: [],
   isInSight: true,
   search: '',
   listChosen: 'herdr',
   folder: undefined,
   groupsChosen: everyGroup,
+  withSdk: false,
+  closedOnly: false,
+  byWorkspace: false,
+  rowsAtOnce: Number.POSITIVE_INFINITY,
+  rowsAtMost: Number.POSITIVE_INFINITY,
   isHerdrThere: false,
   mode: 'sessions',
   groups: everyGroup,
   lit: { herdr: false, workspaces: [] },
+  visibility: { withSdk: false, closedOnly: false, history: {} },
+  listing: undefined,
+  latest: undefined,
+  copies: undefined,
 };
 
 /**
@@ -82,6 +120,21 @@ const following = [
     const lamps = withTabLampsOff(onCalls(keptLit(layout, kept), calls));
     return { lit: markOutside(markHiddenGroups(lamps, groups), folder) };
   }),
+  // what is closed in herdr is known only where herdr is
+  from(['withSdk', 'closedOnly', 'workspaces', 'history', 'folder'], ({ withSdk, closedOnly, workspaces, history, folder }) => ({
+    visibility: { withSdk, closedOnly: closedOnly && workspaces.herdr, history, folder },
+  })),
+  // a search typed starts from the first rows again
+  from(['search', 'rowsAtOnce'], ({ rowsAtOnce }) => ({ rowsAtMost: rowsAtOnce })),
+  from(['mode', 'sessions', 'visibility', 'search', 'workspaces', 'byWorkspace', 'rowsAtMost'], ({ mode, sessions, visibility, search, workspaces, byWorkspace, rowsAtMost }) => {
+    if (mode === 'herdr') return { listing: undefined };
+    const found = listedSessions(sessions, { ...visibility, search, workspaces: workspaces.of });
+    const isGrouped = byWorkspace && workspaces.herdr;
+    const groups = isGrouped ? groupedSessions(found, workspaces.of) : [{ workspace: undefined, sessions: found }];
+    return { listing: { ...rowsToDraw(groups, { limit: rowsAtMost, isGrouped }), isGrouped } };
+  }),
+  from(['sessions', 'visibility'], ({ sessions, visibility }) => ({ latest: latestSession(sessions, visibility) })),
+  from(['isInReach', 'saved'], ({ isInReach, saved }) => ({ copies: isInReach ? undefined : saved })),
 ];
 
 /**

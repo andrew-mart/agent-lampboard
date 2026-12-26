@@ -16,11 +16,8 @@ import { tintByWorkspace } from './workspace-tint.js';
 /**
  * @typedef {import('../model/history.js').History} History
  * @typedef {import('../model/history.js').Conversation} Conversation
- * @typedef {{ title: string | undefined, activeAt: number }} Listed — a session as the session list has it
- * @typedef {{ shown: () => string | undefined, history: () => History, listed: (id: string) => Listed | undefined, open: (id: string) => void, reopen: (id: string) => Promise<import('../model/herdr.js').NewTab>, now: () => number, iconOf: (workspace: string) => string | undefined }} HistorySource
- *   — shown: the session the page shows; listed: none for a session the viewer has no transcript of — nothing to read;
- *   open: a conversation shown on the page; reopen: a closed tab opened again in herdr, this conversation resumed in it;
- *   iconOf: a workspace's icon, by its name — none for one with none
+ * @typedef {{ open: (id: string) => void, reopen: (id: string) => Promise<import('../model/herdr.js').NewTab>, now: () => number }} HistorySource
+ *   — open: a conversation shown on the page; reopen: a closed tab opened again in herdr, this conversation resumed in it
  * @typedef {{ id: string, title: string, workspace: string, where: string, icon: string | undefined, ago: string, running: boolean, shown: boolean }} Row
  *   — a conversation as the panel lists it: where — its workspace, named without its icon, and its tab; running in its
  *   tab now, shown on the page
@@ -29,9 +26,20 @@ import { tintByWorkspace } from './workspace-tint.js';
  */
 
 /**
+ * What the panel is drawn from.
+ * @typedef {object} HistoryNow
+ * @property {History} history
+ * @property {readonly { id: string, title: string | undefined, activeAt: number }[]} sessions — those the viewer has a
+ *   transcript of: of others there is nothing to read
+ * @property {import('../model/herdr.js').HerdrLayout} layout
+ * @property {import('../model/herdr.js').Opened | undefined} shown — what stands on the page
+ */
+
+/**
  * @param {HistorySource} source
- * @returns {{ element: HTMLElement, reload: () => Promise<void>, summary: () => string | undefined }} — reload: drawn
- *   anew from what the page knows now; summary: the shown session's tab, for the panel's header
+ * @returns {{ element: HTMLElement, show: (now: HistoryNow) => void, reload: () => Promise<void>, summary: () => string | undefined }} —
+ *   show: what it is drawn from now, drawn anew while it is on the page; reload: drawn as it is put there; summary: the
+ *   shown session's tab, for the panel's header
  */
 export function createHistoryView(source) {
   const search = h('input', { className: 'search history-search', attrs: { type: 'search', placeholder: 'Search: tab, workspace, folder, title, note', 'aria-label': 'Search the history', autocomplete: 'off' } });
@@ -40,13 +48,22 @@ export function createHistoryView(source) {
   const element = h('div', { className: 'history' }, [h('div', { className: 'history-search-row' }, [search]), shows]);
   /** What the panel shows, to draw it again only when that changes: a tab being restored stays so meanwhile. */
   let drawn = '';
+  /** @type {HistoryNow} */
+  let given = { history: {}, sessions: [], layout: { herdr: false, workspaces: [] }, shown: undefined };
+  /** The sessions given, by their ids, as it is drawn. @type {ReadonlyMap<string, HistoryNow['sessions'][number]>} */
+  let listed = new Map();
+  /** The icon a workspace has while it is open; a closed one's, the emoji its name carries. @param {string} name */
+  const iconOf = (name) => {
+    const open = given.layout.workspaces.find(({ label }) => label === name);
+    return open === undefined ? splitTabIcon(name).icon : open.icon;
+  };
 
   /** @param {Conversation} conversation @param {string | undefined} shown @returns {Row[]} — none for one with nothing to read */
   const rowOf = ({ id, place }, shown) => {
-    const listed = source.listed(id);
-    if (listed === undefined) return [];
+    const session = listed.get(id);
+    if (session === undefined) return [];
     const where = [splitTabIcon(place.workspace).name, place.tab].filter((part) => part !== undefined).join(' · ');
-    return [{ id, title: listed.title ?? 'Untitled', workspace: place.workspace, where, icon: source.iconOf(place.workspace), ago: formatAgo(listed.activeAt, source.now()), running: place.open, shown: id === shown }];
+    return [{ id, title: session.title ?? 'Untitled', workspace: place.workspace, where, icon: iconOf(place.workspace), ago: formatAgo(session.activeAt, source.now()), running: place.open, shown: id === shown }];
   };
 
   /** The shown session's tab, while a conversation runs in it; a closed tab's conversation is marked among the closed. */
@@ -66,10 +83,11 @@ export function createHistoryView(source) {
 
   /** With no search, the shown session's tab and the tabs closed; searching, the tabs found, running or closed. */
   const render = () => {
-    const shown = source.shown();
-    const history = source.history();
+    const { history } = given;
+    const shown = given.shown?.kind === 'session' ? given.shown.id : undefined;
+    listed = new Map(given.sessions.map((session) => [session.id, session]));
     const wanted = search.value.trim();
-    const found = wanted === '' ? undefined : foundTabs(history, wanted, (id) => source.listed(id)?.title);
+    const found = wanted === '' ? undefined : foundTabs(history, wanted, (id) => listed.get(id)?.title);
     const running = found === undefined ? shownTab(history, shown) : found.open.map((tab) => tab.conversations.flatMap((conversation) => rowOf(conversation, shown))).filter((rows) => rows.length > 0);
     const closed = (found === undefined ? closedTabs(history) : found.closed).flatMap((tab) => closedShown(tab, shown));
     const look = JSON.stringify([wanted, running, closed]);
@@ -124,6 +142,10 @@ export function createHistoryView(source) {
 
   return {
     element,
+    show(next) {
+      given = next;
+      if (element.isConnected) render();
+    },
     async reload() {
       render();
     },

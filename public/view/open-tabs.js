@@ -22,14 +22,22 @@ const groupWords = {
 };
 
 /**
- * @param {{ layout: () => import('../model/herdr.js').HerdrLayout, sessions: () => ReadonlyMap<string, import('../model/open-tabs.js').KnownSession>, seen: () => import('../model/lamps.js').SeenPanes, readEndings: () => Promise<ReadonlyMap<string, import('../model/open-tabs.js').Ending> | undefined>, readMemory: () => Promise<TabMemory | undefined>, now: () => number, rowOf: (tab: OpenTab) => HTMLElement, open: (target: string) => void }} source
- *   — layout: herdr's, its lamps as the page lights them; readEndings, readMemory: asked each time the summary opens,
- *   none when the viewer does not tell; rowOf: a tab as the sidebar draws it; open: goes to a page address
- * @param {import('./overlays.js').Overlays} overlays
- * @returns {{ button: HTMLButtonElement, element: HTMLElement, refresh: () => void }} — button: for the sidebar's head;
- *   element: for the page's body; refresh: drawn again, while it is open, for what herdr shows now
+ * What the summary is of.
+ * @typedef {object} TabsNow
+ * @property {import('../model/herdr.js').HerdrLayout} lit — herdr's, its lamps as the page lights them
+ * @property {readonly (import('../model/open-tabs.js').KnownSession & { id: string })[]} sessions
+ * @property {import('../model/lamps.js').SeenPanes} seen
  */
-export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory, now, rowOf, open }, overlays) {
+
+/**
+ * @param {{ readEndings: () => Promise<ReadonlyMap<string, import('../model/open-tabs.js').Ending> | undefined>, readMemory: () => Promise<TabMemory | undefined>, now: () => number, rowOf: (tab: OpenTab) => HTMLElement, open: (target: string) => void }} source
+ *   — readEndings, readMemory: asked each time the summary opens, none when the viewer does not tell; rowOf: a tab as the
+ *   sidebar draws it; open: goes to a page address
+ * @param {import('./overlays.js').Overlays} overlays
+ * @returns {{ button: HTMLButtonElement, element: HTMLElement, show: (now: TabsNow) => void }} — button: for the sidebar's
+ *   head; element: for the page's body; show: what it is of now, drawn again while it is open
+ */
+export function createOpenTabs({ readEndings, readMemory, now, rowOf, open }, overlays) {
   const button = h('button', { className: 'icon-button open-tabs-open', title: 'Sum up the open tabs', attrs: { type: 'button', 'aria-label': 'Sum up the open tabs' } }, [icon('table')]);
   const total = h('span', { className: 'open-tabs-total' });
   const closing = h('button', { className: 'icon-button open-tabs-close', title: 'Close (Esc)', attrs: { type: 'button', 'aria-label': 'Close' } }, [icon('cross')]);
@@ -40,11 +48,13 @@ export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory
   /** What the viewer told since the summary was opened: none — not yet; memory: counting while it is asked for. */
   /** @type {{ endings: ReadonlyMap<string, import('../model/open-tabs.js').Ending>, memory: TabMemory | 'counting' } | undefined} */
   let told;
+  /** @type {TabsNow} */
+  let given = { lit: { herdr: false, workspaces: [] }, sessions: [], seen: new Map() };
   let turn = 0;
   let drawn = '';
 
   const putAway = () => overlays.close(element);
-  const show = async () => {
+  const openSummary = async () => {
     const asked = ++turn;
     drawn = '';
     total.textContent = '';
@@ -72,7 +82,8 @@ export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory
   const draw = () => {
     if (told === undefined) return;
     const { endings, memory } = told;
-    const groups = openTabGroups(layout(), { sessions: sessions(), endings, seen: seen(), now: now() });
+    const { lit, sessions, seen } = given;
+    const groups = openTabGroups(lit, { sessions: new Map(sessions.map((session) => [session.id, session])), endings, seen, now: now() });
     const look = JSON.stringify([groups, memory === 'counting' ? memory : [...memory]]);
     if (look === drawn) return;
     drawn = look;
@@ -115,9 +126,16 @@ export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory
     return row;
   };
 
-  button.addEventListener('click', () => void show());
+  button.addEventListener('click', () => void openSummary());
   closing.addEventListener('click', putAway);
-  return { button, element, refresh: draw };
+  return {
+    button,
+    element,
+    show(next) {
+      given = next;
+      draw();
+    },
+  };
 }
 
 /**

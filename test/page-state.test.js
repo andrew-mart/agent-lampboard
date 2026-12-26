@@ -156,3 +156,115 @@ test("herdr's layout as it is lit stays the same while nothing it is made of cha
 
   assert.equal(state.now().lit, lit);
 });
+
+/**
+ * A session as the viewer lists it.
+ * @param {string} id @param {Partial<import('../public/model/session-list.js').SessionInfo>} [more]
+ * @returns {import('../public/model/session-list.js').SessionInfo}
+ */
+const session = (id, more) => ({
+  id,
+  project: 'p',
+  agent: 'claude',
+  title: id,
+  cwd: '/srv/shop',
+  branch: undefined,
+  kind: 'interactive',
+  modifiedAt: 1,
+  size: 1,
+  activeAt: 1,
+  ...more,
+});
+const sessions = [session('driven', { kind: 'sdk' }), session('till'), session('trip', { cwd: '/srv/trips' }), session('cart')];
+/** @param {string} workspace @param {boolean} open @returns {import('../public/model/history.js').Place} */
+const ranIn = (workspace, open) => ({ workspace, tab: 'one', earlierTabs: [], terminal: undefined, folder: undefined, firstSeen: 1, lastSeen: 2, open, note: undefined });
+/** The viewer reaches herdr; two sessions ran in it, one still does. */
+const inHerdr = {
+  workspaces: { herdr: true, of: new Map([['till', 'shop'], ['trip', 'trips'], ['cart', 'shop']]), icons: new Map() },
+  history: { till: ranIn('shop', true), cart: ranIn('shop', false) },
+};
+/** The rows of the sessions' list, a workspace's head by its name and count. @param {ReturnType<typeof createPageState>} state */
+const rows = (state) => state.now().listing?.rows.map((row) => (row.kind === 'head' ? `# ${row.workspace} ${row.count}` : row.session.id));
+
+test('The sessions are listed as chosen: without those a program drives, in one folder, by workspaces, the closed ones alone', () => {
+  const state = createPageState({ sessions, ...inHerdr });
+  const listed = [rows(state)];
+  /** @param {Partial<import('../public/view/page-state.js').Told>} chosen */
+  const choose = (chosen) => {
+    state.change(chosen);
+    listed.push(rows(state));
+  };
+
+  choose({ withSdk: true });
+  choose({ withSdk: false, folder: '/srv/shop' });
+  choose({ folder: undefined, byWorkspace: true });
+  choose({ byWorkspace: false, closedOnly: true });
+  choose({ closedOnly: false, search: 'ti' });
+
+  assert.deepEqual(listed, [
+    ['till', 'trip', 'cart'],
+    ['driven', 'till', 'trip', 'cart'],
+    ['till', 'cart'],
+    ['# shop 2', 'till', 'cart', '# trips 1', 'trip'],
+    ['cart'],
+    ['till'],
+  ]);
+});
+
+test('Where the viewer has no herdr the list goes by no workspaces, and holds the sessions not closed too', () => {
+  const state = createPageState({ sessions, byWorkspace: true, closedOnly: true });
+
+  assert.deepEqual(rows(state), ['till', 'trip', 'cart']);
+});
+
+test("No session is listed while the sidebar shows herdr's list: a thousand rows are not found for nobody", () => {
+  const state = createPageState({ sessions, layout });
+  const inHerdrsList = state.now().listing;
+
+  state.change({ listChosen: 'sessions' });
+
+  assert.deepEqual([inHerdrsList, rows(state)], [undefined, ['till', 'trip', 'cart']]);
+});
+
+test('A long list has its first rows, more as asked for, and a search in it starts from the first ones again', () => {
+  const state = createPageState({ sessions, rowsAtOnce: 2 });
+  const shown = () => [rows(state), state.now().listing?.left];
+  const first = shown();
+
+  state.change({ rowsAtMost: 3 });
+  const more = shown();
+  state.change({ search: 'srv' });
+
+  assert.deepEqual([first, more, shown()], [[['till', 'trip'], 1], [['till', 'trip', 'cart'], 0], [['till', 'trip'], 1]]);
+});
+
+test('The session to follow is the latest of those listed, whatever is searched for and whichever list is shown', () => {
+  const state = createPageState({ sessions, ...inHerdr, layout, search: 'cart' });
+  const followed = [state.now().latest?.id];
+
+  for (const chosen of [{ folder: '/srv/trips' }, { folder: undefined, closedOnly: true }, { closedOnly: false, withSdk: true }]) {
+    state.change(chosen);
+    followed.push(state.now().latest?.id);
+  }
+
+  assert.deepEqual(followed, ['till', 'trip', 'cart', 'driven']);
+});
+
+test('Out of reach of the viewer the sessions with a copy can be read, in its reach every one', () => {
+  const saved = new Map([['till', {}]]);
+  const state = createPageState({ saved });
+  const inReach = state.now().copies;
+
+  state.change({ isInReach: false });
+
+  assert.deepEqual([inReach, state.now().copies], [undefined, saved]);
+});
+
+test("The sessions' list stays the same while nothing it is made of changes", () => {
+  const state = createPageState({ sessions, ...inHerdr });
+  const { listing } = state.now();
+
+  state.change({ layout: { herdr: false, workspaces: [] }, seen: new Map([['api:p', 1]]), minute: 1, shown: { kind: 'session', id: 'till' }, saved: new Map() });
+
+  assert.equal(state.now().listing, listing);
+});

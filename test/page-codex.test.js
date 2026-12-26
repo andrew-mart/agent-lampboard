@@ -68,6 +68,17 @@ test('A side conversation of Codex is gone to from its thread and back, and put 
   assert.deepEqual([page.title(), page.texts('.fact-going')], [thread.title, []]);
 });
 
+test('The chip that leads to a side conversation has the name the list gives it now', async (t) => {
+  const beside = { shop: { codex: { session: thread, side: aside.id } } };
+  const page = await openPage(t, { sessions: [thread, aside], herdr: beside }, { at: `#/${thread.id}` });
+  const listed = [thread, { ...aside, title: 'Which clock?' }].map(({ said: _, ...info }) => info);
+  page.viewer.answers('GET /api/sessions', { version: 1000, total: 2, sessions: listed });
+
+  await page.passes(60_000);
+
+  assert.deepEqual(page.texts('.fact-going'), ['Side · Which clock?']);
+});
+
 /** What each agent tells of its models, and the command by which one is chosen in its terminal. */
 const catalogs = /** @type {const} */ ([
   ['codex', { models: [{ slug: 'small', levels: ['low'], defaultLevel: 'low' }] }, '/model small --reasoning=low'],

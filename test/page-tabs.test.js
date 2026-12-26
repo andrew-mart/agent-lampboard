@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { session } from '../test-support/memory-viewer.js';
+import { answer, session } from '../test-support/memory-viewer.js';
 import { checkout, icons } from '../test-support/sessions.js';
 
 const herdr = { shop: { tests: { session: checkout }, server: {}, logs: {} }, site: { icons: { session: icons } } };
@@ -46,6 +46,20 @@ test('A terminal left, for another one or for a session, lets go of its stream a
   const withTerminal = ['/api/feeds', '/api/pane/stream'];
   assert.deepEqual(streams, [withTerminal, withTerminal, ['/api/feeds']]);
   assert.equal(asked(), before);
+});
+
+test("The browser's tab is named by what is open, whatever becomes of the terminal and the session left", async (t) => {
+  const page = await openPage(t, knows, { at: '#/pane/w1:p2' });
+  await page.press('tests', { in: '.herdr-tab-bar' });
+  const { said: _, ...listed } = checkout;
+
+  await page.viewer.tab('server', { status: 'working' });
+  const terminalLeft = page.texts('title');
+  await page.open(icons);
+  page.viewer.answers('GET /api/sessions', { version: 1000, total: 2, sessions: [{ ...listed, title: 'Stop the clock' }] });
+  await page.passes(60_000);
+
+  assert.deepEqual([terminalLeft, page.texts('title')], [[`${checkout.title} — Agent Lampboard`], [`${icons.title} — Agent Lampboard`]]);
 });
 
 test('Over a terminal stand its tab, its folder and branch, and that its agent works', async (t) => {
@@ -195,6 +209,18 @@ test('An agent is restarted from the page once a second press confirms it', asyn
   assert.deepEqual([pressedOnce, asked()], [[], [{ session: checkout.id, variables: 'none', launcher: 'as-it-ran' }]]);
 });
 
+test('A session is restarted in the other launcher than the one it runs in, once that is told', async (t) => {
+  const tabs = { tests: { session: checkout, isThroughGpt: false } };
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: tabs } }, { at: `#/${checkout.id}` });
+  await page.press('Show session details');
+  const other = () => page.texts('.head-restart').filter((words) => words.startsWith('Restart in'));
+  const before = other();
+
+  await page.viewer.tab('tests', { isThroughGpt: true });
+
+  assert.deepEqual([before, other()], [['Restart in Claude GPT'], ['Restart in Claude Code']]);
+});
+
 test('A tab with nothing running in it goes on with the conversation that ran there last', async (t) => {
   const page = await openPage(t, knows, { at: '#/pane/w1:p2' });
   // its agent gone with a restart of the computer, herdr bringing the tab back
@@ -262,6 +288,17 @@ test('The table of the open tabs follows herdr while it is open: a tab whose age
   await page.viewer.tab('icons', { session: undefined, agent: undefined, status: 'unknown' });
 
   assert.deepEqual([before, groups()], [[['In use 2', true], ['No agent 2', false]], [['In use 1', false], ['No agent 3', true]]]);
+});
+
+test('The table of the open tabs tells how long ago a session was active as the list does, while it is open', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Sum up the open tabs');
+  const active = () => page.texts('.open-tabs-active').filter((ago) => ago !== '');
+  const before = active();
+
+  await page.viewer.writes(icons, answer('Drawn.'));
+
+  assert.deepEqual([before, active()], [['5m', '1h'], ['now', '5m']]);
 });
 
 test('The button over a session, and over a terminal, takes herdr to its tab', async (t) => {
