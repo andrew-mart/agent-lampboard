@@ -11,8 +11,9 @@
  * - press: Escape, or a press outside the moment it lands;
  * - click: Escape, or a press outside once it has come to a click. A form keeps what is typed in it while a scroll
  *   begins outside it, an answer's words are selected or a panel's edge is dragged;
+ * - shade: Escape, or a click on the element itself: it covers the page, and what it shows stands in it;
  * - escape: Escape alone. It stays while its user works elsewhere on the page, and a field there keeps its own Escape.
- * @typedef {'press' | 'click' | 'escape'} ClosesOn
+ * @typedef {'press' | 'click' | 'shade' | 'escape'} ClosesOn
  */
 
 /**
@@ -92,8 +93,8 @@ export function createOverlays() {
     overlay.putBack();
     overlay.how.opener?.setAttribute('aria-expanded', 'false');
     overlay.how.onClose?.(by);
-    // a press takes the focus where it lands
-    if (by !== 'press') giveFocusBack(overlay);
+    // a press takes the focus where it lands: on a shade, where nothing is any more
+    if (by !== 'press' || overlay.how.closesOn === 'shade') giveFocusBack(overlay);
   };
   /** @param {Overlay} overlay */
   const forget = (overlay) => {
@@ -153,8 +154,7 @@ export function createOverlays() {
     /** @type {Set<Overlay | undefined>} */
     const staying = new Set();
     for (const overlay of inPage().reverse()) {
-      const { closesOn = 'press' } = overlay.how;
-      if (staying.has(overlay) || closesOn !== kind || holds(overlay, target)) staying.add(overlay.parent);
+      if (staying.has(overlay) || !isClosedBy(overlay, kind, target)) staying.add(overlay.parent);
       else shut(overlay, 'press');
     }
   };
@@ -258,6 +258,12 @@ function show(element, { insteadOf }) {
     if (insteadOf !== undefined) element.replaceWith(insteadOf);
     else if (parentNode === null) element.remove();
   };
+}
+
+/** @param {Overlay} overlay @param {'press' | 'click'} kind @param {EventTarget | null} target @returns {boolean} whether a press there closes it */
+function isClosedBy(overlay, kind, target) {
+  const { element, how: { closesOn = 'press' } } = overlay;
+  return closesOn === 'shade' ? kind === 'click' && target === element : closesOn === kind && !holds(overlay, target);
 }
 
 /** @param {Overlay} overlay @param {EventTarget | null} target @returns {boolean} whether it is in the element, or on its button */

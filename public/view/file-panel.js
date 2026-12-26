@@ -214,7 +214,7 @@ export function createFilePanel(parts, overlays) {
     },
     markdownEditor: parts.markdownEditor,
     notesEngine: parts.notesEngine,
-  });
+  }, overlays);
   const outside = createFileElsewhere({ editor: parts.editor, vscode: parts.vscode, fileManager: parts.fileManager, say });
   // a file link inside a document opens in the panel, keeping the way back
   body.addEventListener('click', (event) => {

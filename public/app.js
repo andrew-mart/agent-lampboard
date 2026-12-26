@@ -65,6 +65,7 @@ import { createOverlays } from './view/overlays.js';
 import { createNotesStore } from './view/notes-store.js';
 import { createPinsStore } from './view/pins-store.js';
 import { createPinsView } from './view/pins-view.js';
+import { showPicturesPressed } from './view/picture.js';
 import { pathOffers, pathTyped, scopesOf } from './model/pins.js';
 import { createNotesView } from './view/notes-view.js';
 import { createDeskView } from './view/desk-view.js';
@@ -360,6 +361,8 @@ document.addEventListener('click', (event) => {
   event.preventDefault();
   filePanel.open(target);
 });
+// A picture pressed — in the feed, or attached in the prompt box — shows over the whole page
+showPicturesPressed(overlays);
 // A 👉 of an answer pressed: what it points at goes into the prompt box, for the answer to be written under it
 document.addEventListener('click', (event) => {
   const point = event.target instanceof Element ? event.target.closest('button.point-reply') : null;
@@ -619,7 +622,7 @@ function createPage() {
     },
     // drawn as the session list draws its rows, its robots going on from where the list's are
     rowOf: (entry) => herdrSidebar.rowOf(entry, seenAnswers.get()),
-  });
+  }, overlays);
   document.body.append(tabSwitcher.element);
   // on a phone, the strip under the box — the space it leaves there — slides the recent tabs up from the bottom
   const tabsGrip = h('button', { className: 'tabs-grip', title: 'Recent tabs', attrs: { type: 'button', 'aria-label': 'Recent tabs' } }, [h('span', { className: 'tabs-grip-bar' })]);
@@ -716,7 +719,7 @@ function createPage() {
     open: (target) => {
       address.go(target);
     },
-  });
+  }, overlays);
   document.body.append(openTabs.element);
   // a file or folder opened by its path, in the folders the viewer was given for it (--browse), shown in the side panel
   const pathOpener = createPathOpener({

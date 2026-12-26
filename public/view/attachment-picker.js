@@ -3,7 +3,6 @@
 // one pressed shown larger over the whole page, as a picture in the feed is (picture.js).
 import { h } from './dom.js';
 import { icon } from './icons.js';
-import { showOverPage } from './picture.js';
 
 /**
  * An image waiting in the box to be uploaded and sent.
@@ -80,7 +79,6 @@ export function createAttachmentPicker({ kept, onChange, onError, onPrepare }) {
         if (url !== '') {
           preview.src = url;
           preview.title = 'Show it larger';
-          preview.addEventListener('click', () => showOverPage(url));
         }
         const remove = h('button', { className: 'attachment-remove', title: 'Remove', attrs: { type: 'button', 'aria-label': 'Remove image' } }, [icon('cross')]);
         remove.disabled = locked;

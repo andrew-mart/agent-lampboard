@@ -1,5 +1,5 @@
 // @ts-check
-// Where what opens over the page stands: at the button that opened it, or along the bar it hangs from.
+// Where what opens over the page stands: at the button that opened it, along the bar it hangs from, or at the pointer.
 // Each function here gives a part of what an element is opened with (overlays.js): what puts it in its place, as it opens
 // and again as the page moves under it, and the button that place is at.
 
@@ -12,6 +12,8 @@
 const edge = 8;
 /** And this far from its button. */
 const gap = 4;
+/** And this far under the pointer: what a menu is of stays in sight. */
+const underPointer = 10;
 /** The height left for an element is told to be this at least, however low its button stands. */
 const leastRoom = 160;
 
@@ -57,4 +59,21 @@ export function alongBar(button, side = edge) {
     element.style.left = `${Math.max(side, Math.min(button.getBoundingClientRect().left - bar.left, furthest))}px`;
   };
   return { opener: button, place };
+}
+
+/**
+ * Under the pointer; left of it, or over it, where the screen ends.
+ * @param {{ x: number, y: number }} pointer
+ * @returns {{ place: Placing }}
+ */
+export function atPointer({ x, y }) {
+  /** @type {Placing} */
+  const place = (element) => {
+    const { width, height } = element.getBoundingClientRect();
+    const left = x + width + edge > window.innerWidth ? x - width : x;
+    const top = y + underPointer + height + edge > window.innerHeight ? y - underPointer - height : y + underPointer;
+    element.style.left = `${Math.max(edge, left)}px`;
+    element.style.top = `${Math.max(edge, top)}px`;
+  };
+  return { place };
 }

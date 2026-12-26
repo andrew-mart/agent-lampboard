@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
-const { alongBar, underButton } = await import('../public/view/placing.js');
+const { alongBar, atPointer, underButton } = await import('../public/view/placing.js');
 
 /**
  * An element laid out as a browser would — jsdom lays nothing out.
@@ -126,4 +126,20 @@ test('What hangs from a bar stands at its button within the bar', () => {
   phonesBar.append(menu);
 
   assert.deepEqual({ ...inBar, wider: leftOf(120, 0) }, { middle: '100px', scrolledPast: '0px', atEnd: '370px', headersList: ['8px', '362px'], wider: '0px' });
+});
+
+// A menu opens 10px under the pointer, what it is of in sight above it; left of the pointer, or over it, where the window
+// ends — and in the window's corner where it fits nowhere
+test('A menu at the pointer turns to where the window has room', () => {
+  screenOf(1000, 700);
+  const menu = boxAt({ width: 280, height: 160 });
+  /** @param {number} x @param {number} y */
+  const at = (x, y) => {
+    atPointer({ x, y }).place(menu);
+    return [menu.style.left, menu.style.top];
+  };
+
+  assert.deepEqual({ open: at(300, 200), corner: at(900, 650) }, { open: ['300px', '210px'], corner: ['620px', '480px'] });
+  screenOf(280, 160);
+  assert.deepEqual(at(200, 100), ['8px', '8px']);
 });

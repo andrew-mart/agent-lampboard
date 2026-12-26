@@ -93,6 +93,12 @@ export function createReader({ window: windowNow, device, settled, passes }) {
       if (only === undefined || innermost.length > 1) throw new Error(`${innermost.length} things to press are named "${name}"`);
       await press(only);
     },
+    /** The first picture in the feed pressed. */
+    async pressPicture() {
+      const [picture] = shown('.scroller img');
+      if (picture === undefined) throw new Error('The feed has no picture');
+      await press(picture);
+    },
     /** A session chosen in the sidebar's list. @param {{ id: string, title: string | undefined }} session */
     async open({ id, title }) {
       const [row] = shown(`.sidebar :is(.session-item, .herdr-tab)[href="#/${id}"]`);

@@ -206,6 +206,30 @@ test('A button elsewhere pressed by a key closes a form', (t) => {
   assert.equal(form.hidden, true);
 });
 
+// A shade over all the page is itself what is pressed beside the panel in it. It covers what is under it: the focus it
+// takes goes back. Text drawn out of the panel is let go of on the shade, and is no press there
+test('A shade over the page closes at a press beside what it shows, the focus going back', (t) => {
+  const page = emptyPage(t);
+  const button = put('button');
+  const shade = put('div', { hidden: true });
+  const panel = put('section', { into: shade });
+  const field = put('input', { into: panel });
+  const now = () => ({ open: !shade.hidden, focus: document.activeElement === button });
+  /** @param {Element} from @param {Element} to */
+  const press = (from, to) => {
+    button.focus();
+    page.overlays.open(shade, { opener: button, closesOn: 'shade' });
+    field.focus();
+    page.press(from, { letGoOn: to });
+    return now();
+  };
+
+  assert.deepEqual(
+    { onPanel: press(panel, panel), drawnOut: press(field, shade), beside: press(shade, shade) },
+    { onPanel: { open: true, focus: false }, drawnOut: { open: true, focus: false }, beside: { open: false, focus: true } },
+  );
+});
+
 /** A field with an Escape of its own, as the prompt's box has: pressed in it, the page does not hear it. */
 function fieldWithEscape() {
   const field = put('textarea');

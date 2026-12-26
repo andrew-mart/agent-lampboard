@@ -91,9 +91,10 @@ const coloursKeys = { pdf: 'viewer.pdfColours', docx: 'viewer.docxColours' };
  *   shows: isText: not a picture, a PDF, a Word document
  * @param {import('./file-editor.js').MakeEditor} parts.markdownEditor
  * @param {import('./file-editor.js').NotesEngine} parts.notesEngine
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {ShownFile}
  */
-export function createShownFile({ body, say, onFolder, onName, onDress, markdownEditor, notesEngine }) {
+export function createShownFile({ body, say, onFolder, onName, onDress, markdownEditor, notesEngine }, overlays) {
   // a document drawn, or its text: one button, showing and named for the view it switches to
   const viewButton = panelButton('file-code', 'Show the source', 'panel-view-toggle');
   // a page's scripts: off until asked
@@ -199,7 +200,7 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
     onName: (intent, { name, line, column, owner, role }, text) => {
       if (file !== undefined) onName(intent, { name, path: file.path, line, column, owner, role, text });
     },
-  });
+  }, overlays);
   // a diagram drawn smaller to fit the panel shows at its own size on a click — scrolling sideways — and fits again on
   // the next (style.css)
   body.addEventListener('click', (event) => {

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
+import { prompt, session } from '../test-support/memory-viewer.js';
 import { checkout, questions } from '../test-support/sessions.js';
 
 /** @type {import('../test-support/memory-viewer.js').Knows} */
@@ -99,6 +100,17 @@ test('Escape in a note beside the feed leaves the agent at work, and stops it on
   await page.key('Escape');
 
   assert.deepEqual([inNote, stops(page)], [0, 1]);
+});
+
+test('A picture in the feed shows over the page at a press, and Escape puts it away alone', async (t) => {
+  const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } };
+  const shown = session({ title: 'Look at the header', cwd: '/home/ann/shop', minutesAgo: 1, said: [{ ...prompt(''), message: { role: 'user', content: [picture, { type: 'text', text: 'Why so tall?' }] } }] });
+  const page = await openPage(t, { sessions: [shown], herdr: { shop: { tests: { session: shown, status: 'working' } } } }, { at: `#/${shown.id}` });
+  await page.pressPicture();
+
+  const states = await throughEscapes(page, 2, () => ({ pictures: page.texts('.image-viewer').length, stops: stops(page) }));
+
+  assert.deepEqual(states, [{ pictures: 1, stops: 0 }, { pictures: 0, stops: 0 }, { pictures: 0, stops: 1 }]);
 });
 
 test('Escape in the prompt box stops the agent and leaves the side panel open', async (t) => {

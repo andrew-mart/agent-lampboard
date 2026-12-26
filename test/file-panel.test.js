@@ -1262,10 +1262,11 @@ test('filePanel_Should_OfferNamesWaysInMenu_OnRightButton', async (t) => {
   /** @type {string[]} */
   const copied = [];
   Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async (/** @type {string} */ text) => copied.push(text) } }, configurable: true });
-  const escapes = { reached: 0 };
-  const onEscape = () => escapes.reached++;
-  window.document.addEventListener('keydown', onEscape);
-  t.after(() => window.document.removeEventListener('keydown', onEscape));
+  let reached = 0;
+  const onKey = (/** @type {KeyboardEvent} */ event) => (reached += event.key === 'Escape' ? 0 : 1);
+  window.document.addEventListener('keydown', onKey);
+  t.after(() => window.document.removeEventListener('keydown', onKey));
+  const leftToPage = around.agentStopped();
   const items = () => [...window.document.querySelectorAll('.context-menu [role=menuitem]')];
   const names = () => items().map((one) => one.textContent);
   /** @param {string} name */
@@ -1286,7 +1287,7 @@ test('filePanel_Should_OfferNamesWaysInMenu_OnRightButton', async (t) => {
     focused.push(window.document.activeElement?.textContent);
   }
   await page.press('Escape');
-  const closed = { items: items().length, reached: escapes.reached };
+  const closed = { items: items().length, leftToPage: around.agentStopped() - leftToPage, arrowsHeard: reached };
   page.mouse('contextmenu', 'allow', 4);
   await choose('Copy');
   page.mouse('contextmenu', 'allow', 4);
@@ -1300,7 +1301,7 @@ test('filePanel_Should_OfferNamesWaysInMenu_OnRightButton', async (t) => {
       own: true,
       offered: ['Go to definitionF12', 'Go to implementationsCtrl+F12', 'Find usesShift+F12', 'Copy'],
       focused: ['Go to definitionF12', 'Go to implementationsCtrl+F12', 'Go to definitionF12', 'Copy'],
-      closed: { items: 0, reached: 0 },
+      closed: { items: 0, leftToPage: 0, arrowsHeard: 0 },
       copied: ['allow'],
       gone: { title: 'limits.ts line 3', back: '← app.ts' },
       left: 0,

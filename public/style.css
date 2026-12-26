@@ -16254,6 +16254,17 @@ table.diff,
   transform: translateX(-50%);
 }
 
+/* It covers the page, for its Escape to be told in sight, and takes no press: beside the switcher the page has them */
+.tab-switcher-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tab-switcher-layer > * {
+  pointer-events: auto;
+}
+
 /* Slid up from the bottom of a phone's screen: a sheet over a shade, the page under it */
 .tab-switcher-shade {
   display: none;

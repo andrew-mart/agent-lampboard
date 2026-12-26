@@ -6,6 +6,8 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 // The icons are drawn when their module loads: the DOM is set up before it.
 Object.assign(globalThis, { window, document: window.document });
 const { createOpenTabs } = await import('../public/view/open-tabs.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const page = pageAround(window);
 
 const now = Date.parse('2026-05-20T12:00:00Z');
 const day = 24 * 60 * 60 * 1000;
@@ -25,7 +27,7 @@ function summary({ endings = async () => new Map([['s-blog', { words: 'All posts
   /** @type {string[]} */
   const opened = [];
   const sessions = new Map(['blog', 'shop'].map((id) => [`s-${id}`, { title: undefined, activeAt: now - 10 * day }]));
-  const tabs = createOpenTabs({ layout: () => layout, sessions: () => sessions, seen: () => new Map(), readEndings: endings, readMemory: memory, now: () => now, rowOf: ({ tab }) => Object.assign(window.document.createElement('span'), { textContent: tab.label }), open: (target) => opened.push(target) });
+  const tabs = createOpenTabs({ layout: () => layout, sessions: () => sessions, seen: () => new Map(), readEndings: endings, readMemory: memory, now: () => now, rowOf: ({ tab }) => Object.assign(window.document.createElement('span'), { textContent: tab.label }), open: (target) => opened.push(target) }, page.overlays);
   window.document.body.replaceChildren(tabs.button, tabs.element);
   const shown = () => tabs.element.closest('[hidden]') === null;
   const groups = () => [...tabs.element.querySelectorAll('.open-tabs-group')].map((group) => ({ head: group.querySelector('.open-tabs-group-name')?.textContent, rows: [...group.querySelectorAll('.open-tabs-row')].map((row) => [...row.children].map((cell) => cell.textContent)) }));
@@ -55,21 +57,43 @@ test('Without the endings or the memory the tabs are told all the same', async (
   assert.deepEqual(groups().map(({ head, rows }) => [head, rows.map((row) => row[0])]), [['Can be closed', ['blog', 'shop']], ['No agent', ['shell']]]);
 });
 
-test('A tab pressed opens, the summary put away; Escape puts it away unheard by the page', async () => {
+test('A tab pressed opens, the summary put away', async () => {
   const { tabs, shown, opened } = summary();
-  let heard = 0;
-  window.document.body.addEventListener('keydown', () => heard++);
-  tabs.button.click();
-  await settled();
-  window.document.body.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-  assert.deepEqual([shown(), heard], [false, 0]);
-
   tabs.button.click();
   await settled();
   const cell = tabs.element.querySelector('.open-tabs-row .open-tabs-folder');
   assert.ok(cell instanceof window.HTMLElement);
+
   cell.click();
+
   assert.deepEqual([shown(), opened], [false, ['#/s-blog']]);
+});
+
+// Escape puts the summary away and the agent goes on, wherever the focus went from it; so do ✕ and a press beside it — not
+// its words selected by a mouse let go beside it. The focus is in it meanwhile, for the keys to scroll it, and goes back to
+// its button, which has none in Safari as it is pressed
+test('Escape, ✕ or a press beside it puts the summary away', async () => {
+  const { tabs, shown } = summary();
+  /** @param {() => void} act */
+  const openAfter = async (act) => {
+    page.press(tabs.button, { takesFocus: false });
+    await settled();
+    const isIn = tabs.element.contains(window.document.activeElement);
+    act();
+    return { open: shown(), focus: isIn && window.document.activeElement === tabs.button };
+  };
+
+  const seen = {
+    inIt: await openAfter(() => void page.escape()),
+    behindIt: await openAfter(() => void page.escape(window.document.body)),
+    cross: await openAfter(() => page.press(tabs.element.querySelector('.open-tabs-close'))),
+    beside: await openAfter(() => page.press(tabs.element)),
+    selecting: await openAfter(() => page.press(tabs.element.querySelector('.open-tabs-head'), { letGoOn: tabs.element })),
+    onIt: await openAfter(() => page.press(tabs.element.querySelector('.open-tabs-head'))),
+  };
+
+  const [away, stays] = [{ open: false, focus: true }, { open: true, focus: false }];
+  assert.deepEqual({ ...seen, agentStopped: page.agentStopped() }, { inIt: away, behindIt: away, cross: away, beside: away, selecting: stays, onIt: stays, agentStopped: 0 });
 });
 
 test('A tab closed meanwhile leaves the summary, the rest staying', async () => {

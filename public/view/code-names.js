@@ -39,10 +39,11 @@ export function intentOfKey(event) {
 
 /**
  * @param {{ body: HTMLElement, onName: OnName }} parts — body: the panel's, the file's code drawn in it
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ bar: HTMLElement, leave: () => void }} — bar: the buttons for a word selected by a finger, to stand under
  *   the code; leave: the file is let go of
  */
-export function createCodeNames({ body, onName }) {
+export function createCodeNames({ body, onName }, overlays) {
   /** @type {string} */
   let pointer = 'mouse';
   /** Where the mouse is over the code: the name there is lit once Ctrl is pressed. */
@@ -177,7 +178,7 @@ export function createCodeNames({ body, onName }) {
         menu = undefined;
         unlight();
       },
-    });
+    }, overlays);
   });
 
   const said = h('span', { className: 'names-bar-name' });

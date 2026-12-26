@@ -6,6 +6,8 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 // the icons are drawn as their module loads: the DOM is set up first
 Object.assign(globalThis, { window, document: window.document });
 const { createAttachmentPicker } = await import('../public/view/attachment-picker.js');
+const { showPicturesPressed } = await import('../public/view/picture.js');
+const { pageAround } = await import('../test-support/around-view.js');
 
 // A picture attached in the box shows larger at a press on its thumbnail — over the whole page, as a picture in the feed
 // does — and × closes it, the picture still attached
@@ -21,6 +23,7 @@ test('attachmentPicker_Should_ShowPictureOverPage_AtPressOnItsThumbnail', (t) =>
     onError: () => undefined,
   });
   window.document.body.replaceChildren(picker.list);
+  showPicturesPressed(pageAround(window).overlays);
   const thumbnail = picker.list.querySelector('.attachment img');
   assert.ok(thumbnail instanceof window.HTMLImageElement);
 

@@ -25,10 +25,11 @@ const groupWords = {
  * @param {{ layout: () => import('../model/herdr.js').HerdrLayout, sessions: () => ReadonlyMap<string, import('../model/open-tabs.js').KnownSession>, seen: () => import('../model/lamps.js').SeenPanes, readEndings: () => Promise<ReadonlyMap<string, import('../model/open-tabs.js').Ending> | undefined>, readMemory: () => Promise<TabMemory | undefined>, now: () => number, rowOf: (tab: OpenTab) => HTMLElement, open: (target: string) => void }} source
  *   — layout: herdr's, its lamps as the page lights them; readEndings, readMemory: asked each time the summary opens,
  *   none when the viewer does not tell; rowOf: a tab as the sidebar draws it; open: goes to a page address
+ * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ button: HTMLButtonElement, element: HTMLElement, refresh: () => void }} — button: for the sidebar's head;
  *   element: for the page's body; refresh: drawn again, while it is open, for what herdr shows now
  */
-export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory, now, rowOf, open }) {
+export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory, now, rowOf, open }, overlays) {
   const button = h('button', { className: 'icon-button open-tabs-open', title: 'Sum up the open tabs', attrs: { type: 'button', 'aria-label': 'Sum up the open tabs' } }, [icon('table')]);
   const total = h('span', { className: 'open-tabs-total' });
   const closing = h('button', { className: 'icon-button open-tabs-close', title: 'Close (Esc)', attrs: { type: 'button', 'aria-label': 'Close' } }, [icon('cross')]);
@@ -42,27 +43,20 @@ export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory
   let turn = 0;
   let drawn = '';
 
-  const putAway = () => {
-    turn += 1;
-    told = undefined;
-    element.hidden = true;
-    window.removeEventListener('keydown', onKey, true);
-  };
-  /** @param {KeyboardEvent} event */
-  const onKey = (event) => {
-    if (event.key !== 'Escape') return;
-    // not the page's Escape, which stops Claude
-    event.preventDefault();
-    event.stopPropagation();
-    putAway();
-  };
+  const putAway = () => overlays.close(element);
   const show = async () => {
     const asked = ++turn;
     drawn = '';
     total.textContent = '';
     body.replaceChildren(h('div', { className: 'open-tabs-waiting', text: 'Looking through the open tabs…' }));
-    element.hidden = false;
-    window.addEventListener('keydown', onKey, true);
+    overlays.open(element, {
+      opener: button,
+      closesOn: 'shade',
+      onClose: () => {
+        turn += 1;
+        told = undefined;
+      },
+    });
     panel.focus();
     const counting = readMemory();
     const endings = (await readEndings()) ?? new Map();
@@ -123,9 +117,6 @@ export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory
 
   button.addEventListener('click', () => void show());
   closing.addEventListener('click', putAway);
-  element.addEventListener('click', (event) => {
-    if (event.target === element) putAway();
-  });
   return { button, element, refresh: draw };
 }
 
