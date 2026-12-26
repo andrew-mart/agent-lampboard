@@ -1,0 +1,158 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openPage } from '../test-support/page.js';
+import { answer, session } from '../test-support/memory-viewer.js';
+import { checkout, icons, questions } from '../test-support/sessions.js';
+
+const knows = { sessions: [checkout, icons], herdr: { shop: { tests: { session: checkout }, icons: { session: icons }, server: {} } } };
+
+test('On a phone the list has the screen until a session is chosen, and again once it is gone back to', async (t) => {
+  const page = await openPage(t, knows, { device: 'phone' });
+  const opened = page.view();
+
+  await page.open(checkout);
+  const chosen = page.view();
+  await page.back();
+
+  assert.deepEqual([opened, chosen, page.view()], ['list', 'session', 'list']);
+});
+
+test('On a phone the list slides in over a session, and away as another is chosen in it; Back finds it as it was left', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+
+  await page.press('Sessions');
+  const slidIn = page.drawer();
+  await page.open(icons);
+  const chosen = [page.title(), page.drawer()];
+  await page.back();
+
+  assert.equal(slidIn, 'sessions');
+  assert.deepEqual([chosen, [page.title(), page.drawer()]], [[icons.title, undefined], [checkout.title, 'sessions']]);
+});
+
+test('On a phone a swipe over the feed goes to the tab beside, a session or a terminal, and no further than the last', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+  const titles = [];
+
+  for (const way of /** @type {const} */ (['left', 'left', 'left', 'right'])) {
+    await page.swipe(way);
+    titles.push(page.title());
+  }
+
+  assert.deepEqual(titles, [icons.title, 'shop · server', 'shop · server', icons.title]);
+  assert.deepEqual(page.feed(), ['Draw the icons', 'Which size?']);
+});
+
+test('On a phone a long list shows its first part, the rest as asked for', async (t) => {
+  const sessions = Array.from({ length: 200 }, (_, at) => session({ title: `Session ${at}`, cwd: '/home/ann/shop', minutesAgo: at }));
+  const page = await openPage(t, { sessions }, { device: 'phone' });
+  const first = page.list().length;
+
+  await page.press('Show 50 more sessions');
+
+  assert.deepEqual([first, page.list().length], [150, 200]);
+});
+
+test('On a phone the feeds of the tabs beside are put together ahead of a swipe that brings one', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+  const feedsAsked = () => page.viewer.asked('POST /api/feeds/watch').map(({ body }) => body.session);
+  await page.passes(2000);
+  const ahead = feedsAsked();
+
+  await page.swipe('left');
+
+  assert.deepEqual([ahead, page.title(), feedsAsked()], [[checkout.id, icons.id], icons.title, [checkout.id, icons.id]]);
+});
+
+test('On a phone a swipe from the left edge slides the list in, one from the right edge the outline', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+
+  await page.swipe('right', { from: 'edge' });
+  const fromLeft = page.drawer();
+  await page.open(icons);
+  const chosen = page.drawer();
+  await page.swipe('left', { from: 'edge' });
+
+  assert.deepEqual([fromLeft, chosen, page.drawer()], ['sessions', undefined, 'outline']);
+});
+
+test('On a phone a drawer goes back by a swipe toward its side, and the side panel pulled down is put away', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+  await page.press('Sessions');
+  await page.swipe('left');
+  const [drawer, title] = [page.drawer(), page.title()];
+  await page.press("The tab's conversations, and the tabs closed");
+  const opened = page.texts('.panel-name');
+
+  await page.pullDown();
+
+  assert.deepEqual([drawer, title], [undefined, checkout.title]);
+  assert.deepEqual([opened, page.texts('.panel-name')], [['History'], []]);
+});
+
+test('On a phone the tabs opened lately slide up from the grip under the box, and the one chosen opens', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+  await page.open(icons);
+
+  await page.press('Recent tabs');
+  const recent = page.texts('.tab-switcher-item .herdr-tab-title');
+  await page.press(checkout.title, { in: '.tab-switcher-list' });
+
+  assert.deepEqual([recent, page.title()], [[icons.title, checkout.title], checkout.title]);
+});
+
+test('On a phone a prompt chosen in the outline shows in the feed, the outline gone', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+  await page.press('Outline');
+
+  await page.press('Why is it flaky?');
+
+  assert.deepEqual([page.drawer(), page.texts('.flash .bubble-text')], [undefined, ['Why is it flaky?']]);
+});
+
+test('In the home-screen app of a phone a session takes the place of the one before, none left to go back to', async (t) => {
+  const page = await openPage(t, knows, { device: 'home-screen app' });
+  await page.open(checkout);
+  await page.open(icons);
+
+  await page.back();
+
+  assert.equal(page.title(), icons.title);
+});
+
+/**
+ * A page away, its stream gone dead meanwhile, and the last message of its feed: while it is away, once it is back.
+ * @param {Awaited<ReturnType<typeof openPage>>} page @param {{ awayMs: number }} how
+ */
+async function lastMessages(page, { awayMs }) {
+  await page.goesOutOfSight();
+  page.viewer.dropsStreams();
+  await page.viewer.writes(checkout, answer('Fixed.'));
+  await page.passes(awayMs);
+  const away = page.feed().at(-1);
+  await page.comesIntoSight();
+  await page.passes(2000);
+  return [away, page.feed().at(-1)];
+}
+
+test('On a phone a page come back to after a while shows what it missed, though its stream went dead unnoticed', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+
+  assert.deepEqual(await lastMessages(page, { awayMs: 60_000 }), ['It waits for a real clock.', 'Fixed.']);
+});
+
+test('The home-screen app come back to after a moment asks whether its stream still delivers, and shows what it missed', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'home-screen app' });
+
+  assert.deepEqual(await lastMessages(page, { awayMs: 5000 }), ['It waits for a real clock.', 'Fixed.']);
+});
+
+test('In the home-screen app a session the phone let go of opens at the message it was read at', async (t) => {
+  const page = await openPage(t, { sessions: [questions] }, { at: `#/${questions.id}`, device: 'home-screen app' });
+  await page.scrollTo('Question 3');
+
+  await page.goesOutOfSight();
+  await page.reload();
+
+  assert.deepEqual(page.inSight(), ['Question 3', 'Question 4', 'Question 5']);
+});
