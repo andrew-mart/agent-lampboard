@@ -1,7 +1,7 @@
 // @ts-check
 // Files pinned beside a session — in the outline, under its notes — opened in the side panel at a click: pinned to the
 // session's project folder, every session in it showing them, or to the session alone; the last pinned first. The
-// /api/pins contract, shared with the server (pins.js there).
+// /api/pins contract, shared with the server.
 import { isRecord, text } from './narrow.js';
 
 /**

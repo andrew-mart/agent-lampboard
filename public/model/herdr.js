@@ -20,11 +20,11 @@ import { isRecord, text } from './narrow.js';
  *   since; kept: kept lit to come back to (lamps.js: keptLit), the page's own mark — herdr has none; lamps: those of its
  *   tab turned off, as the page marks it to draw (lamps.js: withTabLampsOff)
  * @typedef {{ id: string, number: number, label: string, status: AgentStatus, folder?: string, lamps?: 'off', outside?: true, panes: readonly HerdrPane[] }} HerdrTab
- *   folder: the one its first pane is in, as herdr tells it; lamps: its user turned its lamps off (server/unlit-tabs.js);
+ *   folder: the one its first pane is in, as herdr tells it; lamps: its user turned its lamps off (server/viewer-state.js);
  *   outside: open outside the folder the lists are narrowed to, the page's own mark (folder-filter.js: markOutside)
  * @typedef {{ id: string, number: number, label: string, icon?: string | undefined, status: AgentStatus, activeTab: string | undefined, hidden?: true, group?: string, groupHidden?: true, tabs: readonly HerdrTab[] }} HerdrWorkspace
  *   icon: the emoji it is marked with (server/workspace-icons.js); hidden: its user hid it from the sidebar's list, to
- *   keep it open out of the way (server/hidden-workspaces.js); group: the name of the group it is listed in
+ *   keep it open out of the way (server/viewer-state.js); group: the name of the group it is listed in
  *   (workspace-groups.js), none: in no group; groupHidden: of a group the lists leave out now, the page's own mark
  *   (group-filter.js: markHiddenGroups)
  * @typedef {{ herdr: boolean, claudeGpt?: true, agy?: true, restartEnv?: readonly string[], recentIcons?: readonly string[], groups?: readonly string[], workspaces: readonly HerdrWorkspace[] }} HerdrLayout — herdr: whether it answers;

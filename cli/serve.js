@@ -10,37 +10,24 @@ import { createLanguageServers, hasWorkedIn } from '../server/language-servers.j
 import { createVsCode, desktopVsCode } from '../server/vscode.js';
 import { bringForward } from '../server/window-front.js';
 import { startServer } from '../server/app.js';
-import { createBookmarkFile } from '../server/bookmarks.js';
-import { createCheckFile } from '../server/checks.js';
-import { createLaterFile } from '../server/later.js';
 import { createDeskFiles } from '../server/desk-files.js';
 import { moveToDesks } from '../server/desk-migration.js';
 import { createDesks } from '../server/desks.js';
-import { createPinsFile } from '../server/pins.js';
-import { createSeenFile } from '../server/seen.js';
 import { createDiagnosticsLog } from '../server/diagnostics.js';
-import { createKeptFile } from '../server/kept.js';
-import { createRecentIconsFile } from '../server/recent-icons.js';
-import { createAgyCompactFile } from '../server/agy-compact.js';
-import { createPhrasesFile } from '../server/phrases.js';
 import { createUploads } from '../server/uploads.js';
+import { openViewerState } from '../server/viewer-state.js';
 import { createPromptFiles } from '../server/prompt-files.js';
 import { createComposer } from '../server/composer.js';
 import { latestRecords, readSessionRecords, runningRecords, startedSessions } from '../server/registry.js';
-import { createHerdrRunner, herdrTurnedOff, paneIoOf, pasteAsTyped, readSavedHerdr, resolveHerdr, saveHerdr } from '../server/herdr.js';
+import { createHerdrRunner, findHerdr, herdrTurnedOff, paneIoOf, pasteAsTyped } from '../server/herdr.js';
 import { createHerdrSocket, socketRunner } from '../server/herdr-socket.js';
 import { createHerdrView } from '../server/herdr-view.js';
 import { createCodexThreads, lockHeld } from '../server/codex-live.js';
 import { connectCodex } from '../server/codex-connection.js';
 import { createCodexModels, createCodexScreenStatus } from '../server/codex-status.js';
-import { createHiddenPanes } from '../server/hidden-panes.js';
-import { createHiddenWorkspaces } from '../server/hidden-workspaces.js';
-import { createWorkspaceGroups } from '../server/workspace-groups.js';
-import { createUnlitTabs } from '../server/unlit-tabs.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { agyProcessesAmong, agyStartedSessions, createAgyCheck, createAgyProcesses, processAlive, readAgyQueuedMode } from '../server/agy-live.js';
 import { createAgyModels, readAgyModelsOutput } from '../server/agy-models.js';
-import { createWorkspaceIcons } from '../server/workspace-icons.js';
 import { createSessionIndex } from '../server/sessions.js';
 import { createTerminals } from '../server/terminal.js';
 import { readUsage, readChatGptUsage, readAgyUsage } from '../server/usage.js';
@@ -56,13 +43,6 @@ import { agyCommands, claudeCommands, codexCommands } from '../server/commands.j
 import { endProcess } from '../server/end-process.js';
 
 /**
- * The viewer's settings and log folder: the remembered herdr (herdr.json), bookmarks of all sessions (bookmarks.json),
- * the herdr workspaces of sessions seen running (workspaces.json), the herdr panes hidden from the page's list until
- * their agents change state (hidden-panes.json), the herdr tabs whose lamps are off (unlit-tabs.json), images attached to
- * prompts (uploads/), the background server log (server.log), the account's usage a statusline drops in (rate-limits.json, see the README), what
- * Antigravity CLI gave its status line last, which that drops in (agy-statusline.json, likewise).
- */
-/**
  * The viewer's settings and log folder: ~/.agent-lampboard on a fresh machine, or an existing ~/.claude-code-webview
  * while one is still in place without ~/.agent-lampboard.
  * @param {string} home
@@ -75,6 +55,12 @@ export function chooseStateDir(home, hasFolder) {
   return !hasFolder(fresh) && hasFolder(legacy) ? legacy : fresh;
 }
 
+/**
+ * The folder with the viewer's settings and logs. It holds what the viewer keeps over its restarts (viewer-state.js), the
+ * desks chosen (desks.json), the images attached to prompts (uploads/), the log of the background server (server.log), and
+ * what statuslines drop in, as the README tells: the account's usage (rate-limits.json) and what Antigravity CLI gave its
+ * own last (agy-statusline.json).
+ */
 export const stateDir = chooseStateDir(homedir(), existsSync);
 
 /**
@@ -119,7 +105,8 @@ const claudeEndPace = { waitMs: 10_000, stepMs: 100 };
  */
 export async function serve({ port, about, power, palette, publicAddresses, herdr, claudeCommand, claudeGptCommand, chatgptUsageFile, codexCommand, agyCommand, restartEnv, editor, vscode, csharpServer, browse }) {
   await mkdir(stateDir, { recursive: true });
-  const { run, via, note } = await herdrToUse(herdr);
+  const state = openViewerState(stateDir);
+  const { run, via, note } = await herdrToUse(herdr, state.savedHerdr);
   const claude = claudeDir(process.env);
   // a record left behind by a Claude Code ended with the computer, or killed, is no session open
   const bootedAt = Date.now() - uptime() * 1000;
@@ -144,10 +131,23 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
   const started = async () => [...startedSessions(await readRecords()), ...agyStartedSessions(await agyProcesses.open())];
   const index = createSessionIndex(join(claude, 'projects'), { summaryBudgetMs: 1500, missRetryMs: 2000, codexRoot: join(codexHome, 'sessions'), agy: createAgyConversations(agyHome), started });
   const codexThreads = createCodexThreads({ home: codexHome, summaryOf: index.summaryOf, held: lockHeld });
-  const icons = createWorkspaceIcons({ file: join(stateDir, 'workspace-icons.json'), random: Math.random });
-  // where each agy session compacts, set in the page: herdr's view starts agy so, the page sets it through the server
-  const agyCompact = createAgyCompactFile(join(stateDir, 'agy-compact.json'));
-  const herdrView = createHerdrView({ herdr: run, readRecords, codexThreads: codexThreads.open, icons, hidden: createHiddenPanes(join(stateDir, 'hidden-panes.json')), hiddenWorkspaces: createHiddenWorkspaces(join(stateDir, 'hidden-workspaces.json')), workspaceGroups: createWorkspaceGroups(join(stateDir, 'workspace-groups.json')), unlitTabs: createUnlitTabs(join(stateDir, 'unlit-tabs.json')), file: join(stateDir, 'workspaces.json'), refreshMs: herdrRefreshMs, trust: claudeTrustPace, claudeCommand, claudeGptCommand, claudeModelOf: createClaudeModels(index.find), codexCommand, agyCommand: agyHere ? agyCommand : undefined, agyRuns: agyProcesses.open, listed: () => index.list(), agySeen: agyCheck.vouch, restart: { env: restartEnv, shell: process.platform === 'win32' ? 'powershell' : 'posix', endProcess: (pid, client) => endProcess(pid, claudeEndPace, client) }, recentIcons: createRecentIconsFile(join(stateDir, 'recent-icons.json')), agyCompact });
+  const herdrView = createHerdrView({
+    herdr: run,
+    readRecords,
+    codexThreads: codexThreads.open,
+    state,
+    refreshMs: herdrRefreshMs,
+    trust: claudeTrustPace,
+    claudeCommand,
+    claudeGptCommand,
+    claudeModelOf: createClaudeModels(index.find),
+    codexCommand,
+    agyCommand: agyHere ? agyCommand : undefined,
+    agyRuns: agyProcesses.open,
+    agySeen: agyCheck.vouch,
+    listed: () => index.list(),
+    restart: { env: restartEnv, shell: process.platform === 'win32' ? 'powershell' : 'posix', endProcess: (pid, client) => endProcess(pid, claudeEndPace, client) },
+  });
   // the notes and files pinned for a piece of work, on desks in the folders worked in (desks.js): a session's is its herdr
   // workspace's, else the one of the folder it started in — Codex's, the folder it runs in
   const deskFiles = createDeskFiles();
@@ -200,7 +200,52 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
         });
   const kinds = [typescriptKind(), csharpServer === undefined ? undefined : csharpKind(csharpServer)].filter((kind) => kind !== undefined);
   const languageServers = createLanguageServers({ kinds, isWorkedIn: async (folder) => hasWorkedIn(folder, (await index.snapshot()).sessions), ...languageServerLimits });
-  const server = await startServer({ index, meetingFile: join(stateDir, 'meetings.sqlite'), power, host: '127.0.0.1', port, pollMs: 400, changesEveryMs: 2000, composer, bookmarks: createBookmarkFile(join(stateDir, 'bookmarks.json')), checks: createCheckFile(join(stateDir, 'checks.json')), later: createLaterFile(join(stateDir, 'later.json')), desks, pins: createPinsFile(join(stateDir, 'pins.json')), seen: createSeenFile(join(stateDir, 'seen.json'), { limit: 500 }), kept: createKeptFile(join(stateDir, 'kept.json'), { limit: 200 }), diagnostics: createDiagnosticsLog(join(stateDir, 'diagnostics.jsonl'), { maxBytes: 5_000_000 }), uploads: createUploads(join(stateDir, 'uploads')), promptFiles: createPromptFiles(join(stateDir, 'prompts')), about, palette, publicAddresses, herdrView, terminals, usage: () => readUsage(usageFiles), system: createLocalSystemUsage(), processes: createLocalProcesses(), tabMemory: createLocalTabMemory(run), chatgptUsage: () => readChatGptUsage(chatgptUsageFile, Date.now()), agyUsage: () => readAgyUsage(agyStatusLine, Date.now()), connectVoice: () => connectCodex(codexHome), codexModels: codexModels.choices, agyModels: agyModels === undefined ? async () => [] : agyModels.list, agyRewound: agyProcesses.rewound, phrases: createPhrasesFile(join(stateDir, 'phrases.json')), agyCompact, sessionStatus: async (id) => (await readSessionStatus(join(stateDir, 'session-status'), id)) ?? (await agyProcesses.statusOf(id)) ?? (await codexScreenStatus(id)), isRunning: async (id) => latestRecords(await readRecords()).has(id) || (await codexThreads.holds(id)) || (await agyProcesses.holds(id)), editor: editor !== undefined ? (path, line) => openInEditor(editor, path, line) : systemEditor, fileManager: openInFileManager, commands: ({ agent, cwd }) => (agent === 'codex' ? codexCommands({ home: codexHome, user: homedir(), cwd }) : agent === 'agy' ? agyCommands({ config: join(homedir(), '.gemini', 'config'), cwd }) : claudeCommands({ config: claude, cwd })), vscode: vscodeServer, languageServers, browse, codexInUse: async () => (await codexThreads.open()).length > 0 });
+  const server = await startServer({
+    index,
+    meetingFile: join(stateDir, 'meetings.sqlite'),
+    power,
+    host: '127.0.0.1',
+    port,
+    pollMs: 400,
+    changesEveryMs: 2000,
+    composer,
+    bookmarks: state.bookmarks,
+    checks: state.checks,
+    later: state.later,
+    desks,
+    pins: state.pins,
+    seen: state.seen,
+    kept: state.kept,
+    diagnostics: createDiagnosticsLog(join(stateDir, 'diagnostics.jsonl'), { maxBytes: 5_000_000 }),
+    uploads: createUploads(join(stateDir, 'uploads')),
+    promptFiles: createPromptFiles(join(stateDir, 'prompts')),
+    about,
+    palette,
+    publicAddresses,
+    herdrView,
+    terminals,
+    usage: () => readUsage(usageFiles),
+    system: createLocalSystemUsage(),
+    processes: createLocalProcesses(),
+    tabMemory: createLocalTabMemory(run),
+    chatgptUsage: () => readChatGptUsage(chatgptUsageFile, Date.now()),
+    agyUsage: () => readAgyUsage(agyStatusLine, Date.now()),
+    connectVoice: () => connectCodex(codexHome),
+    codexModels: codexModels.choices,
+    agyModels: agyModels === undefined ? async () => [] : agyModels.list,
+    agyRewound: agyProcesses.rewound,
+    phrases: state.phrases,
+    agyCompact: state.agyCompact,
+    sessionStatus: async (id) => (await readSessionStatus(join(stateDir, 'session-status'), id)) ?? (await agyProcesses.statusOf(id)) ?? (await codexScreenStatus(id)),
+    isRunning: async (id) => latestRecords(await readRecords()).has(id) || (await codexThreads.holds(id)) || (await agyProcesses.holds(id)),
+    browse,
+    editor: editor !== undefined ? (path, line) => openInEditor(editor, path, line) : systemEditor,
+    fileManager: openInFileManager,
+    commands: ({ agent, cwd }) => (agent === 'codex' ? codexCommands({ home: codexHome, user: homedir(), cwd }) : agent === 'agy' ? agyCommands({ config: join(homedir(), '.gemini', 'config'), cwd }) : claudeCommands({ config: claude, cwd })),
+    vscode: vscodeServer,
+    languageServers,
+    codexInUse: async () => (await codexThreads.open()).length > 0,
+  });
   const url = `http://127.0.0.1:${server.port}/`;
   console.log(`Agent Lampboard ${about.version}: ${url}`);
   for (const publicAddress of publicAddresses) console.log(`Also answers at ${publicAddress.origin}/ — keep it behind a login such as Cloudflare Access`);
@@ -259,14 +304,13 @@ async function everySummary(index) {
 /**
  * The herdr the viewer types prompts and finds workspaces through, and the log line about it.
  * @param {'on' | 'off'} use
+ * @param {import('../server/viewer-state.js').ViewerState['savedHerdr']} saved
  * @returns {Promise<{ run: import('../server/composer.js').RunHerdr, via: 'socket' | 'program', note: string }>} — via: how
  *   herdr is reached: its socket, when known — a millisecond or two a call — or its program, a tenth of a second
  */
-async function herdrToUse(use) {
+async function herdrToUse(use, saved) {
   if (use === 'off') return { run: herdrTurnedOff, via: 'program', note: 'herdr: off (--no-herdr) — the viewer only reads sessions.' };
-  const herdrFile = join(stateDir, 'herdr.json');
-  const herdr = resolveHerdr(process.env, await readSavedHerdr(herdrFile));
-  if (herdr.source === 'env' && herdr.socketPath !== undefined) await saveHerdr(herdrFile, { binPath: herdr.bin, socketPath: herdr.socketPath });
+  const herdr = await findHerdr(process.env, saved);
   // the program pastes nothing: without the socket a text to paste goes in typed
   const program = pasteAsTyped(createHerdrRunner(herdr));
   const note = `herdr: ${herdr.bin} — ${herdrSources[herdr.source]}. Without herdr the viewer only reads sessions.`;

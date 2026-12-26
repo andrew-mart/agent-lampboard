@@ -3,33 +3,7 @@
 // Verified on Windows with herdr inside WezTerm: send-text delivers the text as is, and Claude Code inserts
 // a "\n" line break into its input box; send-keys enter produces "\r" — submit; esc — interrupt.
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
-
-/**
- * @param {string} file — .run/herdr.json
- * @returns {Promise<SavedHerdr | undefined>}
- */
-export async function readSavedHerdr(file) {
-  const content = await readFile(file, 'utf8').catch(() => undefined);
-  if (content === undefined) return undefined;
-  try {
-    return parseSavedHerdr(JSON.parse(content));
-  } catch {
-    return undefined; // the file is corrupt — treat it as if no herdr was saved
-  }
-}
-
-/**
- * Remember the herdr found in a pane's environment — for launches outside herdr (the Start menu shortcut).
- * @param {string} file
- * @param {SavedHerdr} saved
- */
-export async function saveHerdr(file, saved) {
-  await mkdir(dirname(file), { recursive: true });
-  await writeFile(file, `${JSON.stringify(saved, undefined, 2)}\n`);
-}
 
 /** herdr answers quickly; a hung call must not hold up a request from the browser. */
 const herdrTimeoutMs = 5000;
@@ -73,7 +47,7 @@ function parseJson(output) {
  */
 
 /**
- * @param {unknown} json — contents of .run/herdr.json
+ * @param {unknown} json — contents of ~/.agent-lampboard/herdr.json
  * @returns {SavedHerdr | undefined}
  */
 export function parseSavedHerdr(json) {
@@ -82,17 +56,21 @@ export function parseSavedHerdr(json) {
 }
 
 /**
- * Which herdr to call. Inside a pane herdr itself sets HERDR_BIN_PATH and HERDR_SOCKET_PATH — they are the most accurate;
- * outside herdr (the Start menu shortcut) — the ones saved by the last launch from a pane; otherwise — herdr from PATH.
+ * Finds the herdr to call. In a pane herdr itself sets HERDR_BIN_PATH and HERDR_SOCKET_PATH, and nothing tells it better.
+ * That herdr is remembered for a start outside it, by the shortcut in the Start menu. The viewer starts whether or not it
+ * can be remembered.
  * @param {Readonly<Record<string, string | undefined>>} env
- * @param {SavedHerdr | undefined} saved
- * @returns {HerdrTarget}
+ * @param {import('./state-file.js').StateFile<SavedHerdr | undefined>} saved
+ * @returns {Promise<HerdrTarget>} — the herdr on the PATH when there is no other
  */
-export function resolveHerdr(env, saved) {
-  const bin = env.HERDR_BIN_PATH;
-  const socketPath = env.HERDR_SOCKET_PATH;
-  if (bin !== undefined && socketPath !== undefined) return { bin, socketPath, source: 'env' };
-  if (saved !== undefined) return { bin: saved.binPath, socketPath: saved.socketPath, source: 'saved' };
+export async function findHerdr(env, saved) {
+  const { HERDR_BIN_PATH: bin, HERDR_SOCKET_PATH: socketPath } = env;
+  if (bin !== undefined && socketPath !== undefined) {
+    await saved.tryChange(() => ({ binPath: bin, socketPath }));
+    return { bin, socketPath, source: 'env' };
+  }
+  const last = await saved.tryRead();
+  if (last !== undefined) return { bin: last.binPath, socketPath: last.socketPath, source: 'saved' };
   return { bin: 'herdr', socketPath: undefined, source: 'path' };
 }
 
