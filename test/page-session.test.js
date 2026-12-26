@@ -81,16 +81,26 @@ test('A session left goes on out of sight: come back to, it shows at once with w
   assert.equal(page.viewer.asked('POST /api/feeds/watch').length, feedsAsked, 'its feed was asked for anew');
 });
 
-test('A session come back to stands at the message its reader left it at', async (t) => {
+test('A session come back to stands at the message its reader left it at, or at its end if it was left there', async (t) => {
   const page = await openPage(t, { sessions: [questions, icons] }, { at: `#/${questions.id}` });
-  const opened = page.inSight();
+  const inSight = [page.inSight()];
+  /** The session left and come back to, one more prompt in it. @param {string} text */
+  const comeBack = async (text) => {
+    await page.open(icons);
+    await page.viewer.writes(questions, prompt(text));
+    await page.open(questions);
+    inSight.push(page.inSight());
+  };
+
+  await comeBack('Question 9');
   await page.scrollTo('Question 3');
+  await comeBack('Question 10');
 
-  await page.open(icons);
-  await page.viewer.writes(questions, prompt('Question 9'));
-  await page.open(questions);
-
-  assert.deepEqual([opened, page.inSight()], [['Question 6', 'Question 7', 'Question 8'], ['Question 3', 'Question 4', 'Question 5']]);
+  assert.deepEqual(inSight, [
+    ['Question 6', 'Question 7', 'Question 8'],
+    ['Question 7', 'Question 8', 'Question 9'],
+    ['Question 3', 'Question 4', 'Question 5'],
+  ]);
 });
 
 test('A session read before can be read with the viewer out of reach, the page opened anew', async (t) => {
