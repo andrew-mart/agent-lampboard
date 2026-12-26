@@ -47,6 +47,7 @@ import { createComputers, pinnableThere } from './computers.js';
 import { fileLinks } from './links.js';
 import { filesNamedIn } from './document-paths.js';
 import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, searchTimeoutMs } from './project.js';
+import { isTrouble } from './state-file.js';
 import { createToldOnce } from './told-once.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from './transfer.js';
 import { readBranch, workTreeOf } from './git.js';
@@ -296,7 +297,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
   const forOtherViewers = { ...deps, computers: createComputers([], askingOtherViewers) };
   const server = http.createServer((request, response) => {
     handle(request.headers[passedOnMark] === undefined ? deps : forOtherViewers, request, response).catch((error) => {
-      console.error(`${request.method} ${request.url} failed`, error);
+      if (!isTrouble(error)) console.error(`${request.method} ${request.url} failed`, error);
       if (!response.headersSent) response.writeHead(500).end();
       else response.end();
     });
