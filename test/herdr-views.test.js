@@ -373,6 +373,44 @@ for (const [where, start] of Object.entries(tabNamings)) {
   }
 }
 
+/** The open tab asked about in either view, whether to close it, herdr answering when it is told to: its button that closes it. */
+const tabClosings = {
+  'over the session': (/** @type {import('../test-support/herdr-views.js').Told} */ told) => {
+    const { bar, asked, click } = barAboveSession('s3', web, told);
+    for (const button of ['.herdr-chip.selected', '.herdr-tab-close']) click(button);
+    return { view: bar.element, yes: '.herdr-tab-confirm-close', refused: 'herdr did not close the tab.', asked };
+  },
+  'in the sidebar': (/** @type {import('../test-support/herdr-views.js').Told} */ told) => {
+    const { element, sidebar, asked } = changingSidebar(told);
+    sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's3' }, '', new Map());
+    clickOn(element, '.herdr-tab.selected');
+    pressIn(element, '.herdr-row-close');
+    return { view: element, yes: '.herdr-row-confirm-close', refused: 'herdr did not close it.', asked };
+  },
+};
+for (const [where, start] of Object.entries(tabClosings)) {
+  test(`A tab closed ${where} is closed once at a time, and what herdr did not close can be asked for again`, async () => {
+    /** @type {(outcome: import('../public/model/herdr-commands.js').Done) => void} */
+    let answer = () => undefined;
+    const { view, yes, refused, asked } = start({ replies: { closeTab: () => new Promise((resolve) => (answer = resolve)) } });
+    const closes = () => asked.filter(([what]) => what === 'closeTab').length;
+
+    pressIn(view, yes);
+    pressIn(view, yes);
+    page.press(window.document.body);
+    const onItsWay = { closes: closes(), asking: view.querySelector(yes) !== null };
+    answer({ ok: false, error: 'failed' });
+    await settled();
+    const told = { refused: view.textContent?.includes(refused), asking: view.querySelector(yes) !== null };
+    pressIn(view, yes);
+    const again = closes();
+    answer({ ok: true });
+    await settled();
+
+    assert.deepEqual({ onItsWay, told, again, asking: view.querySelector(yes) }, { onItsWay: { closes: 1, asking: true }, told: { refused: true, asking: true }, again: 2, asking: null });
+  });
+}
+
 // An icon picked, or the button pressed again, puts the icons away, and the name is typed on, wherever the cursor was. A
 // scroll begun beside them, a finger put down, leaves them
 for (const { what, start } of namings.slice(0, 2)) {

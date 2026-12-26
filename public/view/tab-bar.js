@@ -1,23 +1,21 @@
 // @ts-check
 // The tabs of the workspace of what the page shows, above it, to switch between; the open one to name, to close, and more.
-import { systemFolder } from '../model/folders.js';
 import { agentPaneOf, placeAmongAll, placeOf, tabTarget, workspaceName } from '../model/herdr.js';
 import { groupLamp } from '../model/lamps.js';
 import { iconsAtHand } from '../model/recent-icons.js';
-import { labelWithIcon, tabIcons } from '../model/tab-icon.js';
+import { tabIcons } from '../model/tab-icon.js';
 import { tabName, tabNaming } from '../model/tab-name.js';
 import { workspaceHue } from '../model/workspace-color.js';
+import { askToClose } from './ask-to-close.js';
 import { h, link } from './dom.js';
 import { ontoOtherWorkspace } from './drag-onto-workspace.js';
 import { allowDragging } from './drag-order.js';
-import { folderExample, offerFolders } from './folder-offers.js';
 import { lampOf, voiceLamp } from './herdr-lamps.js';
 import { askName, idToggle, pickWorkspaceIcon } from './herdr-naming.js';
-import { drawnButton, iconButton } from './icon-button.js';
 import { createIconPicker, openIconPalette } from './icon-picker.js';
 import { emojiIcon, icon } from './icons.js';
-import { alongBar, underButton } from './placing.js';
-import { startMark } from './start-buttons.js';
+import { createNewTabForm } from './new-tab-form.js';
+import { alongBar } from './placing.js';
 import { createWorkClock } from './work-clock.js';
 import { workspaceIconOf } from './workspace-icon.js';
 
@@ -242,27 +240,23 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
     const yes = h('button', { className: 'herdr-tab-confirm-close', text: 'Close', title: 'Close the tab: what runs in it stops', attrs: { type: 'button' } });
     const no = h('button', { className: 'herdr-tab-confirm-cancel', text: 'Keep', title: 'Keep the tab (Esc)', attrs: { type: 'button' } });
     const question = h('span', { className: 'herdr-tab-item-name', text: 'Close this tab?' });
-    no.addEventListener('click', () => overlays.close(asking));
-    yes.addEventListener('click', () => {
-      yes.disabled = true;
-      // it tells when herdr did not: a press elsewhere leaves it open meanwhile
-      overlays.open(asking, { closesOn: 'escape' });
-      void carryOut('closeTab', { tab: tab.id }).then((outcome) => {
-        if (outcome.ok) {
-          const target = neighbour === undefined ? undefined : tabTarget(neighbour);
-          finish();
-          if (target !== undefined) open(target);
-          return;
-        }
-        // left meanwhile, there is no one to tell
-        if (!asking.isConnected) return;
+    const asking = h('div', { className: 'herdr-tab-item herdr-tab-closing', attrs: { role: 'alertdialog', 'aria-label': 'Close the tab' } }, [icon('cross'), question, yes, no]);
+    askToClose({
+      within: asking,
+      yes,
+      no,
+      close: () => carryOut('closeTab', { tab: tab.id }),
+      onClosed: () => {
+        const target = neighbour === undefined ? undefined : tabTarget(neighbour);
+        finish();
+        if (target !== undefined) open(target);
+      },
+      onRefused: () => {
         overlays.open(asking, { closesOn: 'press' });
-        yes.disabled = false;
         question.classList.add('failed');
         question.textContent = 'herdr did not close the tab.';
-      });
-    });
-    const asking = h('div', { className: 'herdr-tab-item herdr-tab-closing', attrs: { role: 'alertdialog', 'aria-label': 'Close the tab' } }, [icon('cross'), question, yes, no]);
+      },
+    }, overlays);
     // the tab kept, the Close item is back in its place, the menu still open
     overlays.open(asking, { insteadOf: item, onClose: goOn, openerAnew: () => popup.querySelector('.herdr-tab-close') });
     yes.focus();
@@ -321,132 +315,16 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
   };
 
   /**
-   * The box of the folder a new tab opens in, over the page under its button, the folders to pick from under it (as for a
-   * new workspace). Escape drops what was typed; put away any other way, the folder in it is kept, and Enter starts
-   * Claude Code there, as it does from the name's box.
-   * @param {HTMLElement} from — its button
-   * @param {string} shown — the folder in the box as it opens
-   * @param {{ onKept: (typed: string) => void, onDropped: () => void, onEnter: () => void }} told
-   * @returns {HTMLElement} — closed by who opened it, what is in it is kept
-   */
-  const openTabFolder = (from, shown, { onKept, onDropped, onEnter }) => {
-    const box = h('input', { className: 'herdr-tab-folder-box', attrs: { type: 'text', placeholder: folderExample(folders.separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new tab' } });
-    box.value = shown;
-    const holder = h('div', { className: 'herdr-tab-folder' }, [box, offerFolders(folders, box, () => undefined)]);
-    box.addEventListener('keydown', (event) => {
-      // the keys typed in it are not the page's, but for Escape: it is the page that has this box closed (overlays.js)
-      if (event.key !== 'Escape') event.stopPropagation();
-      if (event.key !== 'Enter') return;
-      event.preventDefault();
-      onEnter();
-    });
-    overlays.open(holder, { ...underButton(from), onClose: (by) => (by === 'escape' ? onDropped() : onKept(box.value)) });
-    box.focus();
-    box.select();
-    return holder;
-  };
-
-  /**
    * The strip's "+", Alt+T and New tab beside all open the form below the selected tab.
    * @param {import('../model/herdr.js').HerdrTab} beside — the open tab
    */
   const startAdding = (beside) => {
     if (busy || openTab === undefined) return;
     busy = true;
-    const message = h('span', { className: 'herdr-tab-new-failed', attrs: { hidden: '' } });
-    const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
-    const picker = createIconPicker(undefined, name, { icons: iconsAtHand(icons.recent(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
-    // the folder it opens in, as typed: none — the open tab's, the box left as it opened or emptied
-    /** @type {string | undefined} */
-    let folder;
-    const folderButton = drawnButton('herdr-tab-new-folder', icon('folder'), 'Folder');
-    const showFolder = () => {
-      const label = folder === undefined ? `Opens in the open tab's folder${beside.folder === undefined ? '' : `, ${beside.folder}`}: another from here` : `Opens in ${folder}`;
-      folderButton.title = label;
-      folderButton.setAttribute('aria-label', label);
-      folderButton.setAttribute('aria-pressed', String(folder !== undefined));
-    };
-    showFolder();
-    /** The folder's box while it is open. */
-    /** @type {HTMLElement | undefined} */
-    let folderBox;
-    const closeFolder = () => {
-      if (folderBox !== undefined) overlays.close(folderBox);
-    };
-    folderButton.addEventListener('click', () => {
-      if (folderBox !== undefined) return closeFolder();
-      folderBox = openTabFolder(folderButton, folder ?? beside.folder ?? '', {
-        onKept: (typed) => {
-          folderBox = undefined;
-          const chosen = typed.trim();
-          folder = chosen === '' || chosen === beside.folder ? undefined : chosen;
-          showFolder();
-        },
-        onDropped: () => {
-          folderBox = undefined;
-          name.focus();
-        },
-        onEnter: () => add('claude'),
-      });
-    });
-    const leave = () => overlays.close(popup);
-    /** @param {{ isSending: boolean }} now — while herdr opens the tab a click elsewhere leaves the form open: it may tell why not */
-    const showForm = ({ isSending }) => {
-      for (const button of choices.querySelectorAll('button')) button.disabled = isSending;
-      openPopup({ closesOn: isSending ? 'escape' : 'click', onClose: redraw });
-    };
-    /** @param {import('../model/herdr-commands.js').TabStart} start */
-    const add = (start) => {
-      // herdr is opening one already
-      if (cancel.disabled) return;
-      // a start pressed with the folder's box open takes the folder in it
-      closeFolder();
-      showForm({ isSending: true });
-      const label = labelWithIcon(picker.icon(), name.value.replace(/\s+/g, ' '));
-      const asked = folder;
-      const written = asked === undefined ? undefined : systemFolder(asked, folders.separator());
-      void carryOut('createTab', { tab: beside.id, start, label: label === '' ? undefined : label, folder: written }).then((outcome) => {
-        if (outcome.ok) {
-          if (written !== undefined) folders.remember(written);
-          leave();
-          open(outcome.target);
-          return;
-        }
-        // left meanwhile, there is no one to tell
-        if (!popup.contains(choices)) return;
-        showForm({ isSending: false });
-        message.hidden = false;
-        message.textContent = outcome.error === 'no-folder' ? `No folder ${asked ?? ''}` : 'herdr did not open a tab.';
-      });
-    };
-    /** @param {import('../model/herdr-commands.js').TabStart} start @param {string} text @param {string} className */
-    const choice = (start, text, className) => {
-      const made = drawnButton(className, startMark(start), text);
-      made.addEventListener('click', () => add(start));
-      return made;
-    };
-    name.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
-      event.preventDefault();
-      add('claude');
-    });
-    const cancel = iconButton('herdr-tab-new-cancel', 'cross', 'Cancel (Esc)');
-    cancel.addEventListener('click', leave);
-    const choices = h('span', { className: 'herdr-tab-confirm' }, [
-      picker.element,
-      name,
-      folderButton,
-      choice('shell', 'Terminal', 'herdr-tab-new-shell'),
-      choice('claude', 'Claude Code (Enter)', 'herdr-tab-new-claude'),
-      ...(given?.layout.claudeGpt === true ? [choice('claude-gpt', 'Claude GPT', 'herdr-tab-new-gpt')] : []),
-      choice('codex', 'Codex', 'herdr-tab-new-codex'),
-      ...(given?.layout.agy === true ? [choice('agy', 'Antigravity CLI', 'herdr-tab-new-agy')] : []),
-      cancel,
-      message,
-    ]);
-    popup.replaceChildren(choices);
-    showForm({ isSending: false });
-    name.focus();
+    const form = createNewTabForm({ within: popup, beside, installed: given?.layout ?? {}, carryOut, folders, icons, open }, overlays);
+    popup.replaceChildren(form.element);
+    openPopup({ closesOn: 'click', onClose: redraw });
+    form.focus();
   };
 
   const bar = {

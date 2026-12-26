@@ -2,7 +2,6 @@
 // herdr in the sidebar: its workspaces, in the groups their user made of them, and under them every session of every
 // workspace with its agent's lamp. What is open there is named, closed, hidden and moved from its row.
 import { withoutOutside } from '../model/folder-filter.js';
-import { systemFolder, workspaceNameOf } from '../model/folders.js';
 import { everyGroup, withGroupHidden } from '../model/group-filter.js';
 import { onOneLine, placeOf, searchLayout, sessionsByActivity, tabTarget, workspaceName, workspacesShown } from '../model/herdr.js';
 import { groupLamp, paneLamp } from '../model/lamps.js';
@@ -11,17 +10,17 @@ import { workspaceTab } from '../model/recent-tabs.js';
 import { labelWithIcon, splitTabIcon, workspaceIcons } from '../model/tab-icon.js';
 import { tabName, tabNaming } from '../model/tab-name.js';
 import { groupDroppedBefore, groupedItems, workspaceDropped } from '../model/workspace-groups.js';
+import { askToClose } from './ask-to-close.js';
 import { h, link } from './dom.js';
 import { ontoOtherWorkspace } from './drag-onto-workspace.js';
 import { allowDragging } from './drag-order.js';
-import { folderExample, offerFolders } from './folder-offers.js';
 import { lampOf, voiceLamp } from './herdr-lamps.js';
 import { askName, idToggle, nameWorkspace, pickWorkspaceIcon } from './herdr-naming.js';
-import { drawnButton, iconButton } from './icon-button.js';
+import { iconButton } from './icon-button.js';
 import { createIconPicker } from './icon-picker.js';
 import { icon } from './icons.js';
+import { createNewWorkspaceForm } from './new-workspace-form.js';
 import { sessionRowParts } from './session-row.js';
-import { startMark } from './start-buttons.js';
 import { createWorkClock } from './work-clock.js';
 import { workspaceIconOf } from './workspace-icon.js';
 import { tintByWorkspace } from './workspace-tint.js';
@@ -84,15 +83,6 @@ function paneRowParts({ workspace, tab, pane }, lamp) {
   const where = [workspaceName(workspace), title === undefined ? undefined : named, what].filter((part) => part !== undefined).join(' · ');
   return sessionRowParts({ icon: workspace.icon, title: title === undefined ? named : title, where }, [...voiceLamp([pane]), lamp]);
 }
-
-/** Why a workspace was not opened. */
-/** @type {Readonly<Record<'empty' | 'no-folder' | 'not-created' | 'failed', string>>} */
-const newWorkspaceRefusals = {
-  empty: 'Name the workspace.',
-  'no-folder': 'There is no such folder.',
-  'not-created': 'The folder could not be made.',
-  failed: 'herdr did not open the workspace.',
-};
 
 /**
  * herdr's workspaces, and the sessions in them by their latest activity. "+" — newButton, for the page to put beside
@@ -185,16 +175,17 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
     const yes = iconButton('herdr-row-confirm-close', 'check', subject.closes);
     const no = iconButton('herdr-row-confirm-cancel', 'cross', 'Keep it');
     const failed = h('span', { className: 'herdr-row-failed', attrs: { hidden: '' } });
-    no.addEventListener('click', () => overlays.close(dressed));
-    yes.addEventListener('click', () => {
-      yes.disabled = true;
-      void subject.close().then((outcome) => {
-        if (outcome.ok) return overlays.close(dressed);
-        yes.disabled = false;
+    askToClose({
+      within: dressed,
+      yes,
+      no,
+      close: subject.close,
+      onClosed: () => overlays.close(dressed),
+      onRefused: () => {
         failed.hidden = false;
         failed.textContent = 'herdr did not close it.';
-      });
-    });
+      },
+    }, overlays);
     actions.replaceChildren(yes, no, failed);
     yes.focus();
   };
@@ -444,75 +435,13 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
     onto: ontoOtherWorkspace({ carryOut, open, given: () => given, done: redraw }),
   });
   const newButton = h('button', { className: 'icon-button herdr-workspace-new', title: 'New herdr workspace', attrs: { type: 'button', 'aria-label': 'New workspace', 'aria-expanded': 'false' } }, [icon('plus')]);
-  const closeForm = () => overlays.close(slot);
   const startForm = () => {
-    const name = h('input', { className: 'herdr-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Name', 'aria-label': 'Name of the new workspace' } });
-    const folder = h('input', { className: 'herdr-new-folder', attrs: { type: 'text', placeholder: folderExample(folders.separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new workspace' } });
-    // no name given — or only the one the folder gave — follows the folder chosen
-    let fromFolder = '';
-    const followFolder = () => {
-      if (name.value !== '' && name.value !== fromFolder) return;
-      fromFolder = workspaceNameOf(folder.value);
-      name.value = fromFolder;
-    };
-    const error = h('div', { className: 'herdr-new-error', attrs: { role: 'alert' } });
-    // a folder that is not there: offered to be made, the workspace opened there as it was asked for
-    const create = h('button', { className: 'herdr-new-create', text: 'Create the folder', attrs: { type: 'button', hidden: '' } });
-    /** What was to start in the workspace refused for its folder: the same starts once the folder is made. */
-    /** @type {import('../model/herdr-commands.js').TabStart} */
-    let refusedStart = 'shell';
-    const choices = offerFolders(folders, folder, () => {
-      followFolder();
-      // the offer was for the folder typed before
-      create.hidden = true;
-    });
-    let sending = false;
-    /** @param {import('../model/herdr-commands.js').TabStart} start @param {{ createsFolder: boolean }} how — whether its folder is made when it is not there */
-    const submit = async (start, { createsFolder }) => {
-      if (sending) return;
-      sending = true;
-      form.classList.add('sending');
-      error.textContent = '';
-      create.hidden = true;
-      const written = systemFolder(folder.value, folders.separator());
-      const outcome = await carryOut('createWorkspace', { label: name.value, folder: written, start, create: createsFolder });
-      sending = false;
-      form.classList.remove('sending');
-      if (outcome.ok) {
-        folders.remember(written);
-        closeForm();
-        open(outcome.target);
-        return;
-      }
-      error.textContent = newWorkspaceRefusals[outcome.error];
-      if (outcome.error === 'no-folder') {
-        refusedStart = start;
-        create.hidden = false;
-      }
-      (outcome.error === 'empty' ? name : folder).focus();
-    };
-    create.addEventListener('click', () => void submit(refusedStart, { createsFolder: true }));
-    // what to start there, and Cancel: icons named on hover, as in a new tab's choices — they fit on one line in a
-    // narrow sidebar
-    /** @param {string} className @param {string} label @param {import('../model/herdr-commands.js').TabStart} start */
-    const choice = (className, label, start) => {
-      const button = drawnButton(className, startMark(start), label);
-      button.addEventListener('click', () => void submit(start, { createsFolder: false }));
-      return button;
-    };
-    const cancel = iconButton('herdr-new-cancel', 'cross', 'Cancel (Esc)');
-    cancel.addEventListener('click', closeForm);
-    // the folder first: the name follows it
-    const form = h('div', { className: 'herdr-new-workspace' }, [folder, choices, name, h('div', { className: 'herdr-new-actions' }, [choice('herdr-new-shell', 'Terminal', 'shell'), choice('herdr-new-claude', 'Claude Code (Enter)', 'claude'), ...(given?.layout.claudeGpt === true ? [choice('herdr-new-gpt', 'Claude GPT', 'claude-gpt')] : []), choice('herdr-new-codex', 'Codex', 'codex'), ...(given?.layout.agy === true ? [choice('herdr-new-agy', 'Antigravity CLI', 'agy')] : []), cancel]), error, create]);
-    // Enter starts Claude Code there
-    form.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && event.target instanceof window.HTMLInputElement) void submit('claude', { createsFolder: false });
-    });
-    slot.replaceChildren(form);
+    const form = createNewWorkspaceForm({ within: slot, installed: given?.layout ?? {}, carryOut, folders, open }, overlays);
+    slot.replaceChildren(form.element);
     overlays.open(slot, { opener: newButton, closesOn: 'escape', onClose: () => slot.replaceChildren() });
-    folder.focus();
+    form.focus();
   };
-  newButton.addEventListener('click', () => (slot.hidden ? startForm() : closeForm()));
+  newButton.addEventListener('click', () => (slot.hidden ? startForm() : overlays.close(slot)));
 
   /**
    * The button that shows the sessions hidden again, beside the list's name — none while none is hidden.
