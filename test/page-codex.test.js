@@ -54,14 +54,17 @@ test('A side conversation of Codex is gone to from its thread and back, and put 
   const page = await openPage(t, { sessions: [thread, aside], herdr: beside }, { at: `#/${thread.id}` });
   const titles = [];
 
+  const tabs = [];
   for (const chip of ['Side · Asked aside', 'Thread · Asked in Codex', 'Side · Asked aside']) {
     await page.press(chip);
     titles.push(page.title());
+    tabs.push(page.tabs().join());
   }
   await page.press('Archive this side conversation, as Codex does: press again');
   await page.press('Press again to archive it');
 
   assert.deepEqual(titles, [aside.title, thread.title, aside.title]);
+  assert.deepEqual(tabs, ['codex', 'codex', 'codex'], 'the tab of the thread it is open beside');
   assert.deepEqual([page.title(), page.texts('.fact-going')], [thread.title, []]);
 });
 

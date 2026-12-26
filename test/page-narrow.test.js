@@ -45,6 +45,16 @@ test('A group of workspaces shown alone stays so as it is renamed, until every g
   assert.deepEqual(page.list().toSorted(), [icons.title, checkout.title]);
 });
 
+test('The lists narrowed in one window of the browser are narrowed in the others too', async (t) => {
+  const page = await openPage(t, knows);
+
+  await page.anotherWindowStores('viewer.folderFilter', '/home/ann/shop');
+  await page.anotherWindowStores('viewer.groupFilter', '{"kind":"only","group":"Work"}');
+  await page.viewer.tab('icons', { status: 'done' });
+
+  assert.deepEqual([page.list(), page.texts('.lists-narrowed')], [[checkout.title], ['Work 1 hidden · 1 waiting', 'shop 1 hidden · 1 waiting']]);
+});
+
 test('The search leaves in either list what it finds, until it is closed', async (t) => {
   const page = await openPage(t, knows);
 

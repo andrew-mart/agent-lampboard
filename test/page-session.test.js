@@ -52,6 +52,18 @@ test('Following the active session the page goes to the one written to last, at 
   assert.deepEqual(titles, [checkout.title, icons.title, checkout.title]);
 });
 
+test('Following goes to a session a program drives as soon as such are listed', async (t) => {
+  const driven = session({ title: 'Nightly triage', cwd: '/home/ann/shop', minutesAgo: 1, kind: 'sdk' });
+  const page = await openPage(t, { sessions: [checkout, icons, driven] }, { at: `#/${icons.id}` });
+  await page.press('Options of the list');
+  await page.press('Follow the active session');
+  const followed = page.title();
+
+  await page.press('Show SDK sessions');
+
+  assert.deepEqual([followed, page.title()], [checkout.title, driven.title]);
+});
+
 test('A session gone to by following leaves the cursor out of its box: what is typed was meant for the one before', async (t) => {
   const herdr = { shop: { tests: { session: checkout } }, site: { icons: { session: icons } } };
   const page = await openPage(t, { sessions: [checkout, icons], herdr }, { at: `#/${checkout.id}` });

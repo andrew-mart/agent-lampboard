@@ -253,6 +253,17 @@ test('The open tabs are summed up in a table, what each ended with and the memor
   assert.deepEqual([page.title(), page.texts('.open-tabs-table')], [icons.title, []]);
 });
 
+test('The table of the open tabs follows herdr while it is open: a tab whose agent has quit goes to those without one', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Sum up the open tabs');
+  const groups = () => page.texts('.open-tabs-group').map((group) => [group.split(' ', 3).join(' '), group.includes('icons')]);
+  const before = groups();
+
+  await page.viewer.tab('icons', { session: undefined, agent: undefined, status: 'unknown' });
+
+  assert.deepEqual([before, groups()], [[['In use 2', true], ['No agent 2', false]], [['In use 1', false], ['No agent 3', true]]]);
+});
+
 test('The button over a session, and over a terminal, takes herdr to its tab', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
 
