@@ -2,6 +2,7 @@
 // the same questions to both. A test says what it knows — sessions and what was said in them, herdr's tabs, desks, files —
 // and what changes after: the page is told of it over its stream, as the server tells it, and asks for what changed.
 import { changeBookmarks, parseBookmarkChange } from '../public/model/bookmarks.js';
+import { parseDialogAnswer } from '../public/model/dialog.js';
 import { interpretEntry } from '../public/model/entry.js';
 import { checkedEntries, tailCheck } from '../public/model/feed-check.js';
 import { changeLaterPrompts, parseLaterChange } from '../public/model/later.js';
@@ -218,6 +219,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       const live = herdr.liveState(session);
       return live.state === 'live' ? reply(live.pane, session, body) : { ok: false, error: live.state };
     });
+  const notAsking = inTerminal(() => ({ ok: false, error: 'no-dialog' }));
   /** What was typed into the terminal of each session and its agent has not taken yet. @type {Map<string, readonly string[]>} */
   const typed = new Map();
   /** The ids the prompts typed were sent under. */
@@ -289,6 +291,8 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     'POST /api/interrupt': inTerminal((pane) => ({ ok: true, pane })),
     'POST /api/queue/back': inTerminal(() => ({ ok: false, error: 'empty' })),
     'POST /api/btw': inTerminal(() => ({ ok: true, answer: 'Nothing on the side.' })),
+    // no agent asks anything in its terminal: a test about that gives the answers itself, and those to GET /api/live
+    'POST /api/dialog': (asked) => (parseDialogAnswer(asked.body) === undefined ? undefined : notAsking(asked)),
     'POST /api/pane/input': ({ body: { pane, data } }) => (typeof pane === 'string' && typeof data === 'string' ? { ok: true } : undefined),
     ...listOfEachSession('/api/bookmarks', parseBookmarkChange, changeBookmarks),
     ...listOfEachSession('/api/later', parseLaterChange, changeLaterPrompts),
