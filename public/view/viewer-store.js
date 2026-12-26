@@ -115,6 +115,7 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
       window.removeEventListener('focus', shared.look);
       window.removeEventListener(viewerBackEvent, shared.lookAgain);
       for (const stop of stops) stop();
+      shared.letGo();
     },
   };
 }
@@ -164,8 +165,9 @@ function createUnsavedTeller(of, refusals) {
  * @typedef {Pick<ViewerStore<Value, Change>, 'now' | 'change' | 'flush' | 'reload' | 'onChange'> & {
  *   look: () => void,
  *   lookAgain: () => void,
+ *   letGo: () => void,
  * }} SharedValue — look: read again, or a change that waits told at once; lookAgain: only if a change waits, or it was last
- *   read in vain
+ *   read in vain; letGo: read no more, until it is looked at again
  */
 
 /**
@@ -226,11 +228,16 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     told = parse(answer);
     return true;
   };
+  /** Whether it is read: until it is let go of. */
+  let isFollowed = true;
   const read = async () => {
     turns += 1;
     const turn = turns;
     const answer = await ask();
-    if (refusalIn(answer) === undefined && take(turn, answer)) show();
+    if (refusalIn(answer) !== undefined) {
+      // in vain, and nothing was asked or told since
+      if (turn === turns && isFollowed) retry.later();
+    } else if (take(turn, answer)) show();
   };
 
   /** Those to be told whether the viewer has all that was changed (flush). */
@@ -247,7 +254,9 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     const answer = await tell(change, id);
     return answer === undefined && apply === undefined ? tell(change, id) : answer;
   };
-  const retry = createRetry(() => void tellFirst());
+  /** What waits is told, or else the list read. */
+  const goOn = () => void (waiting.length > 0 ? tellFirst() : read());
+  const retry = createRetry(goOn);
   let isTelling = false;
   /** The first change that waits told, and those after it in their turn. */
   const tellFirst = async () => {
@@ -271,14 +280,16 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     if (isToldAll || error !== undefined) show();
     if (before === undefined) first.answered(error === undefined ? { ok: true } : { ok: false, error });
     if (waiting.length > 0) return tellFirst();
-    if (!isToldAll) void read();
+    if (!isToldAll && isFollowed) void read();
     tellAsking(true);
     onToldAll();
   };
   const look = () => {
-    // read before the viewer has made a change that waits, it would come without it; the answer to the change brings it all
-    if (waiting.length === 0) void read();
-    else retry.now();
+    isFollowed = true;
+    // read before the viewer has made a change on its way, it would come without it; the answer to the change brings it all
+    if (isTelling) return;
+    retry.stop();
+    goOn();
   };
 
   return {
@@ -306,6 +317,10 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     look,
     lookAgain() {
       if (waiting.length > 0 || toldTurn < turns) look();
+    },
+    letGo() {
+      isFollowed = false;
+      if (waiting.length === 0) retry.stop();
     },
     reload() {
       turns += 1;

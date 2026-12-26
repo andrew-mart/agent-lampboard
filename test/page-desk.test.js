@@ -102,6 +102,17 @@ for (const { how, times, said } of [
   });
 }
 
+test('The notes of another desk taken up, lost on their way, stand there soon after', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.hold('GET /api/notes', { times: 1 });
+
+  await page.press('Release');
+  await page.press('/home/ann/.desks/Ideas.json');
+  await page.passes(22_000);
+
+  assert.deepEqual(desk(page), { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] });
+});
+
 test('Notes and pins read before a change, told late, do not undo it', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   page.viewer.hold('GET /api/notes');

@@ -371,6 +371,25 @@ test('What was changed on another device shows as the window is come back to, un
   assert.deepEqual(viewer.waiting(), []);
 });
 
+test('A list asked for in vain is asked for again soon, until the viewer tells it or it is let go of', async (t) => {
+  const { viewer, store, reading } = storeOpened(t);
+  await reading().fail();
+  const atOnce = viewer.waiting();
+  t.mock.timers.tick(2000);
+  await reading().fail();
+  t.mock.timers.tick(4000);
+  await reading().answer(['A']);
+  t.mock.timers.tick(60_000);
+  const told = [store.now(), viewer.waiting()];
+
+  comeBackToTheWindow();
+  await reading().fail();
+  store.dispose();
+  t.mock.timers.tick(60_000);
+
+  assert.deepEqual([atOnce, told, viewer.waiting()], [[], [['A'], []], []]);
+});
+
 test('A list asked for in vain is asked for again once the viewer is back; one it told is not, nor one let go of', async (t) => {
   const { viewer, store, reading } = storeOpened(t);
   await reading().fail();
