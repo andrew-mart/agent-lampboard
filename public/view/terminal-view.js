@@ -6,7 +6,7 @@
 // first time one is shown, not with the page.
 import { isRecord } from '../model/narrow.js';
 import { redraw } from '../model/terminal.js';
-import { tellViewer, viewerBackEvent } from './ask-viewer.js';
+import { refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { h } from './dom.js';
 import { createKeyBar } from './key-bar.js';
 import { createRetry } from './retry.js';
@@ -27,9 +27,10 @@ const charWidth = 0.6;
  */
 export function mountTerminal({ pane, size }) {
   const host = h('div', { className: 'terminal-host' });
-  const notice = h('div', { className: 'terminal-notice', attrs: { hidden: '' } });
-  const view = h('div', { className: 'terminal-view' }, [host, notice]);
-  const keys = createKeySender(pane);
+  // of its stream, and of the keys: either may have something to say
+  const [notice, ofKeys] = [createNotice(), createNotice()];
+  const view = h('div', { className: 'terminal-view' }, [host, h('div', { className: 'terminal-notice', attrs: { role: 'status' } }, [notice.element, ofKeys.element])]);
+  const keys = createKeySender(pane, ofKeys.say);
   /** The terminal, once xterm.js has come. */
   /** @type {ReturnType<typeof startTerminal> | undefined} */
   let running;
@@ -38,12 +39,9 @@ export function mountTerminal({ pane, size }) {
   let sized = size;
   void import('@xterm/xterm').then(
     ({ Terminal }) => {
-      if (!disposed) running = startTerminal(Terminal, { pane, size: sized, host, view, notice, send: keys.send });
+      if (!disposed) running = startTerminal(Terminal, { pane, size: sized, host, view, say: notice.say, send: keys.send });
     },
-    () => {
-      notice.textContent = 'The terminal could not load: the viewer is out of reach.';
-      notice.hidden = false;
-    },
+    () => notice.say('The terminal could not load: the viewer is out of reach.'),
   );
   // the terminal, scrolling as it needs, over the keys a phone's keyboard lacks — style.css shows them to a finger only
   const element = h('div', { className: 'terminal-pane' }, [view, createKeyBar({ send: keys.send, paste: (text) => running?.paste(text), readClipboard: () => navigator.clipboard.readText() })]);
@@ -60,12 +58,25 @@ export function mountTerminal({ pane, size }) {
   };
 }
 
+/** Words under the terminal, while there are any. */
+function createNotice() {
+  const element = h('div', { attrs: { hidden: '' } });
+  return {
+    element,
+    /** @param {string} words */
+    say(words) {
+      element.textContent = words;
+      element.hidden = words === '';
+    },
+  };
+}
+
 /**
  * The terminal in its host, mirroring the pane: its screen from the viewer, the keys typed to the pane.
  * @param {typeof import('@xterm/xterm').Terminal} Terminal
- * @param {{ pane: string, size: import('../model/herdr.js').PaneSize | undefined, host: HTMLElement, view: HTMLElement, notice: HTMLElement, send: (data: string) => void }} parts
+ * @param {{ pane: string, size: import('../model/herdr.js').PaneSize | undefined, host: HTMLElement, view: HTMLElement, say: (words: string) => void, send: (data: string) => void }} parts
  */
-function startTerminal(Terminal, { pane, size, host, view, notice, send }) {
+function startTerminal(Terminal, { pane, size, host, view, say, send }) {
   const terminal = new Terminal({
     cols: size?.cols ?? 120,
     rows: size?.rows ?? 40,
@@ -85,13 +96,7 @@ function startTerminal(Terminal, { pane, size, host, view, notice, send }) {
   const watchWidth = new ResizeObserver(fit);
   watchWidth.observe(view);
 
-  const stopFollowing = followPane(pane, {
-    draw: (screen) => terminal.write(redraw(screen)),
-    say(words) {
-      notice.textContent = words;
-      notice.hidden = words === '';
-    },
-  });
+  const stopFollowing = followPane(pane, { draw: (screen) => terminal.write(redraw(screen)), say });
   const typing = terminal.onData(send);
   return {
     /** @param {string} text */
@@ -156,10 +161,11 @@ function followPane(pane, { draw, say }) {
 }
 
 /**
- * Keys to the pane in the order typed: while one request is on its way, the keys typed meanwhile wait and go together.
- * @param {string} pane
+ * Keys to the pane in the order typed: while one request is on its way, the keys typed meanwhile wait and go together. One
+ * lost, those that waited for it go nowhere: they would say something else without it, "s" and Enter for "ls" and Enter.
+ * @param {string} pane @param {(words: string) => void} say
  */
-function createKeySender(pane) {
+function createKeySender(pane, say) {
   let waiting = '';
   let sending = false;
   const flush = async () => {
@@ -167,7 +173,9 @@ function createKeySender(pane) {
     while (waiting !== '') {
       const data = waiting;
       waiting = '';
-      await tellViewer('/api/pane/input', { pane, data }, { withinMs: keysTakenMs });
+      const isTaken = refusalIn(await tellViewer('/api/pane/input', { pane, data }, { withinMs: keysTakenMs })) === undefined;
+      if (!isTaken) waiting = '';
+      say(isTaken ? '' : 'The last keys may not have reached the terminal: look before you go on.');
     }
     sending = false;
   };

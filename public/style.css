@@ -3002,10 +3002,13 @@ input.herdr-row-name.failed {
   bottom: 0;
   left: 0;
   z-index: 10;
-  padding: 12px 4px;
   background: #1e1d1c;
   color: #c2c0b6;
   font-size: 13px;
+}
+
+.terminal-notice > div {
+  padding: 12px 4px;
 }
 
 /* The keys a phone's keyboard lacks, at the foot of the terminal, which scrolls over them; a mouse and a keyboard need none. */
