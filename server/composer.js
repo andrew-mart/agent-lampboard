@@ -595,7 +595,8 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
       const empty = await settleWhileChanging(screen, (ms) => delay(ms), (now) => {
         const left = editableInput(place, now);
         return left.ok && left.box === '';
-      }, (now) => boxOf(place.agent, now), { still: scrolled ? 4 : enterLooks, most: 40 });
+        // Claude Code's screen comes with its styles here: its box is found between its rules, drawn dim
+      }, (now) => boxOf(place.agent, plainScreen(now)), { still: scrolled ? 4 : enterLooks, most: 40 });
       if (empty !== undefined) return { ok: true, cleared: true };
       if (!scrolled) break;
     }

@@ -144,6 +144,18 @@ test('Clearing a Claude CLI draft does not treat the queued-message hint under t
   assert.deepEqual(terminal.left(), { box: '', queue: ['Keep queued'] });
 });
 
+// A slow terminal takes the draft out of Claude Code's box a few letters at a time: the wait goes on while the box is
+// still emptying — read between its rules, which Claude Code draws dim
+test('Clearing a Claude CLI draft waits while a slow terminal is still taking it out of the box', async () => {
+  const rule = '\u001b[2m────────────────\u001b[0m';
+  const box = (/** @type {string} */ text) => ['● Done.', rule, `❯ ${text}`, rule, '  ? for shortcuts'].join('\n');
+  const draft = 'Check the retry limits';
+  const emptying = Array.from({ length: 11 }, (_, look) => box(draft.slice(0, -2 * (look + 1))));
+  const terminal = fakeHerdr({ screens: [box(draft), box(draft), ...emptying] });
+
+  assert.deepEqual(await composerOf([record], terminal).clearInput(sessionId), { ok: true, cleared: true });
+});
+
 // What waits in Claude Code's queue comes back out of its terminal for the page's box, as in agy's: ↑ on its empty box,
 // then backspaces — the messages as the page sent them. Its queue is told by its empty box alone: the same words in the
 // conversation over it mean nothing waits, and nothing is pressed
