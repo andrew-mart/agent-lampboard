@@ -129,10 +129,12 @@ test('A page whose first request for the list is lost under way keeps up with th
   assert.deepEqual([saved, page.list()], [[checkout.title, icons.title], [icons.title, checkout.title]]);
 });
 
+/** What a page with a session open asks for again and again. */
+const askedAllTheWhile = [...askedAtOnce, 'GET /api/usage', 'GET /api/usage/agy', 'GET /api/usage/codex', 'GET /api/system', 'GET /api/branch'];
+
 // A browser opens few connections to one viewer, and a request that never ends has one of them
 test('However long the viewer answers nothing, the page waits for one answer to each thing it asks all the while', async (t) => {
   const page = await openPage(t, { sessions: [checkout], herdr }, { at: `#/${checkout.id}` });
-  const askedAllTheWhile = [...askedAtOnce, 'GET /api/usage', 'GET /api/usage/agy', 'GET /api/usage/codex', 'GET /api/system', 'GET /api/branch'];
   for (const request of askedAllTheWhile) page.viewer.hold(request);
 
   await page.passes(5 * 60_000);
@@ -142,6 +144,29 @@ test('However long the viewer answers nothing, the page waits for one answer to 
   await page.comesIntoSight();
 
   assert.deepEqual([meanwhile, page.viewer.waitedFor()], [askedAllTheWhile.toSorted(), askedAllTheWhile.toSorted()]);
+});
+
+// On a slow line a list of a thousand sessions takes minutes: given up on the way, all that had come of it would come once more
+test('However slowly an answer comes, the page waits for it as long as more of it does, and does not take the viewer for gone', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr }, { at: `#/${checkout.id}` });
+  /** How often each thing was asked for in the two minutes its answers came slowly, and what the page said of the viewer. */
+  const slowly = async (/** @type {string} */ request) => {
+    const before = page.viewer.asked(request).length;
+    page.viewer.isSlow([request]);
+    for (let quarters = 0; quarters < 8; quarters += 1) {
+      await page.passes(15_000);
+      await page.viewer.sendsMore();
+    }
+    const seen = [page.viewer.asked(request).length - before, ...page.texts('.offline-notice')];
+    await page.viewer.isFastAgain();
+    return seen;
+  };
+  /** @type {Record<string, unknown>} */
+  const seen = {};
+
+  for (const request of askedAllTheWhile) seen[request] = await slowly(request);
+
+  assert.deepEqual(seen, Object.fromEntries(askedAllTheWhile.map((request) => [request, [1]])));
 });
 
 /** What the page says of changes not saved. @param {Awaited<ReturnType<typeof openPage>>} page */

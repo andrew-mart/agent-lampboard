@@ -119,6 +119,7 @@ import { lockPageZoom } from './view/zoom-lock.js';
 /**
  * @typedef {import('./model/session-list.js').SessionInfo} SessionInfo
  * @typedef {import('./view/page-state.js').PageNow} PageNow
+ * @typedef {import('./view/ask-viewer.js').Patience} Patience
  * @typedef {import('./model/view-settings.js').SettingKey} SettingKey
  */
 
@@ -475,7 +476,7 @@ const feedKeeper = createFeedKeeper({
   everyMs: matchMedia('(pointer: coarse)').matches ? 5 * 60_000 : 60_000,
   tell: state.change,
 });
-const workspacesPoll = pollWhileShown(window, { ask: (signal) => Promise.all([refreshWorkspaces(signal), refreshHistory(signal)]), everyMs: toldEveryMs, first: 'now' });
+const workspacesPoll = pollWhileShown(window, { ask: (patience) => Promise.all([refreshWorkspaces(patience), refreshHistory(patience)]), everyMs: toldEveryMs, first: 'now' });
 // herdr's layout comes with the answers seen and kept: told any of them changed, the three are asked for
 const herdrPoll = pollWhileShown(window, { ask: refreshHerdr, everyMs: toldEveryMs, first: 'now' });
 void start();
@@ -802,7 +803,7 @@ function createPage() {
       title,
       folder: startFolder,
       status,
-      currentBranch: (signal) => fetchBranch(opened, signal),
+      currentBranch: (patience) => fetchBranch(opened, patience),
       leading: drawerButton('sessions', 'menu', 'Sessions'),
       navigation,
       folds,
@@ -1388,7 +1389,7 @@ function createPage() {
       sessionId: id,
       agent,
       place: sessionPlace(id),
-      currentBranch: (signal) => fetchBranch(opened, signal),
+      currentBranch: (patience) => fetchBranch(opened, patience),
       tables,
       leading: drawerButton('sessions', 'menu', 'Sessions'),
       navigation,
@@ -2006,58 +2007,58 @@ async function keepPageForOffline() {
 /**
  * What herdr shows now, told once the marks on its agents are, the answers seen and those kept lit: the lamp of an answer seen
  * on another device does not light up for a moment. Out of the viewer's reach the page keeps what it knew, of herdr as below.
- * @param {AbortSignal} signal
+ * @param {Patience} patience
  */
-async function refreshHerdr(signal) {
-  const [layout] = await Promise.all([askForLayout(signal), seenAnswers.look(signal), keptLamps.look(signal)]);
+async function refreshHerdr(patience) {
+  const [layout] = await Promise.all([askForLayout(patience), seenAnswers.look(patience), keptLamps.look(patience)]);
   if (layout !== undefined) state.change({ layout });
 }
 
-/** The herdr workspaces of the sessions: they group the list and are searched by. @param {AbortSignal} signal */
-async function refreshWorkspaces(signal) {
-  const workspaces = await askForWorkspaces(signal);
+/** The herdr workspaces of the sessions: they group the list and are searched by. @param {Patience} patience */
+async function refreshWorkspaces(patience) {
+  const workspaces = await askForWorkspaces(patience);
   if (workspaces !== undefined) state.change({ workspaces });
 }
 
-/** Where sessions ran in herdr: it changes as tabs open and close. @param {AbortSignal} [signal] */
-async function refreshHistory(signal) {
-  const history = await askForHistory(signal);
+/** Where sessions ran in herdr: it changes as tabs open and close. @param {Patience} [patience] */
+async function refreshHistory(patience) {
+  const history = await askForHistory(patience);
   if (history !== undefined) state.change({ history });
 }
 
 /**
  * How busy the viewer's computer is, for the tabs' corner; nothing while the viewer does not tell.
- * @param {AbortSignal} signal
+ * @param {Patience} patience
  */
-async function askForMeters(signal) {
+async function askForMeters(patience) {
   // a phone's screen has no room for them there: it shows them in a session's details, asked for while those are open
   // (view/system-row.js)
-  return matchMedia('(max-width: 820px)').matches ? undefined : readSystem(signal);
+  return matchMedia('(max-width: 820px)').matches ? undefined : readSystem(patience);
 }
 
 /**
  * The viewer's computer's processes, the busiest with a resource first — a meter of it pressed; nothing while the viewer
  * does not tell.
  * @param {import('./model/system-usage.js').Resource} by
- * @param {AbortSignal} signal
+ * @param {Patience} patience
  */
-async function readProcesses(by, signal) {
-  return parseSystemProcesses(await askViewer('/api/system/processes', { by }, { signal }));
+async function readProcesses(by, patience) {
+  return parseSystemProcesses(await askViewer('/api/system/processes', { by }, patience));
 }
 
-/** How busy the viewer's computer is now; nothing while the viewer does not tell. @param {AbortSignal} signal */
-async function readSystem(signal) {
-  return parseSystemUsage(await askViewer('/api/system', {}, { signal }));
+/** How busy the viewer's computer is now; nothing while the viewer does not tell. @param {Patience} patience */
+async function readSystem(patience) {
+  return parseSystemUsage(await askViewer('/api/system', {}, patience));
 }
 
 /**
  * The account's usage beside the viewer's name: the 5-hour window and the week, when each resets on hover — Claude's,
  * Codex's under it while Codex is in use, and Antigravity CLI's while its status line drops it, each row marked with its
  * agent's mark then. Hidden until read; kept as it is while the viewer is out of reach.
- * @param {AbortSignal} signal
+ * @param {Patience} patience
  */
-async function refreshUsage(signal) {
-  const [claude, codex, agy] = await Promise.all(['/api/usage', '/api/usage/codex', '/api/usage/agy'].map((path) => readUsageAt(path, signal)));
+async function refreshUsage(patience) {
+  const [claude, codex, agy] = await Promise.all(['/api/usage', '/api/usage/codex', '/api/usage/agy'].map((path) => readUsageAt(path, patience)));
   // Claude's row is marked as its own once another shows beside it
   const others = [codex, agy].some((usage) => usage !== 'unreachable' && usage !== undefined);
   if (claude !== 'unreachable') showUsage(usageBadge, claude, others ? 'claude' : undefined);
@@ -2078,11 +2079,11 @@ async function readPhrases() {
 
 /**
  * @param {string} path
- * @param {AbortSignal} signal
+ * @param {Patience} patience
  * @returns {Promise<import('./model/usage.js').Usage | undefined | 'unreachable'>}
  */
-async function readUsageAt(path, signal) {
-  const answer = await askViewer(path, {}, { signal });
+async function readUsageAt(path, patience) {
+  const answer = await askViewer(path, {}, patience);
   return answer === undefined ? 'unreachable' : parseUsage(answer);
 }
 
@@ -2155,11 +2156,11 @@ function openedQuery(opened) {
 /**
  * The branch checked out in the session's or pane's folder now; undefined outside a repository or when the server does not say.
  * @param {import('./model/herdr.js').Opened} opened
- * @param {AbortSignal} signal
+ * @param {Patience} patience
  * @returns {Promise<string | undefined>}
  */
-async function fetchBranch(opened, signal) {
-  const answer = await askViewer('/api/branch', openedQuery(opened), { signal });
+async function fetchBranch(opened, patience) {
+  const answer = await askViewer('/api/branch', openedQuery(opened), patience);
   return isRecord(answer) ? text(answer.branch) : undefined;
 }
 

@@ -24,7 +24,7 @@ import { icon } from './icons.js';
 /**
  * What the header of a session and that of a terminal are both made of.
  * @typedef {object} HeaderParts
- * @property {(signal: AbortSignal) => Promise<string | undefined>} currentBranch — the branch checked out in the folder now: a
+ * @property {import('./polling.js').Ask<string>} currentBranch — the branch checked out in the folder now: a
  *   session's transcript keeps the one it saw first
  * @property {HTMLElement} leading — before the title: the button of the session list's drawer
  * @property {readonly HTMLElement[]} navigation — buttons that always stay in view

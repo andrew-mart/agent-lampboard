@@ -29,8 +29,12 @@ const memoryWords = (bytes) => (bytes >= gib ? `${inGb(bytes)} GB` : `${Math.rou
  */
 
 /**
- * @param {{ readProcesses: (by: Resource, signal: AbortSignal) => Promise<ProcessUse[] | undefined> }} deps — the computer's processes, the
- *   busiest with a resource first; nothing while the viewer does not tell
+ * The computer's processes, the busiest with a resource first; nothing while the viewer does not tell.
+ * @typedef {(by: Resource, patience: import('./ask-viewer.js').Patience) => Promise<ProcessUse[] | undefined>} ReadProcesses
+ */
+
+/**
+ * @param {{ readProcesses: ReadProcesses }} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
 export function createSystemMeters({ readProcesses }, overlays) {
@@ -98,7 +102,7 @@ export function createSystemMeters({ readProcesses }, overlays) {
     if (again) return;
     list.replaceChildren(h('div', { className: 'system-processes-note', text: by === 'gpu' ? 'Reading the processes… the card takes a few seconds' : 'Reading the processes…' }));
     const poll = pollWhileShown(window, {
-      ask: (signal) => readProcesses(by, signal),
+      ask: (patience) => readProcesses(by, patience),
       told: (processes) => draw(by, processes),
       everyMs: processesEveryMs,
       first: 'now',

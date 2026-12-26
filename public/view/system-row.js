@@ -11,9 +11,13 @@ import { createSystemMeters } from './system-meters.js';
  */
 
 /**
- * @param {{ page: SystemRowPage, read: (signal: AbortSignal) => Promise<import('../model/system-usage.js').SystemUsage | undefined>, readProcesses: (by: import('../model/system-usage.js').Resource, signal: AbortSignal) => Promise<import('../model/system-usage.js').ProcessUse[] | undefined>, everyMs: number }} options
- *   read — how busy the computer is now, nothing while the viewer does not tell; readProcesses — its processes, a meter
- *   pressed; everyMs — how often it is asked again while the row is in view
+ * @param {{
+ *   page: SystemRowPage,
+ *   read: import('./polling.js').Ask<import('../model/system-usage.js').SystemUsage>,
+ *   readProcesses: import('./system-meters.js').ReadProcesses,
+ *   everyMs: number,
+ * }} parts — read: how busy the computer is now, nothing while the viewer does not tell; readProcesses: a meter pressed;
+ *   everyMs: how often it is asked again while the row is in view
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ row: HTMLElement, dispose: () => void }}
  */

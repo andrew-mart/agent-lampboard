@@ -21,7 +21,7 @@ function lampsKept() {
     told: () => viewer.next('POST /api/kept'),
     /** The viewer looked at anew, it tells these. @param {Readonly<Record<string, number>>} marks */
     async looks(marks) {
-      const look = kept.look(new AbortController().signal);
+      const look = kept.look({});
       await viewer.next('GET /api/kept').answer(marks);
       await look;
     },
@@ -46,7 +46,7 @@ test('The same marks told again are no news, nor is a mark the page made itself'
 
 test('A mark stands as marks asked for before it come, until the viewer tells those it has, asked once it had the mark', async () => {
   const { kept, marks, looks, asked, told } = lampsKept();
-  void kept.look(new AbortController().signal);
+  void kept.look({});
   const askedBefore = asked();
 
   kept.change({ pane, count: 5 });

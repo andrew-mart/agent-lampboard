@@ -9,17 +9,16 @@ import { answerMs, answerOf } from './ask-viewer.js';
  * @template Value
  * @param {string} address
  * @param {(json: unknown) => Value} parse
- * @returns {(signal?: AbortSignal) => Promise<Value | undefined>} — a poll of the address, given up once the signal says so, or
- *   without one in a while: its reply as parsed, the very same as before when it has not changed; undefined — no answer, a
- *   failed one or not JSON
+ * @returns {(patience?: import('./ask-viewer.js').Patience) => Promise<Value | undefined>} — a poll of the address, waited for
+ *   as told, or else until nothing of an answer has come in a while: its reply as parsed, the very same as before when it has
+ *   not changed; undefined — no answer, a failed one or not JSON
  */
 export function revalidatedPoll(address, parse) {
   /** The last reply, and the tag it came with: a proxy may have dropped it. @type {{ tag: string | null, text: string, value: Value } | undefined} */
   let last;
-  return (signal) => {
-    const givenUp = signal === undefined ? { withinMs: answerMs } : { signal };
+  return (patience = { withinMs: answerMs }) => {
     const asked = last?.tag ? { headers: { 'If-None-Match': last.tag } } : {};
-    return answerOf(address, { ...givenUp, ...asked }, async (response) => {
+    return answerOf(address, { ...patience, ...asked }, async (response) => {
       if (response.status === 304) return last?.value;
       if (!response.ok) return undefined;
       const text = await response.text();

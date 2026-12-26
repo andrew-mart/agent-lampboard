@@ -16,22 +16,29 @@ export const answerMs = 20_000;
 const msPerCharacter = 1;
 
 /**
+ * How long an answer is waited for: to its end, unless told otherwise.
+ * @typedef {object} Patience
+ * @property {AbortSignal} [signal] - once it is aborted, the question is given up
+ * @property {number} [withinMs] - so it is when nothing of an answer comes for so long
+ * @property {() => void} [onPiece] - told as each piece of the answer comes, for whoever gives it up by the signal
+ */
+
+/**
  * Asks the viewer for something.
  * @param {string} address — "/api/branch", or a file of the page's own
  * @param {Readonly<Record<string, string | number | undefined>>} [query] - what is undefined is left out
- * @param {{ signal?: AbortSignal, withinMs?: number }} [how] - signal: once it is aborted, the question is given up;
- *   withinMs: so it is when nothing of an answer comes for so long
+ * @param {Patience} [patience]
  * @returns {Promise<unknown>} — the JSON the viewer answered, a refusal it explains too: { ok: false, error }; undefined —
  *   no answer: the viewer is out of reach, a proxy or a login in front of it sent a page of its own, or the viewer refused
  *   in plain words, the request not being one it knows
  */
-export async function askViewer(address, query = {}, how = {}) {
+export async function askViewer(address, query = {}, patience = {}) {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
     if (value !== undefined) params.set(name, String(value));
   }
   const asked = params.toString();
-  return answerOf(asked === '' ? address : `${address}?${asked}`, how, readJson);
+  return answerOf(asked === '' ? address : `${address}?${asked}`, patience, readJson);
 }
 
 /**
@@ -75,12 +82,11 @@ export function refusalIn(answer) {
  * What comes of a request, read by the one who makes it.
  * @template Answer
  * @param {string} address
- * @param {Omit<RequestInit, 'signal'> & { signal?: AbortSignal | undefined, withinMs?: number }} init — given up as askViewer
- *   gives a question up, while the answer is read too
+ * @param {Omit<RequestInit, 'signal'> & Patience} init
  * @param {(response: Response) => Promise<Answer>} read
  * @returns {Promise<Answer | undefined>} — undefined: no answer, or none that could be read
  */
-export async function answerOf(address, { signal, withinMs, ...init }, read) {
+export async function answerOf(address, { signal, withinMs, onPiece, ...init }, read) {
   const givingUp = new AbortController();
   const giveUp = () => givingUp.abort();
   signal?.addEventListener('abort', giveUp);
@@ -90,11 +96,16 @@ export async function answerOf(address, { signal, withinMs, ...init }, read) {
     clearTimeout(timer);
     if (withinMs !== undefined) timer = setTimeout(giveUp, withinMs);
   };
+  const hearPiece = () => {
+    waitOn();
+    onPiece?.();
+  };
   waitOn();
   try {
     signal?.throwIfAborted();
     const answer = await fetch(address, { ...init, signal: givingUp.signal });
-    return await read(withinMs === undefined ? answer : heardAs(answer, waitOn));
+    hearPiece();
+    return await read(withinMs === undefined && onPiece === undefined ? answer : heardAs(answer, hearPiece));
   } catch {
     return undefined; // out of reach, given up, or a page in place of JSON
   } finally {

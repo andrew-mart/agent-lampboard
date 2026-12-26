@@ -203,3 +203,26 @@ test('An answer is waited for as long as more of it comes, and no longer', async
   assert.deepEqual(await answerIn(['["Ask', ' Ben', '"]'], { isWhole: true }), ['Ask Ben']);
   assert.equal(await answerIn(['["Ask', ' Ben'], { isWhole: false }), undefined);
 });
+
+test('Whoever waits for an answer is told of each piece of it as it comes, its head the first', async () => {
+  const line = new TransformStream();
+  const viewer = line.writable.getWriter();
+  globalThis.fetch = async () => new Response(line.readable);
+  let pieces = 0;
+  /** @type {number[]} */
+  const heard = [];
+  const hears = async () => {
+    await new Promise((done) => setImmediate(done));
+    heard.push(pieces);
+  };
+
+  const answer = askViewer('/api/notes', {}, { onPiece: () => (pieces += 1) });
+  await hears();
+  for (const piece of ['["Ask', ' Ben"]']) {
+    await viewer.write(new TextEncoder().encode(piece));
+    await hears();
+  }
+  await viewer.close();
+
+  assert.deepEqual([await answer, heard], [['Ask Ben'], [1, 2, 3]]);
+});

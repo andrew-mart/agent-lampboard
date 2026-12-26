@@ -16,8 +16,8 @@ import { revalidatedPoll } from './revalidated-polls.js';
  * @typedef {object} LampMarks
  * @property {() => Marks} now — the same object as long as the marks are the same
  * @property {(mark: Mark) => void} change — made here at once, and told to the viewer
- * @property {(signal: AbortSignal) => Promise<void>} look — asks the viewer for those it has, until the signal says to wait
- *   no more, and tells it again of those it did not answer
+ * @property {(patience: import('./ask-viewer.js').Patience) => Promise<void>} look — asks the viewer for those it has, and
+ *   tells it again of those it did not answer
  * @property {(listener: (marks: Marks) => void) => void} onChange — the listener called with them each time they are others
  */
 
@@ -90,11 +90,11 @@ function createMarks(address, { initial, take }) {
       show(withMark(marks, mark));
       void tellMade();
     },
-    async look(signal) {
+    async look(patience) {
       void tellMade();
       // what the viewer has answered by now is in what it tells next, or it does not keep it
       const answered = made.filter(({ isAnswered }) => isAnswered);
-      const told = await ask(signal);
+      const told = await ask(patience);
       if (told === undefined) return;
       made = made.filter((one) => !answered.includes(one));
       show(made.reduce((all, { mark }) => withMark(all, mark), take(marks, told)));

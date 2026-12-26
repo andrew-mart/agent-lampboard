@@ -2,13 +2,16 @@
 // Polls of the viewer: each asks again only a while after its last answer came — on a slow link an answer can take
 // longer than the poll's interval, and asks sent on a clock would pile up on the link, each slowing the others — and not
 // while the page is out of sight: a phone's app put away, a tab behind others. In sight again, it asks at once.
-// A phone loses requests under way as its browser is put away, and nothing comes of one, not even that it failed: an ask is
-// given up in a while, or as the page is come back to, and the poll asks anew. That one is waited for longer, for on a slow
-// line an answer may just take so long: given up as soon each time, it would be asked for without end.
+// A phone loses requests under way as its browser is put away, and nothing comes of one, not even that it failed. An ask is
+// given up once nothing of its answer has come in a while, and the poll asks anew; an answer that is long to come on a slow
+// line is waited for as long as more of it comes.
 import { answerMs } from './ask-viewer.js';
 
-/** The longest an answer is waited for: once the viewer is back after a long while, the page is to notice it soon. */
-const longestWaitMs = 60_000;
+/**
+ * How long the page come back to waits for more of an answer that has begun to come: the line may take a moment to be there
+ * again, and on a slow one all that has come would have to come once more.
+ */
+const momentMs = 3000;
 
 /**
  * The window a poll is of, as much of it as it needs.
@@ -24,9 +27,14 @@ const longestWaitMs = 60_000;
  */
 
 /**
- * Asks the viewer, and gives its answer: undefined for none. signal: the answer is waited for no more.
+ * How long the poll waits for an answer, for each request it is made of (ask-viewer.js).
+ * @typedef {Required<Pick<import('./ask-viewer.js').Patience, 'signal' | 'onPiece'>>} PollPatience
+ */
+
+/**
+ * Asks the viewer, and gives its answer: undefined for none.
  * @template Answer
- * @typedef {(signal: AbortSignal) => Promise<Answer | undefined>} Ask
+ * @typedef {(patience: PollPatience) => Promise<Answer | undefined>} Ask
  */
 
 /**
@@ -58,8 +66,11 @@ const longestWaitMs = 60_000;
  */
 export function pollWhileShown(page, { ask, told = () => undefined, everyMs, first }) {
   /**
-   * @typedef {{ givingUp: AbortController, limit: number, lookers: readonly (() => void)[] }} OnItsWay — limit: the timer of
-   *   its giving up; lookers: those who wait until its answer is told
+   * @typedef {object} OnItsWay
+   * @property {AbortController} givingUp
+   * @property {number} limit — the timer of its giving up
+   * @property {boolean} hasBegun — some of its answer has come
+   * @property {readonly (() => void)[]} lookers — those who wait until its answer is told
    */
   /** @type {OnItsWay | undefined} */
   let onItsWay;
@@ -71,8 +82,6 @@ export function pollWhileShown(page, { ask, told = () => undefined, everyMs, fir
   /** @type {number | undefined} */
   let timer;
   let isStopped = false;
-  /** How many asks were given up one after another. */
-  let givenUp = 0;
   const isInSight = () => page.document.visibilityState !== 'hidden';
   const askInAWhile = () => {
     timer = page.setTimeout(() => isInSight() && start(ask), everyMs);
@@ -85,21 +94,26 @@ export function pollWhileShown(page, { ask, told = () => undefined, everyMs, fir
     timer = undefined;
     next = undefined;
     const givingUp = new AbortController();
-    const waitMs = Math.min(answerMs * (1 + givenUp), longestWaitMs);
     /** @type {OnItsWay} */
-    const started = { givingUp, lookers, limit: page.setTimeout(() => findLost(started), waitMs) };
+    const started = { givingUp, limit: page.setTimeout(() => findLost(started), answerMs), hasBegun: false, lookers };
     onItsWay = started;
     lookers = [];
-    request(givingUp.signal).then(
+    request({ signal: givingUp.signal, onPiece: () => hearMore(started) }).then(
       (answer) => end(started, () => told(answer)),
       (error) => end(started, () => console.error(error)),
     );
+  };
+  /** The next piece is waited for as long as the first. @param {OnItsWay} asked */
+  const hearMore = (asked) => {
+    if (asked !== onItsWay) return;
+    asked.hasBegun = true;
+    page.clearTimeout(asked.limit);
+    asked.limit = page.setTimeout(() => findLost(asked), answerMs);
   };
   /** @param {OnItsWay} asked @param {() => void} tell — not called for one given up before */
   const end = (asked, tell) => {
     if (asked !== onItsWay) return;
     page.clearTimeout(asked.limit);
-    givenUp = asked.givingUp.signal.aborted ? givenUp + 1 : 0;
     try {
       tell();
     } catch (error) {
@@ -111,7 +125,7 @@ export function pollWhileShown(page, { ask, told = () => undefined, everyMs, fir
     if (next !== undefined && (isInSight() || lookers.length > 0)) start(next);
     else askInAWhile();
   };
-  /** No answer came in so long. Out of sight that says nothing of the viewer. @param {OnItsWay} asked */
+  /** Nothing of an answer came in so long. Out of sight that says nothing of the viewer. @param {OnItsWay} asked */
   const findLost = (asked) => {
     asked.givingUp.abort();
     next ??= ask;
@@ -124,12 +138,18 @@ export function pollWhileShown(page, { ask, told = () => undefined, everyMs, fir
     lookers.unshift(...onItsWay.lookers);
     onItsWay = undefined;
   };
+  /** What is on its way is waited for no more. */
+  const askAnew = () => {
+    letGo();
+    if (isInSight() || lookers.length > 0) start(ask);
+  };
   const onVisibility = () => {
     if (!isInSight()) return;
-    // it may have been lost while the page was away, which says nothing of the line
-    letGo();
-    givenUp = 0;
-    start(ask);
+    // it may have been lost while the page was away
+    if (onItsWay === undefined || !onItsWay.hasBegun) return askAnew();
+    next = ask;
+    page.clearTimeout(onItsWay.limit);
+    onItsWay.limit = page.setTimeout(askAnew, momentMs);
   };
   page.document.addEventListener('visibilitychange', onVisibility);
   if (first === 'after-a-while') askInAWhile();

@@ -1,6 +1,6 @@
 // The line between a page under test and its viewer in memory (memory-viewer.js), as a browser gives it to the page: its
-// requests and its streams. A test holds answers back, as a slow link does, gives others in their place, or takes the
-// viewer out of the page's reach. A request the viewer does not know, or cannot read, is a slip of the page's: its test
+// requests and its streams. A test holds answers back, or has them come piece by piece, as a slow link does, gives others in
+// their place, or takes the viewer out of the page's reach. A request the viewer does not know, or cannot read, is a slip of the page's: its test
 // fails of it (page.js).
 import { createHash } from 'node:crypto';
 
@@ -117,6 +117,10 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
    * @type {Map<string, { released: Promise<void>, letGo: () => void, left: number }>}
    */
   const held = new Map();
+  /** The requests whose answers come piece by piece. @type {Set<string>} */
+  const slowly = new Set();
+  /** Those answers that have begun to come and not ended. @type {Set<InPieces>} */
+  const coming = new Set();
   /** The page's streams, connecting and open. @type {Set<Stream>} */
   const streams = new Set();
   /** Whether the viewer is in reach: its computer may be off. */
@@ -218,7 +222,7 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
       build = ofBuild;
       const page = pages;
       /** @param {string} address @param {RequestInit} init @returns {Promise<Response>} */
-      const ask = async (address, { method = 'GET', body, headers }) => {
+      const ask = async (address, { method = 'GET', body, headers, signal }) => {
         const url = new URL(address, origin);
         const isTaken = method === 'GET' || isFromThePage(new Headers(headers));
         /** @type {Asked} */
@@ -242,7 +246,12 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
         await onItsWay(turnsOf(one.request));
         if (page !== pages) return new Promise(() => undefined);
         if (!isInReach) throw new TypeError('Failed to fetch');
-        return json === undefined ? new Response('Refused', { status, headers: ofViewer }) : Response.json(json, { status, headers: ofViewer });
+        if (json === undefined) return new Response('Refused', { status, headers: ofViewer });
+        if (!slowly.has(one.request)) return Response.json(json, { status, headers: ofViewer });
+        const answer = inPieces(JSON.stringify(json));
+        coming.add(answer);
+        signal?.addEventListener('abort', () => void (coming.delete(answer) && answer.breakOff(signal.reason)));
+        return new Response(answer.body, { status, headers: { ...ofViewer, 'Content-Type': 'application/json' } });
       };
       return {
         EventSource: class extends Stream {
@@ -319,6 +328,25 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
         await settled();
       },
       /**
+       * The answers to these requests come over a slow line from now on: their heads at once, a piece more of each as the test
+       * says so, all that is left as the line is fast again.
+       * @param {readonly string[]} requests
+       */
+      isSlow(requests) {
+        for (const request of requests) slowly.add(named(request));
+      },
+      /** A piece more comes of each answer that has begun to. */
+      async sendsMore() {
+        for (const answer of coming) answer.more();
+        await settled();
+      },
+      async isFastAgain() {
+        slowly.clear();
+        for (const answer of coming) answer.rest();
+        coming.clear();
+        await settled();
+      },
+      /**
        * Out of the page's reach: nothing it asks is answered, its streams are lost — or, behind a proxy, that one's page of
        * an error comes for whatever it asks.
        * @param {{ isBehindProxy?: boolean }} [how]
@@ -360,6 +388,36 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
         build = `${build}0`;
       },
     },
+  };
+}
+
+/**
+ * @typedef {object} InPieces — an answer that comes piece by piece
+ * @property {ReadableStream<Uint8Array<ArrayBuffer>>} body
+ * @property {() => void} more — a character of it
+ * @property {() => void} rest — all that is left
+ * @property {(reason: unknown) => void} breakOff — no more of it comes
+ */
+
+/** @param {string} text @returns {InPieces} */
+function inPieces(text) {
+  const bytes = new TextEncoder().encode(text);
+  let sent = 0;
+  const { readable, writable } = new TransformStream();
+  const line = writable.getWriter();
+  /** What the page has given up it does not read. @param {Promise<void>} sending */
+  const send = (sending) => void sending.catch(() => undefined);
+  return {
+    body: readable,
+    more() {
+      send(line.write(bytes.slice(sent, sent + 1)));
+      sent += 1;
+    },
+    rest() {
+      send(line.write(bytes.slice(sent)));
+      send(line.close());
+    },
+    breakOff: (reason) => send(line.abort(reason)),
   };
 }
 

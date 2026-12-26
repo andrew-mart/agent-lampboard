@@ -47,15 +47,15 @@ export function createListCatchUp({ page, everyMs, saved, tell, caughtUp }) {
   let minute = 0;
 
   /**
-   * @param {AbortSignal} signal
+   * @param {import('./ask-viewer.js').Patience} patience
    * @param {string} [observed] - what the viewer read as it told of a change: it need not read anew for what changed
    * @returns {Promise<Answer | undefined>} — none: no answer, or that of a proxy in the viewer's place
    */
-  const ask = (signal, observed) => {
+  const ask = (patience, observed) => {
     const isWhole = version === undefined;
     const query = new URLSearchParams({ since: isWhole ? '' : String(version) });
     if (!isWhole && observed !== undefined) query.set('observed', observed);
-    return answerOf(`/api/sessions?${query}`, { signal }, async (response) => {
+    return answerOf(`/api/sessions?${query}`, patience, async (response) => {
       const reply = response.ok ? await response.json() : undefined;
       if (!isRecord(reply) || typeof reply.version !== 'number' || typeof reply.total !== 'number') return undefined;
       const build = response.headers.get('x-viewer-build');
@@ -129,7 +129,7 @@ export function createListCatchUp({ page, everyMs, saved, tell, caughtUp }) {
      * @param {string} [observed] - names what it read as it saw that
      */
     changed(observed) {
-      poll.poke((signal) => ask(signal, observed));
+      poll.poke((patience) => ask(patience, observed));
     },
   };
 }
