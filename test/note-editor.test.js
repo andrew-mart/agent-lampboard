@@ -18,6 +18,8 @@ const { createNoteEditor } = await import('../public/view/note-editor.js');
 function editorOver(text) {
   /** @type {string[]} */
   const saved = [];
+  /** What each was written over. @type {string[]} */
+  const writtenOver = [];
   /** @type {string[]} */
   const mounted = [];
   /** @type {HTMLTextAreaElement | undefined} */
@@ -40,7 +42,10 @@ function editorOver(text) {
     text,
     shown: 'preview',
     placeholder: 'Write here',
-    save: (written) => void saved.push(written),
+    save: ({ text, over }) => {
+      saved.push(text);
+      writtenOver.push(over);
+    },
     onOpen: () => undefined,
     mount: async (host, given) => {
       options = given;
@@ -83,7 +88,7 @@ function editorOver(text) {
     options?.onBlur();
   };
   const shown = () => box?.value;
-  return { editor, saved, mounted, type, leave, shown };
+  return { editor, saved, writtenOver, mounted, type, leave, shown };
 }
 
 /** The editor made: its making's promises settled — setImmediate, not the timers a test may have taken over. */
@@ -108,6 +113,27 @@ test('noteEditor_Should_SaveSecondAfterTypingStops_AndAtOnceWhenLeft', async (t)
   leave();
 
   assert.deepEqual({ typing, paused, saved }, { typing: [], paused: ['# Plan\n- one'], saved: ['# Plan\n- one', '# Plan\n- one\n- two'] });
+});
+
+// By that the viewer tells whether the note was written on elsewhere meanwhile
+test('What is typed is saved with what it was written over: what was saved last, or shown as the note came again', async () => {
+  const { editor, saved, writtenOver, type, leave } = editorOver('# Plan');
+  await mounting();
+
+  type('# Plan, rent');
+  leave();
+  type('# Plan, rent, Ann');
+  // come again while it is typed in, it is not shown
+  editor.show('# Plan, done');
+  leave();
+  editor.show('# Plan, done');
+  type('# Plan, done, Ben');
+  leave();
+
+  assert.deepEqual([saved, writtenOver], [
+    ['# Plan, rent', '# Plan, rent, Ann', '# Plan, done, Ben'],
+    ['# Plan', '# Plan, rent', '# Plan, done'],
+  ]);
 });
 
 // ↶ undoes what was typed, ↷ does it again — what the note then says saved as what is typed is, whether or not the

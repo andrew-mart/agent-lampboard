@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changeNotes } from '../public/model/notes.js';
+import { changeNotes, markOf } from '../public/model/notes.js';
 import { parseSteps, recordStep, stepOf, undoStep } from '../public/model/notes-history.js';
 
 /** @typedef {import('../public/model/notes.js').Note} Note */
@@ -42,6 +42,20 @@ test('stepOf_Should_KeepNoteBeforeAndAfterChange_AndNoStepForChangeOfNothing', (
       undefined,
     ],
   );
+});
+
+test('Words that become a note of their own are a step of that note, and so are those written after them', () => {
+  const done = { ...plan, text: '# Plan, done' };
+  const apart = { id: 'n9', at: '2026-10-27T09:40:00.000Z', shown: /** @type {const} */ ('inline') };
+  const rent = { ...apart, text: '# Plan, rent', writtenIn: 'n1' };
+  /** @param {string} over @param {string} text @returns {NoteChange} */
+  const written = (over, text) => ({ action: 'edit', id: 'n1', text, over: markOf(over), apart });
+
+  const first = stepped([done], written('# Plan', '# Plan, rent'));
+  const after = stepped(first.after, written('# Plan, rent', '# Plan, rent, Ann'));
+
+  assert.deepEqual(first.step, { ...stamp, action: 'add', before: undefined, after: rent });
+  assert.deepEqual(after.step, { ...stamp, action: 'edit', before: rent, after: { ...rent, text: '# Plan, rent, Ann' } });
 });
 
 // Undoing a step leaves the notes as they were before it: a note added is gone, one removed is back in its place, an

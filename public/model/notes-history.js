@@ -2,7 +2,7 @@
 // The history of a project folder's notes: each change a step — the note as it was before it and as it became — kept
 // the latest first, so that any step can be undone: the note put back as it was, itself a step of its own.
 import { isRecord, text } from './narrow.js';
-import { parseNotes } from './notes.js';
+import { changeMadeOf, parseNotes } from './notes.js';
 
 /**
  * @typedef {import('./notes.js').Note} Note
@@ -17,11 +17,12 @@ import { parseNotes } from './notes.js';
  * The step a change made: its note before and after it; none when the change changed nothing.
  * @param {readonly Note[]} before — the notes before the change
  * @param {readonly Note[]} after — the notes it left
- * @param {NoteChange} change
+ * @param {NoteChange} told
  * @param {{ id: string, at: string }} stamp — the step's id, and when it was made
  * @returns {NoteStep | undefined}
  */
-export function stepOf(before, after, change, stamp) {
+export function stepOf(before, after, told, stamp) {
+  const change = changeMadeOf(before, told);
   const noteId = change.action === 'add' || change.action === 'put' ? change.note.id : change.id;
   const was = before.find((note) => note.id === noteId);
   const now = after.find((note) => note.id === noteId);

@@ -17,6 +17,8 @@ import { renderMarkdown } from './markdown.js';
  * @typedef {{ text: string, shown: NoteShownAs, placeholder: string, onChange: (text: string) => void, onBlur: () => void, onOpen: (target: OpenTarget) => void }} MountOptions
  * @typedef {{ text: () => string, replace: (text: string) => void, focus: () => void, hasFocus: () => boolean, undo: () => void, redo: () => void, canUndo: () => boolean, canRedo: () => boolean, destroy: () => void }} MountedEditor
  *   — undo, redo: what was typed undone, done again; canUndo, canRedo: whether there is something to
+ * @typedef {{ text: string, over: string }} Written — a note's text as typed, and the one it was written over: as last saved,
+ *   or shown as the note came again
  * @typedef {(host: HTMLElement, options: MountOptions) => Promise<MountedEditor>} MountEditor — the editor itself, made
  *   in host
  * @typedef {object} NoteEditor
@@ -37,8 +39,8 @@ import { renderMarkdown } from './markdown.js';
 const saveAfter = 1000;
 
 /**
- * @param {{ text: string, shown: NoteShownAs, placeholder: string, save: (text: string) => void, onOpen: (target: OpenTarget) => void, mount: MountEditor }} source
- *   — save: what is typed, as it stands; onOpen: a link Ctrl+clicked
+ * @param {{ text: string, shown: NoteShownAs, placeholder: string, save: (written: Written) => void, onOpen: (target: OpenTarget) => void, mount: MountEditor }} source
+ *   — onOpen: a link Ctrl+clicked
  * @returns {NoteEditor}
  */
 export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount }) {
@@ -70,8 +72,9 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     clearTimeout(waiting);
     waiting = undefined;
     if (latest === saved) return;
+    const over = saved;
     saved = latest;
-    save(latest);
+    save({ text: latest, over });
   };
   /** @param {string} next */
   const changed = (next) => {

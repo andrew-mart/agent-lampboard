@@ -78,7 +78,7 @@ function noteOpen() {
       },
     },
     note: () => kept.now,
-    edit: (id, text) => void asked.push(['edit', id, text]),
+    edit: (id, { text, over }) => void asked.push(['edit', id, text, over]),
     rename: (id, name) => void asked.push(['rename', id, name]),
     remove: (id) => void asked.push(['remove', id]),
     leave: () => void asked.push(['leave']),
@@ -92,7 +92,7 @@ function noteOpen() {
     },
     editorOf: ({ text, save }) => {
       editor.element.textContent = text;
-      editor.type = save;
+      editor.type = (typed) => save({ text: typed, over: text });
       return editor;
     },
   }, page.overlays);
@@ -119,7 +119,7 @@ test('notePanel_Should_ShowNoteInItsEditor_SavingWhatIsTyped', () => {
 
   editor.type('# Plan\n- check the build and the deploy');
 
-  assert.deepEqual({ title: panel.name(), shown: editor.element.textContent, asked }, { title: 'Plan', shown: plan.text, asked: [['edit', 'n3', '# Plan\n- check the build and the deploy']] });
+  assert.deepEqual({ title: panel.name(), shown: editor.element.textContent, asked }, { title: 'Plan', shown: plan.text, asked: [['edit', 'n3', '# Plan\n- check the build and the deploy', plan.text]] });
 });
 
 // The note is named in a field above it: its first line there, while it has no name; the name is saved a second after

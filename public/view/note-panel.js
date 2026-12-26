@@ -19,7 +19,7 @@ import { noteName, noteTitle } from '../model/notes.js';
 const saveAfter = 1000;
 
 /**
- * @param {{ toFile: { path: () => string, create: (path: string, content: string, replace: boolean) => Promise<import('../model/notes.js').FileCreated> }, engine: { title: () => string, switch: () => void }, note: () => Note | undefined, edit: (id: string, text: string) => void, rename: (id: string, name: string) => void, remove: (id: string) => void, leave: () => void, toDesk: { others: () => readonly import('../model/desks.js').DeskRef[], move: (path: string) => Promise<import('./notes-store.js').NoteMoved> }, editorOf: EditorOf }} source
+ * @param {{ toFile: { path: () => string, create: (path: string, content: string, replace: boolean) => Promise<import('../model/notes.js').FileCreated> }, engine: { title: () => string, switch: () => void }, note: () => Note | undefined, edit: (id: string, written: import('./note-editor.js').Written) => void, rename: (id: string, name: string) => void, remove: (id: string) => void, leave: () => void, toDesk: { others: () => readonly import('../model/desks.js').DeskRef[], move: (path: string) => Promise<import('./notes-store.js').NoteMoved> }, editorOf: EditorOf }} source
  *   — toFile: the note saved to a file — path: the one offered, in the session's folder under the note's name; create:
  *   the file written, one there written over only when told to replace it; engine: the notes' editor, as the viewer's setting has it — title: what a press does; switch: the other one, every
  *   note's editor made anew; note: the note as the page has it now, none once it is removed; edit: its new text;
@@ -53,9 +53,9 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   };
   const editor = editorOf({
     text: first.text,
-    save: (text) => {
-      edit(id, text);
-      firstLine = noteTitle(text);
+    save: (written) => {
+      edit(id, written);
+      firstLine = noteTitle(written.text);
       showName();
     },
   });

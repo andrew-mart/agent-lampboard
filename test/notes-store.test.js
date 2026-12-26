@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isRecord } from '../public/model/narrow.js';
-import { changeNotes, parseNoteChange } from '../public/model/notes.js';
+import { changeNotes, markOf, parseNoteChange } from '../public/model/notes.js';
 import { createNotesStore } from '../public/view/notes-store.js';
 import { createViewerByHand, openBarePage } from '../test-support/viewer-by-hand.js';
 
@@ -28,7 +28,11 @@ async function storeOver(t, notes, onDeskWrite = () => {}) {
     await request.answer(kept);
     return change;
   };
-  return { store, shown, viewer, nextChange };
+  /** @param {import('../public/model/notes.js').NoteChange} change */
+  const isChangedElsewhere = (change) => {
+    kept = changeNotes(kept, change);
+  };
+  return { store, shown, viewer, nextChange, isChangedElsewhere };
 }
 
 /** @param {string} text @param {string} at */
@@ -76,7 +80,11 @@ test('notesStore_Should_AddNoteTheWayAsked_UndoStepAtOnce_AndReadHistory', async
 
 /** The time a note sent was stamped with, whatever it is. @param {unknown} sent */
 function isoOf(sent) {
-  return sent !== null && typeof sent === 'object' && 'at' in sent && typeof sent.at === 'string' ? sent.at : 'no time';
+  return isRecord(sent) && typeof sent.at === 'string' ? sent.at : 'no time';
+}
+/** The id it was given, whatever it is. @param {unknown} sent */
+function idOf(sent) {
+  return isRecord(sent) && typeof sent.id === 'string' ? sent.id : 'no id';
 }
 
 // A note is written under a name; one written with its name left blank goes without one
@@ -98,32 +106,71 @@ test('notesStore_Should_SendNoteName_WithNoteWritten', async (t) => {
   assert.notEqual(other, id);
 });
 
+test('Words written in a note are told with a mark of what they were written over, and the note they become if that is gone', async (t) => {
+  const { store, nextChange } = await storeOver(t, [{ ...note('- rent', '1'), shown: 'panel', name: 'Week plan' }]);
+
+  store.edit('1', { text: '- rent a room', over: '- rent' });
+  const { apart, ...told } = await nextChange();
+  store.edit('gone', { text: 'Call Ben back', over: 'Call Ben' });
+  const { apart: ofOneGone } = await nextChange();
+
+  assert.deepEqual(told, { action: 'edit', id: '1', text: '- rent a room', over: markOf('- rent') });
+  assert.deepEqual(apart, { id: idOf(apart), at: isoOf(apart), shown: 'panel', name: 'Week plan' });
+  assert.deepEqual(ofOneGone, { id: idOf(ofOneGone), at: isoOf(ofOneGone), shown: 'inline' });
+  assert.equal(new Set(['1', 'gone', 'no id', idOf(apart), idOf(ofOneGone)]).size, 5);
+});
+
+/**
+ * A note typed on: each text is written over the one before it.
+ * @param {ReturnType<typeof createNotesStore>} store @param {string} id @param {...string} texts — the first is what the note says
+ */
+function typedOn(store, id, ...texts) {
+  for (const [at, text] of texts.entries()) {
+    const over = texts[at - 1];
+    if (over !== undefined) store.edit(id, { text, over });
+  }
+}
+/** Of a change told, the note's id, its text and the mark of what it was written over. @param {Record<string, unknown>} told */
+const written = ({ id, text, over }) => [id, text, over];
+
 // Its whole text goes with each pause in the typing: over a slow line, or with the viewer away, they would pile up
 test('A note written on while a change of it waits is told as it stands by then, not text by text', async (t) => {
-  const { store, viewer, nextChange } = await storeOver(t, [note('# Plan', '1'), note('# Ideas', '2')]);
+  // the second one says what the first has come to by then
+  const { store, viewer, nextChange } = await storeOver(t, [note('# Plan', '1'), note('# Plan\n- rent a room, soon', '2')]);
 
-  store.edit('1', '# Plan\n- rent');
-  store.edit('1', '# Plan\n- rent a room');
-  store.edit('1', '# Plan\n- rent a room, soon');
-  store.edit('2', '# Ideas\n- more');
-  store.edit('1', '# Plan\n- done');
+  typedOn(store, '1', '# Plan', '# Plan\n- rent', '# Plan\n- rent a room', '# Plan\n- rent a room, soon');
+  typedOn(store, '2', '# Plan\n- rent a room, soon', '# Ideas');
+  typedOn(store, '1', '# Plan\n- rent a room, soon', '# Plan\n- done');
   const told = [];
   while (viewer.waiting().length > 0) told.push(await nextChange());
 
-  assert.deepEqual(told, [
-    { action: 'edit', id: '1', text: '# Plan\n- rent' },
-    { action: 'edit', id: '1', text: '# Plan\n- rent a room, soon' },
-    { action: 'edit', id: '2', text: '# Ideas\n- more' },
-    { action: 'edit', id: '1', text: '# Plan\n- done' },
+  assert.deepEqual(told.map(written), [
+    ['1', '# Plan\n- rent', markOf('# Plan')],
+    ['1', '# Plan\n- rent a room, soon', markOf('# Plan\n- rent')],
+    ['2', '# Ideas', markOf('# Plan\n- rent a room, soon')],
+    ['1', '# Plan\n- done', markOf('# Plan\n- rent a room, soon')],
   ]);
+});
+
+// The answer to a change before them brings the note as it was written on elsewhere, and its reader goes on from that
+test('Of two texts of a note that wait, the later one written over something else, each is told', async (t) => {
+  const { store, shown, viewer, nextChange, isChangedElsewhere } = await storeOver(t, [note('Plan', '1'), note('Ideas', '2')]);
+  store.setShown('2', 'panel');
+  store.setShown('2', 'inline');
+  store.edit('1', { text: 'Plan, rent', over: 'Plan' });
+  isChangedElsewhere({ action: 'edit', id: '1', text: 'Plan, done' });
+  await nextChange();
+
+  store.edit('1', { text: 'Plan, done, Ben', over: 'Plan, done' });
+  while (viewer.waiting().length > 0) await nextChange();
+
+  assert.deepEqual(shown.at(-1), ['Plan, rent', 'Plan, done, Ben', 'Ideas']);
 });
 
 // A long log pasted into a note is more than the viewer takes: what was written before it is not lost with it
 test('Of the texts of a note told as one and refused, the one before the last is told then', async (t) => {
   const { store, shown, viewer, nextChange } = await storeOver(t, [note('# Plan', '1')]);
-  store.edit('1', '# Plan\n- rent');
-  store.edit('1', '# Plan\n- rent a room');
-  store.edit('1', '# Plan\n- rent a room\n…and a long log');
+  typedOn(store, '1', '# Plan', '# Plan\n- rent', '# Plan\n- rent a room', '# Plan\n- rent a room\n…and a long log');
 
   await nextChange();
   await viewer.next('POST /api/notes').answer({ ok: false, error: 'Too long' }, 413);
@@ -152,16 +199,13 @@ test('notesStore_Should_ShowNoteMovedAtOnce_AndTellServer', async (t) => {
 test('A note renamed as its new name is typed is told the last of the names that wait, and its name alone', async (t) => {
   const { store, viewer, nextChange } = await storeOver(t, [note('# Plan', '1')]);
 
-  store.edit('1', '# Plan\n- more');
+  typedOn(store, '1', '# Plan', '# Plan\n- more');
   store.rename('1', 'Week');
   store.rename('1', 'Week plan');
-  const told = [];
-  while (viewer.waiting().length > 0) told.push(await nextChange());
+  await nextChange();
+  const told = await nextChange();
 
-  assert.deepEqual(told, [
-    { action: 'edit', id: '1', text: '# Plan\n- more' },
-    { action: 'name', id: '1', name: 'Week plan' },
-  ]);
+  assert.deepEqual([told, viewer.waiting()], [{ action: 'name', id: '1', name: 'Week plan' }, []]);
 });
 
 for (const [how, answer, outcome] of /** @type {const} */ ([
@@ -188,7 +232,7 @@ for (const [how, answer, outcome] of /** @type {const} */ ([
 
 test('A note is put on another desk only once the viewer has what was written in it', async (t) => {
   const { store, viewer, nextChange } = await storeOver(t, [note('# Plan', '1')]);
-  store.edit('1', '# Plan\n- more');
+  typedOn(store, '1', '# Plan', '# Plan\n- more');
 
   const moving = store.toDesk('1', '/home/ann/.desks/Ideas.json');
   await new Promise((done) => setImmediate(done));

@@ -21,7 +21,7 @@ const idea = { id: 'n1', text: 'idea: `herdr tab focus`', at: '2026-10-27T09:00:
 /**
  * A note's editor in place of CodeMirror: its text in its element; what it is shown, how, and whether it was let go of,
  * recorded; type saves as typing does.
- * @param {{ text: string, save: (text: string) => void }} given
+ * @param {Parameters<import('../public/view/notes-view.js').EditorOf>[0]} given
  */
 function fakeEditor({ text, save }) {
   const element = Object.assign(window.document.createElement('div'), { className: 'note-editor', textContent: text });
@@ -52,7 +52,7 @@ function fakeEditor({ text, save }) {
     },
     /** @param {string} typed */
     type(typed) {
-      save(typed);
+      save({ text: typed, over: text });
     },
   };
   return editor;
@@ -66,7 +66,7 @@ function notesShown() {
   const editors = [];
   const view = createNotesView({
     add: () => void asked.push(['add']),
-    edit: (id, text) => void asked.push(['edit', id, text]),
+    edit: (id, { text, over }) => void asked.push(['edit', id, text, over]),
     remove: (id) => void asked.push(['remove', id]),
     open: (id) => void asked.push(['open', id]),
     setShown: (id, shown) => void asked.push(['shown', id, shown]),
@@ -100,7 +100,7 @@ test('notesView_Should_ShowNotesInFullAsTheirEditors_AndSaveWhatIsTypedAsTheirTe
 
   assert.deepEqual(
     { count: view.element.querySelector('.outline-count')?.textContent, notes: [...view.element.querySelectorAll('.note > .note-editor')].map((one) => one.textContent), asked },
-    { count: '2', notes: [todo.text, idea.text], asked: [['edit', 'n2', '**TODO** check the build and the deploy']] },
+    { count: '2', notes: [todo.text, idea.text], asked: [['edit', 'n2', '**TODO** check the build and the deploy', todo.text]] },
   );
 });
 

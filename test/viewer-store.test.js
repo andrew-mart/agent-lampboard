@@ -286,6 +286,22 @@ test('The page is told of a change refused, and why', async (t) => {
   assert.deepEqual(told, [{ of: `/api/words ${t.name}`, state: 'refused', why: 'Too long' }]);
 });
 
+test('The page is told where what was changed is, if the viewer had to put it somewhere else', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  /** @param {readonly string[]} list @param {{ add: string }} change */
+  const elsewhere = (list, { add }) => (list.includes(`${add}, again`) ? `${add} was there: it is there again.` : undefined);
+  const store = createViewerStore({ ...words, session: t.name, elsewhere });
+  await viewer.next('GET /api/words').answer([]);
+  const told = toldUnsaved();
+
+  void store.change({ add: 'A' });
+  void store.change({ add: 'B' });
+  await viewer.answersEach('POST /api/words', [['A'], ['A', 'B, again']]);
+
+  assert.deepEqual(told, [{ of: `/api/words ${t.name}`, state: 'elsewhere', where: 'B was there: it is there again.' }]);
+});
+
 test('A change that does not show until it is made is its maker\'s to speak of: the page is told nothing', async (t) => {
   openBarePage(t);
   const viewer = createViewerByHand();

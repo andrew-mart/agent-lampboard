@@ -3,7 +3,7 @@
 // device, sees the same ones. The history of their changes is read from the viewer too; a step of it undone is a change as
 // any other.
 import { newId } from '../model/new-id.js';
-import { changeNotes, joinNoteChanges, parseNotes, withName } from '../model/notes.js';
+import { changeNotes, joinNoteChanges, markOf, parseNotes, withName } from '../model/notes.js';
 import { parseSteps, undoStep } from '../model/notes-history.js';
 import { answerMs, askViewer, refusalIn, tellViewer } from './ask-viewer.js';
 import { createViewerStore } from './viewer-store.js';
@@ -28,8 +28,8 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     parse: parseNotes,
     apply: changeNotes,
     join: joinNoteChanges,
-    // removed on another device, or another desk taken up there: the viewer keeps nothing of what is written in it
-    lost: (list, change) => (change.action === 'edit' && !list.some(({ id }) => id === change.id) ? 'The note is not on this desk any more.' : undefined),
+    elsewhere: (list, change) =>
+      change.action === 'edit' && 'apart' in change && list.some(({ id }) => id === change.apart.id) ? 'The note was changed meanwhile: what you wrote is a note of its own.' : undefined,
   });
   notes.onChange(onChange);
   /** @param {NoteChange} change */
@@ -52,9 +52,15 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
       void change({ action: 'add', note: withName({ id, text, at: new Date().toISOString(), shown }, name) });
       return id;
     },
-    /** A note's new text. @param {string} id @param {string} text */
-    edit(id, text) {
-      void change({ action: 'edit', id, text });
+    /**
+     * Words written in a note. If it says something else by the time the viewer hears of them, or is gone, they are a note of
+     * their own, shown and named as this one is.
+     * @param {string} id @param {import('./note-editor.js').Written} written
+     */
+    edit(id, { text, over }) {
+      const { shown, name } = notes.now().find((note) => note.id === id) ?? { shown: 'inline', name: undefined };
+      const apart = { id: newId(), at: new Date().toISOString(), shown, ...(name === undefined ? {} : { name }) };
+      void change({ action: 'edit', id, text, over: markOf(over), apart });
     },
     /** A note's new name, a blank one none: its first line then names it. @param {string} id @param {string} name */
     rename(id, name) {

@@ -1461,7 +1461,7 @@ function createPage() {
         },
         engine: notesEngine,
         note: () => notesNow.find((one) => one.id === noteId),
-        edit: (shownId, text) => notes.edit(shownId, text),
+        edit: (shownId, written) => notes.edit(shownId, written),
         rename: (shownId, name) => notes.rename(shownId, name),
         remove: (shownId) => notes.remove(shownId),
         // a note removed — here or elsewhere — is left at once: the side panel put away, if it shows it
@@ -1517,7 +1517,7 @@ function createPage() {
       desk: { label: deskView.label, panel: deskView.panel },
       // a note written set apart, in the side panel, the cursor in it: unfolded, it shows in full here
       add: () => openNote(notes.add('', 'panel', '')).focus(),
-      edit: (noteId, text) => notes.edit(noteId, text),
+      edit: (noteId, written) => notes.edit(noteId, written),
       remove: (noteId) => notes.remove(noteId),
       open: openNote,
       setShown: (noteId, shown) => notes.setShown(noteId, shown),

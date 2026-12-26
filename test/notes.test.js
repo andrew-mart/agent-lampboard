@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changeNotes, noteFilePath, noteName, noteTitle, notesFolderOf, parseNoteChange, parseNotes } from '../public/model/notes.js';
+import { changeNotes, markOf, noteFilePath, noteName, noteTitle, notesFolderOf, parseNoteChange, parseNotes } from '../public/model/notes.js';
 
 /** @typedef {import('../public/model/notes.js').Note} Note */
 
@@ -110,6 +110,37 @@ test('changeNotes_Should_NameNoteByHand_AndKeepName_When_ItsTextIsEdited', () =>
   assert.deepEqual([named.at(-1)?.text, unnamed.at(-1)], [older.text, { ...older, text: '**TODO** check the deploy' }]);
 });
 
+/**
+ * Notes by their ids and words, and the note the words were first written in, where that was another.
+ * @param {...[id: string, text: string, writtenIn?: string]} kept
+ * @returns {readonly Note[]}
+ */
+const notesOf = (...kept) => kept.map(([id, text, writtenIn]) => ({ id, text, at: older.at, shown: 'inline', ...(writtenIn === undefined ? {} : { writtenIn }) }));
+
+// Nobody's text is written over unseen: the words of whoever comes second go into a note of their own, and those written after
+// them there too. What is told once more, its answer lost, is there already
+for (const { how, over, text, notes, become } of [
+  { how: 'that says what they were written over take its place', over: 'Plan', text: 'Plan, rent', notes: notesOf(['n1', 'Plan'], ['n2', 'Plan']), become: notesOf(['n1', 'Plan, rent'], ['n2', 'Plan']) },
+  { how: 'written on elsewhere are a note of their own', over: 'Plan', text: 'Plan, rent', notes: notesOf(['n1', 'Plan, done'], ['n2', 'Plan']), become: notesOf(['new', 'Plan, rent', 'n1'], ['n1', 'Plan, done'], ['n2', 'Plan']) },
+  { how: 'removed elsewhere are a note of their own', over: 'Plan', text: 'Plan, rent', notes: notesOf(['n2', 'Plan']), become: notesOf(['new', 'Plan, rent', 'n1'], ['n2', 'Plan']) },
+  { how: 'go where those before them went', over: 'Plan, rent', text: 'Plan, rent, Ann', notes: notesOf(['a', 'Plan, rent', 'n1'], ['n1', 'Plan, done']), become: notesOf(['a', 'Plan, rent, Ann', 'n1'], ['n1', 'Plan, done']) },
+  { how: 'are a note of their own again, those before them written on elsewhere too', over: 'Plan, rent', text: 'Plan, rent, Ann', notes: notesOf(['a', 'Plan, no rent', 'n1'], ['n1', 'Plan, done']), become: notesOf(['new', 'Plan, rent, Ann', 'n1'], ['a', 'Plan, no rent', 'n1'], ['n1', 'Plan, done']) },
+  { how: 'that says them already change nothing', over: 'Plan', text: 'Plan, rent', notes: notesOf(['n1', 'Plan, rent'], ['a', 'Plan', 'n1']), become: notesOf(['n1', 'Plan, rent'], ['a', 'Plan', 'n1']) },
+  { how: 'change nothing where they are a note of their own already', over: 'Plan', text: 'Plan, rent', notes: notesOf(['a', 'Plan, rent', 'n1'], ['n1', 'Plan, done']), become: notesOf(['a', 'Plan, rent', 'n1'], ['n1', 'Plan, done']) },
+]) {
+  test(`Words written in a note ${how}`, () => {
+    const change = /** @type {const} */ ({ action: 'edit', id: 'n1', text, over: markOf(over), apart: { id: 'new', at: older.at, shown: 'inline' } });
+
+    assert.deepEqual(changeNotes(notes, change), become);
+  });
+}
+
+test('The note that words were first written in is kept with them', () => {
+  const [apart, other] = notesOf(['a', 'Plan, rent', 'n1'], ['n1', 'Plan, done']);
+
+  assert.deepEqual(parseNotes([apart, { ...other, writtenIn: 7 }]), [apart, other]);
+});
+
 // A name comes and goes with its note — in the server's file, in a note added or an edit sent by the page — without the
 // spaces around it; a blank name, or one of another kind, is none
 test('parseNotes_And_parseNoteChange_Should_CarryNoteName', () => {
@@ -152,6 +183,9 @@ test('parseNoteChange_Should_ReadOnlyWellFormedChanges', () => {
     [
       parseNoteChange({ action: 'add', note: older }),
       parseNoteChange({ action: 'edit', id: 'n1', text: 'new text' }),
+      parseNoteChange({ action: 'edit', id: 'n1', text: 'new text', over: '2a9f', apart: { id: 'n9', at: older.at, shown: 'panel', name: 'Plan' } }),
+      parseNoteChange({ action: 'edit', id: 'n1', text: 'new text', over: '2a9f', apart: { id: 'n9' } }),
+      parseNoteChange({ action: 'edit', id: 'n1', text: 'new text', over: 7, apart: { id: 'n9', at: older.at, shown: 'panel' } }),
       parseNoteChange({ action: 'name', id: 'n1', name: 'Build checks' }),
       parseNoteChange({ action: 'name', id: 'n1' }),
       parseNoteChange({ action: 'remove', id: 'n1' }),
@@ -170,6 +204,9 @@ test('parseNoteChange_Should_ReadOnlyWellFormedChanges', () => {
     [
       { action: 'add', note: older },
       { action: 'edit', id: 'n1', text: 'new text' },
+      { action: 'edit', id: 'n1', text: 'new text', over: '2a9f', apart: { id: 'n9', at: older.at, shown: 'panel', name: 'Plan' } },
+      undefined,
+      undefined,
       { action: 'name', id: 'n1', name: 'Build checks' },
       undefined,
       { action: 'remove', id: 'n1' },

@@ -13,8 +13,13 @@ import { createRetry } from './retry.js';
 export const unsavedEvent = 'viewer:unsaved';
 /**
  * How the changes of one list, or of whatever else the viewer keeps, stand with it; of: which. They wait for an answer in
- * vain, are saved after all, or one of them is refused and gone from the page, and why, in words.
- * @typedef {{ of: string } & ({ state: 'waits' | 'saved' } | { state: 'refused', why: string })} Unsaved
+ * vain, are saved after all, or one of them is refused and gone from the page, and why, or put somewhere else, and where, in
+ * words.
+ * @typedef {{ of: string } & (
+ *   | { state: 'waits' | 'saved' }
+ *   | { state: 'refused', why: string }
+ *   | { state: 'elsewhere', where: string }
+ * )} Unsaved
  */
 
 /**
@@ -33,8 +38,8 @@ export const unsavedEvent = 'viewer:unsaved';
  *   given
  * @property {Readonly<Record<string, string>>} [refusals] - why the viewer may refuse a change, by its own word: whoever made
  *   it says so where it was made. Any other refusal is said on the page, and so are these once the change was told in vain
- * @property {(told: Value, change: Change) => string | undefined} [lost] - why what was changed is not in what the viewer
- *   keeps after it, said on the page as a refusal is; undefined: it is there
+ * @property {(told: Value, change: Change) => string | undefined} [elsewhere] - where what was changed is by the viewer's
+ *   answer, if it had to put it somewhere else: said on the page, for its reader to find it
  */
 
 /**
@@ -69,7 +74,7 @@ const untold = new Map();
  * @param {Kept<Value, Change>} kept
  * @returns {ViewerStore<Value, Change>}
  */
-export function createViewerStore({ address, session, body = (change) => ({ change }), refusals = {}, lost, ...kind }) {
+export function createViewerStore({ address, session, body = (change) => ({ change }), refusals = {}, elsewhere, ...kind }) {
   const key = `${address} ${session}`;
   // of one kind with this: what the viewer keeps at an address is changed by one module alone
   const left = /** @type {SharedValue<Value, Change> | undefined} */ (untold.get(key));
@@ -82,8 +87,11 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
     ask: () => askViewer(address, { session }, { withinMs: answerMs }),
     async tell(change, id) {
       const answer = await tellViewer(address, { session, ...body(change) }, { withinMs: answerMs, changeId: id });
+      const error = refusalIn(answer);
       // a change that does not show until it is made is its maker's to speak of
-      if (kind.apply !== undefined) unsaved.answered(refusalIn(answer) ?? lost?.(kind.parse(answer), change));
+      if (kind.apply !== undefined) unsaved.answered(error);
+      const where = error === undefined ? elsewhere?.(kind.parse(answer), change) : undefined;
+      if (where !== undefined) unsaved.isElsewhere(where);
       return answer;
     },
     onWaiting() {
@@ -123,13 +131,13 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
 }
 
 /**
- * Tells the page what its reader would not know: that changes wait in vain, or that one is refused.
+ * Tells the page what its reader would not know: that changes wait in vain, that one is refused, or is somewhere else.
  * @param {string} of
  * @param {Readonly<Record<string, string>>} refusals — as in Kept
  */
 function createUnsavedTeller(of, refusals) {
   let isInVain = false;
-  /** @param {{ state: 'waits' | 'saved' } | { state: 'refused', why: string }} how */
+  /** @param {{ state: 'waits' | 'saved' } | { state: 'refused', why: string } | { state: 'elsewhere', where: string }} how */
   const say = (how) => void window.dispatchEvent(new CustomEvent(unsavedEvent, { detail: { of, ...how } }));
   return {
     /** @param {string | undefined} error — why a change was not made, undefined for one made */
@@ -142,6 +150,8 @@ function createUnsavedTeller(of, refusals) {
         isInVain = false;
       }
     },
+    /** @param {string} where */
+    isElsewhere: (where) => say({ state: 'elsewhere', where }),
     toldAll() {
       if (isInVain) say({ state: 'saved' });
       isInVain = false;

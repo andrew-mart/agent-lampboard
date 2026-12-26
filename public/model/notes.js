@@ -1,23 +1,31 @@
 // @ts-check
 // Notes of a project folder, written in markdown beside its sessions: every session in the folder — Claude Code's or
 // Codex's — shows the same ones, the latest written first.
+import { hash53 } from './hash.js';
 import { isRecord, text } from './narrow.js';
 
 /**
  * @typedef {'inline' | 'panel'} NoteShown — in full in the outline, or listed there by its name, opening in the side panel
- * @typedef {{ id: string, text: string, at: string, shown: NoteShown, name?: string }} Note — text: markdown; at: when it
- *   was written; name: given by hand, to list it by instead of its first line
+ * @typedef {{ id: string, text: string, at: string, shown: NoteShown, name?: string, writtenIn?: string }} Note — text:
+ *   markdown; at: when it was written; name: given by hand, to list it by instead of its first line; writtenIn: the note its
+ *   words were written in, which said something else by then (changeMadeOf)
+ * @typedef {Omit<Note, 'text' | 'writtenIn'>} NoteHead — a note but for its words
+ * @typedef {{ action: 'edit', id: string, text: string, over: string, apart: NoteHead }} NoteWritten — a note's new text;
+ *   over: a mark of the one it was written over (markOf); apart: the note it becomes if that is not there any more
  * @typedef {{ action: 'add', note: Note }
  *   | { action: 'edit', id: string, text: string, name?: string }
  *   | { action: 'name', id: string, name: string }
  *   | { action: 'remove', id: string }
  *   | { action: 'show', id: string, shown: NoteShown }
  *   | { action: 'put', note: Note }
- *   | { action: 'move', id: string, before?: string }} NoteChange
- *   — edit: a note's new text; name: its new name, a blank one none — a page loaded before there was that change tells the
- *   name with the text; put: a note as it was, back in its place or over what it became; move: a note put before another —
- *   with none, last
+ *   | { action: 'move', id: string, before?: string }} PlainChange — made of a note whatever it says; edit: its text, and
+ *   its name if there is one: so a page loaded before told both; name: its new name, a blank one none; put: a note as it was,
+ *   back in its place or over what it became; move: a note put before another — with none, last
+ * @typedef {PlainChange | NoteWritten} NoteChange
  */
+
+/** What a text is known by, to tell whether a note says it still. @param {string} words */
+export const markOf = (words) => hash53(words, 0).toString(36);
 
 /**
  * Notes from stored JSON — the server's file, its reply: entries of any other shape are dropped — a note with no words
@@ -33,8 +41,29 @@ export function parseNotes(stored) {
     const at = text(item.at);
     /** @type {NoteShown} */
     const shown = item.shown === 'panel' ? 'panel' : 'inline';
-    return id === undefined || words === undefined || at === undefined ? [] : [withName({ id, text: words, at, shown }, text(item.name))];
+    const writtenIn = text(item.writtenIn);
+    if (id === undefined || words === undefined || at === undefined) return [];
+    return [withName({ id, text: words, at, shown, ...(writtenIn === undefined ? {} : { writtenIn }) }, text(item.name))];
   });
+}
+
+/**
+ * What is made of a list as it is told a change. Words written in a note go into it as long as it says what they were
+ * written over. Once it says something else — it was written on elsewhere meanwhile — or is gone, they are a note of their
+ * own, and the words written after them go into that one: nobody's text is written over unseen. Told once more, words that
+ * are there change nothing.
+ * @param {readonly Note[]} list
+ * @param {NoteChange} change
+ * @returns {PlainChange}
+ */
+export function changeMadeOf(list, change) {
+  if (change.action !== 'edit' || !('over' in change)) return change;
+  const { id, text: words, over, apart } = change;
+  const itself = list.filter((note) => note.id === id);
+  const apartFromIt = list.filter((note) => note.writtenIn === id);
+  const isWrittenOver = (/** @type {Note} */ note) => markOf(note.text) === over;
+  const place = itself.find(isWrittenOver) ?? [...itself, ...apartFromIt].find((note) => note.text === words) ?? apartFromIt.find(isWrittenOver);
+  return place === undefined ? { action: 'add', note: { ...apart, text: words, writtenIn: id } } : { action: 'edit', id: place.id, text: words };
 }
 
 /**
@@ -44,10 +73,11 @@ export function parseNotes(stored) {
  * edit leaves without words stays, empty — only its removal takes it away; a note set apart or back inline keeps its place; a change of a note removed
  * meanwhile changes nothing; a note put back as it was takes its place — if gone, before the first note written before it.
  * @param {readonly Note[]} list
- * @param {NoteChange} change
+ * @param {NoteChange} told
  * @returns {readonly Note[]}
  */
-export function changeNotes(list, change) {
+export function changeNotes(list, told) {
+  const change = changeMadeOf(list, told);
   switch (change.action) {
     case 'add':
       if (list.some((note) => note.id === change.note.id)) return list;
@@ -87,15 +117,16 @@ function placedBefore(list, note, before) {
 }
 
 /**
- * Two changes that wait to be told one right after the other, told as one: a note written on, or its name typed on, the
- * later text or name in place of the earlier.
+ * Two changes that wait to be told one right after the other, told as one: a note written on, or its name typed on. The
+ * later text goes over what the earlier one was written over, for the viewer has not heard of that one.
  * @param {NoteChange} earlier
  * @param {NoteChange} later
  * @returns {NoteChange | undefined} — undefined: each is told by itself
  */
 export function joinNoteChanges(earlier, later) {
-  const goesOn = (earlier.action === 'edit' && later.action === 'edit') || (earlier.action === 'name' && later.action === 'name');
-  return goesOn && earlier.id === later.id ? later : undefined;
+  if (earlier.action === 'name' && later.action === 'name' && earlier.id === later.id) return later;
+  if (!('over' in earlier && 'over' in later) || earlier.id !== later.id || later.over !== markOf(earlier.text)) return undefined;
+  return { ...later, over: earlier.over };
 }
 
 /**
@@ -107,7 +138,10 @@ export function parseNoteChange(value) {
   if (!isRecord(value)) return undefined;
   if (value.action === 'remove' && typeof value.id === 'string') return { action: 'remove', id: value.id };
   if (value.action === 'edit' && typeof value.id === 'string' && typeof value.text === 'string') {
-    return { action: 'edit', id: value.id, text: value.text, ...(typeof value.name === 'string' ? { name: value.name } : {}) };
+    const edit = /** @type {const} */ ({ action: 'edit', id: value.id, text: value.text });
+    if (value.over === undefined) return typeof value.name === 'string' ? { ...edit, name: value.name } : edit;
+    const apart = headFrom(value.apart);
+    return typeof value.over === 'string' && apart !== undefined ? { ...edit, over: value.over, apart } : undefined;
   }
   if (value.action === 'name' && typeof value.id === 'string' && typeof value.name === 'string') return { action: 'name', id: value.id, name: value.name };
   if (value.action === 'show' && typeof value.id === 'string' && (value.shown === 'inline' || value.shown === 'panel')) return { action: 'show', id: value.id, shown: value.shown };
@@ -115,6 +149,14 @@ export function parseNoteChange(value) {
   const [note] = value.action === 'add' || value.action === 'put' ? parseNotes([value.note]) : [];
   if (note === undefined) return undefined;
   return value.action === 'put' ? { action: 'put', note } : { action: 'add', note };
+}
+
+/** @param {unknown} value @returns {NoteHead | undefined} */
+function headFrom(value) {
+  const [note] = isRecord(value) ? parseNotes([{ ...value, text: '' }]) : [];
+  if (note === undefined) return undefined;
+  const { text: _none, writtenIn: _nowhere, ...head } = note;
+  return head;
 }
 
 /**

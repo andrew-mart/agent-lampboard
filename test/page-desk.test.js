@@ -218,10 +218,10 @@ test('A note is saved as it is written, and listed by its first line', async (t)
   await page.press('Write a note');
   await page.type('Book the room');
   await page.passes(2000);
-  const written = desk(page).notes;
+  const written = [desk(page).notes, page.texts('.unsaved-notice')];
   await page.reload();
 
-  assert.deepEqual([written, desk(page).notes], Array(2).fill(['Book the room', 'Ask Ben about the clock', 'Freeze on Friday']));
+  assert.deepEqual([written, desk(page).notes], [[['Book the room', 'Ask Ben about the clock', 'Freeze on Friday'], []], ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday']]);
 });
 
 /** @typedef {Awaited<ReturnType<typeof openPage>>['viewer']} Viewer */
@@ -282,17 +282,29 @@ test('Another desk is taken up only once the viewer has the note written at this
   assert.deepEqual(desk(page).notes, ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday']);
 });
 
-test('Words written in a note removed meanwhile on another device are said not to be saved', async (t) => {
-  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
-  await page.press('Freeze on Friday');
-  await page.press('Freeze on Friday', { in: '.note-panel' });
-  page.viewer.answers('POST /api/notes', []);
+// Neither text takes the place of the other: whoever wrote it would not know
+for (const { how, change, others } of /** @type {const} */ ([
+  { how: 'written on', change: { action: 'edit', id: 'Release-1', text: 'Freeze on Monday' }, others: ['Ask Ben about the clock', 'Freeze on Monday'] },
+  { how: 'removed', change: { action: 'remove', id: 'Release-1' }, others: ['Ask Ben about the clock'] },
+])) {
+  test(`Words written out of reach in a note ${how} meanwhile on another device are a note of their own, which the page says`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+    await page.press('Freeze on Friday');
+    await page.press('Freeze on Friday', { in: '.note-panel' });
+    await page.viewer.leaves();
+    await page.type('Tell Ann. ');
+    await page.passes(2000);
+    await page.type('And Ben. ');
+    await page.passes(2000);
+    await page.viewer.noteIsChangedElsewhere(checkout, change);
 
-  await page.type('And tell Ann. ');
-  await page.passes(2000);
+    await page.viewer.comesBack();
 
-  assert.deepEqual(page.texts('.unsaved-notice'), ['Not saved: The note is not on this desk any more.']);
-});
+    // listed by its first line, the words typed over it
+    assert.deepEqual(desk(page).notes, ['Tell Ann. And Ben.', ...others]);
+    assert.deepEqual(page.texts('.unsaved-notice'), ['The note was changed meanwhile: what you wrote is a note of its own.']);
+  });
+}
 
 // What is typed is saved a second later: once the note is gone from the desk, it would be words of a note that is not there
 for (const { how, shows, note, act, here, there } of [
