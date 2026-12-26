@@ -220,6 +220,16 @@ export function createMemoryLine({ reply, onConnected, settled }) {
       dropsStreams() {
         for (const stream of streams) stream.isDead = true;
       },
+      /** Said over the streams the page has at a path. @param {string} path @param {string} event @param {unknown} data */
+      async says(path, event, data) {
+        for (const stream of streams) if (stream.url.pathname === path) stream.tell(event, data);
+        await settled();
+      },
+      /** The streams the page has at a path are refused, a page in their place; one opened after that is not. @param {string} path */
+      async refusesStream(path) {
+        for (const stream of streams) if (stream.url.pathname === path) stream.refused();
+        await settled();
+      },
       /** The viewer is updated: it serves a page of another build from now on. */
       isUpdated() {
         build = `${build}0`;

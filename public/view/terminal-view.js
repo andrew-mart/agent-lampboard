@@ -6,12 +6,15 @@
 // first time one is shown, not with the page.
 import { isRecord } from '../model/narrow.js';
 import { redraw } from '../model/terminal.js';
-import { tellViewer } from './ask-viewer.js';
+import { tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { h } from './dom.js';
 import { createKeyBar } from './key-bar.js';
+import { createRetry } from './retry.js';
 
 /** How long the viewer is waited for to take keys: a phone may lose the request under way, and nothing comes of it. */
 const keysTakenMs = 10_000;
+/** An EventSource's readyState once the browser has let go of it for good. */
+const closed = 2;
 const largestFont = 14;
 const smallestFont = 9;
 /** A monospace character's width, of the font size. */
@@ -82,16 +85,12 @@ function startTerminal(Terminal, { pane, size, host, view, notice, send }) {
   const watchWidth = new ResizeObserver(fit);
   watchWidth.observe(view);
 
-  const source = new EventSource(`/api/pane/stream?${new URLSearchParams({ pane })}`);
-  source.addEventListener('screen', (message) => {
-    const reply = JSON.parse(message.data);
-    if (isRecord(reply) && typeof reply.text === 'string') terminal.write(redraw(reply.text));
-  });
-  source.addEventListener('gone', (message) => {
-    const reply = JSON.parse(message.data);
-    source.close();
-    notice.textContent = isRecord(reply) && reply.missing === true ? 'herdr is not running: the terminal cannot be shown.' : 'This pane is closed in herdr.';
-    notice.hidden = false;
+  const stopFollowing = followPane(pane, {
+    draw: (screen) => terminal.write(redraw(screen)),
+    say(words) {
+      notice.textContent = words;
+      notice.hidden = words === '';
+    },
   });
   const typing = terminal.onData(send);
   return {
@@ -104,11 +103,55 @@ function startTerminal(Terminal, { pane, size, host, view, notice, send }) {
       fit();
     },
     dispose() {
-      source.close();
+      stopFollowing();
       typing.dispose();
       watchWidth.disconnect();
       terminal.dispose();
     },
+  };
+}
+
+/**
+ * A pane's screen followed as it changes, over a stream opened anew when it was refused, or may have gone unnoticed.
+ * @param {string} pane
+ * @param {{ draw: (screen: string) => void, say: (words: string) => void }} view — draw: the screen as it is now; say: why it
+ *   is not to be seen, or stands still; no words: it goes on
+ * @returns {() => void} — lets go of it
+ */
+function followPane(pane, { draw, say }) {
+  /** @type {EventSource | undefined} */
+  let source;
+  const follow = () => {
+    source?.close();
+    const opened = new EventSource(`/api/pane/stream?${new URLSearchParams({ pane })}`);
+    source = opened;
+    opened.addEventListener('open', () => {
+      retry.stop();
+      say('');
+    });
+    opened.addEventListener('screen', (message) => {
+      const reply = JSON.parse(message.data);
+      if (isRecord(reply) && typeof reply.text === 'string') draw(reply.text);
+    });
+    opened.addEventListener('gone', (message) => {
+      const reply = JSON.parse(message.data);
+      opened.close();
+      say(isRecord(reply) && reply.missing === true ? 'herdr is not running: the terminal cannot be shown.' : 'This pane is closed in herdr.');
+    });
+    opened.addEventListener('error', () => {
+      say('The viewer is out of reach: the terminal stands still until it is back, and takes no keys.');
+      // one lost the browser connects again itself; one refused, a proxy's page in its place, it does not
+      if (opened.readyState === closed) retry.later();
+    });
+  };
+  const retry = createRetry(follow);
+  // the page's stream found gone and opened again, this one may be gone too: a phone's browser may not notice
+  window.addEventListener(viewerBackEvent, follow);
+  follow();
+  return () => {
+    window.removeEventListener(viewerBackEvent, follow);
+    retry.stop();
+    source?.close();
   };
 }
 
