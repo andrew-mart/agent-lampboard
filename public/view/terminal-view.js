@@ -28,13 +28,13 @@ const charWidth = 0.6;
  */
 export function mountTerminal({ pane, size }) {
   const host = h('div', { className: 'terminal-host' });
-  // of its stream, and of the keys: either may have something to say
-  const [notice, ofKeys] = [createNotice(), createNotice()];
-  const view = h('div', { className: 'terminal-view' }, [host, h('div', { className: 'terminal-notice', attrs: { role: 'status' } }, [notice.element, ofKeys.element])]);
-  const keys = createKeySender(pane, ofKeys.say);
+  const notice = createNotice();
   /** The terminal, once xterm.js has come. */
   /** @type {ReturnType<typeof startTerminal> | undefined} */
   let running;
+  // what its reader is to look at may be old: the line that lost the keys may have lost the screen's stream as well
+  const keys = createKeySender(pane, { onLost: () => running?.lookAnew() });
+  const view = h('div', { className: 'terminal-view' }, [host, h('div', { className: 'terminal-notice', attrs: { role: 'status' } }, [notice.element, keys.notice])]);
   let disposed = false;
   /** The pane's size as last told: the terminal starts at it. */
   let sized = size;
@@ -61,6 +61,8 @@ export function mountTerminal({ pane, size }) {
       window.removeEventListener(viewerBackEvent, retry.now);
       retry.stop();
       running?.dispose();
+      // a key on its way may be lost yet
+      running = undefined;
     },
   };
 }
@@ -120,9 +122,10 @@ function startTerminal(Terminal, { pane, size, host, view, say, send }) {
   const watchWidth = new ResizeObserver(fit);
   watchWidth.observe(view);
 
-  const stopFollowing = followPane(pane, { draw: (screen) => terminal.write(redraw(screen)), say });
+  const screen = followPane(pane, { draw: (text) => terminal.write(redraw(text)), say });
   const typing = terminal.onData(send);
   return {
+    lookAnew: screen.follow,
     /** @param {string} text */
     paste: (text) => terminal.paste(text),
     /** @param {import('../model/herdr.js').PaneSize} next */
@@ -132,7 +135,7 @@ function startTerminal(Terminal, { pane, size, host, view, say, send }) {
       fit();
     },
     dispose() {
-      stopFollowing();
+      screen.leave();
       typing.dispose();
       watchWidth.disconnect();
       terminal.dispose();
@@ -145,7 +148,7 @@ function startTerminal(Terminal, { pane, size, host, view, say, send }) {
  * @param {string} pane
  * @param {{ draw: (screen: string) => void, say: (words: string) => void }} view — draw: the screen as it is now; say: why it
  *   is not to be seen, or stands still; no words: it goes on
- * @returns {() => void} — lets go of it
+ * @returns {{ follow: () => void, leave: () => void }} — follow: anew, as from now
  */
 function followPane(pane, { draw, say }) {
   /** @type {EventSource | undefined} */
@@ -177,42 +180,70 @@ function followPane(pane, { draw, say }) {
   // the page's stream found gone and opened again, this one may be gone too: a phone's browser may not notice
   window.addEventListener(viewerBackEvent, follow);
   follow();
-  return () => {
-    window.removeEventListener(viewerBackEvent, follow);
-    retry.stop();
-    source?.close();
+  return {
+    follow,
+    leave() {
+      window.removeEventListener(viewerBackEvent, follow);
+      retry.stop();
+      source?.close();
+    },
   };
 }
 
 /**
- * Keys to the pane in the order typed: while one request is on its way, the keys typed meanwhile wait and go together. One
- * lost, those that waited for it go nowhere: they would say something else without it, "s" and Enter for "ls" and Enter.
+ * Keys to the pane in the order typed: while one request is on its way, the keys typed meanwhile wait and go together.
+ *
+ * Once some are lost, none go any more, those that waited neither, until their reader says that they have looked at the
+ * terminal. The rest of a command, its beginning gone, is another command: "rm -rf *" in place of "cd old && rm -rf *". No
+ * pause in the typing is taken for a look, for commands are typed with pauses.
+ *
  * A request given up may come to the viewer all the same, held up on the way. Each tells its turn, by which the viewer knows
  * one that comes after a later one, and types none of it (server/terminal.js).
- * @param {string} pane @param {(words: string) => void} say
+ * @param {string} pane
+ * @param {{ onLost: () => void }} parts — onLost: some may be lost, and their reader is told to look at the terminal
+ * @returns {{ notice: HTMLElement, send: (keys: string) => void }} — notice: says so, with a button to type on; send: what the
+ *   terminal produced: text, Enter as \r, arrows as escape sequences
  */
-function createKeySender(pane, say) {
+function createKeySender(pane, { onLost }) {
   const typist = newId();
   let turn = 0;
+  /** Typed while a request is on its way. */
   let waiting = '';
-  let sending = false;
-  const flush = async () => {
-    sending = true;
-    while (waiting !== '') {
-      const data = waiting;
-      waiting = '';
-      turn += 1;
-      const isTaken = refusalIn(await tellViewer('/api/pane/input', { pane, data, typist, turn }, { withinMs: keysTakenMs })) === undefined;
-      if (!isTaken) waiting = '';
-      say(isTaken ? '' : 'The last keys may not have reached the terminal: look before you go on.');
+  let isTelling = false;
+  let areLost = false;
+  /** @param {string} keys — none: the viewer is to know that whatever has not come by now comes too late */
+  const tell = async (keys) => {
+    isTelling = true;
+    turn += 1;
+    const answer = await tellViewer('/api/pane/input', { pane, data: keys, typist, turn }, { withinMs: keysTakenMs });
+    isTelling = false;
+    const next = waiting;
+    waiting = '';
+    if (refusalIn(answer) === undefined) {
+      if (next !== '') void tell(next);
+      return;
     }
-    sending = false;
+    areLost = true;
+    notice.hidden = false;
+    onLost();
   };
+
+  const typeOn = h('button', { className: 'terminal-type-on', text: 'Type on', attrs: { type: 'button' } });
+  // pressed, it takes no focus: the cursor stays in the terminal, on a phone the keyboard stays up
+  typeOn.addEventListener('mousedown', (event) => event.preventDefault());
+  typeOn.addEventListener('click', () => {
+    areLost = false;
+    notice.hidden = true;
+    void tell('');
+  });
+  const words = h('span', { text: 'The last keys may not have reached the terminal, and none go there now: look at it before you type on.' });
+  const notice = h('div', { attrs: { hidden: '' } }, [words, typeOn]);
   return {
-    /** @param {string} data — what the terminal produced: text, Enter as \r, arrows as escape sequences */
-    send(data) {
-      waiting += data;
-      if (!sending) void flush();
+    notice,
+    send(keys) {
+      if (areLost) return;
+      if (isTelling) waiting += keys;
+      else void tell(keys);
     },
   };
 }

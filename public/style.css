@@ -3011,6 +3011,15 @@ input.herdr-row-name.failed {
   padding: 12px 4px;
 }
 
+.terminal-type-on {
+  margin-left: 10px;
+  padding: 6px 12px;
+  border: 1px solid #5a5853;
+  border-radius: 8px;
+  background: #2b2a28;
+  color: #f5f4ef;
+}
+
 /* The keys a phone's keyboard lacks, at the foot of the terminal, which scrolls over them; a mouse and a keyboard need none. */
 .terminal-keys {
   display: none;
