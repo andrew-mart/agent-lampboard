@@ -196,32 +196,34 @@ test('A desk moved out of the way of its sessions is still found, by the workspa
   assert.deepEqual([(await deskOf('task'))?.path, (await deskOf('plain'))?.path, (await desks.state('other')).offered.map((desk) => desk.path)], [orders, notes, [notes, orders]]);
 });
 
-// A desk may come with its folder, out of a repository, and nobody has chosen it here. One of them moves it.
-test('The sessions that found a desk in its folder go on with it once it is moved', async () => {
-  const sessions = { plain: { startedIn: 'acme' }, below: { startedIn: 'acme/draft' }, task: { startedIn: 'acme', workspace: 'orders' } };
-  const { desks, folder, deskOf } = desksOf(sessions);
-  await createDeskFiles().make(deskPathIn(folder('acme'), 'release'), 'release');
+// Every session that started in the folder or below it finds the desk there, while nothing else is chosen for it. The one
+// that moves the desk has only found it too, whether in a workspace or in none. Another has chosen it.
+test('A desk moved stays that of the session that moves it and of those it is chosen for, and nobody else is led there', async () => {
+  for (const workspace of [{ workspace: 'shop' }, {}]) {
+    const { desks, folder, deskOf, notesOf } = desksOf({
+      mover: { startedIn: 'projects/shop', ...workspace },
+      chooser: { startedIn: 'elsewhere', workspace: 'orders' },
+      blog: { startedIn: 'projects/blog', workspace: 'blog' },
+      plain: { startedIn: 'projects' },
+    });
+    const desk = deskPathIn(folder('projects'), 'release');
+    await createDeskFiles().make(desk, 'release');
+    await desks.choose('chooser', desk);
 
-  await desks.move('plain', folder('shop'));
+    await desks.move('mover', folder('projects/shop'));
+    await desks.changeNotes('blog', { action: 'add', note: note('n1', 'About the blog') });
 
-  const paths = await Promise.all(Object.keys(sessions).map(async (id) => (await deskOf(id))?.path));
-  assert.deepEqual(paths, paths.map(() => deskPathIn(folder('shop'), 'release')));
+    const folders = await Promise.all(['mover', 'chooser', 'blog', 'plain'].map(async (id) => (await deskOf(id))?.folder));
+    assert.deepEqual([folders, await notesOf('mover')], [[folder('projects/shop'), folder('projects/shop'), folder('projects/blog'), undefined], []]);
+  }
 });
 
-// Two desks are in the folder. One session is at the desk of its workspace, the other at the one it found or has chosen.
-test('A desk moved takes along only the sessions that were at it', async () => {
-  for (const { task, plain } of [{ task: 'release', plain: undefined }, { task: 'billing', plain: 'release' }]) {
-    const { desks, folder, deskOf } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' }, plain: { startedIn: 'acme' } });
-    const at = (/** @type {string} */ name) => deskPathIn(folder('acme'), name);
-    for (const name of ['billing', 'release']) await createDeskFiles().make(at(name), name);
-    await desks.choose('task', at(task));
-    if (plain !== undefined) await desks.choose('plain', at(plain));
-    const before = await deskOf('plain');
+test('A desk is moved though one beside it is broken', async () => {
+  const { desks, folder } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' } });
+  await desks.create('task', 'release');
+  writeFileSync(deskPathIn(folder('acme'), 'broken'), '{"name":');
 
-    await desks.move('task', folder('shop'));
-
-    assert.deepEqual([await deskOf('plain'), (await deskOf('task'))?.folder], [before, folder('shop')]);
-  }
+  assert.deepEqual(await desks.move('task', folder('shop')), { ok: true, path: deskPathIn(folder('shop'), 'release') });
 });
 
 // Another program may hold the file, as on Windows.
