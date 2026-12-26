@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createComposer } from '../server/composer.js';
 import { parseLiveState } from '../public/model/composer.js';
+import { parseDialogAnswer, parseDialogReply } from '../public/model/dialog.js';
 import { inPane } from '../test-support/session-place.js';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
@@ -21,14 +22,14 @@ const session = '7d4e1b20-2222-4333-8444-955566667777';
  * @property {'claude' | 'codex' | 'agy'} agent
  * @property {readonly string[] | ((sent: readonly string[]) => readonly string[])} screen — what the terminal shows, once these
  *   keys came to it: the same whatever comes, but in a list whose cursor is looked at after each arrow
- * @property {Readonly<Record<string, string>>} keys — by each button of the card, all that comes to the terminal; "Purple"
- *   stands for one's own words
+ * @property {Readonly<Record<string, string>>} keys — by each button of the card, from its top on, all that comes to the terminal;
+ *   "Purple" stands for one's own words
  */
 
 /**
  * Presses each button of the card over a terminal that asks this, one after another, each time as if it were the first.
  * @param {Question} question
- * @returns {Promise<Record<string, string>>}
+ * @returns {Promise<string[]>} — a line for each: what stands on it, and the keys it sent, or why its answer was refused
  */
 async function keysOfEachButton({ agent, screen }) {
   /** @type {string[]} */
@@ -41,29 +42,44 @@ async function keysOfEachButton({ agent, screen }) {
       return { ok: true, json: { result: { type: 'ok' } }, text: '' };
     },
   });
-  /** @type {Promise<import('../public/model/dialog.js').DialogReply>} */
-  let answered = Promise.resolve({ ok: true });
-  const { element, show } = createDialogCard({ asker: agent, answer: (answer) => (answered = composer.answer(session, answer, async () => [])) });
+  /** What came of the last answer. @type {Promise<import('../public/model/dialog.js').DialogReply> | undefined} */
+  let answered;
+  const { element, show } = createDialogCard({
+    asker: agent,
+    answer(answer) {
+      const taken = parseDialogAnswer(overTheWire(answer));
+      // the viewer has no reply to one it cannot read
+      answered = taken === undefined ? Promise.resolve(parseDialogReply(undefined)) : composer.answer(session, taken, async () => []);
+      return answered;
+    },
+  });
   const look = async () => {
-    const live = parseLiveState(JSON.parse(JSON.stringify(await composer.liveState(session))));
-    show(live?.state === 'live' ? live.dialog : undefined);
+    const live = parseLiveState(overTheWire(await composer.liveState(session)));
+    assert.ok(live?.state === 'live' && live.dialog, 'the screen is not made out as a question');
+    show(live.dialog);
     assert.equal(element.querySelectorAll('.dialog-cancel').length, 1, 'one way out, apart from the others');
     return [...element.querySelectorAll('button:not(.dialog-card-fold)')];
   };
 
-  /** @type {Record<string, string>} */
-  const keys = {};
+  /** @type {string[]} */
+  const pressed = [];
   for (const at of (await look()).keys()) {
     const button = (await look())[at];
     assert.ok(button instanceof window.HTMLButtonElement);
     const words = button.parentElement?.querySelector('input');
     if (words) words.value = 'Purple';
     button.click();
-    assert.deepEqual(await answered, { ok: true });
-    keys[button.querySelector('.dialog-option-label')?.textContent ?? button.textContent ?? ''] = sent.splice(0).join(' ');
+    const reply = await answered;
+    const typed = sent.splice(0).join(' ');
+    const name = button.querySelector('.dialog-option-label')?.textContent ?? button.textContent;
+    const came = reply?.ok ? typed : `${reply?.error} after ${typed || 'no key'}`;
+    pressed.push(`${name}: ${came}`);
   }
-  return keys;
+  return pressed;
 }
+
+/** What the other side gets of it. @param {unknown} told @returns {unknown} */
+const overTheWire = (told) => JSON.parse(JSON.stringify(told));
 
 const rule = '─'.repeat(60);
 /** The edge Claude Code draws its own screens under. */
@@ -142,12 +158,12 @@ const questions = [
     screen: [rule, ' Would you like to proceed?', '', ' ❯ 1. Yes, and use auto mode', '   2. Yes, manually approve edits', '   3. Tell Claude what to change', '      shift+tab to approve with this feedback', '', '   ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel'],
     keys: { 'Yes, and use auto mode': '1', 'Yes, manually approve edits': '2', 'Tell Claude what to change': '3', 'Cancel (Esc)': 'esc' },
   },
-  // the lines for one's own words are called so by other agents: here they are answers, and a message
+  // each agent has its own name for the line for one's own words: what is called as another's is an answer, or a message
   {
-    what: 'Claude Code: an answer called Other',
+    what: 'Claude Code: answers called as other agents call the line for one’s own words',
     agent: 'claude',
-    screen: [rule, '  Ask · Colour', '', '  Which colour do you prefer?', '  ❯ 1. Red', '    2. Other', '       None of these', '    3. Type something else', '', '  ↑/↓ to navigate · enter to select · esc to cancel'],
-    keys: { Red: '1', Other: '2', Answer: '3 "Purple" enter', 'Cancel (Esc)': 'esc' },
+    screen: [rule, '  Ask · Colour', '', '  Which colour do you prefer?', '  ❯ 1. Other', '       None of these', '    2. Write-in...', '    3. Type your answer', '    4. Type something else', '', '  ↑/↓ to navigate · enter to select · esc to cancel'],
+    keys: { Other: '1', 'Write-in...': '2', 'Type your answer': '3', Answer: '4 "Purple" enter', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: a message of /rewind that reads as the line for one’s own words',
@@ -358,6 +374,12 @@ const questions = [
     screen: ['', '  Which file?', '', '  Type your answer', '', '  enter submit   ^] skip   shift+→ main prompt'],
     keys: { Answer: '"Purple" enter', Skip: 'ctrl+]' },
   },
+  {
+    what: 'Codex: answers called as other agents call the line for one’s own words',
+    agent: 'codex',
+    screen: ['Which colour?', '', '› 1. Type something', '  2. Write-in...', '  3. Other people’s', '  4. Other (write an answer)', '', 'enter to submit answer · esc to interrupt'],
+    keys: { 'Type something': 'enter', 'Write-in...': 'down enter', 'Other people’s': 'down down enter', Answer: 'down down down "Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
   // its numbers go on past the ninth, and what a long answer goes on with stands further in under a wider one
   {
     what: 'Codex: more than nine answers',
@@ -397,6 +419,12 @@ const questions = [
     keys: { '[ ] with a gap': 'enter', '[x] with a cross': 'down enter', 'Cancel (Esc)': 'esc' },
   },
   {
+    what: 'agy: answers called as other agents call the line for one’s own words',
+    agent: 'agy',
+    screen: ['Question', rule, '', 'Question 1/1: Which colour?', '', '> 1. Other', '  2. Type something', '  3. Type your answer', '  4. Write-in...', '', '  ↑/↓ Navigate · enter Select · esc Skip', 'esc to cancel'],
+    keys: { Other: 'enter', 'Type something': 'down enter', 'Type your answer': 'down down enter', Answer: 'down down down enter "Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
     what: 'agy: its line for one’s own words, open',
     agent: 'agy',
     screen: ['Question', rule, '', 'Question 1/1: Which page?', '', '  1. Catalogue', '> 2. Write-in...', '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'],
@@ -431,6 +459,6 @@ const questions = [
 
 for (const question of questions) {
   test(`${question.what}: each button of the card sends its keys`, async () => {
-    assert.deepEqual(await keysOfEachButton(question), question.keys);
+    assert.deepEqual(await keysOfEachButton(question), Object.entries(question.keys).map(([button, keys]) => `${button}: ${keys}`));
   });
 }

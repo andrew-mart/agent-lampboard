@@ -124,6 +124,15 @@ test('A question of several answers shows those ticked', () => {
   assert.deepEqual({ answers: texts('.dialog-option-label'), pressed: [...element.querySelectorAll('.dialog-option')].map((one) => one.getAttribute('aria-pressed')), own: texts('.dialog-own-send') }, { answers: ['☑ Small', '☐ Large'], pressed: ['true', 'false'], own: ['Add'] });
 });
 
+// An answer ticked there is the same question still, in another state: the card shows it as it stands now
+test('An answer ticked in the terminal shows ticked at the next look', () => {
+  const { show, texts } = cardShowing(sizes);
+
+  show({ ...sizes, id: 'sizes, both ticked', options: sizes.options.map((option) => ({ ...option, checked: option.label === 'Large' ? true : option.checked })) });
+
+  assert.deepEqual(texts('.dialog-option-label'), ['☑ Small', '☑ Large']);
+});
+
 // The ways on from a question stand under its answers as the viewer tells them; what leaves it stands apart. With nothing
 // asked the card is gone
 test('The ways on from a question are pressed as they stand, and the card goes with the question', async () => {
