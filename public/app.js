@@ -1493,7 +1493,7 @@ function createPage() {
         // whatever came of it: one the viewer did not answer may have been made all the same
         notes.reload();
         pins.reload();
-        return outcome.ok ? { ok: true, desk: desk.now() } : { ok: false, error: deskRefusalOf(outcome.error) };
+        return outcome.ok ? undefined : deskRefusalOf(outcome.error);
       },
       foldersOnDisk: pathsOnDisk,
     });

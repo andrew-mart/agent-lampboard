@@ -8,7 +8,6 @@ import { isRecord, text } from './narrow.js';
  * @typedef {{ current: DeskRef | undefined, offered: readonly DeskRef[] }} DeskState — current: none before the first
  *   note or file pinned makes one
  * @typedef {'no-desk' | 'no-folder' | 'exists' | 'not-found' | 'not-a-folder' | 'not-absolute' | 'failed'} DeskRefusal
- * @typedef {{ ok: true, desk: DeskState } | { ok: false, error: DeskRefusal }} DeskChanged
  * @typedef {{ action: 'choose', path: string } | { action: 'create', name: string } | { action: 'move', folder: string }} DeskChange
  */
 
