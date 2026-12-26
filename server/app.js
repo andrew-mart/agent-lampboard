@@ -473,7 +473,7 @@ async function handle(deps, request, response) {
     case '/api/pane/stream':
       return streamPane(deps, url, request, response);
     case '/api/subagents':
-      return withSession(url, response, async (id) => sendJson(response, await deps.index.subagents(id)));
+      return withSession(url, response, async (id) => sendJson(response, await deps.index.subagents(await shownSession(deps, id))));
     case '/api/bookmarks':
       return withSession(url, response, async (id) => sendJson(response, await deps.bookmarks.list(id)));
     // the messages checked in the session's feed
@@ -1414,7 +1414,7 @@ async function rewind(deps, sessionId, body, response) {
   // Claude Code's transcript keeps the branch rewound from, hidden here until the next prompt — agy's too, writing
   // nothing of the rewind till then; Codex goes on in a file of its own, which is read in its place — and numbers what
   // follows from where it was rewound
-  const path = await deps.index.find(sessionId);
+  const path = await shownTranscript(deps, sessionId, null);
   const agent = path === undefined ? undefined : deps.index.agentOf(path);
   const keepsBranch = agent === 'claude' || agent === 'agy';
   const lastPrompt = latestPrompt(records);
@@ -1460,7 +1460,7 @@ async function agyPromptBack(deps, sessionId) {
  *   files in turn, as Claude Code's records
  */
 async function transcriptRecords(deps, sessionId) {
-  const path = await deps.index.find(sessionId);
+  const path = await shownTranscript(deps, sessionId, null);
   if (path === undefined) return [];
   const joined = await openJoined(await deps.index.partsOf(path));
   /** @type {unknown[]} */
@@ -1764,7 +1764,7 @@ async function unwatchFeed(deps, body, response) {
  */
 function feedOf(deps, { id, agentId, tail, from }) {
   return {
-    locate: agentId === null ? () => transcriptOrForkedFrom(deps, id) : () => deps.index.findSubagent(id, agentId),
+    locate: () => shownTranscript(deps, id, agentId),
     running: agentId === null ? () => deps.isRunning(id) : async () => false,
     sessionStatus: agentId === null ? () => deps.sessionStatus(id) : async () => undefined,
     scope: agentId === null ? /** @type {const} */ ('main') : /** @type {const} */ ('subagent'),
@@ -1779,19 +1779,29 @@ function feedOf(deps, { id, agentId, tail, from }) {
 }
 
 /**
- * A session's transcript; for a fork with none of its own yet — a tab duplicated from the page, whose transcript Claude
- * Code writes with its first new message — the transcript of the session it was forked from, which holds its
- * conversation so far. The fork's own, once written, holds that conversation again and what came after: the feed starts
- * over from it (stream.js).
+ * The transcript a session's feed shows, or that of a subagent in it: the session's own; for a fork with none yet — a tab
+ * duplicated from the page, whose transcript Claude Code writes with its first new message — that of the session it was
+ * forked from, which holds its conversation so far. The fork's own, once written, holds that conversation again and what
+ * came after: the feed starts over from it (stream.js).
  * @param {Deps} deps
  * @param {string} id
+ * @param {string | null} agentId
  * @returns {Promise<string | undefined>}
  */
-async function transcriptOrForkedFrom(deps, id) {
-  const own = await deps.index.find(id);
-  if (own !== undefined) return own;
-  const forkedFrom = await deps.herdrView.forkedFrom(id);
-  return forkedFrom === undefined ? undefined : deps.index.find(forkedFrom);
+async function shownTranscript(deps, id, agentId) {
+  const shown = await shownSession(deps, id);
+  return agentId === null ? deps.index.find(shown) : deps.index.findSubagent(shown, agentId);
+}
+
+/**
+ * The session whose transcript a session's feed shows: itself, or the one it was forked from while it has none.
+ * @param {Deps} deps
+ * @param {string} id
+ * @returns {Promise<string>}
+ */
+async function shownSession(deps, id) {
+  if ((await deps.index.find(id)) !== undefined) return id;
+  return (await deps.herdrView.forkedFrom(id)) ?? id;
 }
 
 /** A token is short: one longer is none of the viewer's. */
@@ -1900,7 +1910,7 @@ async function sendImage(deps, url, id, response) {
     response.writeHead(400).end('Bad image link');
     return;
   }
-  const path = agentId === null ? await deps.index.find(id) : await deps.index.findSubagent(id, agentId);
+  const path = await shownTranscript(deps, id, agentId);
   /** @type {import('./images.js').ImageOutcome} */
   const outcome = path === undefined ? { ok: false, error: 'not-found' } : await readImage(path, lineStart, n);
   if (!outcome.ok) {
@@ -1930,7 +1940,7 @@ async function sendEntry(deps, url, id, response) {
     response.writeHead(400).end('Bad entry link');
     return;
   }
-  const path = agentId === null ? await deps.index.find(id) : await deps.index.findSubagent(id, agentId);
+  const path = await shownTranscript(deps, id, agentId);
   // a subagent's transcript is its file alone; a session's, the files it went on in
   const parts = path === undefined ? undefined : agentId === null ? await deps.index.partsOf(path) : [{ path, end: undefined }];
   const line = parts === undefined ? undefined : await readLineAt(parts, lineStart);
@@ -1956,7 +1966,7 @@ async function sendEntry(deps, url, id, response) {
  * @param {http.ServerResponse} response
  */
 async function sendSnapshot(deps, url, id, response) {
-  const path = await deps.index.find(id);
+  const path = await shownTranscript(deps, id, null);
   if (path === undefined) {
     response.writeHead(404).end('Not found');
     return;
@@ -1980,7 +1990,7 @@ async function sendEarlierPrompts(deps, url, id, response) {
     response.writeHead(400).end('Bad count of earlier entries');
     return;
   }
-  const path = await deps.index.find(id);
+  const path = await shownTranscript(deps, id, null);
   if (path === undefined) {
     response.writeHead(404).end('Not found');
     return;

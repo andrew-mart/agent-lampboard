@@ -2188,11 +2188,12 @@ const answerLine = (uuid, parentUuid) =>
  * @param {string} base
  * @param {import('node:test').TestContext} t
  * @param {string} [query] - more of the query string, from "&"
+ * @param {string} [session]
  */
-async function openStream(base, t, query = '') {
+async function openStream(base, t, query = '', session = sessionId) {
   const controller = new AbortController();
   t.after(() => controller.abort());
-  const response = await fetch(`${base}/api/stream?session=${sessionId}${query}`, { signal: controller.signal });
+  const response = await fetch(`${base}/api/stream?session=${session}${query}`, { signal: controller.signal });
   assert.ok(response.body);
   return sseEvents(response.body);
 }
@@ -2271,6 +2272,73 @@ test('stream_Should_ShowConversationForkedFrom_UntilForksOwnTranscriptIsWritten'
   const ownFeed = uuids(await nextOf(['entries']));
 
   assert.deepEqual({ forkedFromFeed, startedOver, ownFeed }, { forkedFromFeed: ['u1'], startedOver: 'reset', ownFeed: ['u1', 'f2'] });
+});
+
+// The fork's feed shows its parent's conversation. A long output that was left out of the feed, and a picture, open there as
+// they do in the parent's own
+test('entryAndImage_Should_OpenFromAForksFeed_BeforeItsFirstMessage', async (t) => {
+  const { file, base } = await withServer(t);
+  const output = 'line of output\n'.repeat(400);
+  const call = { type: 'assistant', uuid: 'c1', parentUuid: 'u2', timestamp: at, message: { role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }] } };
+  const result = { type: 'user', uuid: 'r1', parentUuid: 'c1', timestamp: at, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: output }] }, toolUseResult: { stdout: output, stderr: '' } };
+  await appendFile(file, `${imageLine('u2', 'image/png')}${JSON.stringify(call)}\n${JSON.stringify(result)}\n`);
+  const feed = (await (await openStream(base, t, '', forkedSession))()).data;
+  const entryOf = (/** @type {string} */ uuid) => feed.find((/** @type {{ uuid: string }} */ entry) => entry.uuid === uuid);
+
+  const whole = await fetch(`${base}/api/entry?session=${forkedSession}&at=${entryOf('r1').full}`);
+  const picture = await fetch(`${base}${entryOf('u2').message.content[0].source.url}`);
+
+  assert.deepEqual([whole.status, picture.status], [200, 200]);
+  assert.equal((await whole.json()).message.content[0].content, output);
+  assert.deepEqual(Buffer.from(await picture.arrayBuffer()), pngBytes);
+});
+
+// A page keeps a copy to read offline, and asks for the prompts of the entries it opened without. For a fork both are of the
+// conversation that the fork's feed shows
+test('snapshotAndPrompts_Should_BeOfTheConversationForkedFrom_BeforeAForksFirstMessage', async (t) => {
+  const { file, base } = await withServer(t);
+  await appendFile(file, answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Second question') + answerLine('a2', 'p2'));
+  const read = async (/** @type {string} */ path) => (await fetch(`${base}${path}`)).json();
+
+  const snapshot = await read(`/api/snapshot?session=${forkedSession}&tail=2`);
+  const { prompts } = await read(`/api/prompts?session=${forkedSession}&first=2`);
+
+  assert.deepEqual(
+    { earlier: snapshot.earlier, entries: uuids({ data: snapshot.entries }), prompts: prompts.map((/** @type {{ label: string }} */ prompt) => prompt.label) },
+    { earlier: 2, entries: ['p2', 'a2'], prompts: ['First question'] },
+  );
+});
+
+// The fork's terminal has its parent's conversation, and /rewind there lists the messages of it. The fork can be rewound among
+// them, and only the fork's own feed loses the branch
+test('rewind_Should_RewindAFork_BeforeItsFirstMessage_LeavingTheConversationForkedFrom', async (t) => {
+  const { file, base, port, calls } = await withServer(t);
+  await appendFile(file, answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Now test it') + answerLine('a2', 'p2'));
+
+  const response = await post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: forkedSession, prompt: 'p2', action: 'conversation' }));
+  const shown = await Promise.all([forkedSession, sessionId].map(async (session) => uuids(await (await openStream(base, t, '', session))())));
+
+  assert.deepEqual(
+    { reply: JSON.parse(response.body), rewound: calls.map(([call, session]) => [call, session]), shown },
+    { reply: { ok: true, prompt: 'Now test it' }, rewound: [['rewind', forkedSession]], shown: [['u1', 'a1'], ['u1', 'a1', 'p2', 'a2']] },
+  );
+});
+
+// A subagent's row in the fork's feed opens the subagent's transcript, which is kept beside the parent's. What the parent runs
+// in the background is not the fork's
+test('subagents_Should_OpenFromAForksFeed_BeforeItsFirstMessage_ItsTasksNone', async (t) => {
+  const { file, root, base } = await withServer(t);
+  const folder = join(file.replace(/[.]jsonl$/, ''), 'subagents');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'agent-aroutes.meta.json'), JSON.stringify({ toolUseId: 'toolu_routes', agentType: 'Explore', description: 'Find the routes' }));
+  await writeFile(join(folder, 'agent-aroutes.jsonl'), childPrompt('s1', 'none', 'Find them'));
+  await appendFile(file, backgroundCommand(join(root, 'bdev.output')));
+  const listed = async (/** @type {string} */ path) => (await fetch(`${base}${path}?session=${forkedSession}`)).json();
+
+  const [subagent] = await listed('/api/subagents');
+  const feed = uuids(await (await openStream(base, t, `&agent=${subagent?.agentId}`, forkedSession))());
+
+  assert.deepEqual({ subagent, feed, tasks: await listed('/api/tasks') }, { subagent: { agentId: 'aroutes', toolUseId: 'toolu_routes', agentType: 'Explore', description: 'Find the routes' }, feed: ['s1'], tasks: [] });
 });
 
 test('stream_Should_RebuildFeedWhenSessionIsRewoundWhileOpen', async (t) => {
