@@ -2,9 +2,9 @@
 // A note's editor, whichever does the editing (note-editor-cm.js): its markdown shown as it reads — or as its source,
 // the fallback — always there to be typed in. What is typed is saved as it goes (save-as-typed.js), and at once when
 // the note is left or let go of. The note coming again — changed on another device — shows its text unless it is being
-// typed in: what is typed is not taken away. Shown the other way — or another editor chosen — the editor is made anew
-// with the text as it stands. Its ↶ and ↷ — wherever the note's buttons are — undo what was typed and do it again, as
-// Ctrl+Z and Ctrl+Shift+Z do.
+// typed in: what is typed is not taken away, and what came shows once the note is left. Shown the other way — or another
+// editor chosen — the editor is made anew with the text as it stands. Its ↶ and ↷ — wherever the note's buttons are —
+// undo what was typed and do it again, as Ctrl+Z and Ctrl+Shift+Z do.
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { renderMarkdown } from './markdown.js';
@@ -43,7 +43,12 @@ import { saveAsTyped } from './save-as-typed.js';
 export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount }) {
   // what the note says while the editor is being made: as it reads, not to jump when the editor comes
   const element = h('div', { className: 'note-editor' }, [h('div', { className: 'md note-editor-waiting' }, [renderMarkdown(text)])]);
-  const words = saveAsTyped(text, save);
+  /** What the note says, as it came last or was saved here. */
+  let noteSays = text;
+  const words = saveAsTyped(text, (written) => {
+    noteSays = written.text;
+    save(written);
+  });
   let shownAs = shown;
   /** @type {MountedEditor | undefined} */
   let mounted;
@@ -66,6 +71,17 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     words.typed(next);
     showPressable();
   };
+  /** The note as it is, unless it is being typed in. */
+  const showNote = () => {
+    if (mounted?.hasFocus() === true || !words.isSaved() || noteSays === words.now()) return;
+    words.cameAs(noteSays);
+    mounted?.replace(noteSays);
+    showPressable();
+  };
+  const left = () => {
+    words.saveNow();
+    showNote();
+  };
   /**
    * What was typed undone, or done again, and what the note then says saved as what is typed is: the editor may not tell
    * of it — Milkdown does not, of a note not being typed in.
@@ -84,7 +100,7 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     made = made.then(async () => {
       if (disposed) return;
       const host = h('div', { className: `note-editor-host ${shownAs}` });
-      const editor = await mount(host, { text: words.now(), shown: shownAs, placeholder, onChange: changed, onBlur: words.saveNow, onOpen });
+      const editor = await mount(host, { text: words.now(), shown: shownAs, placeholder, onChange: changed, onBlur: left, onOpen });
       if (disposed) {
         editor.destroy();
         return;
@@ -110,10 +126,8 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     element,
     buttons: { undo, redo },
     show(next) {
-      if (mounted?.hasFocus() === true || !words.isSaved() || next === words.now()) return;
-      words.cameAs(next);
-      mounted?.replace(next);
-      showPressable();
+      noteSays = next;
+      showNote();
     },
     save: words.saveNow,
     focus() {

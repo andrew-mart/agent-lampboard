@@ -232,6 +232,31 @@ test('noteEditor_Should_ShowNoteAsItCameAgain_UnlessBeingEdited', async () => {
   assert.deepEqual({ idle, typing }, { idle: '# Plan from the phone', typing: '# Plan, typed here' });
 });
 
+// The words went into a note of their own then: here they would hide what the note says
+test('A note come again while it was typed in is shown as it came once it is left', async () => {
+  const { editor, saved, type, leave, shown } = editorOver('# Plan');
+  await mounting();
+  type('# Plan, rent');
+  editor.save();
+
+  editor.show('# Plan, done');
+  const typedIn = shown();
+  leave();
+
+  assert.deepEqual([typedIn, shown(), saved], ['# Plan, rent', '# Plan, done', ['# Plan, rent']]);
+});
+
+test('A note left with words just typed goes on showing them', async () => {
+  const { saved, type, leave, shown } = editorOver('# Plan');
+  await mounting();
+
+  type('# Plan, rent');
+  leave();
+  leave();
+
+  assert.deepEqual([shown(), saved], ['# Plan, rent', ['# Plan, rent']]);
+});
+
 // Shown as its source — the fallback — and back as it reads: the editor made anew each time with the text as it stands,
 // what was typed meanwhile saved first
 test('noteEditor_Should_ShowSourceAndBack_CarryingTextAsItStands', async () => {
