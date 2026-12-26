@@ -224,3 +224,49 @@ test('Enter is not pressed again once the agent asks something', async () => {
 
   assert.deepEqual({ answered: terminal.answer(), sent: terminal.sent }, { answered: undefined, sent: ['fix the flaky test', 'f1'] });
 });
+
+// An answer goes in key by key, and the question may be answered in the terminal, or taken back, between two of them: the rest is
+// not for what is asked then
+test('A question that comes up in the middle of an answer is left as it came', async () => {
+  const answers = commands.filter(({ name }) => / answer/.test(name));
+  const touched = await Promise.all(answers.flatMap(({ name, starts, over, command, sent }) => sent.map(async (key, at) => {
+    const agent = starts({ at: at + 1, what: 'asked' });
+    await command(over(agent));
+    return agent.answer() === undefined ? [] : [`${name}: after "${key}" the question was answered "${agent.answer()}" by ${agent.sent.slice(at + 1).join(', ')}`];
+  })));
+
+  assert.deepEqual(touched.flat(), []);
+});
+
+// Long words in an answer of one's own push the question off a small screen: they are entered all the same, standing where
+// they were typed. Words in the prompt box are not: the question went meanwhile, and Enter would send them as a prompt
+test('Own words are entered though the question is out of view, not from the prompt box', async () => {
+  const words = 'Purple, as the old one was';
+  const answeredWhile = async (/** @type {readonly string[]} */ shown) => {
+    const terminal = simulatedClaude({ shows: 'question' });
+    const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
+      const typed = terminal.sent.length === 2;
+      return typed && args[1] === 'read' ? { ok: true, json: undefined, text: shown.join('\n') } : terminal.run(args);
+    } });
+    return { outcome: await answering([{ key: '3' }, { text: words }, { key: 'enter' }])(composer), sent: terminal.sent };
+  };
+
+  assert.deepEqual(
+    [await answeredWhile([`     ${words}`, ' ↑ 11 more lines · +2 more options', '  enter to submit · esc to cancel']), await answeredWhile(['────────', `❯ ${words}`, '────────'])],
+    [{ outcome: { ok: true }, sent: ['3', words, 'enter'] }, { outcome: { ok: false, error: 'no-dialog' }, sent: ['3', words] }],
+  );
+});
+
+// The digit of "Type something" opens a line for the words: Claude Code draws it first, and takes none before
+test('Own words wait for the line they are typed on', async () => {
+  const terminal = simulatedClaude({ shows: 'question' });
+  let opened = Number.POSITIVE_INFINITY;
+  const composer = claudeIs('busy')({ ...terminal, run: async (args) => {
+    if (args.at(-1) === '3') opened = Date.now() + 100;
+    return args[1] === 'send-text' && Date.now() < opened ? { ok: true, json: undefined, text: '' } : terminal.run(args);
+  } });
+
+  await answering([{ key: '3' }, { text: 'Purple' }, { key: 'enter' }])(composer);
+
+  assert.deepEqual(terminal.sent, ['3', 'Purple', 'enter']);
+});

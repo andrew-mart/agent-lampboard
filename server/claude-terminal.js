@@ -213,7 +213,7 @@ function answerClaude(terminal, { steps, shown, messages }) {
   return answerWhileShown(terminal, shown, async (dialog, screen) => {
     if (dialog.sessionOnly) return answerModelPicker(terminal, dialog, steps);
     const putBackBy = messagePutBackBy(screen, steps);
-    const typed = await typeAnswer(terminal, steps);
+    const typed = await typeAnswer(terminal, dialog, steps);
     if (!typed.ok || putBackBy === undefined) return typed;
     const prompt = (await messages()).findLast((message) => confirmShows(screen, message));
     return prompt !== undefined && (await takeBackPrompt(terminal, prompt, putBackBy)) ? { ok: true, prompt } : { ok: true };
