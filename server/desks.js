@@ -16,7 +16,7 @@ import { changeNotes } from '../public/model/notes.js';
 import { changePins } from '../public/model/pins.js';
 import { deskFolder, deskPathIn } from './desk-files.js';
 import { folderKey } from './folders.js';
-import { createStateFile } from './state-file.js';
+import { createStateFile, fileBehind } from './state-file.js';
 
 /**
  * @typedef {import('../public/model/notes.js').Note} Note
@@ -158,7 +158,7 @@ export function createDesks({ registry, files, limit, place }) {
       const state = where === undefined ? undefined : await atDesk(where, async (at, chosen) => {
         const around = where.startedIn === undefined ? [] : (await Promise.all(upward(where.startedIn).map((folder) => files.inFolder(folder)))).flat();
         const forWorkspace = where.workspace === undefined ? undefined : chosen.workspaces[where.workspace];
-        const paths = [...new Set([at, forWorkspace, ...around, ...chosen.recent].filter((path) => path !== undefined))];
+        const paths = await distinct([at, forWorkspace, ...around, ...chosen.recent].filter((path) => path !== undefined));
         const offered = (await Promise.all(paths.map(refOf))).filter((ref) => ref !== undefined);
         const current = offered.find((desk) => desk.path === at);
         return at !== undefined && current === undefined ? undefined : { current, offered };
@@ -232,10 +232,11 @@ export function createDesks({ registry, files, limit, place }) {
       const where = await place(sessionId);
       if (where === undefined) return undefined;
       const from = await atDesk(where, async (path) => {
-        const desk = path === undefined ? undefined : await files.read(path);
+        if (path === undefined) return undefined;
+        const desk = await files.read(path);
         return desk === undefined ? undefined : { path, note: desk.notes.find((one) => one.id === noteId) };
       });
-      if (from?.note === undefined || from.path === to) return undefined;
+      if (from?.note === undefined || (await fileBehind(from.path)) === (await fileBehind(to))) return undefined;
       if ((await files.change(to, withNotesChanged({ action: 'add', note: from.note }))) === undefined) return undefined;
       return (await changeDesk(where, withNotesChanged({ action: 'remove', id: noteId })))?.notes;
     },
@@ -270,6 +271,21 @@ function withDeskMoved(chosen, from, to) {
   /** @param {Readonly<Record<string, string>>} paths */
   const nowAll = (paths) => Object.fromEntries(Object.entries(paths).map(([key, path]) => [key, now(path)]));
   return { workspaces: nowAll(chosen.workspaces), folders: nowAll(chosen.folders), recent: chosen.recent.map(now) };
+}
+
+/**
+ * Tells each desk once, by the first of the paths that lead to it: a link may lead to its folder as well.
+ * @param {readonly string[]} paths
+ * @returns {Promise<readonly string[]>}
+ */
+async function distinct(paths) {
+  /** @type {Map<string, string>} */
+  const byFile = new Map();
+  for (const path of paths) {
+    const file = await fileBehind(path);
+    if (!byFile.has(file)) byFile.set(file, path);
+  }
+  return [...byFile.values()];
 }
 
 /**

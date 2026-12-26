@@ -345,6 +345,22 @@ test('A note stays on its desk when the one it is to go to is not there any more
   assert.deepEqual([left, await notesOf('task'), existsSync(gone)], [undefined, ['First'], false]);
 });
 
+// A project may be opened by its path in one session, and by a link to its folder in another.
+test('A desk that a link leads to as well is offered once, and a note put onto it from itself stays', async (t) => {
+  const { desks, folder, notesOf } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' }, linked: { startedIn: 'link', gone: true } });
+  await desks.changeNotes('task', { action: 'add', note: note('n1', 'First') });
+  try {
+    symlinkSync(folder('acme'), folder('link'), 'junction');
+  } catch {
+    return t.skip('this system makes no links here');
+  }
+
+  const { offered } = await desks.state('linked');
+  const left = await desks.moveNote('linked', 'n1', deskPathIn(folder('acme'), 'orders'));
+
+  assert.deepEqual({ offered: offered.map(({ path }) => path), left, notes: await notesOf('task') }, { offered: [deskPathIn(folder('link'), 'orders')], left: undefined, notes: ['First'] });
+});
+
 test('While the file of the desks chosen is broken no desk is chosen, and the file is left as it is', async (t) => {
   t.mock.method(console, 'error', () => undefined);
   const { desks, registry, folder } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' } });
