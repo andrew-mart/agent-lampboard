@@ -79,7 +79,8 @@ async function answerTo(address, { signal, withinMs, ...init }) {
   waitOn();
   try {
     signal?.throwIfAborted();
-    const response = heardAs(await fetch(address, { ...init, signal: givingUp.signal }), waitOn);
+    const answer = await fetch(address, { ...init, signal: givingUp.signal });
+    const response = withinMs === undefined ? answer : heardAs(answer, waitOn);
     if (init.method === 'POST' && isPlainRefusal(response)) return { ok: false, error: await response.text() };
     /** @type {unknown} */
     const json = await response.json();

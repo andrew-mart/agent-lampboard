@@ -29,8 +29,10 @@ export function createViewerByHand() {
   const takeOut = (request) => {
     waiting = waiting.filter((one) => one !== request);
   };
-  // not by a timer: a test may have the page's timers in its hands
-  const settled = () => new Promise((done) => setImmediate(done));
+  // not by a timer: a test may have the page's timers in its hands. The page reads an answer piece by piece, over a few turns
+  const settled = async () => {
+    for (let turn = 0; turn < 5; turn += 1) await new Promise((done) => setImmediate(done));
+  };
   /** @type {typeof fetch} */
   globalThis.fetch = (address, { method = 'GET', body, headers, signal } = {}) =>
     new Promise((resolve, reject) => {
