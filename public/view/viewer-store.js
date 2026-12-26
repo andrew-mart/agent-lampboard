@@ -4,13 +4,7 @@
 // change made, then takes the place of what shows. What is changed on another device shows as the window is come back to. An
 // answer that may be without a change that shows — asked for before it, or before the viewer had made it — is dropped. What
 // was asked for in vain, the viewer out of reach, is asked for again once it is back.
-import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
-
-/**
- * How long the viewer's answer is waited for: a phone loses requests under way as its browser is put away, and nothing
- * comes of one, not even that it failed. A change waited for keeps the list from being read.
- */
-const answerMs = 20_000;
+import { answerMs, askViewer, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
 
 /**
  * @template Value, Change

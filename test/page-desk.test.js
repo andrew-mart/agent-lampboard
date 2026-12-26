@@ -91,7 +91,7 @@ test('Another desk taken up, the answer lost under way, stands over its own note
 
   await page.press('Release');
   await page.press('/home/ann/.desks/Ideas.json');
-  await page.passes(20_000);
+  await page.passes(21_000);
 
   assert.deepEqual(page.texts('.desk-told'), ['The viewer did not answer.']);
   assert.deepEqual(desk(page), { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] });

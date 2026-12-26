@@ -132,7 +132,7 @@ test('A change whose answer never comes is given up after a while: it is told so
   const making = store.change({ add: 'A' });
   change();
 
-  t.mock.timers.tick(20_000);
+  t.mock.timers.tick(21_000);
 
   assert.deepEqual(await making, { ok: false, error: 'no-answer' });
   await reading().answer(['added elsewhere']);

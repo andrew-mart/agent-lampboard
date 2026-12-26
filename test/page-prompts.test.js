@@ -121,7 +121,7 @@ test('A prompt set aside whose request is lost under way does not keep those of 
   await page.press('Set aside for later');
   page.viewer.answers('GET /api/later', [{ id: 'p1', text: 'Set aside on the phone', at: '2026-11-10T11:00:00.000Z' }]);
 
-  await page.passes(20_000);
+  await page.passes(21_000);
   await page.isComeBackTo();
 
   assert.deepEqual(page.texts('.later-text'), ['Set aside on the phone']);
