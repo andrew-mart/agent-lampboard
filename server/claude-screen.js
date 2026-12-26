@@ -3,15 +3,18 @@
 import { withoutStyles } from './agent-terminal.js';
 
 /**
- * The rule lines above and below Claude Code's prompt box: the top one titled while its prompt history is browsed; either
- * tells how many lines are out of view of a draft with more than the box has — "─── ↑ 5 more ───".
+ * The rule lines above and below Claude Code's prompt box. The top one may have words in it: the name of a session that was
+ * given one, by /rename or as a branch, or "History 3/9" while its prompt history is browsed. Either tells how many lines
+ * are out of view of a draft with more than the box has: "─── ↑ 5 more ───".
  */
-const rule = /^\s*─{3,}(?: (?:History \d+\/\d+|[↑↓] \d+ more) ─+)?\s*$/;
+const rule = /^\s*─{3,}(?: \S.* ─+)?\s*$/;
 const linesOutOfView = /[↑↓] \d+ more/;
 /** The keys a dialog tells under it: what is over them is no box. */
 const dialogKeys = /\benter to \w+|\besc to (?:cancel|close|go back)\b/i;
 /** The lines those take at most, in a narrow terminal. */
 const footerLines = 3;
+/** Under the view of the whole conversation, Ctrl+O's, that takes the box's place. */
+const transcriptFooter = /^\s*Showing detailed transcript\b/;
 
 /**
  * The text in Claude Code's prompt box, its lines joined by spaces; undefined when the box is not on the screen (a menu
@@ -58,6 +61,11 @@ function boxOn(screen) {
  */
 export function endsInDialogKeys(screen) {
   return screen.trimEnd().split('\n').slice(-footerLines).some((line) => dialogKeys.test(line));
+}
+
+/** Whether the screen shows the transcript in the box's place. @param {string} screen */
+export function showsTranscript(screen) {
+  return screen.trimEnd().split('\n').slice(-footerLines).some((line) => transcriptFooter.test(line));
 }
 
 /** Dim text — SGR 2 — up to the next escape: where its style is reset, or the line ends. */

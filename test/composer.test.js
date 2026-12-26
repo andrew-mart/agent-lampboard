@@ -5,6 +5,7 @@ import { createComposer } from '../server/composer.js';
 import { choiceDialog } from '../server/dialog.js';
 import { dialogPrint } from '../public/model/dialog.js';
 import { inPane } from '../test-support/session-place.js';
+import { simulatedClaude } from '../test-support/simulated-agents.js';
 
 const sessionId = '7d4e1b20-2222-4333-8444-955566667777';
 /** The session in its pane, Claude Code at work; and no agent having it open. */
@@ -207,16 +208,13 @@ test('liveState_And_send_Should_TellWhySessionCannotReceiveText', async () => {
   assert.deepEqual(herdr.calls, []);
 });
 
-test('send_Should_TypeTextIntoSessionPaneAndPressEnter', async () => {
-  const herdr = fakeHerdr();
+// Its line ends as the terminal takes them, for no line of it to be sent alone; the blank ones at its end left out
+test('send_Should_TypeTextOfSeveralLinesAsOnePrompt', async () => {
+  const claude = simulatedClaude();
 
-  const outcome = await composerOf(atWork, herdr).send(sessionId, 'first\r\nsecond\n');
+  const outcome = await composerOf(atWork, claude).send(sessionId, 'first\r\nsecond\n');
 
-  assert.deepEqual(outcome, { ok: true, pane: 'w3D:p1' });
-  assert.deepEqual(herdr.calls.filter(([, command]) => command === 'send-text' || command === 'send-keys'), [
-    ['pane', 'send-text', 'w3D:p1', 'first\nsecond'],
-    ['pane', 'send-keys', 'w3D:p1', 'enter'],
-  ]);
+  assert.deepEqual({ outcome, sent: claude.sent }, { outcome: { ok: true, pane: 'w3D:p1' }, sent: ['first\nsecond', 'enter'] });
 });
 
 // A long text comes into Claude Code as a paste, and an Enter that comes while it is still being pasted joins it as a
@@ -232,25 +230,6 @@ test('send_Should_PressEnter_OnceTextHasLandedInPromptBox', async () => {
   const commands = herdr.calls.map(([, command]) => command);
   // the box looked at once more after Enter: it let the prompt go
   assert.deepEqual(commands.slice(commands.indexOf('send-text')), ['send-text', 'read', 'read', 'send-keys', 'read']);
-});
-
-// Claude Code's send-now key (Ctrl+X Ctrl+S, the spelling of Ctrl+Enter every terminal passes on) sends what waits in
-// its queue at once, the box's text with it: the text goes into the box without Enter, which would only queue it; with no
-// text the queue goes alone
-test('sendNow_Should_TypeTextAndPressSendNowKey', async () => {
-  const herdr = fakeHerdr();
-  const composer = composerOf(atWork, herdr);
-
-  const outcomes = [await composer.sendNow(sessionId, 'stop and check the logs'), await composer.sendNow(sessionId, '  ')];
-
-  assert.deepEqual(outcomes, [{ ok: true, pane: 'w3D:p1' }, { ok: true, pane: 'w3D:p1' }]);
-  assert.deepEqual(herdr.calls.filter((call) => call[1] === 'send-text' || call[1] === 'send-keys'), [
-    ['pane', 'send-text', 'w3D:p1', 'stop and check the logs'],
-    ['pane', 'send-keys', 'w3D:p1', 'ctrl+x'],
-    ['pane', 'send-keys', 'w3D:p1', 'ctrl+s'],
-    ['pane', 'send-keys', 'w3D:p1', 'ctrl+x'],
-    ['pane', 'send-keys', 'w3D:p1', 'ctrl+s'],
-  ]);
 });
 
 test('send_Should_RefuseEmptyTextAndOfflineSessionWithoutTouchingTerminal', async () => {

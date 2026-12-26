@@ -5,8 +5,9 @@
 
 /**
  * @typedef {import('../server/composer.js').HerdrReply} HerdrReply
- * @typedef {{ at: number, what: 'refused' | 'asked' }} Trouble — at: which of the things sent it comes with, the first
- *   one 1; refused: herdr does not take it; asked: the agent takes it and at once asks whether to run a command
+ * @typedef {{ at: number, what: 'refused' | 'asked' | 'asked, drawn late' }} Trouble — at: which of the things sent it comes
+ *   with, the first one 1; refused: herdr does not take it; asked: the agent takes it and at once asks whether to run a
+ *   command; drawn late: a tenth of a second passes before its screen shows either
  */
 
 /**
@@ -83,14 +84,17 @@ function paneWith({ screen, press, type, box }, trouble) {
   const sent = [];
   /** @type {Question | undefined} */
   let question;
+  /** The screen as it was before what was sent last, and until when it stands. @type {{ text: string, until: number } | undefined} */
+  let earlier;
   const open = () => (question?.isOpen() === true ? question : undefined);
   /** @param {string} told @param {() => void} take @returns {HerdrReply} */
   const take = (told, take) => {
     const comes = sent.length + 1 === trouble?.at ? trouble.what : undefined;
     sent.push(comes === 'refused' ? `✗ ${told}` : told);
     if (comes === 'refused') return { ok: false, error: 'refused', missing: false };
+    if (comes === 'asked, drawn late') earlier = { text: screen(open(), true), until: Date.now() + 100 };
     take();
-    if (comes === 'asked') question = commandQuestion();
+    if (comes === 'asked' || comes === 'asked, drawn late') question = commandQuestion();
     return { ok: true, json: { result: { type: 'ok' } }, text: '' };
   };
   return {
@@ -99,7 +103,7 @@ function paneWith({ screen, press, type, box }, trouble) {
     box,
     async run(args) {
       const [, command, , ...rest] = args;
-      if (command === 'read') return { ok: true, json: undefined, text: screen(open(), true) };
+      if (command === 'read') return { ok: true, json: undefined, text: earlier !== undefined && Date.now() < earlier.until ? earlier.text : screen(open(), true) };
       if (command === 'send-keys') return take(counted(rest), () => { for (const key of rest) (open() ?? { press }).press(key); });
       return take(rest.join(' '), () => { if (open() === undefined) type(rest.join(' ')); });
     },
@@ -135,16 +139,19 @@ const typedAtMost = 800;
 
 /**
  * Claude Code's box between its rules, over its footer: of a draft with more lines the last ones, the rule over them telling
- * how many are out of view, none of them marked; a shell command with its ! in the mark's place.
+ * how many are out of view, none of them marked; a shell command with its ! in the mark's place. The rule over it ends in the
+ * session's name, if it was given one.
  * @param {string} text
+ * @param {string | undefined} name
  */
-function claudeBox(text) {
+function claudeBox(text, name) {
   const lines = text.split('\n');
   const out = Math.max(0, lines.length - claudeBoxLines);
   const shell = text.startsWith('!');
   const [first = '', ...rest] = lines.slice(out);
   const marked = out > 0 ? `  ${first}` : shell ? `! ${first.slice(1)}` : `❯ ${first}`;
-  return [out > 0 ? `─── ↑ ${out} more ${'─'.repeat(37)}` : rule, marked.trimEnd(), ...rest.map((line) => `  ${line}`), rule, shell ? '  ! for shell mode' : '  ⏵⏵ auto mode on'];
+  const top = name === undefined ? rule : `${'─'.repeat(37)} ${name} ─`;
+  return [out > 0 ? `─── ↑ ${out} more ${'─'.repeat(37)}` : top, marked.trimEnd(), ...rest.map((line) => `  ${line}`), rule, shell ? '  ! for shell mode' : '  ⏵⏵ auto mode on'];
 }
 
 /**
@@ -152,12 +159,14 @@ function claudeBox(text) {
  * @param {object} [start]
  * @param {string} [start.box]
  * @param {readonly string[]} [start.queue]
- * @param {'box' | 'question' | 'models' | 'confirmation'} [start.shows] - question: of its own, answered by the page;
- *   models: /model's picker; confirmation: /rewind's of the message
+ * @param {string} [start.name] - the session's, as /rename gives it one
+ * @param {'box' | 'question' | 'models' | 'confirmation' | 'transcript'} [start.shows] - question: of its own, answered by the
+ *   page; models: /model's picker; confirmation: /rewind's of the message; transcript: Ctrl+O's view of the conversation,
+ *   which q closes, whatever it is typed in
  * @param {string} [start.stopped] - the prompt it puts back into its box when it is stopped
  * @param {Trouble} [start.trouble]
  */
-export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 'box', stopped, trouble } = {}) {
+export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', stopped, trouble } = {}) {
   const message = 'Add a price filter';
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion('Which colour do you prefer?', ['Red', 'Green', ownWords]);
@@ -165,7 +174,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
   let pasted = false;
   let queue = [...waiting];
   let back = stopped;
-  /** @type {'box' | 'question' | 'models' | 'panel' | 'messages' | 'confirmation'} */
+  /** @type {'box' | 'question' | 'models' | 'panel' | 'messages' | 'confirmation' | 'transcript'} */
   let view = shows;
   /** Where the cursor is in a list: the models, or the messages from "(current)" up. */
   let cursor = 0;
@@ -175,7 +184,8 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
   /** @param {Question} question */
   const asking = (question) => ['● Working on it', rule, question.words, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
   const screens = {
-    box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[2mPress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(pasted ? '[Pasted text #1]' : box))],
+    box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[2mPress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(pasted ? '[Pasted text #1]' : box, name))],
+    transcript: () => ['❯ fix the flaky test', '', '● Fixed.', '', rule, '  Showing detailed transcript · ctrl+o to toggle · ? for shortcuts                          verbose'],
     question: () => asking(own),
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
     panel: () => ['● Working on it', '▔'.repeat(20), `    /btw ${aside}`, '      It is in src/config.ts.', '    ↑/↓ to scroll · c to copy · f to fork · Esc to close'],
@@ -227,6 +237,10 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
       if (key === 'esc') view = 'box';
     },
     /** @param {string} key */
+    transcript(key) {
+      if (key === 'ctrl+o') view = 'box';
+    },
+    /** @param {string} key */
     confirmation(key) {
       if (key === '1') [box, view] = [message, 'box'];
       if (key === 'esc') view = 'messages';
@@ -238,7 +252,8 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], shows = 
       press: (key) => presses[view](key),
       type: (text) => {
         if (view === 'question') own.type(text);
-        else [box, pasted] = [box + text, pasted || text.length > typedAtMost];
+        else if (view !== 'transcript') [box, pasted] = [box + text, pasted || text.length > typedAtMost];
+        else if (text.includes('q')) [box, view] = [text.slice(text.indexOf('q') + 1), 'box'];
       },
       box: () => box,
     },

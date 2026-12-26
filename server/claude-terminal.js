@@ -6,7 +6,7 @@ import { answerModelPicker, openModelPicker, showsModelPicker } from './claude-m
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
 import { choiceDialog, claudeBox } from './dialog.js';
 import { answerWhileShown, typeAnswer } from './dialog-answer.js';
-import { boxHolds, clearDraft, putIntoBox, sendTyped, takeQueueOut, typeIntoBox } from './prompt-box.js';
+import { clearDraft, putIntoBox, sendTyped, takeQueueOut } from './prompt-box.js';
 import { confirmShows, driveRewind, messagePutBackBy, takeBackPrompt } from './rewind.js';
 import { driveStop } from './stop.js';
 
@@ -96,7 +96,8 @@ async function sendNow(terminal, prompt) {
 
 /**
  * A prompt typed into the box, not while Claude Code asks something: its keys would answer it. A screen with no box made
- * out on it is typed into as it is.
+ * out on it is typed into all the same — Claude Code starting, or drawn in a way the viewer does not know — and the key that
+ * sends follows only once the prompt stands there.
  * @param {ClaudeTerminal} terminal
  * @param {string} prompt
  * @returns {Promise<Sent>}
@@ -104,9 +105,7 @@ async function sendNow(terminal, prompt) {
 async function typePrompt(terminal, prompt) {
   const free = await freeBox(terminal);
   if (!free.ok) return free;
-  const held = shownInBox(free.screen);
-  if (held !== undefined) return putIntoBox(terminal, prompt, held);
-  return typeIntoBox(terminal, prompt, (screen) => shownInBox(screen) === undefined || boxHolds(shownInBox(screen), prompt));
+  return putIntoBox(terminal, prompt, shownInBox(free.screen) ?? '');
 }
 
 /**
