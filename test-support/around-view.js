@@ -39,9 +39,10 @@ export function pageAround(window) {
     /**
      * Escape pressed where the focus is, or on the element given.
      * @param {EventTarget | null} [target]
+     * @param {{ repeat?: boolean }} [how] repeat — held down, the browser presses it again
      */
-    escape(target = document.activeElement ?? document.body) {
-      const event = new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    escape(target = document.activeElement ?? document.body, { repeat = false } = {}) {
+      const event = new window.KeyboardEvent('keydown', { key: 'Escape', repeat, bubbles: true, cancelable: true });
       target?.dispatchEvent(event);
       return event;
     },

@@ -978,8 +978,8 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
       if (!event.repeat) takeBackQueue();
       return;
     }
-    // Esc stops Claude — cancels what it asks — as it does in the terminal
-    if (event.key === 'Escape' && stop()) {
+    // Esc stops Claude — cancels what it asks — as it does in the terminal; held down, it was pressed for what it closed
+    if (event.key === 'Escape' && !event.repeat && stop()) {
       event.preventDefault();
       return;
     }

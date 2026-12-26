@@ -67,6 +67,27 @@ test('An Escape that closed something is kept from the browser, any other is lef
   assert.deepEqual({ inIt: keptAt(item), outside: keptAt(document.body), nothingOpen: page.escape(document.body).defaultPrevented }, { inIt: true, outside: true, nothingOpen: false });
 });
 
+// Held down a moment too long, the key is pressed again by the browser: that is one press still, and it neither closes the
+// next thing nor stops the agent
+test('An Escape held down closes one thing', (t) => {
+  const page = emptyPage(t);
+  const menu = put('div', { hidden: true });
+  const list = put('div', { hidden: true });
+  page.overlays.open(menu);
+  page.overlays.open(list);
+  const shown = () => ({ menu: !menu.hidden, list: !list.hidden, agentStopped: page.agentStopped() });
+  const hold = () => {
+    page.escape();
+    page.escape(undefined, { repeat: true });
+    return shown();
+  };
+
+  assert.deepEqual([hold(), hold()], [
+    { menu: true, list: false, agentStopped: 0 },
+    { menu: false, list: false, agentStopped: 0 },
+  ]);
+});
+
 /** A press lands. @param {Element} element */
 const pointerDown = (element) => void element.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
 

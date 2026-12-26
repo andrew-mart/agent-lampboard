@@ -121,7 +121,7 @@ export function createOverlays() {
    * @param {KeyboardEvent} event
    */
   const onKey = (event) => {
-    if (event.key !== 'Escape' || isBrowsersDialogOpen()) return;
+    if (event.key !== 'Escape' || isTaken(event)) return;
     const overlay = topmost(event);
     if (overlay === undefined || overlay.how.closesOn === 'escape' || holds(overlay, event.target)) return;
     shutByEscape(overlay, event);
@@ -230,12 +230,12 @@ export function createOverlays() {
     /**
      * An Escape that has come to the page: the one opened last is closed by it.
      * @param {KeyboardEvent} event
-     * @returns {boolean} whether the page has nothing left to do on it — so too when nothing here was closed: the key is the
-     *   browser's, for a dialog of its own, or an editor took it for a list of its own
+     * @returns {boolean} whether the page has nothing left to do on it — so too when nothing here was closed: the key is to
+     *   be left alone (isTaken), or an editor took it for a list of its own
      */
     handleEscape(event) {
       // the editor keeps from the browser the key it took
-      if (event.defaultPrevented || isBrowsersDialogOpen()) return true;
+      if (event.defaultPrevented || isTaken(event)) return true;
       const overlay = topmost(event);
       if (overlay !== undefined) shutByEscape(overlay, event);
       return overlay !== undefined;
@@ -297,9 +297,15 @@ function giveFocusBack({ element, how, focusBefore, isLeft }) {
 }
 
 /**
- * A dialog opened with showModal, closed by the browser once the page has heard the key; one standing open in an answer's
- * text is no more than text.
+ * Whether an Escape is to be left alone: a held key repeats itself, having closed something as it was first pressed; and
+ * a dialog of the browser's own is closed by the browser, once the page has heard the key.
+ * @param {KeyboardEvent} event
  */
+function isTaken(event) {
+  return event.repeat || isBrowsersDialogOpen();
+}
+
+/** A dialog opened with showModal; one standing open in an answer's text is no more than text. */
 function isBrowsersDialogOpen() {
   return [...document.querySelectorAll('dialog[open]')].some((dialog) => dialog.matches(':modal'));
 }
