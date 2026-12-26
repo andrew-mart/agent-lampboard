@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { answer, session } from '../test-support/memory-viewer.js';
+import { answer, askedAtOnce, session } from '../test-support/memory-viewer.js';
 import { checkout, icons } from '../test-support/sessions.js';
 
 /**
@@ -20,14 +20,14 @@ test('A session written to goes to the top of the list, it alone sent anew', asy
   assert.deepEqual(timesAsked(page), ['whole', 'what changed']);
 });
 
-test('The list the browser saved shows at once, before the viewer answers; what changed since is asked for', async (t) => {
+test('The list the browser saved shows at once, before the viewer answers anything; what changed since is asked for', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons] });
-  page.viewer.hold('GET /api/sessions');
+  for (const request of askedAtOnce) page.viewer.hold(request);
   await page.viewer.writes(icons, answer('Drawn.'));
 
   await page.reload();
   const saved = page.list();
-  await page.viewer.release('GET /api/sessions');
+  for (const request of askedAtOnce) await page.viewer.release(request);
 
   assert.deepEqual([saved, page.list()], [[checkout.title, icons.title], [icons.title, checkout.title]]);
   assert.equal(timesAsked(page).filter((how) => how === 'whole').length, 1);

@@ -64,7 +64,7 @@ test('The page goes on to the session a tab went on with, the one before it link
   await page.viewer.writes(cleared, prompt('Start over'));
 
   assert.equal(wentTo, `#/${cleared.id}`);
-  assert.deepEqual(page.feed(), ['Start over']);
+  assert.deepEqual([page.title(), page.feed()], ['After /clear', ['Start over']]);
   assert.match(page.texts('.tab-earlier').join(), /Fix the flaky checkout test/);
 });
 

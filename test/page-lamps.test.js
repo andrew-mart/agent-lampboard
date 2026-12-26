@@ -45,19 +45,21 @@ test('An agent kept lit by Ctrl+Q stays lit though its answer is seen, on every 
 
 test('An agent is kept lit and let go from over its session, from its tab and from its row as well', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  /** Its lamp, each time, and whether the button over the session stands pressed. @type {unknown[]} */
   const lamps = [];
+  const note = () => lamps.push([page.lamp(checkout), page.texts('.session-head [aria-pressed="true"].head-keep-lit').length === 1]);
 
   await page.press('Keep its lamp lit, to come back to later — again to let it go out (Ctrl+Q)');
-  lamps.push(page.lamp(checkout));
+  note();
   await page.press('tests', { in: '.herdr-tab-bar' });
   await page.press('Let its lamp go out: no need to come back');
-  lamps.push(page.lamp(checkout));
+  note();
   await page.open(checkout);
   await page.press('Keep its lamp lit, to come back to later (Ctrl+Q)', { in: '.herdr-tabs' });
-  lamps.push(page.lamp(checkout));
+  note();
   await page.open(checkout);
   await page.press('Let its lamp go out: no need to come back', { in: '.herdr-tabs' });
-  lamps.push(page.lamp(checkout));
+  note();
 
-  assert.deepEqual(lamps, ['kept', 'idle', 'kept', 'idle']);
+  assert.deepEqual(lamps, [['kept', true], ['idle', false], ['kept', true], ['idle', false]]);
 });

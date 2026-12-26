@@ -27,6 +27,9 @@ import { createMemoryLine, refusal } from './memory-line.js';
  *   transcript of each, by its id
  */
 
+/** What a page asks its viewer for as it opens, whatever it opens with. */
+export const askedAtOnce = ['sessions', 'workspaces', 'history', 'herdr', 'seen', 'kept'].map((what) => `GET /api/${what}`);
+
 let idsMade = 0;
 
 /** An id of its own, of the shape sessions and messages have them. */

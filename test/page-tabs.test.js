@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
+import { session } from '../test-support/memory-viewer.js';
 import { checkout, icons } from '../test-support/sessions.js';
 
 const herdr = { shop: { tests: { session: checkout }, server: {}, logs: {} }, site: { icons: { session: icons } } };
@@ -56,6 +57,41 @@ test('Over a terminal stand its tab, its folder and branch, and that its agent w
 
   assert.deepEqual([over, working], [['shop · review', 'api', 'fake-clock'], 1]);
   assert.ok(page.viewer.asked('GET /api/branch').some(({ query }) => query.pane === 'w1:p2'), 'another branch told');
+});
+
+test('What herdr tells of the session or the terminal open comes as soon as herdr is heard from', async (t) => {
+  // one with nothing written yet: herdr alone knows its folder
+  const started = session({ title: 'Just started', cwd: '/home/ann/shop/api', minutesAgo: 0 });
+  const tabs = { tests: { session: checkout }, server: {}, api: { session: started } };
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: tabs } }, { at: `#/${started.id}` });
+  const button = "Open the session's tab in herdr";
+  const over = () => [page.texts('.fact-folder'), page.texts(`[aria-label="${button}"]`).length];
+  page.viewer.hold('GET /api/herdr');
+
+  await page.reload();
+  const unheard = over();
+  await page.viewer.release('GET /api/herdr');
+  const heard = over();
+  await page.press('server', { in: '.herdr-tab-bar' });
+  page.viewer.hold('GET /api/herdr');
+  await page.reload();
+  const terminal = [page.title()];
+  await page.viewer.release('GET /api/herdr');
+  terminal.push(page.title());
+
+  assert.deepEqual([unheard, heard], [[[], 0], [['api'], 1]]);
+  assert.deepEqual(terminal, ['w1:p2', 'shop · server']);
+});
+
+test('A tab named from the bar gives its new name to the terminal open in it', async (t) => {
+  const page = await openPage(t, knows, { at: '#/pane/w1:p2' });
+
+  await page.press('server', { in: '.herdr-tab-bar' });
+  await page.press('Name this tab');
+  await page.type('api');
+  await page.key('Enter');
+
+  assert.deepEqual([page.title(), page.tabs()], ['shop · api', ['tests', 'api', 'logs']]);
 });
 
 test('A tab named by F2 stands in the bar under its new name', async (t) => {

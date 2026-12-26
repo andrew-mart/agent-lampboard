@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { answer, prompt } from '../test-support/memory-viewer.js';
+import { answer, askedAtOnce, prompt } from '../test-support/memory-viewer.js';
 import { checkout, icons, questions } from '../test-support/sessions.js';
 
 test('A session chosen in the list shows what was said in it, under its title, at an address of its own', async (t) => {
@@ -114,6 +114,15 @@ test('A session read before can be read with the viewer out of reach, the page o
 
   assert.deepEqual(read, [checkout.title, ['Why is it flaky?', 'It waits for a real clock.'], ['Offline · reading saved copies']]);
   assert.match(page.texts('.loading').join(), /not saved to read offline/);
+});
+
+test('The session of the address shows at once from the copy the browser saved, before the viewer answers anything', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${checkout.id}` });
+  for (const request of askedAtOnce) page.viewer.hold(request);
+
+  await page.reload();
+
+  assert.deepEqual([page.title(), page.feed()], [checkout.title, ['Why is it flaky?', 'It waits for a real clock.']]);
 });
 
 test('Sessions worked on lately can be read out of reach though never opened', async (t) => {
