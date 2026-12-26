@@ -37,6 +37,7 @@ const questions = [
   ['GET /api/seen'],
   ['GET /api/kept'],
   ['GET /api/machine'],
+  ['GET /api/computers'],
   ['GET /api/system'],
   ['GET /api/usage'],
   ['GET /api/usage/codex'],

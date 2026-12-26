@@ -23,7 +23,9 @@ const noRepository = () => ({ ok: false, error: 'not-a-repository' });
  */
 export function createMemoryComputer(disk) {
   return {
-    'GET /api/machine': () => ({ instance: '6f1c2a3b-0000-4000-8000-000000000000', port: 80, editor: false, vscode: false, separator: '/', browse: [] }),
+    'GET /api/machine': () => ({ instance: '6f1c2a3b-0000-4000-8000-000000000000', port: 80, editor: false, vscode: false, separator: '/', browse: [], computers: [] }),
+    // files of no other computer open here
+    'GET /api/computers': () => [],
     'GET /api/system': () => ({ cpu: 0, memory: { used: 0, total: 2 ** 35 } }),
     'GET /api/system/processes': ({ query: { by } }) => (by === undefined ? undefined : { by, processes: [] }),
     'GET /api/file': ({ query: { path = '' } }) => {
