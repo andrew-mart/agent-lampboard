@@ -204,7 +204,8 @@ async function archive(terminal) {
   if ((await settleOn(terminal, (side) => /Archive “.*”\?/.test(side))) === undefined) return { ok: false, error: 'not-taken' };
   if (!(await terminal.keys('right')) || !(await terminal.keys('enter'))) return { ok: false, error: 'send-failed' };
   for (let look = 0; look < briefLooks; look++) {
-    if ((await terminal.columns())?.side === undefined) return { ok: true };
+    const shown = await terminal.columns();
+    if (shown !== undefined && shown.side === undefined) return { ok: true };
     await terminal.wait(stepMs);
   }
   return { ok: false, error: 'not-taken' };

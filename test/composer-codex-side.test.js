@@ -228,3 +228,25 @@ test('archiveSide_Should_ArchiveCodexSideConversation_AsCodexAsks', async () => 
 
   assert.deepEqual({ outcome, open: terminal.isOpen(), toggles: terminal.toggles }, { outcome: { ok: true }, open: false, toggles: ['ctrl+/'] });
 });
+
+// A screen herdr fails to tell for a moment says nothing of the side conversation: one Codex did not archive is not told
+// archived for that
+test('archiveSide_Should_NotTakeAnUnreadScreenForArchived', async () => {
+  const terminal = splitCodex({ focus: 'side', toggle: 'keys' });
+  let unread = false;
+  // Codex misses the Enter that archives, and herdr does not tell the screen right after it
+  const missing = {
+    ...terminal,
+    run: async (/** @type {readonly string[]} */ args) => {
+      const entered = args[1] === 'send-keys' && args.includes('enter');
+      const failed = args[1] === 'read' && unread;
+      unread = entered;
+      if (failed) return { ok: /** @type {const} */ (false), error: 'timed out', missing: false };
+      return entered ? { ok: /** @type {const} */ (true), json: { result: { type: 'ok' } }, text: '' } : terminal.run(args);
+    },
+  };
+
+  const outcome = await composerOf(missing, 'keys').archiveSide(side);
+
+  assert.deepEqual({ outcome, open: terminal.isOpen() }, { outcome: { ok: false, error: 'not-taken' }, open: true });
+});
