@@ -95,6 +95,20 @@ test('What hangs leftward from a button opens rightward where the screen ends', 
   assert.deepEqual({ leftward, rightward: choice.style.left }, { leftward: '162px', rightward: '12px' });
 });
 
+// A page zoomed by two fingers shows a part of itself, and Safari tells that part's size for the window's: what is fixed on
+// the screen is placed in the whole page all the same
+test('What opens at a button stands there on a page zoomed by two fingers', (t) => {
+  const { documentElement } = window.document;
+  Object.defineProperties(documentElement, { clientWidth: { value: 390, configurable: true }, clientHeight: { value: 800, configurable: true } });
+  t.after(() => ['clientWidth', 'clientHeight'].forEach((size) => Reflect.deleteProperty(documentElement, size)));
+  const choice = boxAt({ width: 170, height: 70 });
+
+  screenOf(130, 267);
+  underButton(boxAt({ left: 200, top: 700, width: 32, height: 32 })).place(choice);
+
+  assert.deepEqual(placeOf(choice), { left: '200px', top: '', bottom: '104px', room: '688px' });
+});
+
 // The button scrolled off the screen under what it opened: that stays in sight at the screen's edge
 test('What a button opened stays on the screen when the button has left it', () => {
   screenOf(1000, 700);

@@ -18,6 +18,15 @@ const underPointer = 10;
 const leastRoom = 160;
 
 /**
+ * The size of the screen for what is fixed on it. The window's; but on a page zoomed by two fingers Safari tells that of the
+ * part in sight for it, and places what is fixed by the whole page all the same.
+ */
+const screenSize = () => {
+  const { clientWidth, clientHeight } = document.documentElement;
+  return { width: Math.max(window.innerWidth, clientWidth), height: Math.max(window.innerHeight, clientHeight) };
+};
+
+/**
  * Under a button, their left edges in line, or over it where it has more room. The stylesheet makes the element fixed on
  * the screen, so that no scrolling parent of the button cuts it off, and scrolls it inside past the height left for it,
  * --room.
@@ -29,16 +38,17 @@ const leastRoom = 160;
 export function underButton(button, { byRightEdge = false, tall } = {}) {
   /** @type {Placing} */
   const place = (element) => {
+    const screen = screenSize();
     const at = button.getBoundingClientRect();
     const { width, height } = element.getBoundingClientRect();
-    const below = window.innerHeight - at.bottom - gap - edge;
+    const below = screen.height - at.bottom - gap - edge;
     const above = at.top - gap - edge;
     const isOver = (tall ?? height) > below && above > below;
     const left = byRightEdge && at.right - width >= 0 ? at.right - width : at.left;
-    element.style.left = `${Math.max(edge, Math.min(left, window.innerWidth - width - edge))}px`;
+    element.style.left = `${Math.max(edge, Math.min(left, screen.width - width - edge))}px`;
     // over the button it stands by its lower edge, and grows away from the button
     element.style.top = isOver ? '' : `${Math.max(edge, at.bottom + gap)}px`;
-    element.style.bottom = isOver ? `${Math.max(edge, window.innerHeight - at.top + gap)}px` : '';
+    element.style.bottom = isOver ? `${Math.max(edge, screen.height - at.top + gap)}px` : '';
     element.style.setProperty('--room', `${Math.max(leastRoom, isOver ? above : below)}px`);
   };
   return { opener: button, place };
@@ -69,9 +79,10 @@ export function alongBar(button, side = edge) {
 export function atPointer({ x, y }) {
   /** @type {Placing} */
   const place = (element) => {
+    const screen = screenSize();
     const { width, height } = element.getBoundingClientRect();
-    const left = x + width + edge > window.innerWidth ? x - width : x;
-    const top = y + underPointer + height + edge > window.innerHeight ? y - underPointer - height : y + underPointer;
+    const left = x + width + edge > screen.width ? x - width : x;
+    const top = y + underPointer + height + edge > screen.height ? y - underPointer - height : y + underPointer;
     element.style.left = `${Math.max(edge, left)}px`;
     element.style.top = `${Math.max(edge, top)}px`;
   };
