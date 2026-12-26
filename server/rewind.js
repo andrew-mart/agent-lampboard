@@ -295,10 +295,7 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
   const box = screen === undefined ? undefined : inputBox(screen);
   if (box === undefined) return { ok: false, error: 'screen-unreadable' };
   // /rewind is typed into the box, so it has to be empty; what was there stays in the terminal's history (Up).
-  if (box !== '') {
-    await terminal.keys('esc', 'esc');
-    if ((await settleOn(terminal, (next) => inputBox(next) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
-  }
+  if (box !== '' && !(await clearBox(terminal))) return { ok: false, error: 'box-not-cleared' };
   if (!(await enterCommand(terminal, '/rewind'))) return refuse('menu-not-shown');
   if ((await settleOn(terminal, showsList)) === undefined) return refuse('menu-not-shown');
 
@@ -315,7 +312,7 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
   // The message comes back into the terminal's box a moment after the menu closes: the page takes it over and the box
   // is emptied (the text stays in the terminal's history).
   if (!restoresPrompt.has(action)) return { ok: true, restoredPrompt: false };
-  return { ok: true, restoredPrompt: await takeBackPrompt(terminal, prompt, action) };
+  return { ok: true, restoredPrompt: (await isPutBack(terminal, prompt, action)) && (await clearBox(terminal)) };
 }
 
 /**
@@ -331,18 +328,24 @@ export function messagePutBackBy(screen, steps) {
 }
 
 /**
- * The message Claude Code put back into its box, once the box shows it — at once, or once a summary from it is
- * written — taken out of it, Esc twice, for the page's box (the text stays in the terminal's history).
+ * Waits for the message that Claude Code puts back into its box: at once, or when a summary from it is written.
  * @param {Terminal} terminal
- * @param {string} prompt — the message, whole
- * @param {RewindAction} action — the one that put it back
- * @returns {Promise<boolean>} — whether it came back and was taken out
+ * @param {string} prompt The message, whole.
+ * @param {RewindAction} action The one that puts it back.
+ * @returns {Promise<boolean>} Whether the box shows it.
  */
-export async function takeBackPrompt(terminal, prompt, action) {
+export async function isPutBack(terminal, prompt, action) {
   /** @param {string} next */
   const shown = (next) => squash(inputBox(next) ?? '').startsWith(squash(prompt).slice(0, 40));
-  const back = await settleOn(terminal, shown, action === 'summarize-from' ? summaryLooks : undefined);
-  if (back === undefined) return false;
+  return (await settleOn(terminal, shown, action === 'summarize-from' ? summaryLooks : undefined)) !== undefined;
+}
+
+/**
+ * Empties Claude Code's box by Esc, twice. The text stays in the terminal's history (Up).
+ * @param {Terminal} terminal
+ * @returns {Promise<boolean>} Whether it is empty.
+ */
+export async function clearBox(terminal) {
   await terminal.keys('esc', 'esc');
   return (await settleOn(terminal, (next) => inputBox(next) === '')) !== undefined;
 }

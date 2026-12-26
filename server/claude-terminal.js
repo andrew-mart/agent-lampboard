@@ -7,7 +7,7 @@ import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.
 import { choiceDialog, claudeBox } from './dialog.js';
 import { answerWhileShown, typeAnswer } from './dialog-answer.js';
 import { clearDraft, putIntoBox, sendTyped, takeOutOneOf, takeQueueOut } from './prompt-box.js';
-import { confirmedMessage, driveRewind, messagePutBackBy, takeBackPrompt } from './rewind.js';
+import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
 import { driveStop } from './stop.js';
 
 /**
@@ -202,8 +202,9 @@ function answerClaude(terminal, { steps, shown, messages }) {
     const message = putBackBy === undefined ? undefined : confirmedMessage(screen, await messages(), Date.now());
     const typed = await typeAnswer(terminal, dialog, steps);
     if (!typed.ok || putBackBy === undefined || message === undefined) return typed;
-    if (!(await takeBackPrompt(terminal, message.prompt, putBackBy))) return { ok: true };
+    if (!(await isPutBack(terminal, message.prompt, putBackBy))) return typed;
     // Claude Code writes a summary into the transcript, so there is no rewind to note
-    return { ok: true, prompt: message.prompt, ...(putBackBy === 'summarize-from' ? {} : { rewind: message.rewind }) };
+    const outcome = putBackBy === 'summarize-from' ? typed : { ...typed, rewind: message.rewind };
+    return (await clearBox(terminal)) ? { ...outcome, prompt: message.prompt } : outcome;
   });
 }
