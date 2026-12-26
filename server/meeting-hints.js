@@ -254,6 +254,8 @@ export function meetingHints(connect, settings, feed, owner, record) {
       }
       clearTimeout(pause);
       clearTimeout(deadline);
+      // Asked before the agents are stopped: none of them counts as at work after that.
+      const isFinished = drained !== undefined && !reason && !writers && !active;
       document?.close();
       controller.abort();
       for (const { timer } of frames.values()) clearTimeout(timer);
@@ -261,7 +263,7 @@ export function meetingHints(connect, settings, feed, owner, record) {
       queue.length = 0;
       record?.note({
         kind: 'finish',
-        text: drained && !reason && !writers && !active ? 'Meeting finished' : 'Connection closed',
+        text: isFinished ? 'Meeting finished' : 'Connection closed',
         durationMs: Date.now() - started,
       });
     },
