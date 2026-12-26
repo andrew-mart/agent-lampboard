@@ -1,6 +1,7 @@
 // @ts-check
-// Images in transcript entries. The stream sends links instead of their bytes, the page loads an image when it scrolls
-// into view, and /api/image finds it again: the n-th image of the entry on the line that starts at a given byte.
+// Images in transcript entries. A page gets links to them instead of their bytes, and loads an image when it scrolls into
+// view. The transcript cache keeps only the place of each image. A link names the session that was asked for, so whoever
+// sends an entry makes the links (withImageLinks). /api/image finds an image by its link.
 import { isRecord, text } from '../public/model/narrow.js';
 import { readLineAt } from './tail.js';
 
@@ -12,6 +13,11 @@ const rasterTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp
 
 /**
  * @typedef {{ ok: true, mediaType: string, bytes: Buffer } | { ok: false, error: 'not-found' | 'not-raster' }} ImageOutcome
+ *
+ * Where an image is in a transcript.
+ * @typedef {object} ImagePlace
+ * @property {number} at The byte where the line of its entry starts.
+ * @property {number} n Its number among the images of the entry, from 0 on (mapImages).
  */
 
 /**
@@ -53,10 +59,9 @@ function parse(line) {
 }
 
 /**
- * Calls replace for every image of message content in one fixed order — the content's own blocks and the blocks
- * inside tool results — and returns the content with the images replaced. The stream numbers images in this order
- * and /api/image finds them in the same order.
- * @param {unknown} content — message.content of an entry
+ * Replaces the images of a message. It visits them in one fixed order, those in the message's own blocks and those inside
+ * tool results. An image's number in its entry is its number in this order.
+ * @param {unknown} content The message's content.
  * @param {(image: Record<string, unknown>, n: number) => unknown} replace
  * @returns {unknown}
  */
@@ -74,13 +79,41 @@ export function mapImages(content, replace) {
 }
 
 /**
- * An image kept as base64 becomes a link to the server; any other block stays as it is.
+ * Puts an image's place where its bytes were. An image that the transcript does not hold as base64 stays as it is.
  * @param {Record<string, unknown>} image
- * @param {string} url
+ * @param {ImagePlace} place
  * @returns {Record<string, unknown>}
  */
-export function linkImage(image, url) {
+export function imageByPlace(image, { at, n }) {
   const { source } = image;
   if (!isRecord(source) || source.type !== 'base64') return image;
-  return { ...image, source: { type: 'webview', url, media_type: source.media_type } };
+  return { ...image, source: { type: 'transcript', at, n, media_type: source.media_type } };
+}
+
+/**
+ * Puts links where the places of an entry's images were. A page is sent entries so.
+ * @param {Record<string, unknown>} entry An entry as slimEntry leaves it.
+ * @param {(place: ImagePlace) => string} linkTo
+ * @returns {Record<string, unknown>}
+ */
+export function withImageLinks(entry, linkTo) {
+  const { message } = entry;
+  if (!isRecord(message) || !Array.isArray(message.content)) return entry;
+  const content = mapImages(message.content, (image) => {
+    const { source } = image;
+    if (!isRecord(source) || source.type !== 'transcript' || typeof source.at !== 'number' || typeof source.n !== 'number') return image;
+    return { ...image, source: { type: 'webview', url: linkTo({ at: source.at, n: source.n }), media_type: source.media_type } };
+  });
+  return { ...entry, message: { ...message, content } };
+}
+
+/**
+ * Makes the links to the images of a session's transcript, or of a subagent's.
+ * @param {string} session
+ * @param {string | null} subagent
+ * @returns {(place: ImagePlace) => string}
+ */
+export function imageLinks(session, subagent) {
+  const whose = `session=${session}${subagent === null ? '' : `&agent=${subagent}`}`;
+  return ({ at, n }) => `/api/image?${whose}&at=${at}&n=${n}`;
 }

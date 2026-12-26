@@ -19,9 +19,9 @@ const seenBytes = 64;
 
 /**
  * @typedef {{ slim: Record<string, unknown> | undefined, link: import('./branch.js').Link, at: number }} CachedEntry — slim: what
- *   the page gets up front (lite.js), undefined for records it does not show; link: the entry's place in the
- *   conversation, for every record; at: where its line starts in the transcript
- * @typedef {{ scope: 'main' | 'subagent', imageUrl: (lineStart: number, n: number) => string }} Reading
+ *   the page gets up front (lite.js) but for the links to its images, undefined for records it does not show; link: the
+ *   entry's place in the conversation, for every record; at: where its line starts in the transcript
+ * @typedef {'main' | 'subagent'} Scope — whose transcript it is read as: a session's, or a subagent's
  * @typedef {ReturnType<typeof createTaskTracker>} TaskTracker
  * @typedef {import('../public/model/session-status.js').SessionStatus} SessionStatus
  * @typedef {{ entries: readonly CachedEntry[], generation: number, tasks: TaskTracker, status: SessionStatus | undefined }} Transcript
@@ -87,17 +87,17 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
      * Everything the file holds now, from its start. The entries list only grows while the generation stays: a file
      * that shrank was rewritten, and is read again under a new generation.
      * @param {string} path
-     * @param {Reading} reading
+     * @param {Scope} scope
      * @returns {Promise<Transcript>}
      */
-    read(path, reading) {
-      const state = stateOf(`${reading.scope}:${path}`, path);
+    read(path, scope) {
+      const state = stateOf(`${scope}:${path}`, path);
       // Share a check only until it starts. A page arriving after the parts were sampled needs
       // the next check, since the transcript may already have grown or switched rollouts.
       if (state.pending !== undefined) return state.pending;
       const update = state.queue.then(async () => {
         state.pending = undefined;
-        return catchUp(await partsOf(path), state, reading, () => ++generations, () => translationOf(path));
+        return catchUp(await partsOf(path), state, scope, () => ++generations, () => translationOf(path));
       });
       state.pending = update;
       state.queue = update.catch(() => undefined);
@@ -108,7 +108,7 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
      * Keeps the file read while a page follows it: reading others does not push it out, however many. Kept while any
      * page that kept it has not let it go.
      * @param {string} path
-     * @param {Reading['scope']} scope
+     * @param {Scope} scope
      * @returns {() => void} lets the file go
      */
     keep(path, scope) {
@@ -130,15 +130,15 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
 /**
  * @param {readonly import('./joined.js').Part[]} parts — the transcript's files, read as one
  * @param {FileState} state
- * @param {Reading} reading
+ * @param {Scope} scope
  * @param {() => number} renew — a generation no file had before
  * @param {() => FileState['translation']} reread — another agent's file's reading from its start, none for Claude Code's
  * @returns {Promise<Transcript>}
  */
-async function catchUp(parts, state, reading, renew, reread) {
+async function catchUp(parts, state, scope, renew, reread) {
   const joined = await openJoined(parts);
   try {
-    return await readOn(joined, JSON.stringify(parts), state, reading, renew, reread);
+    return await readOn(joined, JSON.stringify(parts), state, scope, renew, reread);
   } finally {
     await joined.close();
   }
@@ -148,12 +148,12 @@ async function catchUp(parts, state, reading, renew, reread) {
  * @param {import('./joined.js').Joined} joined
  * @param {string} layout — the files it is read from, each to where
  * @param {FileState} state
- * @param {Reading} reading
+ * @param {Scope} scope
  * @param {() => number} renew
  * @param {() => FileState['translation']} reread
  * @returns {Promise<Transcript>}
  */
-async function readOn(joined, layout, state, reading, renew, reread) {
+async function readOn(joined, layout, state, scope, renew, reread) {
   const size = joined.size;
   // a file that shrank, or no longer holds what was read of it where it was, was rewritten; a Codex session that went on
   // in another file left the end of the one before
@@ -170,7 +170,7 @@ async function readOn(joined, layout, state, reading, renew, reread) {
   }
   state.layout = layout;
   if (size > state.offset) {
-    const read = await readEntries(joined, state.offset, size, state.carry, { ...reading, calls: state.calls, tasks: state.tasks, translation: state.translation });
+    const read = await readEntries(joined, state.offset, size, state.carry, { scope, calls: state.calls, tasks: state.tasks, translation: state.translation });
     state.offset = read.offset;
     state.carry = read.carry;
     state.seen = await endOf(joined, read.offset);
@@ -198,10 +198,10 @@ async function endOf(joined, offset) {
  * @param {number} from
  * @param {number} to
  * @param {Buffer} carry — the start of a line read before, still without its end
- * @param {Reading & { calls: Map<string, import('./lite.js').Call>, tasks: TaskTracker, translation: FileState['translation'] }} reading
+ * @param {{ scope: Scope, calls: Map<string, import('./lite.js').Call>, tasks: TaskTracker, translation: FileState['translation'] }} reading
  * @returns {Promise<{ offset: number, carry: Buffer, entries: CachedEntry[] }>}
  */
-async function readEntries(joined, from, to, carry, { scope, imageUrl, calls, tasks, translation }) {
+async function readEntries(joined, from, to, carry, { scope, calls, tasks, translation }) {
   let offset = from;
   let rest = carry;
   /** @type {CachedEntry[]} */
@@ -222,7 +222,7 @@ async function readEntries(joined, from, to, carry, { scope, imageUrl, calls, ta
       // response and the turn's end after it
       for (const raw of translation === undefined ? [parsed] : translation.translate(parsed)) {
         tasks.note(raw);
-        const slim = slimEntry(raw, scope, (n) => imageUrl(at, n));
+        const slim = slimEntry(raw, scope, at);
         entries.push({ slim: slim === undefined ? undefined : liteEntry(slim, { at, calls }), link: linkOf(raw), at });
       }
     }

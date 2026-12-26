@@ -160,6 +160,14 @@ const webWorkspace = {
 };
 
 /**
+ * Makes the workspace "web" with something else about its tab, or about the pane in it.
+ * @param {Partial<import('../public/model/herdr.js').HerdrTab>} tab
+ * @param {Partial<import('../public/model/herdr.js').HerdrPane>} pane
+ * @returns {import('../public/model/herdr.js').HerdrWorkspace}
+ */
+const withPane = (tab, pane) => ({ ...webWorkspace, tabs: webWorkspace.tabs.map((one) => ({ ...one, ...tab, panes: one.panes.map((shown) => ({ ...shown, ...pane })) })) });
+
+/**
  * What a viewer under test is started with, and what goes on around it.
  * @typedef {object} ServerOptions
  * @property {string} [takenBack] See fakeComposer.
@@ -187,6 +195,7 @@ const webWorkspace = {
  * @property {import('../server/app.js').Power} [power]
  * @property {(() => WebSocket) | undefined} [connectVoice]
  * @property {string | undefined} [paneFolder] The folder of w1:p1's tab in herdr.
+ * @property {string | undefined} [resting] The session in w1:p1, whose agent is at rest there.
  */
 
 /**
@@ -218,6 +227,7 @@ async function withServer(
     sessionStatus = undefined,
     statusRead = Promise.resolve(),
     paneFolder = undefined,
+    resting = undefined,
   } = {},
 ) {
   const root = tempDir('csv-');
@@ -248,16 +258,15 @@ async function withServer(
   // tabs renamed and closed are recorded
   /** @type {string[][]} */
   const tabChanges = [];
+  const workspaceShown = () => {
+    if (paneFolder !== undefined) return withPane({ folder: paneFolder }, { agent: 'codex', session: emptyThread });
+    return resting === undefined ? webWorkspace : withPane({}, { status: 'done', session: resting });
+  };
   /** @type {Pick<ReturnType<typeof import('../server/herdr-view.js').createHerdrView>, 'workspacesOf' | 'forkedFrom' | 'layout' | 'renameTab' | 'closeTab' | 'focusTab' | 'moveTab' | 'moveWorkspace' | 'groupWorkspace' | 'renameGroup' | 'moveGroup' | 'moveTabToWorkspace' | 'renameWorkspace' | 'closeWorkspace' | 'setWorkspaceIcon' | 'hideWorkspace' | 'showWorkspace' | 'setTabLamps' | 'hidePane' | 'showHidden' | 'createTab' | 'duplicateTab' | 'continueTab' | 'createWorkspace' | 'history' | 'reopen' | 'restart' | 'exit'>} */
   const herdrView = {
     forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
     workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
-    layout: async () => ({
-      herdr: true,
-      workspaces: [
-        paneFolder === undefined ? webWorkspace : { ...webWorkspace, tabs: webWorkspace.tabs.map((tab) => ({ ...tab, folder: paneFolder, panes: tab.panes.map((pane) => ({ ...pane, agent: 'codex', session: emptyThread })) })) },
-      ],
-    }),
+    layout: async () => ({ herdr: true, workspaces: [workspaceShown()] }),
     history: async () => ({ [sessionId]: closedPlace }),
     reopen: async (session, cwd, agent) => {
       tabChanges.push(['reopen', session, String(cwd), agent]);
@@ -1682,6 +1691,56 @@ test('stream_Should_SendImageAsLinkThatServerAnswersWithImageBytes', async (t) =
 
   assert.equal(image.status, 200);
   assert.equal(image.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), pngBytes);
+});
+
+// A page that opens asks for the lamps before the feed. For the lamps the transcript of a session at rest is read, as it may
+// be waiting for its subagents. Its pictures are linked all the same, in the feed and in the copy to read offline
+test('image_Should_BeLinked_When_TheLampsReadTheTranscriptBeforeTheFeed', async (t) => {
+  const { file, base } = await withServer(t, { resting: sessionId });
+  await appendFile(file, imageLine('u2', 'image/png'));
+
+  await fetch(`${base}/api/herdr`);
+  const link = await streamedImageLink(base, t, 'u2');
+  const snapshot = await (await fetch(`${base}/api/snapshot?session=${sessionId}`)).json();
+
+  const place = `/api/image?session=${sessionId}&at=${Buffer.byteLength(promptLine('u1', 'First question'))}&n=0`;
+  assert.deepEqual({ link, offline: snapshot.entries.at(-1).message.content[0].source.url }, { link: place, offline: place });
+});
+
+// A page opens a long output whole. A picture in it is linked as in the feed, whether the output is the session's or its
+// subagent's
+for (const whose of ['session', 'subagent']) {
+  test(`entry_Should_LinkThePicturesOfAnEntryOpenedWhole (${whose})`, async (t) => {
+    const { file, base } = await withServer(t);
+    const side = whose === 'subagent' ? { isSidechain: true } : {};
+    const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: pngBytes.toString('base64') } };
+    const call = { type: 'assistant', uuid: 'c1', parentUuid: 'u1', timestamp: at, ...side, message: { role: 'assistant', model: 'm', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }] } };
+    const result = { type: 'user', uuid: 'r1', parentUuid: 'c1', timestamp: at, ...side, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'text', text: 'line of output\n'.repeat(400) }, picture] }] } };
+    const folder = join(file.replace(/[.]jsonl$/, ''), 'subagents');
+    await mkdir(folder, { recursive: true });
+    await appendFile(whose === 'subagent' ? join(folder, 'agent-a1.jsonl') : file, `${JSON.stringify(call)}\n${JSON.stringify(result)}\n`);
+    const agent = whose === 'subagent' ? '&agent=a1' : '';
+
+    const feed = (await (await openStream(base, t, agent))()).data;
+    const { full } = feed.find((/** @type {{ uuid: string }} */ entry) => entry.uuid === 'r1');
+    const whole = await (await fetch(`${base}/api/entry?session=${sessionId}${agent}&at=${full}`)).json();
+    const { source } = whole.message.content[0].content[1];
+
+    assert.deepEqual([source.url, Buffer.from(await (await fetch(base + source.url)).arrayBuffer())], [`/api/image?session=${sessionId}${agent}&at=${full}&n=0`, pngBytes]);
+  });
+}
+
+// A picture in a subagent's feed is in the subagent's transcript, and its link says so
+test('image_Should_BeLinkedToTheSubagentsTranscript_InItsFeed', async (t) => {
+  const { file, base } = await withServer(t);
+  const folder = join(file.replace(/[.]jsonl$/, ''), 'subagents');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'agent-a1.jsonl'), imageLine('s1', 'image/png'));
+
+  const feed = (await (await openStream(base, t, '&agent=a1'))()).data;
+  const image = await fetch(base + feed[0].message.content[0].source.url);
+
   assert.deepEqual(Buffer.from(await image.arrayBuffer()), pngBytes);
 });
 

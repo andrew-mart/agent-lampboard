@@ -53,7 +53,7 @@ import { createFolderDates, folderAt, listFolder, repositoryOf, searchProject, s
 import { createSentPrompts } from './sent-prompts.js';
 import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZip } from './transfer.js';
 import { readBranch, workTreeOf } from './git.js';
-import { readImage } from './images.js';
+import { imageLinks, readImage, withImageLinks } from './images.js';
 import { menuPrompts, rewindTarget } from './rewind.js';
 import { createSessionIndex } from './sessions.js';
 import { slimEntry } from './slim.js';
@@ -262,7 +262,7 @@ export async function startServer({ index, host, port, pollMs, changesEveryMs, c
       const info = await stat(file).catch(() => undefined);
       return info === undefined ? undefined : `${info.mtimeMs}:${info.size}`;
     },
-    tasksOf: async (file) => (await transcripts.read(file, { scope: 'main', imageUrl: () => '' })).tasks.list(),
+    tasksOf: async (file) => (await transcripts.read(file, 'main')).tasks.list(),
     activeAt: async (session, taskId) => {
       const own = await subagentTranscript(index, session, taskId);
       const info = own === undefined ? undefined : await stat(own).catch(() => undefined);
@@ -1769,7 +1769,7 @@ function feedOf(deps, { id, agentId, tail, from }) {
     sessionStatus: agentId === null ? () => deps.sessionStatus(id) : async () => undefined,
     scope: agentId === null ? /** @type {const} */ ('main') : /** @type {const} */ ('subagent'),
     rewoundAt: agentId === null ? rewindReader(deps, id) : async () => undefined,
-    imageUrl: (/** @type {number} */ lineStart, /** @type {number} */ n) => imageLink(id, agentId, lineStart, n),
+    imageLink: imageLinks(id, agentId),
     pollMs: deps.pollMs,
     transcripts: deps.transcripts,
     tail,
@@ -1916,17 +1916,6 @@ async function sendImage(deps, url, id, response) {
 const imageRefusalStatus = { 'not-found': 404, 'not-raster': 415 };
 
 /**
- * The n-th image of the entry on the line that starts at lineStart, for the page to load when it is in view.
- * @param {string} id
- * @param {string | null} agentId
- * @param {number} lineStart
- * @param {number} n
- */
-function imageLink(id, agentId, lineStart, n) {
-  return `/api/image?session=${id}${agentId === null ? '' : `&agent=${agentId}`}&at=${lineStart}&n=${n}`;
-}
-
-/**
  * An entry whole — with the tool output the stream left out of it (lite.js): the page asks for it when the row opens.
  * ?at= — where its line starts, as the stream gave it; an offset inside a line finds nothing.
  * @param {Deps} deps
@@ -1950,12 +1939,12 @@ async function sendEntry(deps, url, id, response) {
   // a tool's output there names no call
   const agent = path === undefined ? undefined : deps.index.agentOf(path);
   const raw = path !== undefined && agent === 'agy' ? agyRecordAt(await readFile(path), lineStart) : parsed !== undefined && agent === 'codex' ? createCodexReading().translate(parsed)[0] : parsed;
-  const entry = raw === undefined ? undefined : slimEntry(raw, agentId === null ? 'main' : 'subagent', (n) => imageLink(id, agentId, lineStart, n));
+  const entry = raw === undefined ? undefined : slimEntry(raw, agentId === null ? 'main' : 'subagent', lineStart);
   if (entry === undefined) {
     response.writeHead(404).end('Not found');
     return;
   }
-  return sendJson(response, entry);
+  return sendJson(response, withImageLinks(entry, imageLinks(id, agentId)));
 }
 
 /**
@@ -1972,8 +1961,9 @@ async function sendSnapshot(deps, url, id, response) {
     response.writeHead(404).end('Not found');
     return;
   }
-  const read = await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
-  return sendJson(response, openingPart(read.entries, await rewindReader(deps, id)(read.entries), tailOf(url)));
+  const read = await deps.transcripts.read(path, 'main');
+  const { earlier, entries } = openingPart(read.entries, await rewindReader(deps, id)(read.entries), tailOf(url));
+  return sendJson(response, { earlier, entries: entries.map((entry) => withImageLinks(entry, imageLinks(id, null))) });
 }
 
 /**
@@ -1995,7 +1985,7 @@ async function sendEarlierPrompts(deps, url, id, response) {
     response.writeHead(404).end('Not found');
     return;
   }
-  const read = await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
+  const read = await deps.transcripts.read(path, 'main');
   return sendJson(response, { prompts: earlierPrompts(read.entries, await rewindReader(deps, id)(read.entries), first) });
 }
 
@@ -2086,7 +2076,7 @@ async function tabEndings(deps) {
 async function sendTasks(deps, id, response) {
   const path = await deps.index.find(id);
   if (path === undefined) return sendJson(response, []);
-  const read = await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
+  const read = await deps.transcripts.read(path, 'main');
   // asked every few seconds while one runs, a long session's hundred and more: the same list again is a 304
   return sendRevalidated(response, await seenTasks(read.tasks.list(), await deps.isRunning(id), (agentId) => subagentTranscript(deps.index, id, agentId)));
 }
@@ -2205,7 +2195,7 @@ async function subagentTranscript(index, session, agentId) {
  */
 async function sendTaskOutput(deps, url, id, response) {
   const path = await deps.index.find(id);
-  const read = path === undefined ? undefined : await deps.transcripts.read(path, { scope: 'main', imageUrl: (lineStart, n) => imageLink(id, null, lineStart, n) });
+  const read = path === undefined ? undefined : await deps.transcripts.read(path, 'main');
   const task = read?.tasks.list().find((one) => one.id === url.searchParams.get('task'));
   if (task?.output === undefined) {
     response.writeHead(404).end('Not found');

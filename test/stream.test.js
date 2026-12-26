@@ -11,8 +11,8 @@ import { createTranscriptCache } from '../server/transcript-cache.js';
 const at = '2026-10-10T07:02:11.686Z';
 /** @param {string} uuid @param {string} text */
 const promptLine = (uuid, text) => `${JSON.stringify({ type: 'user', uuid, timestamp: at, cwd: 'D:\\dev\\x', message: { role: 'user', content: text } })}\n`;
-/** @param {number} lineStart @param {number} n */
-const imageUrl = (lineStart, n) => `/api/image?at=${lineStart}&n=${n}`;
+/** @param {import('../server/images.js').ImagePlace} place */
+const imageLink = ({ at, n }) => `/api/image?at=${at}&n=${n}`;
 
 /** @param {string} uuid @param {boolean} turn */
 const entry = (uuid, turn) => ({ link: { uuid, turn, parent: undefined, time: 1000 }, at: 0, slim: undefined });
@@ -74,7 +74,7 @@ for (const poll of ['idle', 'append']) {
           controller.abort();
         }
         const read = await cache.read(file, options);
-        // Observe access to the already delivered prefix, independent of how fast the machine runs.
+        // it is observed whether the entries already sent are touched, however fast the machine runs
         const entries = new Proxy(read.entries, {
           get(target, key) {
             if (polls > 1 && key === '0') revisited++;
@@ -85,7 +85,7 @@ for (const poll of ['idle', 'append']) {
       },
     };
     await streamTranscript({
-      locate: async () => path, running: async () => true, scope: 'main', imageUrl,
+      locate: async () => path, running: async () => true, scope: 'main', imageLink,
       rewoundAt: async () => undefined, signal: controller.signal, pollMs: 1, transcripts, tail: 1, version: 'v1', from: undefined,
       send: (event, data) => assert.equal(copy.take(event, data), 'ok'),
     });
@@ -108,7 +108,7 @@ test('streamTranscript applies a rewind arriving with the first entry of an empt
       }
       return path;
     },
-    running: async () => true, scope: 'main', imageUrl, rewoundAt: async () => ready ? 'u1' : undefined,
+    running: async () => true, scope: 'main', imageLink, rewoundAt: async () => ready ? 'u1' : undefined,
     signal: controller.signal, pollMs: 1, transcripts: createTranscriptCache({ maxFiles: 1 }), tail: 1, version: 'v1', from: undefined,
     send(event, data) {
       if (event === 'ready') ready = true;
@@ -130,7 +130,7 @@ test('streamTranscript restores the cursor after switching to a new file with th
       controller.abort();
       return moved;
     },
-    running: async () => true, scope: 'main', imageUrl, rewoundAt: async () => undefined,
+    running: async () => true, scope: 'main', imageLink, rewoundAt: async () => undefined,
     signal: controller.signal, pollMs: 1, transcripts: createTranscriptCache({ maxFiles: 1 }), tail: 1, version: 'v1', from: undefined,
     send: (event, data) => assert.equal(copy.take(event, data), 'ok'),
   });
@@ -143,7 +143,7 @@ test('streamTranscript_Should_TellModelAndContextBeforeFirstTranscriptEntry', as
   const status = { at: 1000, model: 'gpt-6-sol', contextTokens: 0, contextWindow: 1_050_000 };
   /** @type {{ event: string, data: unknown }[]} */
   const sent = [];
-  await streamTranscript({ locate: async () => undefined, running: async () => true, scope: 'main', imageUrl, rewoundAt: async () => undefined, send: (event, data) => { sent.push({ event, data }); controller.abort(); }, signal: controller.signal, pollMs: 1, transcripts: createTranscriptCache({ maxFiles: 1 }), tail: undefined, version: 'v1', from: undefined, sessionStatus: async () => status });
+  await streamTranscript({ locate: async () => undefined, running: async () => true, scope: 'main', imageLink, rewoundAt: async () => undefined, send: (event, data) => { sent.push({ event, data }); controller.abort(); }, signal: controller.signal, pollMs: 1, transcripts: createTranscriptCache({ maxFiles: 1 }), tail: undefined, version: 'v1', from: undefined, sessionStatus: async () => status });
 
   assert.deepEqual(sent[0], { event: 'session-status', data: status });
 });
@@ -170,7 +170,7 @@ function following(transcripts, path) {
     if (event === 'cursor') return;
     events.push(event === 'entries' && Array.isArray(data) ? { event, uuids: data.map((entry) => (isRecord(entry) ? entry.uuid : undefined)) } : { event });
   };
-  const done = streamTranscript({ locate: async () => path, running: async () => true, scope: 'main', imageUrl, rewoundAt: async () => undefined, send, signal: controller.signal, pollMs: 10, transcripts, tail: undefined, version: 'v1', from: undefined });
+  const done = streamTranscript({ locate: async () => path, running: async () => true, scope: 'main', imageLink, rewoundAt: async () => undefined, send, signal: controller.signal, pollMs: 10, transcripts, tail: undefined, version: 'v1', from: undefined });
   return {
     events,
     /** @param {(sent: typeof events) => boolean} seen */
@@ -196,7 +196,7 @@ test('streamTranscript_Should_GoOnFromWhereItWas_When_MoreFilesReadMeanwhileThan
   t.after(page.close);
   await page.until((sent) => sent.some(({ event }) => event === 'ready'));
 
-  await transcripts.read(await transcript('o1', 'Another question'), { scope: 'main', imageUrl });
+  await transcripts.read(await transcript('o1', 'Another question'), 'main');
   await appendFile(followed, promptLine('u2', 'Next question'));
   await page.until((sent) => sent.some(({ uuids }) => uuids?.includes('u2')));
 
@@ -209,11 +209,11 @@ test('streamTranscript_Should_LetFileGo_When_PageCloses', async () => {
   const transcripts = createTranscriptCache({ maxFiles: 1 });
   const page = following(transcripts, followed);
   await page.until((sent) => sent.some(({ event }) => event === 'ready'));
-  const before = await transcripts.read(followed, { scope: 'main', imageUrl });
+  const before = await transcripts.read(followed, 'main');
 
   await page.close();
-  await transcripts.read(await transcript('o1', 'Another question'), { scope: 'main', imageUrl });
-  const after = await transcripts.read(followed, { scope: 'main', imageUrl });
+  await transcripts.read(await transcript('o1', 'Another question'), 'main');
+  const after = await transcripts.read(followed, 'main');
 
   assert.notEqual(after.generation, before.generation);
 });
@@ -232,7 +232,7 @@ test('Codex reports the latest context window and token count alongside the live
   const statuses = [];
   let polls = 0;
   await streamTranscript({
-    locate: async () => path, running: async () => true, scope: 'main', imageUrl,
+    locate: async () => path, running: async () => true, scope: 'main', imageLink,
     rewoundAt: async () => undefined, signal: controller.signal, pollMs: 1, transcripts, tail: 1, version: 'v1', from: undefined,
     sessionStatus: async () => {
       if (++polls === 2) await appendFile(path, usage(48000) + JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: null } }) + '\n');

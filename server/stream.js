@@ -15,6 +15,7 @@ import { interpretEntry } from '../public/model/entry.js';
 import { checkedEntries, chainOn, chainStart, tailCheck } from '../public/model/feed-check.js';
 import { createPageRewind, rewoundEntries } from './branch.js';
 import { agyRewoundFrom } from './agy.js';
+import { withImageLinks } from './images.js';
 
 const batchSize = 1000;
 
@@ -22,7 +23,6 @@ const batchSize = 1000;
  * @typedef {(event: 'entries' | 'earlier' | 'ready' | 'reset' | 'missing' | 'cursor' | 'session-status', data: unknown) => void} Send
  * @typedef {{ version: string, sent: number, chain: string, point: string | undefined }} Place — where a page's reading of
  *   the transcript stands: how many of its entries were read for it, chained, under which rewind, read which way
- * @typedef {(lineStart: number, n: number) => string} ImageUrl — the link to the n-th image of the entry on the line that starts at lineStart
  * @typedef {import('./transcript-cache.js').CachedEntry} CachedEntry
  * @typedef {{ hidden: ReadonlySet<string>, shown: number, latest: readonly unknown[] }} BranchState
  * @typedef {ReturnType<typeof import('./transcript-cache.js').createTranscriptCache>} TranscriptCache
@@ -56,8 +56,8 @@ export function createRewindReader(pageMark, agyMark) {
 
 /**
  * Runs until the signal is aborted. The file is looked up again on every round: after /cd it moves.
- * @param {{ locate: () => Promise<string | undefined>, running: () => Promise<boolean>, scope: 'main' | 'subagent', imageUrl: ImageUrl, rewoundAt: (entries: readonly CachedEntry[]) => Promise<string | undefined>, send: Send, signal: AbortSignal, pollMs: number, transcripts: TranscriptCache, tail: number | undefined, version: string, from: string | undefined, sessionStatus?: (() => Promise<import('../public/model/session-status.js').SessionStatus | undefined>) | undefined }} options
- *   running — whether Claude Code has the session open; rewoundAt — where a branch rewound before the transcript shows
+ * @param {{ locate: () => Promise<string | undefined>, running: () => Promise<boolean>, scope: 'main' | 'subagent', imageLink: (place: import('./images.js').ImagePlace) => string, rewoundAt: (entries: readonly CachedEntry[]) => Promise<string | undefined>, send: Send, signal: AbortSignal, pollMs: number, transcripts: TranscriptCache, tail: number | undefined, version: string, from: string | undefined, sessionStatus?: (() => Promise<import('../public/model/session-status.js').SessionStatus | undefined>) | undefined }} options
+ *   running — whether Claude Code has the session open; imageLink — the link the page loads an image by; rewoundAt — where a branch rewound before the transcript shows
  *   it is hidden from, by its entries' links — none before it is read: the prompt this page rewound the session to,
  *   while the transcript shows no prompt since (branch.js: createPageRewind), or the steps agy took back (agy.js:
  *   agyRewoundFrom); tail — how many of the latest entries to send at first ("earlier" tells how many were left out); undefined —
@@ -65,7 +65,7 @@ export function createRewindReader(pageMark, agyMark) {
  *   token of the copy the page holds: what came since is sent alone, or — the token not to be gone on from, or more
  *   than the tail come since — "reset" and the feed from its start
  */
-export async function streamTranscript({ locate, running, scope, imageUrl, rewoundAt, send, signal, pollMs, transcripts, tail, version, from, sessionStatus = async () => undefined }) {
+export async function streamTranscript({ locate, running, scope, imageLink, rewoundAt, send, signal, pollMs, transcripts, tail, version, from, sessionStatus = async () => undefined }) {
   /** How many of the file's entries this page has been given. */
   let sent = 0;
   /** Those entries chained (feed-check.js). */
@@ -105,7 +105,7 @@ export async function streamTranscript({ locate, running, scope, imageUrl, rewou
         kept?.letGo();
         kept = path === undefined ? undefined : { path, letGo: transcripts.keep(path, scope) };
       }
-      const read = path === undefined ? undefined : await transcripts.read(path, { scope, imageUrl }).catch(() => undefined);
+      const read = path === undefined ? undefined : await transcripts.read(path, scope).catch(() => undefined);
       const live = scope === 'main' ? await sessionStatus().catch(() => undefined) : undefined;
       const recorded = scope === 'main' ? read?.status : undefined;
       const status = live === undefined ? recorded : recorded?.model === live.model ? { ...recorded, ...live } : live;
@@ -153,7 +153,7 @@ export async function streamTranscript({ locate, running, scope, imageUrl, rewou
           branch = next.state;
           const part = latestPart(next.visible, sent === 0 ? tail : undefined);
           if (part.earlier > 0) send('earlier', { count: part.earlier });
-          sendBatches(part.entries, send);
+          sendBatches(part.entries.map((entry) => withImageLinks(entry, imageLink)), send);
           chain = chainOver(read.entries, sent, read.entries.length, chain);
           sent = read.entries.length;
         }

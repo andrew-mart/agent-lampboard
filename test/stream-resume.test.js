@@ -104,8 +104,8 @@ function transcriptAt(random) {
   };
 }
 
-/** @param {number} lineStart @param {number} n */
-const imageUrl = (lineStart, n) => `/api/image?at=${lineStart}&n=${n}`;
+/** @param {import('../server/images.js').ImagePlace} place */
+const imageLink = ({ at, n }) => `/api/image?at=${at}&n=${n}`;
 
 /**
  * A page following the session: its copy of the feed as the stream's events keep it, from a copy it goes on from.
@@ -123,7 +123,7 @@ function follow(viewer, from) {
     locate: viewer.locate,
     running: async () => true,
     scope: 'main',
-    imageUrl,
+    imageLink,
     rewoundAt: viewer.rewoundAt,
     send: (event, data) => {
       events.push(event);
@@ -153,7 +153,7 @@ function follow(viewer, from) {
  * @param {string | undefined} point
  */
 async function wholeFeed(path, point) {
-  const read = await createTranscriptCache({ maxFiles: 1 }).read(path, { scope: 'main', imageUrl });
+  const read = await createTranscriptCache({ maxFiles: 1 }).read(path, 'main');
   return openingPart(read.entries, point, undefined).entries;
 }
 

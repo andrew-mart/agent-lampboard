@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { imageLinks, withImageLinks } from '../server/images.js';
 import { slimEntry } from '../server/slim.js';
 
 const at = '2026-10-09T07:02:11.686Z';
+/** The byte where the entry's line starts in its transcript. */
+const lineStart = 1709;
 
 test('slimEntry_Should_DropHeavyFieldsNotShownInFeed', () => {
   const editResult = {
@@ -23,14 +26,14 @@ test('slimEntry_Should_DropHeavyFieldsNotShownInFeed', () => {
     message: { role: 'assistant', model: 'm', content: [{ type: 'thinking', thinking: '', signature: 'base64…' }] },
   };
 
-  assert.deepEqual(slimEntry(editResult, 'main', linkTo), {
+  assert.deepEqual(slimEntry(editResult, 'main', lineStart), {
     type: 'user',
     uuid: 'u1',
     timestamp: at,
     message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] },
     toolUseResult: { filePath: 'a.cs', structuredPatch: [] },
   });
-  assert.deepEqual(slimEntry(thinking, 'main', linkTo), {
+  assert.deepEqual(slimEntry(thinking, 'main', lineStart), {
     type: 'assistant',
     uuid: 'a1',
     timestamp: at,
@@ -41,12 +44,13 @@ test('slimEntry_Should_DropHeavyFieldsNotShownInFeed', () => {
 
 /** @param {string} mediaType */
 const base64Image = (mediaType) => ({ type: 'image', source: { type: 'base64', data: 'iVBORw0KGgo', media_type: mediaType } });
-/** @param {number} n */
-const linkTo = (n) => `/api/image?at=0&n=${n}`;
 /** @param {number} n @param {string} mediaType */
-const linkedImage = (n, mediaType) => ({ type: 'image', source: { type: 'webview', url: linkTo(n), media_type: mediaType } });
+const linkedImage = (n, mediaType) => ({ type: 'image', source: { type: 'webview', url: `/api/image?session=s1&at=1709&n=${n}`, media_type: mediaType } });
+/** Gives an entry as a page is sent it. @param {unknown} raw */
+const sent = (raw) => withImageLinks(slimEntry(raw, 'main', lineStart) ?? {}, imageLinks('s1', null));
 
-test('slimEntry_Should_SendImagesAsServerLinksNumberedInEntryOrder', () => {
+// A page does not get the bytes of an entry's images. It gets links, which name the entry's line and the image's number in it
+test('slimEntry_Should_LeaveImagesInTheTranscript_LinkedByTheirNumbersInTheEntry', () => {
   const pastedPrompt = {
     type: 'user',
     uuid: 'u1',
@@ -62,11 +66,11 @@ test('slimEntry_Should_SendImagesAsServerLinksNumberedInEntryOrder', () => {
     toolUseResult: { type: 'image', file: { base64: 'iVBORw0KGgo', type: 'image/png', originalSize: 143983, dimensions: { displayWidth: 1400, displayHeight: 900 } } },
   };
 
-  assert.deepEqual(slimEntry(pastedPrompt, 'main', linkTo)?.message, {
+  assert.deepEqual(sent(pastedPrompt).message, {
     role: 'user',
     content: [linkedImage(0, 'image/png'), { type: 'text', text: 'two screenshots' }, linkedImage(1, 'image/jpeg')],
   });
-  assert.deepEqual(slimEntry(readImage, 'main', linkTo), {
+  assert.deepEqual(sent(readImage), {
     type: 'user',
     uuid: 'u2',
     timestamp: at,
@@ -85,30 +89,30 @@ test('slimEntry_Should_KeepMessageSentWhileAgentWorkedAndDropOtherAttachments', 
   };
   const hook = { type: 'attachment', uuid: 'h1', timestamp: at, attachment: { type: 'hook_success', stdout: 'lots of text' } };
 
-  assert.deepEqual(slimEntry(queued, 'main', linkTo), {
+  assert.deepEqual(slimEntry(queued, 'main', lineStart), {
     type: 'attachment',
     uuid: 'q1',
     timestamp: at,
     attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'human' }, prompt: 'Actually, do it in another folder' },
   });
-  assert.equal(slimEntry(hook, 'main', linkTo), undefined);
+  assert.equal(slimEntry(hook, 'main', lineStart), undefined);
 });
 
 test('slimEntry_Should_SkipServiceRecordsAndSidechainOfMainTranscript', () => {
   const sidechain = { type: 'user', uuid: 's1', timestamp: at, isSidechain: true, message: { role: 'user', content: 'hi' } };
 
-  assert.equal(slimEntry({ type: 'file-history-snapshot', messageId: 'x' }, 'main', linkTo), undefined);
-  assert.equal(slimEntry({ type: 'attachment', attachment: { type: 'prompt_snapshot' } }, 'main', linkTo), undefined);
-  assert.equal(slimEntry(sidechain, 'main', linkTo), undefined);
-  assert.deepEqual(slimEntry(sidechain, 'subagent', linkTo), { type: 'user', uuid: 's1', timestamp: at, message: { role: 'user', content: 'hi' } });
+  assert.equal(slimEntry({ type: 'file-history-snapshot', messageId: 'x' }, 'main', lineStart), undefined);
+  assert.equal(slimEntry({ type: 'attachment', attachment: { type: 'prompt_snapshot' } }, 'main', lineStart), undefined);
+  assert.equal(slimEntry(sidechain, 'main', lineStart), undefined);
+  assert.deepEqual(slimEntry(sidechain, 'subagent', lineStart), { type: 'user', uuid: 's1', timestamp: at, message: { role: 'user', content: 'hi' } });
 });
 
 test('slimEntry_Should_KeepWhatHeaderShowsEffortAndModelsOfCosts', () => {
   const answer = { type: 'assistant', uuid: 'a1', timestamp: at, effort: 'xhigh', requestId: 'r', message: { role: 'assistant', model: 'm', content: [] } };
   const costs = { type: 'cost-state', totalCostUSD: 3.5, modelUsage: { 'claude-opus-4-6[1m]': { costUSD: 3.5 } }, sessionId: 's' };
 
-  assert.deepEqual(slimEntry(answer, 'main', linkTo), { type: 'assistant', uuid: 'a1', timestamp: at, effort: 'xhigh', message: { role: 'assistant', model: 'm', content: [] } });
-  assert.deepEqual(slimEntry(costs, 'main', linkTo), { type: 'cost-state', totalCostUSD: 3.5, modelUsage: { 'claude-opus-4-6[1m]': { costUSD: 3.5 } } });
+  assert.deepEqual(slimEntry(answer, 'main', lineStart), { type: 'assistant', uuid: 'a1', timestamp: at, effort: 'xhigh', message: { role: 'assistant', model: 'm', content: [] } });
+  assert.deepEqual(slimEntry(costs, 'main', lineStart), { type: 'cost-state', totalCostUSD: 3.5, modelUsage: { 'claude-opus-4-6[1m]': { costUSD: 3.5 } } });
 });
 
 test('slimEntry_Should_KeepOfMessageOnlyWhatFeedReads', () => {
@@ -120,7 +124,7 @@ test('slimEntry_Should_KeepOfMessageOnlyWhatFeedReads', () => {
     message: { id: 'msg_1', type: 'message', role: 'assistant', model: 'm', content: [{ type: 'text', text: 'Done' }], usage, container: null, input_transformations: [{ kind: 'huge' }], context_management: null },
   };
 
-  assert.deepEqual(slimEntry(answer, 'main', linkTo)?.message, {
+  assert.deepEqual(slimEntry(answer, 'main', lineStart)?.message, {
     role: 'assistant',
     model: 'm',
     content: [{ type: 'text', text: 'Done' }],
@@ -134,8 +138,8 @@ test('slimEntry_Should_KeepQueueNotesSoPageShowsPromptsWaitingInQueue', () => {
 
   assert.deepEqual(
     [
-      slimEntry({ type: 'queue-operation', operation: 'enqueue', timestamp: at, sessionId, content: 'And the tests' }, 'main', linkTo),
-      slimEntry({ type: 'queue-operation', operation: 'dequeue', timestamp: at, sessionId }, 'main', linkTo),
+      slimEntry({ type: 'queue-operation', operation: 'enqueue', timestamp: at, sessionId, content: 'And the tests' }, 'main', lineStart),
+      slimEntry({ type: 'queue-operation', operation: 'dequeue', timestamp: at, sessionId }, 'main', lineStart),
     ],
     [
       { type: 'queue-operation', operation: 'enqueue', timestamp: at, content: 'And the tests' },

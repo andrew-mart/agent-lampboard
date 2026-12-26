@@ -9,8 +9,6 @@ import { createTranscriptCache } from '../server/transcript-cache.js';
 const at = '2026-10-10T07:02:11.686Z';
 /** @param {string} uuid @param {string} text */
 const promptLine = (uuid, text) => `${JSON.stringify({ type: 'user', uuid, timestamp: at, cwd: 'D:\\dev\\x', message: { role: 'user', content: text } })}\n`;
-/** @param {number} lineStart @param {number} n */
-const imageUrl = (lineStart, n) => `/api/image?at=${lineStart}&n=${n}`;
 
 async function transcript() {
   const dir = tempDir('ccw-cache-');
@@ -40,7 +38,7 @@ test('Simultaneous readers share a transcript check but a later reader sees a ne
       return [{ path, end: undefined }];
     },
   });
-  const read = () => cache.read(first, { scope: 'main', imageUrl });
+  const read = () => cache.read(first, 'main');
   const earlier = [read(), read(), read()];
   await checking;
   head = next;
@@ -57,9 +55,9 @@ test('read_Should_KeepEntriesReadBeforeAndReadOnlyLinesAppendedSince', async () 
   const path = await transcript();
   const cache = createTranscriptCache({ maxFiles: 4 });
 
-  const first = await cache.read(path, { scope: 'main', imageUrl });
+  const first = await cache.read(path, 'main');
   await appendFile(path, promptLine('u3', 'Third question'));
-  const second = await cache.read(path, { scope: 'main', imageUrl });
+  const second = await cache.read(path, 'main');
 
   assert.deepEqual(second.entries.map((entry) => entry.link.uuid), ['u1', 'u2', 'u3']);
   // the entries read the first time are the same objects: the file was not parsed again
@@ -74,9 +72,9 @@ test('read_Should_ReadTranscriptOfHundredsOfThousandsOfLines', async () => {
   await writeFile(path, '{"type":"progress"}\n'.repeat(lines));
   const cache = createTranscriptCache({ maxFiles: 4 });
 
-  const first = (await cache.read(path, { scope: 'main', imageUrl })).entries.length;
+  const first = (await cache.read(path, 'main')).entries.length;
   await appendFile(path, promptLine('u1', 'One more question'));
-  const second = (await cache.read(path, { scope: 'main', imageUrl })).entries;
+  const second = (await cache.read(path, 'main')).entries;
 
   assert.deepEqual({ first, second: second.length, last: second.at(-1)?.link.uuid }, { first: lines, second: lines + 1, last: 'u1' });
 });
@@ -84,10 +82,10 @@ test('read_Should_ReadTranscriptOfHundredsOfThousandsOfLines', async () => {
 test('read_Should_ReadRewrittenFileAgainUnderNewGeneration', async () => {
   const path = await transcript();
   const cache = createTranscriptCache({ maxFiles: 4 });
-  const before = await cache.read(path, { scope: 'main', imageUrl });
+  const before = await cache.read(path, 'main');
 
   await writeFile(path, promptLine('n1', 'Fresh start'));
-  const after = await cache.read(path, { scope: 'main', imageUrl });
+  const after = await cache.read(path, 'main');
 
   assert.deepEqual(after.entries.map((entry) => entry.link.uuid), ['n1']);
   assert.notEqual(after.generation, before.generation);
@@ -106,10 +104,10 @@ test('read_Should_ReadCodexFileAsClaudeCodesRecords_LinesAppendedOnInTurn', asyn
       codexLine({ timestamp: at, ordinal: 2, type: 'response_item', payload: { type: 'message', id: 'msg_2', role: 'user', content: [{ type: 'input_text', text: 'Add a limit' }] } }),
   );
   const cache = createTranscriptCache({ maxFiles: 4, agentOf: (file) => (file === path ? 'codex' : 'claude') });
-  await cache.read(path, { scope: 'main', imageUrl });
+  await cache.read(path, 'main');
   await appendFile(path, codexLine({ timestamp: at, ordinal: 3, type: 'response_item', payload: { type: 'message', id: 'msg_3', role: 'assistant', content: [{ type: 'output_text', text: 'Added.' }] } }));
 
-  const read = await cache.read(path, { scope: 'main', imageUrl });
+  const read = await cache.read(path, 'main');
 
   assert.deepEqual(
     read.entries.map((entry) => ({ uuid: entry.link.uuid, type: entry.slim?.type, model: isRecord(entry.slim?.message) ? entry.slim.message.model : undefined })),
@@ -128,10 +126,10 @@ test('read_Should_ReadAgyTranscriptAsClaudeCodesRecords_OutputsAppendedLaterAnsw
   const step = (/** @type {Record<string, unknown>} */ fields) => `${JSON.stringify({ status: 'DONE', created_at: '2026-11-10T06:35:00Z', ...fields })}\n`;
   await writeFile(path, step({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '<USER_REQUEST>List the tests</USER_REQUEST>' }) + step({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm test -- --list' } }] }));
   const cache = createTranscriptCache({ maxFiles: 4, agentOf: (file) => (file === path ? 'agy' : 'claude') });
-  await cache.read(path, { scope: 'main', imageUrl });
+  await cache.read(path, 'main');
   await appendFile(path, step({ step_index: 2, source: 'MODEL', type: 'GENERIC', content: 'Created At: 2026-11-10T11:35:02+05:00\n12 tests' }));
 
-  const read = await cache.read(path, { scope: 'main', imageUrl });
+  const read = await cache.read(path, 'main');
 
   assert.deepEqual(
     read.entries.map((entry) => ({ uuid: entry.link.uuid, type: entry.slim?.type, content: isRecord(entry.slim?.message) ? entry.slim.message.content : undefined })),
@@ -159,14 +157,14 @@ test('read_Should_ReadCodexSessionGoingOnInAnotherFile_FromWhereItGoesOn_UnderNe
   /** @type {import('../server/joined.js').Part[]} */
   let parts = [{ path: first, end: undefined }];
   const cache = createTranscriptCache({ maxFiles: 4, agentOf: () => 'codex', partsOf: async () => parts });
-  const before = await cache.read(first, { scope: 'main', imageUrl });
+  const before = await cache.read(first, 'main');
   await writeFile(next, codexLine({ timestamp: at, ordinal: 2, type: 'session_meta', payload: { id, cwd: 'D:\dev\shop', source: 'cli', history_base: { thread_id: id, end_ordinal_exclusive: 2, end_byte_offset: Buffer.byteLength(kept) } } }) + prompted(3, 'Make it 20 a second'));
   parts = [
     { path: first, end: Buffer.byteLength(kept) },
     { path: next, end: undefined },
   ];
 
-  const after = await cache.read(first, { scope: 'main', imageUrl });
+  const after = await cache.read(first, 'main');
 
   assert.deepEqual(
     { uuids: after.entries.map((entry) => entry.link.uuid), generationChanged: after.generation !== before.generation },
@@ -182,15 +180,15 @@ test('keep_Should_KeepFileRead_WhileAnyPageKeepingItHasNotLetItGo', async () => 
   const cache = createTranscriptCache({ maxFiles: 1 });
   const letGoFirst = cache.keep(path, 'main');
   const letGoSecond = cache.keep(path, 'main');
-  const first = await cache.read(path, { scope: 'main', imageUrl });
+  const first = await cache.read(path, 'main');
 
   letGoFirst();
   letGoFirst();
-  await cache.read(other, { scope: 'main', imageUrl });
-  const keptBySecond = await cache.read(path, { scope: 'main', imageUrl });
+  await cache.read(other, 'main');
+  const keptBySecond = await cache.read(path, 'main');
   letGoSecond();
-  await cache.read(other, { scope: 'main', imageUrl });
-  const letGoByBoth = await cache.read(path, { scope: 'main', imageUrl });
+  await cache.read(other, 'main');
+  const letGoByBoth = await cache.read(path, 'main');
 
   assert.deepEqual(
     { keptBySecond: keptBySecond.generation === first.generation, letGoByBoth: letGoByBoth.generation === first.generation },
@@ -205,16 +203,16 @@ test('An over-budget transcript is released with its last subscriber even if the
   const leaveFirst = cache.keep(first, 'main');
   const leaveSecond = cache.keep(first, 'main');
   const leaveOther = cache.keep(other, 'main');
-  const read = () => cache.read(first, { scope: 'main', imageUrl });
+  const read = () => cache.read(first, 'main');
   const before = await read();
-  const retained = await cache.read(other, { scope: 'main', imageUrl });
+  const retained = await cache.read(other, 'main');
   leaveFirst();
   leaveFirst();
   assert.equal((await read()).generation, before.generation);
   leaveSecond();
   const returnToFirst = cache.keep(first, 'main');
   assert.notEqual((await read()).generation, before.generation);
-  assert.equal((await cache.read(other, { scope: 'main', imageUrl })).generation, retained.generation);
+  assert.equal((await cache.read(other, 'main')).generation, retained.generation);
   returnToFirst();
   leaveOther();
 });
@@ -224,10 +222,10 @@ test('An over-budget transcript is released with its last subscriber even if the
 test('read_Should_ReadFileRewrittenNoShorterAgain_UnderNewGeneration', async () => {
   const path = await transcript();
   const cache = createTranscriptCache({ maxFiles: 4 });
-  const before = await cache.read(path, { scope: 'main', imageUrl });
+  const before = await cache.read(path, 'main');
   await writeFile(path, promptLine('u1', 'First question') + promptLine('n2', 'A second question, put in place of the one before, and a good deal longer than it was'));
 
-  const after = await cache.read(path, { scope: 'main', imageUrl });
+  const after = await cache.read(path, 'main');
 
   assert.deepEqual({ uuids: after.entries.map((entry) => entry.link.uuid), generationChanged: after.generation !== before.generation }, { uuids: ['u1', 'n2'], generationChanged: true });
 });
