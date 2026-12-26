@@ -1,5 +1,7 @@
+import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createTurnsByPlace } from '../server/turns.js';
 
 test('Work at a place waits for all that was asked for there before it, and for nothing elsewhere', async () => {
@@ -33,6 +35,23 @@ test('Work that fails tells whoever asked for it, and the next goes on', async (
 
   await assert.rejects(failing, /no water/);
   assert.equal(await next, 'watered');
+});
+
+// Something hangs at the place: work that has patience for so long alone is done all the same, and the next is not held up either
+test('Work with patience for so long begins though the work before it goes on, and later work waits for it', async () => {
+  const turns = createTurnsByPlace();
+  /** @type {string[]} */
+  const done = [];
+  void turns.take('bed', () => new Promise(() => undefined));
+
+  const impatient = turns.take('bed', async () => {
+    await delay(5);
+    done.push('impatient');
+  }, 5);
+  await turns.take('bed', async () => void done.push('later'));
+  await impatient;
+
+  assert.deepEqual(done, ['impatient', 'later']);
 });
 
 // Whoever looks at a place while work goes on there may see it half done

@@ -18,6 +18,7 @@ import { succeeded } from './herdr.js';
 import { paneShell } from './pane-shell.js';
 import { createSessionPanes } from './session-panes.js';
 import { acceptTrust } from './trust.js';
+import { createTurnsByPlace } from './turns.js';
 import { tabToContinue } from '../public/model/history.js';
 import { splitTabIcon } from '../public/model/tab-icon.js';
 
@@ -107,6 +108,7 @@ const noRestarting = { env: [], shell: 'posix', endProcess: async () => false };
  * @property {() => Promise<readonly { id: string, title: string | undefined }[]>} [listed] - tells the sessions listed. An
  *   agy pane is titled by its conversation's title there
  * @property {Restarting} [restart] - tells how a session is restarted where it runs
+ * @property {ReturnType<typeof createTurnsByPlace>} [turns] - are shared with what the page types into the sessions (composer.js)
  */
 
 /** @param {HerdrViewParts} parts */
@@ -127,6 +129,7 @@ export function createHerdrView({
   agySeen = () => undefined,
   listed = async () => [],
   restart = noRestarting,
+  turns = createTurnsByPlace(),
 }) {
   /** @type {{ count: number, reply: SessionWorkspaces } | undefined} */
   let lastWorkspaces;
@@ -308,24 +311,37 @@ export function createHerdrView({
   };
 
   /**
+   * Ends a session's agent, or more, in its turn with what the page types into the session: the rest of a prompt would go to the
+   * shell. It does not wait for long: a side question may be answered for minutes, and an agent that hangs is to be ended.
+   * @param {string} session
+   * @param {(place: import('./session-panes.js').SessionPlace) => Promise<boolean>} work
+   * @returns {Promise<boolean>} — false for a session whose agent runs in no pane, too
+   */
+  const inItsTurn = (session, work) => {
+    const inItsPane = async () => {
+      const place = await ownPlace(session);
+      return place !== undefined && turns.take(place.pane, () => work(place), patienceMs);
+    };
+    return turns.take(session, inItsPane, patienceMs);
+  };
+
+  /**
    * A session ended where it runs and started again there; not ended when there is nothing to start it with.
-   * @param {string} sessionId
+   * @param {import('./session-panes.js').SessionPlace} place
    * @param {'given' | 'none'} variables
    * @param {import('../public/model/herdr.js').RestartLauncher} launcher
    * @returns {Promise<boolean>}
    */
-  const restartSession = async (sessionId, variables, launcher) => {
-    const place = await ownPlace(sessionId);
-    if (place === undefined) return false;
+  const restartSession = async (place, variables, launcher) => {
     const agent = agentNamed(place.agent);
     if (agent === undefined || (launcher !== 'as-it-ran' && !agent.launchers.includes(launcher))) return false;
     const start = await agent.startOf({
-      goOn: { session: sessionId, as: 'resume' },
+      goOn: { session: place.session, as: 'resume' },
       launcher,
       variables: variables === 'given' ? restart.env : [],
     });
     if (start === undefined) return false;
-    const started = (await agent.end(place.pane, sessionId)) && (await startIn(place.pane, start));
+    const started = (await agent.end(place.pane, place.session)) && (await startIn(place.pane, start));
     latest = undefined;
     return started;
   };
@@ -717,7 +733,7 @@ export function createHerdrView({
      * @returns {Promise<import('../public/model/herdr.js').TabChange>}
      */
     async restart(sessionId, variables, launcher) {
-      const started = await startOnce(sessionId, `restarted, ${variables} ${launcher}`, () => restartSession(sessionId, variables, launcher));
+      const started = await startOnce(sessionId, `restarted, ${variables} ${launcher}`, () => inItsTurn(sessionId, (place) => restartSession(place, variables, launcher)));
       return started ? { ok: true } : { ok: false, error: 'failed' };
     },
     /**
@@ -728,10 +744,10 @@ export function createHerdrView({
      * @returns {Promise<import('../public/model/herdr.js').TabChange>}
      */
     async exit(sessionId) {
-      const place = await ownPlace(sessionId);
-      if (place === undefined) return { ok: false, error: 'failed' };
-      const program = agentNamed(place.agent)?.program;
-      const ended = await paneShell(herdr, place.pane).clear((pid) => restart.endProcess(pid, program));
+      const ended = await inItsTurn(sessionId, (place) => {
+        const program = agentNamed(place.agent)?.program;
+        return paneShell(herdr, place.pane).clear((pid) => restart.endProcess(pid, program));
+      });
       latest = undefined;
       return ended ? { ok: true } : { ok: false, error: 'failed' };
     },
@@ -1073,6 +1089,9 @@ function tabOf(json) {
 function folderName(folder) {
   return folder.split(/[\\/]/).filter((part) => part !== '').at(-1);
 }
+
+/** How long a session that is quit or restarted waits for what the page types into it, and for its pane. */
+const patienceMs = 5000;
 
 /** The looks for a session just started to show in its pane: some seconds go by till then on a slow computer. */
 const shownLooks = 40;

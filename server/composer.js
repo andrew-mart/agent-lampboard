@@ -87,10 +87,11 @@ const keptPrompts = 5;
  * @property {Find} find — where a session runs now
  * @property {import('./codex-terminal.js').SideToggle} [codexSideToggle] - this computer's own, unless told
  * @property {() => Promise<import('./agy-terminal.js').QueuedMode>} [agyQueuedMode]
+ * @property {ReturnType<typeof createTurnsByPlace>} [turns] - shared with what ends the sessions, or starts them again (herdr-view.js)
  */
 
 /** @param {ComposerDeps} deps */
-export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) {
+export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode, turns = createTurnsByPlace() }) {
   /** @type {Readonly<Record<import('../public/model/composer.js').Agent, ComposedAgent>>} */
   const agents = {
     claude: claudeSession,
@@ -105,12 +106,6 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
   /** The side questions being answered, by session: the page asking again — its request lost — joins the one asked. */
   /** @type {Map<string, { question: string, reply: Promise<BtwReply> }>} */
   const asidesAnswered = new Map();
-  /**
-   * What the page does in a session's terminal goes one thing at a time: the keys of a prompt typed while a side
-   * panel or the /rewind menu is open would be the panel's or the menu's. By session, and by pane as well: two sessions may
-   * have one terminal between them, as a Codex thread and its side conversation do.
-   */
-  const turns = createTurnsByPlace();
 
   /**
    * @param {string} sessionId
@@ -122,7 +117,10 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
   }
 
   /**
-   * A command in the session's terminal, in its turn; refused when the session has no pane to carry it out in.
+   * A command in the session's terminal, in its turn; refused when the session has no pane to carry it out in. What the page does
+   * there goes one thing at a time: the keys of a prompt typed while a side panel or the /rewind menu is open would be the panel's
+   * or the menu's. By session, and by pane as well: two sessions may have one terminal between them, as a Codex thread and its side
+   * conversation do.
    * @template T
    * @param {string} sessionId
    * @param {(session: PaneSession) => Promise<T>} command
