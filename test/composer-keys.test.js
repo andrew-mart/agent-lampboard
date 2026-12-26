@@ -117,6 +117,7 @@ const commands = [
     refused: ['menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'not-finished, esc', 'ok, backspace×28'],
   }),
   agy('stopped', { command: (c) => c.interrupt(session), sent: ['esc'] }),
+  agy('stopped, a side answer open', { start: { aside: 'is it?' }, command: (c) => c.interrupt(session), sent: ['enter', 'esc'], refused: ['ok, esc', 'send-failed'] }),
 
   codex('a prompt', { status: 'idle', command: (c) => c.send(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),
   codex('a prompt now', { command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['fix the flaky test', 'enter'] }),

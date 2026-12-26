@@ -68,7 +68,7 @@ function agySession(terminal, status, queuedMode) {
     btw: (question) => driveAgyBtw(terminal, question),
     resumeBtw: (question) => readAgyBtw(terminal, question),
     answer: (answer) => answerDialog(terminal, answer),
-    interrupt: () => stopByEsc(terminal),
+    interrupt: () => stopTurn(terminal),
     async rewind({ action, stepsUp, prompt }) {
       // agy rewinds its conversation only with the files changed since
       if (action !== 'both') return { ok: false, error: 'option-not-found' };
@@ -112,6 +112,21 @@ async function sendQueueNow(terminal) {
   if (screen === undefined || agyInputBox(screen) === undefined) return { ok: false, error: 'asking' };
   if (agyQueued(screen).length === 0) return { ok: false, error: 'empty' };
   return pressUntilTaken(terminal, 'alt+m', (now) => agyQueued(now).length === 0);
+}
+
+/**
+ * agy's turn stopped. A side answer open over the box takes an Esc for itself, and the turn goes on: it is closed first. What agy
+ * may ask by then is left to be answered.
+ * @param {AgyTerminal} terminal
+ * @returns {Promise<import('./stop.js').StopOutcome>}
+ */
+async function stopTurn(terminal) {
+  const screen = await terminal.read();
+  if (screen !== undefined && hasAgyBtwPanel(screen)) {
+    const closed = await withAgyBtwClosed(terminal);
+    if (closed === undefined || terminal.box.asks(closed)) return { ok: false, error: 'asking' };
+  }
+  return stopByEsc(terminal);
 }
 
 /**
