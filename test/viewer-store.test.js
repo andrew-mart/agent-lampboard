@@ -193,6 +193,31 @@ test('A list let go of for good tells what still waits, and then asks for nothin
   assert.deepEqual(shown, [['A'], ['A', 'B'], ['A', 'B', 'C']]);
 });
 
+// Another desk is not taken up, nor a note moved there, before the viewer has what was changed at this one
+test('Whether the viewer has all that was changed is told once it has, or as soon as it leaves a change unanswered', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer([]);
+  /** @type {boolean[]} */
+  const told = [];
+  const ask = () => void store.flush().then((hasAll) => void told.push(hasAll));
+  ask();
+  await new Promise((done) => setImmediate(done));
+  const withNothingWaiting = [...told];
+
+  void store.change({ add: 'A' });
+  void store.change({ add: 'B' });
+  ask();
+  await change().answer(['A']);
+  const withOneAnswered = [...told];
+  await change().fail();
+  const unanswered = [...told];
+  // told at once, not in its turn
+  ask();
+  await change().answer(['A', 'B']);
+
+  assert.deepEqual([withNothingWaiting, withOneAnswered, unanswered, told], [[true], [true], [true, false], [true, false, true]]);
+});
+
 test('A list whose answer never comes is given up after a while too', (t) => {
   const { viewer } = storeOpened(t);
   const asked = viewer.waiting();

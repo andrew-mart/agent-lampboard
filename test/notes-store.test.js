@@ -127,3 +127,16 @@ test('notesStore_Should_RenameNote_KeepingItsTextAsItStands', async (t) => {
   assert.deepEqual(renamed, { action: 'edit', id: '1', text: '# Plan\n- more', name: 'Week plan' });
   assert.deepEqual(viewer.waiting(), []);
 });
+
+test('A note is put on another desk only once the viewer has what was written in it', async (t) => {
+  const { store, viewer, nextChange } = await storeOver(t, [note('# Plan', '1')]);
+  store.edit('1', '# Plan\n- more');
+
+  const moving = store.toDesk('1', '/home/ann/.desks/Ideas.json');
+  await new Promise((done) => setImmediate(done));
+  const meanwhile = viewer.waiting();
+  await nextChange();
+  await viewer.next('POST /api/notes/move').answer([]);
+
+  assert.deepEqual([meanwhile, await moving], [['POST /api/notes'], true]);
+});

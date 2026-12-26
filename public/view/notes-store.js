@@ -28,6 +28,8 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     if (ok) onDeskWrite();
   };
   return {
+    /** What was changed told at once: whether the viewer has all of it. */
+    flush: notes.flush,
     /** The notes read anew: another desk taken up. */
     reload: notes.reload,
     /**
@@ -78,6 +80,8 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
      * @returns {Promise<boolean>} — whether the viewer moved it
      */
     async toDesk(id, desk) {
+      // with the last words written in it
+      if (!(await notes.flush())) return false;
       const isMoved = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, to: desk })) === undefined;
       if (isMoved) notes.reload();
       return isMoved;

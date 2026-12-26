@@ -245,6 +245,27 @@ for (const [how, becomes] of unheard) {
   });
 }
 
+// The viewer takes a change of the notes to the desk the session is at by then
+test('Another desk is taken up only once the viewer has the note written at this one', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  losesNextNote(page.viewer);
+  await page.press('Write a note');
+  await page.type('Book the room');
+  await page.passes(2000);
+
+  await page.press('Release');
+  await page.press('/home/ann/.desks/Ideas.json');
+  await page.passes(25_000);
+  assert.deepEqual([page.texts('.desk-told'), desk(page).name], [['The viewer did not answer.'], 'Release']);
+
+  await page.press('/home/ann/.desks/Ideas.json');
+  const taken = desk(page);
+  await page.press('Ideas');
+  await page.press('/home/ann/shop/.desks/Release.json');
+  assert.deepEqual([taken.name, taken.notes], ['Ideas', ['A dark theme']]);
+  assert.deepEqual(desk(page).notes, ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday']);
+});
+
 test('A note named in the side panel is listed by that name, and removed there leaves the list and the panel', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
 

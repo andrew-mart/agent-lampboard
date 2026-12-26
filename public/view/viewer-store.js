@@ -34,6 +34,8 @@ import { createRetry } from './retry.js';
  * @property {() => Value} now — as it shows
  * @property {(change: Change) => Promise<ChangeOutcome>} change — made on what shows, and told to the viewer; how it went,
  *   once the viewer has answered
+ * @property {() => Promise<boolean>} flush — what waits told at once: whether the viewer has all of it, or does not answer.
+ *   What is to come after the changes made here waits for this
  * @property {() => void} reload — read anew: it is another desk's now, or was changed in some other way. An answer to what
  *   was asked for or told before is not shown
  * @property {(listener: (value: Value) => void) => () => void} onChange — the listener called with it each time it shows
@@ -80,6 +82,7 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
       keepUnfinished();
       return outcome;
     },
+    flush: shared.flush,
     reload: shared.reload,
     onChange(listener) {
       const stop = shared.onChange(listener);
@@ -111,7 +114,7 @@ export function createViewerStore({ address, session, body = (change) => ({ chan
 
 /**
  * @template Value, Change
- * @typedef {Pick<ViewerStore<Value, Change>, 'now' | 'change' | 'reload' | 'onChange'> & {
+ * @typedef {Pick<ViewerStore<Value, Change>, 'now' | 'change' | 'flush' | 'reload' | 'onChange'> & {
  *   look: () => void,
  *   lookAgain: () => void,
  *   isWaiting: () => boolean,
@@ -159,6 +162,15 @@ function createSharedValue({ ask, tell, parse, apply, onToldAll }) {
     if (refusalIn(answer) === undefined && take(turn, answer)) show();
   };
 
+  /** Those to be told whether the viewer has all that was changed (flush). */
+  /** @type {((hasAll: boolean) => void)[]} */
+  let asking = [];
+  /** @param {boolean} hasAll */
+  const tellAsking = (hasAll) => {
+    for (const tell of asking) tell(hasAll);
+    asking = [];
+  };
+
   const retry = createRetry(() => void tellFirst());
   let isTelling = false;
   /** The first change that waits told, and those after it in their turn. */
@@ -171,7 +183,10 @@ function createSharedValue({ ask, tell, parse, apply, onToldAll }) {
     const answer = await tell(first.change, first.id);
     isTelling = false;
     const error = refusalIn(answer);
-    if (error === 'no-answer' && apply !== undefined) return retry.later();
+    if (error === 'no-answer' && apply !== undefined) {
+      tellAsking(false);
+      return retry.later();
+    }
     waiting = waiting.slice(1);
     const isToldAll = error === undefined && take(turn, answer);
     // made, and answered too late: it stands until the list is read, which has it
@@ -179,6 +194,7 @@ function createSharedValue({ ask, tell, parse, apply, onToldAll }) {
     first.answered(error === undefined ? { ok: true } : { ok: false, error });
     if (waiting.length > 0) return tellFirst();
     if (!isToldAll) void read();
+    tellAsking(true);
     onToldAll();
   };
   const look = () => {
@@ -198,6 +214,13 @@ function createSharedValue({ ask, tell, parse, apply, onToldAll }) {
         retry.stop();
         void tellFirst();
       }),
+    flush() {
+      retry.now();
+      return new Promise((tell) => {
+        if (waiting.length === 0) tell(true);
+        else asking.push(tell);
+      });
+    },
     look,
     lookAgain() {
       if (waiting.length > 0 || toldTurn < turns) look();

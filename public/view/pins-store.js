@@ -45,6 +45,8 @@ export function createPinsStore(sessionId, onChange, onDeskWrite) {
   return {
     /** The pins as they stand now. */
     now: pins.now,
+    /** What was changed told at once: whether the viewer has all of it. */
+    flush: pins.flush,
     /** The pins read anew: another desk taken up. */
     reload: pins.reload,
     /**
