@@ -458,6 +458,20 @@ test('Read anew, a list does not wait for the answer to a change told before, wh
   assert.deepEqual([atOnce, store.now()], [['of this desk', 'A'], ['of this desk']]);
 });
 
+test('A list changed by the first to hear of it is told to the others as it is then', async (t) => {
+  const { store, reading } = storeOpened(t);
+  store.onChange((list) => {
+    if (list.length === 1) void store.change({ add: 'B' });
+  });
+  /** @type {(readonly string[])[]} */
+  const heard = [];
+  store.onChange((list) => void heard.push(list));
+
+  await reading().answer(['A']);
+
+  assert.deepEqual(heard.at(-1), ['A', 'B']);
+});
+
 test('A listener is told of what shows until it stops listening', async (t) => {
   const { store, reading } = storeOpened(t);
   /** @type {(readonly string[])[]} */

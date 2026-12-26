@@ -216,7 +216,8 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     const next = apply === undefined ? told : waiting.reduce((list, { change }) => apply(list, change), told);
     if (next === value) return;
     value = next;
-    for (const listener of listeners) listener(next);
+    // as it is by then: one of them may change it
+    for (const listener of listeners) listener(value);
   };
 
   /** What the viewer was asked and told, counted: each has its turn. */
