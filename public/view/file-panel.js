@@ -572,7 +572,11 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     // a path that turns out to be a folder shows its files
     text: async (file) => {
       const reply = await readText(file);
-      if (!reply.ok && reply.folder && current?.path === file) openFolder(file);
+      if (!reply.ok && reply.folder && current?.path === file) {
+        openFolder(file);
+        // no document, as one written as a folder is none
+        api.forgetDoc(`file:${file}`);
+      }
       return reply;
     },
     documentUrl: folderAddress,
@@ -769,6 +773,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     pathText.title = '';
     where.textContent = '';
     for (const button of [view, scripts, editHere, linksButton, inEditor, inVsCode, inFolderSlot, copy, copyPath]) button.hidden = true;
+    coloured = undefined;
+    showColours();
     updateBack();
     showPinOf(listing);
     listActions.replaceChildren(...(listing.actions === undefined ? [] : [listing.actions]));
@@ -802,6 +808,16 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
   /** @param {Listing} shownList @param {number} [scrollTop] */
   const showListing = (shownList, scrollTop) => {
     putListing(shownList, scrollTop);
+    void readList();
+  };
+  /**
+   * A note where it was read to, one of the documents before it is read again: found gone, it is left.
+   * @param {Extract<PanelDoc, { kind: 'note' }>} note @param {Listing} shownNote
+   */
+  const showNoteDoc = (note, shownNote) => {
+    putListing(shownNote, note.place?.scrollTop);
+    keepDoc(note);
+    onDocs();
     void readList();
   };
   /** @param {ProjectSource} source */
@@ -967,10 +983,9 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
       clearTrail();
       const noteListing = { ...note, icon: 'note', back: '← Note', backTitle: 'Back to the note', beside: false };
       const key = `note:${note.id}`;
-      const previous = docs.find((doc) => doc.key === key);
-      showListing(noteListing, previous?.place?.scrollTop);
-      keepDoc({ key, kind: 'note', id: note.id, session: note.session, name: note.name(), listing: noteListing });
-      onDocs();
+      rememberPlace();
+      const place = docs.find((doc) => doc.key === key)?.place;
+      showNoteDoc({ key, kind: 'note', id: note.id, session: note.session, name: note.name(), listing: noteListing, ...(place && { place }) }, noteListing);
     },
     /** @param {ShownList} history — the changes of the session's notes (notes-history-view.js) */
     showNotesHistory(history) {
@@ -1069,7 +1084,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     /** @param {string} key */
     showDoc(key) {
       const doc = docs.find((one) => one.key === key);
-      if (doc === undefined) return;
+      if (doc === undefined || key === docShown) return;
       if (doc.kind === 'file') {
         clearTrail();
         backToList = panel.classList.contains('split');
@@ -1082,9 +1097,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
         return;
       }
       clearTrail();
-      showListing(doc.listing, doc.place?.scrollTop);
-      keepDoc(doc);
-      onDocs();
+      showNoteDoc(doc, doc.listing);
     },
     top,
     /** @param {string} key */

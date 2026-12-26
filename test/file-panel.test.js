@@ -1324,12 +1324,12 @@ test('filePanel_Should_HideProjectsTreeBesideFile_AndShowItAgain', async () => {
 });
 
 // A link to a folder opens its files: one written as a folder — its slash at the end — at once, one that turns out to be
-// a folder once the viewer says so
+// a folder once the viewer says so; neither is a document to keep among the others
 test('filePanel_Should_ShowFolderLinkedAsItsFiles', async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, error: 'not-a-file' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
   try {
-    const { panel, open } = filePanel();
+    const { panel, open, files } = filePanel();
     const title = () => [panel.querySelector('.panel-name')?.textContent, panel.querySelector('.panel-path')?.textContent];
 
     open('D:/Downloads/puzzle/unpacked/');
@@ -1338,7 +1338,7 @@ test('filePanel_Should_ShowFolderLinkedAsItsFiles', async () => {
     open('D:/Downloads/puzzle/assets');
     await new Promise((done) => setTimeout(done, 20));
 
-    assert.deepEqual({ slashed, plain: title() }, { slashed: ['Files', 'D:/Downloads/puzzle/unpacked'], plain: ['Files', 'D:/Downloads/puzzle/assets'] });
+    assert.deepEqual({ slashed, plain: title(), documents: files.docs() }, { slashed: ['Files', 'D:/Downloads/puzzle/unpacked'], plain: ['Files', 'D:/Downloads/puzzle/assets'], documents: [] });
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -2249,4 +2249,60 @@ test('A link followed in the history of the notes leads back to the history', as
   await press(panel, '.panel-back');
 
   assert.deepEqual([file.title, file.back, standing({ panel, files }).title], ['limits.ts', '← Notes history', 'Notes history']);
+});
+
+// A note put away and removed since — on another device — is found gone as its card is opened: nothing is left of it, no
+// empty note in the panel, no card
+test('A note removed since it was put away goes from the documents once its card is opened, the panel staying closed', async () => {
+  const shown = filePanel();
+  const note = { removed: false };
+  // read again and gone, a note has the panel leave it (note-panel.js)
+  shown.files.showNote(
+    noteShown('n1', async () => {
+      if (note.removed) shown.files.forgetDoc('note:n1');
+    }),
+  );
+  shown.files.close();
+  note.removed = true;
+
+  shown.files.showDoc('note:n1');
+  await settled();
+
+  assert.deepEqual(standing(shown), { title: undefined, back: undefined, beside: false, document: undefined, kept: [] });
+});
+
+test('A document opened again while it is on the screen stays where it was read', async () => {
+  serveTexts({ 'D:/dev/x/guide.md': '# Guide\n' });
+  const { panel, files, open } = filePanel();
+  const body = bodyOf(panel);
+  open('D:/dev/x/guide.md');
+  await settled();
+  body.scrollTop = 640;
+
+  files.reopen();
+  await settled();
+  const file = body.scrollTop;
+  files.showNote(noteShown('n1'));
+  body.scrollTop = 515;
+  // its name pressed again among the notes: the page draws the note anew
+  files.showNote(noteShown('n1'));
+
+  assert.deepEqual({ file, note: body.scrollTop }, { file: 640, note: 515 });
+});
+
+test('Over a list the head has none of the buttons of the file shown before it', async () => {
+  serveTexts({ 'D:/dev/x/limits.ts': 'export const rate = 10;\n', 'D:/dev/x/page.html': '<p>hi</p>\n' });
+  const { panel, files, open } = filePanel();
+  const buttons = () => [...panel.querySelectorAll('.panel-tools button')].filter((one) => one.closest('[hidden]') === null).map((one) => one.getAttribute('title'));
+  /** @type {(string | null)[][]} */
+  const overList = [];
+
+  for (const path of ['D:/dev/x/spec.pdf', 'D:/dev/x/limits.ts', 'D:/dev/x/page.html']) {
+    open(path);
+    await settled();
+    files.showHistory({ element: window.document.createElement('div'), reload: async () => undefined, summary: () => undefined });
+    overList.push(buttons());
+  }
+
+  assert.deepEqual(overList, [['Reload'], ['Reload'], ['Reload']]);
 });
