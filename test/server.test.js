@@ -168,14 +168,15 @@ const webWorkspace = {
 
 /**
  * @param {import('node:test').TestContext} t
- * @param {{ takenBack?: string, refused?: string | ((text: string) => boolean), palette?: import('../public/model/palettes.js').Palette, publicAddresses?: readonly import('../server/app.js').PublicAddress[], sessionRunning?: boolean, editor?: 'set' | 'none', vscode?: import('../server/vscode.js').VsCode | undefined, languageServers?: import('../server/language-servers.js').LanguageServers | undefined, codexRoot?: string | undefined, codexInUse?: boolean, chatgptUsage?: import('../public/model/usage.js').Usage | undefined, agyUsage?: import('../public/model/usage.js').Usage | undefined, codexModels?: readonly import('../public/model/codex-models.js').CodexChoice[], agyModels?: readonly import('../public/model/agy-models.js').AgyModel[] | undefined, agy?: string | undefined, agyRewound?: { conversation: string, step: number, at: number } | undefined, sessionStatus?: import('../public/model/session-status.js').SessionStatus | undefined, statusRead?: Promise<unknown>, power?: import('../server/app.js').Power, connectVoice?: (() => WebSocket) | undefined, paneFolder?: string | undefined }} [options] - takenBack: see
+ * @param {{ takenBack?: string, refused?: string | ((text: string) => boolean), palette?: import('../public/model/palettes.js').Palette, publicAddresses?: readonly import('../server/app.js').PublicAddress[], sessionRunning?: boolean, editor?: 'set' | 'none', vscode?: import('../server/vscode.js').VsCode | undefined, languageServers?: import('../server/language-servers.js').LanguageServers | undefined, codexRoot?: string | undefined, codexInUse?: boolean, chatgptUsage?: import('../public/model/usage.js').Usage | undefined, agyUsage?: import('../public/model/usage.js').Usage | undefined, codexModels?: readonly import('../public/model/codex-models.js').CodexChoice[], agyModels?: readonly import('../public/model/agy-models.js').AgyModel[] | undefined, agy?: string | undefined, agyRewound?: { conversation: string, step: number, at: number } | undefined, sessionStatus?: import('../public/model/session-status.js').SessionStatus | undefined, statusRead?: Promise<unknown>, power?: import('../server/app.js').Power, connectVoice?: (() => WebSocket) | undefined, paneFolder?: string | undefined, browse?: readonly string[] | undefined }} [options] - takenBack: see
  *   fakeComposer; refused: a prompt the terminal does not take; palette, publicAddresses: what the viewer is started with; sessionRunning: whether Claude Code has the
  *   session open; editor: whether the viewer opens files in an editor — the files it is asked to open are recorded;
  *   vscode: VS Code's web server behind /vscode/; languageServers: what looks names up in files; codexRoot: Codex's sessions folder; codexInUse: whether Codex has a
  *   thread open; agyRewound: agy's latest rewind of a conversation, as its run's log tells; statusRead: the session's
- *   status is read once it settles — a slow read; paneFolder: the folder of w1:p1's tab in herdr
+ *   status is read once it settles — a slow read; paneFolder: the folder of w1:p1's tab in herdr; browse: the folders whose
+ *   files open by their path
  */
-async function withServer(t, { power, connectVoice, takenBack, refused, palette = 'clay', publicAddresses = [], sessionRunning = true, editor = 'set', vscode = undefined, languageServers = undefined, codexRoot = undefined, codexInUse = false, chatgptUsage = undefined, agyUsage = undefined, codexModels = [], agyModels = undefined, agy = undefined, agyRewound = undefined, sessionStatus = undefined, statusRead = Promise.resolve(), paneFolder = undefined } = {}) {
+async function withServer(t, { power, connectVoice, takenBack, refused, palette = 'clay', publicAddresses = [], sessionRunning = true, editor = 'set', vscode = undefined, languageServers = undefined, codexRoot = undefined, codexInUse = false, chatgptUsage = undefined, agyUsage = undefined, codexModels = [], agyModels = undefined, agy = undefined, agyRewound = undefined, sessionStatus = undefined, statusRead = Promise.resolve(), paneFolder = undefined, browse = undefined } = {}) {
   const root = tempDir('csv-');
   // the folders the sessions started in, for their desks: the session and one beside it in x, another in y
   const work = tempDir('server-desks-');
@@ -338,7 +339,7 @@ async function withServer(t, { power, connectVoice, takenBack, refused, palette 
   // the file manager opens what is asked
   /** @type {import('../server/file-manager.js').FileManagerTarget[]} */
   const shownInFileManager = [];
-  const server = await startServer({ power, connectVoice, meetingFile: connectVoice ? join(root,'meetings.sqlite') : undefined, index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: createBookmarkFile(join(root, 'bookmarks.json')), checks: createCheckFile(join(root, 'checks.json')), later: createLaterFile(join(root, 'later.json')), desks, pins: createPinsFile(join(root, 'pins.json')), seen: createSeenFile(join(root, 'seen.json'), { limit: 100 }), kept: createKeptFile(join(root, 'kept.json'), { limit: 100 }), diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, tabMemory: async (tabs) => Object.fromEntries(tabs.map(({ id, panes }) => [id, panes.length * 1024])), terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, languageServers, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, codexModels: async () => codexModels, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: createPhrasesFile(join(root, 'phrases.json')), agyCompact: createAgyCompactFile(join(root, 'agy-compact.json')), agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
+  const server = await startServer({ power, connectVoice, ...(browse === undefined ? {} : { browse }), meetingFile: connectVoice ? join(root,'meetings.sqlite') : undefined, index: createSessionIndex(root, { summaryBudgetMs: 1500, missRetryMs: 0, codexRoot, ...(agy === undefined ? {} : { agy: createAgyConversations(agy) }) }), host: '127.0.0.1', port: 0, pollMs: 30, changesEveryMs: 40, composer, bookmarks: createBookmarkFile(join(root, 'bookmarks.json')), checks: createCheckFile(join(root, 'checks.json')), later: createLaterFile(join(root, 'later.json')), desks, pins: createPinsFile(join(root, 'pins.json')), seen: createSeenFile(join(root, 'seen.json'), { limit: 100 }), kept: createKeptFile(join(root, 'kept.json'), { limit: 100 }), diagnostics: createDiagnosticsLog(join(root, 'diagnostics.jsonl'), { maxBytes: 1_000_000 }), uploads: createUploads(join(root, 'uploads')), promptFiles: createPromptFiles(join(root, 'prompts')), about: { name: 'claude-code-webview', version: '9.9.9' }, palette, publicAddresses, herdrView, tabMemory: async (tabs) => Object.fromEntries(tabs.map(({ id, panes }) => [id, panes.length * 1024])), terminals, usage: async () => accountUsage, system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) }, processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] }, isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId, editor: editor === 'set' ? openEditor : undefined, fileManager: async (target) => (shownInFileManager.push(target), true), commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }], vscode, languageServers, codexInUse: async () => codexInUse, chatgptUsage: async () => chatgptUsage, agyUsage: async () => agyUsage, codexModels: async () => codexModels, ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }), phrases: createPhrasesFile(join(root, 'phrases.json')), agyCompact: createAgyCompactFile(join(root, 'agy-compact.json')), agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined), sessionStatus: async (id) => {
       await statusRead;
       return id === sessionId ? sessionStatus : undefined;
     } });
@@ -891,7 +892,7 @@ test('machine_Should_NameViewerInstance_ToItsOwnPagesOnly', async (t) => {
   const told = JSON.parse(own.body.toString());
   assert.deepEqual(
     { told, sameAgain: JSON.parse(again.body.toString()).instance === told.instance, allowed: own.headers['access-control-allow-origin'], foreign: foreign.headers['access-control-allow-origin'], plain: JSON.parse(plain.body.toString()).editor },
-    { told: { instance: told.instance, port, editor: true, vscode: false, separator: sep }, sameAgain: true, allowed: 'https://viewer.example.com', foreign: undefined, plain: false },
+    { told: { instance: told.instance, port, editor: true, vscode: false, separator: sep, browse: [] }, sameAgain: true, allowed: 'https://viewer.example.com', foreign: undefined, plain: false },
   );
   assert.match(told.instance, /^[0-9a-f-]{36}$/);
 });
@@ -3033,6 +3034,48 @@ test('project_Should_ListFolder_And_SearchText', async (t) => {
   assert.deepEqual(
     { entries: listed.entries, byDate: byDate.entries.map((/** @type {{ name: string }} */ entry) => entry.name), found: found.matches.map((/** @type {{ path: string, line: number }} */ match) => [match.path, match.line]), bad: bad.status },
     { entries: [{ name: 'src', kind: 'folder' }, { name: 'NOTES.md', kind: 'file' }, { name: 'README.md', kind: 'file' }], byDate: ['src', 'README.md', 'NOTES.md'], found: [[join(project, 'src', 'limits.ts'), 1]], bad: 400 },
+  );
+});
+
+// The page learns which folders those are from what the viewer says of itself; one given none is told of none
+test('A path typed into the page opens in the folders the viewer was given to browse, and nowhere else', async (t) => {
+  const projects = tempDir('server-browse-');
+  await mkdir(join(projects, 'shop'));
+  await writeFile(join(projects, 'shop', 'a.md'), '');
+  await writeFile(join(projects, 'shop', 'b.md'), '');
+  await utimes(join(projects, 'shop', 'a.md'), new Date('2026-01-01'), new Date('2026-01-01'));
+  const { base, root } = await withServer(t, { browse: [projects] });
+  const { base: givenNone } = await withServer(t);
+  /** @param {string} from @param {Record<string, string>} asked */
+  const look = async (from, asked) => {
+    const reply = await fetch(`${from}/api/browse?${new URLSearchParams(asked)}`);
+    return [reply.status, await reply.json()];
+  };
+  /** @param {string} from */
+  const told = async (from) => (await (await fetch(`${from}/api/machine`)).json()).browse;
+
+  const shop = join(projects, 'shop');
+  assert.deepEqual(
+    {
+      told: [await told(base), await told(givenNone)],
+      folder: await look(base, { path: shop }),
+      latestFirst: (await look(base, { path: shop, order: 'modified' }))[1].entries.map((/** @type {{ name: string }} */ entry) => entry.name),
+      file: await look(base, { path: join(shop, 'a.md') }),
+      gone: await look(base, { path: join(shop, 'c.md') }),
+      outside: await look(base, { path: root }),
+      relative: await look(base, { path: 'shop' }),
+      givenNone: await look(givenNone, { path: shop }),
+    },
+    {
+      told: [[projects], []],
+      folder: [200, { ok: true, kind: 'folder', path: shop, entries: [{ name: 'a.md', kind: 'file' }, { name: 'b.md', kind: 'file' }], more: false }],
+      latestFirst: ['b.md', 'a.md'],
+      file: [200, { ok: true, kind: 'file', path: join(shop, 'a.md') }],
+      gone: [404, { ok: false, error: 'not-found' }],
+      outside: [403, { ok: false, error: 'outside' }],
+      relative: [400, { ok: false, error: 'not-absolute' }],
+      givenNone: [403, { ok: false, error: 'outside' }],
+    },
   );
 });
 

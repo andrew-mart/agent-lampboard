@@ -35,10 +35,11 @@ const names = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' 
  * folder by the latest file in it (dates), one with no file in it by its own date; git's own folder left out. Only so
  * many: the first as sorted.
  * @param {string} requested — an absolute path, or a path from the home folder (~/…)
- * @param {{ home: string, maxEntries: number, order: import('../public/model/project.js').FolderOrder, dates: FolderDates }} options
+ * @param {{ home: string, maxEntries: number, order: import('../public/model/project.js').FolderOrder, dates: FolderDates, follows?: (link: string) => Promise<boolean> }} options
+ *   — follows: whether a link in the folder is gone by, and listed as what it leads to; every one is, unless told
  * @returns {Promise<FolderListing>}
  */
-export async function listFolder(requested, { home, maxEntries, order, dates }) {
+export async function listFolder(requested, { home, maxEntries, order, dates, follows = async () => true }) {
   const folder = await folderAt(requested, home);
   if (!folder.ok) return folder;
   const dirents = await readdir(folder.path, { withFileTypes: true });
@@ -46,8 +47,10 @@ export async function listFolder(requested, { home, maxEntries, order, dates }) 
     dirents
       .filter((dirent) => dirent.name !== '.git')
       .map(async (dirent) => {
-        // a link is what it leads to; one that leads nowhere is left out
-        const isFolder = dirent.isSymbolicLink() ? (await stat(join(folder.path, dirent.name)).catch(() => undefined))?.isDirectory() : dirent.isDirectory();
+        const path = join(folder.path, dirent.name);
+        // a link is what it leads to; one that leads nowhere, or is not gone by, is left out
+        if (dirent.isSymbolicLink() && !(await follows(path))) return [];
+        const isFolder = dirent.isSymbolicLink() ? (await stat(path).catch(() => undefined))?.isDirectory() : dirent.isDirectory();
         return isFolder === undefined ? [] : [{ name: dirent.name, kind: isFolder ? /** @type {const} */ ('folder') : /** @type {const} */ ('file') }];
       }),
   );

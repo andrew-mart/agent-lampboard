@@ -1,16 +1,17 @@
 // @ts-check
 // Arguments of the agent-lampboard command.
+import { isAbsolute } from 'node:path';
 import { parseArgs } from 'node:util';
 import { paletteNamed, palettes } from '../public/model/palettes.js';
 import { parseEditorCommand } from '../server/editor.js';
 
 /**
  * @typedef {'serve' | 'background' | 'stop' | 'restart' | 'install-shortcut' | 'help' | 'version'} Action
- * @typedef {{ action: Action, port: number, open: boolean, startMenu: boolean, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: Editor | undefined, vscode: string | undefined, csharpServer: string | undefined }} Command — herdr: off —
+ * @typedef {{ action: Action, port: number, open: boolean, startMenu: boolean, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: Editor | undefined, vscode: string | undefined, csharpServer: string | undefined, browse: readonly string[] }} Command — herdr: off —
  *   not used even when found, the page only reads sessions; claudeCommand: what starts Claude Code in a tab opened from
  *   the page; editor: what opens a file of the file panel in an editor, none if not given; vscode: the VS Code CLI
  *   that runs VS Code in the browser at /vscode/, none if not given; csharpServer: the C# language server that looks
- *   names up in the file panel, none if not given
+ *   names up in the file panel, none if not given; browse: the folders whose files the page opens by their path
  * @typedef {{ text: string, command: import('../server/editor.js').EditorCommand }} Editor — text: as it was given
  */
 
@@ -70,7 +71,11 @@ export function parseCommand(argv) {
   if (vscode === '') return { ok: false, error: `Invalid --vscode value "${values.vscode}": expected the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere.` };
   const csharpServer = values['csharp-server']?.trim();
   if (csharpServer === '') return { ok: false, error: `Invalid --csharp-server value "${values['csharp-server']}": expected the C# language server's program — roslyn-language-server.` };
-  return { ok: true, command: { action: chosen[0] ?? 'serve', port, open: !values['no-open'], startMenu: values['start-menu'], palette, publicAddresses, herdr: values['no-herdr'] ? 'off' : 'on', claudeCommand, ...(claudeGptCommand === undefined ? {} : { claudeGptCommand }), ...(chatgptUsageFile === undefined ? {} : { chatgptUsageFile }), codexCommand, agyCommand, restartEnv, editor, vscode, csharpServer } };
+  const browse = values.browse.map((folder) => folder.trim());
+  // whole: in the background the viewer works in the home folder, where a path from another one leads elsewhere
+  const partial = browse.find((folder) => !isAbsolute(folder) && !/^~[\\/]/.test(folder));
+  if (partial !== undefined) return { ok: false, error: `Invalid --browse value "${partial}": expected the whole path of a folder, such as /srv/projects or ~/projects.` };
+  return { ok: true, command: { action: chosen[0] ?? 'serve', port, open: !values['no-open'], startMenu: values['start-menu'], palette, publicAddresses, herdr: values['no-herdr'] ? 'off' : 'on', claudeCommand, ...(claudeGptCommand === undefined ? {} : { claudeGptCommand }), ...(chatgptUsageFile === undefined ? {} : { chatgptUsageFile }), codexCommand, agyCommand, restartEnv, editor, vscode, csharpServer, browse } };
 }
 
 /**
@@ -116,6 +121,7 @@ function parseOptions(argv) {
       'editor-command': { type: 'string' },
       vscode: { type: 'string' },
       'csharp-server': { type: 'string' },
+      browse: { type: 'string', multiple: true, default: [] },
       background: { type: 'boolean', short: 'b', default: false },
       stop: { type: 'boolean', default: false },
       restart: { type: 'boolean', default: false },

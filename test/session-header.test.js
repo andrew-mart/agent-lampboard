@@ -452,7 +452,7 @@ test('sessionHeader_Should_MountInteractiveModelTriggerInFactsSlot_WithoutToggli
  */
 async function powerMenu(t, offered, answer) {
   const { powerButtons } = await import('../public/view/session-header.js');
-  const viewer = { instance: 'current', port: 7788, editor: false, vscode: false, separator: /** @type {const} */ ('/') };
+  const viewer = { instance: 'current', port: 7788, editor: false, vscode: false, separator: /** @type {const} */ ('/'), browse: [] };
   const menu = window.document.createElement('div');
   menu.append(powerButtons(Promise.resolve({ ...viewer, ...offered })));
   /** @type {unknown[]} */

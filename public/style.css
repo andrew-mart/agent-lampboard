@@ -976,6 +976,165 @@ button {
   }
 }
 
+/* a file or folder opened by its path, over the page (view/path-opener.js): the path, and what it may go on to under it */
+.path-opener-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(12vh, 110px) 24px 24px;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.path-opener {
+  display: flex;
+  flex-direction: column;
+  width: min(720px, 100%);
+  max-height: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-elev);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.25);
+}
+
+.path-opener-row {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  padding: 10px;
+}
+
+.path-opener-up:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.path-opener-field {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: max(13.5px, min(16px, 4vw));
+}
+
+.path-opener-field:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.path-opener-open {
+  flex: none;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.path-opener-told:empty {
+  display: none;
+}
+
+.path-opener-told {
+  flex: none;
+  padding: 0 12px 10px;
+  color: var(--danger);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.path-opener-offers {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 8px;
+}
+
+.path-opener-offers:empty {
+  display: none;
+}
+
+.path-offer {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.path-offer:hover {
+  background: var(--bg-hover);
+}
+
+.path-offer.marked {
+  background: var(--bg-selected);
+}
+
+.path-offer .file-icon {
+  flex: none;
+  margin: 0;
+}
+
+.path-offer span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.path-opener-more {
+  flex: none;
+  padding: 6px 8px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+/* under a finger a row is taller */
+@media (pointer: coarse) {
+  .path-offer {
+    min-height: 40px;
+  }
+}
+
+/* on a phone it has the screen */
+@media (max-width: 820px) {
+  .path-opener-layer {
+    padding: 0;
+  }
+
+  .path-opener {
+    height: 100%;
+    padding-top: env(safe-area-inset-top);
+    border: 0;
+    border-radius: 0;
+  }
+
+  .path-opener-offers {
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+}
+
 /* the folders to narrow the lists to, over them from the button in the sidebar's head, as a tree; and the one picked, at
    the lists' head with what is left out (view/narrowed-bar.js) */
 .sidebar-tools .folder-filter-open[aria-pressed='true'] {

@@ -922,6 +922,27 @@ test('filePanel_Should_ShowProjectFiles_And_GoBackToThemFromFileOpenedThere', as
   );
 });
 
+// A folder opened by its path is listed without what leads out of the folders given to browse; the project of a session in
+// the same folder, with it
+test('A folder opened by its path does not take the place of the same folder as a project, nor the project its place', async () => {
+  const { panel, files } = filePanel();
+  /** @param {readonly string[]} names @returns {(path: string) => Promise<import('../public/model/project.js').FolderListing>} */
+  const listing = (names) => async (path) => ({ ok: true, path, entries: path === 'D:/dev' ? names.map((name) => ({ name, kind: 'folder' })) : [], more: false });
+  const parts = { root: 'D:/dev', search: async () => undefined, lookUp: async () => undefined, transfer: noTransfer };
+  const project = { ...parts, listFolder: listing(['archive', 'shop']) };
+  const browsed = { ...parts, listFolder: listing(['shop']), key: 'browse' };
+  /** @param {import('../public/view/file-panel.js').ProjectSource} source */
+  const shown = async (source) => {
+    files.showProject(source);
+    await new Promise((done) => setTimeout(done, 0));
+    return { tree: panel.querySelector('.panel-body .project'), names: [...panel.querySelectorAll('.project-entry')].map((row) => row.textContent) };
+  };
+
+  const looks = [await shown(project), await shown(browsed), await shown({ ...browsed }), await shown(project)];
+
+  assert.deepEqual({ names: looks.map((look) => look.names), asLeft: looks[1]?.tree === looks[2]?.tree }, { names: [['archive', 'shop'], ['shop'], ['shop'], ['archive', 'shop']], asLeft: true });
+});
+
 /** The files of a project with a name to go from: a function of limits.ts used in app.ts, twice. */
 const shopFiles = {
   'D:/dev/shop/src/app.ts': "import { allow } from './limits';\n\nexport function start(count) {\n  if (allow(count)) run();\n  return allow(1);\n}\n",

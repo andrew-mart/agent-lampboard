@@ -31,17 +31,17 @@ test('viewerPidFromHealth_Should_AcceptAgentLampboardAndLegacyName_AndRejectOthe
 });
 
 test('parseCommand_Should_ServeAndOpenBrowserByDefault', () => {
-  assert.deepEqual(parseCommand([]), { ok: true, command: { action: 'serve', port: 7788, open: true, startMenu: false, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined } });
+  assert.deepEqual(parseCommand([]), { ok: true, command: { action: 'serve', port: 7788, open: true, startMenu: false, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined, browse: [] } });
 });
 
 test('parseCommand_Should_ReadActionPortAndBrowserFlag', () => {
   assert.deepEqual(parseCommand(['--background', '--port', '7800', '--no-open']), {
     ok: true,
-    command: { action: 'background', port: 7800, open: false, startMenu: false, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined },
+    command: { action: 'background', port: 7800, open: false, startMenu: false, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined, browse: [] },
   });
   assert.deepEqual(parseCommand(['--install-shortcut', '--start-menu']), {
     ok: true,
-    command: { action: 'install-shortcut', port: 7788, open: true, startMenu: true, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined },
+    command: { action: 'install-shortcut', port: 7788, open: true, startMenu: true, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined, browse: [] },
   });
   assert.deepEqual(
     [parseCommand(['-v']), parseCommand(['--help'])].map((parsed) => parsed.ok && parsed.command.action),
@@ -180,5 +180,18 @@ test('parseCommand_Should_ReadCommandThatStartsCodex', () => {
   assert.deepEqual(
     [given.ok && given.command.codexCommand, empty],
     ['codex --yolo', { ok: false, error: 'Invalid --codex-command value " ": expected the command that starts Codex in a terminal, such as codex.' }],
+  );
+});
+
+// The folders whose files the page opens by their path: each a whole path — the viewer in the background works in no
+// folder of its user's, and one from there would be another folder — or one from the home folder; none unless given
+test('parseCommand_Should_ReadFoldersToBrowse_AndRejectOneNotWhole', () => {
+  const none = parseCommand([]);
+  const given = parseCommand(['--browse', '/srv/projects', '--browse', ' ~/projects ']);
+  const refused = ['projects', '../projects', ' '].map((folder) => parseCommand(['--browse', folder]));
+
+  assert.deepEqual(
+    { none: none.ok && none.command.browse, given: given.ok && given.command.browse, refused: refused.map((parsed) => parsed.ok), told: refused[0] },
+    { none: [], given: ['/srv/projects', '~/projects'], refused: [false, false, false], told: { ok: false, error: 'Invalid --browse value "projects": expected the whole path of a folder, such as /srv/projects or ~/projects.' } },
   );
 });

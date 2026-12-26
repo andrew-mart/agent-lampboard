@@ -7,9 +7,10 @@ import { isRecord } from './narrow.js';
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 
 /**
- * @typedef {{ instance: string, port: number, editor: boolean, vscode: boolean, sleep?: string, hibernate?: string, separator: import('./folders.js').PathSeparator }} Machine
+ * @typedef {{ instance: string, port: number, editor: boolean, vscode: boolean, sleep?: string, hibernate?: string, separator: import('./folders.js').PathSeparator, browse: readonly string[] }} Machine
  *   — the viewer's /api/machine reply: the run of the viewer, its port, whether it has an editor, whether it runs VS Code
- *   in the browser, how its computer parts a path; sleep, hibernate — the computer's name, if the page may do that to it
+ *   in the browser, how its computer parts a path; browse — the folders whose files open by their path (browse.js);
+ *   sleep, hibernate — the computer's name, if the page may do that to it
  * @typedef {'same' | 'elsewhere' | 'blocked' | 'unknown'} BrowserPlace — blocked: the browser did not let the page reach
  *   this computer's apps, so where it is is not known until it does
  * @typedef {BrowserPlace | 'none'} EditorReach — none: nothing to open there, or a phone's browser
@@ -24,10 +25,19 @@ const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 export function parseMachine(json) {
   if (!isRecord(json) || typeof json.instance !== 'string' || typeof json.port !== 'number' || typeof json.editor !== 'boolean') return undefined;
   // a viewer from before VS Code in the browser says nothing of it: it runs none; one from before it told how its
-  // computer parts a path is taken for one with forward slashes
+  // computer parts a path is taken for one with forward slashes; one from before files opened by their path, for one with
+  // no folders for it
   const sleep = computerName(json.sleep);
   const hibernate = computerName(json.hibernate);
-  return { ...(sleep === undefined ? {} : { sleep }), ...(hibernate === undefined ? {} : { hibernate }), instance: json.instance, port: json.port, editor: json.editor, vscode: json.vscode === true, separator: json.separator === '\\' ? '\\' : '/' };
+  return { ...(sleep === undefined ? {} : { sleep }), ...(hibernate === undefined ? {} : { hibernate }), instance: json.instance, port: json.port, editor: json.editor, vscode: json.vscode === true, separator: json.separator === '\\' ? '\\' : '/', browse: paths(json.browse) };
+}
+
+/**
+ * @param {unknown} value
+ * @returns {readonly string[]}
+ */
+function paths(value) {
+  return Array.isArray(value) ? value.filter((path) => typeof path === 'string') : [];
 }
 
 /**

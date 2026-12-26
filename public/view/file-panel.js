@@ -89,6 +89,11 @@ function fileNameOf(path) {
   return path.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? path;
 }
 
+/** What tells a project from another: its folder, and how its files are listed. @param {ProjectSource} source */
+function keyOf({ root, key = '' }) {
+  return `${key}:${root}`;
+}
+
 /**
  * @param {FileTarget} first
  * @param {FileTarget} second
@@ -559,8 +564,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     onName: (intent, place) => void api.findName(intent, place),
     notesEngine,
   });
-  /** The project's files shown last: shown again as they were left for a project of the same folder. */
-  /** @type {{ root: string, view: ReturnType<typeof createProjectView> } | undefined} */
+  /** The project's files shown last: shown again as they were left for the same project. */
+  /** @type {{ key: string, view: ReturnType<typeof createProjectView> } | undefined} */
   let projectShown;
   let editing = false;
 
@@ -810,9 +815,11 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     const view = createProjectView({ ...source, openFile: openFromList, iconOf, order: folderOrder }, () => {
       if (showingList && listing !== undefined && listing.element === view.element) showPinOf(listing);
     });
-    projectShown = { root: source.root, view };
+    projectShown = { key: keyOf(source), view };
     return view;
   };
+  /** The project's files as they were left, if they were shown last. @param {ProjectSource} source */
+  const viewLeft = (source) => (projectShown?.key === keyOf(source) ? projectShown.view : undefined);
   /** @param {ReturnType<typeof createProjectView>} view @returns {Listing} */
   const filesListing = (view) => ({ ...view, name: () => 'Files', icon: 'folder', back: '← Files', backTitle: "Back to the project's files", beside: true, actions: view.actions, pinned: view.chosen });
   /** The pin over a list: what the list pins — none for a list of other things. @param {Listing} shownList */
@@ -862,8 +869,8 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
 
   /** @param {string} path — a folder: its files, as a project of its own */
   const openFolder = (path) => {
-    const root = path.replace(/(?<=[^\\/:])[\\/]+$/, '');
-    showListing(filesListing(projectShown?.root === root ? projectShown.view : projectViewOf(folder(root))));
+    const source = folder(path.replace(/(?<=[^\\/:])[\\/]+$/, ''));
+    showListing(filesListing(viewLeft(source) ?? projectViewOf(source)));
   };
   /**
    * @param {FileTarget} target
@@ -988,7 +995,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
     showProject(source) {
       clearTrail();
       // the same project's files as they were left
-      showListing(filesListing(projectShown?.root === source.root ? projectShown.view : projectViewOf(source)));
+      showListing(filesListing(viewLeft(source) ?? projectViewOf(source)));
     },
     /**
      * @param {NameIntent} intent
@@ -1017,7 +1024,7 @@ export function createFilePanel({ onDocs, markdownEditor, notesEngine, keptDocs,
         return;
       }
       // a project shown before keeps its tree; a new one reads it
-      const known = projectShown?.root === source.root ? projectShown.view : undefined;
+      const known = viewLeft(source);
       const view = known ?? projectViewOf(source);
       if (known === undefined) showListing(filesListing(view));
       else putListing(filesListing(view));

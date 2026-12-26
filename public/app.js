@@ -41,6 +41,7 @@ import { createGroupFilter } from './view/group-filter.js';
 import { createHerdrSidebar, createTabBar } from './view/herdr-panel.js';
 import { parseEndings, parseMemory } from './model/open-tabs.js';
 import { createOpenTabs } from './view/open-tabs.js';
+import { createPathOpener } from './view/path-opener.js';
 import { createSystemMeters } from './view/system-meters.js';
 import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js';
 import { finishedAgents, keepToggled, keptLit, keptNow, mergeSeen, parseSeen, seeOpened, withTabLampsOff } from './model/lamps.js';
@@ -83,6 +84,7 @@ import { parseBranchChanges, parseFileDiff } from './model/branch-changes.js';
 import { parseFileLinks, parseFolderListing, parseSearchFound, parseUploadOutcome, projectOfFile } from './model/project.js';
 import { createFileIcons } from './view/file-icons.js';
 import { parseMachine } from './model/machine.js';
+import { asListing, parseBrowsed } from './model/browse.js';
 import { splitTabIcon } from './model/tab-icon.js';
 import { waverInOwnTime } from './view/lamp-time.js';
 import { workspaceIconOf } from './view/workspace-icon.js';
@@ -710,6 +712,22 @@ function createPage() {
     },
   });
   document.body.append(openTabs.element);
+  // a file or folder opened by its path, in the folders the viewer was given for it (--browse), shown in the side panel
+  const pathOpener = createPathOpener({
+    folders: machine.then((known) => known?.browse ?? []),
+    look: (path) => fetchBrowsed(path, 'name'),
+    openFile: (target) => {
+      drawers.close();
+      filePanel.open(target);
+    },
+    openFolder: (path) => {
+      drawers.close();
+      filePanel.showProject(browsedSource(path));
+    },
+    iconOf: (name, kind, open) => iconOf(name, kind, open),
+    byTouch: () => matchMedia('(pointer: coarse)').matches,
+  });
+  document.body.append(pathOpener.element);
   // the sidebar's head: the usage, and the lists' buttons in a row under it; there is no herdr list before herdr is heard from
   const sidebarHead = createSidebarHead({
     row: brand,
@@ -717,7 +735,7 @@ function createPage() {
     search,
     options: sessionOptions,
     newWorkspace: herdrSidebar.newButton,
-    tools: [openTabs.button, folderFilter.button, folderFilter.choices],
+    tools: [openTabs.button, folderFilter.button, pathOpener.button, folderFilter.choices],
     onMode: (mode) => {
       settings.set('sidebar', mode);
       page.renderHerdr();
@@ -2626,6 +2644,16 @@ function projectSource(root) {
 }
 
 /**
+ * A folder opened by its path, as a project of its own: listed as the path was looked for, what leads out of the folders
+ * given to browse left out.
+ * @param {string} root
+ * @returns {import('./view/file-panel.js').Project}
+ */
+function browsedSource(root) {
+  return { ...projectSource(root), key: 'browse', listFolder: async (path, order) => asListing(await fetchBrowsed(path, order)) };
+}
+
+/**
  * A file uploaded into a folder under a name; one by that name there kept — the upload refused — or replaced. Sent by
  * XMLHttpRequest, its bytes sent told as they go: fetch tells nothing of a body on its way.
  * @param {string} folder
@@ -2689,6 +2717,16 @@ async function foldersThere(folders) {
 async function fetchFolder(path, order) {
   const response = await fetch(`/api/dir?${new URLSearchParams({ path, order })}`).catch(() => undefined);
   return parseFolderListing(await response?.json().catch(() => undefined));
+}
+
+/**
+ * What is at a path in the folders the viewer was given to browse.
+ * @param {string} path — whole, or from the home folder
+ * @param {import('./model/project.js').FolderOrder} order — how a folder there is listed
+ */
+async function fetchBrowsed(path, order) {
+  const response = await fetch(`/api/browse?${new URLSearchParams({ path, order })}`).catch(() => undefined);
+  return parseBrowsed(await response?.json().catch(() => undefined));
 }
 
 /**
