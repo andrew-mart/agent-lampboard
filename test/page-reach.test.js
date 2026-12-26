@@ -1,9 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { opensAt } from '../test-support/clock.js';
+import { answer, askedAtOnce } from '../test-support/memory-viewer.js';
 import { openPage } from '../test-support/page.js';
-import { checkout } from '../test-support/sessions.js';
+import { checkout, icons } from '../test-support/sessions.js';
 
-// What the page does as its viewer comes back into reach
+// What the page does as its viewer comes back into reach, and when a request is lost on its way to it
 
 test('Opened out of reach of the viewer, a session has all the viewer keeps of it once the viewer is back', async (t) => {
   const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md'] };
@@ -21,4 +23,106 @@ test('Opened out of reach of the viewer, a session has all the viewer keeps of i
 
   assert.deepEqual(away, ['', '', '', '', '']);
   assert.deepEqual(kept(), ['Release', 'Freeze on Friday', 'CHANGELOG.md', 'Why is it flaky?', 'Then commit']);
+});
+
+const herdr = { shop: { tests: { session: checkout } }, site: { icons: { session: icons } } };
+const outOfReach = ['Offline · reading saved copies'];
+
+/** @typedef {Awaited<ReturnType<typeof openPage>>} Page */
+/**
+ * What the page asks for all the while: what changes it, and how it shows before and after.
+ * @type {{ what: string, request: string, change: (page: Page) => Promise<void>, shown: (page: Page) => unknown, before: unknown, after: unknown }[]}
+ */
+const askedFor = [
+  {
+    what: 'The list of the sessions',
+    request: 'GET /api/sessions',
+    change: (page) => page.viewer.writes(icons, answer('Drawn.')),
+    shown: (page) => page.list(),
+    before: [checkout.title, icons.title],
+    after: [icons.title, checkout.title],
+  },
+  {
+    what: "What herdr's agents do",
+    request: 'GET /api/herdr',
+    change: (page) => page.viewer.tab('tests', { status: 'working' }),
+    shown: (page) => page.lamp(checkout),
+    before: 'idle',
+    after: 'working',
+  },
+  {
+    what: "The account's usage",
+    request: 'GET /api/usage',
+    async change(page) {
+      page.viewer.answers('GET /api/usage', { sevenDay: { percent: 12, resetsAt: opensAt + 3_600_000 }, readAt: opensAt });
+      await page.passes(60_000);
+    },
+    shown: (page) => page.texts('.usage-meter:not(.usage-absent)'),
+    before: [],
+    after: ['7d 12%'],
+  },
+];
+
+// A phone loses requests under way as its browser is put away: such a one neither ends nor fails
+for (const { what, request, change, shown, before, after } of askedFor) {
+  test(`${what} is asked for anew once a request for it, lost under way, has not been answered in a while`, async (t) => {
+    const page = await openPage(t, { sessions: [checkout, icons], ...(request === 'GET /api/sessions' ? {} : { herdr }) });
+    page.viewer.hold(request, { times: 1 });
+    await change(page);
+    const lost = shown(page);
+
+    await page.passes(20_000);
+
+    assert.deepEqual([lost, shown(page)], [before, after]);
+  });
+}
+
+test('What was on its way as the page was put away is asked for anew at once as it is come back to', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  page.viewer.hold('GET /api/sessions', { times: 1 });
+  await page.viewer.writes(icons, answer('Drawn.'));
+  await page.goesOutOfSight();
+  await page.passes(5000);
+
+  await page.comesIntoSight();
+
+  assert.deepEqual([page.list(), page.texts('.offline-notice')], [[icons.title, checkout.title], []]);
+});
+
+test('A viewer that takes requests and answers none is out of reach after a while, and back with its first answer', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  page.viewer.hold('GET /api/sessions');
+  await page.viewer.writes(icons, answer('Drawn.'));
+  const waiting = page.texts('.offline-notice');
+
+  await page.passes(20_000);
+  const away = page.texts('.offline-notice');
+  await page.viewer.release('GET /api/sessions');
+  await page.passes(20_000);
+
+  assert.deepEqual([waiting, away, page.texts('.offline-notice')], [[], outOfReach, []]);
+  assert.deepEqual(page.list(), [icons.title, checkout.title]);
+});
+
+test('A page whose first request for the list is lost under way keeps up with the list all the same', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  page.viewer.hold('GET /api/sessions', { times: 1 });
+  await page.reload();
+  const saved = page.list();
+  await page.viewer.writes(icons, answer('Drawn.'));
+
+  await page.passes(20_000);
+
+  assert.deepEqual([saved, page.list()], [[checkout.title, icons.title], [icons.title, checkout.title]]);
+});
+
+// A browser opens few connections to one viewer, and a request that never ends has one of them
+test('However long the viewer answers nothing, the page waits for one answer to each thing it asks all the while', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr }, { at: `#/${checkout.id}` });
+  const askedAllTheWhile = [...askedAtOnce, 'GET /api/usage', 'GET /api/usage/agy', 'GET /api/usage/codex', 'GET /api/system', 'GET /api/branch'];
+  for (const request of askedAllTheWhile) page.viewer.hold(request);
+
+  await page.passes(5 * 60_000);
+
+  assert.deepEqual(page.viewer.waitedFor(), askedAllTheWhile.toSorted());
 });

@@ -530,7 +530,7 @@ function voiceMessage(data) {
  * @param {(sample: number) => void} reading
  */
 function microphoneMeter(peer, signal, reading) {
-  /** @type {ReturnType<typeof pollWhileShown> | undefined} */
+  /** @type {{ stop: () => void } | undefined} */
   let poll;
   function pause() {
     poll?.stop();

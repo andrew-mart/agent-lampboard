@@ -129,6 +129,8 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
   /** The build of the page the viewer serves. */
   let build = '';
   let answersOnTheirWay = 0;
+  /** The requests whose answers the page waits for, by their names: one it gave up is none of them. @type {string[]} */
+  let waitedFor = [];
 
   /** Nothing comes at once: so many turns of the event loop go by first. @param {number} [turns] */
   const onItsWay = async (turns = 1) => {
@@ -201,6 +203,7 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
   };
   const disconnect = () => {
     pages += 1;
+    waitedFor = [];
     for (const stream of streams) stream.close();
     streams.clear();
   };
@@ -251,7 +254,15 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
           }
         },
         /** @param {string} address @param {RequestInit} [init] */
-        fetch: (address, init = {}) => unlessGivenUp(ask(address, init), init.signal),
+        async fetch(address, init = {}) {
+          const request = `${init.method ?? 'GET'} ${pathOf(new URL(address, origin))}`;
+          waitedFor.push(request);
+          try {
+            return await unlessGivenUp(ask(address, init), init.signal);
+          } finally {
+            waitedFor.splice(waitedFor.indexOf(request), 1);
+          }
+        },
       };
     },
     /** The page is gone: its streams are closed, nothing it asked for is answered any more. */
@@ -276,6 +287,8 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
     byTest: {
       /** What the page asked so far, in order, and the viewer took, its streams too. @param {string} request — "GET /api/sessions" */
       asked: (request) => asked.filter((one) => one.request === named(request)),
+      /** The requests the page still waits to be answered, each as often as it does. */
+      waitedFor: () => waitedFor.toSorted(),
       /** The streams the page has open to it, by their paths. */
       streams: () => [...streams].filter((stream) => stream.readyState === 1).map((stream) => stream.url.pathname),
       /**

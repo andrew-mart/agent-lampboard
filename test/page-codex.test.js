@@ -30,6 +30,14 @@ test("A session taken for Claude Code's is opened anew as Codex's once the list 
   assert.equal(page.viewer.asked('POST /api/feeds/unwatch').length, 1, 'the feed it was opened with first goes on');
 });
 
+test('The session of the address waits for the list to tell whose it is, and is opened once', async (t) => {
+  const written = session({ title: 'Written in Codex', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'codex', said: [prompt('Add a test')] });
+  const page = await openPage(t, { sessions: [written], herdr: {} }, { at: `#/${written.id}` });
+
+  assert.match(page.texts('.composer-hint').join(), /codex resume/);
+  assert.equal(page.viewer.asked('POST /api/feeds/watch').length, 1);
+});
+
 test('A question asked of Codex aside opens the side conversation it is answered in', async (t) => {
   const page = await openPage(t, { sessions: [thread, aside], herdr }, { at: `#/${thread.id}` });
   page.viewer.answers('POST /api/btw', { ok: true, side: aside.id });

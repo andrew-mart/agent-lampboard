@@ -120,6 +120,8 @@ import { lockPageZoom } from './view/zoom-lock.js';
  * activeAt — the session's last prompt or answer; agent — whose session it is: Claude Code's, or Codex's
  * @typedef {{ id: string, project: string, agent: import('./model/composer.js').Agent, title: string | undefined, cwd: string | undefined, branch: string | undefined, kind: 'interactive' | 'sdk', modifiedAt: number, size: number, activeAt: number, side?: string }} SessionInfo
  *   side — of a Codex side conversation (/btw): the thread it forks
+ * @typedef {{ version: number, total: number, changed: SessionInfo[], build: string | null }} ListAnswer — the viewer's of its
+ *   list; total: how many sessions it has, those not changed too; build: of the page it serves now
  * @typedef {import('./model/view-settings.js').SettingKey} SettingKey
  */
 
@@ -283,8 +285,8 @@ document.addEventListener(diagnosticsEvent, () => diagnostics.turn(settings.get(
 /** @type {import('./view/file-editor.js').NotesEngine} */
 const notesEngine = { title: () => actionLabel('notes', settings.get('notes')), switch: () => settings.set('notes', nextChoice('notes', settings.get('notes'))) };
 /** The answers seen, their agents' lamps out, and the agents kept lit to come back to. */
-const seenAnswers = createSeenAnswers(() => pollReply('/api/seen'), storageOrNone());
-const keptLamps = createKeptLamps(() => pollReply('/api/kept'));
+const seenAnswers = createSeenAnswers((signal) => pollReply('/api/seen', signal), storageOrNone());
+const keptLamps = createKeptLamps((signal) => pollReply('/api/kept', signal));
 for (const marks of [seenAnswers, keptLamps]) marks.onChange(() => page.renderHerdr());
 
 /**
@@ -437,36 +439,41 @@ window.addEventListener('hashchange', () => {
     page.renderHerdr();
   });
 });
+// Each is asked about again a while after its answer, and only while the page is in sight (polling.js)
+const sessionsPoll = pollWhileShown(window, {
+  ask: (signal) => page.askForList(signal),
+  told: (answer) => page.takeList(answer),
+  everyMs: toldEveryMs,
+  first: 'after-a-while',
+});
+const workspacesPoll = pollWhileShown(window, { ask: (signal) => page.refreshWorkspaces(signal), everyMs: toldEveryMs, first: 'now' });
+// herdr's layout comes with the answers seen and kept: told any of them changed, the three are asked for
+const herdrPoll = pollWhileShown(window, { ask: (signal) => page.refreshHerdr(signal), everyMs: toldEveryMs, first: 'now' });
 // Bookmarks the browser kept before they moved to the server go there before a session opens.
-// The session list first — the session the address names opens from it — and then asked about again as the rest is: a
-// while after each answer, and only while the page is in sight (polling.js).
+// The session list first — the session the address names opens from it.
 void moveLocalBookmarksToServer()
   .then(() => page.restoreList())
-  .then(() => page.refresh())
   .then(() => {
-    page.openFromHash();
-    const sessionsPoll = pollWhileShown(window, { ask: () => page.refresh(), everyMs: toldEveryMs, first: 'after-a-while' });
     feedHub.onChanged((topics, observed) => {
       if (topics === 'all') sessionsPoll.poke();
-      else if (topics.includes('sessions')) sessionsPoll.poke(() => page.refresh(observed));
+      else if (topics.includes('sessions')) sessionsPoll.poke((signal) => page.askForList(signal, observed));
     });
-  });
-const workspacesPoll = pollWhileShown(window, { ask: () => page.refreshWorkspaces(), everyMs: toldEveryMs, first: 'now' });
-// herdr's layout comes with the answers seen and kept: told any of them changed, the three are asked for
-const herdrPoll = pollWhileShown(window, { ask: () => page.refreshHerdr(), everyMs: toldEveryMs, first: 'now' });
+    return sessionsPoll.look();
+  })
+  .then(() => page.openFromHash());
 feedHub.onChanged((topics) => {
   if (topics === 'all') window.dispatchEvent(new Event(viewerBackEvent));
   // out of sight — a tab behind others — the page asks no more, but for the chime: herdr's agents are asked for as they
   // change, while it is on
   const herdrChanged = topics === 'all' || topics.includes('herdr');
-  if (herdrChanged && document.visibilityState === 'hidden' && settings.get('sound') === 'on') void page.refreshHerdr();
+  if (herdrChanged && document.visibilityState === 'hidden' && settings.get('sound') === 'on') void herdrPoll.look();
   if (topics === 'all' || topics.some((topic) => topic === 'workspaces' || topic === 'history')) workspacesPoll.poke();
   if (topics === 'all' || topics.some((topic) => topic === 'herdr' || topic === 'seen' || topic === 'kept')) herdrPoll.poke();
 });
 // what the page shows is seen as it is come back to, though herdr has no news: an answer may have come out of sight
 document.addEventListener('visibilitychange', () => page.renderHerdr());
 pollWhileShown(window, { ask: refreshUsage, everyMs: usageEveryMs, first: 'now' });
-pollWhileShown(window, { ask: refreshSystem, everyMs: systemEveryMs, first: 'now' });
+pollWhileShown(window, { ask: askForMeters, told: systemMeters.show, everyMs: systemEveryMs, first: 'now' });
 // The page itself opens from the browser's copy when the viewer is out of reach (sw.js); the browser is asked to keep
 // the saved copies rather than clear them to make room.
 if ('serviceWorker' in navigator) {
@@ -1043,7 +1050,7 @@ function createPage() {
       title: paneName(paneId),
       folder: folder(),
       status: paneStatus(paneId),
-      currentBranch: () => fetchBranch(opened),
+      currentBranch: (signal) => fetchBranch(opened, signal),
       leading: drawerButton('sessions', 'menu', 'Sessions'),
       navigation,
       folds,
@@ -1603,7 +1610,7 @@ function createPage() {
         return { workspace: place.workspace, tab: place.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined, runningNow: runningNow === undefined ? undefined : { id: runningNow.id, title: info?.title ?? 'a new conversation', agent: info?.agent ?? 'claude' } };
       },
     });
-    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: () => fetchBranch(opened), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [labelled(vscode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])], chips: sides.chips, details: [restart.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } }, overlays);
+    const header = createSessionHeader({ sessionId: id, agent, place: sessionPlace(id), currentBranch: (signal) => fetchBranch(opened, signal), tables, leading: drawerButton('sessions', 'menu', 'Sessions'), navigation, folds, tools: settings.buttons(), rare: rareTools(), rareOpeners: [labelled(vscode), labelled(composer.clearCli), ...(composer.voiceOptions === undefined ? [] : [labelled(composer.voiceOptions)])], chips: sides.chips, details: [restart.row, system.row], modelControl: { trigger: modelPicker.trigger, panel: modelPicker.panel } }, overlays);
     headerRef = header;
     const tasks = createTasksView({
       sessionId: id,
@@ -1807,30 +1814,38 @@ function createPage() {
       renderList();
       this.openFromHash();
     },
-    /** @param {string} [observed] - the snapshot named by a session change notice, never used for a full list
-     * @returns {Promise<void>} */
-    async refresh(observed) {
+    /**
+     * What changed in the list since the version the page has: the whole list for none.
+     * @param {AbortSignal} signal
+     * @param {string} [observed] - the snapshot named by a session change notice, never used for a full list
+     * @returns {Promise<ListAnswer | undefined>} — none: no answer, or a proxy's error page for the viewer
+     */
+    async askForList(signal, observed) {
       const query = new URLSearchParams({ since: listVersion === undefined ? '' : String(listVersion) });
       if (listVersion !== undefined && observed !== undefined) query.set('observed', observed);
-      const response = await fetch(`/api/sessions?${query}`).catch(() => undefined);
-      // No answer, or a proxy's error page for the viewer: out of reach.
+      const response = await fetch(`/api/sessions?${query}`, { signal }).catch(() => undefined);
       const reply = response?.ok ? await response.json().catch(() => undefined) : undefined;
-      if (response === undefined || !isRecord(reply) || typeof reply.version !== 'number' || typeof reply.total !== 'number') {
-        await goOffline();
+      if (response === undefined || !isRecord(reply) || typeof reply.version !== 'number' || typeof reply.total !== 'number') return undefined;
+      return { version: reply.version, total: reply.total, changed: parseSessions(reply.sessions), build: response.headers.get('x-viewer-build') };
+    },
+    /** @param {ListAnswer | undefined} answer */
+    takeList(answer) {
+      if (answer === undefined) {
+        void goOffline();
         return;
       }
       connection.set(true);
-      updateNotice.check(response.headers.get('x-viewer-build'));
-      const changed = parseSessions(reply.sessions);
+      updateNotice.check(answer.build);
+      const { changed } = answer;
       const full = listVersion === undefined;
       const merged = full ? changed : changed.length === 0 ? sessions : mergeSessions(sessions, changed);
       // Deltas do not name deleted sessions. Replace the whole copy before saving another version.
-      if (merged.length !== reply.total) {
+      if (merged.length !== answer.total) {
         listVersion = undefined;
-        if (!full) await this.refresh();
+        if (!full) sessionsPoll.poke();
         return;
       }
-      listVersion = reply.version;
+      listVersion = answer.version;
       // Re-render only when the list changed or the minute in the "5m"-style labels rolled over.
       const minute = Math.floor(Date.now() / 60_000);
       if (!full && changed.length === 0 && minute === listMinute) return;
@@ -1855,9 +1870,9 @@ function createPage() {
       else if (current !== undefined) current.header.updatePlace(sessionPlace(current.id));
       this.followLatest();
     },
-    /** The herdr workspaces of the sessions: they group the list and are searched by. */
-    async refreshWorkspaces() {
-      const [reply] = await Promise.all([pollReply('/api/workspaces'), this.refreshHistory()]);
+    /** The herdr workspaces of the sessions: they group the list and are searched by. @param {AbortSignal} signal */
+    async refreshWorkspaces(signal) {
+      const [reply] = await Promise.all([pollReply('/api/workspaces', signal), this.refreshHistory(signal)]);
       // Out of the viewer's reach the page keeps what it knew.
       if (reply === undefined) return;
       const next = parseWorkspaces(reply);
@@ -1871,9 +1886,9 @@ function createPage() {
       // the search box's hint depends on the sidebar's mode as well
       this.renderHerdr();
     },
-    /** Where sessions ran in herdr: it changes as tabs open and close. */
-    async refreshHistory() {
-      const reply = await pollReply('/api/history');
+    /** Where sessions ran in herdr: it changes as tabs open and close. @param {AbortSignal} [signal] */
+    async refreshHistory(signal) {
+      const reply = await pollReply('/api/history', signal);
       if (reply === undefined) return;
       const known = JSON.stringify(reply);
       if (known === historyKnown) return;
@@ -1937,9 +1952,9 @@ function createPage() {
       if (size !== undefined) currentPane.terminal.resize(size);
       currentPane.showHerdr();
     },
-    /** What herdr shows now: its workspaces, tabs, panes and their agents' status. */
-    async refreshHerdr() {
-      const [reply] = await Promise.all([pollReply('/api/herdr'), seenAnswers.look(), keptLamps.look()]);
+    /** What herdr shows now: its workspaces, tabs, panes and their agents' status. @param {AbortSignal} signal */
+    async refreshHerdr(signal) {
+      const [reply] = await Promise.all([pollReply('/api/herdr', signal), seenAnswers.look(signal), keptLamps.look(signal)]);
       // Out of the viewer's reach the page keeps what it knew.
       if (reply === undefined) return;
       const known = JSON.stringify(reply);
@@ -2342,37 +2357,41 @@ async function keepPageForOffline() {
 }
 
 /**
- * The account's usage beside the viewer's name: the 5-hour window and the week, when each resets on hover — Claude's,
- * Codex's under it while Codex is in use, and Antigravity CLI's while its status line drops it, each row marked with its
- * agent's mark then. Hidden until read; kept as it is while the viewer is out of reach.
+ * How busy the viewer's computer is, for the tabs' corner; nothing while the viewer does not tell.
+ * @param {AbortSignal} signal
  */
-/** How busy the viewer's computer is, shown in the tabs' corner; nothing while the viewer does not tell. */
-async function refreshSystem() {
+async function askForMeters(signal) {
   // a phone's screen has no room for them there: it shows them in a session's details, asked for while those are open
   // (view/system-row.js)
-  if (matchMedia('(max-width: 820px)').matches) return;
-  systemMeters.show(await readSystem());
+  return matchMedia('(max-width: 820px)').matches ? undefined : readSystem(signal);
 }
 
 /**
  * The viewer's computer's processes, the busiest with a resource first — a meter of it pressed; nothing while the viewer
  * does not tell.
  * @param {import('./model/system-usage.js').Resource} by
+ * @param {AbortSignal} signal
  */
-async function readProcesses(by) {
-  return parseSystemProcesses(await askViewer('/api/system/processes', { by }));
+async function readProcesses(by, signal) {
+  return parseSystemProcesses(await askViewer('/api/system/processes', { by }, { signal }));
 }
 
-/** How busy the viewer's computer is now; nothing while the viewer does not tell. */
-async function readSystem() {
-  const answer = await askViewer('/api/system');
+/** How busy the viewer's computer is now; nothing while the viewer does not tell. @param {AbortSignal} signal */
+async function readSystem(signal) {
+  const answer = await askViewer('/api/system', {}, { signal });
   // asked for far more often than anything else, it is the first to hear that the viewer is back
   feedHub.viewerAnswers(answer !== undefined);
   return parseSystemUsage(answer);
 }
 
-async function refreshUsage() {
-  const [claude, codex, agy] = await Promise.all([readUsageAt('/api/usage'), readUsageAt('/api/usage/codex'), readUsageAt('/api/usage/agy')]);
+/**
+ * The account's usage beside the viewer's name: the 5-hour window and the week, when each resets on hover — Claude's,
+ * Codex's under it while Codex is in use, and Antigravity CLI's while its status line drops it, each row marked with its
+ * agent's mark then. Hidden until read; kept as it is while the viewer is out of reach.
+ * @param {AbortSignal} signal
+ */
+async function refreshUsage(signal) {
+  const [claude, codex, agy] = await Promise.all(['/api/usage', '/api/usage/codex', '/api/usage/agy'].map((path) => readUsageAt(path, signal)));
   // Claude's row is marked as its own once another shows beside it
   const others = [codex, agy].some((usage) => usage !== 'unreachable' && usage !== undefined);
   if (claude !== 'unreachable') showUsage(usageBadge, claude, others ? 'claude' : undefined);
@@ -2393,10 +2412,11 @@ async function readPhrases() {
 
 /**
  * @param {string} path
+ * @param {AbortSignal} signal
  * @returns {Promise<import('./model/usage.js').Usage | undefined | 'unreachable'>}
  */
-async function readUsageAt(path) {
-  const answer = await askViewer(path);
+async function readUsageAt(path, signal) {
+  const answer = await askViewer(path, {}, { signal });
   return answer === undefined ? 'unreachable' : parseUsage(answer);
 }
 
@@ -2469,10 +2489,11 @@ function openedQuery(opened) {
 /**
  * The branch checked out in the session's or pane's folder now; undefined outside a repository or when the server does not say.
  * @param {import('./model/herdr.js').Opened} opened
+ * @param {AbortSignal} signal
  * @returns {Promise<string | undefined>}
  */
-async function fetchBranch(opened) {
-  const answer = await askViewer('/api/branch', openedQuery(opened));
+async function fetchBranch(opened, signal) {
+  const answer = await askViewer('/api/branch', openedQuery(opened), { signal });
   return isRecord(answer) ? text(answer.branch) : undefined;
 }
 
@@ -3049,7 +3070,7 @@ function typedFolders() {
  */
 async function changeTab(path, change) {
   const outcome = parseTabChange(await tellViewer(path, change));
-  if (outcome.ok) await page.refreshHerdr();
+  if (outcome.ok) await herdrPoll.look();
   return outcome;
 }
 
@@ -3060,7 +3081,7 @@ async function changeTab(path, change) {
  */
 async function archiveSide(session) {
   const reply = parseArchiveReply(await tellViewer('/api/side/archive', { session }));
-  if (reply?.ok) await page.refreshHerdr();
+  if (reply?.ok) await herdrPoll.look();
   return reply ?? { ok: false, error: 'send-failed' };
 }
 
@@ -3074,7 +3095,7 @@ async function archiveSide(session) {
 async function moveTabToWorkspace(tab, workspace) {
   const outcome = parseTabMoved(await tellViewer('/api/tab/to-workspace', { tab, workspace }));
   if (!outcome.ok) return outcome;
-  await page.refreshHerdr();
+  await herdrPoll.look();
   const next = addressAfterMove(location.hash, outcome.panes);
   if (next !== undefined) address.go(next);
   return outcome;
@@ -3100,7 +3121,7 @@ function elementAt(x, y) {
  */
 async function newTab(tab, start, label, folder) {
   const outcome = parseNewTab(await tellViewer('/api/tab/new', { tab, start, label, folder }));
-  if (outcome.ok) await page.refreshHerdr();
+  if (outcome.ok) await herdrPoll.look();
   return outcome;
 }
 
@@ -3112,7 +3133,7 @@ async function newTab(tab, start, label, folder) {
  */
 async function reopenSession(session) {
   const outcome = parseNewTab(await tellViewer('/api/history/reopen', { session }));
-  if (outcome.ok) await page.refreshHerdr();
+  if (outcome.ok) await herdrPoll.look();
   return outcome;
 }
 
@@ -3124,7 +3145,7 @@ async function reopenSession(session) {
  */
 async function duplicateTab(tab) {
   const outcome = parseNewTab(await tellViewer('/api/tab/duplicate', { tab }));
-  if (outcome.ok) await page.refreshHerdr();
+  if (outcome.ok) await herdrPoll.look();
   return outcome;
 }
 
@@ -3139,6 +3160,6 @@ async function duplicateTab(tab) {
  */
 async function newWorkspace(label, folder, start, missing) {
   const outcome = parseNewWorkspace(await tellViewer('/api/workspace/new', { label, folder, start, create: missing === 'create' }));
-  if (outcome.ok) await page.refreshHerdr();
+  if (outcome.ok) await herdrPoll.look();
   return outcome;
 }

@@ -6,6 +6,11 @@ import { isRecord, text } from '../model/narrow.js';
 
 /** Told on the window once the viewer is heard from after it was out of reach: what waited for that goes on. */
 export const viewerBackEvent = 'viewer:back';
+/**
+ * How long an answer is waited for where another question, or a change, waits for it to end: a phone loses requests under way
+ * as its browser is put away, and nothing comes of one, not even that it failed.
+ */
+export const answerMs = 20_000;
 
 /**
  * Asks the viewer for something.

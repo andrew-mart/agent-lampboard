@@ -4,8 +4,8 @@
 // told at once of a mark made here. The browser keeps the answers seen too: the lamps stay out as the page opens anew.
 import { mergeSeen, parseMarks, sameMarks, withMark } from '../model/lamps.js';
 import { isRecord } from '../model/narrow.js';
-import { tellViewer } from './ask-viewer.js';
-import { answerMs, createSharedValue } from './viewer-store.js';
+import { answerMs, tellViewer } from './ask-viewer.js';
+import { createSharedValue } from './viewer-store.js';
 
 /**
  * @typedef {ReadonlyMap<string, number>} Marks
@@ -17,7 +17,7 @@ const storageKey = 'viewer.seenPanes';
 
 /**
  * The answers seen. Out of the viewer's reach a lamp is out here, and lights up elsewhere until its answer is seen there.
- * @param {() => Promise<unknown>} ask — what the viewer answers of them, undefined for no answer
+ * @param {(signal?: AbortSignal) => Promise<unknown>} ask — what the viewer answers of them, undefined for no answer
  * @param {Storage | undefined} storage — none where the browser keeps nothing
  * @returns {LampMarks}
  */
@@ -35,7 +35,7 @@ export function createSeenAnswers(ask, storage) {
 
 /**
  * The agents kept lit to come back to.
- * @param {() => Promise<unknown>} ask — as of the answers seen
+ * @param {(signal?: AbortSignal) => Promise<unknown>} ask — as of the answers seen
  * @returns {LampMarks}
  */
 export function createKeptLamps(ask) {
@@ -44,7 +44,7 @@ export function createKeptLamps(ask) {
 
 /**
  * @param {string} address — where the viewer is told of a mark
- * @param {{ ask: () => Promise<unknown>, initial: Marks, take: (now: Marks, told: Marks) => Marks }} how — take: the marks
+ * @param {{ ask: (signal?: AbortSignal) => Promise<unknown>, initial: Marks, take: (now: Marks, told: Marks) => Marks }} how — take: the marks
  *   there are once the viewer has told its own
  * @returns {LampMarks}
  */

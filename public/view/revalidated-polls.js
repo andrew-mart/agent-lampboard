@@ -6,15 +6,15 @@
 
 /**
  * @param {(url: string, init: RequestInit) => Promise<Response>} fetchReply
- * @returns {(url: string) => Promise<unknown>} — a poll of an address: its reply's JSON, the last one again when it has
- *   not changed; undefined — no answer, a failed one or not JSON
+ * @returns {(url: string, signal?: AbortSignal) => Promise<unknown>} — a poll of an address, given up once the signal says
+ *   so: its reply's JSON, the last one again when it has not changed; undefined — no answer, a failed one or not JSON
  */
 export function revalidatedPolls(fetchReply) {
   /** @type {Map<string, { tag: string, json: unknown }>} */
   const last = new Map();
-  return async (url) => {
+  return async (url, signal) => {
     const known = last.get(url);
-    const response = await fetchReply(url, known === undefined ? {} : { headers: { 'If-None-Match': known.tag } }).catch(() => undefined);
+    const response = await fetchReply(url, { signal: signal ?? null, ...(known && { headers: { 'If-None-Match': known.tag } }) }).catch(() => undefined);
     if (response?.status === 304 && known !== undefined) return known.json;
     if (response === undefined || !response.ok) return undefined;
     const json = await response.json().catch(() => undefined);

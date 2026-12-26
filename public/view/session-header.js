@@ -41,7 +41,7 @@ const branchRefreshMs = 60_000;
 /**
  * Shared frame for a session's and a terminal pane's header: title, facts toggle, collapsible details, status badge,
  * navigation groups that fold into the view menu on narrow screens, rare tools behind ⋯, and periodic branch polling.
- * @param {{ className: string, detailsTitle: string, currentBranch: () => Promise<string | undefined>, onBranch: (branch: string | undefined) => void, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[] }} parts
+ * @param {{ className: string, detailsTitle: string, currentBranch: (signal: AbortSignal) => Promise<string | undefined>, onBranch: (branch: string | undefined) => void, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[] }} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
 function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, leading, navigation, folds, tools, rare, rareOpeners }, overlays) {
@@ -90,14 +90,17 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
 
   /** @type {string | undefined} */
   let branch;
-  const lookAtBranch = async () => {
-    const next = await currentBranch();
-    if (next === branch) return;
-    branch = next;
-    onBranch(branch);
-  };
   // a while after each answer, and not while the page is out of sight (polling.js)
-  const branchPoll = pollWhileShown(window, { ask: lookAtBranch, everyMs: branchRefreshMs, first: 'now' });
+  const branchPoll = pollWhileShown(window, {
+    ask: currentBranch,
+    told(next) {
+      if (next === branch) return;
+      branch = next;
+      onBranch(branch);
+    },
+    everyMs: branchRefreshMs,
+    first: 'now',
+  });
 
   /** @param {SessionStatus | undefined} next */
   const showStatus = (next) => {
@@ -133,7 +136,7 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
 }
 
 /**
- * @param {{ sessionId: string, agent: import('../model/composer.js').Agent, place: SessionPlace | undefined, currentBranch: () => Promise<string | undefined>, tables: SessionTables, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], chips?: readonly HTMLElement[], details: readonly HTMLElement[], modelControl?: { trigger: HTMLButtonElement, panel: HTMLElement } }} parts
+ * @param {{ sessionId: string, agent: import('../model/composer.js').Agent, place: SessionPlace | undefined, currentBranch: (signal: AbortSignal) => Promise<string | undefined>, tables: SessionTables, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], chips?: readonly HTMLElement[], details: readonly HTMLElement[], modelControl?: { trigger: HTMLButtonElement, panel: HTMLElement } }} parts
  *   sessionId — the agent's id of the session, as its transcript is named; agent — whose session it is;
  *   currentBranch — the branch checked out in the session's folder now (the transcript keeps the one it saw first);
  *   tables — how this session shows its tables, chosen in the details;
@@ -213,7 +216,7 @@ export function createSessionHeader({ sessionId, agent, place, currentBranch, ta
 /**
  * The header over a herdr pane's terminal: the pane's name, its folder and git branch — opening into details with the
  * full values and the rows the page adds — and the same action buttons and view menu as a session's header.
- * @param {{ paneId: string, title: string, folder: string | undefined, status: import('../model/herdr.js').AgentStatus, currentBranch: () => Promise<string | undefined>, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], details: readonly HTMLElement[], going: HTMLElement }} parts
+ * @param {{ paneId: string, title: string, folder: string | undefined, status: import('../model/herdr.js').AgentStatus, currentBranch: (signal: AbortSignal) => Promise<string | undefined>, leading: HTMLElement, navigation: readonly HTMLElement[], folds: readonly HTMLElement[], tools: readonly HTMLElement[], rare: readonly HTMLElement[], rareOpeners: readonly HTMLElement[], details: readonly HTMLElement[], going: HTMLElement }} parts
  *   — going: what the page offers to go on with in the tab — Continue (continue-button.js) — in the line of the facts,
  *   after them
  * @param {import('./overlays.js').Overlays} overlays

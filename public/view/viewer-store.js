@@ -4,13 +4,7 @@
 // kept lit (lamp-marks.js). A change shows at once; the viewer's answer, all it keeps with the change made, then takes the
 // place of what shows. What is changed on another device shows as it is read again. An answer that may be without a change
 // that shows — asked for before it, or before the viewer had made it — is dropped.
-import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
-
-/**
- * How long the viewer's answer is waited for: a phone loses requests under way as its browser is put away, and nothing
- * comes of one, not even that it failed. A change waited for keeps the list from being read.
- */
-export const answerMs = 20_000;
+import { answerMs, askViewer, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
 
 /**
  * How a change went: the viewer made it, or why not (refusalIn).
@@ -21,7 +15,8 @@ export const answerMs = 20_000;
  * @template Value, Change
  * @typedef {object} Shared — what the viewer keeps, and how it is asked for and changed
  * @property {Value} initial — until the viewer has answered
- * @property {() => Promise<unknown>} ask — the viewer's answer, undefined for none
+ * @property {(signal?: AbortSignal) => Promise<unknown>} ask — the viewer's answer, undefined for none; signal: it is
+ *   waited for no more
  * @property {(change: Change) => Promise<unknown>} tell — its answer to a change
  * @property {(answer: unknown, now: Value) => Value | undefined} parse — what an answer tells is kept, the same object as
  *   now for no news; undefined: it does not tell, as when it says no more than that a change is made, and what shows stays
@@ -36,7 +31,8 @@ export const answerMs = 20_000;
  * @typedef {object} SharedValue
  * @property {() => Value} now — as it shows
  * @property {(change: Change) => Promise<ChangeOutcome>} change — made on what shows, and told to the viewer
- * @property {() => Promise<void>} look — read again; not while a change is on its way
+ * @property {(signal?: AbortSignal) => Promise<void>} look — read again, until the signal says to wait no more; not while a
+ *   change is on its way
  * @property {() => void} lookAgain — read again if it was last read in vain, the viewer out of reach
  * @property {() => void} reload — read anew: it was changed in some other way. An answer to what was asked for or told
  *   before is not shown
@@ -66,17 +62,19 @@ export function createSharedValue({ initial, ask, tell, parse, apply, isPolled =
   /** The changes on their way: told to the viewer, not answered yet. */
   let onTheirWay = 0;
 
-  const read = async () => {
+  /** @param {AbortSignal} [signal] */
+  const read = async (signal) => {
     turns += 1;
     const turn = turns;
-    const answer = await ask();
+    const answer = await ask(signal);
     if (turn < shownTurn || refusalIn(answer) !== undefined) return;
     shownTurn = turn;
     show(parse(answer, value));
   };
-  const look = async () => {
+  /** @param {AbortSignal} [signal] */
+  const look = async (signal) => {
     // read before the viewer has made a change on its way, it would come without it; the answer to the change brings it all
-    if (onTheirWay === 0) await read();
+    if (onTheirWay === 0) await read(signal);
   };
 
   return {
