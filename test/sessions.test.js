@@ -7,12 +7,16 @@ import { agyHome } from '../test-support/agy-home.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { createSessionIndex, summarizeSession } from '../server/sessions.js';
+import { parseLine } from '../server/tail.js';
 
 const at = '2026-10-09T07:02:11.686Z';
 /** @param {unknown} value */
 const line = (value) => JSON.stringify(value);
 const prompt = (/** @type {string} */ text, /** @type {string} */ cwd) =>
   line({ type: 'user', uuid: text, timestamp: at, cwd, gitBranch: 'master', promptSource: 'typed', message: { role: 'user', content: text } });
+
+/** Sums a session up from the lines of its transcript. @param {readonly string[]} lines */
+const summaryOf = (lines) => summarizeSession(lines.map(parseLine));
 
 test('summarizeSession_Should_PreferCustomTitleThenLatestAiTitle', () => {
   const lines = [
@@ -22,8 +26,8 @@ test('summarizeSession_Should_PreferCustomTitleThenLatestAiTitle', () => {
     line({ type: 'ai-title', aiTitle: 'New title' }),
   ];
 
-  assert.equal(summarizeSession(lines).title, 'My title');
-  assert.equal(summarizeSession(lines.filter((l) => !l.includes('custom-title'))).title, 'New title');
+  assert.equal(summaryOf(lines).title, 'My title');
+  assert.equal(summaryOf(lines.filter((l) => !l.includes('custom-title'))).title, 'New title');
 });
 
 // The folder a session is in is the latest one recorded — it may have moved with cd; the folder it started in, its
@@ -36,7 +40,7 @@ test('summarizeSession_Should_FallBackToFirstPromptLineAndTakeLatestCwd_AndFolde
     '{"broken line',
   ];
 
-  assert.deepEqual(summarizeSession(lines), { title: 'Build a viewer', cwd: 'C:\\projects\\blog', startedIn: 'C:\\projects\\shop', branch: 'master', kind: 'interactive', lastActivity: Date.parse(at) });
+  assert.deepEqual(summaryOf(lines), { title: 'Build a viewer', cwd: 'C:\\projects\\blog', startedIn: 'C:\\projects\\shop', branch: 'master', kind: 'interactive', lastActivity: Date.parse(at) });
 });
 
 test('summarizeSession_Should_TakeLastActivityFromMessagesNotFromServiceRecords', () => {
@@ -48,7 +52,7 @@ test('summarizeSession_Should_TakeLastActivityFromMessagesNotFromServiceRecords'
     line({ type: 'bridge-session', timestamp: '2026-10-10T17:21:01.000Z' }),
   ];
 
-  assert.equal(summarizeSession(lines).lastActivity, Date.parse('2026-10-05T10:02:00.000Z'));
+  assert.equal(summaryOf(lines).lastActivity, Date.parse('2026-10-05T10:02:00.000Z'));
 });
 
 /**
@@ -59,9 +63,9 @@ const promptFrom = (text, entrypoint) =>
   line({ type: 'user', uuid: text, timestamp: at, cwd: 'D:\\dev\\notes', entrypoint, promptSource: entrypoint === 'cli' ? 'typed' : 'sdk', message: { role: 'user', content: text } });
 
 test('summarizeSession_Should_TellSessionsDrivenOnlyThroughSdk', () => {
-  assert.equal(summarizeSession([promptFrom('Name this document', 'sdk-cli')]).kind, 'sdk');
-  assert.equal(summarizeSession([promptFrom('Build a viewer', 'cli')]).kind, 'interactive');
-  assert.equal(summarizeSession([promptFrom('Name this document', 'sdk-ts'), promptFrom('Now explain it', 'cli')]).kind, 'interactive', 'resumed in a terminal');
+  assert.equal(summaryOf([promptFrom('Name this document', 'sdk-cli')]).kind, 'sdk');
+  assert.equal(summaryOf([promptFrom('Build a viewer', 'cli')]).kind, 'interactive');
+  assert.equal(summaryOf([promptFrom('Name this document', 'sdk-ts'), promptFrom('Now explain it', 'cli')]).kind, 'interactive', 'resumed in a terminal');
 });
 
 test('list_Should_FindLatestFolderBehindHugeLastLine', async () => {

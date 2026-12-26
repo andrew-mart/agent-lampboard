@@ -9,6 +9,7 @@
 // branch, the model — goes onto the records after it.
 import { parseSessionStatus } from '../public/model/session-status.js';
 import { isRecord, text } from '../public/model/narrow.js';
+import { parseLine } from './tail.js';
 
 /**
  * @typedef {{ type: 'text', text: string } | { type: 'thinking', thinking: string } | { type: 'tool_use', id: string, name: string, input: Record<string, unknown> } | { type: 'tool_result', tool_use_id: string, content: string }} Block
@@ -77,6 +78,38 @@ export function createCodexReading() {
       });
     },
   };
+}
+
+/**
+ * Finds the byte at which a session left its previous file. The next file's first line tells it.
+ * @param {string} line
+ * @returns {number | undefined} Nothing if the line does not tell.
+ */
+export function codexGoesOnFrom(line) {
+  const meta = parseLine(line);
+  const base = isRecord(meta) && isRecord(meta.payload) && isRecord(meta.payload.history_base) ? meta.payload.history_base : {};
+  return typeof base.end_byte_offset === 'number' ? base.end_byte_offset : undefined;
+}
+
+/**
+ * When Codex finished its last turn, in ms, as the end of a session's file tells; none while it works on, was stopped, or
+ * finished with nothing said.
+ * @param {readonly string[]} lines
+ * @returns {number | undefined}
+ */
+export function codexCompletedAt(lines) {
+  for (const line of lines.toReversed()) {
+    // most of a session is no event: told apart before it is parsed
+    const record = line.includes('event_msg') ? parseLine(line) : undefined;
+    if (!isRecord(record) || record.type !== 'event_msg' || !isRecord(record.payload)) continue;
+    const { type, last_agent_message: said } = record.payload;
+    if (type === 'task_started' || type === 'turn_aborted') return undefined;
+    if (type === 'task_complete') {
+      const at = Date.parse(text(record.timestamp) ?? '');
+      return said === null || said === '' || Number.isNaN(at) ? undefined : at;
+    }
+  }
+  return undefined;
 }
 
 /**

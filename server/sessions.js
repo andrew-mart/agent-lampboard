@@ -7,11 +7,11 @@ import { randomUUID } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { interpretEntry } from '../public/model/entry.js';
-import { createAgyReading } from './agy.js';
-import { createCodexReading } from './codex.js';
+import { codexCompletedAt, codexGoesOnFrom } from './codex.js';
+import { formats } from './formats.js';
 import { openJoined } from './joined.js';
 import { isRecord, text } from '../public/model/narrow.js';
-import { readLineAt, readTail } from './tail.js';
+import { parseLine, readLastLines, readLineAt } from './tail.js';
 
 /**
  * interactive — someone works in it (a terminal, an IDE); sdk — a program drives it through the Agent SDK or claude -p.
@@ -265,7 +265,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    * @param {SessionFile} file
    */
   async function summarize(file) {
-    const read = summarizeSession(claudeLines(await edgeLines(await partsOf(file.path)), file.agent));
+    const read = summarizeSession(edgeRecords(await edgeLines(await partsOf(file.path)), file.agent));
     const summary = file.agent === 'agy' ? agySummary(read, agyFacts.get(file.path)) : read;
     const info = sessionInfo(file, summary);
     summaries.set(file.path, { size: file.size, modifiedAt: file.modifiedAt, summary, info });
@@ -352,9 +352,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     if (goesOnFrom.has(next)) return goesOnFrom.get(next);
     const first = await readLineAt([{ path: next, end: undefined }], 0).catch(() => undefined);
     if (first === undefined) return undefined;
-    const meta = parse(first);
-    const base = isRecord(meta) && isRecord(meta.payload) && isRecord(meta.payload.history_base) ? meta.payload.history_base.end_byte_offset : undefined;
-    const end = typeof base === 'number' ? base : undefined;
+    const end = codexGoesOnFrom(first);
     goesOnFrom.set(next, end);
     return end;
   }
@@ -368,9 +366,9 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     if (!info) return undefined;
     const previous = lastTurns.get(last);
     if (previous && previous.size === info.size && previous.modifiedAt === info.mtimeMs) return previous.completedAt;
-    const tail = await readTail(last, tailBytes).catch(() => undefined);
-    if (tail === undefined) return undefined;
-    const completedAt = codexCompletion(tail.split('\n'));
+    const lines = await readLastLines(last, tailBytes).catch(() => undefined);
+    if (lines === undefined) return undefined;
+    const completedAt = codexCompletedAt(lines);
     lastTurns.set(last, { size: info.size, modifiedAt: info.mtimeMs, completedAt });
     return completedAt;
   }
@@ -427,66 +425,17 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   return { list, info, snapshot, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf, lastAnswer };
 }
 
-/** @param {readonly string[]} lines */
-function codexCompletion(lines) {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i];
-    if (!line || !line.includes('event_msg')) continue;
-    const entry = parse(line);
-    if (!isRecord(entry) || entry.type !== 'event_msg' || !isRecord(entry.payload)) continue;
-    if (entry.payload.type === 'task_started' || entry.payload.type === 'turn_aborted') return undefined;
-    if (entry.payload.type === 'task_complete') {
-      if (entry.payload.last_agent_message === null || entry.payload.last_agent_message === '') return undefined;
-      if (typeof entry.timestamp !== 'string') return undefined;
-      const at = Date.parse(entry.timestamp);
-      return Number.isFinite(at) ? at : undefined;
-    }
-  }
-  return undefined;
-}
-
 /**
- * A transcript's lines as Claude Code writes them, whichever agent's it is.
+ * The records of a transcript's edges, as Claude Code's whichever agent's it is, for a summary.
  * @param {readonly string[]} lines
  * @param {Agent} agent
- * @returns {readonly string[]}
+ * @returns {readonly unknown[]}
  */
-function claudeLines(lines, agent) {
-  switch (agent) {
-    case 'claude':
-      return lines;
-    case 'codex':
-      return codexLines(lines);
-    case 'agy':
-      return agyLines(lines);
-    default: {
-      /** @type {never} */
-      const unexpected = agent;
-      throw new Error(`No transcripts of ${String(unexpected)}`);
-    }
-  }
-}
-
-/**
- * Codex's lines as Claude Code's, for a summary.
- * @param {readonly string[]} lines
- * @returns {string[]}
- */
-function codexLines(lines) {
-  const reading = createCodexReading();
-  const records = lines.flatMap((line) => reading.translate(parse(line)).map((record) => JSON.stringify(record)));
-  // Starting a voice call creates a rollout before it has messages. Its session metadata already names the folder.
-  return records.length === 0 ? [JSON.stringify(reading.metadata())] : records;
-}
-
-/**
- * agy's steps as Claude Code's records, for a summary.
- * @param {readonly string[]} lines
- * @returns {string[]}
- */
-function agyLines(lines) {
-  const reading = createAgyReading();
-  return lines.flatMap((line) => reading.translate(parse(line)).map((record) => JSON.stringify(record)));
+function edgeRecords(lines, agent) {
+  const reading = formats[agent].reading();
+  const records = lines.flatMap((line) => reading.translate(parseLine(line)));
+  // starting a voice call makes a Codex session before it has messages: what it says of itself names the folder already
+  return records.length === 0 && reading.metadata !== undefined ? [reading.metadata()] : records;
 }
 
 /**
@@ -701,7 +650,9 @@ async function* tailsOf(joined, from) {
  */
 async function lastWords(joined, agent) {
   for await (const lines of tailsOf(joined, 0)) {
-    const last = claudeLines(lines, agent).flatMap((line) => interpretEntry(parse(line))).findLast((event) => event.kind === 'text' || event.kind === 'prompt');
+    const reading = formats[agent].reading();
+    const records = lines.flatMap((line) => reading.translate(parseLine(line)));
+    const last = records.flatMap((record) => interpretEntry(record)).findLast((event) => event.kind === 'text' || event.kind === 'prompt');
     if (last !== undefined) return last.kind === 'text' ? last.text : undefined;
   }
   return undefined;
@@ -714,7 +665,7 @@ async function lastWords(joined, agent) {
  */
 function subagentInfo(name, json) {
   const agentId = name.replace(/^agent-/, '').replace(/\.meta\.json$/, '');
-  const meta = parse(json);
+  const meta = parseLine(json);
   const fields = isRecord(meta) ? meta : {};
   return { agentId, toolUseId: text(fields.toolUseId), agentType: text(fields.agentType), description: text(fields.description) };
 }
@@ -759,14 +710,13 @@ async function exists(path) {
  * Folder and branch are the last recorded ones: the session may have been moved with /cd; the folder it started in —
  * its project's, where Claude Code finds the project's skills and commands — the first.
  * A session is an SDK one when every record that names how Claude Code was started names the SDK.
- * @param {readonly string[]} lines — JSONL lines (start and end of the file)
+ * @param {readonly unknown[]} records The records of its transcript's start and end.
  * @returns {SessionSummary}
  */
-export function summarizeSession(lines) {
+export function summarizeSession(records) {
   /** @type {{ custom: string | undefined, ai: string | undefined, prompt: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, sdk: boolean, interactive: boolean, lastActivity: number | undefined, side: string | undefined }} */
   const seen = { custom: undefined, ai: undefined, prompt: undefined, cwd: undefined, startedIn: undefined, branch: undefined, sdk: false, interactive: false, lastActivity: undefined, side: undefined };
-  for (const line of lines) {
-    const raw = parse(line);
+  for (const raw of records) {
     if (!isRecord(raw)) continue;
     seen.cwd = text(raw.cwd) ?? seen.cwd;
     if (seen.startedIn === undefined) seen.startedIn = seen.cwd;
@@ -785,16 +735,4 @@ export function summarizeSession(lines) {
     }
   }
   return { title: seen.custom ?? seen.ai ?? seen.prompt, cwd: seen.cwd, startedIn: seen.startedIn, branch: seen.branch, kind: seen.sdk && !seen.interactive ? 'sdk' : 'interactive', lastActivity: seen.lastActivity, ...(seen.side === undefined ? {} : { side: seen.side }) };
-}
-
-/**
- * @param {string} line
- * @returns {unknown}
- */
-function parse(line) {
-  try {
-    return JSON.parse(line);
-  } catch {
-    return undefined; // a line Claude Code is still writing, or a cut-off start when reading the tail
-  }
 }

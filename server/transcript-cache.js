@@ -1,16 +1,15 @@
 // @ts-check
 // Transcripts already read and slimmed for the page. A session opened again — on returning to it, by a second page,
 // after a reconnect — is not read and parsed from the start once more: only the lines appended since are. A long
-// session is tens of megabytes of JSON, a second or two of work every time otherwise. A Codex session's file is read as
-// Claude Code's records (codex.js), in turn, from where its reading stopped — an Antigravity CLI conversation's as well
-// (agy.js); a Codex session that went on in more files is read as them in turn (joined.js).
+// session is tens of megabytes of JSON, a second or two of work every time otherwise. Another agent's transcript is read
+// as Claude Code's records (formats.js), in turn, from where its reading stopped; a Codex session that went on in more
+// files, as them in turn (joined.js).
 import { linkOf } from './branch.js';
-import { createAgyReading } from './agy.js';
-import { createCodexReading } from './codex.js';
+import { formats } from './formats.js';
 import { openJoined } from './joined.js';
 import { liteEntry } from './lite.js';
 import { slimEntry } from './slim.js';
-import { splitLines } from './tail.js';
+import { parseLine, splitLines } from './tail.js';
 import { createTaskTracker } from './tasks.js';
 
 const chunkBytes = 4 * 1024 * 1024;
@@ -25,13 +24,23 @@ const seenBytes = 64;
  * @typedef {ReturnType<typeof createTaskTracker>} TaskTracker
  * @typedef {import('../public/model/session-status.js').SessionStatus} SessionStatus
  * @typedef {{ entries: readonly CachedEntry[], generation: number, tasks: TaskTracker, status: SessionStatus | undefined }} Transcript
- * @typedef {{ translate: (raw: unknown) => readonly unknown[], status?: () => SessionStatus | undefined }} Translation — another agent's records read as Claude Code's, in
- *   turn
- * @typedef {{ generation: number, offset: number, carry: Buffer, seen: Buffer, entries: CachedEntry[], calls: Map<string, import('./lite.js').Call>, tasks: TaskTracker, translation: Translation | undefined, layout: string | undefined, queue: Promise<unknown>, pending: Promise<Transcript> | undefined }} FileState — calls: tool calls read whose results have not come yet;
- *   tasks: the work the session started in the background, followed as its entries are read; seen: the last bytes
- *   read, up to offset — a file that no longer holds them there was rewritten; translation: the reading of a
- *   Codex session's file, or an Antigravity CLI conversation's, as Claude Code's — none for Claude Code's; layout: the files the transcript was read from, each to where — none
- *   before the first reading
+ * @typedef {{
+ *   generation: number,
+ *   offset: number,
+ *   carry: Buffer,
+ *   seen: Buffer,
+ *   entries: CachedEntry[],
+ *   calls: Map<string, import('./lite.js').Call>,
+ *   tasks: TaskTracker,
+ *   reading: import('./formats.js').Reading,
+ *   layout: string | undefined,
+ *   queue: Promise<unknown>,
+ *   pending: Promise<Transcript> | undefined,
+ * }} FileState — carry: the start of a line read, still without its end; seen: the last bytes read, up to offset — a file
+ *   that no longer holds them there was rewritten; calls: tool calls read whose results have not come yet; tasks: the work
+ *   the session started in the background, followed as its entries are read; reading: of the file's records as Claude
+ *   Code's, where it stopped; layout: the files the transcript was read from, each to where — none before the first
+ *   reading
  * @typedef {(path: string) => Promise<readonly import('./joined.js').Part[]>} PartsOf
  */
 
@@ -65,21 +74,11 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
    */
   const stateOf = (key, path) => {
     const known = files.get(key);
-    const state = known ?? { generation: ++generations, offset: 0, carry: Buffer.alloc(0), seen: Buffer.alloc(0), entries: [], calls: new Map(), tasks: createTaskTracker(), translation: translationOf(path), layout: undefined, queue: Promise.resolve(), pending: undefined };
+    const state = known ?? { generation: ++generations, offset: 0, carry: Buffer.alloc(0), seen: Buffer.alloc(0), entries: [], calls: new Map(), tasks: createTaskTracker(), reading: formats[agentOf(path)].reading(), layout: undefined, queue: Promise.resolve(), pending: undefined };
     files.delete(key);
     files.set(key, state);
     if (known === undefined) trim();
     return state;
-  };
-
-  /**
-   * @param {string} path
-   * @returns {Translation | undefined}
-   */
-  const translationOf = (path) => {
-    const agent = agentOf(path);
-    if (agent === 'codex') return createCodexReading();
-    return agent === 'agy' ? createAgyReading() : undefined;
   };
 
   return {
@@ -97,7 +96,7 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
       if (state.pending !== undefined) return state.pending;
       const update = state.queue.then(async () => {
         state.pending = undefined;
-        return catchUp(await partsOf(path), state, scope, () => ++generations, () => translationOf(path));
+        return catchUp(await partsOf(path), state, scope, () => ++generations, formats[agentOf(path)].reading);
       });
       state.pending = update;
       state.queue = update.catch(() => undefined);
@@ -132,7 +131,7 @@ export function createTranscriptCache({ maxFiles, agentOf = () => 'claude', part
  * @param {FileState} state
  * @param {Scope} scope
  * @param {() => number} renew — a generation no file had before
- * @param {() => FileState['translation']} reread — another agent's file's reading from its start, none for Claude Code's
+ * @param {() => FileState['reading']} reread — a reading of its records from the start
  * @returns {Promise<Transcript>}
  */
 async function catchUp(parts, state, scope, renew, reread) {
@@ -150,7 +149,7 @@ async function catchUp(parts, state, scope, renew, reread) {
  * @param {FileState} state
  * @param {Scope} scope
  * @param {() => number} renew
- * @param {() => FileState['translation']} reread
+ * @param {() => FileState['reading']} reread
  * @returns {Promise<Transcript>}
  */
 async function readOn(joined, layout, state, scope, renew, reread) {
@@ -166,18 +165,18 @@ async function readOn(joined, layout, state, scope, renew, reread) {
     state.entries = [];
     state.calls = new Map();
     state.tasks = createTaskTracker();
-    state.translation = reread();
+    state.reading = reread();
   }
   state.layout = layout;
   if (size > state.offset) {
-    const read = await readEntries(joined, state.offset, size, state.carry, { scope, calls: state.calls, tasks: state.tasks, translation: state.translation });
+    const read = await readEntries(joined, state.offset, size, state.carry, { scope, calls: state.calls, tasks: state.tasks, reading: state.reading });
     state.offset = read.offset;
     state.carry = read.carry;
     state.seen = await endOf(joined, read.offset);
     // one by one: spread into one call, the entries of a very long transcript overflow the stack
     for (const entry of read.entries) state.entries.push(entry);
   }
-  return { entries: state.entries, generation: state.generation, tasks: state.tasks, status: state.translation?.status?.() };
+  return { entries: state.entries, generation: state.generation, tasks: state.tasks, status: state.reading.status?.() };
 }
 
 /**
@@ -198,10 +197,10 @@ async function endOf(joined, offset) {
  * @param {number} from
  * @param {number} to
  * @param {Buffer} carry — the start of a line read before, still without its end
- * @param {{ scope: Scope, calls: Map<string, import('./lite.js').Call>, tasks: TaskTracker, translation: FileState['translation'] }} reading
+ * @param {{ scope: Scope } & Pick<FileState, 'calls' | 'tasks' | 'reading'>} as
  * @returns {Promise<{ offset: number, carry: Buffer, entries: CachedEntry[] }>}
  */
-async function readEntries(joined, from, to, carry, { scope, calls, tasks, translation }) {
+async function readEntries(joined, from, to, carry, { scope, calls, tasks, reading }) {
   let offset = from;
   let rest = carry;
   /** @type {CachedEntry[]} */
@@ -220,7 +219,7 @@ async function readEntries(joined, from, to, carry, { scope, calls, tasks, trans
       const at = linesStart + line.start;
       // a line of Codex is none or one of Claude Code's records, all found again from the line — of agy, the model's
       // response and the turn's end after it
-      for (const raw of translation === undefined ? [parsed] : translation.translate(parsed)) {
+      for (const raw of reading.translate(parsed)) {
         tasks.note(raw);
         const slim = slimEntry(raw, scope, at);
         entries.push({ slim: slim === undefined ? undefined : liteEntry(slim, { at, calls }), link: linkOf(raw), at });
@@ -228,16 +227,4 @@ async function readEntries(joined, from, to, carry, { scope, calls, tasks, trans
     }
   }
   return { offset, carry: rest, entries };
-}
-
-/**
- * @param {string} line
- * @returns {unknown}
- */
-function parseLine(line) {
-  try {
-    return JSON.parse(line);
-  } catch {
-    return undefined; // a corrupt line — skip it, the rest of the feed matters more
-  }
 }

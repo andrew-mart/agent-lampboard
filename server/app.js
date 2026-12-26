@@ -34,11 +34,11 @@ import { isRecord, text } from '../public/model/narrow.js';
 import { latestPrompt, takenBackPrompt, unansweredPrompt } from './branch.js';
 import { fileBlame, fileCommit } from './blame.js';
 import { branchChanges, branchFileDiff } from './branch-changes.js';
-import { agyRecordAt, createAgyReading } from './agy.js';
+import { agyRecordAt } from './agy.js';
 import { createSubagentWatch, withSubagentsAtWork } from './subagent-turns.js';
 import { createCutWatch } from './prompt-cuts.js';
 import { agyRequestOf } from './agy.js';
-import { createCodexReading } from './codex.js';
+import { formats } from './formats.js';
 import { readCodexUsage } from './codex-usage.js';
 import { openJoined } from './joined.js';
 import { parseSteps } from '../public/model/dialog.js';
@@ -1479,10 +1479,7 @@ async function transcriptRecords(deps, sessionId) {
   } finally {
     await joined.close();
   }
-  // a Codex session's, or an Antigravity CLI conversation's, as Claude Code's records
-  const agent = deps.index.agentOf(path);
-  if (agent === 'claude') return raw;
-  const reading = agent === 'codex' ? createCodexReading() : createAgyReading();
+  const reading = formats[deps.index.agentOf(path)].reading();
   return raw.flatMap((record) => reading.translate(record));
 }
 
@@ -1946,10 +1943,8 @@ async function sendEntry(deps, url, id, response) {
   const parts = path === undefined ? undefined : agentId === null ? await deps.index.partsOf(path) : [{ path, end: undefined }];
   const line = parts === undefined ? undefined : await readLineAt(parts, lineStart);
   const parsed = line === undefined ? undefined : parseLine(line);
-  // a Codex session's line read alone is the record it was read as in turn; an agy conversation's, read from the start —
-  // a tool's output there names no call
-  const agent = path === undefined ? undefined : deps.index.agentOf(path);
-  const raw = path !== undefined && agent === 'agy' ? agyRecordAt(await readFile(path), lineStart) : parsed !== undefined && agent === 'codex' ? createCodexReading().translate(parsed)[0] : parsed;
+  const format = path === undefined ? undefined : formats[deps.index.agentOf(path)];
+  const raw = path !== undefined && format?.lineStandsAlone === false ? agyRecordAt(await readFile(path), lineStart) : format?.reading().translate(parsed)[0];
   const entry = raw === undefined ? undefined : slimEntry(raw, agentId === null ? 'main' : 'subagent', lineStart);
   if (entry === undefined) {
     response.writeHead(404).end('Not found');

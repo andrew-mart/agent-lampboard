@@ -1,11 +1,25 @@
 // @ts-check
-// Reading the rest of a JSONL file that Claude Code keeps appending lines to, and one line of it again.
+// Reading a JSONL file that an agent keeps appending lines to: its rest, its end, one line of it again.
 import { open } from 'node:fs/promises';
 import { openJoined } from './joined.js';
 
 const readBytes = 1024 * 1024;
 /** A transcript line longer than this is not an entry the stream could have sent. */
 const maxLineBytes = 64 * 1024 * 1024;
+
+/**
+ * Parses a line of a transcript.
+ * @param {string} line
+ * @returns {unknown} Nothing for a line that is not JSON: it is cut, still being written, or corrupt. The rest of the
+ *   transcript matters more than one such line.
+ */
+export function parseLine(line) {
+  try {
+    return JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Splits only on the line-feed byte: it never occurs inside multi-byte UTF-8 characters,
@@ -61,18 +75,19 @@ export async function readLineAt(parts, lineStart) {
 }
 
 /**
+ * The lines in a file's last bytes: the first may be cut by the reading, the last still being written.
  * @param {string} path
  * @param {number} tailBytes
- * @returns {Promise<string>}
+ * @returns {Promise<string[]>}
  */
-export async function readTail(path, tailBytes) {
+export async function readLastLines(path, tailBytes) {
   const handle = await open(path, 'r');
   try {
     const { size } = await handle.stat();
     const length = Math.min(size, tailBytes);
     const buffer = Buffer.alloc(length);
     await handle.read(buffer, 0, length, size - length);
-    return buffer.toString('utf8');
+    return buffer.toString('utf8').split('\n');
   } finally {
     await handle.close();
   }

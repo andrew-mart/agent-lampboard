@@ -2,7 +2,7 @@
 // Codex's usage of the account — its 5-hour window and its week, how much of each is used and when it resets — as
 // Codex itself tells it: every token count it writes into a transcript carries its rate limits. The latest one, in the
 // session Codex worked in last, is the freshest reading.
-import { readTail } from './tail.js';
+import { parseLine, readLastLines } from './tail.js';
 import { isRecord } from '../public/model/narrow.js';
 
 /** A token count is written after every turn: the tail of a transcript holds the latest one. */
@@ -20,19 +20,19 @@ export async function readCodexUsage(index) {
   const path = latest === undefined ? undefined : await index.find(latest.id);
   // a session that went on in another file goes on in its last one
   const last = path === undefined ? undefined : (await index.partsOf(path)).at(-1)?.path;
-  return last === undefined ? undefined : usageOfRollout(await readTail(last, tailBytes));
+  return last === undefined ? undefined : usageOfRollout(await readLastLines(last, tailBytes));
 }
 
 /**
  * The windows the latest token count of a transcript tells: each by its length — a primary and a secondary one, either
  * of them the week; a line still being written is passed over.
- * @param {string} text — a Codex transcript, or its tail
+ * @param {readonly string[]} lines — of a Codex transcript, or of its end
  * @returns {import('../public/model/usage.js').Usage | undefined}
  */
-export function usageOfRollout(text) {
-  for (const line of text.split('\n').reverse()) {
+export function usageOfRollout(lines) {
+  for (const line of lines.toReversed()) {
     if (!line.includes('"rate_limits"')) continue;
-    const record = parsed(line);
+    const record = parseLine(line);
     const payload = isRecord(record) && isRecord(record.payload) ? record.payload : undefined;
     const limits = payload !== undefined && isRecord(payload.rate_limits) ? payload.rate_limits : undefined;
     const readAt = isRecord(record) && typeof record.timestamp === 'string' ? Date.parse(record.timestamp) : Number.NaN;
@@ -53,16 +53,4 @@ export function usageOfRollout(text) {
 function windowOf(json) {
   if (!isRecord(json) || typeof json.used_percent !== 'number' || typeof json.window_minutes !== 'number') return undefined;
   return { minutes: json.window_minutes, usage: { percent: json.used_percent, resetsAt: typeof json.resets_at === 'number' ? json.resets_at * 1000 : undefined } };
-}
-
-/**
- * @param {string} line
- * @returns {unknown}
- */
-function parsed(line) {
-  try {
-    return JSON.parse(line);
-  } catch {
-    return undefined; // a line cut by the tail, or still being written
-  }
 }
