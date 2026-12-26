@@ -25,8 +25,8 @@ export const unsavedEvent = 'viewer:unsaved';
  * @property {(answer: unknown) => Value} parse — what the viewer answered, read; undefined, nothing answered yet: as when
  *   nothing is kept
  * @property {(value: Value, change: Change) => Value} [apply] - a change made on what shows; without it a change shows once
- *   the viewer has made it, and one not answered is not told again: its reader has seen nothing come of it, and may have
- *   gone on
+ *   the viewer has made it, and one not answered is told once more and then given up: its reader has seen nothing come of
+ *   it, and may have gone on
  * @property {(earlier: Change, later: Change) => Change | undefined} [join] - two changes that wait one behind the other told
  *   as one; undefined: each by itself, as they all are without it
  * @property {(change: Change) => object} [body] - what the viewer is told of a change, beside the session: { change } unless
@@ -242,6 +242,11 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     asking = [];
   };
 
+  /** The viewer's answer to a change. @param {Waiting<Change>} one */
+  const answerTo = async ({ change, id }) => {
+    const answer = await tell(change, id);
+    return answer === undefined && apply === undefined ? tell(change, id) : answer;
+  };
   const retry = createRetry(() => void tellFirst());
   let isTelling = false;
   /** The first change that waits told, and those after it in their turn. */
@@ -251,7 +256,7 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     isTelling = true;
     turns += 1;
     const turn = turns;
-    const answer = await tell(first.change, first.id);
+    const answer = await answerTo(first);
     isTelling = false;
     const error = refusalIn(answer);
     if (error === 'no-answer' && apply !== undefined) {

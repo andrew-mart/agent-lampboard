@@ -85,17 +85,22 @@ test('Notes and pins of the desk before, told late, do not come back once anothe
   assert.deepEqual([taken, desk(page)], [theOther, theOther]);
 });
 
-test('Another desk taken up, the answer lost under way, stands over its own notes and files', async (t) => {
-  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
-  page.viewer.hold('POST /api/desk');
+for (const { how, times, said } of [
+  { how: 'the answer lost under way', times: 1, said: [] },
+  { how: 'no answer coming, told again or not', times: 2, said: ['The viewer did not answer.'] },
+]) {
+  test(`Another desk taken up, ${how}, stands over its own notes and files`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+    page.viewer.hold('POST /api/desk', { times });
 
-  await page.press('Release');
-  await page.press('/home/ann/.desks/Ideas.json');
-  await page.passes(21_000);
+    await page.press('Release');
+    await page.press('/home/ann/.desks/Ideas.json');
+    await page.passes(42_000);
 
-  assert.deepEqual(page.texts('.desk-told'), ['The viewer did not answer.']);
-  assert.deepEqual(desk(page), { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] });
-});
+    assert.deepEqual(page.texts('.desk-told'), said);
+    assert.deepEqual(desk(page), { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] });
+  });
+}
 
 test('Notes and pins read before a change, told late, do not undo it', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });

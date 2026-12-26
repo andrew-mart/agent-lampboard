@@ -337,6 +337,27 @@ test('A change the page cannot make by itself shows once the viewer has made it'
   assert.deepEqual([meanwhile, store.now()], [['B', 'A'], ['A', 'B']]);
 });
 
+// Its reader has seen nothing come of it, and may have gone on: it is not to be made minutes later
+test('Such a change not answered is told once more, and then its maker is told that no answer came', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const { address, parse } = words;
+  const store = createViewerStore({ address, session: t.name, parse });
+  await viewer.next('GET /api/words').answer(['B', 'A']);
+
+  const [lost, late] = [store.change({ sort: 'by name' }), store.change({ sort: 'by date' })];
+  const first = viewer.next('POST /api/words');
+  await first.fail();
+  const again = viewer.next('POST /api/words');
+  await again.answer(['A', 'B']);
+  await viewer.next('POST /api/words').fail();
+  await viewer.next('POST /api/words').fail();
+
+  assert.deepEqual([again.body, again.changeId], [first.body, first.changeId]);
+  assert.deepEqual([await lost, await late], [{ ok: true }, { ok: false, error: 'no-answer' }]);
+  assert.deepEqual(viewer.waiting(), ['GET /api/words']);
+});
+
 test('What was changed on another device shows as the window is come back to, until the store is let go of', async (t) => {
   const { viewer, store, reading } = storeOpened(t);
   await reading().answer(['A']);
