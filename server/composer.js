@@ -109,30 +109,10 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf, co
   const asidesAnswered = new Map();
   /**
    * What the page does in a session's terminal goes one thing at a time: the keys of a prompt typed while a side
-   * panel or the /rewind menu is open would be the panel's or the menu's.
-   * @type {Map<string, Promise<unknown>>}
+   * panel or the /rewind menu is open would be the panel's or the menu's. By session, and by pane as well: two sessions may
+   * have one terminal between them, as a Codex thread and its side conversation do.
    */
-  const turns = new Map();
-  /** Incremented each time a viewer-driven turn starts for a session, so liveState detects turns overlapping a screen read. @type {Map<string, number>} */
-  const turnSeq = new Map();
-
-  /**
-   * The action once the session's terminal is done with the ones before it.
-   * @template T
-   * @param {string} sessionId
-   * @param {() => Promise<T>} action
-   * @returns {Promise<T>}
-   */
-  function inTurn(sessionId, action) {
-    turnSeq.set(sessionId, (turnSeq.get(sessionId) ?? 0) + 1);
-    const done = (turns.get(sessionId) ?? Promise.resolve()).then(action);
-    const settled = done.catch(() => undefined);
-    turns.set(sessionId, settled);
-    void settled.then(() => {
-      if (turns.get(sessionId) === settled) turns.delete(sessionId);
-    });
-    return done;
-  }
+  const turns = createTurns();
 
   /** Whether herdr is installed is cached briefly: the page asks about the session every few seconds. */
   /** @type {{ at: number, presence: Presence } | undefined} */
@@ -170,9 +150,11 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf, co
    * @returns {Promise<T | { ok: false, error: NoPane }>}
    */
   function drive(sessionId, command) {
-    return inTurn(sessionId, async () => {
+    return turns.take(sessionId, async () => {
       const where = await locate(sessionId);
-      return where.kind === 'live' ? command(where.session) : { ok: false, error: where.kind };
+      if (where.kind !== 'live') return { ok: false, error: where.kind };
+      const { session } = where;
+      return turns.take(session.pane, () => command(session));
     });
   }
 
@@ -190,14 +172,15 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf, co
       const where = await locate(sessionId);
       if (where.kind !== 'live') return 'status' in where ? { state: where.kind, status: where.status } : { state: where.kind };
       const { session } = where;
-      const drivingBefore = turns.has(sessionId);
-      const turnBefore = turnSeq.get(sessionId) ?? 0;
-      const look = await session.look();
+      const sessionDriven = turns.watch(sessionId);
+      const paneDriven = turns.watch(session.pane);
+      const seen = await session.look();
       // While the viewer itself drives the terminal (rewind, /btw, typing, answering), transient panels on screen
       // (such as agy's "Rewind Conversation") belong to that operation — never surface them as a dialog card.
-      const driving = drivingBefore || turns.has(sessionId) || (turnSeq.get(sessionId) ?? 0) !== turnBefore;
-      const { status, dialog, queued } = driving || look.openQuestion === undefined ? look : await inTurn(sessionId, look.openQuestion);
-      return { state: 'live', status, pane: session.pane, dialog: driving ? undefined : dialog, queued };
+      const driving = sessionDriven();
+      const { openQuestion } = seen;
+      const look = openQuestion === undefined || driving || paneDriven() ? seen : await turns.take(sessionId, () => turns.take(session.pane, openQuestion));
+      return { state: 'live', status: look.status, pane: session.pane, dialog: driving ? undefined : look.dialog, queued: look.queued };
     },
     /**
      * A prompt into the session: the text into its input box, and in with the key that sends it; an agent at work queues it.
@@ -310,6 +293,42 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf, co
      * @returns {Promise<RewindReply>}
      */
     rewind: (sessionId, request) => drive(sessionId, (session) => session.rewind(request)),
+  };
+}
+
+/** One turn at a time at each place, whatever a place is named by. */
+function createTurns() {
+  /** The latest turn taken at a place, until it is over. @type {Map<string, Promise<unknown>>} */
+  const latest = new Map();
+  /** How many turns were taken at a place. @type {Map<string, number>} */
+  const taken = new Map();
+  return {
+    /**
+     * The action, once the turns taken at the place before it are over.
+     * @template T
+     * @param {string} place
+     * @param {() => Promise<T>} action
+     * @returns {Promise<T>}
+     */
+    take(place, action) {
+      taken.set(place, (taken.get(place) ?? 0) + 1);
+      const done = (latest.get(place) ?? Promise.resolve()).then(action);
+      const over = done.catch(() => undefined);
+      latest.set(place, over);
+      void over.then(() => {
+        if (latest.get(place) === over) latest.delete(place);
+      });
+      return done;
+    },
+    /**
+     * @param {string} place
+     * @returns {() => boolean} — whether a turn has been under way at the place at any moment since
+     */
+    watch(place) {
+      const underWay = latest.has(place);
+      const before = taken.get(place) ?? 0;
+      return () => underWay || (taken.get(place) ?? 0) !== before;
+    },
   };
 }
 

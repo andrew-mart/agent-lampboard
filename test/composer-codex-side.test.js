@@ -129,6 +129,21 @@ test('send_Should_SendIntoThreadOrSideConversation_MovingTheKeysToItsBoxFirst', 
   );
 });
 
+// The thread and its side conversation have one terminal between them: what the page sends both at once goes in one prompt
+// after the other, each into its own box — not both into the box the keys go to at the moment
+test('Prompts sent at once to a thread and to its side conversation go in one after the other', async () => {
+  const terminal = splitCodex({ focus: 'main', toggle: 'keys' });
+  const composer = composerOf(terminal, 'keys');
+
+  const outcomes = await Promise.all([composer.send(thread, 'Which month do tomatoes ripen?'), composer.send(side, 'And an unripe one?')]);
+
+  assert.deepEqual({ outcomes, sent: terminal.sent, left: terminal.boxes }, {
+    outcomes: [{ ok: true, pane: 'w4:p1' }, { ok: true, pane: 'w4:p1' }],
+    sent: { main: ['Which month do tomatoes ripen?'], side: ['And an unripe one?'] },
+    left: { main: '', side: '' },
+  });
+});
+
 // On Windows the key herdr names does not reach Codex: Ctrl+/ goes as Windows Terminal hands it on, win32-input-mode
 test('send_Should_MoveCodexsKeysByWin32InputRecords_OnWindows', async () => {
   const terminal = splitCodex({ focus: 'main', toggle: 'win32' });
