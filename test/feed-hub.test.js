@@ -318,11 +318,40 @@ test('returning to a closed stream resumes immediately even after a short absenc
   assert.equal(page.sources.length, 2);
 });
 
+for (const { how, pings, streams } of [
+  { how: 'went dead unnoticed is opened anew once nothing more comes over it', pings: 0, streams: [1, 2] },
+  { how: 'is alive is kept', pings: 1, streams: [1, 1] },
+]) {
+  test(`A page back in sight after a moment, a stream that ${how}`, (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let now = 0;
+    const page = hubOf({ now: () => now });
+    page.feed('a', { session: 's1' });
+    page.sources[0]?.emit('open');
+    /** @param {number} seconds */
+    const passes = (seconds) => {
+      now += seconds * 1000;
+      t.mock.timers.tick(seconds * 1000);
+    };
+    passes(10);
+    page.hide();
+    page.backInSight();
+
+    passes(14);
+    for (let ping = 0; ping < pings; ping += 1) page.sources[0]?.emit('ping');
+    const soon = page.sources.length;
+    passes(2);
+
+    assert.deepEqual([soon, page.sources.length], streams);
+  });
+}
+
 // A page brought back into sight — a phone's app put away a while — whose stream has heard nothing for longer than the
 // viewer's pings come apart opens it anew at once, every feed told it was lost and asked for again: the browser may not
 // notice a stream gone while the app was away, and the feeds would stand still meanwhile. One that heard a ping lately
 // keeps its stream
-test('feedHub_Should_OpenStreamAnew_WhenBackInSight_AfterHearingNothingAWhile', async () => {
+test('feedHub_Should_OpenStreamAnew_WhenBackInSight_AfterHearingNothingAWhile', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let now = 0;
   const page = hubOf({ now: () => now });
   page.feed('a', { session: 's1' });

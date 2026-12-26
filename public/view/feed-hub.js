@@ -69,6 +69,10 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
   };
   /** When the stream last told anything, a ping too. */
   let heardAt = now();
+  const isSilent = () => now() - heardAt > silentMs;
+  /** The stream looked at once more, the page back in sight (resume). */
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let lookingAgain;
   /** Those told what changed of what the page shows (server/changes.js). */
   /** @type {((topics: readonly string[] | 'all', observed?: string) => void)[]} */
   const changeListeners = [];
@@ -182,11 +186,19 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
     for (const name of feeds.keys()) tell(name, 'error', null);
   };
   const resume = () => {
+    clearTimeout(lookingAgain);
     if (source === undefined || !needed()) return;
     const stalled = foreground !== undefined && interrupted && source.readyState !== open;
-    if (source.readyState === closed || now() - heardAt > silentMs || stalled) return reconnect();
+    if (source.readyState === closed || isSilent() || stalled) return reconnect();
+    if (foreground === undefined) {
+      // gone unnoticed a moment ago, it says nothing more: looked at again once a ping is overdue
+      lookingAgain = setTimeout(() => {
+        if (isSilent()) reconnect();
+      }, heardAt + silentMs + 1 - now());
+      return;
+    }
     const feed = activeFeed();
-    if (foreground === undefined || feed === undefined || pending || source.readyState !== open) return;
+    if (feed === undefined || pending || source.readyState !== open) return;
     // Queued heartbeats can arrive after the phone wakes. Only a new echo confirms delivery.
     const check = String(++checks);
     pending = { feed, check, timer: setTimeout(reconnect, foreground.timeoutMs) };
@@ -196,6 +208,7 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
   };
   onBackInSight(resume, () => {
     interrupted = true;
+    clearTimeout(lookingAgain);
     cancelCheck();
   });
 
