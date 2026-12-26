@@ -23,6 +23,16 @@ test('agyInputBox_Should_ReadPromptBoxBetweenRules_NoneWhileDialogAsks', () => {
   );
 });
 
+// A question quoted in the prompt being typed, or in the conversation over the box, is not one agy asks: that stands in the
+// box's place, or under it
+test('A question quoted in the box or over it is not asked', () => {
+  const quoted = ['  Run command?', '  > Allow once', '    Deny', '', '    ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command'];
+  const inBox = screenOf([rule, '> Why did you ask me this?', ...quoted, rule, footer]);
+  const overBox = screenOf(['● It asked:', ...quoted, rule, '>', rule, footer]);
+
+  assert.deepEqual([inBox, overBox].map((screen) => [agyInputBox(screen)?.split('\n')[0], agyDialog(screen)]), [['Why did you ask me this?', undefined], ['', undefined]]);
+});
+
 // A message sent stays on agy's screen as it was typed — a rule, its line opened by ">" — and agy's own lines follow it:
 // it is no box, whatever rule comes under it; the box is where only the typed text is between two rules
 test('agyInputBox_Should_TakeNoSentMessageForTheBox', () => {

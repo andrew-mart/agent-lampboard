@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runningRecords, startedSessions } from '../server/registry.js';
+import { latestRecords, runningRecords, startedSessions } from '../server/registry.js';
 
 // Claude Code takes its record away when it ends; one ended with the computer, or killed, leaves it behind. A record
 // counts while its process runs, and only if it started since the computer did: before that, its number may have gone
@@ -31,4 +31,13 @@ test('startedSessions_Should_GiveInteractiveSessionsOpen_InTheirFolders', () => 
     { id: 'e4f79213-dcd2-4c6e-a3dc-084adb4e8756', cwd: '/home/ann/notes', startedAt: 1792412768319, agent: 'claude' },
     { id: '5f0c2b7e-1111-4222-8333-944455556666', cwd: '/home/ann/shop', startedAt: 1792412799000, agent: 'claude' },
   ]);
+});
+
+// A session Claude Code moved to the background may be resumed elsewhere: its record is the one of the process that shows it,
+// though the other one writes its own on
+test('latestRecords_Should_TellTheProcessThatShowsTheSession_NotTheOneThatMovedItToTheBackground', () => {
+  const session = { sessionId: 'e4f79213-dcd2-4c6e-a3dc-084adb4e8756', kind: 'interactive', status: 'idle' };
+  const [parked, resumed] = [{ ...session, pid: 1001, updatedAt: 30, parkedJobId: '7e46db4b' }, { ...session, pid: 1002, updatedAt: 20 }];
+
+  assert.deepEqual([[parked, resumed], [resumed, parked]].map((records) => latestRecords(records).get(session.sessionId)?.pid), [1002, 1002]);
 });

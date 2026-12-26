@@ -14,3 +14,42 @@ export function createTurns() {
     return done;
   };
 }
+
+/** Such a queue for each place, whatever a place is named by. */
+export function createTurnsByPlace() {
+  /** The queues with work in them, and how much. @type {Map<string, { inTurn: ReturnType<typeof createTurns>, left: number }>} */
+  const queues = new Map();
+  /** How much work was asked for at a place, ever. @type {Map<string, number>} */
+  const asked = new Map();
+  /** @param {string} place */
+  const askedAt = (place) => asked.get(place) ?? 0;
+  return {
+    /**
+     * @template Done
+     * @param {string} place
+     * @param {() => Promise<Done>} work
+     * @returns {Promise<Done>}
+     */
+    async take(place, work) {
+      asked.set(place, askedAt(place) + 1);
+      const queue = queues.get(place) ?? { inTurn: createTurns(), left: 0 };
+      queues.set(place, queue);
+      queue.left++;
+      try {
+        return await queue.inTurn(work);
+      } finally {
+        queue.left--;
+        if (queue.left === 0) queues.delete(place);
+      }
+    },
+    /**
+     * @param {string} place
+     * @returns {() => boolean} — whether work has been under way there at any moment since
+     */
+    watch(place) {
+      const underWay = queues.has(place);
+      const before = askedAt(place);
+      return () => underWay || askedAt(place) !== before;
+    },
+  };
+}

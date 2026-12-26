@@ -18,10 +18,9 @@ const fresh = (/** @type {string} */ named) => ['', '› Ask Codex to do anythin
 function screenStatus({ inPane = true, screen = { text: fresh('GPT-6-Astra xhigh') }, clock = { ms: 1000 } } = {}) {
   const reads = { screens: 0 };
   const statusOf = createCodexScreenStatus({
-    place: async () => (inPane ? { found: 'pane', pane: 'w1:p1', working: false } : { found: 'elsewhere' }),
     screenOf: async () => {
       reads.screens++;
-      return screen.text;
+      return inPane ? screen.text : undefined;
     },
     models: async () => models,
     now: () => clock.ms,
@@ -56,7 +55,6 @@ test('Concurrent pages share one Codex footer read per session and see a new mod
 test('A failed shared footer read is retried on the next request', async () => {
   let attempts = 0;
   const statusOf = createCodexScreenStatus({
-    place: async () => ({ found: 'pane', pane: 'w1:p1', working: false }),
     screenOf: async () => {
       if (++attempts === 1) throw new Error('Test pane unavailable');
       return fresh('GPT-6-Astra high');
@@ -72,10 +70,9 @@ test('A failed shared footer read is retried on the next request', async () => {
   assert.equal(attempts, 2);
 });
 
-test('codexScreenStatus_Should_NeverReadOutsideAPane', async () => {
+test('codexScreenStatus_Should_TellNothingOfSessionInNoPane', async () => {
   const outside = screenStatus({ inPane: false });
   assert.equal(await outside.statusOf('a1b2c3d4-0000-7000-8000-000000000002'), undefined);
-  assert.equal(outside.reads.screens, 0);
 });
 
 // The session's feed asks for its status every few hundred ms: the screen is read again only so often, and a reading

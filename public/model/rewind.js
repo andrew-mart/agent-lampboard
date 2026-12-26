@@ -11,7 +11,8 @@ import { isRecord, text } from './narrow.js';
 const refusals = {
   busy: 'Claude is working — press Stop or wait, then rewind.',
   offline: 'The session is not running — rewind in its terminal after resuming it.',
-  'outside-herdr': 'The session is not running in herdr — rewind in its terminal.',
+  'outside-herdr': 'The session is in front of no herdr terminal — rewind in its own.',
+  parked: 'Claude Code moved this session to the background, and its terminal may show another one — rewind there.',
   'no-herdr': 'Could not reach herdr — rewind in the terminal.',
   'herdr-missing': 'herdr is not installed — rewind in the terminal.',
   'no-code-changes': 'This message has no code changes to restore.',

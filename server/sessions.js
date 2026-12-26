@@ -24,7 +24,7 @@ import { lookBack, parseLine, readLineAt, tailsOf } from './tail.js';
  * @typedef {{ title: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, kind: SessionKind, lastActivity: number | undefined, side?: string }} SessionSummary
  *   side — of a side conversation (Codex's /btw): the thread it forks
  * activeAt — the last prompt or answer; the file's time while that is not known yet
- * @typedef {'claude' | 'codex' | 'agy'} Agent — whose session it is: Claude Code's, Codex's, or Antigravity CLI's
+ * @typedef {import('../public/model/composer.js').Agent} Agent — whose session it is
  * @typedef {{ id: string, project: string, agent: Agent, title: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, kind: SessionKind, modifiedAt: number, size: number, activeAt: number, side?: string }} SessionInfo
  * @typedef {{ agentId: string, toolUseId: string | undefined, agentType: string | undefined, description: string | undefined }} SubagentInfo
  * @typedef {{ path: string, project: string, agent: Agent, id: string, modifiedAt: number, size: number }} SessionFile

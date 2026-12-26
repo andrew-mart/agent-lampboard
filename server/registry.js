@@ -17,6 +17,8 @@ import { isRecord, text } from '../public/model/narrow.js';
  * @property {string | undefined} cwd The session's folder.
  * @property {string} status
  * @property {number} updatedAt
+ * @property {boolean} isParked Claude Code moved it to the background, where it goes on under another id. The process's
+ *   terminal shows the agents view then, or whatever session was opened from it (2.1.358, by ← in its empty box).
  */
 
 /**
@@ -51,7 +53,8 @@ export async function readSessionRecords(dir) {
 }
 
 /**
- * The latest record of each interactive session: a session may have been reopened in another process.
+ * The latest record of each interactive session: a session may have been reopened in another process. One moved to the
+ * background gives way to any that is not.
  * @param {readonly unknown[]} records — contents of ~/.claude/sessions/<pid>.json
  * @returns {Map<string, LiveRecord>} — by session id
  */
@@ -62,7 +65,7 @@ export function latestRecords(records) {
     const record = parseRecord(raw);
     if (record === undefined) continue;
     const known = latest.get(record.sessionId);
-    if (known === undefined || record.updatedAt > known.updatedAt) latest.set(record.sessionId, record);
+    if (known === undefined || (known.isParked === record.isParked ? record.updatedAt > known.updatedAt : known.isParked)) latest.set(record.sessionId, record);
   }
   return latest;
 }
@@ -88,7 +91,7 @@ function parseRecord(raw) {
   const updatedAt = typeof raw.updatedAt === 'number' ? raw.updatedAt : 0;
   const startedAt = typeof raw.startedAt === 'number' ? raw.startedAt : undefined;
   const openSince = typeof raw.sessionSince === 'number' ? raw.sessionSince : startedAt;
-  return sessionId === undefined || status === undefined ? undefined : { pid: raw.pid, startedAt, sessionId, openSince, cwd: text(raw.cwd), status, updatedAt };
+  return sessionId === undefined || status === undefined ? undefined : { pid: raw.pid, startedAt, sessionId, openSince, cwd: text(raw.cwd), status, updatedAt, isParked: typeof raw.parkedJobId === 'string' };
 }
 
 /**

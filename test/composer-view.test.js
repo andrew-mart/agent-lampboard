@@ -35,7 +35,7 @@ test('composerState_Should_HideInputWhenHerdrIsNotInstalled', () => {
 
 test('composerState_Should_ExplainWhyInputIsUnavailable', () => {
   /** @type {readonly import('../public/model/composer.js').LiveState[]} */
-  const states = [{ state: 'offline' }, { state: 'outside-herdr', status: 'idle' }, { state: 'no-herdr', status: 'idle' }];
+  const states = [{ state: 'offline' }, { state: 'outside-herdr', status: 'idle' }, { state: 'parked', status: 'idle' }, { state: 'no-herdr', status: 'idle' }];
 
   assert.deepEqual(
     states.map((live) => {
@@ -45,7 +45,8 @@ test('composerState_Should_ExplainWhyInputIsUnavailable', () => {
     [
       // the card in the box's place opens it where it ran: the hint tells the other way
       [false, `Or in a herdr pane: claude --resume ${sessionId}`],
-      [false, 'The session is not running in herdr — its terminal cannot receive text.'],
+      [false, 'The session is in front of no herdr terminal — it runs outside herdr, or is suspended behind a shell there: it cannot receive text.'],
+      [false, 'Claude Code moved this session to the background, as ← in its empty box does, and goes on with it there as a session of its own. Its terminal may show that one or any other: go on there.'],
       [false, 'Could not reach herdr. Start the viewer from a herdr pane.'],
     ],
   );
@@ -104,6 +105,7 @@ test('parseLiveState_Should_AcceptOnlyKnownServerReplies', () => {
   assert.deepEqual(parseLiveState({ state: 'offline' }), { state: 'offline' });
   assert.deepEqual(parseLiveState({ state: 'herdr-missing' }), { state: 'herdr-missing' });
   assert.deepEqual(parseLiveState({ state: 'no-herdr', status: 'busy' }), { state: 'no-herdr', status: 'busy' });
+  assert.deepEqual(parseLiveState({ state: 'parked', status: 'idle' }), { state: 'parked', status: 'idle' });
   assert.equal(parseLiveState({ state: 'live', status: 'idle' }), undefined);
   assert.equal(parseLiveState('Forbidden host'), undefined);
 });
@@ -111,6 +113,7 @@ test('parseLiveState_Should_AcceptOnlyKnownServerReplies', () => {
 test('parseOutcome_Should_AcceptOnlyKnownServerReplies', () => {
   assert.deepEqual(parseOutcome({ ok: true, pane: 'w3D:p1' }), { ok: true, pane: 'w3D:p1' });
   assert.deepEqual(parseOutcome({ ok: false, error: 'offline' }), { ok: false, error: 'offline' });
+  assert.deepEqual(parseOutcome({ ok: false, error: 'parked' }), { ok: false, error: 'parked' });
   assert.equal(parseOutcome({ ok: false, error: 'unknown' }), undefined);
 });
 

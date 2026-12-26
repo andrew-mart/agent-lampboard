@@ -214,16 +214,19 @@ test('A pending Codex text question replaces the prompt even when an earlier pro
   });
 });
 
-test('Codex reads the choices of an indented async question above the navigation shortcuts', () => {
-  const screen = ['› Old prompt', '', '• Queued follow-up inputs', '', '  1 of 2', '',
-    '  👉 Where did you copy the path?', '', '    1. Editor', '  › 2. Browser', '    3. Other', '',
-    '  enter submit   ctrl+] skip   shift+→ main prompt   shift+← next question',
-  ].join('\n');
-  const dialog = codexDialog(screen);
-  assert.deepEqual(dialog?.lines, ['👉 Where did you copy the path?']);
-  assert.deepEqual(dialog?.options.map(({ label, current }) => [label, current]), [['Editor', false], ['Browser', true], ['Other', false]]);
-  assert.deepEqual(dialog?.asyncQuestion, { previous: false, next: true });
-});
+// On Linux Codex writes ^] for ctrl+]
+for (const skip of ['ctrl+]', '^]']) {
+  test(`Codex reads the choices of an indented async question above the navigation shortcuts, ${skip} among them`, () => {
+    const screen = ['› Old prompt', '', '• Queued follow-up inputs', '', '  1 of 2', '',
+      '  👉 Where did you copy the path?', '', '    1. Editor', '  › 2. Browser', '    3. Other', '',
+      `  enter submit   ${skip} skip   shift+→ main prompt   shift+← next question`,
+    ].join('\n');
+    const dialog = codexDialog(screen);
+    assert.deepEqual(dialog?.lines, ['👉 Where did you copy the path?']);
+    assert.deepEqual(dialog?.options.map(({ label, current }) => [label, current]), [['Editor', false], ['Browser', true], ['Other', false]]);
+    assert.deepEqual(dialog?.asyncQuestion, { previous: false, next: true });
+  });
+}
 
 test('A numbered earlier prompt cannot turn a pending text question into a list of choices', () => {
   const screen = ['› 1. Check the file', '', 'Working (8s • esc to interrupt)', '', '  Which file?', '', '  Type your answer', '',
