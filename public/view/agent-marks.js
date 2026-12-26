@@ -2,6 +2,7 @@
 // The agents' marks — Claude's, and OpenAI's for Codex — as Simple Icons draws them (CC0; the marks are their owners'
 // trademarks, shown to tell whose a row is): filled, 24 × 24, in the colour around them. Antigravity CLI's is an arch of
 // the viewer's own, as agy's banner stands its name on one.
+import { newId } from '../model/new-id.js';
 
 /** @type {Readonly<Record<import('../model/composer.js').Agent, { name: string, path: string }>>} */
 const marks = {
@@ -40,7 +41,7 @@ function markPath(drawing) {
  * @param {SVGSVGElement} svg
  */
 function appendClaudeGpt(svg) {
-  const maskId = `claude-gpt-${crypto.randomUUID()}`;
+  const maskId = `claude-gpt-${newId()}`;
   const defs = document.createElementNS(svgNs, 'defs');
   const mask = document.createElementNS(svgNs, 'mask');
   mask.id = maskId;
