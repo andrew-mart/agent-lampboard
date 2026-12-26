@@ -14,7 +14,7 @@ import { formats } from './formats.js';
 import { imageOf } from './images.js';
 import { lastPath, openJoined, whileUnchanged } from './joined.js';
 import { slimEntry } from './slim.js';
-import { eachLine, lookBack, parseLine, readLineAt } from './tail.js';
+import { eachLine, lookBack, parseLine, placeAt, readLineAt } from './tail.js';
 import { createTranscriptCache } from './transcript-cache.js';
 
 /** This many transcripts stay in memory: the sessions opened lately, which pages switch between. */
@@ -37,7 +37,7 @@ const keptRead = 8;
  *
  * A moment in a session, to read on from.
  * @typedef {object} Mark
- * @property {number} offset The byte where the transcript ended then.
+ * @property {import('./tail.js').Place} place Where the transcript ended then.
  * @property {number | undefined} since When the mark was made, in ms, if the session had no transcript yet.
  *
  * What the module works with.
@@ -235,10 +235,10 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
           const agent = own?.agent ?? (await index.info(session))?.agent;
           if (agent === undefined || !formats[agent].mayCutPrompts) return undefined;
           // a session that was just started has no transcript, and what comes will be read from its start
-          if (own === undefined) return { offset: 0, since: Date.now() };
+          if (own === undefined) return { place: placeAt(0), since: Date.now() };
           // the caller is about to send a prompt, which must go out even if the transcript is being moved this very moment
-          const offset = await sizeOf(own).catch(() => undefined);
-          return offset === undefined ? undefined : { offset, since: undefined };
+          const size = await sizeOf(own).catch(() => undefined);
+          return size === undefined ? undefined : { place: placeAt(size), since: undefined };
         },
 
         /**
@@ -256,13 +256,13 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
           const prompts = [];
           const reading = formats[own.agent].reading();
           try {
-            const offset = await eachLine(joined, { from: mark.offset, to: joined.size }, (line) => {
+            const place = await eachLine(joined, { from: mark.place, to: joined.size }, (line) => {
               for (const record of reading.translate(parseLine(line))) {
                 const prompt = promptIn(record, mark.since);
                 if (prompt !== undefined) prompts.push(prompt);
               }
             });
-            return { prompts, mark: { ...mark, offset } };
+            return { prompts, mark: { ...mark, place } };
           } finally {
             await joined.close();
           }
@@ -311,7 +311,7 @@ async function recordAt({ agent, parts }, at) {
   if (!formats[agent].lineStandsAlone) {
     const joined = await openJoined(parts);
     try {
-      await eachLine(joined, { from: 0, to: at }, (before) => reading.translate(parseLine(before)));
+      await eachLine(joined, { from: placeAt(0), to: at }, (before) => reading.translate(parseLine(before)));
     } finally {
       await joined.close();
     }

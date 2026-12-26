@@ -8,11 +8,8 @@ import { formats } from './formats.js';
 import { openJoined } from './joined.js';
 import { liteEntry } from './lite.js';
 import { slimEntry } from './slim.js';
-import { chunkBytes, parseLine, splitLines } from './tail.js';
+import { eachLine, parseLine, placeAt, stillHolds } from './tail.js';
 import { createTaskTracker } from './tasks.js';
-
-/** This many of the bytes read last tell whether a transcript still holds what was read of it. */
-const seenBytes = 64;
 
 /**
  * An entry of a transcript: a record as a page is told it.
@@ -39,9 +36,7 @@ const seenBytes = 64;
  * A transcript kept in memory.
  * @typedef {object} FileState
  * @property {number} generation The generation of the entries.
- * @property {number} offset How far the transcript was read.
- * @property {Buffer} carry The start of the last line read, while the line has no end yet.
- * @property {Buffer} seen The last bytes before the offset. A file that no longer holds them there was rewritten.
+ * @property {import('./tail.js').Place} place How far the transcript was read.
  * @property {CachedEntry[]} entries What was read of it.
  * @property {Map<string, import('./lite.js').Call>} calls The tool calls whose results were not read yet.
  * @property {TaskTracker} tasks The background tasks that the lines read so far tell of.
@@ -147,10 +142,10 @@ function keyOf({ parts: [first] }, scope) {
 /**
  * Gives the state of a transcript before its first line is read.
  * @param {TranscriptFile['agent']} agent
- * @returns {Pick<FileState, 'offset' | 'carry' | 'seen' | 'entries' | 'calls' | 'tasks' | 'reading'>}
+ * @returns {Pick<FileState, 'place' | 'entries' | 'calls' | 'tasks' | 'reading'>}
  */
 function unread(agent) {
-  return { offset: 0, carry: Buffer.alloc(0), seen: Buffer.alloc(0), entries: [], calls: new Map(), tasks: createTaskTracker(), reading: formats[agent].reading() };
+  return { place: placeAt(0), entries: [], calls: new Map(), tasks: createTaskTracker(), reading: formats[agent].reading() };
 }
 
 /**
@@ -168,8 +163,7 @@ async function catchUp(agent, state, scope, renew) {
   try {
     // a Codex session that went on in another file left the end of the one before
     const movedOn = state.layout !== undefined && layout !== state.layout;
-    const isRewritten = joined.size < state.offset || !(await endOf(joined, state.offset)).equals(state.seen);
-    if (movedOn || isRewritten) Object.assign(state, unread(agent), { generation: renew() });
+    if (movedOn || !(await stillHolds(joined, state.place))) Object.assign(state, unread(agent), { generation: renew() });
     state.layout = layout;
     return await readOn(joined, state, scope);
   } finally {
@@ -185,64 +179,22 @@ async function catchUp(agent, state, scope, renew) {
  * @returns {Promise<Transcript>}
  */
 async function readOn(joined, state, scope) {
-  const { size } = joined;
-  if (size > state.offset) {
-    const read = await readEntries(joined, state.offset, size, state.carry, { scope, calls: state.calls, tasks: state.tasks, reading: state.reading });
-    state.offset = read.offset;
-    state.carry = read.carry;
-    state.seen = await endOf(joined, read.offset);
-    // one by one: spread into one call, the entries of a very long transcript overflow the stack
-    for (const entry of read.entries) state.entries.push(entry);
-  }
-  return { entries: state.entries, generation: state.generation, tasks: state.tasks, status: state.reading.status?.() };
-}
-
-/**
- * Reads the last bytes before an offset: those that are kept as seen.
- * @param {import('./joined.js').Joined} joined
- * @param {number} offset
- * @returns {Promise<Buffer>}
- */
-async function endOf(joined, offset) {
-  const length = Math.min(seenBytes, offset);
-  const bytes = Buffer.alloc(length);
-  const read = length === 0 ? 0 : await joined.read(bytes, offset - length);
-  return bytes.subarray(0, read);
-}
-
-/**
- * Reads the entries between two bytes.
- * @param {import('./joined.js').Joined} joined
- * @param {number} from
- * @param {number} to
- * @param {Buffer} carry The start of a line that was read before and has no end yet.
- * @param {{ scope: Scope } & Pick<FileState, 'calls' | 'tasks' | 'reading'>} as
- * @returns {Promise<{ offset: number, carry: Buffer, entries: CachedEntry[] }>}
- */
-async function readEntries(joined, from, to, carry, { scope, calls, tasks, reading }) {
-  let offset = from;
-  let rest = carry;
-  /** @type {CachedEntry[]} */
-  const entries = [];
-  while (offset < to) {
-    const chunk = Buffer.alloc(Math.min(chunkBytes, to - offset));
-    const bytesRead = await joined.read(chunk, offset);
-    if (bytesRead === 0) break;
-    // the carried start of a line was read before this chunk: line offsets count from it
-    const linesStart = offset - rest.length;
-    offset += bytesRead;
-    const split = splitLines(rest, chunk.subarray(0, bytesRead));
-    rest = split.carry;
-    for (const line of split.lines) {
-      const parsed = parseLine(line.text);
-      const at = linesStart + line.start;
+  const { reading, tasks, calls } = state;
+  // if the file ends where the last reading got to, nothing is new: a line without its end is not read over and over
+  if (joined.size !== state.place.reached) {
+    /** @type {CachedEntry[]} */
+    const fresh = [];
+    const place = await eachLine(joined, { from: state.place, to: joined.size }, (line, at) => {
       // one line may give several records: agy writes the model's response and the turn's end in one
-      for (const raw of reading.translate(parsed)) {
+      for (const raw of reading.translate(parseLine(line))) {
         tasks.note(raw);
         const slim = slimEntry(raw, scope, at);
-        entries.push({ slim: slim === undefined ? undefined : liteEntry(slim, { at, calls }), link: linkOf(raw), at });
+        fresh.push({ slim: slim === undefined ? undefined : liteEntry(slim, { at, calls }), link: linkOf(raw), at });
       }
-    }
+    });
+    state.place = place;
+    // one by one: spread into one call, the entries of a very long transcript overflow the stack
+    for (const entry of fresh) state.entries.push(entry);
   }
-  return { offset, carry: rest, entries };
+  return { entries: state.entries, generation: state.generation, tasks, status: reading.status?.() };
 }

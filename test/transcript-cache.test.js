@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, writeFile } from 'node:fs/promises';
+import fs, { appendFile, stat, truncate, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
 import { fileAt } from '../test-support/transcripts.js';
@@ -61,6 +62,30 @@ test('read_Should_KeepEntriesReadBeforeAndReadOnlyLinesAppendedSince', async () 
   // the entries read the first time are the same objects: the file was not parsed again
   assert.equal(second.entries[0], first.entries[0]);
   assert.equal(second.generation, first.generation);
+});
+
+// A line comes whole once its end is written, with the byte it starts at. It does not matter what of it was there at the looks
+// before, even if a letter was cut in two. A line may also be written in the place of a longer one that never got its end
+test('read_Should_TellALineOnceItsEndIsWritten_FromWhereItStarts', async () => {
+  const file = await transcript();
+  const cache = createTranscriptCache({ maxFiles: 4 });
+  const places = async () => (await cache.read(file, 'main')).entries.slice(2).map((entry) => [entry.link.uuid, entry.at]);
+  const size = async () => (await stat(pathOf(file))).size;
+  const [third, left] = [Buffer.from(promptLine('u3', 'Größe')), promptLine('u4', 'A long question the computer went off in the middle of')];
+  const cut = third.indexOf(Buffer.from('ö')) + 1;
+
+  const thirdAt = await size();
+  await appendFile(pathOf(file), third.subarray(0, cut));
+  const unfinished = [await places(), await places()];
+  await appendFile(pathOf(file), third.subarray(cut));
+  const finished = await places();
+  const fourthAt = await size();
+  await appendFile(pathOf(file), left.slice(0, -1));
+  await places();
+  await truncate(pathOf(file), fourthAt);
+  await appendFile(pathOf(file), promptLine('u4', 'A short one'));
+
+  assert.deepEqual({ unfinished, finished, inItsPlace: await places() }, { unfinished: [[], []], finished: [['u3', thirdAt]], inItsPlace: [['u3', thirdAt], ['u4', fourthAt]] });
 });
 
 // A transcript may have hundreds of thousands of lines, and more megabytes than are read at a time. It is read whole, each
@@ -223,3 +248,82 @@ test('read_Should_ReadFileRewrittenNoShorterAgain_UnderNewGeneration', async () 
 
   assert.deepEqual({ uuids: after.entries.map((entry) => entry.link.uuid), generationChanged: after.generation !== before.generation }, { uuids: ['u1', 'n2'], generationChanged: true });
 });
+
+/**
+ * Lets a test see each step of the readings that are to come: a file's length taken, some bytes of it read.
+ * @param {import('node:test').TestContext} t
+ * @param {(step: 'stat' | 'read', told: unknown) => Promise<void>} seen It is told what the step gave, before the reading is.
+ */
+function watchReadings(t, seen) {
+  const open = fs.open;
+  const opening = t.mock.method(fs, 'open', async (/** @type {string} */ path, /** @type {string} */ flags) => {
+    const handle = await open(path, flags);
+    return new Proxy(handle, {
+      get(target, name) {
+        const own = Reflect.get(target, name);
+        if (typeof own !== 'function') return own;
+        return async (/** @type {unknown[]} */ ...asked) => {
+          const told = await own.apply(target, asked);
+          if (name === 'stat' || name === 'read') await seen(name, told);
+          return told;
+        };
+      },
+    });
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    opening.mock.restore();
+    syncBuiltinESMExports();
+  });
+}
+
+// An agent that ended in the middle of a line leaves it without its end, and it may be megabytes long. A page that follows the
+// transcript looks at it several times a second: the line is not read again until something is appended
+test('read_Should_NotReadAnUnfinishedLineAgain_WhileNothingIsAppended', async (t) => {
+  const file = await transcript();
+  await appendFile(pathOf(file), promptLine('u3', 'x'.repeat(100_000)).slice(0, -1));
+  const cache = createTranscriptCache({ maxFiles: 4 });
+  await cache.read(file, 'main');
+  let bytes = 0;
+  watchReadings(t, async (step, told) => {
+    if (step === 'read' && isRecord(told)) bytes += Number(told.bytesRead);
+  });
+
+  await cache.read(file, 'main');
+  const again = bytes;
+  await appendFile(pathOf(file), '\n');
+  const { entries } = await cache.read(file, 'main');
+
+  assert.ok(again < 1000, `${again} bytes were read again`);
+  assert.equal(entries.at(-1)?.link.uuid, 'u3');
+});
+
+const rewritten = promptLine('u1', 'First question') + promptLine('n2', 'Newest question');
+/** Each of these writes the transcript anew at the length it had, at the worst moment of a reading. */
+const rewritings = [
+  { step: /** @type {const} */ ('stat'), how: 'emptied before its lines are read and written after', meanwhile: (/** @type {string} */ path) => truncate(path, 0) },
+  { step: /** @type {const} */ ('read'), how: 'written over once its lines are read', meanwhile: (/** @type {string} */ path) => writeFile(path, rewritten) },
+];
+
+// The cache knows a transcript again by its length and its last bytes. Both must be those of what was read. If they are taken
+// apart from the reading, they may be the new text's while the entries are the old one's, and nothing seems to have changed
+for (const { step, how, meanwhile } of rewritings) {
+  test(`read_Should_FindATranscriptRewrittenDuringAReading_AtTheLengthItHad (${how})`, async (t) => {
+    const file = await transcript();
+    const path = pathOf(file);
+    assert.equal(rewritten.length, (await stat(path)).size);
+    const cache = createTranscriptCache({ maxFiles: 4 });
+    let isDone = false;
+    watchReadings(t, async (now) => {
+      if (isDone || now !== step) return;
+      isDone = true;
+      await meanwhile(path);
+    });
+
+    await cache.read(file, 'main');
+    await writeFile(path, rewritten);
+    const { entries } = await cache.read(file, 'main');
+
+    assert.deepEqual(entries.map((entry) => entry.link.uuid), ['u1', 'n2']);
+  });
+}

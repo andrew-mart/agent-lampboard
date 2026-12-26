@@ -3,41 +3,33 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
-import { lookBack, splitLines } from '../server/tail.js';
+import { eachLine, lookBack, placeAt } from '../server/tail.js';
 
-/** @param {readonly { text: string }[]} lines */
-const texts = (lines) => lines.map((line) => line.text);
-
-test('splitLines_Should_KeepUnfinishedLineForNextChunk', () => {
-  const first = splitLines(Buffer.alloc(0), Buffer.from('{"a":1}\n{"b":'));
-  const second = splitLines(first.carry, Buffer.from('2}\r\n\n{"c":3}\n'));
-
-  assert.deepEqual(texts(first.lines), ['{"a":1}']);
-  assert.deepEqual(texts(second.lines), ['{"b":2}', '{"c":3}']);
-  assert.equal(second.carry.length, 0);
+/**
+ * Makes a transcript in memory that gives so many bytes at a time.
+ * @param {Buffer} bytes @param {number} atATime @returns {import('../server/joined.js').Joined}
+ */
+const inPieces = (bytes, atATime) => ({
+  size: bytes.length,
+  read: async (buffer, position) => bytes.copy(buffer, 0, position, position + Math.min(atATime, buffer.length)),
+  close: async () => undefined,
 });
 
-test('splitLines_Should_NotBreakLetterSplitBetweenChunks', () => {
-  const bytes = Buffer.from('{"a":1}\n{"t":"héllo wörld"}\n');
-  const cut = Buffer.from('{"a":1}\n{"t":"h').length + 1; // inside the two-byte "é"
+// Wherever a reading is cut — in a line, in a letter of two bytes, between \r and \n — each line comes whole, with the byte
+// it starts at. Empty lines are left out, and a line without its end is left for the next reading
+test('eachLine_Should_GiveWholeLines_WhereverAReadingIsCut', async () => {
+  const [first, second, third] = ['{"a":1}\n', '{"t":"héllo"}\r\n', '{"c":3}\n'];
+  const bytes = Buffer.from(`${first}${second}\n${third}{"unfinished":`);
+  const thirdAt = Buffer.byteLength(`${first}${second}\n`);
+  const end = thirdAt + third.length;
 
-  const first = splitLines(Buffer.alloc(0), bytes.subarray(0, cut));
-  const second = splitLines(first.carry, bytes.subarray(cut));
-
-  assert.deepEqual(texts([...first.lines, ...second.lines]), ['{"a":1}', '{"t":"héllo wörld"}']);
-});
-
-test('splitLines_Should_TellWhereEachLineStartsInBytesCountingCarry', () => {
-  const first = splitLines(Buffer.alloc(0), Buffer.from('{"a":1}\n{"t":"é'));
-  const second = splitLines(first.carry, Buffer.from('"}\r\n\n{"c":3}\n'));
-
-  // the carry {"t":"é is 8 bytes ("é" takes two) and starts at byte 8 of the file; the second read begins
-  // with the carry, so its offsets count from byte 8: {"t":"é"} is 10 bytes, then \r, \n and an empty line
-  assert.deepEqual(first.lines, [{ text: '{"a":1}', start: 0 }]);
-  assert.deepEqual(second.lines, [
-    { text: '{"t":"é"}', start: 0 },
-    { text: '{"c":3}', start: 13 },
-  ]);
+  for (let atATime = 1; atATime <= bytes.length; atATime++) {
+    /** @type {[string, number][]} */
+    const lines = [];
+    const place = await eachLine(inPieces(bytes, atATime), { from: placeAt(0), to: bytes.length }, (line, at) => lines.push([line, at]));
+    assert.deepEqual(lines, [['{"a":1}', 0], ['{"t":"héllo"}', first.length], ['{"c":3}', thirdAt]]);
+    assert.deepEqual(place, { offset: end, reached: bytes.length, seen: bytes.subarray(0, end) });
+  }
 });
 
 // The last answer may stand far from the end, before a long output: more and more of the end is looked through until the
@@ -54,4 +46,19 @@ test('lookBack_Should_LookThroughMoreOfTheEnd_UntilTheLinesTell', async () => {
   });
 
   assert.deepEqual({ told, looks }, { told: '"wanted"', looks: [{ lines: 66, whole: true }, { lines: 262, whole: true }, { lines: 302, whole: true }] });
+});
+
+// The lamps and the tabs ask about the end of every open session every few seconds, so it is looked through within bounds
+test('lookBack_Should_GiveUp_PastTheLastFourMegabytes', async () => {
+  const path = join(tempDir('ccw-tail-'), 'session.jsonl');
+  await writeFile(path, `"wanted"\n${`"${'x'.repeat(9997)}"\n`.repeat(500)}`);
+  let looked = 0;
+
+  const told = await lookBack([{ path, end: undefined }], (lines) => {
+    looked = lines.join('\n').length;
+    return lines.find((line) => line === '"wanted"');
+  });
+
+  assert.equal(told, undefined);
+  assert.ok(looked > 4_000_000 && looked <= 4 * 1024 * 1024, `${looked} bytes were looked through`);
 });

@@ -10,6 +10,7 @@ import { tempDir } from '../test-support/temp-dir.js';
 import { transcriptsAt } from '../test-support/transcripts.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { createSessionIndex } from '../server/sessions.js';
+import { placeAt } from '../server/tail.js';
 import { createTranscripts } from '../server/transcripts.js';
 
 const at = '2026-10-09T07:02:11.686Z';
@@ -148,7 +149,7 @@ test('promptsSince_Should_TellEachPromptOnce_ALineStillBeingWrittenNextTime', as
 // by that: it goes out, and is not watched. A page that follows the session finds nothing until it looks again
 test('transcript_Should_TellNothing_When_ItIsGoneAsItIsOpened', async () => {
   const session = transcriptsAt(async () => join(tempDir('ccw-gone-'), 'gone.jsonl')).of(claudeId);
-  const mark = { offset: 0, since: undefined };
+  const mark = { place: placeAt(0), since: undefined };
 
   assert.deepEqual({ end: await session.end(), followed: await session.follow().read(), since: await session.promptsSince(mark) }, { end: undefined, followed: undefined, since: { prompts: [], mark } });
 });
