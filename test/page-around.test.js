@@ -1,0 +1,93 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openPage } from '../test-support/page.js';
+import { answer, prompt, session, turnEnd } from '../test-support/memory-viewer.js';
+import { checkout, icons, questions } from '../test-support/sessions.js';
+
+test('A look chosen over a session holds, the page opened anew too', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] }, { at: `#/${checkout.id}` });
+  /** Of the looks chosen, those the page has. */
+  const looks = () => ['[data-theme="light"]', '[data-activity="detailed"]'].filter((look) => page.texts(`${look} h1`).length > 0);
+  const before = looks();
+
+  await page.press('Light theme');
+  await page.press('Show in detail');
+  const chosen = looks();
+  await page.reload();
+
+  const both = ['[data-theme="light"]', '[data-activity="detailed"]'];
+  assert.deepEqual([before, chosen, looks()], [[], both, both]);
+});
+
+test('Tables shown wide in one session are wide there alone, over a reload too', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${checkout.id}` });
+  /** The title of the session shown while its tables are wide. */
+  const wide = () => page.texts('[data-session-tables="wide"] .session-head > .title');
+
+  await page.press('Show session details');
+  await page.press('Wide');
+  const chosen = wide();
+  await page.open(icons);
+  const other = wide();
+  await page.open(checkout);
+  await page.reload();
+
+  assert.deepEqual([chosen, other, wide()], [[checkout.title], [], [checkout.title]]);
+});
+
+test('The outline lists the prompts of a session and what is flagged in it', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] }, { at: `#/${checkout.id}` });
+  const prompts = page.texts('.outline-item.prompt .outline-label');
+  const flagged = () => page.texts('.outline-item.bookmark');
+  const before = flagged();
+
+  await page.press('Bookmark this message', { in: '.msg.user' });
+  await page.reload();
+  const kept = flagged();
+  await page.press('Remove bookmark', { in: '.outline' });
+
+  assert.deepEqual(prompts, ['Why is it flaky?']);
+  assert.deepEqual([before, kept, flagged()], [[], ['Why is it flaky?'], []]);
+});
+
+test('The outline marks the prompt being read', async (t) => {
+  const page = await openPage(t, { sessions: [questions] }, { at: `#/${questions.id}` });
+
+  await page.scrollTo('Question 3');
+
+  assert.deepEqual(page.texts('.outline-item.current .outline-label'), ['Question 3']);
+});
+
+test('The work of a subagent opens under the feed, in its own words', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], subagents: { looking: [answer('The clock is a real one.')] } });
+  const task = { id: 'toolu_1', kind: 'agent', title: 'Look for the clock', startedAt: '2026-11-10T11:59:00.000Z', state: 'running' };
+  page.viewer.answers('GET /api/tasks', [task]);
+  page.viewer.answers('GET /api/subagents', [{ toolUseId: 'toolu_1', agentId: 'looking' }]);
+  await page.open(checkout);
+
+  await page.press('Look for the clock', { in: '.tasks-bar' });
+  await page.press('Look for the clock', { in: '.tasks-list' });
+
+  assert.deepEqual(page.texts('.subagent .md.answer'), ['The clock is a real one.']);
+});
+
+test('The model of an answer stands over its session, and how much of its context is taken', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] }, { at: `#/${checkout.id}` });
+  const message = { role: 'assistant', model: 'claude-sonnet-4-5', content: [], usage: { input_tokens: 50_000 } };
+
+  await page.viewer.writes(checkout, { type: 'assistant', message });
+
+  assert.match(page.texts('.session-head .fact').join(), /Sonnet 4\.5,50k \/200k/);
+});
+
+test('The branch over a session is looked at again as its agent ends a turn', async (t) => {
+  const asked = session({ title: 'Move the clock out', cwd: '/home/ann/shop', minutesAgo: 1, said: [prompt('Move it out')] });
+  const page = await openPage(t, { sessions: [asked] }, { at: `#/${asked.id}` });
+  page.viewer.answers('GET /api/branch', { branch: 'fake-clock' });
+  const before = page.texts('.fact-branch');
+
+  await page.viewer.writes(asked, answer('Done, on a branch.'), turnEnd());
+
+  assert.deepEqual([before, page.texts('.fact-branch')], [[], ['fake-clock']]);
+  assert.deepEqual(page.viewer.asked('GET /api/branch').at(-1)?.query, { session: asked.id });
+});
