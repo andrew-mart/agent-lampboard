@@ -10,7 +10,6 @@ import { workspaceTab } from '../model/recent-tabs.js';
 import { labelWithIcon, splitTabIcon, workspaceIcons } from '../model/tab-icon.js';
 import { tabName, tabNaming } from '../model/tab-name.js';
 import { groupDroppedBefore, groupedItems, workspaceDropped } from '../model/workspace-groups.js';
-import { askToClose } from './ask-to-close.js';
 import { h, link } from './dom.js';
 import { ontoOtherWorkspace } from './drag-onto-workspace.js';
 import { allowDragging } from './drag-order.js';
@@ -20,6 +19,7 @@ import { iconButton } from './icon-button.js';
 import { createIconPicker } from './icon-picker.js';
 import { icon } from './icons.js';
 import { createNewWorkspaceForm } from './new-workspace-form.js';
+import { createRowButtons } from './row-buttons.js';
 import { sessionRowParts } from './session-row.js';
 import { createWorkClock } from './work-clock.js';
 import { workspaceIconOf } from './workspace-icon.js';
@@ -51,21 +51,6 @@ import { tintByWorkspace } from './workspace-tint.js';
  * @property {() => import('../model/group-filter.js').GroupsShown} value
  * @property {(shown: import('../model/group-filter.js').GroupsShown) => void} choose — the lists are drawn anew
  * @property {(names: { from: string, to: string }) => void} rename — a group shown alone, or hidden, goes by its new name
- */
-
-/**
- * What a row stands for, to be changed from its buttons.
- * @typedef {object} RowSubject
- * @property {string} names — the title of the button that names it
- * @property {string} closes — and of the one that closes it: what that stops
- * @property {(box: HTMLInputElement) => { beside: readonly HTMLElement[], send: import('./herdr-naming.js').NameAsked['send'] }} naming —
- *   puts its name into a box, to be typed over: what stands beside the box, and what sends the name
- * @property {() => Promise<{ ok: boolean }>} close
- * @property {{ way: 'hide' | 'show', change: () => Promise<{ ok: boolean }>, title: string }} [hiding] - it is hidden from the
- *   list, or, hidden, shown there again; none: it is not hidden from there
- * @property {{ lit: () => boolean, toggle: () => void }} [keep] - its agent's lamp is kept lit; none: a row of no one agent
- * @property {{ now: string | undefined, put: (group: string | undefined) => Promise<{ ok: boolean }> }} [grouping] - the group it
- *   is in, and what puts it in another; none: it is in no groups, a session
  */
 
 /**
@@ -131,9 +116,6 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
   /** While a row is being named or closed the lists stay as they are: a look at herdr every few seconds would undo the
    * typing. */
   let busy = false;
-  /** What stands in the place of the open row while its buttons are shown. */
-  /** @type {HTMLElement | undefined} */
-  let openRow;
   /** Whether the workspaces hidden from the list are shown at its end, from its button. */
   let hiddenOpen = false;
   /** The lists follow herdr again: drawn anew only for what changed meanwhile. */
@@ -147,80 +129,14 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
     goOn();
   };
 
-  /**
-   * The row's name — its text part — turns into a box holding it; Enter names it, a click elsewhere leaves it.
-   * @param {HTMLElement} dressed
-   * @param {Element} text
-   * @param {RowSubject} subject
-   */
-  const startNaming = (dressed, text, subject) => {
-    busy = true;
-    const box = h('input', { className: 'herdr-row-name', attrs: { type: 'text', maxlength: '60', 'aria-label': subject.names } });
-    const { beside, send } = subject.naming(box);
-    text.replaceWith(...beside, box);
-    dressed.querySelector('.herdr-row-actions')?.remove();
-    overlays.open(dressed, { closesOn: 'click' });
-    askName(box, { within: dressed, send, refused: 'herdr did not rename it.' }, overlays);
-  };
-
-  /**
-   * The row's buttons give way to the question whether to close what it stands for: ✓ closes — the title tells what
-   * that stops — ✕ keeps it.
-   * @param {HTMLElement} dressed
-   * @param {HTMLElement} actions
-   * @param {RowSubject} subject
-   */
-  const startClosing = (dressed, actions, subject) => {
-    busy = true;
-    const yes = iconButton('herdr-row-confirm-close', 'check', subject.closes);
-    const no = iconButton('herdr-row-confirm-cancel', 'cross', 'Keep it');
-    const failed = h('span', { className: 'herdr-row-failed', attrs: { hidden: '' } });
-    askToClose({
-      within: dressed,
-      yes,
-      no,
-      close: subject.close,
-      onClosed: () => overlays.close(dressed),
-      onRefused: () => {
-        failed.hidden = false;
-        failed.textContent = 'herdr did not close it.';
-      },
-    }, overlays);
-    actions.replaceChildren(yes, no, failed);
-    yes.focus();
-  };
-
-  /**
-   * The groups to put a workspace in, under its row: those there are, the one it is in marked, a new one to name, or none.
-   * @param {HTMLElement} dressed
-   * @param {NonNullable<RowSubject['grouping']>} grouping
-   */
-  const startGrouping = (dressed, { now, put }) => {
-    busy = true;
-    const failed = h('div', { className: 'herdr-row-failed', text: 'The group stayed as it was.', attrs: { hidden: '' } });
-    /** @param {string | undefined} group */
-    const choose = (group) => {
-      failed.hidden = true;
-      void put(group).then((outcome) => {
-        if (outcome.ok) overlays.close(pick);
-        else failed.hidden = false;
-      });
-    };
-    /** @param {string} text @param {string | undefined} group */
-    const choice = (text, group) => {
-      const button = h('button', { className: 'herdr-group-choice', text, attrs: { type: 'button', 'aria-pressed': String(group !== undefined && group === now) } });
-      button.addEventListener('click', () => choose(group));
-      return button;
-    };
-    const box = h('input', { className: 'herdr-group-new', attrs: { type: 'text', maxlength: '60', placeholder: 'New group', 'aria-label': 'Name of a new group' } });
-    box.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && box.value.trim() !== '') choose(box.value);
-    });
-    const pick = h('div', { className: 'herdr-group-pick' }, [...(given?.layout.groups ?? []).map((name) => choice(name, name)), ...(now === undefined ? [] : [choice('No group', undefined)]), box, failed]);
-    dressed.after(pick);
-    overlays.open(pick, { onClose: redraw });
-    box.focus();
-  };
+  const rowButtons = createRowButtons({
+    isHeld: () => busy,
+    hold: () => {
+      busy = true;
+    },
+    drawAnew: redraw,
+    groups: () => given?.layout.groups ?? [],
+  }, overlays);
 
   /**
    * The buttons at the end of a group's head: it shown alone, or the others with it again; it hidden — none while it is
@@ -276,71 +192,6 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
   const restHead = () => h('div', { className: 'herdr-group rest' }, [h('span', { className: 'herdr-group-label', text: 'No group' }), groupButtons(undefined)]);
 
   /**
-   * A click on the open row — it is open already — shows its buttons in place of its status, a row of a link no more
-   * while they are shown; another click on it hides them. A click on a row not open opens it.
-   * @param {HTMLElement} row
-   * @param {string} textSelector — the row's name part, which naming turns into a box
-   * @param {RowSubject} subject
-   */
-  const offerChanges = (row, textSelector, subject) => {
-    row.addEventListener('click', (event) => {
-      if (!row.classList.contains('selected')) return;
-      event.preventDefault();
-      if (busy) return;
-      const dressed = h('div', { className: `${row.className} herdr-row-dressed` });
-      const style = row.getAttribute('style');
-      if (style !== null) dressed.setAttribute('style', style);
-      const status = row.querySelector(':scope > .herdr-status');
-      dressed.append(...[...row.childNodes].filter((child) => child !== status));
-      const naming = iconButton('herdr-row-rename', 'edit', subject.names);
-      const closing = iconButton('herdr-row-close', 'cross', subject.closes);
-      // hidden from the list — an idle session until its agent changes state, a workspace until shown again — or shown
-      // there again
-      const hide = subject.hiding;
-      const hiding = hide === undefined ? undefined : hide.way === 'hide' ? iconButton('herdr-row-hide', 'hide', hide.title) : iconButton('herdr-row-show', 'eye', hide.title);
-      // its agent's lamp kept lit to come back to, until the mark is taken off or the agent changes state
-      const keep = subject.keep;
-      const lit = keep?.lit() === true;
-      const keeping = keep === undefined ? undefined : iconButton('herdr-row-keep', 'later', lit ? 'Let its lamp go out: no need to come back' : 'Keep its lamp lit, to come back to later (Ctrl+Q)');
-      keeping?.setAttribute('aria-pressed', String(lit));
-      const grouping = subject.grouping;
-      const groupButton = grouping === undefined ? undefined : iconButton('herdr-row-group', 'layers', 'Put this workspace in a group');
-      const actions = h('span', { className: 'herdr-row-actions' }, [...(keeping === undefined ? [] : [keeping]), naming, ...(groupButton === undefined ? [] : [groupButton]), ...(hiding === undefined ? [] : [hiding]), closing]);
-      dressed.append(actions);
-      dressed.addEventListener('click', (again) => {
-        const on = again.target instanceof window.HTMLElement ? again.target.closest('button, input') : null;
-        if (on === null && !busy) overlays.close(dressed);
-      });
-      naming.addEventListener('click', () => {
-        const text = dressed.querySelector(textSelector);
-        if (text !== null) startNaming(dressed, text, subject);
-      });
-      closing.addEventListener('click', () => startClosing(dressed, actions, subject));
-      groupButton?.addEventListener('click', () => {
-        if (!busy && grouping !== undefined) startGrouping(dressed, grouping);
-      });
-      hiding?.addEventListener('click', () => {
-        hiding.disabled = true;
-        void hide?.change().then(() => overlays.close(dressed));
-      });
-      keeping?.addEventListener('click', () => {
-        keep?.toggle();
-        overlays.close(dressed);
-      });
-      const list = row.parentElement;
-      openRow = dressed;
-      overlays.open(dressed, {
-        insteadOf: row,
-        closesOn: 'escape',
-        onClose: () => {
-          openRow = undefined;
-          redraw();
-        },
-        openerAnew: () => list?.querySelector('.selected'),
-      });
-    });
-  };
-  /**
    * A click on the open workspace's icon — a second click, the first opened it, as for its buttons — opens the icons to pick
    * from under it. The lists stay as they are meanwhile. A click on the icon of a row not open opens the row.
    * @param {HTMLElement} row
@@ -358,13 +209,13 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
       pickWorkspaceIcon(shown, workspace, { carryOut, icons, onDone: redraw, onAway: goOn }, overlays);
     });
   };
-  /** @param {import('../model/herdr.js').HerdrWorkspace} workspace @returns {RowSubject['naming']} — its icon to be picked beside its name */
+  /** @param {import('../model/herdr.js').HerdrWorkspace} workspace @returns {import('./row-buttons.js').RowSubject['naming']} — its icon to be picked beside its name */
   const workspaceNaming = (workspace) => (box) => {
     box.value = workspaceName(workspace);
     const picker = createIconPicker(workspace.icon, box, { icons: iconsAtHand(icons.recent(), workspaceIcons), title: 'Icon of the workspace', lucide: { tags: icons.lucideTags } }, overlays);
     return { beside: [picker.element], send: () => (box.value.trim() === '' ? undefined : nameWorkspace(carryOut, workspace, box.value, picker.picked())) };
   };
-  /** @param {import('../model/herdr.js').HerdrWorkspace} workspace @param {import('../model/herdr.js').HerdrTab} tab @returns {RowSubject['naming']} — its icon in the box, an emoji ahead of its name */
+  /** @param {import('../model/herdr.js').HerdrWorkspace} workspace @param {import('../model/herdr.js').HerdrTab} tab @returns {import('./row-buttons.js').RowSubject['naming']} — its icon in the box, an emoji ahead of its name */
   const tabNamingInRow = (workspace, tab) => (box) => {
     const naming = tabNaming(workspace, tab);
     box.value = labelWithIcon(naming.now.icon, naming.now.words);
@@ -524,7 +375,7 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
       const pick = JSON.stringify([place?.workspace.id, opened]);
       // the buttons are the open row's as it was drawn: they go as herdr has news, or another row is the open one, and the
       // lists are drawn anew as they close
-      if (openRow !== undefined && (look !== shown || pick !== picked)) return overlays.close(openRow);
+      if ((look !== shown || pick !== picked) && rowButtons.putAway()) return;
       if (look === shown) {
         // the same rows: only which one is open moves — made anew, a long list and its robots cost a phone a moment
         if (pick !== picked) markOpen(place, opened);
@@ -547,15 +398,15 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
         workspaceRows.push({ row, workspace });
         row.dataset.workspace = workspace.id;
         tintByWorkspace(row, workspace.label);
-        offerChanges(row, '.herdr-name', {
+        rowButtons.offer(row, '.herdr-name', {
           names: 'Name this workspace',
           closes: 'Close the workspace: what runs in its tabs stops',
           naming: workspaceNaming(workspace),
           close: () => carryOut('closeWorkspace', { workspace: workspace.id }),
           hiding:
             workspace.hidden === true
-              ? { way: 'show', change: () => carryOut('showWorkspace', { workspace: workspace.id }), title: 'Show this workspace in the list again' }
-              : { way: 'hide', change: () => carryOut('hideWorkspace', { workspace: workspace.id }), title: 'Hide this workspace from the list, open as it is: it comes back while an agent of it waits for you' },
+              ? { isHidden: true, title: 'Show this workspace in the list again', change: () => carryOut('showWorkspace', { workspace: workspace.id }) }
+              : { isHidden: false, title: 'Hide this workspace from the list, open as it is: it comes back while an agent of it waits for you', change: () => carryOut('hideWorkspace', { workspace: workspace.id }) },
           grouping: { now: workspace.group, put: (group) => carryOut('groupWorkspace', { workspace: workspace.id, group: group ?? null }) },
         });
         offerIcon(row, workspace);
@@ -577,13 +428,13 @@ export function createHerdrSidebar(element, { carryOut, open, folders, icons, ke
         tintByWorkspace(row, workspace.label);
         // a lamp out may be one turned off, its agent at work: only an agent at rest is hidden
         const isAtRest = paneLamp(pane, seen) === 'idle' && (pane.status === 'idle' || pane.status === 'done');
-        offerChanges(row, '.herdr-tab-text', {
+        rowButtons.offer(row, '.herdr-tab-text', {
           names: 'Name its tab',
           closes: 'Close its tab: what runs in it stops',
           naming: tabNamingInRow(workspace, tab),
           close: () => carryOut('closeTab', { tab: tab.id }),
-          ...(isAtRest ? { hiding: { way: 'hide', change: () => carryOut('hidePane', { pane: pane.id }), title: 'Hide until its agent changes state' } } : {}),
-          ...(pane.lamps === 'off' ? {} : { keep: { lit: () => keptLamps.isLit(pane), toggle: () => keptLamps.toggle(pane) } }),
+          ...(isAtRest ? { hiding: { isHidden: false, title: 'Hide until its agent changes state', change: () => carryOut('hidePane', { pane: pane.id }) } } : {}),
+          ...(pane.lamps === 'off' ? {} : { keep: { isLit: () => keptLamps.isLit(pane), toggle: () => keptLamps.toggle(pane) } }),
         });
         return row;
       });

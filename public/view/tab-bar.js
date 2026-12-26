@@ -10,7 +10,7 @@ import { askToClose } from './ask-to-close.js';
 import { h, link } from './dom.js';
 import { ontoOtherWorkspace } from './drag-onto-workspace.js';
 import { allowDragging } from './drag-order.js';
-import { lampOf, voiceLamp } from './herdr-lamps.js';
+import { keepTitle, lampOf, voiceLamp } from './herdr-lamps.js';
 import { askName, idToggle, pickWorkspaceIcon } from './herdr-naming.js';
 import { createIconPicker, openIconPalette } from './icon-picker.js';
 import { emojiIcon, icon } from './icons.js';
@@ -175,7 +175,7 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
     const button = h('button', { className: 'herdr-tab-item herdr-tab-keep', attrs: { type: 'button', role: 'menuitem' } }, [icon('later'), name, h('kbd', { className: 'herdr-tab-item-key', text: 'Ctrl+Q' })]);
     const show = () => {
       const lit = keptLamps.isLit(pane);
-      button.title = lit ? 'Let its lamp go out: no need to come back' : 'Keep its lamp lit, to come back to later (Ctrl+Q)';
+      button.title = keepTitle(lit);
       button.setAttribute('aria-label', button.title);
       button.setAttribute('aria-pressed', String(lit));
       name.textContent = lit ? 'Let its lamp go out' : 'Keep its lamp lit';

@@ -15,6 +15,15 @@ import { workingRobots } from './robot.js';
  * @property {(pane: import('../model/herdr.js').HerdrPane) => void} toggle — kept lit from now on, or let go out
  */
 
+/**
+ * What the button that keeps an agent's lamp lit is named by: what it does now.
+ * @param {boolean} isLit
+ * @returns {string}
+ */
+export function keepTitle(isLit) {
+  return isLit ? 'Let its lamp go out: no need to come back' : 'Keep its lamp lit, to come back to later (Ctrl+Q)';
+}
+
 /** @type {Readonly<Record<import('../model/lamps.js').Lamp, string>>} */
 const lampNames = { working: 'Working', blocked: 'Waiting for you', ready: 'Done — its answer not seen yet', kept: 'Kept lit, to come back to', idle: 'Idle', unknown: 'No agent' };
 
