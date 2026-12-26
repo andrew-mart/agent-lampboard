@@ -191,12 +191,26 @@ export function createHerdrView({
   };
 
   /**
+   * A tab or a workspace opened, for the page to see at its next look.
+   * @param {readonly string[]} args — herdr's command
+   * @returns {Promise<{ pane: string, tab: string | undefined } | undefined>} — none: herdr did not open it
+   */
+  const opened = async (...args) => {
+    const reply = await herdr(args);
+    const pane = succeeded(reply) ? rootPaneOf(reply.json) : undefined;
+    if (!succeeded(reply) || pane === undefined) return undefined;
+    latest = undefined;
+    return { pane, tab: tabOf(reply.json) };
+  };
+
+  /**
    * An agent started in a pane's shell.
    * @param {string} pane
-   * @param {AgentStart} start
+   * @param {AgentStart | 'shell'} start — shell: that alone, with nothing started in it
    * @returns {Promise<boolean>} — whether herdr took the keys
    */
   const startIn = async (pane, start) => {
+    if (start === 'shell') return true;
     const at = await paneShell(herdr, pane).run(start.line);
     if (at !== undefined) start.started(pane, at);
     return at !== undefined;
@@ -205,14 +219,10 @@ export function createHerdrView({
   /**
    * What a new tab starts with. It is asked before the tab is opened: one with nothing to start would be left empty.
    * @param {import('../public/model/herdr.js').TabStart} start
-   * @returns {Promise<{ agent: AgentStart | undefined } | undefined>} — agent: none, a shell alone; none at all: this viewer
-   *   cannot start it
+   * @returns {Promise<AgentStart | 'shell' | undefined>} — none: this viewer cannot start it
    */
-  const newSession = async (start) => {
-    if (start === 'shell') return { agent: undefined };
-    const agent = await agents.find((one) => one.launchers.includes(start))?.startOf({ goOn: undefined, launcher: start, variables: [] });
-    return agent === undefined ? undefined : { agent };
-  };
+  const newSession = async (start) =>
+    start === 'shell' ? start : agents.find((one) => one.launchers.includes(start))?.startOf({ goOn: undefined, launcher: start, variables: [] });
 
   /**
    * A session gone on with as it ran.
@@ -339,22 +349,19 @@ export function createHerdrView({
       if (view === undefined || beside === undefined) return { ok: false, error: 'failed' };
       const asked = folder === undefined ? undefined : typedFolder(folder);
       if (asked !== undefined && !(await isFolderAt(asked))) return { ok: false, error: 'no-folder' };
-      const begun = await newSession(start);
-      if (begun === undefined) return { ok: false, error: 'failed' };
+      const session = await newSession(start);
+      if (session === undefined) return { ok: false, error: 'failed' };
       const cwd = asked ?? beside.cwd;
-      const reply = await herdr(['tab', 'create', '--workspace', beside.workspaceId, ...(cwd === undefined ? [] : ['--cwd', cwd])]);
-      const pane = succeeded(reply) ? rootPaneOf(reply.json) : undefined;
-      if (pane === undefined) return { ok: false, error: 'failed' };
-      latest = undefined;
-      const tab = succeeded(reply) ? tabOf(reply.json) : undefined;
+      const made = await opened('tab', 'create', '--workspace', beside.workspaceId, ...(cwd === undefined ? [] : ['--cwd', cwd]));
+      if (made === undefined) return { ok: false, error: 'failed' };
+      const { pane, tab } = made;
       if (tab !== undefined) await moveRightAfter(view.snapshot, tab, besideTab);
       const name = label?.replace(/\s+/g, ' ').trim();
       if (tab !== undefined && name !== undefined && name !== '') {
         await herdr(['tab', 'rename', tab, name]);
         await iconUsed(undefined, name);
       }
-      if (begun.agent !== undefined && !(await startIn(pane, begun.agent))) return { ok: false, error: 'failed' };
-      return { ok: true, target: `#/pane/${pane}` };
+      return (await startIn(pane, session)) ? { ok: true, target: `#/pane/${pane}` } : { ok: false, error: 'failed' };
     },
     /**
      * A copy of a tab: a new tab right after it, in its workspace and folder, named "<its name>::<the first number not taken>" — a copy
@@ -373,18 +380,17 @@ export function createHerdrView({
       const session = agent?.forks === true ? view.sessionByPane.get(source.paneId) : undefined;
       // a session's id is typed into a shell: one that is no id is not
       if (session !== undefined && !sessionIdPattern.test(session)) return { ok: false, error: 'failed' };
-      const fork = session === undefined ? undefined : await goingOn(agent, { session, as: 'fork' });
-      if (session !== undefined && fork === undefined) return { ok: false, error: 'failed' };
-      const reply = await herdr(['tab', 'create', '--workspace', source.workspaceId, ...(source.cwd === undefined ? [] : ['--cwd', source.cwd])]);
-      const pane = succeeded(reply) ? rootPaneOf(reply.json) : undefined;
-      if (pane === undefined) return { ok: false, error: 'failed' };
-      latest = undefined;
-      const created = succeeded(reply) ? tabOf(reply.json) : undefined;
-      if (created !== undefined) await moveRightAfter(view.snapshot, created, tabId);
-      const names = view.snapshot.tabs.filter((known) => known.workspaceId === source.workspaceId).map((known) => known.label);
-      if (created !== undefined) await herdr(['tab', 'rename', created, copyName(tab.label, names)]);
-      if (fork !== undefined && !(await startIn(pane, fork))) return { ok: false, error: 'failed' };
-      return { ok: true, target: `#/pane/${pane}` };
+      const fork = session === undefined ? 'shell' : await goingOn(agent, { session, as: 'fork' });
+      if (fork === undefined) return { ok: false, error: 'failed' };
+      const made = await opened('tab', 'create', '--workspace', source.workspaceId, ...(source.cwd === undefined ? [] : ['--cwd', source.cwd]));
+      if (made === undefined) return { ok: false, error: 'failed' };
+      const { pane, tab: created } = made;
+      if (created !== undefined) {
+        await moveRightAfter(view.snapshot, created, tabId);
+        const names = view.snapshot.tabs.filter((known) => known.workspaceId === source.workspaceId).map((known) => known.label);
+        await herdr(['tab', 'rename', created, copyName(tab.label, names)]);
+      }
+      return (await startIn(pane, fork)) ? { ok: true, target: `#/pane/${pane}` } : { ok: false, error: 'failed' };
     },
     /**
      * A new workspace, named on one line, in a folder — ~ for the home folder — with a shell, or Claude Code or Codex
@@ -401,15 +407,11 @@ export function createHerdrView({
       const cwd = typedFolder(folder);
       const isFolder = await isFolderAt(cwd);
       if (!isFolder && (missing === 'refuse' || !isAbsolute(cwd))) return { ok: false, error: 'no-folder' };
-      const begun = await newSession(start);
-      if (begun === undefined) return { ok: false, error: 'failed' };
+      const session = await newSession(start);
+      if (session === undefined) return { ok: false, error: 'failed' };
       if (!isFolder && !(await mkdir(cwd, { recursive: true }).then(() => true, () => false))) return { ok: false, error: 'not-created' };
-      const reply = await herdr(['workspace', 'create', '--label', name, '--cwd', cwd]);
-      const pane = succeeded(reply) ? rootPaneOf(reply.json) : undefined;
-      if (pane === undefined) return { ok: false, error: 'failed' };
-      latest = undefined;
-      if (begun.agent !== undefined && !(await startIn(pane, begun.agent))) return { ok: false, error: 'failed' };
-      return { ok: true, target: `#/pane/${pane}` };
+      const made = await opened('workspace', 'create', '--label', name, '--cwd', cwd);
+      return made !== undefined && (await startIn(made.pane, session)) ? { ok: true, target: `#/pane/${made.pane}` } : { ok: false, error: 'failed' };
     },
     /**
      * Names a tab, as herdr's own rename does.
@@ -685,17 +687,14 @@ export function createHerdrView({
       const start = await goingOn(agentNamed(agent), { session: sessionId, as: 'resume' });
       if (start === undefined) return { ok: false, error: 'failed' };
       const workspace = view.snapshot.workspaces.find((known) => known.label === label);
-      const reply = await herdr(workspace === undefined ? ['workspace', 'create', '--label', label, '--cwd', folder] : ['tab', 'create', '--workspace', workspace.id, '--cwd', folder]);
-      const pane = succeeded(reply) ? rootPaneOf(reply.json) : undefined;
-      if (pane === undefined) return { ok: false, error: 'failed' };
-      latest = undefined;
-      const tab = succeeded(reply) ? tabOf(reply.json) : undefined;
+      const made = await (workspace === undefined ? opened('workspace', 'create', '--label', label, '--cwd', folder) : opened('tab', 'create', '--workspace', workspace.id, '--cwd', folder));
+      if (made === undefined) return { ok: false, error: 'failed' };
+      const { pane, tab } = made;
       const names = view.snapshot.tabs.filter((known) => known.workspaceId === workspace?.id).map((known) => known.label);
       // a tab nobody named went by its number, which the new tab has a new one of; one still open — another conversation
       // going on in it — is copied
       if (tab !== undefined && place?.tab !== undefined && !/^\d+$/.test(place.tab)) await herdr(['tab', 'rename', tab, names.includes(place.tab) ? copyName(place.tab, names) : place.tab]);
-      if (!(await startIn(pane, start))) return { ok: false, error: 'failed' };
-      return { ok: true, target: `#/${sessionId}` };
+      return (await startIn(pane, start)) ? { ok: true, target: `#/${sessionId}` } : { ok: false, error: 'failed' };
     },
     /**
      * A tab with nothing running in it — its shell at its prompt, as herdr brings tabs back after a restart of the
