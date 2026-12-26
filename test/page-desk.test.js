@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
+import { session } from '../test-support/memory-viewer.js';
 import { checkout, icons } from '../test-support/sessions.js';
 
 const release = {
@@ -122,6 +123,29 @@ test('The first file pinned, picked from those in the folder of the session, mak
   assert.deepEqual(desk(page), { name: 'site', notes: [], pins: ['logo.svg'] });
 });
 
+test('A file to pin is picked from the folder of the desk, though the session runs in one under it', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], desks: [ideas], files: { '/home/ann/plans.txt': '' } }, { at: `#/${checkout.id}` });
+
+  await page.press('Pin a file or folder by its path');
+  await page.press('/home/ann/plans.txt', { in: '.pins' });
+  await page.key('Enter');
+
+  assert.deepEqual(desk(page).pins, ['plans.txt', 'ideas.txt']);
+});
+
+test('A file pinned to a session alone stands beside that one only, one on the desk beside every session at it', async (t) => {
+  const another = session({ title: 'Write more tests', cwd: '/home/ann/shop', minutesAgo: 30 });
+  const page = await openPage(t, { ...knows, sessions: [checkout, another], files: { '/home/ann/shop/todo.md': '' } }, { at: `#/${checkout.id}` });
+
+  await page.press('Pin a file or folder by its path');
+  await page.press('/home/ann/shop/todo.md', { in: '.pins' });
+  await page.press('To this session');
+  const own = desk(page).pins;
+  await page.open(another);
+
+  assert.deepEqual([own, desk(page).pins], [['todo.md', 'CHANGELOG.md'], ['CHANGELOG.md']]);
+});
+
 test('A path with nothing there is not pinned, and says so', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
 
@@ -133,7 +157,7 @@ test('A path with nothing there is not pinned, and says so', async (t) => {
   assert.deepEqual(desk(page).pins, ['CHANGELOG.md']);
 });
 
-test('A note put away stands under any session, over a reload too, and opens again in the session it is of', async (t) => {
+test('A note put away stands under any session, over a reload too, and opens again in the session it is of, once', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   /** The session shown, the note in the side panel, and the one put away. */
   const where = () => [page.title(), page.texts('.panel-name').join(), page.texts('.doc-card').join()];
@@ -150,9 +174,14 @@ test('A note put away stands under any session, over a reload too, and opens aga
   await page.reload();
   const elsewhere = where();
   await page.press(`Open ${note}`);
+  const itsOwn = where();
+  // its notes are read anew then: it stays where it was put
+  await page.key('Escape');
+  await page.isComeBackTo();
 
-  assert.deepEqual([opened, openedAgain], [[checkout.title, note, ''], [checkout.title, note, '']]);
-  assert.deepEqual([elsewhere, where()], [[icons.title, '', note], [checkout.title, note, '']]);
+  const [inPanel, underIt] = [[checkout.title, note, ''], [checkout.title, '', note]];
+  assert.deepEqual([opened, openedAgain], [inPanel, inPanel]);
+  assert.deepEqual([elsewhere, itsOwn, where()], [[icons.title, '', note], inPanel, underIt]);
 });
 
 test('A note is saved as it is written, and listed by its first line', async (t) => {
@@ -197,22 +226,30 @@ test('A note shown in full stands so beside the session, over a reload too, and 
   assert.deepEqual([inFull, reloaded, notes()], [[[], ['Freeze on Friday']], [[], ['Freeze on Friday']], [[], []]]);
 });
 
-test('A note moved to another desk leaves this one, and stands on that one', async (t) => {
+test('A note moved to another desk leaves this one, and stands on that one, to be moved back', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  /** The desks the note open can be moved to. */
+  const offered = async () => {
+    await page.press('Move the note to another desk');
+    return page.texts('.note-desk-name');
+  };
 
   await page.press('Freeze on Friday');
-  await page.press('Move the note to another desk');
+  const others = await offered();
   await page.press('/home/ann/.desks/Ideas.json', { in: '.note-desks' });
   const left = [desk(page).notes, page.texts('.panel-name')];
   await page.press('Release');
   await page.press('/home/ann/.desks/Ideas.json');
+  const there = desk(page).notes;
+  await page.press('Freeze on Friday');
 
-  assert.deepEqual([left, desk(page).notes], [[['Ask Ben about the clock'], []], ['Freeze on Friday', 'A dark theme']]);
+  assert.deepEqual([left, there], [[['Ask Ben about the clock'], []], ['Freeze on Friday', 'A dark theme']]);
+  assert.deepEqual([others, await offered()], [['Ideas'], ['Release']]);
 });
 
 test('A note the viewer does not move stays on its desk, and says so', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
-  page.viewer.answers('POST /api/notes/move', { ok: false, error: 'no-desk' }, { status: 404 });
+  page.viewer.answers('POST /api/notes/move', undefined, { status: 404 });
 
   await page.press('Freeze on Friday');
   await page.press('Move the note to another desk');
@@ -229,24 +266,31 @@ test('A change of the notes is undone from their history', async (t) => {
   await page.press('Remove the note');
 
   await page.press("The notes' changes");
-  const steps = page.texts('.notes-step-head > :not(time)');
+  const steps = () => page.texts('.notes-step-head > span');
+  const removed = steps();
   await page.press('Undo it');
 
-  assert.deepEqual(steps, ['Removed', 'Freeze on Friday', '']);
+  assert.deepEqual([removed, steps()], [['Removed', 'Freeze on Friday'], ['Put back', 'Freeze on Friday', 'Removed', 'Freeze on Friday']]);
   assert.deepEqual(desk(page).notes.toSorted(), ['Ask Ben about the clock', 'Freeze on Friday']);
 });
 
-test("A note is saved to a file in the session's folder, named as the note is", async (t) => {
+test("A note is saved to a file in the session's folder, named as the note is; one there is replaced once its user says so", async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
-  const path = '/home/ann/shop/Freeze on Friday.md';
-  page.viewer.answers('POST /api/file/create', { ok: true, path });
-
   await page.press('Freeze on Friday');
   await page.press('Save the note to a file');
-  await page.press('Save');
+  /** What the page says of it, each time. @type {string[]} */
+  const says = [];
 
-  assert.deepEqual(page.viewer.asked('POST /api/file/create').map(({ body }) => body), [{ path, content: 'Freeze on Friday', replace: false }]);
-  assert.deepEqual(page.texts('.note-file-told'), [`Saved to ${path}`]);
+  for (const button of ['Save', 'Save', 'Replace it']) {
+    await page.press(button);
+    says.push(page.texts('.note-file-told').join());
+  }
+  await page.press("The project's files");
+  await page.press('Freeze on Friday.md');
+
+  const saved = 'Saved to /home/ann/shop/Freeze on Friday.md';
+  assert.deepEqual(says, [saved, 'A file is there already. Replace it', saved]);
+  assert.deepEqual(page.texts('.panel-body'), ['Freeze on Friday']);
 });
 
 test('A file pinned opens in the side panel, a folder pinned with what is in it', async (t) => {
