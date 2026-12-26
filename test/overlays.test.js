@@ -151,6 +151,35 @@ test('A press in what was opened from a form in a menu leaves all three open', (
   assert.deepEqual([menu, form, picker].map((one) => !one.hidden), [true, true, true]);
 });
 
+// A question asked in a menu closes as another item of the menu is pressed, and its view draws the menu anew: what was pressed
+// is in the menu no more by then, but it was, and the menu stays
+test('A press in a menu leaves it open, though what it closes has the menu drawn anew', (t) => {
+  const { page, button, list: menu, item } = pageWithList(t);
+  const question = put('div', { hidden: true });
+  page.overlays.open(menu, { opener: button });
+  page.overlays.open(question, { opener: put('button', { into: menu }), onClose: () => menu.replaceChildren(put('button')) });
+
+  pointerDown(item);
+
+  assert.deepEqual({ menu: !menu.hidden, question: !question.hidden }, { menu: true, question: false });
+});
+
+// The question waits for the click, for what is pressed in the menu to be there still, and the menu waits with it: a press
+// outside the two closes both together
+test('A menu closes at a click outside with what closes on a click, opened from it', (t) => {
+  const { page, button, list: menu, item } = pageWithList(t);
+  const question = put('div', { hidden: true });
+  page.overlays.open(menu, { opener: button });
+  page.overlays.open(question, { opener: item, closesOn: 'click' });
+  const now = () => ({ menu: !menu.hidden, question: !question.hidden });
+
+  pointerDown(document.body);
+  const landed = now();
+  page.press(document.body);
+
+  assert.deepEqual({ landed, clicked: now() }, { landed: { menu: true, question: true }, clicked: { menu: false, question: false } });
+});
+
 // A question asked in a menu is answered, or left by Escape: a press outside leaves it, and the menu it stands in
 test('What Escape alone closes stays at a press outside, with the menu it was opened from', (t) => {
   const page = emptyPage(t);
@@ -168,6 +197,21 @@ test('What Escape alone closes stays at a press outside, with the menu it was op
   page.press(feed);
 
   assert.deepEqual({ pressed, escaped, pressedAgain: !menu.hidden, agentStopped: page.agentStopped() }, { pressed: true, escaped: true, pressedAgain: false, agentStopped: 0 });
+});
+
+// The menu on a name comes as the button goes down, by Ctrl and a click on a Mac: that click, let go of, is of the press that
+// opened it
+test('What opens as a press lands is open still at its click', (t) => {
+  const page = emptyPage(t);
+  const name = put('span');
+  const menu = put('div', { hidden: true });
+  const desks = put('div', { hidden: true });
+  page.overlays.open(desks, { closesOn: 'escape' });
+  name.addEventListener('mousedown', () => page.overlays.open(menu));
+
+  page.press(name);
+
+  assert.equal(menu.hidden, false);
 });
 
 // A form keeps what is typed in it while a scroll begins outside it — a finger put down, the scrollbar taken: a press that

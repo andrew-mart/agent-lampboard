@@ -30,7 +30,9 @@
  * @property {import('./placing.js').Placing} [place] puts it in its place, now and again as the page moves or something
  *   opens in it; an element opened without one stands where the stylesheet has it
  * @property {ClosesOn} [closesOn] a press, unless told
- * @property {(by: ClosedBy) => void} [onClose] called once it is closed, whoever closed it
+ * @property {(by: ClosedBy) => void} [onClose] called once it is closed, whoever closed it. By a press, what was pressed has
+ *   yet to have its click: a view that draws itself anew here would take it away, and nothing would come of the press.
+ *   Such a view has the element closed on a click, and draws itself once that click is over
  * @property {() => Element | null | undefined} [openerAnew] the button as it is now, for a view that draws itself anew as
  *   it closes the element: the focus goes to it, what had it before being gone
  */
@@ -141,17 +143,20 @@ export function createOverlays() {
     if (!isDrawn) onPress('click', from.target);
   };
   /**
-   * Closes what a press closes, the one opened last first. One that stays keeps what it was opened from open too.
+   * Closes what a press closes. What was opened from an element keeps it open by staying; and an element that closes at a
+   * press, but stayed for that, goes with it on the click.
    * @param {'press' | 'click'} kind the press as it lands, or once it has come to a click
    * @param {EventTarget | null} target where it landed, wherever it was let go: a name is selected by drawing out of its box
    */
   const onPress = (kind, target) => {
-    /** @type {Set<Overlay | undefined>} */
-    const staying = new Set();
-    for (const overlay of inPage().reverse()) {
-      if (staying.has(overlay) || !isClosedBy(overlay, kind, target)) staying.add(overlay.parent);
-      else shut(overlay, 'press');
-    }
+    /** @param {Overlay} overlay @returns {boolean} */
+    const isLeaving = (overlay) => {
+      const children = inPage().filter(({ parent }) => parent === overlay);
+      const isClosed = isClosedBy(overlay, kind, target) || (children.length > 0 && isClosedBy(overlay, 'press', target));
+      return isClosed && children.every(isLeaving);
+    };
+    // all are asked before the first closes: its view may draw itself anew, and what was pressed is in it no more
+    for (const overlay of inPage().filter(isLeaving)) shut(overlay, 'press');
   };
   /** All in their places again, the page having moved — but for a long list scrolled inside. @param {Event} event */
   const onMove = ({ target }) => {
