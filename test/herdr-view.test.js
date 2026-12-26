@@ -1740,6 +1740,15 @@ test('restart_Should_StartTheSessionOnce_When_AskedTwiceAtOnce', async () => {
   assert.deepEqual({ outcomes, typed: typed() }, { outcomes: [{ ok: true }, { ok: true }, { ok: false, error: 'failed' }], typed: [`pane send-text w2:p1 claude --resume ${running}`] });
 });
 
+// A model's name may hold brackets, which zsh takes for a pattern: it finds no such file and starts nothing
+test('restart_Should_QuoteAModelsName_ForTheShell', async () => {
+  const { view, typed } = runningTab({}, { claudeGptCommand: 'claude-via-gpt', claudeModelOf: async () => ({ model: 'gpt-6-sol[1m]', at: 1 }) });
+
+  await view.restart(running, 'given', 'as-it-ran');
+
+  assert.deepEqual(typed(), [`pane send-text w2:p1 claude-via-gpt --resume ${running} --model 'gpt-6-sol[1m]'`]);
+});
+
 // A tab with nothing running in it — its shell at its prompt, as herdr brings tabs back after a restart of the computer
 // — goes on with the conversation that ran last in it: Claude Code resumes it there — through GPT when it ran so —
 // or Codex; a tab the history does not know goes on with its folder's latest Claude Code conversation, as

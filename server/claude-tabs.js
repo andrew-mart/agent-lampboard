@@ -154,7 +154,8 @@ export function claudeInTabs({ herdr, readRecords, command, gptCommand, answerOf
       const throughGpt = launcher === 'as-it-ran' ? goOn !== undefined && (await ranThroughGpt(goOn.session, answer)) : launcher === 'claude-gpt';
       const program = throughGpt ? gptCommand : command;
       if (program === undefined) return undefined;
-      const model = throughGpt && answer !== undefined && isGptModel(answer.model) ? ['--model', answer.model] : [];
+      // quoted: zsh takes the brackets of gpt-6-sol[1m] for a pattern
+      const model = throughGpt && answer !== undefined && isGptModel(answer.model) ? ['--model', answer.model.includes('[') ? `'${answer.model}'` : answer.model] : [];
       return {
         line: `${shellVariables(variables, restart.shell)}${[program, ...goingOn(goOn), ...model].join(' ')}`,
         started(pane, at) {
