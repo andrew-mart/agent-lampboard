@@ -63,3 +63,30 @@ test("The changes of a session's branch open in the side panel, those of a file 
   const asked = ['GET /api/changes', 'GET /api/changes/file'].flatMap(page.viewer.asked).map(({ query }) => [query.session, query.path]);
   assert.deepEqual(asked, [[limits.id, undefined], [limits.id, 'src/limits.ts']]);
 });
+
+test('What a file imports and what imports it are listed over it, and one of them opens', async (t) => {
+  const clock = '/home/ann/shop/src/clock.ts';
+  const page = await openPage(t, { sessions: [limits], files: { ...files, [clock]: 'export const now = () => 0;\n' } }, { at: `#/${limits.id}` });
+  page.viewer.answers('GET /api/links', { ok: true, imports: [{ line: 1, spec: './clock', path: clock }], importedBy: [] });
+  await page.press('/home/ann/shop/src/limits.ts:2');
+
+  await page.press('Links: what the file imports, and what imports it');
+  await page.press('./clock');
+
+  assert.deepEqual(page.viewer.asked('GET /api/links').map(({ query }) => query), [{ path: '/home/ann/shop/src/limits.ts', root: limits.cwd }]);
+  assert.match(page.texts('.panel-body').join(), /now = \(\) => 0;/);
+});
+
+test('A name in a file edited is looked up by the language servers of the viewer, and its definition opens', async (t) => {
+  const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
+  await page.press('/home/ann/shop/src/limits.ts:2');
+  await page.press('Edit the file here');
+  const definition = { path: '/home/ann/shop/src/clock.ts', line: 1, column: 14, text: 'export const now = () => 0;' };
+  page.viewer.answers('POST /api/names', { ok: true, root: limits.cwd, definitions: [definition] });
+
+  await page.press('Go to definition (F12)');
+
+  const asked = { name: 'export', path: '/home/ann/shop/src/limits.ts', line: 2, column: 1, intent: 'definition' };
+  assert.deepEqual(page.viewer.asked('POST /api/names').map(({ body }) => body), [asked]);
+  assert.deepEqual(page.texts('.panel-name'), ['clock.ts']);
+});
