@@ -1934,7 +1934,8 @@ test('continueTab_Should_ResumeAgysConversationInAgy_UnlessAgyHoldsItNow', async
 
 // Exit in a session's details: what runs over its tab's shell — Claude Code, or Codex — ends, its turn and background
 // commands with it, the tab left at its shell's prompt, nothing typed there; a session in no herdr tab, or a pane whose
-// shell herdr does not tell — what to end and what to leave unknown — is not touched
+// shell herdr does not tell — what to end and what to leave unknown — is not touched. Codex is ended by its own program's name:
+// on Windows npm's launcher is in front of it, and ended alone leaves Codex reading the terminal
 test('exit_Should_EndWhatRunsOverTabsShell_ForClaudeAndCodex_LeavingTheShell', async () => {
   const thread = '01a13a06-5376-7481-9aa7-ec19297d2f7c';
   const unknownShell = '9a1c2a10-1111-4222-8333-000000000301';
@@ -1947,19 +1948,19 @@ test('exit_Should_EndWhatRunsOverTabsShell_ForClaudeAndCodex_LeavingTheShell', a
       { pane_id: 'w2:p3', workspace_id: 'w2', tab_id: 'w2:t3', cwd: 'D:/notes', agent: 'claude', pid: 301 },
     ],
   });
-  /** @type {number[]} */
+  /** The processes ended, with the program told. @type {(number | string)[]} */
   const ended = [];
   const records = [runningRecord, { pid: 301, sessionId: unknownShell, kind: 'interactive', status: 'idle', updatedAt: 1 }];
   const view = viewOf({
     herdr,
     readRecords: async () => records,
     codexThreads: async () => [{ id: thread, cwd: 'D:/maps', name: 'Draw the old map', activeAt: 2 }],
-    restart: { env: [], shell: 'posix', endProcess: async (pid) => (ended.push(pid), true) },
+    restart: { env: [], shell: 'posix', endProcess: async (pid, program) => (ended.push(program === undefined ? pid : `${pid} ${program}`), true) },
   });
 
   const outcomes = [await view.exit(running), await view.exit(thread), await view.exit(unknownShell), await view.exit('9a1c2a10-1111-4222-8333-000000000999')];
 
-  assert.deepEqual({ outcomes, ended }, { outcomes: [{ ok: true }, { ok: true }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [101, 201] });
+  assert.deepEqual({ outcomes, ended }, { outcomes: [{ ok: true }, { ok: true }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }], ended: [101, '201 codex'] });
 });
 
 // An agy session restarted where it runs: what runs over its tab's shell ends — leaving the shell — and agy starts

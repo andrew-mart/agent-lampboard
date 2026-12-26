@@ -55,6 +55,7 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  * @typedef {object} StartedAgent
  * @property {readonly Exclude<import('../public/model/herdr.js').TabStart, 'shell'>[]} launchers — the starts of a new tab
  *   that start it; an empty list: this viewer cannot
+ * @property {string} [program] - its native program, to be ended by name: npm's launcher may be in front of it (end-process.js)
  * @property {boolean} forks — whether its sessions can be forked; a copy of the tab has a shell otherwise
  * @property {boolean} titlesTerminal — whether its terminal's title is the conversation's
  * @property {boolean} tellsWhatIsOpen — whether a session it tells open is open: one that cannot tell for certain may take a
@@ -729,7 +730,8 @@ export function createHerdrView({
     async exit(sessionId) {
       const place = await ownPlace(sessionId);
       if (place === undefined) return { ok: false, error: 'failed' };
-      const ended = await paneShell(herdr, place.pane).clear(restart.endProcess);
+      const program = agentNamed(place.agent)?.program;
+      const ended = await paneShell(herdr, place.pane).clear((pid) => restart.endProcess(pid, program));
       latest = undefined;
       return ended ? { ok: true } : { ok: false, error: 'failed' };
     },

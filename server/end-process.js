@@ -31,7 +31,8 @@ async function windowsProgram(pid, program) {
  */
 export async function endProcess(foreground, { waitMs, stepMs }, program) {
   const pid = program !== undefined && process.platform === 'win32' ? await windowsProgram(foreground, program) : foreground;
-  if (pid === undefined) return false;
+  // no such program there: another one, or gone with the launcher ended before it
+  if (pid === undefined) return !isRunning(foreground);
   try {
     process.kill(pid);
   } catch (error) {

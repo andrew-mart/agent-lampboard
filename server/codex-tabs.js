@@ -20,6 +20,8 @@ import { paneShell, shellLooks, shellStepMs } from './pane-shell.js';
  * @property {import('./herdr-view.js').Restarting} restart
  */
 
+const program = 'codex';
+
 /**
  * @param {CodexTabsDeps} deps
  * @returns {import('./herdr-view.js').TabAgent}
@@ -68,6 +70,7 @@ export function codexInTabs({ herdr, threads, command, history, restart }) {
   return {
     name: 'codex',
     launchers: ['codex'],
+    program,
     forks: true,
     titlesTerminal: true,
     async look(panes, fronts) {
@@ -106,7 +109,7 @@ export function codexInTabs({ herdr, threads, command, history, restart }) {
     async end(pane) {
       const shell = paneShell(herdr, pane);
       const [client, ...others] = await shell.running();
-      if (client === undefined || others.length > 0 || !(await restart.endProcess(client, 'codex'))) return false;
+      if (client === undefined || others.length > 0 || !(await restart.endProcess(client, program))) return false;
       // A launcher may still own the terminal while its Codex client is exiting.
       for (let look = 0; look < shellLooks; look++) {
         await delay(shellStepMs);
