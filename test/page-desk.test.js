@@ -208,6 +208,43 @@ test('A note is saved as it is written, and listed by its first line', async (t)
   assert.deepEqual([written, desk(page).notes], Array(2).fill(['Book the room', 'Ask Ben about the clock', 'Freeze on Friday']));
 });
 
+/** @typedef {Awaited<ReturnType<typeof openPage>>['viewer']} Viewer */
+/**
+ * The next change of the notes lost under way, as a phone loses what its page asks with the browser put away: it never
+ * reaches the viewer, and neither ends nor fails.
+ * @param {Viewer} viewer
+ */
+const losesNextNote = (viewer) => {
+  viewer.answers('POST /api/notes', undefined, { times: 1 });
+  viewer.hold('POST /api/notes', { times: 1 });
+};
+
+/** @type {readonly [string, (viewer: Viewer) => unknown][]} */
+const unheard = [
+  ['with the viewer out of reach', (viewer) => viewer.leaves()],
+  ['the first request of it lost under way', losesNextNote],
+];
+for (const [how, becomes] of unheard) {
+  test(`A note written ${how} stays as it is written, and is with the viewer once that answers`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+    const written = ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday'];
+
+    await becomes(page.viewer);
+    await page.press('Write a note');
+    await page.passes(25_000);
+    await page.type('Book the room');
+    await page.passes(5000);
+    const meanwhile = desk(page).notes;
+    await page.open(icons);
+    await page.open(checkout);
+    const openedAgain = desk(page).notes;
+    await page.viewer.comesBack();
+    await page.reload();
+
+    assert.deepEqual([meanwhile, openedAgain, desk(page).notes], [written, written, written]);
+  });
+}
+
 test('A note named in the side panel is listed by that name, and removed there leaves the list and the panel', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
 

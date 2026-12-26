@@ -37,14 +37,15 @@ export async function askViewer(address, query = {}, how = {}) {
  * Tells the viewer something: a change, an order, or a question too long for an address.
  * @param {string} address
  * @param {Readonly<Record<string, unknown>>} what
- * @param {{ keepalive?: boolean, withinMs?: number }} [how] - keepalive: it goes though the page is closed meanwhile;
- *   withinMs: given up when nothing of an answer comes for so long, and a second more for each thousand characters told
+ * @param {{ keepalive?: boolean, withinMs?: number, changeId?: string }} [how] - keepalive: it goes though the page is
+ *   closed meanwhile; withinMs: given up when nothing of an answer comes for so long, and a second more for each thousand
+ *   characters told; changeId: a change's own, for it to be made once however often it is told (server/told-once.js)
  * @returns {Promise<unknown>} — what the viewer answered, as askViewer gives it; a refusal in plain words is an answer here,
  *   those words its reason: { ok: false, error }
  */
-export async function tellViewer(address, what, { withinMs, ...how } = {}) {
+export async function tellViewer(address, what, { withinMs, changeId, ...how } = {}) {
   // the viewer takes these from its own page alone, and knows it by the headers (server/app.js: handleWrite)
-  const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1' };
+  const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1', ...(changeId === undefined ? {} : { 'X-Viewer-Change': changeId }) };
   const body = JSON.stringify(what);
   const inTime = withinMs === undefined ? {} : { withinMs: withinMs + body.length * msPerCharacter };
   return answerTo(address, { ...how, ...inTime, method: 'POST', headers, body });
