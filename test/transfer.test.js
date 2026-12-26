@@ -1,8 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { lstat, mkdir, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { crc32, inflateRawSync } from 'node:zlib';
 import { tempDir } from '../test-support/temp-dir.js';
 import { attachment, fileToDownload, folderToZip, uploadFile, writeZip } from '../server/transfer.js';
@@ -136,6 +138,27 @@ test('uploadFile_Should_WriteFileIntoFolder_ReplacingOnlyWhenAsked_AndRefuseBadN
       notes: 'new',
     },
   );
+});
+
+// A stream opens its file by itself. On a slow disk that may be after the upload was refused, or its sender gone, and what is
+// left of it was removed.
+test('Nothing is left of an upload that is refused, or broken off, before its file is open', async (t) => {
+  const folder = tempDir('transfer-left-');
+  const { open } = fs;
+  t.mock.method(fs, 'open', (/** @type {Parameters<typeof open>} */ ...asked) => void setTimeout(() => open(...asked), 20));
+  const bodies = {
+    refused: Readable.from([Buffer.from('more than ten bytes')]),
+    brokenOff: (async function* () {
+      yield Buffer.from('half');
+      throw new Error('The sender is gone');
+    })(),
+  };
+
+  const refused = await uploadFile(folder, 'big.bin', bodies.refused, { existing: 'keep', maxBytes: 10, home: 'C:/Users/ann' });
+  await assert.rejects(uploadFile(folder, 'half.bin', bodies.brokenOff, { existing: 'keep', maxBytes: 10, home: 'C:/Users/ann' }), /half\.bin/);
+  await delay(60);
+
+  assert.deepEqual([refused, await readdir(folder)], [{ ok: false, error: 'too-large' }, []]);
 });
 
 // On a file system blind to case — Windows', macOS's — a name told from one already there only by its case is that

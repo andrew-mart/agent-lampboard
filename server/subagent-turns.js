@@ -49,27 +49,19 @@ function waitsOn(pane, working) {
 const quietMs = 15 * 60_000;
 
 /**
- * Whether a session's subagents work on: one its transcript's tasks take for running (tasks.js) whose own transcript
- * wrote lately. One gone quiet, or whose transcript is nowhere, is not: the tasks may take for running a subagent left
- * in a branch rewound, or one whose report never came — a restart. The session's transcript is read again only once
- * it has changed; its subagents' are looked at each time, a look at a file each.
- * @param {{ find: (session: string) => Promise<string | undefined>, stampOf: (path: string) => Promise<string | undefined>, tasksOf: (path: string) => Promise<readonly { kind: 'agent' | 'shell', state: string, taskId: string | undefined }[]>, activeAt: (session: string, taskId: string) => Promise<number | undefined>, now: () => number }} deps
- *   — find: the session's transcript; stampOf: its time and size now, none once it is gone; tasksOf: its tasks;
- *   activeAt: when a subagent's own transcript wrote last, ms — none where it is not found
- * @returns {(session: string) => Promise<boolean>}
+ * Tells whether a session's subagents are still at work. A subagent is at work if the session's tasks take it for running
+ * (tasks.js) and its own transcript was written to lately. The tasks alone do not tell: they may take for running a subagent
+ * of a branch that was rewound, or one whose report never came because the agent was restarted.
+ * @param {{
+ *   of: (session: string) => { tasks: () => Promise<readonly import('./tasks.js').Task[]> },
+ *   ofSubagent: (session: string, subagent: string) => { writtenAt: () => Promise<number | undefined> },
+ * }} transcripts What is asked of transcripts.js.
+ * @param {string} session
+ * @param {number} now The time now, in ms.
+ * @returns {Promise<boolean>}
  */
-export function createSubagentWatch({ find, stampOf, tasksOf, activeAt, now }) {
-  /** The subagents each transcript took for running last, by its path, and the stamp it had then. */
-  /** @type {Map<string, { stamp: string, running: readonly string[] }>} */
-  const told = new Map();
-  return async (session) => {
-    const path = await find(session);
-    const stamp = path === undefined ? undefined : await stampOf(path);
-    if (path === undefined || stamp === undefined) return false;
-    const known = told.get(path);
-    const running = known?.stamp === stamp ? known.running : (await tasksOf(path)).flatMap((task) => (task.kind === 'agent' && task.state === 'running' && task.taskId !== undefined ? [task.taskId] : []));
-    told.set(path, { stamp, running });
-    const wrote = await Promise.all(running.map((taskId) => activeAt(session, taskId)));
-    return wrote.some((at) => at !== undefined && now() - at < quietMs);
-  };
+export async function subagentsWorkOn(transcripts, session, now) {
+  const running = (await transcripts.of(session).tasks()).filter((task) => task.kind === 'agent' && task.state === 'running');
+  const wrote = await Promise.all(running.map(({ taskId }) => (taskId === undefined ? undefined : transcripts.ofSubagent(session, taskId).writtenAt())));
+  return wrote.some((at) => at !== undefined && now - at < quietMs);
 }

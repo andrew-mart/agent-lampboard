@@ -1,0 +1,559 @@
+// @ts-check
+// Claude Code, Codex and agy in a pane of herdr's, made up: each draws its screens as the agent does and takes the keys as
+// it would — simply, but whole enough for every command the page has. One thing may go wrong on the way: herdr refuses
+// something sent into the pane, or the agent asks something right after it.
+
+/**
+ * @typedef {import('../server/composer.js').HerdrReply} HerdrReply
+ * @typedef {{ at: number, what: 'refused' | 'asked' | 'asked, drawn late' | 'asked before' }} Trouble — at: which of the things
+ *   sent it comes with, the first one 1; refused: herdr does not take it; asked: the agent takes it and at once asks whether
+ *   to run a command; drawn late: a tenth of a second passes before its screen shows either; before: it asks first, and what
+ *   was sent comes into the question
+ */
+
+/**
+ * @typedef {object} SimulatedAgent
+ * @property {(args: readonly string[]) => Promise<HerdrReply>} run — herdr's commands to its pane
+ * @property {string[]} sent — all that was sent into the pane, in order: text typed or pasted, keys; ✗ — refused
+ * @property {(command: string) => void} asks — asks whether to run a command, as trouble has it do
+ * @property {() => string | undefined} answer — what was answered to that, the last one if it asked several; "moved" — nothing
+ *   yet, but its cursor is no longer on the first answer
+ * @property {() => string} box — the text in the agent's prompt box
+ * @property {() => readonly string[]} queued — the prompts it took, at work, for later
+ */
+
+const rule = '─'.repeat(50);
+
+/** The answer that opens a line of one's own words, its digit too. */
+const ownWords = 'Type something.';
+
+/**
+ * What an agent asks: the arrows go along its answers, Enter picks the one under the cursor, a digit its own, Esc leaves. With a
+ * line for words of one's own what is typed goes there, the cursor with it — a digit, too, then.
+ * @param {readonly string[]} lines — what it says over them
+ * @param {readonly string[]} answers
+ */
+function createQuestion(lines, answers) {
+  let cursor = 0;
+  let own = '';
+  const onOwnWords = () => answers[cursor] === ownWords;
+  /** @type {string | undefined} */
+  let picked;
+  return {
+    lines,
+    /** @param {string} mark — how the agent marks the row under the cursor */
+    rows: (mark) => answers.map((answer, at) => ({ answer: answer === ownWords && own !== '' ? own : answer, mark: at === cursor ? mark : ' ' })),
+    isOpen: () => picked === undefined,
+    answer: () => picked ?? (cursor === 0 ? undefined : 'moved'),
+    /** @param {string} text */
+    type(text) {
+      if (!answers.includes(ownWords)) return;
+      cursor = answers.indexOf(ownWords);
+      own += text;
+    },
+    /** @param {string} key */
+    press(key) {
+      if (key === 'down') cursor = Math.min(answers.length - 1, cursor + 1);
+      if (key === 'up') cursor = Math.max(0, cursor - 1);
+      if (key === 'backspace') own = own.slice(0, -1);
+      if (key === 'enter') picked = onOwnWords() ? own : answers[cursor];
+      if (key === 'esc') picked = 'left with Esc';
+      if (!/^\d$/.test(key)) return;
+      if (onOwnWords()) own += key;
+      else if (answers[Number(key) - 1] === ownWords) cursor = Number(key) - 1;
+      else picked = answers[Number(key) - 1];
+    },
+  };
+}
+
+/** @typedef {ReturnType<typeof createQuestion>} Question */
+
+/** Whether to run a command: the first answer is the one nobody gave. @param {string} command */
+const commandQuestion = (command) => createQuestion([command, 'Do you want to run it?'], ['Yes', 'No']);
+
+/**
+ * The pane of an agent, as herdr reads it and types into it.
+ * @param {object} agent - question: the one that came as trouble, while it is open
+ * @param {(question: Question | undefined) => string} agent.screen
+ * @param {(key: string, question: Question | undefined) => void} agent.press
+ * @param {(text: string, question: Question | undefined) => void} agent.type
+ * @param {(text: string, question: Question | undefined) => void} agent.paste
+ * @param {() => string} agent.box
+ * @param {() => readonly string[]} agent.queued
+ * @param {Trouble | undefined} trouble
+ * @returns {SimulatedAgent}
+ */
+function paneWith({ screen, press, type, paste, box, queued }, trouble) {
+  /** @type {string[]} */
+  const sent = [];
+  /** @type {Question | undefined} */
+  let question;
+  /** The screen as it was before what was sent last, and until when it stands. @type {{ text: string, until: number } | undefined} */
+  let earlier;
+  const open = () => (question?.isOpen() === true ? question : undefined);
+  /** @param {string} told @param {() => void} take @returns {HerdrReply} */
+  const take = (told, take) => {
+    const comes = sent.length + 1 === trouble?.at ? trouble.what : undefined;
+    sent.push(comes === 'refused' ? `✗ ${told}` : told);
+    if (comes === 'refused') return { ok: false, error: 'refused', missing: false };
+    if (comes === 'asked, drawn late') earlier = { text: screen(open()), until: Date.now() + 100 };
+    if (comes === 'asked before') question = commandQuestion('npm test');
+    take();
+    if (comes === 'asked' || comes === 'asked, drawn late') question = commandQuestion('npm test');
+    return { ok: true, json: { result: { type: 'ok' } }, text: '' };
+  };
+  return {
+    sent,
+    asks: (command) => void (question = commandQuestion(command)),
+    answer: () => question?.answer(),
+    box,
+    queued,
+    async run(args) {
+      const [, command, , ...rest] = args;
+      if (command === 'read') return { ok: true, json: undefined, text: earlier !== undefined && Date.now() < earlier.until ? earlier.text : screen(open()) };
+      if (command === 'send-keys') return take(counted(rest), () => { for (const key of rest) press(key, open()); });
+      const text = rest.join(' ');
+      return take(text, () => (command === 'paste-text' ? paste : type)(text, open()));
+    },
+  };
+}
+
+/**
+ * @typedef {object} Looked — a look at the agent's screen
+ * @property {number} look — which one, the first 1
+ * @property {number} sent — how many things were sent into the pane before it
+ * @property {boolean} isInView — it reads what is in view, which a pane scrolled up in herdr has other lines in; else the last
+ *   lines
+ */
+
+/**
+ * An agent with another screen in the place of its own at times: drawn late, out of view, or in a way the viewer does not know.
+ * @param {SimulatedAgent} agent
+ * @param {(looked: Looked) => readonly string[] | undefined} instead — the lines read; none: its own
+ * @returns {SimulatedAgent}
+ */
+export function showing(agent, instead) {
+  let look = 0;
+  return {
+    ...agent,
+    async run(args) {
+      const lines = args[1] === 'read' ? instead({ look: ++look, sent: agent.sent.length, isInView: args.includes('visible') }) : undefined;
+      return lines === undefined ? agent.run(args) : { ok: true, json: undefined, text: lines.join('\n') };
+    },
+  };
+}
+
+/**
+ * An agent that takes nothing more once so many things were sent to it: herdr has them all the same.
+ * @param {SimulatedAgent} agent
+ * @param {number} sent
+ * @returns {SimulatedAgent}
+ */
+export function deafAfter(agent, sent) {
+  let lost = 0;
+  return {
+    ...agent,
+    async run(args) {
+      if (args[1] === 'read' || agent.sent.length < sent) return agent.run(args);
+      if (++lost > 50) throw new Error('sent to for good, though it takes nothing');
+      return { ok: true, json: undefined, text: '' };
+    },
+  };
+}
+
+/**
+ * An agent that takes Enter for none the first time: herdr has it, and nothing comes of it.
+ * @param {SimulatedAgent} agent
+ * @param {() => void} [lost] - called then
+ * @returns {SimulatedAgent}
+ */
+export function losingItsFirstEnter(agent, lost = () => undefined) {
+  let isLost = false;
+  return {
+    ...agent,
+    async run(args) {
+      if (isLost || !args.includes('enter')) return agent.run(args);
+      isLost = true;
+      lost();
+      return { ok: true, json: undefined, text: '' };
+    },
+  };
+}
+
+/**
+ * Keys as the tests write them: "down×4 up".
+ * @param {readonly string[]} keys
+ */
+function counted(keys) {
+  /** @type {{ key: string, times: number }[]} */
+  const runs = [];
+  for (const key of keys) {
+    const last = runs.at(-1);
+    if (last?.key === key) last.times++;
+    else runs.push({ key, times: 1 });
+  }
+  return runs.map(({ key, times }) => (times === 1 ? key : `${key}×${times}`)).join(' ');
+}
+
+/**
+ * Lines of a box, the first one opened by the agent's mark.
+ * @param {string} mark
+ * @param {string} text
+ */
+const boxLines = (mark, text) => text.split('\n').map((line, at) => `${at === 0 ? mark : ' '} ${line}`.trimEnd());
+
+/** How many lines of a draft a box of Claude Code's, or Codex's, has in view on a small screen: the last ones. */
+const linesInView = 7;
+/** What Claude Code takes for a paste when more comes at once: its box shows a mark for it, and no command is read out of it. */
+const typedAtMost = 800;
+
+/**
+ * The keys Claude Code takes a typed text for while it asks something: one character alone; and, the first line of several a
+ * single word, each line that is one. None of a text it takes for one.
+ * @param {string} text
+ */
+const keysIn = (text) => (/^\S*(?:\n|$)/.test(text) ? text.split('\n').filter((line) => [...line].length === 1) : []);
+
+/**
+ * Claude Code's box between its rules, over its footer: of a draft with more lines the last ones, the rule over them telling
+ * how many are out of view, none of them marked; a shell command with its ! in the mark's place. The rule over it ends in the
+ * session's name, if it was given one.
+ * @param {string} text
+ * @param {string | undefined} name
+ */
+function claudeBox(text, name) {
+  const lines = text.split('\n');
+  const out = Math.max(0, lines.length - linesInView);
+  const shell = text.startsWith('!');
+  const [first = '', ...rest] = lines.slice(out);
+  const marked = out > 0 ? `  ${first}` : shell ? `! ${first.slice(1)}` : `❯ ${first}`;
+  const top = name === undefined ? rule : `${'─'.repeat(37)} ${name} ─`;
+  return [out > 0 ? `─── ↑ ${out} more ${'─'.repeat(37)}` : top, marked.trimEnd(), ...rest.map((line) => `  ${line}`), rule, shell ? '  ! for shell mode' : '  ⏵⏵ auto mode on'];
+}
+
+/**
+ * Claude Code at work, a message waiting to be rewound to. What it asks stands in its box's place.
+ * @param {object} [start]
+ * @param {string} [start.box]
+ * @param {readonly string[]} [start.queue]
+ * @param {string} [start.name] - the session's, as /rename gives it one
+ * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript'} [start.shows] - question: of its own,
+ *   answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
+ *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in
+ * @param {string} [start.stopped] - the prompt it puts back into its box when it is stopped
+ * @param {Trouble} [start.trouble]
+ */
+export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', stopped, trouble } = {}) {
+  const message = 'Add a price filter';
+  const models = ['Sonnet', 'Opus'];
+  const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
+  let box = draft;
+  let pasted = false;
+  let queue = [...waiting];
+  let back = stopped;
+  /** @type {'box' | 'question' | 'models' | 'panel' | 'messages' | 'confirmation' | 'transcript'} */
+  let view = shows;
+  /** Where the cursor is in a list: the models, or the messages from "(current)" up. */
+  let cursor = 0;
+  let aside = '';
+  let escaped = false;
+  /** Its box under a question, a text having come in as a paste: it has the keys till it is empty. */
+  let underQuestion = false;
+
+  /** @param {Question} question */
+  const asking = (question) => ['● Working on it', rule, ...question.lines, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
+  const screens = {
+    box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(pasted ? '[Pasted text #1]' : box, name))],
+    transcript: () => ['❯ fix the flaky test', '', '● Fixed.', '', rule, '  working · Showing detailed transcript · ctrl+o to toggle · ? for shortcuts'],
+    question: () => asking(own),
+    models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
+    panel: () => ['● Working on it', '▔'.repeat(20), `    /btw ${aside}`, '      It is in src/config.ts.', '    ↑/↓ to scroll · c to copy · f to fork · Esc to close'],
+    messages: () => ['▔'.repeat(40), '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', `  ${cursor === 1 ? '❯' : ' '} ${message}`, '', `  ${cursor === 0 ? '❯' : ' '} (current)`, '', '  Enter to continue · Esc to cancel'],
+    confirmation: () => ['▔'.repeat(40), '  Rewind', '', '  Restore to the point before you sent this message:', '', `  │ ${message}`, '  │ (3m ago)', '', '  ❯ 1. Restore conversation', '    2. Summarize from here', '    3. Never mind'],
+  };
+  const presses = {
+    /** @param {string} key */
+    box(key) {
+      if (pasted && (key === 'enter' || key === 'backspace')) {
+        if (key === 'enter') queue.push(box);
+        [box, pasted] = ['', false];
+        return;
+      }
+      if (key === 'enter' && box === '/model') view = 'models';
+      else if (key === 'enter' && box === '/rewind') view = 'messages';
+      else if (key === 'enter' && box.startsWith('/btw ')) [aside, view] = [box.slice('/btw '.length), 'panel'];
+      else if (key === 'enter' && box !== '') queue.push(box);
+      if (key === 'enter' || key === 'ctrl+s') box = '';
+      if (key === 'ctrl+s') queue = [];
+      if (key === 'up' && box === '') [box, queue] = [queue.join('\n'), []];
+      if (key === 'backspace') box = box.slice(0, -1);
+      if (key !== 'esc') return;
+      // Esc stops the turn and gives the prompt back; twice, it empties the box
+      if (back !== undefined) [box, back] = [back, undefined];
+      else if (escaped) box = '';
+      escaped = !escaped;
+    },
+    /** @param {string} key */
+    question(key) {
+      own.press(key);
+      if (!own.isOpen()) view = 'box';
+    },
+    /** @param {string} key */
+    models(key) {
+      if (key === 'down') cursor = 1;
+      if (key === 'up') cursor = 0;
+      if (key === 's' || key === 'enter' || key === 'esc') view = 'box';
+    },
+    /** @param {string} key */
+    panel(key) {
+      if (key === 'esc') view = 'box';
+    },
+    /** @param {string} key */
+    messages(key) {
+      if (key === 'down') cursor = 0;
+      if (key === 'up') cursor = 1;
+      if (key === 'enter') view = cursor === 1 ? 'confirmation' : 'box';
+      if (key === 'esc') view = 'box';
+    },
+    /** @param {string} key */
+    transcript(key) {
+      if (key === 'ctrl+o' || key === 'esc') view = 'box';
+    },
+    /** @param {string} key */
+    confirmation(key) {
+      if (key === '1') [box, view] = [message, 'box'];
+      if (key === 'esc') view = 'messages';
+    },
+  };
+  /** @param {string} text */
+  const putInto = (text) => {
+    if (view === 'question') own.type(text);
+    else if (view !== 'transcript') [box, pasted] = [box + text, pasted || text.length > typedAtMost];
+    else if (text.includes('q')) [box, view] = [text.slice(text.indexOf('q') + 1), 'box'];
+  };
+  /** @param {string} text */
+  const putUnder = (text) => {
+    underQuestion = true;
+    putInto(text);
+  };
+  return paneWith(
+    {
+      screen(question) {
+        if (question === undefined) return screens[view]().join('\n');
+        return [...asking(question), ...(underQuestion ? claudeBox(box, name) : [])].join('\n');
+      },
+      press(key, question) {
+        if (question === undefined || underQuestion) presses[view](key);
+        else question.press(key);
+        if (box === '') underQuestion = false;
+      },
+      type(text, question) {
+        if (question === undefined) putInto(text);
+        else if (/^.*\s.*\n/.test(text)) putUnder(text);
+        else for (const key of keysIn(text)) question.press(key);
+      },
+      paste: (text, question) => (question === undefined ? putInto : putUnder)(text),
+      box: () => box,
+      queued: () => queue,
+    },
+    trouble,
+  );
+}
+
+/**
+ * agy at work, a message waiting to be rewound to. What it asks stands in its box's place.
+ * @param {object} [start]
+ * @param {string} [start.box]
+ * @param {readonly string[]} [start.queue]
+ * @param {'box' | 'question'} [start.shows] - question: of its own, answered by the page
+ * @param {string} [start.aside] - a side question answered, its answer open over the box
+ * @param {Trouble} [start.trouble]
+ */
+export function simulatedAgy({ box: draft = '', queue: waiting = [], shows = 'box', aside: asked, trouble } = {}) {
+  const message = 'Add a price filter';
+  const own = createQuestion(['Which page?'], ['Catalogue', 'Checkout']);
+  let box = draft;
+  let queue = [...waiting];
+  /** @type {'box' | 'question' | 'messages'} */
+  let view = shows;
+  let cursor = 0;
+  let aside = asked;
+
+  const top = ['      Antigravity CLI 1.5.4', '', '⢿  Generating...'];
+  /** @param {Question} question */
+  const asking = (question) => [...top, rule, ...question.lines, '', ...question.rows('>').map(({ answer, mark }) => `${mark} ${answer}`), '', '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command', 'esc to cancel'];
+  const messages = () => ['Rewind Conversation', '', `${cursor === 1 ? '>' : ' '} ${message}`, `${cursor === 0 ? '>' : ' '} (current)`, 'Keyboard: ↑/↓ Navigate  enter Select  esc Cancel'];
+  const screen = () => [
+    ...top,
+    ...queue.map((text, at) => `▸ ${text}${at === queue.length - 1 ? ' (alt+m to send immediately)' : ''}`),
+    ...(aside === undefined ? [] : [` ┃ /btw ${aside}`, ' ┃', ' ┃   Yes, it is.', ' ┃ Enter/Esc to dismiss']),
+    rule,
+    ...boxLines('>', box),
+    rule,
+    ...(view === 'messages' ? messages() : [queue.length > 0 ? '  Press up to edit queued messages' : '? for shortcuts']),
+  ];
+  /** @param {string} key */
+  const pressInBox = (key) => {
+    if (key === 'enter' && box === '' && aside !== undefined) aside = undefined;
+    else if (key === 'enter' && box === '/rewind') view = 'messages';
+    else if (key === 'enter' && box.startsWith('/btw ')) aside = box.slice('/btw '.length);
+    else if (key === 'enter' && box !== '') queue.push(box);
+    if (key === 'alt+m' && box === '') queue = [];
+    if (key === 'enter' || key === 'alt+m') box = '';
+    if (key === 'up' && box === '') [box, queue] = [queue.join('\n'), []];
+    if (key === 'backspace') box = box.slice(0, -1);
+  };
+  /** @param {string} key */
+  const pressInMessages = (key) => {
+    if (key === 'down') cursor = 0;
+    if (key === 'up') cursor = 1;
+    if (key === 'enter' && cursor === 1) box = message;
+    if (key === 'enter' || key === 'esc') view = 'box';
+  };
+  /** @param {string} text @param {Question | undefined} question */
+  const putInto = (text, question) => {
+    if (question === undefined && view === 'box') box += text;
+  };
+  return paneWith(
+    {
+      screen: (question) => (question !== undefined ? asking(question) : view === 'question' ? asking(own) : screen()).join('\n'),
+      press(key, question) {
+        if (question !== undefined) question.press(key);
+        else if (view === 'question') own.press(key);
+        else (view === 'messages' ? pressInMessages : pressInBox)(key);
+        if (!own.isOpen()) view = 'box';
+      },
+      type: putInto,
+      paste: putInto,
+      box: () => box,
+      queued: () => queue,
+    },
+    trouble,
+  );
+}
+
+/** The letters that answer Codex's question whether to run a command, as the digits do: each letter of a typed text is a key. */
+const codexAnswers = new Map([['y', '1'], ['n', '2']]);
+
+/**
+ * Codex at its prompt box, a side conversation beside its thread or none: the keys go to one of the two, its box drawn
+ * between rules. What it asks stands in the place of the box that has the keys.
+ * @param {object} [start]
+ * @param {string} [start.box] - of the thread
+ * @param {readonly string[]} [start.queue]
+ * @param {'thread' | 'side'} [start.keys] - where the keys go; told: a side conversation is open
+ * @param {string} [start.sideBox]
+ * @param {string} [start.switchKey] - what moves the keys between the two: Ctrl+/, unless its keymap has another
+ * @param {boolean} [start.isAtWork] - on the thread's turn, which Esc in its box stops
+ * @param {boolean} [start.isSideAtWork]
+ * @param {boolean} [start.isHelpOpen] - its shortcuts, under the thread's box, till Esc closes them
+ * @param {boolean} [start.asks] - it asks the thread something of its own, answered by the page
+ * @param {Trouble} [start.trouble]
+ */
+export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sideBox = '', switchKey = 'ctrl+/', isAtWork = false, isSideAtWork = false, isHelpOpen = false, asks = false, trouble } = {}) {
+  const prompt = 'Name the vegetable';
+  const own = createQuestion(['Which bed?'], ['The sunny one', 'The other']);
+  const boxes = { thread: draft, side: sideBox };
+  let queue = [...waiting];
+  let sideOpen = keys !== undefined;
+  /** @type {'thread' | 'side'} */
+  let focus = keys ?? 'thread';
+  /** Its backtrack: Esc primes it, Esc again browses the prompts, Enter reverts to before the one browsed. */
+  /** @type {'none' | 'primed' | 'browsing' | 'reverted'} */
+  let backtrack = 'none';
+  /** The side conversation being archived: the choice under the cursor. */
+  /** @type {'none' | 'cancel' | 'archive'} */
+  let archiving = 'none';
+  let isStopped = false;
+  let helpOpen = isHelpOpen;
+
+  const footers = { none: '  ? for shortcuts', primed: '  esc again to edit previous message', browsing: '  Browsing · ↑↓/jk ←→/hl · ↵ rewind · esc back', reverted: '  ? for shortcuts' };
+  const footer = () => {
+    if (helpOpen) return '  ? / esc close';
+    // the hint about shortcuts stands under an empty box alone
+    return boxes.thread !== '' && footers[backtrack] === footers.none ? '  tab to queue message' : footers[backtrack];
+  };
+  /** What it says of its turn over the box. */
+  const turn = () => {
+    if (!isAtWork) return [];
+    return [isStopped ? '■ Conversation interrupted - use /feedback if something went wrong' : '• Working (5s • esc to interrupt)', ''];
+  };
+  /** @param {Question} question */
+  const asking = (question) => ['', ...question.lines, '', ...question.rows('›').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', '  enter to submit · esc to cancel'];
+  /** @param {'thread' | 'side'} which */
+  const boxOf = (which) => {
+    const hint = which === 'thread' ? 'Ask Codex to do anything' : 'Ask a follow-up question';
+    const text = (boxes[which] === '' ? hint : boxes[which]).split('\n');
+    // of a draft with more lines the first one in view has an ↑ at its edge
+    const [first = '', ...rest] = text.slice(-linesInView);
+    const lines = boxLines('›', [text.length > linesInView ? `${first.padEnd(26)}  ↑` : first, ...rest].join('\n'));
+    return focus === which ? ['─'.repeat(30), ...lines, '─'.repeat(30)] : lines;
+  };
+  /** @param {Question | undefined} question */
+  const thread = (question) => [
+    backtrack === 'browsing' ? `› \u001b[7m${prompt}\u001b[0m` : `› ${prompt}`,
+    '',
+    backtrack === 'reverted' ? '• Conversation reverted to this point. File changes are unchanged.' : '• Tomatoes',
+    '',
+    ...turn(),
+    ...(queue.length === 0 ? [] : ['• Queued follow-up inputs', ...queue.map((text) => `  ↳ ${text}`), '    shift+← edit last queued message']),
+    ...(question !== undefined ? asking(question) : asks && own.isOpen() ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footer()]),
+  ];
+  /** @param {Question | undefined} question */
+  const side = (question) => {
+    if (question === undefined && archiving !== 'none') return [' Archive “Tomato colour”?', '', '  Cancel    Archive', '', ' ←/→ choose · Enter confirm · Esc cancel'];
+    return [' Tomato colour ×', '', '› What colour is a ripe tomato?', '• Red', '', ...(isSideAtWork ? ['• Working (2s • esc to interrupt)', ''] : []), ...(question === undefined ? boxOf('side') : asking(question)), '', `  Side from main thread · ${switchKey} to switch · ctrl+c to archive`];
+  };
+  /** The two beside each other, a bar between them. @param {readonly string[]} left @param {readonly string[]} right */
+  const beside = (left, right) => {
+    const width = (/** @type {string} */ line) => line.replace(/\u001b\[[0-9;]*m/g, '').length;
+    return Array.from({ length: Math.max(left.length, right.length) }, (_, at) => `${left[at] ?? ''}${' '.repeat(Math.max(0, 70 - width(left[at] ?? '')))}│${right[at] ?? ''}`);
+  };
+  /** @param {string} key */
+  const pressInThread = (key) => {
+    if (key === 'esc' && helpOpen) helpOpen = false;
+    else if (key === 'esc' && isAtWork && !isStopped) isStopped = true;
+    else if (backtrack !== 'none' && key === 'enter') [backtrack, boxes.thread] = ['reverted', prompt];
+    else if (key === 'esc') backtrack = backtrack === 'none' ? 'primed' : backtrack === 'primed' ? 'browsing' : 'none';
+    else if (key === 'shift+left' && boxes.thread === '') boxes.thread = queue.pop() ?? '';
+    else pressInBox(key, 'thread');
+  };
+  /** @param {string} key @param {'thread' | 'side'} which */
+  const pressInBox = (key, which) => {
+    // a file or a skill named last has a list open over the box, which takes the key: the one named goes in
+    if ((key === 'enter' || key === 'tab') && /(?:^|\s)[@$]\S+$/.test(boxes[which])) {
+      boxes[which] = `${boxes[which].replace(/@(\S+)$/, '$1')} `;
+      return;
+    }
+    if (key === 'enter' && boxes[which].startsWith('/btw ')) [sideOpen, focus] = [true, 'side'];
+    if (key === 'tab' && boxes[which] !== '') queue.push(boxes[which]);
+    if (key === 'enter' || key === 'tab' || key === 'ctrl+u') boxes[which] = '';
+    if (key === 'backspace') boxes[which] = boxes[which].slice(0, -1);
+    if (key === 'ctrl+c' && which === 'side') archiving = 'cancel';
+  };
+  return paneWith(
+    {
+      screen: (question) => (sideOpen ? beside(thread(focus === 'thread' ? question : undefined), side(focus === 'side' ? question : undefined)) : thread(question)).join('\n'),
+      press(key, question) {
+        if (question !== undefined) question.press(key);
+        else if (key === switchKey) focus = sideOpen && focus === 'thread' ? 'side' : 'thread';
+        else if (archiving !== 'none') {
+          if (key === 'enter' && archiving === 'archive') [sideOpen, focus] = [false, 'thread'];
+          archiving = key === 'right' ? 'archive' : 'none';
+        } else if (focus === 'side') pressInBox(key, 'side');
+        else if (asks && own.isOpen()) own.press(key);
+        else pressInThread(key);
+      },
+      type(text, question) {
+        if (question === undefined) boxes[focus] += text;
+        else for (const letter of text) question.press(codexAnswers.get(letter) ?? letter);
+      },
+      paste(text, question) {
+        if (question === undefined) boxes[focus] += text;
+      },
+      box: () => boxes.thread,
+      queued: () => queue,
+    },
+    trouble,
+  );
+}

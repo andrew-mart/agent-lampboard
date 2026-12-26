@@ -64,6 +64,7 @@ export async function startRealViewer(t, knows) {
     claudeCommand: 'claude',
     codexCommand: 'codex',
     listed: () => index.list(),
+    hasTranscript: async (session) => (await index.find(session)) !== undefined,
     restart: { env: [], shell: 'posix', endProcess: async () => false },
   });
   /** @param {string} id @returns {Promise<import('../server/desks.js').SessionPlace | undefined>} */
@@ -76,7 +77,7 @@ export async function startRealViewer(t, knows) {
   const server = await startServer({
     index,
     herdrView,
-    composer: createComposer({ readRecords, herdr: run, codexPlace: herdrView.codexPlace }),
+    composer: createComposer({ herdr: run, find: herdrView.find }),
     desks: createDesks({ registry: kept('desks.json'), files: createDeskFiles(), limit: 200, place }),
     bookmarks: state.bookmarks,
     checks: state.checks,

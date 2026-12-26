@@ -82,7 +82,7 @@ test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints',
 
   const replies = [
     await run(['api', 'snapshot']),
-    await run(['pane', 'list']),
+    await run(['pane', 'get', 'w2:p1']),
     await run(['pane', 'process-info', '--pane', 'w2:p1']),
     await run(['pane', 'send-text', 'w2:p1', 'Go on']),
     await run(['pane', 'paste-text', 'w2:p1', 'Go on\nand cover it']),
@@ -99,7 +99,7 @@ test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints',
 
   assert.deepEqual(herdr.requests, [
     { method: 'session.snapshot', params: {} },
-    { method: 'pane.list', params: {} },
+    { method: 'pane.get', params: { pane_id: 'w2:p1' } },
     { method: 'pane.process_info', params: { pane_id: 'w2:p1' } },
     { method: 'pane.send_text', params: { pane_id: 'w2:p1', text: 'Go on' } },
     // herdr pastes it as the terminal would: marked as a paste, if the program in the pane asked for pastes so
@@ -116,7 +116,7 @@ test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints',
   ]);
   assert.deepEqual(replies, [
     { ok: true, json: { result: { type: 'ok', asked: 'session.snapshot' } }, text: '' },
-    { ok: true, json: { result: { type: 'ok', asked: 'pane.list' } }, text: '' },
+    { ok: true, json: { result: { type: 'ok', asked: 'pane.get' } }, text: '' },
     { ok: true, json: { result: { type: 'ok', asked: 'pane.process_info' } }, text: '' },
     { ok: true, json: { result: { type: 'ok', asked: 'pane.send_text' } }, text: '' },
     { ok: true, json: { result: { type: 'ok', asked: 'pane.send_input' } }, text: '' },
@@ -148,21 +148,23 @@ test('socketRunner_Should_LeaveOtherCommandsToProgram_AndTellRefusal', async (t)
   assert.deepEqual([other.ok, refused], [true, { ok: false, error: 'pane_not_found: no pane w9:p9', missing: false }]);
 });
 
-// The page's terminal waits for nothing: its reads and keys go before the requests queued for the sidebar
+// The page's terminal waits for nothing: its reads and keys go before the requests queued for the sidebar, and so does what a
+// prompt asks first, whether its session is still in the pane
 test('request_Should_AskForScreenAndKeysFirst_BeforeQueuedBackgroundRequests', async (t) => {
   const herdr = await fakeHerdr(t, () => ({ result: { type: 'ok' } }));
   const socket = createHerdrSocket(herdr.socketPath);
 
   await Promise.all([
     socket.request('session.snapshot', {}),
-    socket.request('pane.process_info', { pane_id: 'w2:p1' }),
-    socket.request('pane.process_info', { pane_id: 'w2:p2' }),
+    socket.request('tab.list', {}),
+    socket.request('workspace.list', {}),
+    socket.request('pane.process_info', { pane_id: 'w3:p1' }),
     socket.request('pane.send_text', { pane_id: 'w3:p1', text: 'l' }),
     socket.request('pane.read', { pane_id: 'w3:p1' }),
   ]);
 
   assert.deepEqual(
     herdr.requests.map((request) => request.method),
-    ['session.snapshot', 'pane.send_text', 'pane.read', 'pane.process_info', 'pane.process_info'],
+    ['session.snapshot', 'pane.process_info', 'pane.send_text', 'pane.read', 'tab.list', 'workspace.list'],
   );
 });

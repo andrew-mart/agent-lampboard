@@ -7,11 +7,12 @@ import { parseEditorCommand } from '../server/editor.js';
 
 /**
  * @typedef {'serve' | 'background' | 'stop' | 'restart' | 'install-shortcut' | 'help' | 'version'} Action
- * @typedef {{ action: Action, port: number, open: boolean, startMenu: boolean, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: Editor | undefined, vscode: string | undefined, csharpServer: string | undefined, browse: readonly string[] }} Command — herdr: off —
+ * @typedef {{ action: Action, port: number, open: boolean, startMenu: boolean, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: Editor | undefined, vscode: string | undefined, csharpServer: string | undefined, browse: readonly string[], computers?: string }} Command — herdr: off —
  *   not used even when found, the page only reads sessions; claudeCommand: what starts Claude Code in a tab opened from
  *   the page; editor: what opens a file of the file panel in an editor, none if not given; vscode: the VS Code CLI
  *   that runs VS Code in the browser at /vscode/, none if not given; csharpServer: the C# language server that looks
- *   names up in the file panel, none if not given; browse: the folders whose files the page opens by their path
+ *   names up in the file panel, none if not given; browse: the folders whose files the page opens by their path;
+ *   computers: the settings file of the other computers whose files open here (computers.js), if not the one looked for
  * @typedef {{ text: string, command: import('../server/editor.js').EditorCommand }} Editor — text: as it was given
  */
 
@@ -41,7 +42,7 @@ export function parseCommand(argv) {
   /** @type {import('../server/app.js').PublicAddress[]} */
   const publicAddresses = [];
   for (const value of values['public-url']) {
-    const address = publicAddressOf(value);
+    const address = pageAddressOf(value);
     if (address === undefined) return { ok: false, error: `Invalid --public-url value "${value}": expected the address the page is opened at from outside, such as https://viewer.example.com.` };
     publicAddresses.push(address);
   }
@@ -73,9 +74,19 @@ export function parseCommand(argv) {
   if (csharpServer === '') return { ok: false, error: `Invalid --csharp-server value "${values['csharp-server']}": expected the C# language server's program — roslyn-language-server.` };
   const browse = values.browse.map((folder) => folder.trim());
   // whole: in the background the viewer works in the home folder, where a path from another one leads elsewhere
-  const partial = browse.find((folder) => !isAbsolute(folder) && !/^~[\\/]/.test(folder));
+  const partial = browse.find((folder) => !isWhole(folder));
   if (partial !== undefined) return { ok: false, error: `Invalid --browse value "${partial}": expected the whole path of a folder, such as /srv/projects or ~/projects.` };
-  return { ok: true, command: { action: chosen[0] ?? 'serve', port, open: !values['no-open'], startMenu: values['start-menu'], palette, publicAddresses, herdr: values['no-herdr'] ? 'off' : 'on', claudeCommand, ...(claudeGptCommand === undefined ? {} : { claudeGptCommand }), ...(chatgptUsageFile === undefined ? {} : { chatgptUsageFile }), codexCommand, agyCommand, restartEnv, editor, vscode, csharpServer, browse } };
+  const computers = values.computers?.trim();
+  if (computers !== undefined && !isWhole(computers)) return { ok: false, error: `Invalid --computers value "${computers}": expected the whole path of a settings file, such as ~/computers.json.` };
+  return { ok: true, command: { action: chosen[0] ?? 'serve', port, open: !values['no-open'], startMenu: values['start-menu'], palette, publicAddresses, herdr: values['no-herdr'] ? 'off' : 'on', claudeCommand, ...(claudeGptCommand === undefined ? {} : { claudeGptCommand }), ...(chatgptUsageFile === undefined ? {} : { chatgptUsageFile }), codexCommand, agyCommand, restartEnv, editor, vscode, csharpServer, browse, ...(computers === undefined ? {} : { computers }) } };
+}
+
+/**
+ * @param {string} path
+ * @returns {boolean} — whether it leads to the same place from any folder: absolute, or from the home folder (~/…)
+ */
+function isWhole(path) {
+  return isAbsolute(path) || /^~[\\/]/.test(path);
 }
 
 /**
@@ -90,11 +101,12 @@ function shellVariableOf(text) {
 }
 
 /**
- * @param {string} text — a --public-url value
+ * The address a viewer's page is opened at.
+ * @param {string} text
  * @returns {import('../server/app.js').PublicAddress | undefined} — none for anything but http(s)://host[:port][/]: the
  *   page is served from the root
  */
-function publicAddressOf(text) {
+export function pageAddressOf(text) {
   if (!URL.canParse(text)) return undefined;
   const url = new URL(text);
   const bare = url.pathname === '/' && url.search === '' && url.hash === '' && url.username === '' && url.password === '';
@@ -122,6 +134,7 @@ function parseOptions(argv) {
       vscode: { type: 'string' },
       'csharp-server': { type: 'string' },
       browse: { type: 'string', multiple: true, default: [] },
+      computers: { type: 'string' },
       background: { type: 'boolean', short: 'b', default: false },
       stop: { type: 'boolean', default: false },
       restart: { type: 'boolean', default: false },

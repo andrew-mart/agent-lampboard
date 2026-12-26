@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { agyHome } from '../test-support/agy-home.js';
+import { tempDir } from '../test-support/temp-dir.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 
 // The conversations agy keeps a transcript of, each with what agy says of it: its title, its folder — given as a file
@@ -56,4 +57,24 @@ test('agyConversations_Should_ListConversations_WhenTheirSummariesCannotBeCopied
       first: [{ id: 'a1', facts: { title: undefined, cwd: undefined, kind: 'sdk' } }],
     },
   );
+});
+
+// The viewer reads agy's summaries from a copy of its database, which it makes in the system's temporary folder. It removes
+// the copy once it is read, so a viewer that is started day after day leaves none there
+test('agyConversations_Should_LeaveNothingInTheTemporaryFolder_OnceTheSummariesAreRead', async (t) => {
+  const home = await agyHome({ conversations: [{ id: 'a1', request: 'Count the shop tests', summary: { title: 'Count the shop tests', folder: 'file:///D:/dev/shop' } }], typedIn: [] });
+  const temporary = tempDir('ccw-temporary-');
+  // these variables name the system's temporary folder: the first on Linux and macOS, the others on Windows
+  for (const name of ['TMPDIR', 'TEMP', 'TMP']) {
+    const before = process.env[name];
+    process.env[name] = temporary;
+    t.after(() => {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    });
+  }
+
+  const [listed] = await createAgyConversations(home).list();
+
+  assert.deepEqual({ title: listed?.facts.title, left: await readdir(temporary) }, { title: 'Count the shop tests', left: [] });
 });

@@ -29,9 +29,9 @@ test('codexPanes_Should_GivePaneCodexWasStartedInFromThePage_TheFirstThreadMadeA
 
   assert.deepEqual(
     {
-      one: [...codexPanes([codexPane('w6:p1', 'D:\\agent')], threads, new Map([['w6:p1', started('2026-11-12T05:47:10Z')]]))],
-      two: [...codexPanes([codexPane('w6:p1', 'D:\\agent'), codexPane('w7:p1', 'D:\\agent')], threads, new Map([['w6:p1', started('2026-11-12T05:47:10Z')], ['w7:p1', started('2026-11-12T05:51:58Z')]]))].sort(),
-      notStartedHere: [...codexPanes([codexPane('w6:p1', 'D:\\agent')], threads, new Map())],
+      one: [...codexPanes([codexPane('w6:p1', 'D:\\agent')], threads, { started: new Map([['w6:p1', started('2026-11-12T05:47:10Z')]]) })],
+      two: [...codexPanes([codexPane('w6:p1', 'D:\\agent'), codexPane('w7:p1', 'D:\\agent')], threads, { started: new Map([['w6:p1', started('2026-11-12T05:47:10Z')], ['w7:p1', started('2026-11-12T05:51:58Z')]]) })].sort(),
+      notStartedHere: [...codexPanes([codexPane('w6:p1', 'D:\\agent')], threads)],
     },
     {
       one: [['w6:p1', fresh.id]],
@@ -51,9 +51,9 @@ test('codexPanes_Should_GiveThePaneLeftTheOneThreadNotWrittenYet', () => {
 
   assert.deepEqual(
     {
-      one: [...codexPanes(panes, [shop, fresh], new Map())],
-      twoThreads: [...codexPanes(panes, [shop, fresh, { ...fresh, id: 'fresh-too' }], new Map())],
-      twoPanes: [...codexPanes([...panes, codexPane('w3:p1', 'D:\\dev\\docs')], [shop, fresh], new Map())],
+      one: [...codexPanes(panes, [shop, fresh])],
+      twoThreads: [...codexPanes(panes, [shop, fresh, { ...fresh, id: 'fresh-too' }])],
+      twoPanes: [...codexPanes([...panes, codexPane('w3:p1', 'D:\\dev\\docs')], [shop, fresh])],
     },
     {
       one: [
@@ -73,7 +73,7 @@ test('codexPanes_Should_GiveCodexPaneTheThreadOpenInItsFolder', () => {
     { id: 'thread-blog', cwd: 'D:\\dev\\blog', name: undefined, activeAt: 3 },
   ];
 
-  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'd:/dev/shop/')], threads, new Map())], [['w1:p1', 'thread-shop']]);
+  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'd:/dev/shop/')], threads)], [['w1:p1', 'thread-shop']]);
 });
 
 // Several Codex panes in one folder: each runs the thread its title names — Codex titles its terminal by the thread's
@@ -94,7 +94,7 @@ test('codexPanes_Should_TellThreadsOfOneFolderByPaneTitles_AndLeaveTheOnesItCann
     codexPane('w2:p2', 'D:\\dev\\blog', 'blog'),
   ];
 
-  assert.deepEqual([...codexPanes(panes, threads, new Map())].sort(), [['w1:p1', 'login'], ['w1:p2', 'fresh'], ['w1:p3', 'rate']]);
+  assert.deepEqual([...codexPanes(panes, threads)].sort(), [['w1:p1', 'login'], ['w1:p2', 'fresh'], ['w1:p3', 'rate']]);
 });
 
 // A pane whose title names no thread is given the one left in its folder only when that one has no name: a named thread
@@ -102,7 +102,7 @@ test('codexPanes_Should_TellThreadsOfOneFolderByPaneTitles_AndLeaveTheOnesItCann
 test('codexPanes_Should_LeavePaneAlone_When_TheThreadLeftInItsFolderHasANameItsTitleDoesNotShow', () => {
   const threads = [{ id: 'elsewhere', cwd: 'D:\\dev\\shop', name: 'Fix the login', activeAt: 1 }];
 
-  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'D:\\dev\\shop', 'shop')], threads, new Map())], []);
+  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'D:\\dev\\shop', 'shop')], threads)], []);
 });
 
 // The threads Codex holds open — a lock it holds on each — that a person runs, with their folders and the names Codex
@@ -144,7 +144,7 @@ test('codexThreads_And_codexPanes_Should_ListSideConversationWithItsThread_AndGi
   assert.deepEqual(
     {
       threads: [...threads].sort((one, other) => one.id.localeCompare(other.id)),
-      panes: [...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', 'Answer tomato colour | garden')], threads, new Map())],
+      panes: [...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', 'Answer tomato colour | garden')], threads)],
     },
     {
       threads: [
@@ -164,7 +164,7 @@ test('codexPanes_Should_GivePaneTheThread_When_ItsTitleNamesTheSideConversationB
     { id: 'spider', cwd: 'D:\\dev\\garden', name: 'Count spider legs', activeAt: 3, side: 'garden' },
   ];
 
-  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', 'Count spider legs | garden')], threads, new Map())], [['w1:p1', 'garden']]);
+  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', 'Count spider legs | garden')], threads)], [['w1:p1', 'garden']]);
 });
 
 // A thread Codex holds open now — its lock held, its session's file written yet or not — is one Codex runs; one whose

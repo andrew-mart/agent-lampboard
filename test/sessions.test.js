@@ -7,12 +7,16 @@ import { agyHome } from '../test-support/agy-home.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { createSessionIndex, summarizeSession } from '../server/sessions.js';
+import { parseLine } from '../server/tail.js';
 
 const at = '2026-10-09T07:02:11.686Z';
 /** @param {unknown} value */
 const line = (value) => JSON.stringify(value);
 const prompt = (/** @type {string} */ text, /** @type {string} */ cwd) =>
   line({ type: 'user', uuid: text, timestamp: at, cwd, gitBranch: 'master', promptSource: 'typed', message: { role: 'user', content: text } });
+
+/** Sums a session up from the lines of its transcript. @param {readonly string[]} lines */
+const summaryOf = (lines) => summarizeSession(lines.map(parseLine));
 
 test('summarizeSession_Should_PreferCustomTitleThenLatestAiTitle', () => {
   const lines = [
@@ -22,8 +26,8 @@ test('summarizeSession_Should_PreferCustomTitleThenLatestAiTitle', () => {
     line({ type: 'ai-title', aiTitle: 'New title' }),
   ];
 
-  assert.equal(summarizeSession(lines).title, 'My title');
-  assert.equal(summarizeSession(lines.filter((l) => !l.includes('custom-title'))).title, 'New title');
+  assert.equal(summaryOf(lines).title, 'My title');
+  assert.equal(summaryOf(lines.filter((l) => !l.includes('custom-title'))).title, 'New title');
 });
 
 // The folder a session is in is the latest one recorded — it may have moved with cd; the folder it started in, its
@@ -36,7 +40,7 @@ test('summarizeSession_Should_FallBackToFirstPromptLineAndTakeLatestCwd_AndFolde
     '{"broken line',
   ];
 
-  assert.deepEqual(summarizeSession(lines), { title: 'Build a viewer', cwd: 'C:\\projects\\blog', startedIn: 'C:\\projects\\shop', branch: 'master', kind: 'interactive', lastActivity: Date.parse(at) });
+  assert.deepEqual(summaryOf(lines), { title: 'Build a viewer', cwd: 'C:\\projects\\blog', startedIn: 'C:\\projects\\shop', branch: 'master', kind: 'interactive', lastActivity: Date.parse(at) });
 });
 
 test('summarizeSession_Should_TakeLastActivityFromMessagesNotFromServiceRecords', () => {
@@ -48,7 +52,7 @@ test('summarizeSession_Should_TakeLastActivityFromMessagesNotFromServiceRecords'
     line({ type: 'bridge-session', timestamp: '2026-10-10T17:21:01.000Z' }),
   ];
 
-  assert.equal(summarizeSession(lines).lastActivity, Date.parse('2026-10-05T10:02:00.000Z'));
+  assert.equal(summaryOf(lines).lastActivity, Date.parse('2026-10-05T10:02:00.000Z'));
 });
 
 /**
@@ -59,9 +63,9 @@ const promptFrom = (text, entrypoint) =>
   line({ type: 'user', uuid: text, timestamp: at, cwd: 'D:\\dev\\notes', entrypoint, promptSource: entrypoint === 'cli' ? 'typed' : 'sdk', message: { role: 'user', content: text } });
 
 test('summarizeSession_Should_TellSessionsDrivenOnlyThroughSdk', () => {
-  assert.equal(summarizeSession([promptFrom('Name this document', 'sdk-cli')]).kind, 'sdk');
-  assert.equal(summarizeSession([promptFrom('Build a viewer', 'cli')]).kind, 'interactive');
-  assert.equal(summarizeSession([promptFrom('Name this document', 'sdk-ts'), promptFrom('Now explain it', 'cli')]).kind, 'interactive', 'resumed in a terminal');
+  assert.equal(summaryOf([promptFrom('Name this document', 'sdk-cli')]).kind, 'sdk');
+  assert.equal(summaryOf([promptFrom('Build a viewer', 'cli')]).kind, 'interactive');
+  assert.equal(summaryOf([promptFrom('Name this document', 'sdk-ts'), promptFrom('Now explain it', 'cli')]).kind, 'interactive', 'resumed in a terminal');
 });
 
 test('list_Should_FindLatestFolderBehindHugeLastLine', async () => {
@@ -173,7 +177,7 @@ test('list_Should_NoticeAddedAndRemovedPartsOfAnIdleCodexSessionImmediately', as
   assert.deepEqual(await sizes(), [3]);
   await unlink(next);
   assert.deepEqual(await sizes(), [1]);
-  assert.deepEqual(await index.partsOf(first), [{ path: first, end: undefined }]);
+  assert.deepEqual((await index.find(id))?.parts, [{ path: first, end: undefined }]);
   await unlink(first);
   assert.deepEqual(await sizes(), []);
 });
@@ -230,7 +234,7 @@ test('snapshot_Should_NoticeAConversationTitleChangeWithoutATranscriptWrite', as
   const path = join(root, 'transcript.jsonl');
   await writeFile(path, '');
   const facts = { title: 'First', cwd: '/shop', kind: /** @type {const} */ ('interactive') };
-  const agy = { list: async () => [{ id: 'one', path, size: 0, modifiedAt: 1, facts: { ...facts } }] };
+  const agy = { list: async () => [{ id: 'one', path, size: 0, modifiedAt: 1, facts: { ...facts } }], transcriptPath: () => path };
   const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0, agy });
   const first = await index.snapshot();
   assert.equal((await index.snapshot()).revision, first.revision);
@@ -299,7 +303,22 @@ test('changes scans afresh for a full list, an obsolete snapshot or a page alrea
   const full = await index.changes(undefined, latest.observed);
   const stale = await index.changes(900, latest.observed);
 
-  assert.deepEqual([ahead.version, missing.version, full.total, stale.total], [1200, 1200, 1, 1]);
+  assert.deepEqual([ahead.version, missing.version, full.total, stale.total], [1200, 1201, 1, 1]);
+});
+
+// Two looks at the list may come within one millisecond. What changed between them is told all the same to a page that has the
+// first look's version
+test('changes_Should_TellASessionStartedSinceTheLastLook_WithinTheSameMillisecond', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  /** @type {import('../server/sessions.js').StartedSession[]} */
+  const open = [];
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, started: async () => open });
+
+  const first = await index.changes(undefined);
+  open.push({ id: 'new', agent: 'claude', cwd: '/shop', startedAt: 1000 });
+  const next = await index.changes(first.version);
+
+  assert.deepEqual(next.sessions.map(({ id }) => id), ['new']);
 });
 
 test('changes_Should_GiveOnlySessionsWrittenSinceVersionCallerHas', async () => {
@@ -418,7 +437,7 @@ test('changes_Should_BringStartedSessionOnce_ToCallerThatAskedBeforeItWasListed'
 
 // Codex's sessions are listed beside Claude Code's — ~/.codex/sessions/<year>/<month>/<day>/rollout-<time>-<id>.jsonl —
 // with their title, folder and branch, told apart by their agent; a run of codex exec is one run by a program. Each is
-// found by its id, and is known for a Codex one by its file
+// found by its id, and is known for a Codex one
 test('list_Should_ListCodexSessionsBesideClaudeCodesOnes_ToldApartByAgent', async () => {
   const root = tempDir('csv-');
   await mkdir(join(root, 'D--dev-a'));
@@ -446,7 +465,7 @@ test('list_Should_ListCodexSessionsBesideClaudeCodesOnes_ToldApartByAgent', asyn
   assert.deepEqual(
     {
       sessions: sessions.map(({ id, agent, title, cwd, branch, kind }) => ({ id, agent, title, cwd, branch, kind })).sort((a, b) => a.id.localeCompare(b.id)),
-      codexFile: found === undefined ? undefined : index.agentOf(found),
+      found: found?.agent,
     },
     {
       sessions: [
@@ -454,14 +473,14 @@ test('list_Should_ListCodexSessionsBesideClaudeCodesOnes_ToldApartByAgent', asyn
         { id: worked, agent: 'codex', title: 'Add a rate limit', cwd: 'D:\dev\shop', branch: 'feat/limits', kind: 'interactive' },
         { id: '3f2c9a50-1111-4222-8333-944455556666', agent: 'claude', title: 'Claude question', cwd: 'D:\dev\a', branch: 'master', kind: 'interactive' },
       ],
-      codexFile: 'codex',
+      found: 'codex',
     },
   );
 });
 
 // Antigravity CLI's conversations are listed beside Claude Code's, told apart by their agent: with the title agy gave
 // one — the first line of its request when it gave none — the folder agy keeps for it, and a program's run (agy -p) as
-// one. Each is found by its id, and is known for agy's by its file
+// one. Each is found by its id, and is known for agy's
 test('list_Should_ListAgyConversationsBesideClaudeCodesOnes_ToldApartByAgent', async () => {
   const root = tempDir('csv-');
   await mkdir(join(root, 'D--dev-a'));
@@ -483,7 +502,7 @@ test('list_Should_ListAgyConversationsBesideClaudeCodesOnes_ToldApartByAgent', a
   assert.deepEqual(
     {
       sessions: sessions.map(({ id, agent, title, cwd, kind }) => ({ id, agent, title, cwd, kind })).sort((a, b) => a.id.localeCompare(b.id)),
-      agyFile: found === undefined ? undefined : index.agentOf(found),
+      found: found?.agent,
     },
     {
       sessions: [
@@ -491,7 +510,7 @@ test('list_Should_ListAgyConversationsBesideClaudeCodesOnes_ToldApartByAgent', a
         { id: '3f2c9a50-1111-4222-8333-944455556666', agent: 'claude', title: 'Claude question', cwd: 'D:\dev\a', kind: 'interactive' },
         { id: titled, agent: 'agy', title: 'Shop tests', cwd: 'D:/dev/shop', kind: 'interactive' },
       ],
-      agyFile: 'agy',
+      found: 'agy',
     },
   );
 });
@@ -525,7 +544,7 @@ test('list_Should_ListCodexSessionGoingOnInAnotherFileOnce_ReadAsItsFilesInTurn'
   assert.deepEqual(
     {
       sessions: sessions.map(({ id, title, activeAt }) => ({ id, title, activeAt })),
-      parts: found === undefined ? undefined : await index.partsOf(found),
+      parts: found?.parts,
     },
     {
       sessions: [{ id, title: 'Add a rate limit', activeAt: Date.parse(later) }],
@@ -643,7 +662,7 @@ test('list_And_find_Should_TakeFileWrittenLast_When_SessionHasCopyElsewhere', as
   const listed = await index.list();
   const found = await index.find(id);
 
-  assert.deepEqual({ listed: listed.map((session) => [session.id, session.cwd]), found }, { listed: [[id, 'D:\\dev\\shop']], found: live });
+  assert.deepEqual({ listed: listed.map((session) => [session.id, session.cwd]), found: found?.parts[0].path }, { listed: [[id, 'D:\\dev\\shop']], found: live });
 });
 
 // An id with no transcript — a session opened before its first message, a Codex thread not written yet — is looked for
@@ -678,7 +697,7 @@ test('find_Should_LookForUnknownIdAmongTheFilesOnceInAWhile', async () => {
   await new Promise((resolve) => setTimeout(resolve, 350));
   const after = await index.find(id);
 
-  assert.deepEqual([before, meanwhile, after], [undefined, undefined, path]);
+  assert.deepEqual([before, meanwhile, after?.parts[0].path], [undefined, undefined, path]);
 });
 
 test('Starting voice before the first prompt keeps the Codex folder and thread identity for live tab matching', async () => {
@@ -696,32 +715,51 @@ test('Starting voice before the first prompt keeps the Codex folder and thread i
   assert.deepEqual([summary?.kind, summary?.cwd], ['interactive', 'D:/shop']);
 });
 
-// The last answer of a session, whichever agent's, is found at its transcript's end — behind long outputs too; a prompt
-// after it, not answered yet, leaves none
-test('lastAnswer tells what the agent said last, unless its user wrote since', async () => {
-  const root = tempDir('sessions-answers-');
-  const codexRoot = tempDir('sessions-answers-codex-');
-  const claudeId = '11111111-1111-4111-8111-111111111111';
-  const codexId = '22222222-2222-4222-8222-222222222222';
-  const answer = (/** @type {string} */ id, /** @type {string} */ text) => line({ type: 'assistant', uuid: id, timestamp: at, cwd: '/srv/shop', message: { role: 'assistant', model: 'm', content: [{ type: 'text', text }] } });
-  const output = (/** @type {number} */ bytes) => line({ type: 'user', uuid: `out-${bytes}`, timestamp: at, cwd: '/srv/shop', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'x'.repeat(bytes) }] } });
-  await mkdir(join(root, 'shop'), { recursive: true });
-  const path = join(root, 'shop', `${claudeId}.jsonl`);
-  await writeFile(path, [prompt('Check the shop', '/srv/shop'), answer('a1', 'Looking.'), answer('a2', 'Shall I fix it?'), output(200_000), ''].join('\n'));
-  const day = join(codexRoot, '2026', '10', '09');
+// A Codex session may go on in another file. Its usage, and when Codex finished, are told at the end of that file. The file
+// before it tells older ones
+test('codexUsageAndCompletion_Should_BeThoseOfTheFileTheSessionGoesOnIn', async () => {
+  const codexRoot = tempDir('csv-codex-');
+  const id = '01a0d69a-fc7e-7fe1-9d40-9392029cb8a5';
+  const day = join(codexRoot, '2026', '10', '14');
   await mkdir(day, { recursive: true });
-  await writeFile(join(day, `rollout-2026-10-09T07-02-11-${codexId}.jsonl`), [
-    line({ timestamp: at, type: 'session_meta', payload: { id: codexId, cwd: '/srv/shop', originator: 'codex_cli_rs' } }),
-    line({ timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'Check the shop' }] } }),
-    line({ timestamp: at, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'The shop is fine.' }] } }),
-    '',
-  ].join('\n'));
+  const meta = { timestamp: '2026-10-14T10:00:00.000Z', type: 'session_meta', payload: { id, cwd: '/srv/shop', originator: 'codex_cli_rs' } };
+  /** @param {number} minute @param {number} percent */
+  const turn = (minute, percent) => [
+    { timestamp: `2026-10-14T10:0${minute}:00.000Z`, type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: { used_percent: percent, window_minutes: 300 } } } },
+    { timestamp: `2026-10-14T10:0${minute}:01.000Z`, type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'Done.' } },
+  ];
+  const text = (/** @type {readonly unknown[]} */ records) => records.map((record) => `${line(record)}\n`).join('');
+  const kept = text([meta, ...turn(1, 10)]);
+  await writeFile(join(day, `rollout-2026-10-14T10-00-00-${id}.jsonl`), kept + text(turn(2, 20)));
+  await writeFile(join(day, `rollout-2026-10-14T10-05-00-${id}_01a0d6a1-6035-7851-ac0d-fba569172c88.jsonl`), text([{ ...meta, payload: { ...meta.payload, history_base: { end_byte_offset: Buffer.byteLength(kept) } } }, ...turn(6, 30)]));
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
+
+  const usage = await index.codexUsage();
+
+  assert.deepEqual([usage?.fiveHour?.percent, (await index.summaryOf(id))?.completedAt], [30, Date.parse('2026-10-14T10:06:01.000Z')]);
+});
+
+// The model of a session's last answer is found however much follows the answer: service records, a screenshot of more than a
+// megabyte. It is read anew once the transcript grows. Another agent's session tells no model of Claude Code's
+test('claudeModelOf_Should_KeepLatestRealModel_WhenServiceRecordsFollow_AndRefreshWhenItChanges', async () => {
+  const root = tempDir('csv-');
+  const codexRoot = tempDir('csv-codex-');
+  const [id, codexId] = ['3f2c9a50-1111-4222-8333-944455556666', '01a13a06-5376-7481-9aa7-ec19297d2f7c'];
+  const day = join(codexRoot, '2026', '10', '14');
+  await mkdir(join(root, 'shop'));
+  await mkdir(day, { recursive: true });
+  const path = join(root, 'shop', `${id}.jsonl`);
+  const answered = (/** @type {string} */ timestamp, /** @type {string} */ model) => line({ type: 'assistant', timestamp, message: { model } });
+  await writeFile(path, [answered('2026-10-31T10:00:00.000Z', 'gpt-6-sol'), answered('2026-10-31T10:00:01.000Z', '<synthetic>'), line({ type: 'user', message: { content: 'x'.repeat(1_200_000) } }), line({ type: 'system' }), ''].join('\n'));
+  await writeFile(join(day, `rollout-2026-10-14T15-47-35-${codexId}.jsonl`), `${answered('2026-10-31T10:00:00.000Z', 'gpt-6-astra')}\n`);
   const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
 
-  assert.equal(await index.lastAnswer(claudeId), 'Shall I fix it?');
-  assert.equal(await index.lastAnswer(codexId), 'The shop is fine.');
-  assert.equal(await index.lastAnswer('33333333-3333-4333-8333-333333333333'), undefined);
+  const first = await index.claudeModelOf(id);
+  await appendFile(path, `${answered('2026-10-31T10:05:00.000Z', 'gpt-6.1-sol')}\n{"type":`);
 
-  await appendFile(path, `${prompt('Yes', '/srv/shop')}\n`);
-  assert.equal(await index.lastAnswer(claudeId), undefined);
+  assert.deepEqual([first, await index.claudeModelOf(id), await index.claudeModelOf(codexId)], [
+    { model: 'gpt-6-sol', at: Date.parse('2026-10-31T10:00:00.000Z') },
+    { model: 'gpt-6.1-sol', at: Date.parse('2026-10-31T10:05:00.000Z') },
+    undefined,
+  ]);
 });

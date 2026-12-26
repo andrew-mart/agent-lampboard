@@ -6,9 +6,19 @@ import { join } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
 
 /**
- * @typedef {{ pid: number, startedAt: number | undefined, sessionId: string, cwd: string | undefined, status: string, updatedAt: number }} LiveRecord
- *   startedAt — when its process started: a process's number goes to another once it is gone, the two told apart by it;
- *   cwd — the session's folder
+ * What the registry tells of an open session.
+ * @typedef {object} LiveRecord
+ * @property {number} pid
+ * @property {number | undefined} startedAt When the process started. The number of a process goes to another once it is
+ *   gone, and this tells the two apart.
+ * @property {string} sessionId
+ * @property {number | undefined} openSince When the process opened the session: as it started, or as it went over to it from
+ *   another one (/resume, /clear).
+ * @property {string | undefined} cwd The session's folder.
+ * @property {string} status
+ * @property {number} updatedAt
+ * @property {boolean} isParked Claude Code moved it to the background, where it goes on under another id. The process's
+ *   terminal shows the agents view then, or whatever session was opened from it (2.1.358, by ← in its empty box).
  */
 
 /**
@@ -43,7 +53,8 @@ export async function readSessionRecords(dir) {
 }
 
 /**
- * The latest record of each interactive session: a session may have been reopened in another process.
+ * The latest record of each interactive session: a session may have been reopened in another process. One moved to the
+ * background gives way to any that is not.
  * @param {readonly unknown[]} records — contents of ~/.claude/sessions/<pid>.json
  * @returns {Map<string, LiveRecord>} — by session id
  */
@@ -54,19 +65,19 @@ export function latestRecords(records) {
     const record = parseRecord(raw);
     if (record === undefined) continue;
     const known = latest.get(record.sessionId);
-    if (known === undefined || record.updatedAt > known.updatedAt) latest.set(record.sessionId, record);
+    if (known === undefined || (known.isParked === record.isParked ? record.updatedAt > known.updatedAt : known.isParked)) latest.set(record.sessionId, record);
   }
   return latest;
 }
 
 /**
- * The interactive sessions open, each in its folder, since its process started: before its first message a session has
- * no transcript to tell them.
+ * Lists the interactive sessions that are open, each with its folder and since when it is open. A session has no transcript
+ * before its first message, so only the registry tells of it then.
  * @param {readonly unknown[]} records — contents of ~/.claude/sessions/<pid>.json
  * @returns {import('./sessions.js').StartedSession[]}
  */
 export function startedSessions(records) {
-  return [...latestRecords(records).values()].flatMap(({ sessionId, cwd, startedAt }) => (cwd === undefined || startedAt === undefined ? [] : [{ id: sessionId, cwd, startedAt, agent: 'claude' }]));
+  return [...latestRecords(records).values()].flatMap(({ sessionId, cwd, openSince }) => (cwd === undefined || openSince === undefined ? [] : [{ id: sessionId, cwd, startedAt: openSince, agent: 'claude' }]));
 }
 
 /**
@@ -79,7 +90,8 @@ function parseRecord(raw) {
   const status = text(raw.status);
   const updatedAt = typeof raw.updatedAt === 'number' ? raw.updatedAt : 0;
   const startedAt = typeof raw.startedAt === 'number' ? raw.startedAt : undefined;
-  return sessionId === undefined || status === undefined ? undefined : { pid: raw.pid, startedAt, sessionId, cwd: text(raw.cwd), status, updatedAt };
+  const openSince = typeof raw.sessionSince === 'number' ? raw.sessionSince : startedAt;
+  return sessionId === undefined || status === undefined ? undefined : { pid: raw.pid, startedAt, sessionId, openSince, cwd: text(raw.cwd), status, updatedAt, isParked: typeof raw.parkedJobId === 'string' };
 }
 
 /**

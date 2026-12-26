@@ -16,7 +16,7 @@ import { changeNotes } from '../public/model/notes.js';
 import { changePins } from '../public/model/pins.js';
 import { deskFolder, deskPathIn } from './desk-files.js';
 import { folderKey } from './folders.js';
-import { createStateFile } from './state-file.js';
+import { createStateFile, fileBehind } from './state-file.js';
 
 /**
  * @typedef {import('../public/model/notes.js').Note} Note
@@ -88,17 +88,8 @@ export function createDesks({ registry, files, limit, place }) {
       if (done !== undefined || path === undefined) return done;
     }
   };
-  /**
-   * The desk is the session's — its workspace's, else its folder's — and among those taken up lately, the latest.
-   * @param {SessionPlace} where
-   * @param {string} path
-   */
-  const takeUp = (where, path) =>
-    choices.change((chosen) => ({
-      workspaces: where.workspace === undefined ? chosen.workspaces : { ...chosen.workspaces, [where.workspace]: path },
-      folders: where.workspace !== undefined || where.startedIn === undefined ? chosen.folders : { ...chosen.folders, [folderKey(where.startedIn)]: path },
-      recent: [path, ...chosen.recent.filter((one) => one !== path)].slice(0, keptRecent),
-    }));
+  /** @param {SessionPlace} where @param {string} path */
+  const takeUp = (where, path) => choices.change((chosen) => withTakenUp(chosen, where, path));
   /**
    * Makes a desk of this name in the folder that the session started in, or finds the one there already, and the session
    * takes it up.
@@ -167,7 +158,7 @@ export function createDesks({ registry, files, limit, place }) {
       const state = where === undefined ? undefined : await atDesk(where, async (at, chosen) => {
         const around = where.startedIn === undefined ? [] : (await Promise.all(upward(where.startedIn).map((folder) => files.inFolder(folder)))).flat();
         const forWorkspace = where.workspace === undefined ? undefined : chosen.workspaces[where.workspace];
-        const paths = [...new Set([at, forWorkspace, ...around, ...chosen.recent].filter((path) => path !== undefined))];
+        const paths = await distinct([at, forWorkspace, ...around, ...chosen.recent].filter((path) => path !== undefined));
         const offered = (await Promise.all(paths.map(refOf))).filter((ref) => ref !== undefined);
         const current = offered.find((desk) => desk.path === at);
         return at !== undefined && current === undefined ? undefined : { current, offered };
@@ -220,24 +211,16 @@ export function createDesks({ registry, files, limit, place }) {
       return path === undefined ? undefined : refOf(path);
     },
     /**
-     * Puts the session's desk in another folder. Everyone who was at it stays at it.
+     * Puts the session's desk in another folder. It stays the desk of whatever it is chosen for. The session takes it up: it
+     * may only have found the desk in the folder, and would not find it at the new place.
      * @param {string} sessionId @param {string} folder
      * @returns {Promise<DeskMove>}
      */
     async move(sessionId, folder) {
       const where = await place(sessionId);
-      const moved = where === undefined ? undefined : await atDesk(where, async (path, chosen) => {
-        if (path === undefined) return undefined;
-        const home = deskFolder(path);
-        const isDeskOfHome = (await deskAt({ startedIn: home, workspace: undefined }, chosen)) === path;
-        return files.move(path, folder, (from, to) =>
-          choices.change((now) => {
-            // the sessions that found the desk in its folder would not find it at the new place: it is chosen for the folder
-            const folders = isDeskOfHome ? { ...now.folders, [folderKey(home)]: path } : now.folders;
-            return withDeskMoved({ ...now, folders }, from, to);
-          }),
-        );
-      });
+      const moved = where === undefined ? undefined : await atDesk(where, async (path) =>
+        path === undefined ? undefined : files.move(path, folder, (from, to) => choices.change((chosen) => withDeskMoved(withTakenUp(chosen, where, from), from, to))),
+      );
       return moved ?? { ok: false, error: 'no-desk' };
     },
     /**
@@ -249,13 +232,29 @@ export function createDesks({ registry, files, limit, place }) {
       const where = await place(sessionId);
       if (where === undefined) return undefined;
       const from = await atDesk(where, async (path) => {
-        const desk = path === undefined ? undefined : await files.read(path);
+        if (path === undefined) return undefined;
+        const desk = await files.read(path);
         return desk === undefined ? undefined : { path, note: desk.notes.find((one) => one.id === noteId) };
       });
-      if (from?.note === undefined || from.path === to) return undefined;
+      if (from?.note === undefined || (await fileBehind(from.path)) === (await fileBehind(to))) return undefined;
       if ((await files.change(to, withNotesChanged({ action: 'add', note: from.note }))) === undefined) return undefined;
       return (await changeDesk(where, withNotesChanged({ action: 'remove', id: noteId })))?.notes;
     },
+  };
+}
+
+/**
+ * Chooses a desk for a session: for its workspace, else for its folder. The desk is the latest of those taken up.
+ * @param {Chosen} chosen
+ * @param {SessionPlace} where
+ * @param {string} path
+ * @returns {Chosen}
+ */
+function withTakenUp(chosen, { workspace, startedIn }, path) {
+  return {
+    workspaces: workspace === undefined ? chosen.workspaces : { ...chosen.workspaces, [workspace]: path },
+    folders: workspace !== undefined || startedIn === undefined ? chosen.folders : { ...chosen.folders, [folderKey(startedIn)]: path },
+    recent: [path, ...chosen.recent.filter((one) => one !== path)].slice(0, keptRecent),
   };
 }
 
@@ -272,6 +271,21 @@ function withDeskMoved(chosen, from, to) {
   /** @param {Readonly<Record<string, string>>} paths */
   const nowAll = (paths) => Object.fromEntries(Object.entries(paths).map(([key, path]) => [key, now(path)]));
   return { workspaces: nowAll(chosen.workspaces), folders: nowAll(chosen.folders), recent: chosen.recent.map(now) };
+}
+
+/**
+ * Tells each desk once, by the first of the paths that lead to it: a link may lead to its folder as well.
+ * @param {readonly string[]} paths
+ * @returns {Promise<readonly string[]>}
+ */
+async function distinct(paths) {
+  /** @type {Map<string, string>} */
+  const byFile = new Map();
+  for (const path of paths) {
+    const file = await fileBehind(path);
+    if (!byFile.has(file)) byFile.set(file, path);
+  }
+  return [...byFile.values()];
 }
 
 /**

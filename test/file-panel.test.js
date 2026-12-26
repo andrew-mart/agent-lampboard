@@ -69,6 +69,8 @@ function keptInMemory() {
  * @property {import('../public/view/pin-button.js').PinFiles} pins - the files pinned beside the open session: by default
  *   no session is open to pin a file beside
  * @property {import('../public/view/file-editor.js').MakeEditor} markdownEditor - the notes' editor over a markdown file
+ * @property {import('../public/view/file-panel.js').PanelParts['computers']} computers - by default every file is on the
+ *   viewer's own
  */
 
 /**
@@ -87,6 +89,7 @@ function filePanel({
   markdownEditor = async () => {
     throw new Error('this test gives no editor for a markdown file');
   },
+  computers = { nameOf: () => undefined, answers: async () => true },
 } = {}) {
   /** @param {import('../public/model/project.js').SearchQuery} query @returns {Promise<import('../public/model/project.js').SearchFound>} */
   const searched = async (query) => ({ ok: true, root: 'D:/dev/shop', matches: lines.filter((line) => line.text.includes(query.text)), more: false });
@@ -107,6 +110,7 @@ function filePanel({
     vscode,
     pins,
     fileManager,
+    computers,
     folderOrder: { value: () => 'name', choose: () => undefined },
     // a folder linked: a project of its own, with one file in it
     folder: (root) => ({ root, listFolder: async (path) => ({ ok: true, path, entries: [{ name: 'logo.svg', kind: 'file' }], more: false }), search: async () => undefined, lookUp: async () => undefined, links: async () => undefined, transfer: noTransfer }),
@@ -2450,4 +2454,67 @@ test("A project's files are shown again as they were left, though the panel was 
   files.showFolder('D:/dev/other/');
 
   assert.deepEqual({ again: again === left, another: shown() === left }, { again: true, another: false });
+});
+
+/** The files from the root are on the server, those from a drive on the viewer's own computer. */
+const nameOf = (/** @type {string} */ path) => (path.startsWith('/') ? 'server' : undefined);
+
+/** The words of an element in sight. @param {HTMLElement} panel @param {string} selector */
+const inSight = (panel, selector) => {
+  const element = panel.querySelector(selector);
+  return element === null || element.closest('[hidden]') !== null ? undefined : element.textContent;
+};
+
+// The viewer's editor, its VS Code and its file manager are on the viewer's computer, and the file is not
+test("A file on another computer says which, and has no buttons to open it on the viewer's own", async () => {
+  const { panel, files, open } = filePanel({
+    editor: { reach: async () => 'same', check: async () => 'same', open: async () => ({ ok: true }) },
+    vscode: Promise.resolve(() => undefined),
+    fileManager: { places: { known: async () => 'same', find: async () => 'same' }, show: () => undefined },
+    computers: { nameOf, answers: async () => true },
+  });
+  const seen = async () => {
+    await settled();
+    return { computer: inSight(panel, '.panel-computer'), buttons: ['.panel-editor', '.panel-vscode', '.panel-folder'].filter((button) => inSight(panel, button) !== undefined) };
+  };
+
+  open('D:/dev/shop/app.ts');
+  const here = await seen();
+  open('/srv/shop/app.ts');
+  const there = await seen();
+  open('D:/dev/shop/app.ts');
+  const hereAgain = await seen();
+  files.showFolder('/srv/shop/');
+  const folderThere = await seen();
+  files.showFolder('D:/dev/shop/');
+  const folderHere = await seen();
+
+  const own = { computer: undefined, buttons: ['.panel-editor', '.panel-vscode', '.panel-folder'] };
+  assert.deepEqual([here, there, hereAgain], [own, { computer: 'server', buttons: [] }, own]);
+  assert.deepEqual([folderThere, folderHere], [{ computer: 'server', buttons: [] }, { computer: undefined, buttons: [] }]);
+});
+
+// The file's own message tells only that it did not come; a computer asleep, or a tunnel down, is not the file's fault
+test('A file on a computer that does not answer says so over it, until it is read again with the computer back', async () => {
+  let isAwake = false;
+  const { panel, open } = filePanel({ computers: { nameOf, answers: async () => isAwake } });
+
+  open('/srv/shop/app.ts');
+  await settled();
+  const asleep = inSight(panel, '.panel-away');
+  isAwake = true;
+  await press(panel, '.panel-reload');
+
+  assert.match(asleep ?? '', /server/);
+  assert.equal(inSight(panel, '.panel-away'), undefined);
+});
+
+test('That a computer does not answer is not said over a file opened meanwhile', async () => {
+  const { panel, open } = filePanel({ computers: { nameOf, answers: async () => false } });
+
+  open('/srv/shop/app.ts');
+  open('D:/dev/shop/app.ts');
+  await settled();
+
+  assert.equal(inSight(panel, '.panel-away'), undefined);
 });
