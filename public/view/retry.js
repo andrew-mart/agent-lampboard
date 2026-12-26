@@ -1,11 +1,12 @@
 // @ts-check
 // Something of the page's that came to nothing, the viewer out of reach, tried again until it works: soon at first, then
-// ever more seldom — the viewer may be off for a night, the page left open behind other tabs. With a reason to think that it
-// works now it is tried at once: the page comes into sight, its reader waiting, or the network is back.
+// every few seconds for whoever looks at the page, and ever more seldom out of sight — the viewer may be off for a night, the
+// page left open behind other tabs. With a reason to think that it works now it is tried at once: the page comes into sight,
+// its reader waiting, or the network is back.
 
 /** How long the first try waits, ms; each one after it twice as long, up to the longest. */
 const firstWaitMs = 2000;
-const longestWaitMs = 30_000;
+const longestWaitMs = { inSight: 5000, outOfSight: 30_000 };
 
 /**
  * @param {() => void} attempt — what is tried; it says itself whether it came to nothing (later) or worked (stop)
@@ -38,11 +39,12 @@ export function createRetry(attempt) {
   return {
     later() {
       if (timer !== undefined) return;
+      const longest = document.visibilityState === 'visible' ? longestWaitMs.inSight : longestWaitMs.outOfSight;
       timer = setTimeout(() => {
         stopWaiting();
         attempt();
-      }, waitMs);
-      waitMs = Math.min(waitMs * 2, longestWaitMs);
+      }, Math.min(waitMs, longest));
+      waitMs = Math.min(waitMs * 2, longestWaitMs.outOfSight);
       document.addEventListener('visibilitychange', onVisibility);
       window.addEventListener('online', now);
     },

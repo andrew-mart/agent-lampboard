@@ -77,8 +77,6 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
    * failed to open, the viewer out of reach. At the first try it is none: the page has just asked for everything itself.
    */
   let isNews = false;
-  /** Whether the viewer answered what the page asked it last beside the stream (viewerAnswers). */
-  let isAnswering = true;
   // A watch reply can arrive after a replacement or a native reconnect of the same EventSource.
   let generation = 0;
   let interrupted = false;
@@ -234,15 +232,6 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
         const at = changeListeners.indexOf(listener);
         if (at >= 0) changeListeners.splice(at, 1);
       };
-    },
-    /**
-     * Whether the viewer answers something else that the page asks all the while: once it does again, a stream refused is
-     * opened anew at once.
-     * @param {boolean} does
-     */
-    viewerAnswers(does) {
-      if (does && !isAnswering) retry.now();
-      isAnswering = does;
     },
     /**
      * A session's feed, followed over the page's stream.

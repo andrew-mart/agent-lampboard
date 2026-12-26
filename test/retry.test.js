@@ -34,8 +34,17 @@ function failing(t) {
   return { retry, triedAt, untilAt, becomes };
 }
 
-test('What comes to nothing is tried again soon, then ever more seldom, twice a minute in the end', (t) => {
+test('What comes to nothing is tried again soon, then every 5 s, for whoever looks at the page', (t) => {
   const { triedAt, untilAt } = failing(t);
+
+  untilAt(26);
+
+  assert.deepEqual(triedAt, [2, 6, 11, 16, 21, 26]);
+});
+
+test('Out of sight it is tried ever more seldom, twice a minute in the end', (t) => {
+  const { triedAt, untilAt, becomes } = failing(t);
+  becomes('hidden');
 
   untilAt(130);
 
@@ -51,10 +60,11 @@ const reasons = [
 for (const [reason, comes] of reasons) {
   test(`It is tried at once when ${reason}, and the waits start over`, (t) => {
     const page = failing(t);
+    page.becomes('hidden');
     page.untilAt(70);
 
     comes(page);
-    page.untilAt(77);
+    page.untilAt(76);
 
     assert.deepEqual(page.triedAt, [2, 6, 14, 30, 60, 70, 72, 76]);
   });

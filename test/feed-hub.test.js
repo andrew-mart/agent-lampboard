@@ -417,7 +417,7 @@ test('A stream lost is left to the browser, which connects it again itself', (t)
 
 // The viewer off, a proxy in front of it answers with a page of its error, which closes the stream for good: the browser
 // does not try it again, as it does one that nothing answers
-test('A stream refused is opened anew, ever more seldom until it opens, and is news then; refused later, soon again', (t) => {
+test('A stream refused is opened anew, again and again until it opens, and is news then; refused later, soon again', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const page = hubOf();
   /** @type {(readonly string[] | 'all')[]} */
@@ -436,24 +436,7 @@ test('A stream refused is opened anew, ever more seldom until it opens, and is n
   const waits = [1, 2, 3, 4].map(untilAnother);
   page.sources.at(-1)?.emit('open');
 
-  assert.deepEqual([waits, heard, untilAnother()], [[2, 4, 8, 16], ['all'], 2]);
-});
-
-// What else the page asks for all the while is answered before the stream is due to be tried. A proxy may let no stream
-// through at all, and all else: its answers are no reason
-test('A stream refused is opened anew at once when the viewer answers again, not when it did all along', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const page = hubOf();
-  page.hub.onChanged(() => undefined);
-  page.sources[0]?.close();
-  page.sources[0]?.emit('error');
-
-  page.hub.viewerAnswers(true);
-  const allAlong = page.sources.length;
-  page.hub.viewerAnswers(false);
-  page.hub.viewerAnswers(true);
-
-  assert.deepEqual([allAlong, page.sources.length], [1, 2]);
+  assert.deepEqual([waits, heard, untilAnother()], [[2, 4, 5, 5], ['all'], 2]);
 });
 
 // While the page holds them — a feed swiped to the tab beside, not to stand still meanwhile — what the feeds are told

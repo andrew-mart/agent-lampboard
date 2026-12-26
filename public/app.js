@@ -2388,10 +2388,7 @@ async function readProcesses(by) {
 
 /** How busy the viewer's computer is now; nothing while the viewer does not tell. */
 async function readSystem() {
-  const answer = await askViewer('/api/system');
-  // asked for far more often than anything else, it is the first to hear that the viewer is back
-  feedHub.viewerAnswers(answer !== undefined);
-  return parseSystemUsage(answer);
+  return parseSystemUsage(await askViewer('/api/system'));
 }
 
 async function refreshUsage() {

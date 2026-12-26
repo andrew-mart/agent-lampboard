@@ -47,14 +47,13 @@ for (const { how, isBehindProxy } of [
 ]) {
   test(`${how}, a terminal says that it stands still; it goes on once the viewer is back`, async (t) => {
     const page = await openedAtTerminal(t);
-    page.viewer.answers('GET /api/system', { cpu: 35, memory: { used: 8, total: 32 } });
 
     await page.viewer.leaves({ isBehindProxy });
     await page.viewer.tab('server', { screen: '$ npm start ready' });
     await page.passes(60_000);
     const away = terminal(page);
     await page.viewer.comesBack();
-    await page.passes(3000);
+    await page.passes(5000);
 
     assert.deepEqual([away, terminal(page)], [{ screen: '$ npm start', says: isStill }, { screen: '$ npm start ready', says: '' }]);
   });
