@@ -97,6 +97,37 @@ test('tasks_Should_FollowSubagents_WhileTheyWork', () => {
   ]);
 });
 
+// Claude Code writes each message down again as it sends it to the API — without its time, a result without its facts —
+// once the work it tells of has gone on: a subagent launched still works, one that finished stays finished, a command
+// stopped was stopped when it was
+test('tasks_Should_StayAsTheyWere_When_MessagesAreWrittenAgainAsSentToApi', () => {
+  const tracker = createTaskTracker();
+  /** @param {{ message: unknown }} entry */
+  const asSent = ({ message }) => ({ type: 'api-request-blob', sessionId: 's1', hash: 'aa0c147d', message });
+  const conversation = [
+    call('2026-10-12T11:00:00.000Z', 'toolu_routes', 'Agent', { description: 'Find the routes', prompt: 'Find every route' }),
+    result('2026-10-12T11:00:01.000Z', 'toolu_routes', 'Async agent launched successfully.', { status: 'async_launched', agentId: 'aroutes' }),
+    call('2026-10-12T11:01:00.000Z', 'toolu_docs', 'Agent', { description: 'Read the docs', prompt: 'Read' }),
+    result('2026-10-12T11:01:01.000Z', 'toolu_docs', 'Async agent launched successfully.', { status: 'async_launched', agentId: 'adocs' }),
+    call('2026-10-12T11:02:00.000Z', 'toolu_ask', 'SendMessage', { to: 'adocs', message: 'And the changelog?' }),
+    { type: 'user', timestamp: '2026-10-12T11:03:00.000Z', message: { role: 'user', content: notification('adocs', 'toolu_ask', 'completed', 'Agent "Read the docs" finished') } },
+    call('2026-10-12T11:04:00.000Z', 'toolu_serve', 'Bash', { command: 'npx serve', description: 'Serve the build', run_in_background: true }),
+    result('2026-10-12T11:04:01.000Z', 'toolu_serve', 'Command running in background with ID: bserve.', { stdout: '', backgroundTaskId: 'bserve' }),
+    call('2026-10-12T11:05:00.000Z', 'toolu_stop', 'TaskStop', { task_id: 'bserve' }),
+    result('2026-10-12T11:05:01.000Z', 'toolu_stop', '{"message":"Successfully stopped task: bserve (npx serve)"}', { message: 'Successfully stopped task: bserve (npx serve)', task_id: 'bserve', task_type: 'local_bash' }),
+  ];
+  for (const entry of [...conversation, ...conversation.map(asSent)]) tracker.note(entry);
+
+  assert.deepEqual(
+    tracker.list().map(({ title, state, startedAt, endedAt }) => ({ title, state, startedAt, endedAt })),
+    [
+      { title: 'Find the routes', state: 'running', startedAt: '2026-10-12T11:00:00.000Z', endedAt: undefined },
+      { title: 'Read the docs', state: 'completed', startedAt: '2026-10-12T11:01:00.000Z', endedAt: '2026-10-12T11:03:00.000Z' },
+      { title: 'Serve the build', state: 'killed', startedAt: '2026-10-12T11:04:00.000Z', endedAt: '2026-10-12T11:05:01.000Z' },
+    ],
+  );
+});
+
 /** When a step of agy's was written: at this second of a minute. @param {number} second */
 const agyAt = (second) => `2026-11-17T07:00:${String(second).padStart(2, '0')}Z`;
 /**

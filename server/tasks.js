@@ -118,11 +118,15 @@ export function createTaskTracker() {
 }
 
 /**
+ * The blocks of a message of the conversation. Claude Code writes each message down again as it sends it to the API
+ * (api-request-blob): the copy has no time, a result in it none of its facts — read as the message, it would end a
+ * subagent just launched.
  * @param {Record<string, unknown>} raw
  * @returns {Record<string, unknown>[]}
  */
 function blocksOf(raw) {
-  const content = isRecord(raw.message) ? raw.message.content : undefined;
+  const ofConversation = raw.type === 'user' || raw.type === 'assistant';
+  const content = ofConversation && isRecord(raw.message) ? raw.message.content : undefined;
   return Array.isArray(content) ? content.filter(isRecord) : [];
 }
 
