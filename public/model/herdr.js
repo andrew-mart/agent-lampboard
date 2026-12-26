@@ -43,60 +43,12 @@ export function onOneLine(name) {
   return name.replace(/\s+/g, ' ').trim();
 }
 
-/** How many characters of a session's id name its tab, as its id's first part does: b0b4221e. */
-const sessionIdShown = 8;
-
-/**
- * A tab as the page names it: by the name it was given; one nobody named — herdr numbers it by its place among its
- * workspace's tabs — by the session running in it, its id's first characters, which tell it apart where a number does
- * not; with none running there, by its number.
- * @param {HerdrWorkspace} workspace
- * @param {HerdrTab} tab
- * @returns {string}
- */
-export function tabName(workspace, tab) {
-  const numbered = tab.label === String(workspace.tabs.findIndex((one) => one.id === tab.id) + 1);
-  const prefix = numbered ? idPrefixOf(tab) : undefined;
-  return prefix ?? tab.label;
-}
-
 /**
  * A workspace's name without the emoji its user put ahead of it: that is shown as its icon.
  * @param {HerdrWorkspace} workspace
  */
 export function workspaceName(workspace) {
   return splitTabIcon(workspace.label).name;
-}
-
-/**
- * The first characters of the id of the session running in a tab — what names a tab nobody named, and what may go ahead
- * of a name given it; none while no session runs there.
- * @param {HerdrTab} tab
- * @returns {string | undefined}
- */
-export function idPrefixOf(tab) {
-  return tab.panes.find((pane) => pane.session !== undefined)?.session?.slice(0, sessionIdShown);
-}
-
-/**
- * A tab's name told apart from its session's id ahead of it — a word of its own there.
- * @param {string} name — without its icon (tab-icon.js)
- * @param {string} prefix — the session's id's first characters (idPrefixOf)
- * @returns {{ prefixed: boolean, name: string }}
- */
-export function splitIdPrefix(name, prefix) {
-  const words = name.trim();
-  if (words === prefix) return { prefixed: true, name: '' };
-  return words.startsWith(`${prefix} `) ? { prefixed: true, name: words.slice(prefix.length).trim() } : { prefixed: false, name: words };
-}
-
-/**
- * A name with its session's id ahead of it.
- * @param {string} prefix — the session's id's first characters (idPrefixOf)
- * @param {string} name
- */
-export function withIdPrefix(prefix, name) {
-  return [prefix, name.trim()].filter((part) => part !== '').join(' ');
 }
 
 /**

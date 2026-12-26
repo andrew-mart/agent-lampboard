@@ -1,17 +1,18 @@
 // @ts-check
 // The tabs of the workspace of what the page shows, above it, to switch between; the open one to name, to close, and more.
 import { systemFolder } from '../model/folders.js';
-import { agentPaneOf, idPrefixOf, placeAmongAll, placeOf, splitIdPrefix, tabName, tabTarget, withIdPrefix, workspaceName } from '../model/herdr.js';
+import { agentPaneOf, placeAmongAll, placeOf, tabTarget, workspaceName } from '../model/herdr.js';
 import { groupLamp } from '../model/lamps.js';
 import { iconsAtHand } from '../model/recent-icons.js';
-import { labelWithIcon, splitTabIcon, tabIcons, workspaceIcons } from '../model/tab-icon.js';
+import { labelWithIcon, tabIcons } from '../model/tab-icon.js';
+import { tabName, tabNaming } from '../model/tab-name.js';
 import { workspaceHue } from '../model/workspace-color.js';
 import { h, link } from './dom.js';
 import { ontoOtherWorkspace } from './drag-onto-workspace.js';
 import { allowDragging } from './drag-order.js';
 import { folderExample, offerFolders } from './folder-offers.js';
 import { lampOf, voiceLamp } from './herdr-lamps.js';
-import { askName, givenName, idPrefixToggle, renameWith, withIcon } from './herdr-naming.js';
+import { askName, idToggle, pickWorkspaceIcon } from './herdr-naming.js';
 import { drawnButton, iconButton } from './icon-button.js';
 import { createIconPicker, openIconPalette } from './icon-picker.js';
 import { emojiIcon, icon } from './icons.js';
@@ -160,19 +161,7 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
     button.addEventListener('click', () => {
       if (busy) return;
       busy = true;
-      const subject = {
-        label: workspace.label,
-        rename: (/** @type {string} */ label) => carryOut('renameWorkspace', { workspace: workspace.id, label }),
-        icon: { atHand: iconsAtHand(icons.recent(), workspaceIcons), current: workspace.icon, setIcon: (/** @type {string | undefined} */ chosen) => carryOut('setWorkspaceIcon', { workspace: workspace.id, icon: chosen ?? null }), tags: icons.lucideTags },
-      };
-      openIconPalette({
-        from: button,
-        hue: String(workspaceHue(workspace.label)),
-        icons: subject.icon.atHand,
-        lucide: { tags: subject.icon.tags },
-        onChoose: (chosen) => void renameWith(subject, withIcon(splitTabIcon(workspace.label).name, chosen)).then(finish),
-        onAway: goOn,
-      }, overlays);
+      pickWorkspaceIcon(button, workspace, { carryOut, icons, onDone: finish, onAway: goOn }, overlays);
     });
     return [button];
   };
@@ -217,28 +206,23 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
 
   /**
    * The tab's popup gives its buttons' place to a box with its name, under the tab, which stays shown.
+   * @param {import('../model/herdr.js').HerdrWorkspace} workspace
    * @param {import('../model/herdr.js').HerdrTab} tab
-   * @param {string} given — the name it was given, none for a tab nobody named
    */
-  const startNaming = (tab, given) => {
+  const startNaming = (workspace, tab) => {
     busy = true;
+    const naming = tabNaming(workspace, tab);
     const box = h('input', { className: 'herdr-tab-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Tab name', 'aria-label': `Name of tab ${tab.label}` } });
-    const named = splitTabIcon(given);
-    // its session's id ahead of its name or not
-    const prefix = idPrefixOf(tab);
-    const split = prefix === undefined ? { prefixed: false, name: named.name } : splitIdPrefix(named.name, prefix);
-    box.value = split.name;
-    const idToggle = prefix === undefined ? undefined : idPrefixToggle({ prefix, pressed: split.prefixed, className: 'herdr-tab-id-prefix' });
-    const picker = createIconPicker(named.icon, box, { icons: iconsAtHand(icons.recent(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
-    const typed = () => labelWithIcon(picker.icon(), prefix !== undefined && idToggle?.on() === true ? withIdPrefix(prefix, box.value) : box.value);
-    const before = typed();
-    popup.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...(idToggle === undefined ? [] : [idToggle.element]), box]));
+    box.value = naming.now.words;
+    const picker = createIconPicker(naming.now.icon, box, { icons: iconsAtHand(icons.recent(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
+    const id = idToggle(naming, 'herdr-tab-id-prefix');
+    popup.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...id.elements, box]));
     openPopup({ closesOn: 'click', onClose: redraw });
     askName(box, {
       within: popup,
       send: () => {
-        const label = typed();
-        return label === '' || label === before ? undefined : carryOut('renameTab', { tab: tab.id, label });
+        const label = naming.labelFor({ icon: picker.icon(), hasId: id.isOn(), words: box.value });
+        return label === undefined ? undefined : carryOut('renameTab', { tab: tab.id, label });
       },
       refused: 'herdr did not rename the tab.',
     }, overlays);
@@ -316,16 +300,15 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
    */
   const startPickingIcon = (button, workspace, tab) => {
     busy = true;
-    const named = givenName(workspace, tab);
+    const naming = tabNaming(workspace, tab);
     openIconPalette({
       from: button,
       hue: String(workspaceHue(workspace.label)),
       icons: iconsAtHand(icons.recent(), tabIcons),
       lucide: undefined,
       onChoose: (chosen) => {
-        const label = labelWithIcon(chosen, splitTabIcon(named).name);
-        // nothing to name the tab by, or the name it has already: nothing to send
-        if (label === '' || label === named) return finish();
+        const label = naming.labelFor({ ...naming.now, icon: chosen });
+        if (label === undefined) return finish();
         waitInPopup();
         void carryOut('renameTab', { tab: tab.id, label }).then((outcome) => {
           if (outcome.ok) return finish();
@@ -500,7 +483,7 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
         chip.draggable = false;
         chip.classList.toggle('selected', tab.id === place.tab.id);
         if (tab.id !== place.tab.id) return [chip];
-        const tabIcon = splitTabIcon(givenName(place.workspace, tab)).icon;
+        const tabIcon = tabNaming(place.workspace, tab).now.icon;
         const picking = tabMenuItem({ className: `herdr-tab-icon-pick${tabIcon === undefined ? ' empty' : ''}`, glyph: tabIcon === undefined ? icon('smile') : emojiIcon(tabIcon), name: 'Icon', label: 'Icon of this tab', title: 'Icon of this tab', key: undefined });
         const naming = tabMenuItem({ className: 'herdr-tab-rename', glyph: icon('edit'), name: 'Rename', label: 'Name this tab', title: 'Name this tab (F2)', key: 'F2' });
         const duplicating = tabMenuItem({ className: 'herdr-tab-duplicate', glyph: icon('duplicate'), name: 'Duplicate', label: 'Duplicate this tab', title: 'Duplicate this tab: its session forked into a new one', key: undefined });
@@ -519,7 +502,7 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
           if (!popup.hidden) overlays.close(popup);
           else if (!busy) openPopup();
         });
-        nameOpen = () => startNaming(tab, givenName(place.workspace, tab));
+        nameOpen = () => startNaming(place.workspace, tab);
         turningLamps.addEventListener('click', () => turnLamps(turningLamps, tab));
         naming.addEventListener('click', nameOpen);
         picking.addEventListener('click', () => startPickingIcon(picking, place.workspace, tab));

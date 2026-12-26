@@ -32,7 +32,7 @@ import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown, watchTa
 import { createFeedPager } from './view/feed-pager.js';
 import { createSwipeAlong } from './view/swipe-along.js';
 import { createPageAddress } from './view/page-address.js';
-import { sideLinks, agentOfSession, openedAt, paneSession, parseHerdrLayout, placeOf, runningSessionFolder, successorIn, tabBeside, tabName } from './model/herdr.js';
+import { sideLinks, agentOfSession, openedAt, paneSession, parseHerdrLayout, placeOf, runningSessionFolder, successorIn, tabBeside } from './model/herdr.js';
 import { folderChoices, folderSearch, foundFolders, rememberFolder, systemFolder } from './model/folders.js';
 import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
@@ -93,6 +93,7 @@ import { parseMachine } from './model/machine.js';
 import { asListing, parseBrowsed } from './model/browse.js';
 import { parseComputersNow } from './model/computers.js';
 import { splitTabIcon } from './model/tab-icon.js';
+import { tabName } from './model/tab-name.js';
 import { waverInOwnTime } from './view/lamp-time.js';
 import { workspaceIconOf } from './view/workspace-icon.js';
 import { vscodeAddress } from './model/vscode.js';

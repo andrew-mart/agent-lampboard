@@ -15,6 +15,11 @@ import { underButton } from './placing.js';
  */
 
 /**
+ * An icon picked, as kept (model/icon-choice.js); undefined: no icon.
+ * @typedef {{ icon: string | undefined }} Picked
+ */
+
+/**
  * Lucide's icons, to pick from beside the emoji: the words each of them is found by.
  * @typedef {{ tags: Icons['lucideTags'] }} Lucide
  */
@@ -159,12 +164,16 @@ function createIconPalette({ icons, lucide, onChoose }, overlays) {
  * @param {{ icons: readonly string[], title: string, lucide: Lucide | undefined }} options — the emoji at hand; the
  *   button's name; Lucide's icons, or none
  * @param {import('./overlays.js').Overlays} overlays
+ * @returns {{ element: HTMLElement, icon: () => string | undefined, picked: () => Picked | undefined }} — icon: the one it
+ *   has now; picked: the one picked, none until then
  */
 export function createIconPicker(initial, nameBox, { icons, title, lucide }, overlays) {
-  let icon = initial;
-  let picked = false;
+  /** @type {Picked | undefined} */
+  let picked;
   const button = h('button', { className: 'herdr-tab-icon', title, attrs: { type: 'button', 'aria-label': title } });
+  const now = () => (picked === undefined ? initial : picked.icon);
   const show = () => {
+    const icon = now();
     const shown = icon === undefined ? undefined : parseIcon(icon);
     button.replaceChildren(shown === undefined ? '☺' : shown.kind === 'emoji' ? shown.emoji : lucideIcon(shown.name, shown.color));
     button.classList.toggle('empty', icon === undefined);
@@ -172,9 +181,8 @@ export function createIconPicker(initial, nameBox, { icons, title, lucide }, ove
   const palette = createIconPalette({
     icons,
     lucide,
-    onChoose(next) {
-      icon = next;
-      picked = true;
+    onChoose(icon) {
+      picked = { icon };
       show();
       overlays.close(palette.element);
       nameBox.focus();
@@ -188,7 +196,7 @@ export function createIconPicker(initial, nameBox, { icons, title, lucide }, ove
   });
   button.addEventListener('mousedown', (event) => event.preventDefault());
   show();
-  return { element, icon: () => icon, picked: () => picked };
+  return { element, icon: now, picked: () => picked };
 }
 
 /**

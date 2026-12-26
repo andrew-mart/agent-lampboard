@@ -2865,7 +2865,7 @@ input.herdr-tab-name.failed {
   border-color: var(--danger);
 }
 
-/* Ahead of a tab's name box, its session's id: pressed, it goes ahead of the name (herdr-naming.js: idPrefixToggle) —
+/* Ahead of a tab's name box, its session's id: pressed, it goes ahead of the name (herdr-naming.js: idToggle) —
    the accent's colour while it is */
 .herdr-id-prefix {
   flex: none;
