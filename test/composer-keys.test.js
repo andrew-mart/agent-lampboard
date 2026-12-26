@@ -94,6 +94,14 @@ const inClaude = [
     sent: ['/rewind', 'enter', 'down×4 up', 'enter', '1', 'esc×2'],
     refused: ['menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'message-not-found, esc', 'not-finished, esc, esc', 'ok'],
   }),
+  // /rewind is typed into the box: a draft there goes first, and one that does not go is left
+  claude('rewound after a draft in the terminal', {
+    start: { box: 'half a thought' },
+    status: 'idle',
+    command: rewinding('Add a price filter', 'conversation'),
+    sent: ['esc×2', '/rewind', 'enter', 'down×4 up', 'enter', '1', 'esc×2'],
+    refused: ['box-not-cleared', 'menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'message-not-found, esc', 'not-finished, esc, esc', 'ok'],
+  }),
   claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering([{ key: '1' }]), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
   claude('stopped', { start: { stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2'], refused: ['send-failed', 'box-not-cleared'] }),
   claude('stopped, a side question open', { start: { shows: 'panel', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
