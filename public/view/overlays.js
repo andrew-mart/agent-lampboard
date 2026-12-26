@@ -116,6 +116,7 @@ export function createOverlays() {
   const shutByEscape = (overlay, event) => {
     event.preventDefault();
     event.stopPropagation();
+    keepTheRest();
     shut(overlay, 'escape');
   };
   /**
@@ -311,6 +312,21 @@ function giveFocusBack({ element, how, focusBefore, isLeft }) {
  */
 function isTaken(event) {
   return event.repeat || isBrowsersDialogOpen();
+}
+
+/**
+ * An Escape held down is pressed by the browser again and again. The first closed what it was for, and nothing hears the rest:
+ * a terminal would send each on to its program, where Escape stops the agent.
+ */
+function keepTheRest() {
+  const held = new window.AbortController();
+  /** @param {KeyboardEvent} event */
+  const onKey = (event) => {
+    if (event.key !== 'Escape' || !event.repeat) return held.abort();
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  window.addEventListener('keydown', onKey, { capture: true, signal: held.signal });
 }
 
 /** A dialog opened with showModal; one standing open in an answer's text is no more than text. */

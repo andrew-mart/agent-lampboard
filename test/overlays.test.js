@@ -88,6 +88,25 @@ test('An Escape held down closes one thing', (t) => {
   ]);
 });
 
+// A terminal sends each press on to its program, where Escape stops the agent: what is held down was for the menu alone.
+// Pressed anew, with nothing open, it is the program's, held down or not
+test('The rest of an Escape held down is kept from what has the focus', (t) => {
+  const page = emptyPage(t);
+  const menu = put('div', { hidden: true });
+  const terminal = put('textarea');
+  let heard = 0;
+  terminal.addEventListener('keydown', () => void (heard += 1));
+  page.overlays.open(menu);
+  terminal.focus();
+  const hold = () => {
+    heard = 0;
+    for (const repeat of [false, true, true]) page.escape(terminal, { repeat });
+    return heard;
+  };
+
+  assert.deepEqual({ closingTheMenu: hold(), nothingOpen: hold() }, { closingTheMenu: 0, nothingOpen: 3 });
+});
+
 /** A press lands. @param {Element} element */
 const pointerDown = (element) => void element.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
 
