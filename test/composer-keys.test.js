@@ -162,6 +162,14 @@ test('A prompt taller than the box, and a shell command, are sent', async () => 
   assert.deepEqual(outcomes, [tall, '!npm test'].map((prompt) => ({ outcome: { ok: true, pane: 'w1:p1' }, sent: [prompt, 'enter'], left: '' })));
 });
 
+// A question the prompt quotes — of agy's own — is not one that is asked
+test('A prompt that quotes a question is sent', async () => {
+  const terminal = simulatedAgy();
+  const prompt = ['Why did you ask me this?', 'Run command?', '> Allow once', '  Deny', '', '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command'].join('\n');
+
+  assert.deepEqual([await agyIs('busy')(terminal).send(session, prompt), terminal.sent], [{ ok: true, pane: 'w1:p1' }, [prompt, 'enter']]);
+});
+
 // herdr's failure in one command is told to the page that asked for it: the terminal is free for the next one
 test('A command that fails does not hold up the next', async () => {
   const terminal = simulatedClaude();

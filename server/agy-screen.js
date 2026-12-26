@@ -50,8 +50,18 @@ const sendImmediatelyHint = /\s*\([^()]*to send immediately\)\s*$/i;
  * @returns {{ top: number, bottom: number, box: readonly string[] } | undefined}
  */
 export function agyBoxBounds(lines) {
-  // a panel under the box takes the keys: the box is on the screen, out of reach
-  if (lines.some((line) => askingKeys.test(line) || writeInKeys.test(line) || panelKeys.test(line))) return undefined;
+  const found = boxRules(lines);
+  // a panel under the box takes the keys: the box is on the screen, out of reach — as is a message sent, drawn as the box was,
+  // over a dialog. A row of such keys in the box or over it is quoted
+  const takesKeys = (/** @type {string} */ line) => askingKeys.test(line) || writeInKeys.test(line) || panelKeys.test(line);
+  return found === undefined || lines.slice(found.bottom + 1).some(takesKeys) ? undefined : found;
+}
+
+/**
+ * @param {readonly string[]} lines
+ * @returns {{ top: number, bottom: number, box: readonly string[] } | undefined}
+ */
+function boxRules(lines) {
   // the box is under a rule and over the next one, only the typed text between them — its first line opened by ">", the
   // rest indented: a message sent stays on the screen drawn as the box was, agy's own lines after it; the slash menu's
   // rows under the box are opened by ">" as well
@@ -107,6 +117,7 @@ export function agyQueued(screen) {
  */
 export function agyDialog(screen) {
   const lines = screen.split('\n');
+  if (agyBoxBounds(lines) !== undefined) return undefined;
   const keys = lines.findLastIndex((line) => askingKeys.test(line) || writeInKeys.test(line));
   const chosen = lines.findLastIndex((line, at) => at < keys && cursorRow.test(line));
   if (keys === -1 || chosen === -1) return mcpPanel(lines) ?? rewindPanel(screen) ?? modelPanel(lines);
