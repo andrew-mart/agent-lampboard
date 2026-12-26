@@ -19,7 +19,7 @@ const running = '7d4e1b20-2222-4333-8444-955566667777';
 /**
  * @typedef {{ workspace_id: string, label: string, number?: number, agent_status?: string, active_tab_id?: string }} FakeWorkspace
  * @typedef {{ tab_id: string, workspace_id: string, number: number, label: string, agent_status: string }} FakeTab
- * @typedef {{ pane_id: string, workspace_id: string, cwd: string, tab_id?: string, terminal_id?: string, agent?: string, agent_status?: string, terminal_title_stripped?: string, state_change_seq?: number, pid?: number, shell_pid?: number, argv?: readonly string[] }} FakePane
+ * @typedef {{ pane_id: string, workspace_id: string, cwd: string, tab_id?: string, terminal_id?: string, agent?: string | undefined, agent_status?: string, terminal_title_stripped?: string, state_change_seq?: number, pid?: number, shell_pid?: number, argv?: readonly string[] }} FakePane
  * @typedef {{ tab_id: string, workspace_id: string, panes: { pane_id: string, rect: { x: number, y: number, width: number, height: number } }[] }} FakeLayout
  */
 
@@ -992,17 +992,20 @@ async function viewWithHistory(herdr, closed, threads = []) {
   return viewOf({ herdr: herdr.run, codexThreads: async () => threads, dir: folder, refreshMs: 60_000, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo' });
 }
 
+/** A session that ran before. */
+const closed = 'c105ed00-1111-4222-8333-944455556609';
+
 // A closed session opens where it was: a new tab of its workspace, named as before, in its folder, Claude Code resuming
 // it; the page stays on its feed
 test('reopen_Should_OpenSessionInItsWorkspace_InTabNamedAsBefore', async () => {
   const herdr = tabsHerdr();
-  const view = await viewWithHistory(herdr, { s9: { workspace: 'web', tab: 'checkout fix', folder: 'D:/web' } });
+  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'checkout fix', folder: 'D:/web' } });
 
-  const outcome = await view.reopen('s9', 'D:/elsewhere', 'claude');
+  const outcome = await view.reopen(closed, 'D:/elsewhere', 'claude');
 
   assert.deepEqual({ outcome, changes: herdr.changes }, {
-    outcome: { ok: true, target: '#/s9' },
-    changes: ['tab create --workspace w2 --cwd D:/web', 'tab rename w2:t3 checkout fix', 'pane send-text w2:p3 claude-fast --resume s9', 'pane send-keys w2:p3 enter'],
+    outcome: { ok: true, target: `#/${closed}` },
+    changes: ['tab create --workspace w2 --cwd D:/web', 'tab rename w2:t3 checkout fix', `pane send-text w2:p3 claude-fast --resume ${closed}`, 'pane send-keys w2:p3 enter'],
   });
 });
 
@@ -1010,9 +1013,9 @@ test('reopen_Should_OpenSessionInItsWorkspace_InTabNamedAsBefore', async () => {
 // tab of the same name
 test('reopen_Should_NameNewTabAsCopy_When_TabItRanInIsStillOpen', async () => {
   const herdr = tabsHerdr();
-  const view = await viewWithHistory(herdr, { s9: { workspace: 'web', tab: 'tests', folder: 'D:/web' } });
+  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'tests', folder: 'D:/web' } });
 
-  await view.reopen('s9', 'D:/web', 'claude');
+  await view.reopen(closed, 'D:/web', 'claude');
 
   assert.deepEqual(herdr.changes.filter((change) => change.startsWith('tab rename')), ['tab rename w2:t3 tests::1']);
 });
@@ -1021,19 +1024,19 @@ test('reopen_Should_NameNewTabAsCopy_When_TabItRanInIsStillOpen', async () => {
 // session opens where it ran, Codex resuming it
 test('createTab_And_reopen_Should_StartCodexWithItsCommand_AndResumeCodexSession', async () => {
   const herdr = tabsHerdr();
-  const view = await viewWithHistory(herdr, { t1: { workspace: 'web', tab: 'limits', folder: 'D:/web' } });
+  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'limits', folder: 'D:/web' } });
   await view.layout();
 
-  const outcomes = [await view.createTab('w2:t1', 'codex', undefined, undefined), await view.reopen('t1', 'D:/web', 'codex')];
+  const outcomes = [await view.createTab('w2:t1', 'codex', undefined, undefined), await view.reopen(closed, 'D:/web', 'codex')];
 
   assert.deepEqual(
     { outcomes, changes: herdr.changes },
     {
       outcomes: [
         { ok: true, target: '#/pane/w2:p3' },
-        { ok: true, target: '#/t1' },
+        { ok: true, target: `#/${closed}` },
       ],
-      changes: ['tab create --workspace w2 --cwd D:/shop', 'tab move w2:t3 1', 'pane send-text w2:p3 codex-yolo', 'pane send-keys w2:p3 enter', 'tab create --workspace w2 --cwd D:/web', 'tab rename w2:t4 limits', 'pane send-text w2:p4 codex-yolo resume t1', 'pane send-keys w2:p4 enter'],
+      changes: ['tab create --workspace w2 --cwd D:/shop', 'tab move w2:t3 1', 'pane send-text w2:p3 codex-yolo', 'pane send-keys w2:p3 enter', 'tab create --workspace w2 --cwd D:/web', 'tab rename w2:t4 limits', `pane send-text w2:p4 codex-yolo resume ${closed}`, 'pane send-keys w2:p4 enter'],
     },
   );
 });
@@ -1145,19 +1148,20 @@ test('duplicateTab_Should_OpenNothing_When_SessionIdIsNoId', async () => {
 // Its workspace closed meanwhile — or the session never ran in herdr — it gets its workspace again, named as before or
 // after its folder
 test('reopen_Should_OpenWorkspaceAgain_When_ItIsGone', async () => {
+  const neverSeen = '0e5e2a10-1111-4222-8333-944455556607';
   const herdr = tabsHerdr();
-  const view = await viewWithHistory(herdr, { s8: { workspace: 'billing' } });
+  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'billing' } });
 
-  const outcomes = [await view.reopen('s8', 'D:/dev/billing', 'claude'), await view.reopen('s7', 'D:/dev/reports', 'claude')];
+  const outcomes = [await view.reopen(closed, 'D:/dev/billing', 'claude'), await view.reopen(neverSeen, 'D:/dev/reports', 'claude')];
 
   assert.deepEqual({ outcomes, changes: herdr.changes }, {
-    outcomes: [{ ok: true, target: '#/s8' }, { ok: true, target: '#/s7' }],
+    outcomes: [{ ok: true, target: `#/${closed}` }, { ok: true, target: `#/${neverSeen}` }],
     changes: [
       'workspace create --label billing --cwd D:/dev/billing',
-      'pane send-text w5:p1 claude-fast --resume s8',
+      `pane send-text w5:p1 claude-fast --resume ${closed}`,
       'pane send-keys w5:p1 enter',
       'workspace create --label reports --cwd D:/dev/reports',
-      'pane send-text w5:p1 claude-fast --resume s7',
+      `pane send-text w5:p1 claude-fast --resume ${neverSeen}`,
       'pane send-keys w5:p1 enter',
     ],
   });
@@ -1764,6 +1768,39 @@ test('restart_Should_StartTheSessionOnce_When_AskedTwiceAtOnce', async () => {
   assert.deepEqual({ outcomes, typed: typed() }, { outcomes: [{ ok: true }, { ok: true }, { ok: false, error: 'failed' }], typed: [`pane send-text w2:p1 claude --resume ${running}`] });
 });
 
+// Claude Code shows in herdr some seconds after its tab is opened, and the page has its button back before: pressed again, it
+// opens the session once. Nor is the session restarted meanwhile: the command would be typed into it
+test('reopen_Should_OpenTheSessionOnce_When_AskedAgainBeforeItShows', async () => {
+  const { view, typed, changes } = runningTab({}, { readRecords: async () => [] });
+
+  const outcomes = [await view.reopen(running, 'D:/shop', 'claude'), await view.reopen(running, 'D:/shop', 'claude'), await view.restart(running, 'none', 'as-it-ran')];
+
+  assert.deepEqual(
+    { outcomes, opened: changes.filter((one) => one.startsWith('workspace create')).length, typed: typed() },
+    { outcomes: [{ ok: true, target: `#/${running}` }, { ok: true, target: `#/${running}` }, { ok: false, error: 'failed' }], opened: 1, typed: [`pane send-text w5:p1 claude --resume ${running}`] },
+  );
+});
+
+// The page may have a session closed that runs by now: in a herdr tab it is there to go to; elsewhere it is let be, for two
+// processes on one conversation each write it their own way
+test('reopen_Should_StartNothing_When_TheSessionRuns', async () => {
+  const inTab = runningTab();
+  const elsewhere = runningTab({ pane: { agent: undefined, pid: 7 } });
+
+  const outcomes = [await inTab.view.reopen(running, 'D:/shop', 'claude'), await elsewhere.view.reopen(running, 'D:/shop', 'claude')];
+
+  assert.deepEqual({ outcomes, changes: [...inTab.changes, ...elsewhere.changes] }, { outcomes: [{ ok: true, target: `#/${running}` }, { ok: false, error: 'failed' }], changes: [] });
+});
+
+test('continueTab_Should_ResumeTheSessionOnce_When_AskedTwiceAtOnce', async () => {
+  const { view, typed } = runningTab({ pane: { agent: undefined, pid: 7 } }, { readRecords: async () => [] });
+  const sessions = [{ id: running, agent: /** @type {const} */ ('claude'), cwd: 'D:/shop', kind: /** @type {const} */ ('interactive'), modifiedAt: 1 }];
+
+  const outcomes = await Promise.all([view.continueTab('w2:t1', sessions), view.continueTab('w2:t1', sessions)]);
+
+  assert.deepEqual({ outcomes, typed: typed() }, { outcomes: [{ ok: true }, { ok: true }], typed: [`pane send-text w2:p1 claude --resume ${running}`] });
+});
+
 // A model's name may hold brackets, which zsh takes for a pattern: it finds no such file and starts nothing
 test('restart_Should_QuoteAModelsName_ForTheShell', async () => {
   const { view, typed } = runningTab({}, { claudeGptCommand: 'claude-via-gpt', claudeModelOf: async () => ({ model: 'gpt-6-sol[1m]', at: 1 }) });
@@ -1780,7 +1817,7 @@ test('A tab or workspace is not opened for an agent the viewer cannot start', as
   await view.layout();
   const folder = join(tempDir('ccw-none-'), 'new');
 
-  const outcomes = [await view.createTab('w2:t1', 'claude-gpt', undefined, undefined), await view.duplicateTab('w2:t1'), await view.createWorkspace('garden', folder, 'claude-gpt', 'create'), await view.reopen(running, 'D:/shop', 'claude')];
+  const outcomes = [await view.createTab('w2:t1', 'claude-gpt', undefined, undefined), await view.duplicateTab('w2:t1'), await view.createWorkspace('garden', folder, 'claude-gpt', 'create'), await view.reopen(closed, 'D:/shop', 'claude')];
 
   assert.deepEqual({ outcomes, changes, folderMade: existsSync(folder) }, { outcomes: outcomes.map(() => ({ ok: false, error: 'failed' })), changes: [], folderMade: false });
 });

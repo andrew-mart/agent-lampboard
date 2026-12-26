@@ -7,6 +7,7 @@
 import { mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { onOneLine } from '../public/model/herdr.js';
 import { isRecord, text } from '../public/model/narrow.js';
 import { agyInTabs } from './agy-tabs.js';
@@ -126,8 +127,11 @@ export function createHerdrView({
   let lastWorkspaces;
   /** The last look at herdr; its view: none without herdr. @type {{ at: number, view: Promise<HerdrView | undefined> } | undefined} */
   let latest;
-  /** The sessions being restarted, and how. @type {Map<string, { how: string, outcome: Promise<import('../public/model/herdr.js').TabChange> }>} */
-  const restarts = new Map();
+  /**
+   * The sessions being started, and how, until each shows in its pane; whether its agent was started is told at once.
+   * @type {Map<string, { how: string, isStarted: Promise<boolean> }>}
+   */
+  const starting = new Map();
 
   /** @param {string} pane */
   const trustFolder = (pane) => void acceptTrust(herdr, pane, trust).catch(() => undefined); // herdr gone meanwhile: nothing to answer
@@ -253,6 +257,41 @@ export function createHerdrView({
     if (fromAt >= 0) await herdr(['tab', 'move', opened, String(fromAt + 1)]);
   };
 
+  /** Whether a session is open anywhere, as an agent that can tell so tells. @param {string} session */
+  const isOpen = async (session) => {
+    for (const agent of agents) if (agent.tellsWhatIsOpen && (await agent.open(session)) !== undefined) return true;
+    return false;
+  };
+
+  /** Waits for a session just started to show in its pane: some seconds, or not at all. @param {string} session */
+  const untilShown = async (session) => {
+    for (let look = 0; look < shownLooks; look++) {
+      if ((await sessionPanes.find(session)).kind === 'pane') return;
+      await delay(shownStepMs, undefined, { ref: false });
+    }
+  };
+
+  /**
+   * A session started once, however many ask for it at once — on a phone and on a computer — or before its agent shows: its
+   * command typed again would go into the agent just started, or start another on the same conversation. Each who asks for it
+   * so is told how it went; one who asks for it another way meanwhile is refused.
+   * @param {string} session
+   * @param {string} how
+   * @param {() => Promise<boolean>} start
+   * @returns {Promise<boolean>}
+   */
+  const startOnce = async (session, how, start) => {
+    // its id is typed into a shell: one that is no id is not
+    if (!sessionIdPattern.test(session)) return false;
+    const underWay = starting.get(session);
+    if (underWay !== undefined) return underWay.how === how && underWay.isStarted;
+    const isStarted = start();
+    starting.set(session, { how, isStarted });
+    const over = () => void starting.delete(session);
+    void isStarted.then((started) => (started ? untilShown(session) : undefined)).then(over, over);
+    return isStarted;
+  };
+
   /**
    * Where a session's agent runs now, to be ended there: none for one in no pane, nor for a side conversation, which is in its
    * thread's agent.
@@ -268,25 +307,53 @@ export function createHerdrView({
    * @param {string} sessionId
    * @param {'given' | 'none'} variables
    * @param {import('../public/model/herdr.js').RestartLauncher} launcher
-   * @returns {Promise<import('../public/model/herdr.js').TabChange>}
+   * @returns {Promise<boolean>}
    */
   const restartSession = async (sessionId, variables, launcher) => {
     // looked at afresh: a session may have had its first message since, and an id of its agent's own with it
     const fresh = (await sessionPanes.look())?.fresh ?? new Map();
     const place = await ownPlace(sessionId);
-    // a session's id is typed into a shell: one that is no id is not
-    if (place === undefined || !sessionIdPattern.test(sessionId)) return { ok: false, error: 'failed' };
+    if (place === undefined) return false;
     const agent = agentNamed(place.agent);
-    if (agent === undefined || (launcher !== 'as-it-ran' && !agent.launchers.includes(launcher))) return { ok: false, error: 'failed' };
+    if (agent === undefined || (launcher !== 'as-it-ran' && !agent.launchers.includes(launcher))) return false;
     const start = await agent.startOf({
       goOn: fresh.has(place.pane) ? undefined : { session: sessionId, as: 'resume' },
       launcher,
       variables: variables === 'given' ? restart.env : [],
     });
-    if (start === undefined) return { ok: false, error: 'failed' };
+    if (start === undefined) return false;
     const started = (await agent.end(place.pane, sessionId)) && (await startIn(place.pane, start));
     latest = undefined;
-    return started ? { ok: true } : { ok: false, error: 'failed' };
+    return started;
+  };
+
+  /**
+   * A closed session resumed in a new tab where it ran; one that runs by now is there to go to in its tab, and is let be
+   * elsewhere.
+   * @param {string} sessionId
+   * @param {string | undefined} cwd
+   * @param {import('../public/model/composer.js').Agent} agent
+   * @returns {Promise<boolean>}
+   */
+  const reopenSession = async (sessionId, cwd, agent) => {
+    if ((await sessionPanes.find(sessionId)).kind === 'pane') return true;
+    if (await isOpen(sessionId)) return false;
+    const view = await currentView();
+    const place = (await state.history.all())[sessionId];
+    const folder = place?.folder ?? cwd;
+    const label = place?.workspace ?? (folder === undefined ? undefined : folderName(folder));
+    if (view === undefined || folder === undefined || label === undefined) return false;
+    const start = await goingOn(agentNamed(agent), { session: sessionId, as: 'resume' });
+    if (start === undefined) return false;
+    const workspace = view.snapshot.workspaces.find((known) => known.label === label);
+    const made = await (workspace === undefined ? opened('workspace', 'create', '--label', label, '--cwd', folder) : opened('tab', 'create', '--workspace', workspace.id, '--cwd', folder));
+    if (made === undefined) return false;
+    const { pane, tab } = made;
+    const names = view.snapshot.tabs.filter((known) => known.workspaceId === workspace?.id).map((known) => known.label);
+    // a tab nobody named went by its number, which the new tab has a new one of; one still open — another conversation
+    // going on in it — is copied
+    if (tab !== undefined && place?.tab !== undefined && !/^\d+$/.test(place.tab)) await herdr(['tab', 'rename', tab, names.includes(place.tab) ? copyName(place.tab, names) : place.tab]);
+    return startIn(pane, start);
   };
 
   /** Pages that ask at once, or within refreshMs, share one look at herdr. */
@@ -640,20 +707,15 @@ export function createHerdrView({
      * again in its tab, resuming it; one before its first message starts anew, with no conversation to go on with yet.
      * Claude Code starts with the variables given (--restart-env) set ahead of it, or none, and in the launcher it ran in,
      * or in the one asked. A session running in no herdr tab, one the viewer has nothing to start with, or whose agent did
-     * not end, is not restarted: nothing is typed over an agent still there. Asked again while it is being restarted — on
-     * another device — it is restarted once; one asked to start it another way is refused.
+     * not end, is not restarted: nothing is typed over an agent still there.
      * @param {string} sessionId
      * @param {'given' | 'none'} variables — those given set ahead of Claude Code, or none: a plain restart
      * @param {import('../public/model/herdr.js').RestartLauncher} launcher
      * @returns {Promise<import('../public/model/herdr.js').TabChange>}
      */
     async restart(sessionId, variables, launcher) {
-      const how = `${variables} ${launcher}`;
-      const underWay = restarts.get(sessionId);
-      if (underWay !== undefined) return underWay.how === how ? underWay.outcome : { ok: false, error: 'failed' };
-      const outcome = restartSession(sessionId, variables, launcher).finally(() => restarts.delete(sessionId));
-      restarts.set(sessionId, { how, outcome });
-      return outcome;
+      const started = await startOnce(sessionId, `restarted, ${variables} ${launcher}`, () => restartSession(sessionId, variables, launcher));
+      return started ? { ok: true } : { ok: false, error: 'failed' };
     },
     /**
      * A session's agent quit to its tab's shell: what runs over the shell ends, its turn and its background commands with
@@ -679,22 +741,8 @@ export function createHerdrView({
      * @returns {Promise<import('../public/model/herdr.js').NewTab>}
      */
     async reopen(sessionId, cwd, agent) {
-      const view = await currentView();
-      const place = (await state.history.all())[sessionId];
-      const folder = place?.folder ?? cwd;
-      const label = place?.workspace ?? (folder === undefined ? undefined : folderName(folder));
-      if (view === undefined || folder === undefined || label === undefined) return { ok: false, error: 'failed' };
-      const start = await goingOn(agentNamed(agent), { session: sessionId, as: 'resume' });
-      if (start === undefined) return { ok: false, error: 'failed' };
-      const workspace = view.snapshot.workspaces.find((known) => known.label === label);
-      const made = await (workspace === undefined ? opened('workspace', 'create', '--label', label, '--cwd', folder) : opened('tab', 'create', '--workspace', workspace.id, '--cwd', folder));
-      if (made === undefined) return { ok: false, error: 'failed' };
-      const { pane, tab } = made;
-      const names = view.snapshot.tabs.filter((known) => known.workspaceId === workspace?.id).map((known) => known.label);
-      // a tab nobody named went by its number, which the new tab has a new one of; one still open — another conversation
-      // going on in it — is copied
-      if (tab !== undefined && place?.tab !== undefined && !/^\d+$/.test(place.tab)) await herdr(['tab', 'rename', tab, names.includes(place.tab) ? copyName(place.tab, names) : place.tab]);
-      return (await startIn(pane, start)) ? { ok: true, target: `#/${sessionId}` } : { ok: false, error: 'failed' };
+      const started = await startOnce(sessionId, 'reopened', () => reopenSession(sessionId, cwd, agent));
+      return started ? { ok: true, target: `#/${sessionId}` } : { ok: false, error: 'failed' };
     },
     /**
      * A tab with nothing running in it — its shell at its prompt, as herdr brings tabs back after a restart of the
@@ -717,15 +765,16 @@ export function createHerdrView({
       if (tab === undefined || workspace === undefined || pane === undefined) return { ok: false, error: 'failed' };
       const next = tabToContinue(await state.history.all(), sessions, { workspace, tab: tab.label, folder: pane.cwd });
       if (next.kind === 'running' || next.kind === 'none') return { ok: false, error: 'failed' };
-      const session = next.session;
-      // a session's id is typed into a shell: one that is no id is not
-      if (!sessionIdPattern.test(session)) return { ok: false, error: 'failed' };
-      for (const agent of agents) if (agent.tellsWhatIsOpen && (await agent.open(session)) !== undefined) return { ok: false, error: 'failed' };
-      for (const one of panes) if ((await paneShell(herdr, one.paneId).isAtPrompt()) !== true) return { ok: false, error: 'failed' };
-      latest = undefined;
+      const { session } = next;
       const whose = sessions.find((listed) => listed.id === session)?.agent ?? 'claude';
-      const start = await goingOn(agentNamed(whose), { session, as: 'resume' });
-      return start !== undefined && (await startIn(pane.paneId, start)) ? { ok: true } : { ok: false, error: 'failed' };
+      const started = await startOnce(session, `gone on with in ${tabId}`, async () => {
+        if (await isOpen(session)) return false;
+        for (const one of panes) if ((await paneShell(herdr, one.paneId).isAtPrompt()) !== true) return false;
+        latest = undefined;
+        const start = await goingOn(agentNamed(whose), { session, as: 'resume' });
+        return start !== undefined && startIn(pane.paneId, start);
+      });
+      return started ? { ok: true } : { ok: false, error: 'failed' };
     },
     /**
      * Where the sessions ran in herdr, the ones closed since included. An open session's place leaves out when it was
@@ -1020,6 +1069,10 @@ function tabOf(json) {
 function folderName(folder) {
   return folder.split(/[\\/]/).filter((part) => part !== '').at(-1);
 }
+
+/** The looks for a session just started to show in its pane: some seconds go by till then on a slow computer. */
+const shownLooks = 40;
+const shownStepMs = 250;
 
 /** A session's id, as Claude Code, Codex and Antigravity CLI make them. */
 const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
