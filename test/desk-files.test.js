@@ -81,22 +81,23 @@ test('A desk is made only when that is asked, and not over one that is there', a
   assert.deepEqual([none, listed, await files.read(path)], [undefined, [], { name: 'checkout', notes: [plan], pins: [], history: [] }]);
 });
 
-/** Two folders, one with a desk that has a file pinned: draft, and shop over it. */
+/** A desk in draft, a folder in shop. A file in draft is pinned on it, and shop itself, where the tests move it to. */
 async function draftDesk() {
   const shop = tempDir('desk-move-');
   const draft = join(shop, 'draft');
   const files = createDeskFiles();
   const path = deskPathIn(draft, 'checkout');
-  const spec = { path: join(draft, 'spec.md'), at: '2026-10-31T09:01:00.000Z' };
+  /** @type {readonly import('../public/model/pins.js').Pin[]} */
+  const pins = [{ path: join(draft, 'spec.md'), at: '2026-10-31T09:01:00.000Z' }, { path: shop, at: '2026-10-31T09:02:00.000Z', kind: 'folder' }];
   await files.make(path, 'checkout');
-  await files.change(path, (desk) => ({ ...desk, pins: [spec] }));
-  return { files, shop, draft, path, spec };
+  await files.change(path, (desk) => ({ ...desk, pins }));
+  return { files, shop, draft, path, pins };
 }
 
 // A desk moved to another folder goes into its .desks, its pinned files still the same files — their paths kept relative
 // to the new folder — and is gone from the old one, once whoever follows it knows the new place
 test('deskFiles_Should_MoveDeskToAnotherFolder_ItsPinsStillTheSameFiles', async () => {
-  const { files, shop, draft, path, spec } = await draftDesk();
+  const { files, shop, draft, path, pins } = await draftDesk();
   const target = deskPathIn(shop, 'checkout');
   /** @type {unknown[]} */
   const followed = [];
@@ -108,8 +109,8 @@ test('deskFiles_Should_MoveDeskToAnotherFolder_ItsPinsStillTheSameFiles', async 
     {
       moved: { ok: true, path: target },
       followed: [[path, target], ['checkout.json'], ['checkout.json']],
-      pins: [spec],
-      stored: [{ path: 'draft/spec.md', at: '2026-10-31T09:01:00.000Z' }],
+      pins,
+      stored: [{ path: 'draft/spec.md', at: '2026-10-31T09:01:00.000Z' }, { path: '.', at: '2026-10-31T09:02:00.000Z', kind: 'folder' }],
       left: [],
       again: undefined,
     },
@@ -129,7 +130,7 @@ test('A desk does not move onto another of its name', async () => {
 // Those who followed the desk to the new place are to come back with it.
 test('A desk that cannot go from its old place stays there, and nowhere else', async (t) => {
   t.mock.method(console, 'error', () => undefined);
-  const { files, shop, draft, path, spec } = await draftDesk();
+  const { files, shop, draft, path, pins } = await draftDesk();
   const target = deskPathIn(shop, 'checkout');
   /** @type {[from: string, to: string][]} */
   const followed = [];
@@ -139,7 +140,7 @@ test('A desk that cannot go from its old place stays there, and nowhere else', a
   const left = { followed, there: await files.inFolder(shop), here: await files.inFolder(draft), pins: (await files.read(path))?.pins };
   letGo();
 
-  assert.deepEqual(left, { followed: [[path, target], [target, path]], there: [], here: [path], pins: [spec] });
+  assert.deepEqual(left, { followed: [[path, target], [target, path]], there: [], here: [path], pins });
   assert.deepEqual(await files.move(path, shop, async () => undefined), { ok: true, path: target });
 });
 

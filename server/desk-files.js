@@ -201,11 +201,11 @@ function withWholePaths(desk, folder) {
 
 /**
  * A desk as its file is to have it: the pins' paths relative to its folder, with forward slashes, so that the file reads
- * alike on any computer — a file on another drive kept whole.
+ * alike on any computer — a file on another drive kept whole. The folder itself is a dot: a pin with no path is none.
  * @param {Desk} desk
  * @param {string} folder
  * @returns {Desk}
  */
 function withPathsWithin(desk, folder) {
-  return { ...desk, pins: desk.pins.map((pin) => ({ ...pin, path: relative(folder, pin.path).split(sep).join('/') })) };
+  return { ...desk, pins: desk.pins.map((pin) => ({ ...pin, path: relative(folder, pin.path).split(sep).join('/') || '.' })) };
 }
