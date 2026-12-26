@@ -98,13 +98,14 @@ export function toTerminalInput(text) {
 }
 
 /**
- * Panes in which herdr recognized Claude Code (the `herdr pane list` reply).
+ * Panes in which herdr recognized an agent (the `herdr pane list` reply).
  * @param {unknown} json
+ * @param {string} agent — as herdr names it: claude, codex, …
  * @returns {readonly string[]}
  */
-export function claudePaneIds(json) {
+export function panesRunning(json, agent) {
   const panes = isRecord(json) && isRecord(json.result) && Array.isArray(json.result.panes) ? json.result.panes.filter(isRecord) : [];
-  return panes.flatMap((pane) => (pane.agent === 'claude' && typeof pane.pane_id === 'string' ? [pane.pane_id] : []));
+  return panes.flatMap((pane) => (pane.agent === agent && typeof pane.pane_id === 'string' ? [pane.pane_id] : []));
 }
 
 /**

@@ -1,59 +1,97 @@
 // @ts-check
-// Prompts from the web page into a live Claude Code, Codex or Antigravity CLI (agy) session: find its terminal in herdr
-// and type the text there.
-//
-//   ~/.claude/sessions/<pid>.json  → pid of the process that has the session open (written by Claude Code itself)
-//   herdr pane list + process-info → the pane where that process is in the foreground
-//   the herdr view                 → the pane a Codex session or an agy conversation runs in (herdr-view.js: codexPlace,
-//                                    agyPlace)
-//   herdr pane send-text / send-keys → the text and Enter, as if the user typed them
+// Prompts from the web page into a live session — Claude Code's, Codex's or Antigravity CLI's (agy) — and the page's other
+// commands in its terminal. Here the session is found in its herdr pane, by the agent it is of, its terminal is given one
+// command at a time, and the prompts the page sent are remembered. How a command is carried out is each agent's own:
+// Claude Code's in claude-terminal.js, Codex's and agy's here.
 import { setTimeout as delay } from 'node:timers/promises';
-import { agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
+import { paneTerminal, settleOn, settleWhileChanging, squash, stepMs, withoutStyles } from './agent-terminal.js';
 import { driveAgyBtw, hasAgyBtwPanel, readAgyBtw, withAgyBtwClosed } from './agy-btw.js';
 import { driveAgyRewind } from './agy-rewind.js';
-import { driveBtw, hasBtwPanel, readBtw, withPanelClosed } from './btw.js';
-import { paneTerminal, settleOn, settleWhileChanging, squash, stepMs, withoutStyles } from './agent-terminal.js';
-import { holdsQueued, inputBox, plainScreen } from './claude-screen.js';
+import { agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
+import { claudeInPanes } from './claude-terminal.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { driveCodexRewind } from './codex-rewind.js';
 import { codexColumns, codexDialog, codexInputBox, codexQueued, isCodexPlaceholder, showsCodexStartup, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
-import { choiceDialog } from './dialog.js';
-import { claudePaneIds, foregroundPids, succeeded, toTerminalInput } from './herdr.js';
-import { latestRecords, processKey } from './registry.js';
-import { confirmShows, driveRewind, messagePutBackBy, takeBackPrompt } from './rewind.js';
-import { dialogPrint } from '../public/model/dialog.js';
-import { driveStop } from './stop.js';
+import { succeeded, toTerminalInput } from './herdr.js';
+import { answerWhileShown, takeQueueOut, typeAnswer } from './prompt-box.js';
+import { stopByEsc } from './stop.js';
 
 /**
- * @typedef {{ ok: true, json: unknown, text: string } | { ok: false, error: string, missing: boolean }} HerdrReply — text: what herdr printed; missing: herdr is not installed (no such program)
+ * @typedef {{ ok: true, json: unknown, text: string } | { ok: false, error: string, missing: boolean }} HerdrReply — text:
+ *   what herdr printed; missing: herdr is not installed (no such program)
  * @typedef {(args: readonly string[]) => Promise<HerdrReply>} RunHerdr
- * @typedef {import('./registry.js').LiveRecord} LiveRecord
  * @typedef {import('../public/model/composer.js').LiveState} LiveState — the /api/live contract, shared with the page
  * @typedef {import('../public/model/composer.js').SendOutcome} SendOutcome
  * @typedef {import('../public/model/composer.js').TakeBackOutcome} TakeBackOutcome
- * @typedef {{ stepsUp: number, prompt: string, sentAt: number | undefined, action: import('./rewind.js').RewindAction }} RewindRequest
- *   sentAt — when the message was sent, ms: told apart from others of the same words by its age
- * @typedef {import('./rewind.js').RewindOutcome | { ok: false, error: 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'busy' | 'subagent' }} RewindReply
+ * @typedef {import('../public/model/composer.js').ClearInputOutcome} ClearInputOutcome
+ * @typedef {import('../public/model/composer.js').ArchiveReply} ArchiveReply
  * @typedef {import('../public/model/composer.js').StopOutcome} StopReply
  * @typedef {import('../public/model/composer.js').BtwReply} BtwReply
- * @typedef {'claude' | 'codex' | 'agy'} PaneAgent — whose session runs in the pane: Claude Code's, Codex's, agy's
- * @typedef {{ pane: string, agent: PaneAgent, status: string, forget: () => void, column?: 'side' }} Place — the pane a session
- *   runs in, whose agent, busy or not; forget: the pane may have closed — look for it again next time; column — side:
- *   a Codex side conversation (/btw), drawn right of its thread in the thread's pane
- * @typedef {{ kind: 'herdr-missing' | 'offline' } | { kind: 'no-herdr' | 'outside-herdr', status: string } | { kind: 'live', place: Place }} Location
+ * @typedef {import('../public/model/dialog.js').Dialog} Dialog
+ * @typedef {import('../public/model/dialog.js').DialogReply} DialogReply
+ * @typedef {'present' | 'missing' | 'unreachable'} Presence — herdr's: missing — not installed
+ * @typedef {'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr'} NoPane — why a session has no pane to type into
+ * @typedef {{ stepsUp: number, prompt: string, sentAt: number | undefined, action: import('./rewind.js').RewindAction }} RewindRequest
+ *   sentAt — when the message was sent, ms: told apart from others of the same words by its age
+ * @typedef {import('./rewind.js').RewindOutcome | { ok: false, error: NoPane | 'busy' | 'subagent' }} RewindReply
+ * @typedef {{ pane: string, agent: 'codex' | 'agy', status: string, column?: 'side' }} Place — the pane a Codex session runs
+ *   in, an agy conversation, busy or not; column — side: a Codex side conversation (/btw), drawn right of its thread in the
+ *   thread's pane
+ */
+
+/**
+ * An agent as the composer reaches its sessions. There is one adapter for each agent, and all that is that agent's own is
+ * in it.
+ * @typedef {object} ComposedAgent
+ * @property {(sessionId: string, herdrAnswers: boolean) => Promise<Found | undefined>} find — where the session runs; none:
+ *   it is not this agent's, or it is closed
+ */
+
+/**
+ * @typedef {{ kind: 'live', session: PaneSession } | { kind: 'no-herdr' | 'outside-herdr', status: string }} Found
+ */
+
+/**
+ * A session in its herdr pane: the page's commands, as its agent carries them out. The composer sees to their order; a
+ * command the session has not is left out, and the composer refuses it.
+ * @typedef {object} PaneSession
+ * @property {string} pane
+ * @property {() => Promise<Look>} look
+ * @property {(prompt: string) => Promise<import('./prompt-box.js').Sent & { picker?: true }>} send — queued by the agent
+ *   while it works; picker: the text opened a picker of the agent's, it was no prompt
+ * @property {(prompt: string) => Promise<import('./prompt-box.js').Sent>} sendNow — into the turn under way; an empty one:
+ *   what waits in the agent's queue goes there
+ * @property {(asked: QueueAsked) => Promise<TakeBackOutcome>} takeBackQueue
+ * @property {() => Promise<ClearInputOutcome>} clearInput
+ * @property {(question: string) => Promise<BtwReply>} btw
+ * @property {(question: string) => Promise<BtwReply>} [resumeBtw] - the answer read off the panel open for the question
+ * @property {(answer: DialogAnswer) => Promise<DialogReply>} answer
+ * @property {() => Promise<ArchiveReply>} [archiveSide]
+ * @property {(sent: readonly string[]) => Promise<import('./stop.js').StopOutcome>} interrupt — sent: the prompts the page
+ *   sent the session, the latest last
+ * @property {(request: RewindRequest) => Promise<RewindReply>} rewind
+ */
+
+/**
+ * @typedef {object} Look — what a session's terminal shows
+ * @property {string} status — busy, idle; or why no prompt goes there now: subagent, side
+ * @property {Dialog | undefined} dialog — what the agent asks
+ * @property {readonly string[]} queued — what waits in its queue, when nothing but its screen tells it
+ * @property {() => Promise<Look>} [openQuestion] - a question the agent keeps out of sight until it is opened with keys:
+ *   opens it
+ *
+ * @typedef {{ sent: readonly string[], offered: string | undefined }} QueueAsked — sent: the prompts the page sent the
+ *   session, the latest last; offered: the message the page offered to edit, where it is one
+ * @typedef {{ steps: readonly import('../public/model/dialog.js').DialogStep[], shown: string, messages: () => Promise<readonly string[]> }} DialogAnswer
+ *   — shown: the options the page showed (dialogPrint): the keys go only while the terminal shows them; messages: those the
+ *   rewind menu lists, whole, as the transcript has them — read only when an answer puts one back
  */
 
 const presenceTtlMs = 30_000;
 /** Backspaces sent to herdr at once, taking back a prompt Codex did not take. */
 const eraseChunk = 100;
-/** Backspaces more than the box shows, for the breaks it draws in a long line. */
-const eraseMore = 10;
 /** How many times a box is erased before it is let be. */
 const clearTries = 3;
-/** A pause between the keys of an answer to a dialog. */
-const answerStepMs = 150;
-/** How many of the latest prompts sent from the page are kept per session: Esc gives back the one Claude had not started on. */
-const keptPrompts = 5;
 /** How many Enters a prompt is sent with at most, and the looks at the box after each for it to let the prompt go. */
 const enterTries = 3;
 const enterLooks = 8;
@@ -70,23 +108,29 @@ const codexRetryMs = 120_000;
  * the prompt went elsewhere.
  */
 const typedLooks = { still: 60, most: 1200 };
+/** How many of the latest prompts sent from the page are kept per session: Esc gives back the one Claude had not started on. */
+const keptPrompts = 5;
 
 /**
- * @param {{ readRecords: () => Promise<readonly unknown[]>, herdr: RunHerdr, codexPlace: (sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>, agyPlace?: (sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>, agyQueuedMode?: () => Promise<'queue' | 'send-immediately'>, codexSideToggle?: 'keys' | 'win32', codexSideOf?: (sessionId: string) => Promise<string | undefined> }} deps
- *   readRecords — contents of ~/.claude/sessions/*.json; herdr — runs the herdr CLI with arguments; codexPlace, agyPlace
- *   — where a Codex session runs, an agy conversation; none told — no agy here; agyQueuedMode — agy's `queuedMessages`
- *   setting ("queue" by default, or "send-immediately" where Enter sends immediately and alt+m queues); codexSideToggle
- *   — how Codex's Ctrl+/ reaches it, moving its keys between the thread and a side conversation: a key herdr names, or —
- *   on Windows, where the key herdr sends does not come through — as Windows Terminal hands it on, win32-input-mode;
- *   codexSideOf — the side conversation open beside a Codex thread (herdr-view.js), none told: none
+ * @typedef {object} ComposerDeps
+ * @property {() => Promise<readonly unknown[]>} readRecords — contents of ~/.claude/sessions/*.json
+ * @property {RunHerdr} herdr — runs the herdr CLI with arguments
+ * @property {(sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>} codexPlace — where a Codex session runs
+ * @property {(sessionId: string) => Promise<string | undefined>} [codexSideOf] - the side conversation open beside a Codex
+ *   thread
+ * @property {'keys' | 'win32'} [codexSideToggle] - how Codex's Ctrl+/ reaches it, moving its keys between the thread and a
+ *   side conversation: a key herdr names, or — on Windows, where the key herdr sends does not come through — as Windows
+ *   Terminal hands it on, win32-input-mode
+ * @property {(sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>} [agyPlace] - where agy runs a
+ *   conversation; none told: no agy here
+ * @property {() => Promise<'queue' | 'send-immediately'>} [agyQueuedMode] - agy's `queuedMessages` setting: what Enter does
+ *   while agy works, alt+m doing the opposite
  */
-export function createComposer({ readRecords, herdr, codexPlace, agyPlace = async () => ({ found: 'none' }), agyQueuedMode = async () => 'queue', codexSideToggle = process.platform === 'win32' ? 'win32' : 'keys', codexSideOf = async () => undefined }) {
-  /**
-   * A process's pane does not change while the process is alive: the search across all panes runs only the first time.
-   * By its process's key (registry.js): the number goes to another process once it is gone.
-   * @type {Map<string, string>}
-   */
-  const paneByProcess = new Map();
+
+/** @param {ComposerDeps} deps */
+export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = async () => undefined, codexSideToggle = process.platform === 'win32' ? 'win32' : 'keys', agyPlace = async () => ({ found: 'none' }), agyQueuedMode = async () => 'queue' }) {
+  /** In the order they are asked whose a session is. @type {readonly ComposedAgent[]} */
+  const agents = [claudeInPanes({ herdr, readRecords }), { find: findOther }];
   /** Prompts the page typed into each session, newest last. */
   /** @type {Map<string, readonly string[]>} */
   const sentPrompts = new Map();
@@ -122,87 +166,52 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     return done;
   }
 
-  /**
-   * @param {LiveRecord} record — the session's process
-   * @returns {Promise<{ found: true, pane: string } | { found: false, reason: 'no-herdr' | 'outside-herdr' }>}
-   */
-  async function paneOf(record) {
-    const cached = paneByProcess.get(processKey(record));
-    if (cached !== undefined) return { found: true, pane: cached };
-    const list = await herdr(['pane', 'list']);
-    if (!succeeded(list)) return { found: false, reason: 'no-herdr' };
-    for (const pane of claudePaneIds(list.json)) {
-      const info = await herdr(['pane', 'process-info', '--pane', pane]);
-      if (succeeded(info) && foregroundPids(info.json).includes(record.pid)) {
-        paneByProcess.set(processKey(record), pane);
-        return { found: true, pane };
-      }
-    }
-    return { found: false, reason: 'outside-herdr' };
-  }
-
   /** Whether herdr is installed is cached briefly: the page asks about the session every few seconds. */
-  /** @type {{ at: number, presence: 'present' | 'missing' | 'unreachable' } | undefined} */
+  /** @type {{ at: number, presence: Presence } | undefined} */
   let presenceCache;
 
-  /** @returns {Promise<'present' | 'missing' | 'unreachable'>} */
+  /** @returns {Promise<Presence>} */
   async function herdrPresence() {
     if (presenceCache !== undefined && Date.now() - presenceCache.at < presenceTtlMs) return presenceCache.presence;
-    const reply = await herdr(['pane', 'list']);
-    const presence = succeeded(reply) ? 'present' : !reply.ok && reply.missing ? 'missing' : 'unreachable';
+    const presence = presenceIn(await herdr(['pane', 'list']));
     presenceCache = { at: Date.now(), presence };
     return presence;
   }
 
   /**
-   * Where the session is: without herdr it cannot be written to at all (and no input box is needed); without a process it
-   * is not running. A session Claude Code has no record of may be agy's, or Codex's.
+   * Where the session is: without herdr it cannot be written to at all (and no input box is needed); one no agent has open
+   * is not running.
    * @param {string} sessionId
-   * @returns {Promise<Location>}
+   * @returns {Promise<Found | { kind: 'herdr-missing' | 'offline' }>}
    */
   async function locate(sessionId) {
     const presence = await herdrPresence();
     if (presence === 'missing') return { kind: 'herdr-missing' };
-    const record = latestRecords(await readRecords()).get(sessionId);
-    if (record === undefined) {
-      const agy = await agyPlace(sessionId);
-      return agy.found === 'none' ? locatedAt(await codexPlace(sessionId), 'codex', presence) : locatedAt(agy, 'agy', presence);
+    for (const agent of agents) {
+      const found = await agent.find(sessionId, presence === 'present');
+      if (found !== undefined) return found;
     }
-    if (presence === 'unreachable') return { kind: 'no-herdr', status: record.status };
-    const place = await paneOf(record);
-    if (!place.found) return { kind: place.reason, status: record.status };
-    return { kind: 'live', place: { pane: place.pane, agent: 'claude', status: record.status, forget: () => paneByProcess.delete(processKey(record)) } };
+    return { kind: 'offline' };
   }
 
   /**
-   * A Codex session, an agy conversation: in a herdr pane, busy while herdr sees its agent at work; open outside herdr;
-   * or closed.
-   * @param {import('./herdr-view.js').AgentPlace} place
-   * @param {'codex' | 'agy'} agent
-   * @param {'present' | 'unreachable'} presence
-   * @returns {Location}
-   */
-  function locatedAt(place, agent, presence) {
-    switch (place.found) {
-      case 'pane':
-        return { kind: 'live', place: { pane: place.pane, agent, status: place.working ? 'busy' : 'idle', forget: () => undefined, ...(place.column === undefined ? {} : { column: place.column }) } };
-      case 'elsewhere':
-        return { kind: presence === 'unreachable' ? 'no-herdr' : 'outside-herdr', status: 'idle' };
-      case 'none':
-        return { kind: 'offline' };
-      default:
-        throw new Error(`No such place of a ${agent} session: ${JSON.stringify(place)}`);
-    }
-  }
-
-  /**
+   * A command in the session's terminal, in its turn; refused when the session has no pane to carry it out in.
+   * @template T
    * @param {string} sessionId
-   * @returns {Promise<{ ok: true, place: Place } | { ok: false, error: 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' }>}
+   * @param {(session: PaneSession) => Promise<T>} command
+   * @returns {Promise<T | { ok: false, error: NoPane }>}
    */
-  async function target(sessionId) {
-    const where = await locate(sessionId);
-    return where.kind === 'live' ? { ok: true, place: where.place } : { ok: false, error: where.kind };
+  function drive(sessionId, command) {
+    return inTurn(sessionId, async () => {
+      const where = await locate(sessionId);
+      return where.kind === 'live' ? command(where.session) : { ok: false, error: where.kind };
+    });
   }
+
+  /** @param {string} sessionId */
+  const sentTo = (sessionId) => sentPrompts.get(sessionId) ?? [];
+  /** @param {string} sessionId @param {string} prompt */
+  const remember = (sessionId, prompt) => sentPrompts.set(sessionId, [...sentTo(sessionId), prompt].slice(-keptPrompts));
 
   /**
    * Keystrokes in order; if herdr refuses, the pane may have closed — forget it and report an error.
@@ -213,7 +222,6 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   async function press(place, strokes) {
     for (const [command, argument] of strokes) {
       if (!succeeded(await herdr(['pane', command, place.pane, argument]))) {
-        place.forget();
         return { ok: false, error: 'send-failed' };
       }
     }
@@ -245,17 +253,6 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     const seen = await terminalOf(place).read();
     console.warn(`text typed into pane ${place.pane} never showed in its box; its screen ends with:\n${(seen ?? '').split('\n').slice(-12).join('\n')}`);
     return { ok: false, error: 'not-typed' };
-  }
-
-  /**
-   * How a prompt for Claude Code is to land in its box: with the box in view, its text must show there — what does not
-   * was taken by something over the box, a dialog; a screen with no box made out is typed into as it is.
-   * @param {Place} place
-   * @returns {Promise<'required' | 'hoped'>} — the side panel left open over the box closed first
-   */
-  async function claudeLanding(place) {
-    const screen = await withPanelClosed(terminalOf(place));
-    return screen !== undefined && inputBox(screen) !== undefined ? 'required' : 'hoped';
   }
 
   /**
@@ -559,7 +556,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
 
   /**
    * The terminal cursor may be in the middle of the draft. Never press a submit or cancel key.
-   * @param {PaneAgent} agent
+   * @param {'codex' | 'agy'} agent
    * @param {import('./agent-terminal.js').Terminal} terminal
    * @param {string} box
    */
@@ -577,8 +574,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
    */
   async function clearTerminalInput(place) {
     const terminal = terminalOf(place);
-    const screen = place.agent === 'claude' ? { ...terminal, read: terminal.styled } : terminal;
-    const read = () => place.agent === 'codex' ? focusCodexScreen(place) : screen.read();
+    const read = () => place.agent === 'codex' ? focusCodexScreen(place) : terminal.read();
     for (let pass = 0; pass < clearTries; pass++) {
       const draft = editableInput(place, await read());
       if (!draft.ok) return draft;
@@ -589,88 +585,14 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
       if (check.box !== draft.box) return { ok: false, error: 'input-changed' };
       if (!(await eraseInput(place.agent, terminal, draft.box))) return { ok: false, error: 'send-failed' };
       const scrolled = place.agent === 'codex' && / {2,}[↑↓]$/m.test(draft.box);
-      const empty = await settleWhileChanging(screen, (now) => {
+      const empty = await settleWhileChanging(terminal, (now) => {
         const left = editableInput(place, now);
         return left.ok && left.box === '';
-        // Claude Code's screen comes with its styles here: its box is found between its rules, drawn dim
-      }, (now) => boxOf(place.agent, plainScreen(now)), { still: scrolled ? 4 : enterLooks, most: 40 });
+      }, (now) => boxOf(place.agent, now), { still: scrolled ? 4 : enterLooks, most: 40 });
       if (empty !== undefined) return { ok: true, cleared: true };
       if (!scrolled) break;
     }
     return { ok: false, error: 'box-not-cleared' };
-  }
-
-  /**
-   * The agent's box emptied of what it shows: backspaces for each character of it and a few more — the box draws a long
-   * line wrapped, a break more for each — until it shows nothing; a few tries.
-   * @param {Place} place
-   * @param {string} shown — what the box shows now
-   * @returns {Promise<boolean>} — whether it is empty
-   */
-  async function cleared(place, shown) {
-    const terminal = terminalOf(place);
-    let left = shown;
-    for (let tries = 0; tries < clearTries && left !== ''; tries++) {
-      await erase(terminal, [...left].length + eraseMore);
-      const now = await settleOn(terminal, (screen) => boxOf(place.agent, screen) === '');
-      const box = now === undefined ? boxOf(place.agent, (await terminal.read()) ?? '') : '';
-      if (box === undefined) return false;
-      left = box;
-    }
-    return left === '';
-  }
-
-  /**
-   * What the agent's box shows once ↑ put its queue there; undefined if it does not. Claude Code's read off its screen
-   * with styles: until then its box shows the hint, the first letter under the cursor in reverse video — the plain
-   * screen keeps that letter as one typed.
-   * @param {Place} place
-   * @returns {Promise<string | undefined>}
-   */
-  async function queueShown(place) {
-    if (place.agent === 'claude') {
-      const terminal = terminalOf(place);
-      const taken = await settleOn({ ...terminal, read: terminal.styled }, (screen) => !holdsQueued(screen) && (boxOf('claude', plainScreen(screen)) ?? '') !== '');
-      return taken === undefined ? undefined : boxOf('claude', plainScreen(taken));
-    }
-    const taken = await settleOn(terminalOf(place), (screen) => (boxOf(place.agent, screen) ?? '') !== '');
-    return taken === undefined ? undefined : boxOf(place.agent, taken);
-  }
-
-  /**
-   * A prompt into Claude Code's box, then Enter.
-   * @param {Place} place
-   * @param {string} input
-   * @returns {Promise<SendOutcome>}
-   */
-  async function sendToClaude(place, input) {
-    const typed = await typeIn(place, input, await claudeLanding(place));
-    return typed.ok ? enterUntilTaken(place, input) : typed;
-  }
-
-  /**
-   * Open the running CLI's picker with a single Enter, only after seeing the exact command.
-   * A second Enter in the picker would save the selected model as a default.
-   * @param {Place} place
-   * @returns {Promise<SendOutcome>}
-   */
-  async function openClaudeModels(place) {
-    const styled = await terminalOf(place).styled();
-    if (styled === undefined) return { ok: false, error: 'no-herdr' };
-    const screen = plainScreen(styled);
-    if (choiceDialog(screen)?.sessionOnly) return { ok: true, pane: place.pane };
-    const draft = editableInput(place, styled);
-    if (!draft.ok) return draft;
-    if (draft.box !== '' || holdsQueued(styled)) return { ok: false, error: 'box-not-empty' };
-    const terminal = terminalOf(place);
-    const typed = await press(place, [['send-text', '/model']]);
-    if (!typed.ok) return typed;
-    const ready = await settleOn(terminal, (now) => inputBox(now) === '/model');
-    if (ready === undefined) return { ok: false, error: 'not-typed' };
-    const sent = await press(place, [['send-keys', 'enter']]);
-    if (!sent.ok) return sent;
-    const opened = await settleOn(terminal, (now) => choiceDialog(now)?.sessionOnly === true);
-    return opened === undefined ? { ok: false, error: 'model-unavailable' } : sent;
   }
 
   /**
@@ -752,27 +674,8 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
   }
 
   /**
-   * A prompt into Claude Code's box, and what waits in its queue sent at once with it.
-   * @param {Place} place
-   * @param {string} input — none: the queue goes alone
-   * @returns {Promise<SendOutcome>}
-   */
-  async function sendNowToClaude(place, input) {
-    // into the box without Enter: Enter would only queue it as well
-    /** @type {SendOutcome} */
-    const typed = input === '' ? { ok: true, pane: place.pane } : await typeIn(place, input, await claudeLanding(place));
-    return typed.ok
-      ? press(place, [
-          ['send-keys', 'ctrl+x'],
-          ['send-keys', 'ctrl+s'],
-        ])
-      : typed;
-  }
-
-  /**
-   * The session's terminal: what its screen shows, keys and text typed into it. The screen is read with its styles: a
-   * reply Claude Code suggests in its empty prompt box is drawn as typed text is, only dim.
-   * @param {{ pane: string, agent: PaneAgent, column?: 'side' }} place — its pane, whose terminal it is, and in Codex's the column read
+   * The session's terminal: what its screen shows, keys and text typed into it.
+   * @param {{ pane: string, agent: 'codex' | 'agy', column?: 'side' }} place — its pane, whose terminal it is, and in Codex's the column read
    * @returns {import('./agent-terminal.js').PaneTerminal & import('./agent-terminal.js').Terminal}
    */
   function terminalOf({ pane, agent, column }) {
@@ -781,32 +684,159 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
       ...terminal,
       read: async () => {
         // agy's screen read as its last lines, as herdr reads them to tell agents apart: with its pane scrolled up in
-        // herdr what is in view leaves its box out. Claude Code's and Codex's as in view, in colour: their placeholders
-        // are dim.
+        // herdr what is in view leaves its box out
         const screen = agent === 'agy' ? await terminal.lastLines() : await terminal.styled();
         if (screen === undefined) return undefined;
-        if (agent !== 'codex') return plainScreen(screen);
+        if (agent !== 'codex') return withoutStyles(screen);
         // Codex's side conversation is drawn right of its thread: each reads its own column
         const columns = codexColumns(withoutStyles(screen));
         return column === 'side' ? columns.side : columns.main;
+      },
+      text: terminal.type,
+    };
+  }
+
+  /**
+   * What a Codex session's screen shows, an agy conversation's; a question Codex keeps in its queue is opened with
+   * Shift+Left.
+   * @param {Place} place
+   * @param {string | undefined} screen
+   * @returns {Look}
+   */
+  function lookOf(place, screen) {
+    if (screen === undefined) return { status: place.status, dialog: undefined, queued: [] };
+    if (place.agent === 'agy') return { status: place.status, dialog: agyDialog(screen), queued: agyQueued(screen) };
+    const look = { status: codexStatus(place, screen), dialog: codexDialog(screen), queued: codexQueued(screen) };
+    if (!showsQueuedQuestion(screen)) return look;
+    return {
+      ...look,
+      async openQuestion() {
+        const terminal = terminalOf(place);
+        if (!(await terminal.keys('shift+left'))) return look;
+        return lookOf(place, (await settleOn(terminal, (after) => codexDialog(after) !== undefined, enterLooks)) ?? (await terminal.read()) ?? screen);
       },
     };
   }
 
   /**
-   * Open a queued question with Shift+Left only when Codex offers it and no other operation drives the pane.
+   * What waits in agy's queue taken back out of its terminal: ↑ on an empty box puts every queued message into it, a line
+   * each. Nothing queued, or a draft in the box: nothing is pressed — ↑ would bring back an old prompt, or move in the
+   * draft.
+   * @param {Place} place
+   * @param {readonly string[]} sent
+   * @returns {Promise<TakeBackOutcome>}
+   */
+  async function takeBackAgyQueue(place, sent) {
+    const terminal = terminalOf(place);
+    const screen = await terminal.read();
+    const box = screen === undefined ? undefined : agyInputBox(screen);
+    if (screen === undefined || box === undefined) return { ok: false, error: 'asking' };
+    if (box !== '') return { ok: false, error: 'box-not-empty' };
+    if (agyQueued(screen).length === 0) return { ok: false, error: 'empty' };
+    const pressed = await press(place, [['send-keys', 'up']]);
+    if (!pressed.ok) return pressed;
+    const back = await settleOn(terminal, (now) => (agyInputBox(now) ?? '') !== '');
+    return takeQueueOut(terminal, agyInputBox, { shown: back === undefined ? undefined : agyInputBox(back), sent });
+  }
+
+  /**
+   * A side conversation of Codex's archived, as Codex archives it: Ctrl+C in it — its keys moved there — and Archive
+   * answered to what Codex asks then; its pane shows the thread alone once it is done.
+   * @param {Place} place
+   * @returns {Promise<ArchiveReply>}
+   */
+  async function archiveSide(place) {
+    if (!(await focusColumn(place))) return { ok: false, error: 'asking' };
+    const asked = await press(place, [['send-keys', 'ctrl+c']]);
+    if (!asked.ok) return asked;
+    const asking = await settleOn(terminalOf(place), (side) => /Archive “.*”\?/.test(side));
+    if (asking === undefined) return { ok: false, error: 'not-taken' };
+    const archived = await press(place, [['send-keys', 'right'], ['send-keys', 'enter']]);
+    if (!archived.ok) return archived;
+    for (let look = 0; look < enterLooks; look++) {
+      if ((await columnsOf(place.pane))?.side === undefined) return { ok: true };
+      await delay(stepMs);
+    }
+    return { ok: false, error: 'not-taken' };
+  }
+
+  /**
+   * agy rewound, or Codex: agy with the files changed since, Codex its conversation alone, not from a sub-agent's thread.
+   * @param {Place} place
+   * @param {RewindRequest} request
+   * @returns {Promise<RewindReply>}
+   */
+  async function rewindIn(place, request) {
+    // a side conversation keeps no earlier prompts to go back to: Codex rewinds the thread alone
+    if (request.action !== (place.agent === 'agy' ? 'both' : 'conversation') || place.column === 'side') return { ok: false, error: 'option-not-found' };
+    if (place.status === 'busy') return { ok: false, error: 'busy' };
+    const terminal = terminalOf(place);
+    const to = { stepsUp: request.stepsUp, prompt: request.prompt };
+    if (place.agent === 'agy') return driveAgyRewind(terminal, to);
+    if (!(await focusColumn(place))) return { ok: false, error: 'busy' };
+    const screen = await terminal.read();
+    if (screen !== undefined && showsSubagent(screen)) return { ok: false, error: 'subagent' };
+    return driveCodexRewind(terminal, to);
+  }
+
+  /**
+   * A Codex session in its pane, an agy conversation.
    * @param {string} sessionId
    * @param {Place} place
-   * @param {string | undefined} screen
-   * @returns {Promise<string | undefined>}
+   * @returns {PaneSession}
    */
-  async function withCodexQuestionOpen(sessionId, place, screen) {
-    if (place.agent !== 'codex' || screen === undefined || !showsQueuedQuestion(screen) || turns.has(sessionId)) return screen;
-    return inTurn(sessionId, async () => {
-      const terminal = terminalOf(place);
-      if (!(await terminal.keys('shift+left'))) return screen;
-      return (await settleOn(terminal, (after) => codexDialog(after) !== undefined, enterLooks)) ?? (await terminal.read()) ?? screen;
-    });
+  function sessionOf(sessionId, place) {
+    const terminal = terminalOf(place);
+    const codex = place.agent === 'codex';
+    return {
+      pane: place.pane,
+      look: async () => lookOf(place, await terminal.read()),
+      send: async (input) => (codex ? sendToCodex(sessionId, place, input, place.status === 'busy' ? 'tab' : 'enter') : sendToAgy(place, input, await agySubmitKey(place, 'queued'))),
+      async sendNow(input) {
+        if (input === '') return codex ? sendQueuedToCodexNow(place) : sendQueuedToAgyNow(place);
+        return codex ? sendToCodex(sessionId, place, input, 'enter') : sendToAgy(place, input, await agySubmitKey(place, 'now'));
+      },
+      takeBackQueue: ({ sent, offered }) => (codex ? takeBackCodexQueue(place, offered, sent) : takeBackAgyQueue(place, sent)),
+      clearInput() {
+        interruptedPastes.delete(sessionId);
+        return clearTerminalInput(place);
+      },
+      async btw(question) {
+        if (!codex) return driveAgyBtw({ ...terminal, text: terminal.paste }, question);
+        // Codex answers it in a side conversation of its own (codex-btw.js) — one at a time, none in another
+        if (place.column === 'side' || (await columnsOf(place.pane))?.side !== undefined) return { ok: false, error: 'side-open' };
+        if (!(await focusColumn(place))) return { ok: false, error: 'screen-unreadable' };
+        return driveCodexBtw(terminal, { question, beside: () => codexSideOf(sessionId) });
+      },
+      ...(codex ? {} : { resumeBtw: (/** @type {string} */ question) => readAgyBtw(terminal, question) }),
+      async answer({ steps, shown }) {
+        // Codex's keys to the box of the thread — or the side conversation — that asks
+        if (codex && !(await focusColumn(place))) return { ok: false, error: 'no-dialog' };
+        const typing = { ...terminal, text: (/** @type {string} */ text) => (textCommand(place.agent, text) === 'paste-text' ? terminal.paste(text) : terminal.type(text)) };
+        return answerWhileShown(terminal, codex ? codexDialog : agyDialog, shown, () => typeAnswer(typing, steps));
+      },
+      ...(place.column === 'side' ? { archiveSide: () => archiveSide(place) } : {}),
+      async interrupt() {
+        if (codex && !(await focusColumn(place))) return { ok: false, error: 'send-failed' };
+        return stopByEsc(terminal);
+      },
+      rewind: (request) => rewindIn(place, request),
+    };
+  }
+
+  /**
+   * Where Codex runs a session, or agy: in a herdr pane, busy while herdr sees its agent at work; open outside herdr.
+   * @param {string} sessionId
+   * @param {boolean} herdrAnswers
+   * @returns {Promise<Found | undefined>}
+   */
+  async function findOther(sessionId, herdrAnswers) {
+    const inAgy = await agyPlace(sessionId);
+    const place = inAgy.found === 'none' ? await codexPlace(sessionId) : inAgy;
+    if (place.found === 'none') return undefined;
+    if (place.found !== 'pane') return { kind: herdrAnswers ? 'outside-herdr' : 'no-herdr', status: 'idle' };
+    const agent = place === inAgy ? 'agy' : 'codex';
+    return { kind: 'live', session: sessionOf(sessionId, { pane: place.pane, agent, status: place.working ? 'busy' : 'idle', ...(place.column === undefined ? {} : { column: place.column }) }) };
   }
 
   return {
@@ -816,119 +846,64 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
      */
     async liveState(sessionId) {
       const where = await locate(sessionId);
-      switch (where.kind) {
-        case 'herdr-missing':
-        case 'offline':
-          return { state: where.kind };
-        case 'live': {
-          const { place } = where;
-          const drivingBefore = turns.has(sessionId);
-          const turnBefore = turnSeq.get(sessionId) ?? 0;
-          const rawScreen = await terminalOf(place).read();
-          // While the viewer itself drives the terminal (rewind, /btw, typing, answering), transient panels on screen
-          // (such as agy's "Rewind Conversation") belong to that operation — never surface them as a dialog card.
-          const driving = drivingBefore || turns.has(sessionId) || (turnSeq.get(sessionId) ?? 0) !== turnBefore;
-          const screen = driving ? rawScreen : await withCodexQuestionOpen(sessionId, place, rawScreen);
-          // Codex's terminal showing a sub-agent's thread, or a side conversation, is not where a prompt goes: the page
-          // waits for the main thread
-          const status = place.agent !== 'codex' || screen === undefined ? place.status : codexStatus(place, screen);
-          // Claude Code's queue is in its transcript; Codex's and agy's are on their screens alone
-          const queued = place.agent === 'codex' && screen !== undefined ? codexQueued(screen) : place.agent === 'agy' && screen !== undefined ? agyQueued(screen) : [];
-          return { state: 'live', status, pane: place.pane, dialog: driving || screen === undefined ? undefined : dialogOf(place.agent, screen), queued };
-        }
-        default:
-          return { state: where.kind, status: where.status };
-      }
+      if (where.kind !== 'live') return 'status' in where ? { state: where.kind, status: where.status } : { state: where.kind };
+      const { session } = where;
+      const drivingBefore = turns.has(sessionId);
+      const turnBefore = turnSeq.get(sessionId) ?? 0;
+      const look = await session.look();
+      // While the viewer itself drives the terminal (rewind, /btw, typing, answering), transient panels on screen
+      // (such as agy's "Rewind Conversation") belong to that operation — never surface them as a dialog card.
+      const driving = drivingBefore || turns.has(sessionId) || (turnSeq.get(sessionId) ?? 0) !== turnBefore;
+      const { status, dialog, queued } = driving || look.openQuestion === undefined ? look : await inTurn(sessionId, look.openQuestion);
+      return { state: 'live', status, pane: session.pane, dialog: driving ? undefined : dialog, queued };
     },
     /**
-     * A prompt into the session: the text into its input box, then Enter. If Claude is busy, Claude Code queues it
-     * itself; while Codex works, Tab queues it — its Enter would put it into the turn under way.
+     * A prompt into the session: the text into its input box, and in with the key that sends it; an agent at work queues it.
      * @param {string} sessionId
      * @param {string} text
      * @returns {Promise<SendOutcome>}
      */
     async send(sessionId, text) {
-      const input = toTerminalInput(text);
-      if (input === '') return { ok: false, error: 'empty' };
-      return inTurn(sessionId, async () => {
-        const found = await target(sessionId);
-        if (!found.ok) return found;
-        const { place } = found;
-        if (place.agent === 'claude' && input === '/model') return openClaudeModels(place);
-        const outcome = place.agent === 'codex' ? await sendToCodex(sessionId, place, input, place.status === 'busy' ? 'tab' : 'enter') : place.agent === 'agy' ? await sendToAgy(place, input, await agySubmitKey(place, 'queued')) : await sendToClaude(place, input);
-        if (outcome.ok) sentPrompts.set(sessionId, [...(sentPrompts.get(sessionId) ?? []), input].slice(-keptPrompts));
-        return outcome;
+      const prompt = toTerminalInput(text);
+      if (prompt === '') return { ok: false, error: 'empty' };
+      return drive(sessionId, async (session) => {
+        const sent = await session.send(prompt);
+        if (!sent.ok) return sent;
+        if (sent.picker === undefined) remember(sessionId, prompt);
+        return { ok: true, pane: session.pane };
       });
     },
     /**
-     * Clear the unsent draft in the session's terminal without submitting or interrupting a turn.
-     * @param {string} sessionId
-     * @returns {Promise<import('../public/model/composer.js').ClearInputOutcome>}
-     */
-    async clearInput(sessionId) {
-      return inTurn(sessionId, async () => {
-        interruptedPastes.delete(sessionId);
-        const found = await target(sessionId);
-        if (!found.ok) return found;
-        return clearTerminalInput(found.place);
-      });
-    },
-    /**
-     * What waits in the agent's queue taken back out of its terminal for the page's box — to be changed there, or dropped:
-     * Claude Code's and agy's ↑ on an empty box puts every queued message into it, a line each — the turn under way goes
-     * on — and backspaces clear it. The messages as the page sent them when the box holds the last it sent — the box
-     * wraps a long line — else as the box shows them. Nothing queued, or a draft in the box: nothing is pressed — ↑ would
-     * bring back an old prompt, or move in the draft. Codex takes back only its last follow-up with Shift+Left.
-     * @param {string} sessionId
-     * @param {string} [preview] The Codex follow-up the page offered to edit.
-     * @returns {Promise<TakeBackOutcome>}
-     */
-    async takeBackQueue(sessionId, preview) {
-      return inTurn(sessionId, async () => {
-        const found = await target(sessionId);
-        if (!found.ok) return found;
-        const { place } = found;
-        if (place.agent === 'codex') return takeBackCodexQueue(place, preview, sentPrompts.get(sessionId) ?? []);
-        const terminal = terminalOf(place);
-        const screen = await terminal.read();
-        const box = screen === undefined ? undefined : boxOf(place.agent, screen);
-        if (screen === undefined || box === undefined) return { ok: false, error: 'asking' };
-        const waits = place.agent === 'agy' ? agyQueued(screen).length > 0 : holdsQueued((await terminal.styled()) ?? '');
-        // Claude Code's hint shows in its empty box alone; its first letter under the cursor reads as one typed
-        if (box !== '' && !(place.agent === 'claude' && waits)) return { ok: false, error: 'box-not-empty' };
-        if (!waits) return { ok: false, error: 'empty' };
-        const pressed = await press(place, [['send-keys', 'up']]);
-        if (!pressed.ok) return pressed;
-        const shown = await queueShown(place);
-        if (shown === undefined || shown === '') return { ok: false, error: 'not-taken' };
-        if (!(await cleared(place, shown))) return { ok: false, error: 'box-not-cleared' };
-        return { ok: true, text: queuedAsSent(shown, sentPrompts.get(sessionId) ?? []) };
-      });
-    },
-    /**
-     * What waits in Claude Code's queue, sent at once with the box's text: its send-now key — Ctrl+Enter, which a terminal
-     * may pass on as plain Enter; Ctrl+X Ctrl+S reaches it from any. Claude's work that can go to the background goes
-     * there and Claude reads the messages in the same turn; otherwise the turn is stopped and they go next.
-     * Codex's Enter puts a prompt into its turn under way; with nothing in the box, the message it queued last goes there
-     * instead. agy's alt+m (or Enter when settings.json has queuedMessages="send-immediately") sends a prompt
-     * immediately into its active turn; with nothing in the box, alt+m flushes its queued messages immediately.
+     * A prompt into the session's turn under way, not left in the agent's queue for its end; with none, what waits in the
+     * queue goes there instead.
      * @param {string} sessionId
      * @param {string} text — none: the queue goes alone
      * @returns {Promise<SendOutcome>}
      */
     async sendNow(sessionId, text) {
-      const input = toTerminalInput(text);
-      return inTurn(sessionId, async () => {
-        const found = await target(sessionId);
-        if (!found.ok) return found;
-        const { place } = found;
-        if (place.agent === 'codex' && input === '') return sendQueuedToCodexNow(place);
-        if (place.agent === 'agy' && input === '') return sendQueuedToAgyNow(place);
-        const outcome = place.agent === 'codex' ? await sendToCodex(sessionId, place, input, 'enter') : place.agent === 'agy' ? await sendToAgy(place, input, await agySubmitKey(place, 'now')) : await sendNowToClaude(place, input);
-        if (outcome.ok && input !== '') sentPrompts.set(sessionId, [...(sentPrompts.get(sessionId) ?? []), input].slice(-keptPrompts));
-        return outcome;
+      const prompt = toTerminalInput(text);
+      return drive(sessionId, async (session) => {
+        const sent = await session.sendNow(prompt);
+        if (!sent.ok) return sent;
+        if (prompt !== '') remember(sessionId, prompt);
+        return { ok: true, pane: session.pane };
       });
     },
+    /**
+     * Clear the unsent draft in the session's terminal without submitting or interrupting a turn.
+     * @param {string} sessionId
+     * @returns {Promise<ClearInputOutcome>}
+     */
+    clearInput: (sessionId) => drive(sessionId, (session) => session.clearInput()),
+    /**
+     * What waits in the agent's queue taken back out of its terminal for the page's box — to be changed there, or dropped:
+     * all of it from Claude Code and agy, the last message alone from Codex; as the page sent the messages, or as the
+     * terminal shows them when they were queued there. The turn under way goes on.
+     * @param {string} sessionId
+     * @param {string} [offered] The Codex follow-up the page offered to edit.
+     * @returns {Promise<TakeBackOutcome>}
+     */
+    takeBackQueue: (sessionId, offered) => drive(sessionId, (session) => session.takeBackQueue({ sent: sentTo(sessionId), offered })),
     /**
      * A side question, as /btw in the session's terminal: the agent answers from the conversation without adding to it.
      * @param {string} sessionId
@@ -937,19 +912,7 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
      */
     async btw(sessionId, question) {
       if (question.trim() === '') return { ok: false, error: 'empty' };
-      const reply = inTurn(sessionId, /** @returns {Promise<BtwReply>} */ async () => {
-        const where = await locate(sessionId);
-        if (where.kind !== 'live') return { ok: false, error: where.kind };
-        const terminal = terminalOf(where.place);
-        if (where.place.agent === 'agy') {
-          return driveAgyBtw({ ...terminal, text: terminal.paste }, question);
-        }
-        if (where.place.agent !== 'codex') return driveBtw(terminal, question);
-        // Codex answers it in a side conversation of its own (codex-btw.js) — one at a time, none in another
-        if (where.place.column === 'side' || (await columnsOf(where.place.pane))?.side !== undefined) return { ok: false, error: 'side-open' };
-        if (!(await focusColumn(where.place))) return { ok: false, error: 'screen-unreadable' };
-        return driveCodexBtw(terminal, { question, beside: () => codexSideOf(sessionId) });
-      });
+      const reply = drive(sessionId, (session) => session.btw(question));
       asidesAnswered.set(sessionId, { question, reply });
       try {
         return await reply;
@@ -959,8 +922,8 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     },
     /**
      * The answer of a side question asked before, the page's request for it lost — the viewer restarted, the network
-     * dropped: the question still answered here is joined; else its answer is read off the panel still open for it in
-     * Claude Code's or agy's terminal, nothing asked again. Codex's side conversation is not read again.
+     * dropped: the question still answered here is joined; else its answer is read off the panel still open for it in the
+     * terminal, nothing asked again.
      * @param {string} sessionId
      * @param {string} question
      * @returns {Promise<BtwReply>}
@@ -968,133 +931,53 @@ export function createComposer({ readRecords, herdr, codexPlace, agyPlace = asyn
     resumeBtw(sessionId, question) {
       const answering = asidesAnswered.get(sessionId);
       if (answering !== undefined && answering.question === question) return answering.reply;
-      return inTurn(sessionId, async () => {
-        const where = await locate(sessionId);
-        if (where.kind !== 'live') return { ok: false, error: where.kind };
-        if (where.place.agent === 'agy') return readAgyBtw(terminalOf(where.place), question);
-        if (where.place.agent !== 'claude') return { ok: false, error: 'panel-closed' };
-        return readBtw(terminalOf(where.place), question);
-      });
+      return drive(sessionId, async (session) => session.resumeBtw?.(question) ?? { ok: false, error: 'panel-closed' });
     },
     /**
      * An answer to the choice the agent waits for — Claude Code's AskUserQuestion dialog, what Codex asks — typed as the
-     * terminal would get it. Only while the dialog is on the screen: in the prompt box its keys would be typed as text.
-     * The rewind's confirmation answered so — /rewind typed in the page's box — the message Claude Code puts back into
-     * its box goes to the page's, taken out of the terminal's, as a rewind from the page gives it.
+     * terminal would get it.
      * @param {string} sessionId
-     * @param {readonly import('../public/model/dialog.js').DialogStep[]} steps
-     * @param {string} shown — the options the page showed (dialogPrint): the keys go only while the terminal shows them
-     * @param {() => Promise<readonly string[]>} sentPrompts — the messages the rewind menu lists, whole, as the
-     *   transcript has them: read only when an answer puts one back
-     * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
+     * @param {DialogAnswer['steps']} steps
+     * @param {string} shown
+     * @param {DialogAnswer['messages']} messages
+     * @returns {Promise<DialogReply>}
      */
-    async answer(sessionId, steps, shown, sentPrompts) {
-      return inTurn(sessionId, async () => {
-        const where = await locate(sessionId);
-        if (where.kind !== 'live') return { ok: false, error: where.kind };
-        // Codex's keys to the box of the thread — or the side conversation — that asks
-        if (where.place.agent === 'codex' && !(await focusColumn(where.place))) return { ok: false, error: 'no-dialog' };
-        const terminal = terminalOf(where.place);
-        const screen = await terminal.read();
-        const dialog = screen === undefined ? undefined : dialogOf(where.place.agent, screen);
-        // a card clicked again once its keys opened the next screen — /rewind's confirmation — answers nothing there
-        if (screen === undefined || dialog === undefined || dialogPrint(dialog) !== shown) return { ok: false, error: 'no-dialog' };
-        if (dialog.sessionOnly) return answerClaudeModels(terminal, dialog, steps);
-        const putBackBy = where.place.agent === 'claude' ? messagePutBackBy(screen, steps) : undefined;
-        for (const step of steps) {
-          const done = 'key' in step ? await terminal.keys(step.key) : (await press(where.place, [[textCommand(where.place.agent, step.text), step.text]])).ok;
-          if (!done) return { ok: false, error: 'send-failed' };
-          // a digit opens "Type something" for the words that follow: the dialog redraws first
-          await delay(answerStepMs);
-        }
-        if (putBackBy === undefined) return { ok: true };
-        const prompt = (await sentPrompts()).findLast((sent) => confirmShows(screen, sent));
-        return prompt !== undefined && (await takeBackPrompt(terminal, prompt, putBackBy)) ? { ok: true, prompt } : { ok: true };
-      });
-    },
+    answer: (sessionId, steps, shown, messages) => drive(sessionId, (session) => session.answer({ steps, shown, messages })),
     /**
-     * A Codex side conversation archived, as Codex archives it: Ctrl+C in it — its keys moved there — and Archive answered
-     * to what Codex asks then; its pane shows the thread alone once it is done.
+     * A side conversation archived in its terminal.
      * @param {string} sessionId — the side conversation's
-     * @returns {Promise<import('../public/model/composer.js').ArchiveReply>}
+     * @returns {Promise<ArchiveReply>}
      */
-    async archiveSide(sessionId) {
-      return inTurn(sessionId, async () => {
-        const found = await target(sessionId);
-        if (!found.ok) return found;
-        const { place } = found;
-        if (place.agent !== 'codex' || place.column !== 'side') return { ok: false, error: 'offline' };
-        if (!(await focusColumn(place))) return { ok: false, error: 'asking' };
-        const asked = await press(place, [['send-keys', 'ctrl+c']]);
-        if (!asked.ok) return asked;
-        const asking = await settleOn(terminalOf(place), (side) => /Archive “.*”\?/.test(side));
-        if (asking === undefined) return { ok: false, error: 'not-taken' };
-        const archived = await press(place, [['send-keys', 'right'], ['send-keys', 'enter']]);
-        if (!archived.ok) return archived;
-        for (let look = 0; look < enterLooks; look++) {
-          if ((await columnsOf(place.pane))?.side === undefined) return { ok: true };
-          await delay(stepMs);
-        }
-        return { ok: false, error: 'not-taken' };
-      });
-    },
+    archiveSide: (sessionId) => drive(sessionId, async (session) => session.archiveSide?.() ?? { ok: false, error: 'offline' }),
     /**
      * Interrupt the current turn — Esc in the session's terminal. A prompt Claude had not started on comes back, as
-     * the page sent it, and leaves the terminal's box; Codex's Esc — and agy's — stops its turn, and that is all.
+     * the page sent it, and leaves the terminal's box.
      * @param {string} sessionId
      * @returns {Promise<StopReply>}
      */
-    async interrupt(sessionId) {
-      return inTurn(sessionId, async () => {
-        const found = await target(sessionId);
-        if (!found.ok) return found;
-        const { place } = found;
-        if (place.agent !== 'claude') {
-          if (place.agent === 'codex' && !(await focusColumn(place))) return { ok: false, error: 'send-failed' };
-          const stopped = await press(place, [['send-keys', 'esc']]);
-          return stopped.ok ? { ok: true, pane: place.pane, prompt: undefined } : stopped;
-        }
-        const outcome = await driveStop(terminalOf(place), sentPrompts.get(sessionId) ?? []);
-        if (outcome.ok) return { ok: true, pane: place.pane, prompt: outcome.prompt };
-        if (outcome.error === 'box-not-cleared') return { ok: false, error: 'box-not-cleared' };
-        place.forget();
-        return { ok: false, error: 'send-failed' };
-      });
-    },
+    interrupt: (sessionId) =>
+      drive(sessionId, async (session) => {
+        const stopped = await session.interrupt(sentTo(sessionId));
+        return stopped.ok ? { ok: true, pane: session.pane, prompt: stopped.prompt } : stopped;
+      }),
     /**
-     * Rewind the session to before a message, through Claude Code's /rewind menu in its terminal, or Codex's backtrack.
-     * Only while the agent waits for input: the keys would interrupt a turn in progress. Codex rewinds the conversation
-     * alone — its files stay as they are — and not from a sub-agent's thread. agy's is not rewound from here.
+     * Rewind the session to before a message, by the keys its agent has for it in the terminal; only while it waits for
+     * input: they would interrupt a turn in progress.
      * @param {string} sessionId
      * @param {RewindRequest} request
      * @returns {Promise<RewindReply>}
      */
-    async rewind(sessionId, request) {
-      return inTurn(sessionId, async () => {
-        const where = await locate(sessionId);
-        if (where.kind !== 'live') return { ok: false, error: where.kind };
-        const { place } = where;
-        if (place.agent === 'claude') {
-          if (place.status === 'busy') return { ok: false, error: 'busy' };
-          return driveRewind(terminalOf(place), { ...request, now: Date.now() });
-        }
-        // agy rewinds its conversation only with the files changed since: through its /rewind, at rest
-        if (place.agent === 'agy') {
-          if (request.action !== 'both') return { ok: false, error: 'option-not-found' };
-          if (place.status === 'busy') return { ok: false, error: 'busy' };
-          return driveAgyRewind(terminalOf(place), { stepsUp: request.stepsUp, prompt: request.prompt });
-        }
-        // a side conversation keeps no earlier prompts to go back to: Codex rewinds the thread alone
-        if (request.action !== 'conversation' || place.column === 'side') return { ok: false, error: 'option-not-found' };
-        if (place.status === 'busy') return { ok: false, error: 'busy' };
-        if (!(await focusColumn(place))) return { ok: false, error: 'busy' };
-        const terminal = terminalOf(place);
-        const screen = await terminal.read();
-        if (screen !== undefined && showsSubagent(screen)) return { ok: false, error: 'subagent' };
-        return driveCodexRewind(terminal, { stepsUp: request.stepsUp, prompt: request.prompt });
-      });
-    },
+    rewind: (sessionId, request) => drive(sessionId, (session) => session.rewind(request)),
   };
+}
+
+/**
+ * @param {HerdrReply} reply
+ * @returns {Presence}
+ */
+function presenceIn(reply) {
+  if (succeeded(reply)) return 'present';
+  return !reply.ok && reply.missing ? 'missing' : 'unreachable';
 }
 
 /**
@@ -1110,14 +993,12 @@ function showsTyped(box, text) {
 /**
  * Use a terminal paste for Codex multiline prompts so the embedded newlines arrive as text together.
  * agy needs a paste even for single lines. Without a socket herdr falls back to typing (herdr.js).
- * @param {PaneAgent} agent
+ * @param {'codex' | 'agy'} agent
  * @param {string} text
  * @returns {'send-text' | 'paste-text'}
  */
 function textCommand(agent, text) {
   switch (agent) {
-    case 'claude':
-      return 'send-text';
     case 'codex':
       return text.includes('\n') ? 'paste-text' : 'send-text';
     case 'agy':
@@ -1128,74 +1009,20 @@ function textCommand(agent, text) {
 }
 
 /**
- * Claude's Enter saves a new default. Only navigate — the models with ↑ and ↓, the effort with ← and → — cancel, or
- * select with the session key, which applies both to the session alone.
- * The viewport may scroll while moving, so match the destination by number and label.
- * @param {import('./agent-terminal.js').Terminal} terminal
- * @param {import('../public/model/dialog.js').Dialog} dialog
- * @param {readonly import('../public/model/dialog.js').DialogStep[]} steps
- * @returns {Promise<import('../public/model/dialog.js').DialogReply>}
- */
-async function answerClaudeModels(terminal, dialog, steps) {
-  const last = steps.at(-1);
-  if (!last || !('key' in last)) return { ok: false, error: 'no-dialog' };
-  if (steps.length === 1 && (last.key === 'esc' || last.key === 'up' || last.key === 'down')) {
-    return await terminal.keys(last.key) ? { ok: true } : { ok: false, error: 'send-failed' };
-  }
-  if (last.key !== 's') return { ok: false, error: 'no-dialog' };
-  /** @type {{ option: import('../public/model/dialog.js').DialogOption | undefined, level: number | undefined }} */
-  let at = { option: dialog.options.find((option) => option.current), level: dialog.picker?.chosen };
-  for (const move of steps.slice(0, -1)) {
-    const goal = 'key' in move ? pickerAfter(dialog, at, move.key) : undefined;
-    if (goal === undefined || !('key' in move)) return { ok: false, error: 'no-dialog' };
-    if (!(await terminal.keys(move.key))) return { ok: false, error: 'send-failed' };
-    const moved = await settleOn(terminal, (screen) => {
-      const current = choiceDialog(screen);
-      return current?.sessionOnly === true && current.picker?.chosen === goal.level && current.options.some((option) => option.current && option.key === goal.option.key && option.label === goal.option.label);
-    }, enterLooks);
-    if (moved === undefined) return { ok: false, error: 'no-dialog' };
-    at = goal;
-  }
-  return await terminal.keys('s') ? { ok: true } : { ok: false, error: 'send-failed' };
-}
-
-/**
- * Where an arrow takes Claude's picker: ↑ and ↓ to the model beside, the effort staying; ← and → to the effort beside.
- * @param {import('../public/model/dialog.js').Dialog} dialog
- * @param {{ option: import('../public/model/dialog.js').DialogOption | undefined, level: number | undefined }} at
- * @param {import('../public/model/dialog.js').DialogKey} key
- * @returns {{ option: import('../public/model/dialog.js').DialogOption, level: number | undefined } | undefined} — none:
- *   another key, or nothing further that way
- */
-function pickerAfter(dialog, { option, level }, key) {
-  if (option === undefined) return undefined;
-  if (key === 'up' || key === 'down') {
-    const next = dialog.options[dialog.options.indexOf(option) + (key === 'down' ? 1 : -1)];
-    return next === undefined ? undefined : { option: next, level };
-  }
-  if ((key !== 'left' && key !== 'right') || level === undefined) return undefined;
-  const next = level + (key === 'right' ? 1 : -1);
-  return dialog.picker?.levels[next] === undefined ? undefined : { option, level: next };
-}
-
-/**
  * @param {Place} place
  * @param {string | undefined} screen
  * @returns {{ ok: true, box: string } | { ok: false, error: 'asking' | 'subagent' | 'side' }}
  */
 function editableInput(place, screen) {
   if (screen === undefined) return { ok: false, error: 'asking' };
-  const visible = place.agent === 'claude' ? plainScreen(screen) : screen;
-  if (dialogOf(place.agent, visible) !== undefined) return { ok: false, error: 'asking' };
-  if (place.agent === 'claude' && hasBtwPanel(visible)) return { ok: false, error: 'asking' };
-  if (place.agent === 'agy' && hasAgyBtwPanel(visible)) return { ok: false, error: 'asking' };
-  if (place.agent === 'claude' && holdsQueued(screen)) return { ok: true, box: '' };
+  if (dialogOf(place.agent, screen) !== undefined) return { ok: false, error: 'asking' };
+  if (place.agent === 'agy' && hasAgyBtwPanel(screen)) return { ok: false, error: 'asking' };
   if (place.agent === 'codex') {
     if (showsQueuedQuestion(screen)) return { ok: false, error: 'asking' };
     if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
     if (place.column !== 'side' && showsSideConversation(screen)) return { ok: false, error: 'side' };
   }
-  const box = boxOf(place.agent, visible);
+  const box = boxOf(place.agent, screen);
   if (box === undefined) return { ok: false, error: 'asking' };
   return { ok: true, box: place.agent === 'codex' && isCodexPlaceholder(box) ? '' : box };
 }
@@ -1213,14 +1040,12 @@ function lineEraseKeys(box, key) {
 
 /**
  * What the agent asks in its terminal, as its screen shows it.
- * @param {PaneAgent} agent
+ * @param {'codex' | 'agy'} agent
  * @param {string} screen
  * @returns {import('../public/model/dialog.js').Dialog | undefined}
  */
 function dialogOf(agent, screen) {
   switch (agent) {
-    case 'claude':
-      return choiceDialog(screen);
     case 'codex':
       return codexDialog(screen);
     case 'agy':
@@ -1232,14 +1057,12 @@ function dialogOf(agent, screen) {
 
 /**
  * The text in the agent's prompt box, as its screen shows it; none while something takes the box's place.
- * @param {PaneAgent} agent
+ * @param {'codex' | 'agy'} agent
  * @param {string} screen
  * @returns {string | undefined}
  */
 function boxOf(agent, screen) {
   switch (agent) {
-    case 'claude':
-      return inputBox(screen);
     case 'codex':
       return codexInputBox(screen);
     case 'agy':
@@ -1302,21 +1125,4 @@ function matchesCodexDraft(box, input) {
  */
 function holdsTyped(box, text) {
   return box !== undefined && !isCodexPlaceholder(box) && (/\[Pasted (text|Content)/.test(box) || squash(box).includes(squash(text).slice(-24)));
-}
-
-/**
- * The messages a box took back out of the agent's queue, as the page sent them: the last of the prompts sent whose words,
- * run together, are the box's — the box puts them a line each and wraps a long one — joined as messages are; none of
- * them — queued in the terminal itself — the box's words as it shows them.
- * @param {string} shown — what the box shows
- * @param {readonly string[]} sent — the prompts the page sent the session, the latest last
- * @returns {string}
- */
-export function queuedAsSent(shown, sent) {
-  const words = squash(shown);
-  for (let from = sent.length - 1; from >= 0; from--) {
-    const run = sent.slice(from);
-    if (squash(run.join('')) === words) return run.join('\n\n');
-  }
-  return shown;
 }

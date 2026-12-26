@@ -6,7 +6,7 @@ import { settleOn, squash } from './agent-terminal.js';
 import { inputBox } from './claude-screen.js';
 
 /**
- * @typedef {{ ok: true, prompt: string | undefined } | { ok: false, error: 'esc-failed' | 'box-not-cleared' }} StopOutcome
+ * @typedef {{ ok: true, prompt: string | undefined } | { ok: false, error: 'send-failed' | 'box-not-cleared' }} StopOutcome
  */
 
 /**
@@ -17,7 +17,7 @@ import { inputBox } from './claude-screen.js';
  */
 export async function driveStop(terminal, sent) {
   const before = await terminal.read();
-  if (!(await terminal.keys('esc'))) return { ok: false, error: 'esc-failed' };
+  if (!(await terminal.keys('esc'))) return { ok: false, error: 'send-failed' };
   const box = before === undefined ? undefined : inputBox(before);
   // A dialog was open instead of the box: Esc answered it, nothing comes back.
   if (box === undefined || before === undefined) return { ok: true, prompt: undefined };
@@ -29,6 +29,15 @@ export async function driveStop(terminal, sent) {
   await terminal.keys('esc', 'esc');
   if ((await settleOn(terminal, (screen) => inputBox(screen) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
   return { ok: true, prompt: exactText(back, sent) };
+}
+
+/**
+ * Esc alone: agents but Claude Code stop their turn and give no prompt back.
+ * @param {import('./agent-terminal.js').Terminal} terminal
+ * @returns {Promise<StopOutcome>}
+ */
+export async function stopByEsc(terminal) {
+  return (await terminal.keys('esc')) ? { ok: true, prompt: undefined } : { ok: false, error: 'send-failed' };
 }
 
 /**
