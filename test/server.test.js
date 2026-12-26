@@ -172,6 +172,8 @@ const withPane = (tab, pane) => ({ ...webWorkspace, tabs: webWorkspace.tabs.map(
  * @typedef {object} ServerOptions
  * @property {string} [takenBack] See fakeComposer.
  * @property {string | ((text: string) => boolean)} [refused] A prompt that the terminal does not take.
+ * @property {Partial<ReturnType<typeof fakeComposer>['composer']>} [terminal] What the terminal does in place of the
+ *   stand-in's acts.
  * @property {import('../public/model/palettes.js').Palette} [palette]
  * @property {readonly import('../server/app.js').PublicAddress[]} [publicAddresses]
  * @property {boolean} [sessionRunning] Claude Code has the session open.
@@ -211,6 +213,7 @@ async function withServer(
     connectVoice,
     takenBack,
     refused,
+    terminal = {},
     palette = 'clay',
     publicAddresses = [],
     sessionRunning = true,
@@ -411,7 +414,7 @@ async function withServer(
     port: 0,
     pollMs: 30,
     changesEveryMs: 40,
-    composer,
+    composer: { ...composer, ...terminal },
     bookmarks: state.bookmarks,
     checks: state.checks,
     later: state.later,
@@ -2443,6 +2446,46 @@ test('rewind_Should_CountOnlyMessagesStillThere_When_RewoundAgain', async (t) =>
   const statuses = [(await rewindTo('p3')).status, (await rewindTo('p2')).status, (await rewindTo('p3')).status];
 
   assert.deepEqual({ statuses, stepsUp: calls.map(([, , request]) => JSON.parse(String(request)).stepsUp) }, { statuses: [200, 200, 404], stepsUp: [1, 1] });
+});
+
+/** After the session's first prompt, u1: its answer, and the prompts p2 and p3 with theirs. */
+const threeTurns = answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Now test it') + answerLine('a2', 'p2') + childPrompt('p3', 'a2', 'And publish it') + answerLine('a3', 'p3');
+
+/** Gives the prompts that a page is shown of the session now. @param {string} base */
+const shownPrompts = async (base) => {
+  const { entries } = await (await fetch(`${base}/api/snapshot?session=${sessionId}`)).json();
+  return uuids({ data: entries }).filter((/** @type {string} */ uuid) => !uuid.startsWith('a'));
+};
+
+for (const [what, action, reply] of /** @type {const} */ ([
+  ['that the terminal refused', 'conversation', { ok: false, error: 'message-not-found' }],
+  ['of the code alone', 'code', { ok: true, restoredPrompt: false }],
+])) {
+  test(`A rewind ${what} leaves the feed as it is`, async (t) => {
+    const { file, base, port } = await withServer(t, { terminal: { rewind: async () => reply } });
+    await appendFile(file, threeTurns);
+
+    await post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt: 'p2', action }));
+
+    assert.deepEqual(await shownPrompts(base), ['u1', 'p2', 'p3']);
+  });
+}
+
+// The terminal takes seconds to rewind. If a message reaches the agent meanwhile, the conversation goes on from it and was not
+// rewound: all of it stays in the feed. So the message must not be taken for the last one before the rewind
+test('rewind_Should_LeaveTheFeedWhole_When_TheConversationWentOnMeanwhile', async (t) => {
+  /** @type {() => Promise<void>} */
+  let goOn = async () => undefined;
+  const { file, base, port } = await withServer(t, { terminal: { rewind: async () => {
+    await goOn();
+    return { ok: true, restoredPrompt: true };
+  } } });
+  await appendFile(file, threeTurns);
+  goOn = () => appendFile(file, childPrompt('p4', 'a3', 'And deploy it'));
+
+  await post(port, '/api/rewind', pageHeaders(port), JSON.stringify({ session: sessionId, prompt: 'p3', action: 'conversation' }));
+
+  assert.deepEqual(await shownPrompts(base), ['u1', 'p2', 'p3', 'p4']);
 });
 
 test('rewind_Should_RefuseUnknownMessageOrActionWithoutTouchingTerminal', async (t) => {
