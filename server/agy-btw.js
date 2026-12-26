@@ -8,6 +8,7 @@
 // for the web page.
 import { settleOn, squash, withoutStyles } from './agent-terminal.js';
 import { agyBoxBounds, agyInputBox } from './agy-screen.js';
+import { boxHolds } from './prompt-box.js';
 
 /**
  * @typedef {{ start: number, end: number, total: number }} ScrollRange — 1-based line range in agy's expanded /btw view
@@ -63,7 +64,7 @@ export async function driveAgyBtw(terminal, question) {
   if (box !== '') return { ok: false, error: 'box-not-empty' };
   const command = `/btw ${asked}`;
   await terminal.text(command);
-  await settleOn(terminal, (next) => holdsCommand(agyInputBox(next), command));
+  await settleOn(terminal, (next) => boxHolds(agyInputBox(next), command));
   await terminal.keys('enter');
   if ((await settleOn(terminal, (next) => agySidePanel(next, asked) !== undefined)) === undefined) return { ok: false, error: 'not-asked' };
   return answerOf(terminal, asked);
@@ -473,15 +474,6 @@ async function nextScrolledView(terminal, question, view) {
     await terminal.wait(scrollStepMs);
   }
   return undefined;
-}
-
-/**
- * Whether agy's prompt box already shows the tail of the `/btw …` command typed into it.
- * @param {string | undefined} box
- * @param {string} command
- */
-function holdsCommand(box, command) {
-  return box !== undefined && (/\[Pasted (text|Content)/.test(box) || squash(box).includes(squash(command).slice(-24)));
 }
 
 /**

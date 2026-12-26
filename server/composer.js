@@ -2,18 +2,16 @@
 // Prompts from the web page into a live session — Claude Code's, Codex's or Antigravity CLI's (agy) — and the page's other
 // commands in its terminal. Here the session is found in its herdr pane, by the agent it is of, its terminal is given one
 // command at a time, and the prompts the page sent are remembered. How a command is carried out is each agent's own:
-// Claude Code's in claude-terminal.js, Codex's and agy's here.
+// claude-terminal.js, agy-terminal.js, and Codex's here.
 import { setTimeout as delay } from 'node:timers/promises';
 import { paneTerminal, settleOn, settleWhileChanging, squash, stepMs, withoutStyles } from './agent-terminal.js';
-import { driveAgyBtw, hasAgyBtwPanel, readAgyBtw, withAgyBtwClosed } from './agy-btw.js';
-import { driveAgyRewind } from './agy-rewind.js';
-import { agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
+import { agyInPanes } from './agy-terminal.js';
 import { claudeInPanes } from './claude-terminal.js';
 import { driveCodexBtw } from './codex-btw.js';
 import { driveCodexRewind } from './codex-rewind.js';
 import { codexColumns, codexDialog, codexInputBox, codexQueued, isCodexPlaceholder, showsCodexStartup, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
 import { succeeded, toTerminalInput } from './herdr.js';
-import { answerWhileShown, takeQueueOut, typeAnswer } from './prompt-box.js';
+import { answerWhileShown, typeAnswer, typeIntoBox } from './prompt-box.js';
 import { stopByEsc } from './stop.js';
 
 /**
@@ -34,9 +32,8 @@ import { stopByEsc } from './stop.js';
  * @typedef {{ stepsUp: number, prompt: string, sentAt: number | undefined, action: import('./rewind.js').RewindAction }} RewindRequest
  *   sentAt — when the message was sent, ms: told apart from others of the same words by its age
  * @typedef {import('./rewind.js').RewindOutcome | { ok: false, error: NoPane | 'busy' | 'subagent' }} RewindReply
- * @typedef {{ pane: string, agent: 'codex' | 'agy', status: string, column?: 'side' }} Place — the pane a Codex session runs
- *   in, an agy conversation, busy or not; column — side: a Codex side conversation (/btw), drawn right of its thread in the
- *   thread's pane
+ * @typedef {{ pane: string, status: string, column?: 'side' }} Place — the pane a Codex session runs in, busy or not;
+ *   column — side: a side conversation (/btw), drawn right of its thread in the thread's pane
  */
 
 /**
@@ -92,8 +89,7 @@ const presenceTtlMs = 30_000;
 const eraseChunk = 100;
 /** How many times a box is erased before it is let be. */
 const clearTries = 3;
-/** How many Enters a prompt is sent with at most, and the looks at the box after each for it to let the prompt go. */
-const enterTries = 3;
+/** The looks for what Codex draws at once, or not at all. */
 const enterLooks = 8;
 /** Ctrl+/ — down, then up — as Windows Terminal hands it to ConPTY: win32-input-mode records of the / key with Ctrl. */
 const win32CtrlSlash = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
@@ -101,13 +97,8 @@ const win32CtrlSlash = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
 const codexPasteRestMs = 220;
 /** How long the page can resume a paste that stopped before the submit key. */
 const codexRetryMs = 120_000;
-/**
- * The looks at the box for a prompt typed to show there: while the box keeps changing the prompt is still coming — agy
- * takes a long one a few characters at a time, tens of seconds on Windows — and the wait goes on, at most some minutes;
- * the box standing still this many looks — some seconds: an agent short of memory draws what it was typed that late —
- * the prompt went elsewhere.
- */
-const typedLooks = { still: 60, most: 1200 };
+/** The looks in all at a box Codex takes a refused draft out of: a busy terminal takes backspaces in batches. */
+const removedMost = 1200;
 /** How many of the latest prompts sent from the page are kept per session: Esc gives back the one Claude had not started on. */
 const keptPrompts = 5;
 
@@ -123,14 +114,17 @@ const keptPrompts = 5;
  *   Terminal hands it on, win32-input-mode
  * @property {(sessionId: string) => Promise<import('./herdr-view.js').AgentPlace>} [agyPlace] - where agy runs a
  *   conversation; none told: no agy here
- * @property {() => Promise<'queue' | 'send-immediately'>} [agyQueuedMode] - agy's `queuedMessages` setting: what Enter does
- *   while agy works, alt+m doing the opposite
+ * @property {() => Promise<import('./agy-terminal.js').QueuedMode>} [agyQueuedMode]
  */
 
 /** @param {ComposerDeps} deps */
-export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = async () => undefined, codexSideToggle = process.platform === 'win32' ? 'win32' : 'keys', agyPlace = async () => ({ found: 'none' }), agyQueuedMode = async () => 'queue' }) {
+export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = async () => undefined, codexSideToggle = process.platform === 'win32' ? 'win32' : 'keys', agyPlace, agyQueuedMode }) {
   /** In the order they are asked whose a session is. @type {readonly ComposedAgent[]} */
-  const agents = [claudeInPanes({ herdr, readRecords }), { find: findOther }];
+  const agents = [
+    claudeInPanes({ herdr, readRecords }),
+    ...(agyPlace === undefined ? [] : [agyInPanes({ herdr, placeOf: agyPlace, queuedMode: agyQueuedMode })]),
+    { find: findCodex },
+  ];
   /** Prompts the page typed into each session, newest last. */
   /** @type {Map<string, readonly string[]>} */
   const sentPrompts = new Map();
@@ -229,33 +223,6 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = a
   }
 
   /**
-   * The text typed into the session's prompt box, and a wait until the box shows it. A long text comes into Claude Code
-   * — and Codex — as a paste, and a key that comes while it is still being pasted joins it — Enter as a line break, and
-   * nothing is sent; agy takes it a few characters at a time. The wait goes on while the box keeps changing; once it
-   * has stood still a few seconds the next key goes anyway — unless the text was to land in a box in view and never
-   * showed there: it went to something over the box, and the prompt is not typed.
-   * @param {Place} place
-   * @param {string} input
-   * @param {'required' | 'hoped'} landing — required: the box was in view before the text was typed
-   * @returns {Promise<SendOutcome>}
-   */
-  async function typeIn(place, input, landing) {
-    const typed = await press(place, [[textCommand(place.agent, input), input]]);
-    if (!typed.ok) return typed;
-    const landed = await settleWhileChanging(
-      terminalOf(place),
-      (screen) => place.agent === 'codex' ? holdsTyped(codexInputBox(screen), input) : showsTyped(boxOf(place.agent, screen), input),
-      (screen) => boxOf(place.agent, screen),
-      typedLooks,
-    );
-    if (landed !== undefined || landing === 'hoped') return typed;
-    // what the box showed instead, for the server's log: a dialog over it, or an agent slower still
-    const seen = await terminalOf(place).read();
-    console.warn(`text typed into pane ${place.pane} never showed in its box; its screen ends with:\n${(seen ?? '').split('\n').slice(-12).join('\n')}`);
-    return { ok: false, error: 'not-typed' };
-  }
-
-  /**
    * A prompt into Codex's box and in with the key — Enter, or Tab to queue it — once Codex can take it: not while it asks
    * something — a picker's chosen option would take the Enter — nor while its terminal shows a sub-agent's thread, whose
    * input its parent controls, or a side conversation, which would take the prompt for a follow-up question. The prompt is looked for in the box after: one Codex did not take is taken back out, not
@@ -281,7 +248,7 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = a
     const rest = takeCodexRemainder(sessionId, place, box, draft);
     if (rest === undefined) return { ok: false, error: 'box-not-empty' };
     if (rest !== '') {
-      const typed = await typeIn(place, rest, 'hoped');
+      const typed = await typeIntoBox(terminal, rest, { boxOf: codexInputBox, mustShow: false, shown: (now) => holdsTyped(codexInputBox(now), rest) });
       if (!typed.ok) return typed;
       await delay(codexPasteRestMs);
     }
@@ -420,7 +387,7 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = a
         return isCodexPlaceholder(left) || left === '';
       },
       codexInputBox,
-      { still: enterLooks, most: typedLooks.most },
+      { still: enterLooks, most: removedMost },
     );
     return { ok: false, error: empty === undefined ? 'not-sent' : 'not-taken' };
   }
@@ -556,14 +523,11 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = a
 
   /**
    * The terminal cursor may be in the middle of the draft. Never press a submit or cancel key.
-   * @param {'codex' | 'agy'} agent
    * @param {import('./agent-terminal.js').Terminal} terminal
    * @param {string} box
    */
-  async function eraseInput(agent, terminal, box) {
-    if (agent === 'codex') return terminal.keys(...lineEraseKeys(box, 'ctrl+u'), ...lineEraseKeys(box, 'ctrl+k'));
-    const length = [...box].length;
-    return (await erase(terminal, length)) && erase(terminal, length, 'delete');
+  async function eraseInput(terminal, box) {
+    return terminal.keys(...lineEraseKeys(box, 'ctrl+u'), ...lineEraseKeys(box, 'ctrl+k'));
   }
 
   /**
@@ -574,21 +538,20 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = a
    */
   async function clearTerminalInput(place) {
     const terminal = terminalOf(place);
-    const read = () => place.agent === 'codex' ? focusCodexScreen(place) : terminal.read();
     for (let pass = 0; pass < clearTries; pass++) {
-      const draft = editableInput(place, await read());
+      const draft = editableInput(place, await focusCodexScreen(place));
       if (!draft.ok) return draft;
       if (draft.box === '') return { ok: true, cleared: pass > 0 };
       await delay(stepMs);
-      const check = editableInput(place, await read());
+      const check = editableInput(place, await focusCodexScreen(place));
       if (!check.ok) return check;
       if (check.box !== draft.box) return { ok: false, error: 'input-changed' };
-      if (!(await eraseInput(place.agent, terminal, draft.box))) return { ok: false, error: 'send-failed' };
-      const scrolled = place.agent === 'codex' && / {2,}[↑↓]$/m.test(draft.box);
+      if (!(await eraseInput(terminal, draft.box))) return { ok: false, error: 'send-failed' };
+      const scrolled = / {2,}[↑↓]$/m.test(draft.box);
       const empty = await settleWhileChanging(terminal, (now) => {
         const left = editableInput(place, now);
         return left.ok && left.box === '';
-      }, (now) => boxOf(place.agent, now), { still: scrolled ? 4 : enterLooks, most: 40 });
+      }, codexInputBox, { still: scrolled ? 4 : enterLooks, most: 40 });
       if (empty !== undefined) return { ok: true, cleared: true };
       if (!scrolled) break;
     }
@@ -596,116 +559,29 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = a
   }
 
   /**
-   * Which key submits agy's prompt box: Enter when idle; while agy works, Enter follows agy's `queuedMessages` setting
-   * ("queue" by default) and alt+m does the opposite — sending immediately in queue mode, or queueing in
-   * send-immediately mode.
-   * @param {Place} place
-   * @param {'queued' | 'now'} when
-   * @returns {Promise<'enter' | 'alt+m'>}
-   */
-  async function agySubmitKey(place, when) {
-    if (place.status !== 'busy') return 'enter';
-    const mode = await agyQueuedMode().catch(() => /** @type {const} */ ('queue'));
-    return (mode === 'send-immediately') === (when === 'now') ? 'enter' : 'alt+m';
-  }
-
-  /**
-   * A prompt into agy's box, then Enter (or alt+m for agy's opposite queued-messages mode) — while agy works, Enter
-   * queues by default and alt+m sends immediately into the active turn. Not while agy asks something in the box's
-   * place: the keys would answer it.
-   * @param {Place} place
-   * @param {string} input
-   * @param {'enter' | 'alt+m'} key
-   * @returns {Promise<SendOutcome>}
-   */
-  async function sendToAgy(place, input, key = 'enter') {
-    const terminal = terminalOf(place);
-    await withAgyBtwClosed(terminal);
-    // a screen agy is drawing anew shows no box for a moment
-    const screen = await settleOn(terminal, (now) => agyInputBox(now) !== undefined);
-    if (screen === undefined) {
-      // what stood in the box's place, for the server's log: a dialog of agy's, or a screen the viewer reads amiss
-      const seen = await terminal.read();
-      console.warn(`agy's box not found in pane ${place.pane}; its screen ends with:\n${(seen ?? '').split('\n').slice(-12).join('\n')}`);
-      return { ok: false, error: 'asking' };
-    }
-    const typed = await typeIn(place, input, 'required');
-    return typed.ok ? enterUntilTaken(place, input, key) : typed;
-  }
-
-  /**
-   * Messages waiting in agy's queue flushed immediately into its active turn: alt+m on an empty box sends all queued
-   * messages in order (`⎿  Sending to agent...`). Nothing queued — nothing to send.
-   * @param {Place} place
-   * @returns {Promise<SendOutcome>}
-   */
-  async function sendQueuedToAgyNow(place) {
-    const terminal = terminalOf(place);
-    const screen = await terminal.read();
-    if (screen === undefined || agyInputBox(screen) === undefined) return { ok: false, error: 'asking' };
-    if (agyQueued(screen).length === 0) return { ok: false, error: 'empty' };
-    for (let tries = 0; tries < enterTries; tries++) {
-      const sent = await press(place, [['send-keys', 'alt+m']]);
-      if (!sent.ok) return sent;
-      const flushed = await settleOn(terminal, (now) => agyQueued(now).length === 0, enterLooks);
-      if (flushed !== undefined) return sent;
-    }
-    return { ok: false, error: 'not-sent' };
-  }
-
-  /**
-   * Submit key for the prompt in the box — Claude Code's, agy's — again while the box holds it: an Enter right after a
-   * long paste Claude Code may take for none. The box letting the prompt go — sent, or queued — is the prompt sent;
-   * still holding it after a few, it is not, and the page is told: the terminal has it.
-   * @param {Place} place
-   * @param {string} input
-   * @param {'enter' | 'alt+m'} [key]
-   * @returns {Promise<SendOutcome>}
-   */
-  async function enterUntilTaken(place, input, key = 'enter') {
-    const terminal = terminalOf(place);
-    for (let tries = 0; tries < enterTries; tries++) {
-      const sent = await press(place, [['send-keys', key]]);
-      if (!sent.ok) return sent;
-      const letGo = await settleOn(terminal, (screen) => !holdsTyped(boxOf(place.agent, screen), input), enterLooks);
-      if (letGo !== undefined) return sent;
-    }
-    return { ok: false, error: 'not-sent' };
-  }
-
-  /**
    * The session's terminal: what its screen shows, keys and text typed into it.
-   * @param {{ pane: string, agent: 'codex' | 'agy', column?: 'side' }} place — its pane, whose terminal it is, and in Codex's the column read
+   * @param {{ pane: string, column?: 'side' }} place — its pane, and the column read: a side conversation is drawn right of
+   *   its thread, and each reads its own
    * @returns {import('./agent-terminal.js').PaneTerminal & import('./agent-terminal.js').Terminal}
    */
-  function terminalOf({ pane, agent, column }) {
+  function terminalOf({ pane, column }) {
     const terminal = paneTerminal(herdr, pane);
     return {
       ...terminal,
-      read: async () => {
-        // agy's screen read as its last lines, as herdr reads them to tell agents apart: with its pane scrolled up in
-        // herdr what is in view leaves its box out
-        const screen = agent === 'agy' ? await terminal.lastLines() : await terminal.styled();
-        if (screen === undefined) return undefined;
-        if (agent !== 'codex') return withoutStyles(screen);
-        // Codex's side conversation is drawn right of its thread: each reads its own column
-        const columns = codexColumns(withoutStyles(screen));
-        return column === 'side' ? columns.side : columns.main;
-      },
-      text: terminal.type,
+      read: async () => (await columnsOf(pane))?.[column ?? 'main'],
+      // a text of several lines is pasted, for its line breaks to arrive as text together
+      text: (text) => (text.includes('\n') ? terminal.paste(text) : terminal.type(text)),
     };
   }
 
   /**
-   * What a Codex session's screen shows, an agy conversation's; a question Codex keeps in its queue is opened with
-   * Shift+Left.
+   * What a Codex session's screen shows; a question Codex keeps in its queue is opened with Shift+Left.
    * @param {Place} place
    * @param {string | undefined} screen
    * @returns {Look}
    */
   function lookOf(place, screen) {
     if (screen === undefined) return { status: place.status, dialog: undefined, queued: [] };
-    if (place.agent === 'agy') return { status: place.status, dialog: agyDialog(screen), queued: agyQueued(screen) };
     const look = { status: codexStatus(place, screen), dialog: codexDialog(screen), queued: codexQueued(screen) };
     if (!showsQueuedQuestion(screen)) return look;
     return {
@@ -716,27 +592,6 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = a
         return lookOf(place, (await settleOn(terminal, (after) => codexDialog(after) !== undefined, enterLooks)) ?? (await terminal.read()) ?? screen);
       },
     };
-  }
-
-  /**
-   * What waits in agy's queue taken back out of its terminal: ↑ on an empty box puts every queued message into it, a line
-   * each. Nothing queued, or a draft in the box: nothing is pressed — ↑ would bring back an old prompt, or move in the
-   * draft.
-   * @param {Place} place
-   * @param {readonly string[]} sent
-   * @returns {Promise<TakeBackOutcome>}
-   */
-  async function takeBackAgyQueue(place, sent) {
-    const terminal = terminalOf(place);
-    const screen = await terminal.read();
-    const box = screen === undefined ? undefined : agyInputBox(screen);
-    if (screen === undefined || box === undefined) return { ok: false, error: 'asking' };
-    if (box !== '') return { ok: false, error: 'box-not-empty' };
-    if (agyQueued(screen).length === 0) return { ok: false, error: 'empty' };
-    const pressed = await press(place, [['send-keys', 'up']]);
-    if (!pressed.ok) return pressed;
-    const back = await settleOn(terminal, (now) => (agyInputBox(now) ?? '') !== '');
-    return takeQueueOut(terminal, agyInputBox, { shown: back === undefined ? undefined : agyInputBox(back), sent });
   }
 
   /**
@@ -761,63 +616,55 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = a
   }
 
   /**
-   * agy rewound, or Codex: agy with the files changed since, Codex its conversation alone, not from a sub-agent's thread.
+   * Codex rewound: its conversation alone — its files stay as they are — and not from a sub-agent's thread.
    * @param {Place} place
    * @param {RewindRequest} request
    * @returns {Promise<RewindReply>}
    */
   async function rewindIn(place, request) {
     // a side conversation keeps no earlier prompts to go back to: Codex rewinds the thread alone
-    if (request.action !== (place.agent === 'agy' ? 'both' : 'conversation') || place.column === 'side') return { ok: false, error: 'option-not-found' };
+    if (request.action !== 'conversation' || place.column === 'side') return { ok: false, error: 'option-not-found' };
     if (place.status === 'busy') return { ok: false, error: 'busy' };
-    const terminal = terminalOf(place);
-    const to = { stepsUp: request.stepsUp, prompt: request.prompt };
-    if (place.agent === 'agy') return driveAgyRewind(terminal, to);
     if (!(await focusColumn(place))) return { ok: false, error: 'busy' };
+    const terminal = terminalOf(place);
     const screen = await terminal.read();
     if (screen !== undefined && showsSubagent(screen)) return { ok: false, error: 'subagent' };
-    return driveCodexRewind(terminal, to);
+    return driveCodexRewind(terminal, { stepsUp: request.stepsUp, prompt: request.prompt });
   }
 
   /**
-   * A Codex session in its pane, an agy conversation.
+   * A Codex session in its pane.
    * @param {string} sessionId
    * @param {Place} place
    * @returns {PaneSession}
    */
   function sessionOf(sessionId, place) {
     const terminal = terminalOf(place);
-    const codex = place.agent === 'codex';
     return {
       pane: place.pane,
       look: async () => lookOf(place, await terminal.read()),
-      send: async (input) => (codex ? sendToCodex(sessionId, place, input, place.status === 'busy' ? 'tab' : 'enter') : sendToAgy(place, input, await agySubmitKey(place, 'queued'))),
-      async sendNow(input) {
-        if (input === '') return codex ? sendQueuedToCodexNow(place) : sendQueuedToAgyNow(place);
-        return codex ? sendToCodex(sessionId, place, input, 'enter') : sendToAgy(place, input, await agySubmitKey(place, 'now'));
-      },
-      takeBackQueue: ({ sent, offered }) => (codex ? takeBackCodexQueue(place, offered, sent) : takeBackAgyQueue(place, sent)),
+      // while Codex works Tab queues a prompt: its Enter would put it into the turn under way
+      send: (input) => sendToCodex(sessionId, place, input, place.status === 'busy' ? 'tab' : 'enter'),
+      sendNow: (input) => (input === '' ? sendQueuedToCodexNow(place) : sendToCodex(sessionId, place, input, 'enter')),
+      takeBackQueue: ({ sent, offered }) => takeBackCodexQueue(place, offered, sent),
       clearInput() {
         interruptedPastes.delete(sessionId);
         return clearTerminalInput(place);
       },
       async btw(question) {
-        if (!codex) return driveAgyBtw({ ...terminal, text: terminal.paste }, question);
         // Codex answers it in a side conversation of its own (codex-btw.js) — one at a time, none in another
         if (place.column === 'side' || (await columnsOf(place.pane))?.side !== undefined) return { ok: false, error: 'side-open' };
         if (!(await focusColumn(place))) return { ok: false, error: 'screen-unreadable' };
         return driveCodexBtw(terminal, { question, beside: () => codexSideOf(sessionId) });
       },
-      ...(codex ? {} : { resumeBtw: (/** @type {string} */ question) => readAgyBtw(terminal, question) }),
       async answer({ steps, shown }) {
         // Codex's keys to the box of the thread — or the side conversation — that asks
-        if (codex && !(await focusColumn(place))) return { ok: false, error: 'no-dialog' };
-        const typing = { ...terminal, text: (/** @type {string} */ text) => (textCommand(place.agent, text) === 'paste-text' ? terminal.paste(text) : terminal.type(text)) };
-        return answerWhileShown(terminal, codex ? codexDialog : agyDialog, shown, () => typeAnswer(typing, steps));
+        if (!(await focusColumn(place))) return { ok: false, error: 'no-dialog' };
+        return answerWhileShown(terminal, codexDialog, shown, () => typeAnswer(terminal, steps));
       },
       ...(place.column === 'side' ? { archiveSide: () => archiveSide(place) } : {}),
       async interrupt() {
-        if (codex && !(await focusColumn(place))) return { ok: false, error: 'send-failed' };
+        if (!(await focusColumn(place))) return { ok: false, error: 'send-failed' };
         return stopByEsc(terminal);
       },
       rewind: (request) => rewindIn(place, request),
@@ -825,18 +672,16 @@ export function createComposer({ readRecords, herdr, codexPlace, codexSideOf = a
   }
 
   /**
-   * Where Codex runs a session, or agy: in a herdr pane, busy while herdr sees its agent at work; open outside herdr.
+   * Where Codex runs a session: in a herdr pane, busy while herdr sees its agent at work; or open outside herdr.
    * @param {string} sessionId
    * @param {boolean} herdrAnswers
    * @returns {Promise<Found | undefined>}
    */
-  async function findOther(sessionId, herdrAnswers) {
-    const inAgy = await agyPlace(sessionId);
-    const place = inAgy.found === 'none' ? await codexPlace(sessionId) : inAgy;
+  async function findCodex(sessionId, herdrAnswers) {
+    const place = await codexPlace(sessionId);
     if (place.found === 'none') return undefined;
     if (place.found !== 'pane') return { kind: herdrAnswers ? 'outside-herdr' : 'no-herdr', status: 'idle' };
-    const agent = place === inAgy ? 'agy' : 'codex';
-    return { kind: 'live', session: sessionOf(sessionId, { pane: place.pane, agent, status: place.working ? 'busy' : 'idle', ...(place.column === undefined ? {} : { column: place.column }) }) };
+    return { kind: 'live', session: sessionOf(sessionId, { pane: place.pane, status: place.working ? 'busy' : 'idle', ...(place.column === undefined ? {} : { column: place.column }) }) };
   }
 
   return {
@@ -981,50 +826,19 @@ function presenceIn(reply) {
 }
 
 /**
- * Whether the prompt box shows the text typed into it: its end, or the mark Claude Code — or Codex — puts for a paste.
- * No box on the screen — a menu or a dialog is open — there is nothing to wait for.
- * @param {string | undefined} box
- * @param {string} text
- */
-function showsTyped(box, text) {
-  return box === undefined || /\[Pasted (text|Content)/.test(box) || squash(box).includes(squash(text).slice(-24));
-}
-
-/**
- * Use a terminal paste for Codex multiline prompts so the embedded newlines arrive as text together.
- * agy needs a paste even for single lines. Without a socket herdr falls back to typing (herdr.js).
- * @param {'codex' | 'agy'} agent
- * @param {string} text
- * @returns {'send-text' | 'paste-text'}
- */
-function textCommand(agent, text) {
-  switch (agent) {
-    case 'codex':
-      return text.includes('\n') ? 'paste-text' : 'send-text';
-    case 'agy':
-      return 'paste-text';
-    default:
-      throw new Error(`No such agent in a pane: ${JSON.stringify(agent)}`);
-  }
-}
-
-/**
  * @param {Place} place
  * @param {string | undefined} screen
  * @returns {{ ok: true, box: string } | { ok: false, error: 'asking' | 'subagent' | 'side' }}
  */
 function editableInput(place, screen) {
   if (screen === undefined) return { ok: false, error: 'asking' };
-  if (dialogOf(place.agent, screen) !== undefined) return { ok: false, error: 'asking' };
-  if (place.agent === 'agy' && hasAgyBtwPanel(screen)) return { ok: false, error: 'asking' };
-  if (place.agent === 'codex') {
-    if (showsQueuedQuestion(screen)) return { ok: false, error: 'asking' };
-    if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
-    if (place.column !== 'side' && showsSideConversation(screen)) return { ok: false, error: 'side' };
-  }
-  const box = boxOf(place.agent, screen);
+  if (codexDialog(screen) !== undefined) return { ok: false, error: 'asking' };
+  if (showsQueuedQuestion(screen)) return { ok: false, error: 'asking' };
+  if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
+  if (place.column !== 'side' && showsSideConversation(screen)) return { ok: false, error: 'side' };
+  const box = codexInputBox(screen);
   if (box === undefined) return { ok: false, error: 'asking' };
-  return { ok: true, box: place.agent === 'codex' && isCodexPlaceholder(box) ? '' : box };
+  return { ok: true, box: isCodexPlaceholder(box) ? '' : box };
 }
 
 /**
@@ -1036,40 +850,6 @@ function lineEraseKeys(box, key) {
   const lines = box.split('\n');
   const strokes = lines.length - 1 + lines.filter((line) => line.length > 0).length;
   return Array.from({ length: strokes }, () => key);
-}
-
-/**
- * What the agent asks in its terminal, as its screen shows it.
- * @param {'codex' | 'agy'} agent
- * @param {string} screen
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
- */
-function dialogOf(agent, screen) {
-  switch (agent) {
-    case 'codex':
-      return codexDialog(screen);
-    case 'agy':
-      return agyDialog(screen);
-    default:
-      throw new Error(`No such agent in a pane: ${JSON.stringify(agent)}`);
-  }
-}
-
-/**
- * The text in the agent's prompt box, as its screen shows it; none while something takes the box's place.
- * @param {'codex' | 'agy'} agent
- * @param {string} screen
- * @returns {string | undefined}
- */
-function boxOf(agent, screen) {
-  switch (agent) {
-    case 'codex':
-      return codexInputBox(screen);
-    case 'agy':
-      return agyInputBox(screen);
-    default:
-      throw new Error(`No such agent in a pane: ${JSON.stringify(agent)}`);
-  }
 }
 
 /**

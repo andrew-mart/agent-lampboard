@@ -6,11 +6,10 @@
 // before Enter, once the cursor stands still. On any surprise the panel is closed and nothing is rewound.
 import { settleOn, squash, stepMs } from './agent-terminal.js';
 import { agyInputBox, rewindRows } from './agy-screen.js';
+import { erase } from './prompt-box.js';
 
 /** How far from the counted row to look for the message: the panel may list a message or two the count did not. */
 const searchSteps = [0, 1, -1, 2, -2, 3, -3];
-/** Backspaces sent at once, erasing agy's box. */
-const eraseChunk = 100;
 /** Looks at the panel for its cursor to stand still. */
 const stillLooks = 20;
 
@@ -112,14 +111,6 @@ async function closePanel(terminal) {
     await terminal.keys('esc');
     await terminal.wait(stepMs);
   }
-}
-
-/**
- * @param {import('./agent-terminal.js').Terminal} terminal
- * @param {number} count — the characters to erase
- */
-async function erase(terminal, count) {
-  for (let left = count; left > 0; left -= eraseChunk) await terminal.keys(...repeat('backspace', Math.min(eraseChunk, left)));
 }
 
 /**

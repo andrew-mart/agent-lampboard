@@ -52,7 +52,7 @@ export async function driveCodexBtw(terminal, { question, beside }) {
     else await terminal.wait(answerStepMs);
   }
   // back to the main thread, answered or not, with the key Codex names for it — its Ctrl+/ does not come through a
-  // terminal on Windows: there the terminal stays, and the page says so (composer.js)
+  // terminal on Windows: there the terminal stays, and the page says so (codex-terminal.js)
   const key = switchKeyOf((await terminal.read()) ?? '');
   if (key !== undefined) {
     await terminal.keys(key);
