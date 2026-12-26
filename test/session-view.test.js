@@ -304,6 +304,23 @@ test('mountSession_Should_OpenWithLatestEntriesFirst_ThenEarlierOnes_MarkedWhere
   );
 });
 
+test('Prompts of earlier entries that the viewer did not tell are not told to be none', async (t) => {
+  serve(t, { '/api/prompts': async () => Promise.reject(new TypeError('Failed to fetch')) });
+  const { feeds, earlierPrompts } = await mounted(t, undefined);
+
+  // the latest entries first, then the rest of the tail
+  for (const at of [0, 1]) {
+    feeds[at]?.emit('open');
+    feeds[at]?.emit('earlier', { count: 2 });
+    feeds[at]?.emit('entries', [prompt('u53', 'Latest question')]);
+    feeds[at]?.emit('ready');
+  }
+  await settled();
+
+  assert.equal(feeds.length, 2);
+  assert.deepEqual(earlierPrompts, []);
+});
+
 // A long session's feed opens without its earlier entries, counted: the prompts among them are asked of the viewer —
 // as many entries as it counted — for the outline to list them all; the answer for a count the feed has since gone
 // past, the rest of its tail in, is dropped

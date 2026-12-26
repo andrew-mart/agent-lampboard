@@ -1,12 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement });
 // jsdom draws no modal dialogs: opened is enough here
 window.HTMLDialogElement.prototype.showModal ??= function showModal() {
   this.open = true;
+};
+window.HTMLDialogElement.prototype.close ??= function close() {
+  this.open = false;
 };
 const { createRewindDialog } = await import('../public/view/rewind-dialog.js');
 
@@ -42,4 +46,28 @@ test('rewindDialog_Should_OfferAgyItsConversationWithItsFiles', () => {
     { offered: offered(), note: own?.querySelector('.rewind-note')?.textContent },
     { offered: ['both'], note: 'agy rewinds the conversation and undoes the file edits made since, together.' },
   );
+});
+
+test('The rewind chosen is told to the viewer with its session and message; the dialog stays, saying so, when it does not answer', async () => {
+  const viewer = createViewerByHand();
+  /** @type {unknown[]} */
+  const done = [];
+  const dialog = createRewindDialog({ onDone: (reply) => done.push(reply.prompt) });
+  const own = [...window.document.querySelectorAll('.rewind-dialog')].at(-1);
+  dialog.open('s1', prompt, 'claude');
+  const choose = () => {
+    const button = own?.querySelector('[data-action="conversation"]');
+    assert.ok(button instanceof window.HTMLButtonElement);
+    button.click();
+    return viewer.next('POST /api/rewind');
+  };
+
+  const { body, fail } = choose();
+  await fail();
+  const unanswered = [own?.querySelector('.rewind-status')?.textContent, own?.hasAttribute('open'), [...done]];
+  await choose().answer({ ok: true, prompt: 'Redraw the old map' });
+
+  assert.deepEqual(body, { session: 's1', prompt: 'codex-1', action: 'conversation' });
+  assert.deepEqual(unanswered, ['The viewer server did not answer.', true, []]);
+  assert.deepEqual([own?.hasAttribute('open'), done], [false, ['Redraw the old map']]);
 });
