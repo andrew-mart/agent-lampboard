@@ -122,27 +122,29 @@ const takesOwnWords = (option) => option.label.startsWith('Type something');
 /**
  * The answers of a question of several, and the ways on from it. A digit ticks an answer, and ← and → go to the questions
  * beside it, only while the cursor is on an answer: one's own words, on the last line with a box, take them for letters, and
- * the row under the answers takes neither. The arrows go to an answer from there, and Space ticks it. One's own words tick
- * their line as they are typed; ↑ goes off it then, for the next digit not to be one of them.
+ * what is under them takes neither. The arrows go to an answer from there, and Space ticks it. One's own words tick their
+ * line as they are typed; ↑ goes off it then, for the next digit not to be one of them.
  * @param {readonly Answer[]} options
  * @param {RowGoingOn | undefined} goesOn
  * @param {boolean} isTabbed — it is one of several questions
  * @returns {Pick<TerminalDialog, 'options' | 'ways'>}
  */
 function tickedAnswers(options, goesOn, isTabbed) {
+  /** The row an answer is on: the one that goes on may be over it. @param {number} at — its place among the answers */
+  const rowOf = (at) => (goesOn !== undefined && at >= goesOn.at ? at + 1 : at);
   const current = options.findIndex((option) => option.current);
   const ownWords = options.findLastIndex((option) => option.checked !== undefined);
   // on none of the answers, the cursor is on the row that goes on
-  const cursor = current === -1 ? goesOn?.at ?? 0 : current;
-  const isOnAnswer = goesOn === undefined || (current !== -1 && current !== ownWords);
+  const cursor = current === -1 ? goesOn?.at ?? 0 : rowOf(current);
+  const isOnAnswer = current !== -1 && current < ownWords;
   /** @type {TerminalWay | undefined} */
   const onward = goesOn && { label: goesOn.label, leaves: false, steps: [...arrows(cursor, goesOn.at), 'enter'] };
 
   /** @param {Answer} option @param {number} at @returns {Steps} */
   const stepsOf = (option, at) => {
-    const there = arrows(cursor, at);
+    const there = arrows(cursor, rowOf(at));
     if (takesOwnWords(option)) return [...there, 'words', 'up'];
-    const digit = isOnAnswer || option.checked === undefined ? digitOf(option) : undefined;
+    const digit = isOnAnswer ? digitOf(option) : undefined;
     if (digit !== undefined) return [digit];
     return [...there, option.checked === undefined ? 'enter' : 'space'];
   };

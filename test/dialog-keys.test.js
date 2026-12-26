@@ -72,6 +72,12 @@ const edge = '▔'.repeat(60);
 /** Claude Code's question of several answers, as 2.1.358 draws it: these rows, the last of them the one that goes on. @param {string} header @param {readonly string[]} rows */
 const sizes = (header, rows) => [rule, `  ${header}`, '', '  Which sizes?', ...rows, '', '  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel'];
 
+/** A question of several answers as 2.1.296 draws it, one more choice apart from them, its cursor on this row. @param {{ cursor: string }} at */
+const bedsAndChat = ({ cursor }) => {
+  const rows = ['1. [ ] The sunny one', '2. [ ] The shady one', '3. [ ] Type something', '   Next', rule, '4. Chat about this'];
+  return [rule, '←  ☐ Beds  ☐ When  ✔ Submit  →', '', 'Which beds need water?', '', ...rows.map((row) => (row === rule ? row : `${row.endsWith(cursor) ? '❯' : ' '} ${row}`)), '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'];
+};
+
 /** How far the arrows took a cursor. @param {readonly string[]} sent @param {string} ahead @param {string} back */
 const moved = (sent, ahead, back) => sent.filter((key) => key === ahead).length - sent.filter((key) => key === back).length;
 
@@ -142,6 +148,19 @@ const questions = [
     agent: 'claude',
     screen: sizes('Ask  Colour ✔   Sizes   Submit', ['    1. [ ] Small', '    2. [ ] Large', '    3. [ ] Type something else', '  ❯    Next']),
     keys: { '☐ Small': 'up up up space', '☐ Large': 'up up space', Add: 'up "Purple" up', '← Previous': 'up up up left', 'Next →': 'enter', 'Cancel (Esc)': 'esc' },
+  },
+  // the row that goes on is one on the way to an answer under it, and digits do nothing there either
+  {
+    what: 'Claude Code: several answers and one apart from them, the cursor in one’s own words',
+    agent: 'claude',
+    screen: bedsAndChat({ cursor: 'Type something' }),
+    keys: { '☐ The sunny one': 'up up space', '☐ The shady one': 'up space', Add: '"Purple" up', 'Chat about this': 'down down enter', '← Previous': 'up up left', 'Next →': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: several answers and one apart from them, the cursor on that',
+    agent: 'claude',
+    screen: bedsAndChat({ cursor: 'Chat about this' }),
+    keys: { '☐ The sunny one': 'up up up up space', '☐ The shady one': 'up up up space', Add: 'up up "Purple" up', 'Chat about this': 'enter', '← Previous': 'up up up up left', 'Next →': 'up enter', 'Cancel (Esc)': 'esc' },
   },
   // with none ticked its Submit would go to a review with nothing in it
   {
