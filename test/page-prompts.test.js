@@ -76,6 +76,20 @@ test('A message waiting in the queue of the agent is sent at once or put back in
   assert.equal(page.box().text, 'Then commit');
 });
 
+test('A prompt set aside while those of its session are on their way stays set aside as they come', async (t) => {
+  const page = await openPage(t, knows);
+  const setAside = () => page.texts('.later-text');
+  page.viewer.hold('GET /api/later');
+  await page.open(checkout);
+
+  await page.type('Then commit');
+  await page.press('Set aside for later');
+  const pressed = setAside();
+  await page.viewer.release('GET /api/later');
+
+  assert.deepEqual([pressed, setAside()], [['Then commit'], ['Then commit']]);
+});
+
 test('Words typed and not sent are in the box again as their session is come back to', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.type('Run the');

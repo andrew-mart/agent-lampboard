@@ -24,9 +24,12 @@ export function createBookmarkStore(sessionId) {
     bookmarks = next;
     for (const listener of listeners) listener();
   };
+  /** The changes made: a reply asked for before the latest one — the list, an earlier change's — would take it away. */
+  let changes = 0;
   const load = async () => {
+    const asked = changes;
     const response = await fetch(`/api/bookmarks?session=${sessionId}`).catch(() => undefined);
-    if (response?.ok) show(parseBookmarks(await response.json()));
+    if (response?.ok && asked === changes) show(parseBookmarks(await response.json()));
   };
   const reload = () => void load();
   window.addEventListener('focus', reload);
@@ -37,8 +40,13 @@ export function createBookmarkStore(sessionId) {
     toggle(bookmark) {
       /** @type {BookmarkChange} */
       const change = this.has(bookmark.id) ? { action: 'remove', id: bookmark.id } : { action: 'add', bookmark };
+      const made = ++changes;
       show(changeBookmarks(bookmarks, change));
-      void sendChange(sessionId, change).then((saved) => (saved === undefined ? load() : show(saved)));
+      void sendChange(sessionId, change).then((saved) => {
+        if (made !== changes) return;
+        if (saved === undefined) void load();
+        else show(saved);
+      });
     },
     onChange(listener) {
       listeners.add(listener);

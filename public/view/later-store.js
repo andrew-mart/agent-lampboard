@@ -21,14 +21,22 @@ export function createLaterStore(sessionId, onChange) {
     prompts = next;
     onChange(next);
   };
+  /** The changes made: a reply asked for before the latest one — the list, an earlier change's — would take it away. */
+  let changes = 0;
   const load = async () => {
+    const asked = changes;
     const response = await fetch(`/api/later?session=${sessionId}`).catch(() => undefined);
-    if (response?.ok) show(parseLaterPrompts(await response.json()));
+    if (response?.ok && asked === changes) show(parseLaterPrompts(await response.json()));
   };
   /** @param {LaterChange} change */
   const change = (change) => {
+    const made = ++changes;
     show(changeLaterPrompts(prompts, change));
-    void sendChange(sessionId, change).then((saved) => (saved === undefined ? load() : show(saved)));
+    void sendChange(sessionId, change).then((saved) => {
+      if (made !== changes) return;
+      if (saved === undefined) void load();
+      else show(saved);
+    });
   };
   const reload = () => void load();
   window.addEventListener('focus', reload);

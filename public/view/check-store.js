@@ -24,9 +24,12 @@ export function createCheckStore(sessionId) {
     checks = next;
     for (const listener of listeners) listener();
   };
+  /** The changes made: a reply asked for before the latest one — the list, an earlier change's — would take it away. */
+  let changes = 0;
   const load = async () => {
+    const asked = changes;
     const response = await fetch(`/api/checks?session=${sessionId}`).catch(() => undefined);
-    if (response?.ok) show(parseChecks(await response.json()));
+    if (response?.ok && asked === changes) show(parseChecks(await response.json()));
   };
   const reload = () => void load();
   window.addEventListener('focus', reload);
@@ -36,8 +39,13 @@ export function createCheckStore(sessionId) {
     toggle(id) {
       /** @type {CheckChange} */
       const change = checks.includes(id) ? { action: 'uncheck', id } : { action: 'check', id };
+      const made = ++changes;
       show(changeChecks(checks, change));
-      void sendChange(sessionId, change).then((saved) => (saved === undefined ? load() : show(saved)));
+      void sendChange(sessionId, change).then((saved) => {
+        if (made !== changes) return;
+        if (saved === undefined) void load();
+        else show(saved);
+      });
     },
     onChange(listener) {
       listeners.add(listener);

@@ -50,6 +50,19 @@ test('The outline lists the prompts of a session and what is flagged in it', asy
   assert.deepEqual([before, kept, flagged()], [[], ['Why is it flaky?'], []]);
 });
 
+test('A message flagged while the flags of its session are on their way stays flagged as they come', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+  const flagged = () => page.texts('.outline-item.bookmark');
+  page.viewer.hold('GET /api/bookmarks');
+  await page.open(checkout);
+
+  await page.press('Bookmark this message', { in: '.msg.user' });
+  const pressed = flagged();
+  await page.viewer.release('GET /api/bookmarks');
+
+  assert.deepEqual([pressed, flagged()], [['Why is it flaky?'], ['Why is it flaky?']]);
+});
+
 test('The outline marks the prompt being read', async (t) => {
   const page = await openPage(t, { sessions: [questions] }, { at: `#/${questions.id}` });
 
