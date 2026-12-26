@@ -8,8 +8,15 @@ import { lucideIcon, putAllLucideIcons } from './lucide.js';
 import { underButton } from './placing.js';
 
 /**
+ * What the page knows of the icons to pick from.
+ * @typedef {object} Icons
+ * @property {() => readonly string[]} recent — those put on tabs and workspaces last, the latest first
+ * @property {() => Promise<Readonly<Record<string, readonly string[]>>>} lucideTags — the words each of Lucide's is found by
+ */
+
+/**
  * Lucide's icons, to pick from beside the emoji: the words each of them is found by.
- * @typedef {{ tags: () => Promise<Readonly<Record<string, readonly string[]>>> }} Lucide
+ * @typedef {{ tags: Icons['lucideTags'] }} Lucide
  */
 
 /** How tall the icon picker grows with all it holds: placed where there is room for it. */

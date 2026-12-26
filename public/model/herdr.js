@@ -366,12 +366,11 @@ export function sessionsByActivity(workspaces, search, seen, order) {
 /**
  * Where the page goes once a tab moved to another workspace: on one of its terminals, on to it under the new id herdr
  * gave it; none — it stays — on a session's feed, which follows its session, or on anything else.
- * @param {string} hash — location.hash
+ * @param {Opened | undefined} opened
  * @param {readonly import('./herdr-commands.js').PaneMoved[]} panes — the tab's
  * @returns {string | undefined}
  */
-export function addressAfterMove(hash, panes) {
-  const opened = openedAt(hash);
+export function addressAfterMove(opened, panes) {
   const moved = opened?.kind === 'pane' ? panes.find(({ from }) => from === opened.id) : undefined;
   return moved === undefined ? undefined : `#/pane/${moved.to}`;
 }

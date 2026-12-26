@@ -1,5 +1,6 @@
 // @ts-check
 // The tabs of the workspace of what the page shows, above it, to switch between; the open one to name, to close, and more.
+import { systemFolder } from '../model/folders.js';
 import { agentPaneOf, idPrefixOf, placeAmongAll, placeOf, splitIdPrefix, tabName, tabTarget, withIdPrefix, workspaceName } from '../model/herdr.js';
 import { groupLamp } from '../model/lamps.js';
 import { iconsAtHand } from '../model/recent-icons.js';
@@ -20,17 +21,13 @@ import { createWorkClock } from './work-clock.js';
 import { workspaceIconOf } from './workspace-icon.js';
 
 /**
- * @typedef {import('../model/herdr-commands.js').Done} TabChange
- * @typedef {{ keptLit: (pane: import('../model/herdr.js').HerdrPane) => boolean, keepLit: (pane: import('../model/herdr.js').HerdrPane) => void, rename: (tabId: string, label: string) => Promise<import('../model/herdr-commands.js').Done>, close: (tabId: string) => Promise<import('../model/herdr-commands.js').Done>, setLamps: (tabId: string, lamps: 'on' | 'off') => Promise<import('../model/herdr-commands.js').Done>, move: (tabId: string, place: number) => Promise<import('../model/herdr-commands.js').Done>, open: (target: string) => void, create: (besideTab: string, start: import('../model/herdr-commands.js').TabStart, label: string | undefined, folder: string | undefined) => Promise<import('../model/herdr-commands.js').NewTab>, duplicate: (tabId: string) => Promise<import('../model/herdr-commands.js').NewTab>, renameWorkspace: (workspaceId: string, label: string) => Promise<TabChange>, setWorkspaceIcon: (workspaceId: string, icon: string | undefined) => Promise<TabChange>, iconTags: () => Promise<Readonly<Record<string, readonly string[]>>>, corner: HTMLElement, recentIcons: () => readonly string[], moveToWorkspace: (tabId: string, workspaceId: string) => Promise<TabChange>, elementAt: (x: number, y: number) => Element | undefined, folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, separator: () => import('../model/folders.js').PathSeparator }} TabActions
- *   — keptLit: whether an agent is kept lit to come back to now; keepLit: it marked so, or its mark taken off
- *   (model/lamps.js); rename, close, setLamps, move, create and duplicate resolve once the page shows the change;
- *   setLamps: all the tab's lamps turned off, or on again; move: to a place between the tabs as they stand, 0 before the first; duplicate: a copy of the tab, the session in it forked;
- *   open goes to a page address; renameWorkspace, setWorkspaceIcon and iconTags: the workspace's icon picked from the
- *   bar's head; corner: what stands at the bar's right end, after the tabs — how busy the computer is; moveToWorkspace: a
- *   tab dragged off the bar onto another workspace's row in the sidebar goes there, resolved once the page shows it;
- *   elementAt: what the page shows at a point — where the drag is; create: folder — the one the new tab opens in, as
- *   typed; none: the open tab's; folders, foldersThere, foldersOnDisk and separator: the folders offered for it, as for
- *   a new workspace (createHerdrSidebar)
+ * @typedef {object} TabBarParts
+ * @property {import('../model/herdr-commands.js').CarryOut} carryOut — resolves once the page shows the change
+ * @property {(target: string) => void} open — goes to a page address
+ * @property {import('./folder-offers.js').Folders} folders
+ * @property {import('./icon-picker.js').Icons} icons
+ * @property {import('./herdr-lamps.js').KeptLamps} keptLamps
+ * @property {HTMLElement} corner — what stands at the bar's right end, after the tabs: how busy the computer is
  */
 
 /**
@@ -52,10 +49,10 @@ function tabContent(tab) {
  * stops what runs in it, so closing asks first; the page then stays in the
  * workspace, on the tab after the closed one, or before it when it was the last. "+" opens a tab beside the open one —
  * a terminal, or Claude Code — and the page goes to it.
- * @param {TabActions} actions
+ * @param {TabBarParts} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, open, create, duplicate, renameWorkspace, setWorkspaceIcon, iconTags, corner, recentIcons, moveToWorkspace, elementAt, folders, foldersThere, foldersOnDisk, separator }, overlays) {
+export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner }, overlays) {
   /** How long each tab has been at work: its robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   const element = h('nav', { className: 'herdr-tab-bar', attrs: { 'aria-label': 'herdr tabs', hidden: '' } });
@@ -145,9 +142,9 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     onStart: () => {
       busy = true;
     },
-    onDrop: (tabId, place) => void move(tabId, placeAmongAll(tabsDrawn.shown, tabsDrawn.all, place)).then(finish),
+    onDrop: (tab, place) => void carryOut('moveTab', { tab, place: placeAmongAll(tabsDrawn.shown, tabsDrawn.all, place) }).then(finish),
     onCancel: finish,
-    onto: ontoOtherWorkspace({ elementAt, layout: () => given?.layout, moveToWorkspace, done: finish }),
+    onto: ontoOtherWorkspace({ carryOut, open, given: () => given, done: finish }),
   });
 
   /**
@@ -165,8 +162,8 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
       busy = true;
       const subject = {
         label: workspace.label,
-        rename: (/** @type {string} */ label) => renameWorkspace(workspace.id, label),
-        icon: { atHand: iconsAtHand(recentIcons(), workspaceIcons), current: workspace.icon, setIcon: (/** @type {string | undefined} */ chosen) => setWorkspaceIcon(workspace.id, chosen), tags: iconTags },
+        rename: (/** @type {string} */ label) => carryOut('renameWorkspace', { workspace: workspace.id, label }),
+        icon: { atHand: iconsAtHand(icons.recent(), workspaceIcons), current: workspace.icon, setIcon: (/** @type {string | undefined} */ chosen) => carryOut('setWorkspaceIcon', { workspace: workspace.id, icon: chosen ?? null }), tags: icons.lucideTags },
       };
       openIconPalette({
         from: button,
@@ -190,7 +187,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     const name = h('span', { className: 'herdr-tab-item-name' });
     const button = h('button', { className: 'herdr-tab-item herdr-tab-keep', attrs: { type: 'button', role: 'menuitem' } }, [icon('later'), name, h('kbd', { className: 'herdr-tab-item-key', text: 'Ctrl+Q' })]);
     const show = () => {
-      const lit = keptLit(pane);
+      const lit = keptLamps.isLit(pane);
       button.title = lit ? 'Let its lamp go out: no need to come back' : 'Keep its lamp lit, to come back to later (Ctrl+Q)';
       button.setAttribute('aria-label', button.title);
       button.setAttribute('aria-pressed', String(lit));
@@ -198,7 +195,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     };
     show();
     button.addEventListener('click', () => {
-      keepLit(pane);
+      keptLamps.toggle(pane);
       show();
     });
     return button;
@@ -212,7 +209,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
    */
   const turnLamps = (button, tab) => {
     button.disabled = true;
-    void setLamps(tab.id, tab.lamps === 'off' ? 'on' : 'off').then((outcome) => {
+    void carryOut('setTabLamps', { tab: tab.id, lamps: tab.lamps === 'off' ? 'on' : 'off' }).then((outcome) => {
       button.disabled = false;
       if (!outcome.ok) tellFailed(button, 'Its lamps stayed as they were.');
     });
@@ -232,7 +229,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     const split = prefix === undefined ? { prefixed: false, name: named.name } : splitIdPrefix(named.name, prefix);
     box.value = split.name;
     const idToggle = prefix === undefined ? undefined : idPrefixToggle({ prefix, pressed: split.prefixed, className: 'herdr-tab-id-prefix' });
-    const picker = createIconPicker(named.icon, box, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
+    const picker = createIconPicker(named.icon, box, { icons: iconsAtHand(icons.recent(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
     const typed = () => labelWithIcon(picker.icon(), prefix !== undefined && idToggle?.on() === true ? withIdPrefix(prefix, box.value) : box.value);
     const before = typed();
     popup.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...(idToggle === undefined ? [] : [idToggle.element]), box]));
@@ -241,7 +238,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
       within: popup,
       send: () => {
         const label = typed();
-        return label === '' || label === before ? undefined : rename(tab.id, label);
+        return label === '' || label === before ? undefined : carryOut('renameTab', { tab: tab.id, label });
       },
       refused: 'herdr did not rename the tab.',
     }, overlays);
@@ -266,7 +263,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
       yes.disabled = true;
       // it tells when herdr did not: a press elsewhere leaves it open meanwhile
       overlays.open(asking, { closesOn: 'escape' });
-      void close(tab.id).then((outcome) => {
+      void carryOut('closeTab', { tab: tab.id }).then((outcome) => {
         if (outcome.ok) {
           const target = neighbour === undefined ? undefined : tabTarget(neighbour);
           finish();
@@ -297,7 +294,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     busy = true;
     button.disabled = true;
     waitInPopup();
-    void duplicate(tab.id).then((outcome) => {
+    void carryOut('duplicateTab', { tab: tab.id }).then((outcome) => {
       if (outcome.ok) {
         finish();
         open(outcome.target);
@@ -323,14 +320,14 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     openIconPalette({
       from: button,
       hue: String(workspaceHue(workspace.label)),
-      icons: iconsAtHand(recentIcons(), tabIcons),
+      icons: iconsAtHand(icons.recent(), tabIcons),
       lucide: undefined,
       onChoose: (chosen) => {
         const label = labelWithIcon(chosen, splitTabIcon(named).name);
         // nothing to name the tab by, or the name it has already: nothing to send
         if (label === '' || label === named) return finish();
         waitInPopup();
-        void rename(tab.id, label).then((outcome) => {
+        void carryOut('renameTab', { tab: tab.id, label }).then((outcome) => {
           if (outcome.ok) return finish();
           busy = false;
           tellFailed(button, 'herdr did not change the icon.');
@@ -350,9 +347,9 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
    * @returns {HTMLElement} — closed by who opened it, what is in it is kept
    */
   const openTabFolder = (from, shown, { onKept, onDropped, onEnter }) => {
-    const box = h('input', { className: 'herdr-tab-folder-box', attrs: { type: 'text', placeholder: folderExample(separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new tab' } });
+    const box = h('input', { className: 'herdr-tab-folder-box', attrs: { type: 'text', placeholder: folderExample(folders.separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new tab' } });
     box.value = shown;
-    const holder = h('div', { className: 'herdr-tab-folder' }, [box, offerFolders({ folders, foldersThere, foldersOnDisk, box, onChange: () => undefined })]);
+    const holder = h('div', { className: 'herdr-tab-folder' }, [box, offerFolders(folders, box, () => undefined)]);
     box.addEventListener('keydown', (event) => {
       // the keys typed in it are not the page's, but for Escape: it is the page that has this box closed (overlays.js)
       if (event.key !== 'Escape') event.stopPropagation();
@@ -375,7 +372,7 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
     busy = true;
     const message = h('span', { className: 'herdr-tab-new-failed', attrs: { hidden: '' } });
     const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
-    const picker = createIconPicker(undefined, name, { icons: iconsAtHand(recentIcons(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
+    const picker = createIconPicker(undefined, name, { icons: iconsAtHand(icons.recent(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
     // the folder it opens in, as typed: none — the open tab's, the box left as it opened or emptied
     /** @type {string | undefined} */
     let folder;
@@ -424,8 +421,10 @@ export function createTabBar({ keptLit, keepLit, rename, close, setLamps, move, 
       showForm({ isSending: true });
       const label = labelWithIcon(picker.icon(), name.value.replace(/\s+/g, ' '));
       const asked = folder;
-      void create(beside.id, start, label === '' ? undefined : label, asked).then((outcome) => {
+      const written = asked === undefined ? undefined : systemFolder(asked, folders.separator());
+      void carryOut('createTab', { tab: beside.id, start, label: label === '' ? undefined : label, folder: written }).then((outcome) => {
         if (outcome.ok) {
+          if (written !== undefined) folders.remember(written);
           leave();
           open(outcome.target);
           return;

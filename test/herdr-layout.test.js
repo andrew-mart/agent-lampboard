@@ -276,7 +276,7 @@ test('addressAfterMove_Should_FollowTerminalShown_And_LeaveOthersBe', () => {
   const panes = [{ from: 'w2:p1', to: 'w3:p4' }, { from: 'w2:p2', to: 'w3:p5' }];
 
   assert.deepEqual(
-    ['#/pane/w2:p2', '#/pane/w2:p9', `#/${session}`, ''].map((hash) => addressAfterMove(hash, panes)),
+    ['#/pane/w2:p2', '#/pane/w2:p9', `#/${session}`, ''].map((hash) => addressAfterMove(openedAt(hash), panes)),
     ['#/pane/w3:p5', undefined, undefined, undefined],
   );
 });

@@ -1,8 +1,11 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { barAboveSession, escapes, moved, narrowedShop, openOfHerdrs, page, paneOf, settled, shownIn, web, webNotesUnlit, webWithIcon, webWithIdOf, window } from '../test-support/herdr-views.js';
+import { barAboveSession, escapes, failed, moved, narrowedShop, openOfHerdrs, page, paneOf, settled, shownIn, web, webNotesUnlit, webWithIcon, webWithIdOf, window } from '../test-support/herdr-views.js';
 
 beforeEach(() => window.document.body.replaceChildren());
+
+/** herdr's reply to a new tab asked for in a folder that is not there. @param {{ folder?: string }} parts */
+const unlessInAFolder = ({ folder }) => (folder === undefined ? { ok: true, target: '#/pane/w2:p9' } : { ok: false, error: 'no-folder' });
 
 test('tabBar_Should_OfferSeparateGptStartOnlyWhenConfigured', async () => {
   const { bar, asked, click } = barAboveSession();
@@ -17,7 +20,7 @@ test('tabBar_Should_OfferSeparateGptStartOnlyWhenConfigured', async () => {
   gpt.click();
   await settled();
 
-  assert.deepEqual(asked, [['create', 'w2:t1', 'claude-gpt', undefined], ['open', '#/pane/w2:p9']]);
+  assert.deepEqual(asked, [['createTab', { tab: 'w2:t1', start: 'claude-gpt' }], ['open', '#/pane/w2:p9']]);
 });
 
 // Above the open session the tabs of its workspace by their names alone — one nobody named, which herdr numbers by its
@@ -53,7 +56,7 @@ test('tabBar_Should_NameOpenTab_InItsPopup_WithEnter_And_LeaveItWithEscape', asy
 
   assert.deepEqual(
     { naming, empty, asked, boxes: bar.element.querySelectorAll('input.herdr-tab-name').length, popup: shownIn(bar.element, '.herdr-tab-actions') },
-    { naming: { inPopup: true, tabShown: true, buttons: 0 }, empty: '', asked: [['rename', 'w2:t1', 'checkout']], boxes: 0, popup: false },
+    { naming: { inPopup: true, tabShown: true, buttons: 0 }, empty: '', asked: [['renameTab', { tab: 'w2:t1', label: 'checkout' }]], boxes: 0, popup: false },
   );
 });
 
@@ -90,8 +93,8 @@ test('tabBar_Should_PutSessionsIdAheadOfName_WhileItsButtonIsPressed', async () 
       noSession: plain.bar.element.querySelector('.herdr-tab-id-prefix') === null,
     },
     {
-      fresh: { opened: { box: '', id: '7d4e1b20', pressed: 'false' }, asked: [['rename', 'w2:t1', '7d4e1b20 release']] },
-      prefixed: { opened: { box: 'release', id: '7d4e1b20', pressed: 'true' }, asked: [['rename', 'w2:t1', 'release']] },
+      fresh: { opened: { box: '', id: '7d4e1b20', pressed: 'false' }, asked: [['renameTab', { tab: 'w2:t1', label: '7d4e1b20 release' }]] },
+      prefixed: { opened: { box: 'release', id: '7d4e1b20', pressed: 'true' }, asked: [['renameTab', { tab: 'w2:t1', label: 'release' }]] },
       noSession: true,
     },
   );
@@ -112,7 +115,7 @@ test('tabBar_Should_NameOpenTab_OnKey', async () => {
   box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
   await settled();
 
-  assert.deepEqual({ inPopup, named, boxes: bar.element.querySelectorAll('input.herdr-tab-name').length, asked }, { inPopup: true, named: 'notes', boxes: 0, asked: [['rename', 'w2:t3', 'docs']] });
+  assert.deepEqual({ inPopup, named, boxes: bar.element.querySelectorAll('input.herdr-tab-name').length, asked }, { inPopup: true, named: 'notes', boxes: 0, asked: [['renameTab', { tab: 'w2:t3', label: 'docs' }]] });
 });
 
 // Alt+T opens a new tab's form beside the open tab as "+" does — the page hands the key to the bar: Enter there starts
@@ -129,14 +132,14 @@ test('tabBar_Should_OpenNewTabForm_OnKey', async () => {
   bar.addTabBeside();
   const whileNaming = bar.element.querySelectorAll('input.herdr-tab-new-name').length;
 
-  assert.deepEqual({ asked, whileNaming }, { asked: [['create', 'w2:t3', 'claude', undefined], ['open', '#/pane/w2:p9']], whileNaming: 0 });
+  assert.deepEqual({ asked, whileNaming }, { asked: [['createTab', { tab: 'w2:t3', start: 'claude' }], ['open', '#/pane/w2:p9']], whileNaming: 0 });
 });
 
 // The open tab's buttons duplicate it too: herdr's copy of it opens — its session forked — and the page goes to it; a
 // copy herdr did not open is told beside the buttons, the page staying where it is
 test('tabBar_Should_DuplicateOpenTab_And_GoToItsCopy', async () => {
   const copied = barAboveSession('s3');
-  const refused = barAboveSession('s3', web, { copies: false });
+  const refused = barAboveSession('s3', web, { replies: { duplicateTab: failed } });
 
   for (const { click } of [copied, refused]) {
     click('.herdr-chip.selected');
@@ -146,7 +149,7 @@ test('tabBar_Should_DuplicateOpenTab_And_GoToItsCopy', async () => {
 
   assert.deepEqual(
     { copied: copied.asked, refused: refused.asked, told: refused.bar.element.querySelector('.herdr-tab-failed')?.textContent },
-    { copied: [['duplicate', 'w2:t3'], ['open', '#/pane/w2:p8']], refused: [['duplicate', 'w2:t3']], told: 'herdr did not open a copy.' },
+    { copied: [['duplicateTab', { tab: 'w2:t3' }], ['open', '#/pane/w2:p9']], refused: [['duplicateTab', { tab: 'w2:t3' }]], told: 'herdr did not open a copy.' },
   );
 });
 
@@ -158,7 +161,7 @@ for (const { what, ask, told } of [
   { what: 'closes it', ask: ['.herdr-tab-close', '.herdr-tab-confirm-close'], told: 'herdr did not close the tab.' },
 ]) {
   test(`A tab's buttons stay while herdr ${what}, to tell when it did not`, async () => {
-    const { bar } = barAboveSession('s3', web, { copies: false, renames: false, closes: false });
+    const { bar } = barAboveSession('s3', web, { replies: { duplicateTab: failed, renameTab: failed, closeTab: failed } });
     const popup = bar.element.querySelector('.herdr-tab-actions');
     assert.ok(popup instanceof window.HTMLElement);
     for (const selector of ['.herdr-chip.selected', ...ask]) page.press(window.document.querySelector(selector));
@@ -188,14 +191,14 @@ test('tabBar_Should_OpenNewTabForm_FromOpenTabsButtons_BesideDuplicate', async (
   box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
   await settled();
 
-  assert.deepEqual({ besideDuplicate, buttonsAway, asked }, { besideDuplicate: 'New tab beside this one', buttonsAway: true, asked: [['create', 'w2:t3', 'claude', undefined], ['open', '#/pane/w2:p9']] });
+  assert.deepEqual({ besideDuplicate, buttonsAway, asked }, { besideDuplicate: 'New tab beside this one', buttonsAway: true, asked: [['createTab', { tab: 'w2:t3', start: 'claude' }], ['open', '#/pane/w2:p9']] });
 });
 
 // What the page puts in the bar's corner — how busy the computer is — stands at its right end, beside the strip the tabs
 // and "+" scroll in, not over them, as the tabs are drawn again
 test('tabBar_Should_PutCornerAtItsEnd_BesideTheStripOfTabsAndNewTab', () => {
   const corner = document.createElement('div');
-  const { bar } = barAboveSession('s1', web, { copies: true, corner });
+  const { bar } = barAboveSession('s1', web, { corner });
   bar.render({ herdr: true, workspaces: [moved] }, { kind: 'session', id: 's1' }, new Map());
   const strip = bar.element.querySelector('.herdr-tab-strip');
 
@@ -226,13 +229,13 @@ test('tabBar_Should_CloseOpenTab_OnlyAfterItIsConfirmed', async () => {
   click('.herdr-chip.selected');
   click('.herdr-tab-close');
   click('.herdr-tab-confirm-cancel');
-  const closes = () => asked.filter(([kind]) => kind === 'close');
+  const closes = () => asked.filter(([what]) => what === 'closeTab');
   const afterCancel = closes();
   click('.herdr-tab-close');
   click('.herdr-tab-confirm-close');
   await settled();
 
-  assert.deepEqual({ afterCancel, closes: closes() }, { afterCancel: [], closes: [['close', 'w2:t1']] });
+  assert.deepEqual({ afterCancel, closes: closes() }, { afterCancel: [], closes: [['closeTab', { tab: 'w2:t1' }]] });
 });
 
 // Closing is asked right in the menu, in the Close item's place: the other items stay as they were around the question
@@ -337,7 +340,7 @@ test('tabBar_Should_KeepNameBeingTyped_When_TabsComeAgain', async () => {
   box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
   await settled();
 
-  assert.deepEqual({ stillShown, asked }, { stillShown: true, asked: [['rename', 'w2:t1', 'checkout']] });
+  assert.deepEqual({ stillShown, asked }, { stillShown: true, asked: [['renameTab', { tab: 'w2:t1', label: 'checkout' }]] });
 });
 
 // A closed tab leaves the page in its workspace: on the tab after it, or before it when it was the last
@@ -353,8 +356,8 @@ test('tabBar_Should_OpenNeighbourTab_When_OpenTabIsClosed', async () => {
   await settled();
 
   assert.deepEqual([first.asked, last.asked], [
-    [['close', 'w2:t1'], ['open', '#/pane/w2:p2']],
-    [['close', 'w2:t3'], ['open', '#/pane/w2:p2']],
+    [['closeTab', { tab: 'w2:t1' }], ['open', '#/pane/w2:p2']],
+    [['closeTab', { tab: 'w2:t3' }], ['open', '#/pane/w2:p2']],
   ]);
 });
 
@@ -440,12 +443,12 @@ test('tabBar_Should_TurnOpenTabsLampsOffAndOn_FromItsButtons', async () => {
   const shell = { ...web, id: 'w5', activeTab: 'w5:t1', tabs: [{ id: 'w5:t1', number: 1, label: 'shell', status: /** @type {const} */ ('unknown'), panes: [paneOf({ id: 'w5:p1', agent: undefined, status: 'unknown' })] }] };
   bar.render({ herdr: true, workspaces: [shell] }, { kind: 'pane', id: 'w5:p1' }, new Map());
 
-  assert.deepEqual({ lit, off, inShell: named(), asked }, { lit: 'Turn its lamps off', off: { named: 'Turn its lamps on', keep: null, lamp: 'idle' }, inShell: 'Turn its lamps off', asked: [['lamps', 'w2:t3', 'off'], ['lamps', 'w2:t3', 'on']] });
+  assert.deepEqual({ lit, off, inShell: named(), asked }, { lit: 'Turn its lamps off', off: { named: 'Turn its lamps on', keep: null, lamp: 'idle' }, inShell: 'Turn its lamps off', asked: [['setTabLamps', { tab: 'w2:t3', lamps: 'off' }], ['setTabLamps', { tab: 'w2:t3', lamps: 'on' }]] });
 });
 
 // Lamps the viewer did not turn off — out of reach — are told of beside the tab's buttons, to be asked for again
 test('tabBar_Should_TellLampsNotTurnedOff', async () => {
-  const { bar, asked, click } = barAboveSession('s3', web, { copies: true, lampsTurn: false });
+  const { bar, asked, click } = barAboveSession('s3', web, { replies: { setTabLamps: failed } });
   const told = () => [...bar.element.querySelectorAll('.herdr-tab-failed')].map((one) => one.textContent);
 
   click('.herdr-chip.selected');
@@ -484,7 +487,7 @@ test('tabBar_Should_OpenNewNamedTabWithTerminalClaudeOrCodex_And_GoToIt', async 
   click('.herdr-tab-new-codex');
   await settled();
 
-  assert.deepEqual(asked, [['create', 'w2:t1', 'claude', 'slow tests'], ['open', '#/pane/w2:p9'], ['create', 'w2:t1', 'shell', undefined], ['open', '#/pane/w2:p9'], ['create', 'w2:t1', 'codex', 'review'], ['open', '#/pane/w2:p9']]);
+  assert.deepEqual(asked, [['createTab', { tab: 'w2:t1', start: 'claude', label: 'slow tests' }], ['open', '#/pane/w2:p9'], ['createTab', { tab: 'w2:t1', start: 'shell' }], ['open', '#/pane/w2:p9'], ['createTab', { tab: 'w2:t1', start: 'codex', label: 'review' }], ['open', '#/pane/w2:p9']]);
 });
 
 /** web, its first tab in D:/dev/shop. */
@@ -503,7 +506,7 @@ const typeTabFolder = (value) => {
 // those it holds; what is typed narrows them, one picked goes into the box; the tab opens in the folder picked, the box
 // put away
 test('tabBar_Should_OpenNewTabInFolderPicked_FromFolderButton', async () => {
-  const { bar, asked, click } = barAboveSession('s1', inShop, { copies: true, folders: ['D:/dev/billing', 'D:/dev/shop/api'] });
+  const { bar, asked, click } = barAboveSession('s1', inShop, { folders: { workedIn: () => ['D:/dev/billing', 'D:/dev/shop/api'] } });
   const offered = () => [...window.document.querySelectorAll('.herdr-tab-folder .herdr-new-folders button')].map((one) => one.textContent);
 
   click('.herdr-tab-new');
@@ -519,14 +522,14 @@ test('tabBar_Should_OpenNewTabInFolderPicked_FromFolderButton', async () => {
 
   assert.deepEqual(
     { opened, narrowed, asked, box: tabFolderBox() },
-    { opened: { folder: 'D:/dev/shop', offered: ['D:/dev/shop/api'] }, narrowed: ['D:/dev/billing'], asked: [['create', 'w2:t1', 'shell', undefined, 'D:/dev/billing'], ['open', '#/pane/w2:p9']], box: null },
+    { opened: { folder: 'D:/dev/shop', offered: ['D:/dev/shop/api'] }, narrowed: ['D:/dev/billing'], asked: [['createTab', { tab: 'w2:t1', start: 'shell', folder: 'D:/dev/billing' }], ['remember', 'D:/dev/billing'], ['open', '#/pane/w2:p9']], box: null },
   );
 });
 
 // The folder box left as it opened asks for no folder: the tab opens in the open one's; Escape there puts it away, what
 // was typed dropped; a folder that is not there opens no tab — the bar says so, its choices kept to put it right
 test('tabBar_Should_AskNoFolderOfItsOwn_UnlessOneTyped_AndSayWhenItIsNotThere', async () => {
-  const { bar, asked, click } = barAboveSession('s1', inShop, { copies: true, foldersThere: false });
+  const { bar, asked, click } = barAboveSession('s1', inShop, { replies: { createTab: unlessInAFolder } });
 
   click('.herdr-tab-new');
   click('.herdr-tab-new-folder');
@@ -549,7 +552,7 @@ test('tabBar_Should_AskNoFolderOfItsOwn_UnlessOneTyped_AndSayWhenItIsNotThere', 
   assert.deepEqual(
     { asked, putAway, told: failed instanceof window.HTMLElement && !failed.hidden ? failed.textContent : undefined, choicesKept: bar.element.querySelector('.herdr-tab-new-claude') !== null },
     {
-      asked: [['create', 'w2:t1', 'shell', undefined], ['open', '#/pane/w2:p9'], ['create', 'w2:t1', 'shell', undefined], ['open', '#/pane/w2:p9'], ['create', 'w2:t1', 'claude', undefined, 'D:/nowhere']],
+      asked: [['createTab', { tab: 'w2:t1', start: 'shell' }], ['open', '#/pane/w2:p9'], ['createTab', { tab: 'w2:t1', start: 'shell' }], ['open', '#/pane/w2:p9'], ['createTab', { tab: 'w2:t1', start: 'claude', folder: 'D:/nowhere' }]],
       putAway: { box: true, form: true },
       told: 'No folder D:/nowhere',
       choicesKept: true,
@@ -631,8 +634,8 @@ test('tabBar_Should_PutPickedIconAheadOfTabName_WhenNamingOrOpeningIt', async ()
   await settled();
 
   assert.deepEqual(asked.filter(([what]) => what !== 'open'), [
-    ['rename', 'w2:t1', '🐞 checkout bug'],
-    ['create', 'w2:t1', 'shell', '🧪 tests'],
+    ['renameTab', { tab: 'w2:t1', label: '🐞 checkout bug' }],
+    ['createTab', { tab: 'w2:t1', start: 'shell', label: '🧪 tests' }],
   ]);
 });
 
@@ -663,8 +666,8 @@ test('tabBar_Should_PickTabsIcon_FromItsButtons_NoNamingFirst', async () => {
   assert.deepEqual(
     { picked, takenOff },
     {
-      picked: { shown: '', naming: false, asked: [['rename', 'w2:t3', '🐞 notes']], left: true },
-      takenOff: { shown: '🐞', naming: false, asked: [['rename', 'w2:t3', 'notes']], left: true },
+      picked: { shown: '', naming: false, asked: [['renameTab', { tab: 'w2:t3', label: '🐞 notes' }]], left: true },
+      takenOff: { shown: '🐞', naming: false, asked: [['renameTab', { tab: 'w2:t3', label: 'notes' }]], left: true },
     },
   );
 });
@@ -685,7 +688,7 @@ test('tabBar_Should_PickWorkspacesIcon_FromItsIconAtTheHeadOfItsTabs', async () 
   await settled();
   bar.element.remove();
 
-  assert.deepEqual({ opened, away, asked, left: window.document.querySelector('.herdr-icon-palette') === null }, { opened: true, away: true, asked: [['rename workspace', 'w2', '🦊 web']], left: true });
+  assert.deepEqual({ opened, away, asked, left: window.document.querySelector('.herdr-icon-palette') === null }, { opened: true, away: true, asked: [['renameWorkspace', { workspace: 'w2', label: '🦊 web' }]], left: true });
 });
 
 /**
@@ -739,7 +742,7 @@ test('tabBar_Should_MoveTabDraggedWithMouse_ToWhereItIsLetGo', async () => {
   tabs.release(205);
   await settled();
 
-  assert.deepEqual({ dropped, asked }, { dropped: { order: ['node-24', 'notes', 's1'], buttons: false }, asked: [['move', 'w2:t1', '3']] });
+  assert.deepEqual({ dropped, asked }, { dropped: { order: ['node-24', 'notes', 's1'], buttons: false }, asked: [['moveTab', { tab: 'w2:t1', place: 3 }]] });
 });
 
 /**
@@ -752,7 +755,8 @@ function workspaceRowsAt() {
   recipes.dataset.workspace = 'w3';
   own.dataset.workspace = 'w2';
   window.document.body.append(recipes, own);
-  return { recipes, own, elementAt: (/** @type {number} */ x) => (x >= 3000 ? own : x >= 2000 ? recipes : undefined) };
+  window.document.elementFromPoint = (x) => (x >= 3000 ? own : x >= 2000 ? recipes : null);
+  return { recipes, own };
 }
 
 // A tab dragged off the bar onto another workspace in the sidebar goes there: the workspace lit while the tab is over it,
@@ -760,7 +764,7 @@ function workspaceRowsAt() {
 // among the tabs
 test('tabBar_Should_MoveTabDraggedOntoAnotherWorkspace', async () => {
   const rows = workspaceRowsAt();
-  const { bar, asked } = barAboveSession('s1', web, { copies: true, elementAt: rows.elementAt });
+  const { bar, asked } = barAboveSession();
   const tabs = laidOut(bar);
 
   tabs.press('s1', 90);
@@ -779,7 +783,7 @@ test('tabBar_Should_MoveTabDraggedOntoAnotherWorkspace', async () => {
 
   assert.deepEqual(
     { lit, ownLit, asked, order: tabs.order(), stillLit: [rows.recipes, rows.own].some((one) => one.classList.contains('drop-into')) },
-    { lit: { recipes: true, own: false }, ownLit: false, asked: [['to workspace', 'w2:t1', 'w3']], order: ['s1', 'node-24', 'notes'], stillLit: false },
+    { lit: { recipes: true, own: false }, ownLit: false, asked: [['moveTabToWorkspace', { tab: 'w2:t1', workspace: 'w3' }]], order: ['s1', 'node-24', 'notes'], stillLit: false },
   );
 });
 
@@ -798,7 +802,7 @@ test('tabBar_Should_DragTabUnderFinger_OnlyAfterItRestsOnIt', async () => {
   tabs.release(60, 'touch');
   await settled();
 
-  assert.deepEqual({ swiped, asked }, { swiped: [], asked: [['move', 'w2:t3', '0']] });
+  assert.deepEqual({ swiped, asked }, { swiped: [], asked: [['moveTab', { tab: 'w2:t3', place: 0 }]] });
 });
 
 test('The strip plus and Alt+T use the same new-tab popup as the tab menu, outside the scrolling strip', () => {
@@ -865,12 +869,12 @@ test('The tab bar narrowed to a folder moves and closes tabs among those shown',
   tabs.move(140);
   tabs.release(140);
   await settled();
-  assert.deepEqual(asked, [['move', 'w7:a', '5'], ['move', 'w7:e', '2']]);
+  assert.deepEqual(asked, [['moveTab', { tab: 'w7:a', place: 5 }], ['moveTab', { tab: 'w7:e', place: 2 }]]);
 
   const closing = barAboveSession('s-a', narrowedShop);
   for (const press of ['.herdr-chip.selected', '.herdr-tab-close', '.herdr-tab-confirm-close']) closing.click(press);
   await settled();
-  assert.deepEqual(closing.asked, [['close', 'w7:a'], ['open', '#/s-c']]);
+  assert.deepEqual(closing.asked, [['closeTab', { tab: 'w7:a' }], ['open', '#/s-c']]);
   assert.deepEqual(laidOut(barAboveSession('s-b', narrowedShop).bar).order(), ['a', 'b', 'c', 'e'], 'the open tab is there though outside');
 });
 
@@ -931,7 +935,7 @@ test("Escape closes the icons opened from a tab's buttons and leaves the buttons
 // A new tab's form keeps what is typed in it while the page is scrolled: a finger put down outside it, the scrollbar
 // taken, come to no click. While herdr opens the tab a click outside leaves the form as well: it may say why it did not
 test("A new tab's form stays while the page is scrolled and while the tab is being opened", async () => {
-  const { bar, click } = barAboveSession('s1', web, { copies: true, foldersThere: false });
+  const { bar, click } = barAboveSession('s1', web, { replies: { createTab: unlessInAFolder } });
   const form = () => bar.element.querySelector('.herdr-tab-new-name') !== null;
   const told = () => bar.element.querySelector('.herdr-tab-new-failed')?.textContent;
 
@@ -954,7 +958,7 @@ test("A new tab's form stays while the page is scrolled and while the tab is bei
 });
 
 test('A form of a new tab left while herdr opens the tab is not come back to when it does not', async () => {
-  const { bar, click } = barAboveSession('s1', web, { copies: true, foldersThere: false });
+  const { bar, click } = barAboveSession('s1', web, { replies: { createTab: unlessInAFolder } });
   click('.herdr-tab-new');
   click('.herdr-tab-new-folder');
   typeTabFolder('D:/nowhere');
@@ -967,7 +971,7 @@ test('A form of a new tab left while herdr opens the tab is not come back to whe
 });
 
 test('The question whether to close a tab, left on its way to herdr, is not come back to when herdr does not close it', async () => {
-  const { bar, asked, click } = barAboveSession('s3', web, { copies: true, closes: false });
+  const { bar, asked, click } = barAboveSession('s3', web, { replies: { closeTab: failed } });
   click('.herdr-chip.selected');
   click('.herdr-tab-close');
   click('.herdr-tab-confirm-close');
@@ -975,7 +979,7 @@ test('The question whether to close a tab, left on its way to herdr, is not come
   page.escape(window.document.body);
   await settled();
 
-  assert.deepEqual({ asked, questions: window.document.querySelectorAll('.herdr-tab-closing').length, menu: shownIn(bar.element, '.herdr-tab-actions') }, { asked: [['close', 'w2:t3']], questions: 0, menu: true });
+  assert.deepEqual({ asked, questions: window.document.querySelectorAll('.herdr-tab-closing').length, menu: shownIn(bar.element, '.herdr-tab-actions') }, { asked: [['closeTab', { tab: 'w2:t3' }]], questions: 0, menu: true });
 });
 
 // The bar stands still while something in it is being picked or asked, and follows herdr again once that is over
@@ -991,7 +995,7 @@ test("The bar follows herdr again once a tab's icons are put away", () => {
 });
 
 test("What herdr did not do for one tab is not told in another tab's menu", async () => {
-  const { bar, click } = barAboveSession('s3', web, { copies: true, lampsTurn: false });
+  const { bar, click } = barAboveSession('s3', web, { replies: { setTabLamps: failed } });
   click('.herdr-chip.selected');
   click('.herdr-tab-lamps');
 
@@ -1064,7 +1068,7 @@ test('Enter pressed again while a new tab is being opened asks for no other', as
   for (let press = 0; press < 2; press++) name?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   await settled();
 
-  assert.deepEqual(asked, [['create', 'w2:t1', 'claude', undefined], ['open', '#/pane/w2:p9']]);
+  assert.deepEqual(asked, [['createTab', { tab: 'w2:t1', start: 'claude' }], ['open', '#/pane/w2:p9']]);
 });
 
 // herdr's news draw the bar anew under the open menu: it stays, at the tab as drawn now, whose press is its own still. On

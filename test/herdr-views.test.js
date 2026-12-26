@@ -1,23 +1,21 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { barAboveSession, changingSidebar, clickOn, createHerdrSidebar, escapes, groupedSidebar, moved, nameIn, noActions, openOfHerdrs, page, paneOf, pressIn, settled, shownIn, web, webWithIdOf, window } from '../test-support/herdr-views.js';
+import { barAboveSession, changingSidebar, clickOn, createHerdrSidebar, escapes, groupedSidebar, moved, nameIn, openOfHerdrs, page, paneOf, partsOfViews, pressIn, settled, shownIn, web, webWithIdOf, window } from '../test-support/herdr-views.js';
 
 const { icon } = await import('../public/view/icons.js');
 beforeEach(() => window.document.body.replaceChildren());
 
 test('herdrSidebar_Should_StartWorkspaceWithGpt_WhenConfigured', async () => {
-  const element = window.document.createElement('div');
-  /** @type {import('../public/model/herdr-commands.js').TabStart[]} */
-  const started = [];
-  const sidebar = createHerdrSidebar(element, { ...noActions, createWorkspace: async (label, folder, start) => { started.push(start); return { ok: true, target: '#/pane/w5:p1' }; } }, page.overlays);
+  const { element, sidebar, asked } = changingSidebar();
   sidebar.render({ herdr: true, claudeGpt: true, workspaces: [web] }, undefined, '', new Map());
   sidebar.newButton.click();
   const gpt = element.querySelector('.herdr-new-gpt');
   assert.ok(gpt instanceof window.HTMLButtonElement);
   gpt.click();
   await settled();
-  assert.deepEqual(started, ['claude-gpt']);
+  assert.deepEqual(asked[0], ['createWorkspace', { label: '', folder: '', start: 'claude-gpt', create: false }]);
 });
+
 // A new tab, a new workspace, may start agy only where the viewer tells it has run: its button there, drawn with its mark
 test('tabBar_And_herdrSidebar_Should_OfferAgyStart_OnlyWhereAgyIs', async () => {
   const { bar, asked, click } = barAboveSession();
@@ -29,18 +27,43 @@ test('tabBar_And_herdrSidebar_Should_OfferAgyStart_OnlyWhereAgyIs', async () => 
   const agy = bar.element.querySelector('.herdr-tab-new-agy');
   const mark = agy?.querySelector('svg[role="img"]')?.getAttribute('aria-label');
   if (agy instanceof window.HTMLButtonElement) agy.click();
-  const element = window.document.createElement('div');
-  /** @type {import('../public/model/herdr-commands.js').TabStart[]} */
-  const started = [];
-  const sidebar = createHerdrSidebar(element, { ...noActions, createWorkspace: async (label, folder, start) => { started.push(start); return { ok: true, target: '#/pane/w5:p1' }; } }, page.overlays);
+  const { element, sidebar, asked: ofSidebar } = changingSidebar();
   sidebar.render({ herdr: true, agy: true, workspaces: [web] }, undefined, '', new Map());
   sidebar.newButton.click();
   const workspaceAgy = element.querySelector('.herdr-new-agy');
   if (workspaceAgy instanceof window.HTMLButtonElement) workspaceAgy.click();
   await settled();
 
-  assert.deepEqual({ before, mark, asked, started }, { before: null, mark: 'Antigravity CLI', asked: [['create', 'w2:t1', 'agy', undefined], ['open', '#/pane/w2:p9']], started: ['agy'] });
+  assert.deepEqual({ before, mark, asked: asked[0], ofSidebar: ofSidebar[0] }, { before: null, mark: 'Antigravity CLI', asked: ['createTab', { tab: 'w2:t1', start: 'agy' }], ofSidebar: ['createWorkspace', { label: '', folder: '', start: 'agy', create: false }] });
 });
+
+/** The forms with a folder to open in, over a computer that writes paths with backslashes. */
+const forms = {
+  'a new workspace': () => {
+    const { element, sidebar, asked } = changingSidebar({ folders: { separator: () => '\\' } });
+    sidebar.newButton.click();
+    return { box: element.querySelector('.herdr-new-folder'), start: () => pressIn(element, '.herdr-new-shell'), asked };
+  },
+  'a new tab': () => {
+    const { bar, asked, click } = barAboveSession('s1', web, { folders: { separator: () => '\\' } });
+    click('.herdr-tab-new');
+    click('.herdr-tab-new-folder');
+    return { box: window.document.querySelector('.herdr-tab-folder input'), start: () => pressIn(bar.element, '.herdr-tab-new-shell'), asked };
+  },
+};
+for (const [what, open] of Object.entries(forms)) {
+  test(`The folder typed for ${what} goes to herdr as the computer writes paths, and is remembered so`, async () => {
+    const { box, start, asked } = open();
+    assert.ok(box instanceof window.HTMLInputElement);
+
+    box.value = ' D:/dev//shop/ ';
+    start();
+    await settled();
+
+    const [[, sent] = [], remembered] = asked;
+    assert.deepEqual([Reflect.get(Object(sent), 'folder'), remembered], ['D:\\dev\\shop', ['remember', 'D:\\dev\\shop']]);
+  });
+}
 
 // A tab nobody named has no name to start naming it from, wherever it was moved: the box is empty above the session and
 // in the sidebar alike
@@ -67,11 +90,11 @@ test('tabNaming_Should_StartFromEmptyBox_ForUnnamedTabMovedElsewhere', () => {
 test('iconPickers_Should_HaveIconsUsedLastAtHand_TheLatestFirst', () => {
   const recent = ['🍉', 'lucide:wallet@green', '🦊'];
   const element = window.document.createElement('div');
-  createHerdrSidebar(element, { ...noActions, recentIcons: () => recent }, page.overlays).render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
+  createHerdrSidebar(element, partsOfViews({ recent }), page.overlays).render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
   clickOn(element, '.herdr-workspace.selected');
   pressIn(element, '.herdr-row-rename');
   pressIn(element, '.herdr-icon-picker > button');
-  const { bar, click } = barAboveSession('s1', web, { copies: true, recent });
+  const { bar, click } = barAboveSession('s1', web, { recent });
   click('.herdr-tab-new');
   click('.herdr-icon-picker > button');
   /** The first ones at hand. @param {Element} root */
@@ -82,7 +105,7 @@ test('iconPickers_Should_HaveIconsUsedLastAtHand_TheLatestFirst', () => {
 
 test('Session rows show the active or muted microphone alongside the agent status', () => {
   const sidebar = document.createElement('div');
-  const list = createHerdrSidebar(sidebar, noActions, page.overlays);
+  const list = createHerdrSidebar(sidebar, partsOfViews(), page.overlays);
   const { bar } = barAboveSession('s1');
   for (const voice of /** @type {const} */ (['live', 'muted'])) {
     const pane = paneOf({ id: 'w2:p1', session: 's1', agent: 'codex', status: 'working', voice });
@@ -107,7 +130,7 @@ test('Session rows show the active or muted microphone alongside the agent statu
 test('Tabs keep their agent lamp and show a separate voice lamp for each connected microphone, including muted calls', () => {
   const { bar } = barAboveSession('s1');
   const sidebar = document.createElement('div');
-  const list = createHerdrSidebar(sidebar, noActions, page.overlays);
+  const list = createHerdrSidebar(sidebar, partsOfViews(), page.overlays);
   const opened = { kind: /** @type {const} */ ('session'), id: 's1' };
   const show = (/** @type {boolean} */ enabled) => {
     const tabs = web.tabs.map((tab, index) => ({
@@ -169,11 +192,11 @@ const namings = /** @type {readonly { what: string, start: () => { view: HTMLEle
   {
     what: "a workspace's name",
     start: () => {
-      const { element, sidebar, changes } = changingSidebar();
+      const { element, sidebar, asked } = changingSidebar();
       sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
       clickOn(element, '.herdr-workspace.selected');
       pressIn(element, '.herdr-row-rename');
-      return { view: element, box: '.herdr-row-name', renamed: () => changes };
+      return { view: element, box: '.herdr-row-name', renamed: () => asked };
     },
   },
   {
@@ -187,9 +210,9 @@ const namings = /** @type {readonly { what: string, start: () => { view: HTMLEle
   {
     what: "a group's name",
     start: () => {
-      const { element, changes } = groupedSidebar();
+      const { element, asked } = groupedSidebar();
       pressIn(element, '.herdr-group-label');
-      return { view: element, box: '.herdr-group-name', renamed: () => changes };
+      return { view: element, box: '.herdr-group-name', renamed: () => asked };
     },
   },
 ]);
@@ -245,17 +268,9 @@ for (const { what, start } of namings.slice(0, 2)) {
 
 /** The open workspace being named, herdr answering when it is told to. */
 function namingAtSlowHerdr() {
-  /** @type {string[]} */
-  const asked = [];
   /** @type {(outcome: import('../public/model/herdr-commands.js').Done) => void} */
   let answer = () => undefined;
-  const element = window.document.createElement('div');
-  window.document.body.append(element);
-  const renameWorkspace = (/** @type {string} */ _id, /** @type {string} */ label) => {
-    asked.push(label);
-    return new Promise((resolve) => (answer = resolve));
-  };
-  const sidebar = createHerdrSidebar(element, { ...noActions, renameWorkspace }, page.overlays);
+  const { element, sidebar, asked } = changingSidebar({ replies: { renameWorkspace: () => new Promise((resolve) => (answer = resolve)) } });
   sidebar.render({ herdr: true, workspaces: [web] }, { kind: 'session', id: 's1' }, '', new Map());
   clickOn(element, '.herdr-workspace.selected');
   pressIn(element, '.herdr-row-rename');
@@ -288,7 +303,7 @@ test('A name on its way to herdr stays to tell that it was not taken, and is sen
   await herdrAnswers({ ok: false, error: 'failed' });
   page.press(window.document.body);
 
-  assert.deepEqual({ onItsWay, refused, asked, left: box() }, { onItsWay: true, refused: { told: 'herdr did not rename it.', marked: true, cursor: true }, asked: ['shop', 'web shop'], left: null });
+  assert.deepEqual({ onItsWay, refused, asked, left: box() }, { onItsWay: true, refused: { told: 'herdr did not rename it.', marked: true, cursor: true }, asked: [['renameWorkspace', { workspace: 'w2', label: 'shop' }], ['renameWorkspace', { workspace: 'w2', label: 'web shop' }]], left: null });
 });
 
 test('A name left on its way to herdr is not come back to when herdr does not take it', async () => {
@@ -324,14 +339,14 @@ const tabNamings = {
   'over the session': (/** @type {string} */ label) => {
     const { bar, asked } = barAboveSession('7d4e1b20-2222-4333-8444-955566667777', webWithIdOf(label));
     bar.nameOpenTab();
-    return { view: bar.element, box: '.herdr-tab-name', id: '.herdr-tab-id-prefix', named: () => asked.map((one) => one.at(-1)) };
+    return { view: bar.element, box: '.herdr-tab-name', id: '.herdr-tab-id-prefix', named: () => asked.map(([, parts]) => Reflect.get(Object(parts), 'label')) };
   },
   'in the sidebar': (/** @type {string} */ label) => {
-    const { element, sidebar, changes } = changingSidebar();
+    const { element, sidebar, asked } = changingSidebar();
     sidebar.render({ herdr: true, workspaces: [webWithIdOf(label)] }, { kind: 'session', id: '7d4e1b20-2222-4333-8444-955566667777' }, '', new Map());
     clickOn(element, '.herdr-tab.selected');
     pressIn(element, '.herdr-row-rename');
-    return { view: element, box: '.herdr-row-name', id: '.herdr-row-id-prefix', named: () => changes.map((one) => one.at(-1)) };
+    return { view: element, box: '.herdr-row-name', id: '.herdr-row-id-prefix', named: () => asked.map(([, parts]) => Reflect.get(Object(parts), 'label')) };
   },
 };
 for (const [where, start] of Object.entries(tabNamings)) {

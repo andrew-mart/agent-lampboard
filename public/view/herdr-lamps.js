@@ -8,6 +8,13 @@ import { waverInOwnTime } from './lamp-time.js';
 import { restingRobot } from './rest.js';
 import { workingRobots } from './robot.js';
 
+/**
+ * The agents whose lamps are kept lit to come back to (model/lamps.js).
+ * @typedef {object} KeptLamps
+ * @property {(pane: import('../model/herdr.js').HerdrPane) => boolean} isLit
+ * @property {(pane: import('../model/herdr.js').HerdrPane) => void} toggle — kept lit from now on, or let go out
+ */
+
 /** @type {Readonly<Record<import('../model/lamps.js').Lamp, string>>} */
 const lampNames = { working: 'Working', blocked: 'Waiting for you', ready: 'Done — its answer not seen yet', kept: 'Kept lit, to come back to', idle: 'Idle', unknown: 'No agent' };
 

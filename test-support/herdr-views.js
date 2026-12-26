@@ -9,12 +9,15 @@ export const { window } = new JSDOM('<!doctype html><html><body></body></html>')
 Object.assign(globalThis, { window, document: window.document });
 export const { createHerdrSidebar } = await import('../public/view/herdr-sidebar.js');
 export const { createTabBar } = await import('../public/view/tab-bar.js');
+const { readReply } = await import('../public/model/herdr-commands.js');
 const { markHiddenGroups } = await import('../public/model/group-filter.js');
 const { withTabLampsOff } = await import('../public/model/lamps.js');
 /** The page around the views: what is open over it, the presses and the Escapes of its user. */
 export const page = pageAround(window);
 // jsdom lays nothing out, so it has no scrolling; the tab bar scrolls the open tab into view
 window.HTMLElement.prototype.scrollIntoView = () => undefined;
+// so there is nothing at a point of the page either, unless a test tells what a drag comes over
+window.document.elementFromPoint = () => null;
 // nor media queries; the icon picker paints every emoji in the page's theme as it opens
 window.matchMedia = () => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: false }));
 
@@ -38,8 +41,71 @@ export const web = {
   ],
 };
 
-/** A sidebar nobody opens a workspace from. @type {import('../public/view/herdr-sidebar.js').SidebarActions} */
-export const noActions = { createWorkspace: async () => ({ ok: false, error: 'failed' }), open: () => undefined, folders: () => [], foldersThere: async (folders) => folders, foldersOnDisk: async () => [], separator: () => '/', renameWorkspace: async () => ({ ok: false, error: 'failed' }), closeWorkspace: async () => ({ ok: false, error: 'failed' }), hideWorkspace: async () => ({ ok: false, error: 'failed' }), showWorkspace: async () => ({ ok: false, error: 'failed' }), setWorkspaceIcon: async () => ({ ok: false, error: 'failed' }), iconTags: async () => ({}), renameTab: async () => ({ ok: false, error: 'failed' }), closeTab: async () => ({ ok: false, error: 'failed' }), hidePane: async () => ({ ok: false, error: 'failed' }), showHidden: async () => ({ ok: false, error: 'failed' }), keptLit: () => false, keepLit: () => undefined, sessionOrder: { value: () => 'lamps', choose: () => undefined }, groupsShown: { value: () => ({ kind: 'all' }), choose: () => undefined }, recentIcons: () => [], recentTabs: () => [], moveToWorkspace: async () => ({ ok: false, error: 'failed' }), moveWorkspace: async () => ({ ok: false, error: 'failed' }), groupWorkspace: async () => ({ ok: false, error: 'failed' }), renameGroup: async () => ({ ok: false, error: 'failed' }), moveGroup: async () => ({ ok: false, error: 'failed' }), elementAt: () => undefined };
+/** Lucide's icons a test picks from, with the words they are found by. */
+export const lucideTags = { star: ['favorite'], wallet: ['money', 'finance'], coins: ['finance'] };
+
+/** The reply to a command that herdr did not carry out. */
+export const failed = { ok: false, error: 'failed' };
+
+/**
+ * @typedef {import('../public/model/herdr-commands.js').CommandName} CommandName
+ * @typedef {[what: string, of: unknown]} Asked — a command of herdr's by its name, with its parts as the viewer gets them; or of
+ *   the page: open, an address; keep, a pane's agent kept lit or let go out; remember, a folder opened in
+ * @typedef {object} Told
+ * @property {Partial<Record<CommandName, unknown>>} [replies] - herdr's to a command, or what gives one by its parts; any
+ *   other is done, and what it opens is the pane w2:p9
+ * @property {Partial<import('../public/view/folder-offers.js').Folders>} [folders] - none worked in, unless told
+ * @property {readonly string[]} [recent] - the icons put on tabs and workspaces last
+ * @property {Partial<import('../public/view/herdr-sidebar.js').ListsKept>} [lists]
+ */
+
+/**
+ * What the views are given by the page, and all that they ask of it.
+ * @param {Told} [told]
+ */
+export function partsOfViews({ replies = {}, folders = {}, recent = [], lists = {} } = {}) {
+  /** @type {Asked[]} */
+  const asked = [];
+  /** The panes whose agents are kept lit. */
+  const kept = new Set();
+  /** @type {import('../public/model/herdr-commands.js').CarryOut} */
+  const carryOut = async (name, parts) => {
+    const sent = JSON.parse(JSON.stringify(parts));
+    asked.push([name, sent]);
+    const reply = replies[name] ?? { ok: true, target: '#/pane/w2:p9', panes: [] };
+    return readReply(name, typeof reply === 'function' ? await reply(sent) : reply);
+  };
+  return {
+    asked,
+    carryOut,
+    open: (/** @type {string} */ target) => void asked.push(['open', target]),
+    /** @type {import('../public/view/folder-offers.js').Folders} */
+    folders: {
+      workedIn: () => [],
+      there: async (known) => known,
+      onDisk: async () => [],
+      separator: () => '/',
+      remember: (folder) => void asked.push(['remember', folder]),
+      ...folders,
+    },
+    icons: { recent: () => recent, lucideTags: async () => lucideTags },
+    /** @type {import('../public/view/herdr-lamps.js').KeptLamps} */
+    keptLamps: {
+      isLit: ({ id }) => kept.has(id),
+      toggle({ id }) {
+        asked.push(['keep', id]);
+        if (!kept.delete(id)) kept.add(id);
+      },
+    },
+    /** @type {import('../public/view/herdr-sidebar.js').ListsKept} */
+    lists: {
+      recentTabs: () => [],
+      sessionOrder: { value: () => 'lamps', choose: () => undefined },
+      groupsShown: { value: () => ({ kind: 'all' }), choose: () => undefined, rename: () => undefined },
+      ...lists,
+    },
+  };
+}
 
 /** Whether what a selector finds is there and shown. @param {ParentNode} view @param {string} selector */
 export const shownIn = (view, selector) => {
@@ -62,9 +128,6 @@ export function escapes(times, shown) {
   return { seen, leftToPage: page.agentStopped() - before };
 }
 
-/** Lucide's icons a test picks from, with the words they are found by. */
-export const lucideTags = { star: ['favorite'], wallet: ['money', 'finance'], coins: ['finance'] };
-
 /**
  * web after its tabs were dragged about: herdr keeps the number a tab was opened with, and names one nobody named by its
  * place — the unnamed tab 1 is second, so "2".
@@ -78,78 +141,14 @@ export const moved = {
 };
 
 /**
- * The tab bar above a session of web — s1, the unnamed tab 1, unless told — with naming, closing, opening tabs, the
- * workspace's naming and icon, the agents kept lit, and the addresses it goes to recorded; each succeeds, a new tab
- * opens as w2:p9.
+ * The tab bar above a session of web — s1, in the tab nobody named, unless told — and what it asks of the page.
  * @param {string} [session]
  * @param {import('../public/model/herdr.js').HerdrWorkspace} [workspace]
- * @param {{ copies: boolean, corner?: HTMLElement, recent?: readonly string[], elementAt?: (x: number, y: number) => Element | undefined, folders?: readonly string[], foldersThere?: boolean, lampsTurn?: boolean, renames?: boolean, closes?: boolean }} [herdr]
- *   - copies: herdr opens a tab's copy, as w2:p8; it does unless told; corner: what stands at the bar's end; recent: the
- *   icons put on tabs and workspaces last — none, unless told; elementAt: what the page shows at a point — nothing, unless
- *   told; folders: the folders worked in — none, unless told; foldersThere: whether a folder asked of a new tab is there
- *   — it is, unless told; lampsTurn: whether a tab's lamps turn off and on as asked — they do, unless told; renames:
- *   whether herdr renames a tab — it does, unless told; closes: whether it closes one — it does, unless told
+ * @param {Told & { corner?: HTMLElement }} [told] - corner: what stands at the bar's end
  */
-export function barAboveSession(session = 's1', workspace = web, { copies, corner = document.createElement('div'), recent = [], elementAt = () => undefined, folders = [], foldersThere = true, lampsTurn = true, renames = true, closes = true } = { copies: true }) {
-  /** @type {(string | undefined)[][]} */
-  const asked = [];
-  /** The panes whose agents are kept lit. */
-  const kept = new Set();
-  const bar = createTabBar({
-    keptLit: (pane) => kept.has(pane.id),
-    keepLit: (pane) => {
-      asked.push(['keep', pane.id]);
-      if (kept.has(pane.id)) kept.delete(pane.id);
-      else kept.add(pane.id);
-    },
-    open: (target) => {
-      asked.push(['open', target]);
-    },
-    create: async (beside, start, label, folder) => {
-      asked.push(['create', beside, start, label, ...(folder === undefined ? [] : [folder])]);
-      return folder === undefined || foldersThere ? { ok: true, target: '#/pane/w2:p9' } : { ok: false, error: 'no-folder' };
-    },
-    folders: () => folders,
-    foldersThere: async (known) => known,
-    foldersOnDisk: async () => [],
-    separator: () => '/',
-    duplicate: async (tab) => {
-      asked.push(['duplicate', tab]);
-      return copies ? { ok: true, target: '#/pane/w2:p8' } : { ok: false, error: 'failed' };
-    },
-    rename: async (tab, label) => {
-      asked.push(['rename', tab, label]);
-      return renames ? { ok: true } : { ok: false, error: 'failed' };
-    },
-    close: async (tab) => {
-      asked.push(['close', tab]);
-      return closes ? { ok: true } : { ok: false, error: 'failed' };
-    },
-    setLamps: async (tab, lamps) => {
-      asked.push(['lamps', tab, lamps]);
-      return lampsTurn ? { ok: true } : { ok: false, error: 'failed' };
-    },
-    move: async (tab, place) => {
-      asked.push(['move', tab, String(place)]);
-      return { ok: true };
-    },
-    moveToWorkspace: async (tab, workspace) => {
-      asked.push(['to workspace', tab, workspace]);
-      return { ok: true };
-    },
-    elementAt,
-    renameWorkspace: async (id, label) => {
-      asked.push(['rename workspace', id, label]);
-      return { ok: true };
-    },
-    setWorkspaceIcon: async (id, icon) => {
-      asked.push(['icon', id, icon ?? 'none']);
-      return { ok: true };
-    },
-    iconTags: async () => lucideTags,
-    corner,
-    recentIcons: () => recent,
-  }, page.overlays);
+export function barAboveSession(session = 's1', workspace = web, { corner = document.createElement('div'), ...told } = {}) {
+  const { asked, ...parts } = partsOfViews(told);
+  const bar = createTabBar({ ...parts, corner }, page.overlays);
   window.document.body.append(bar.element);
   bar.render({ herdr: true, workspaces: [workspace] }, { kind: 'session', id: session }, new Map());
   /** @param {string} selector */
@@ -176,34 +175,14 @@ export const webNotesUnlit = withTabLampsOff({
   workspaces: [{ ...web, tabs: web.tabs.map((tab) => (tab.id === 'w2:t3' ? { ...tab, lamps: 'off', status: 'working', panes: [paneOf({ id: 'w2:p3', session: 's3', status: 'working', activity: 1 })] } : tab)) }],
 });
 
-/**
- * A sidebar whose changes to workspaces and tabs are recorded and done.
- * @returns {{ element: HTMLElement, sidebar: ReturnType<typeof createHerdrSidebar>, changes: string[][] }}
- */
-export function changingSidebar() {
+/** A sidebar in the page, over web, and what it asks of the page. @param {Told} [told] */
+export function changingSidebar(told) {
   const element = window.document.createElement('div');
   window.document.body.append(element);
-  /** @type {string[][]} */
-  const changes = [];
-  const done = (/** @type {string[]} */ change) => {
-    changes.push(change);
-    return Promise.resolve(/** @type {const} */ ({ ok: true }));
-  };
-  const sidebar = createHerdrSidebar(element, {
-    ...noActions,
-    renameWorkspace: (workspace, label) => done(['rename workspace', workspace, label]),
-    closeWorkspace: (workspace) => done(['close workspace', workspace]),
-    hideWorkspace: (workspace) => done(['hide workspace', workspace]),
-    showWorkspace: (workspace) => done(['show workspace', workspace]),
-    setWorkspaceIcon: (workspace, icon) => done(['icon', workspace, icon ?? 'none']),
-    iconTags: async () => lucideTags,
-    renameTab: (tab, label) => done(['rename tab', tab, label]),
-    closeTab: (tab) => done(['close tab', tab]),
-    hidePane: (pane) => done(['hide', pane]),
-    showHidden: () => done(['show hidden']),
-  }, page.overlays);
+  const { asked, ...parts } = partsOfViews(told);
+  const sidebar = createHerdrSidebar(element, parts, page.overlays);
   sidebar.render({ herdr: true, workspaces: [web] }, undefined, '', new Map());
-  return { element, sidebar, changes };
+  return { element, sidebar, asked };
 }
 
 /**
@@ -248,28 +227,23 @@ export const narrowedShop = {
   tabs: ['a', 'b', 'c', 'd', 'e'].map((name, at) => ({ id: `w7:${name}`, number: at + 1, label: name, status: /** @type {const} */ ('idle'), ...(at % 2 === 0 ? {} : { outside: /** @type {const} */ (true) }), panes: [paneOf({ id: `w7:p${name}`, session: `s-${name}`, activity: at })] })),
 };
 
-/** Workspaces in groups — notes in none, api and web in Work, trips in Home — with what the sidebar asks to change recorded, and the groups chosen to be shown. */
+/** Workspaces in groups — notes in none, api and web in Work, trips in Home — with what the sidebar asks of the page, and the groups chosen to be shown. */
 export function groupedSidebar() {
   const element = window.document.createElement('div');
   window.document.body.replaceChildren(element);
-  /** @type {(string | number | undefined)[][]} */
-  const changes = [];
-  /** @param {(string | number | undefined)[]} change @returns {Promise<import('../public/model/herdr-commands.js').Done>} */
-  const done = async (...change) => {
-    changes.push(change);
-    return { ok: true };
-  };
   /** @type {import('../public/model/group-filter.js').GroupsShown} */
   let shown = { kind: 'all' };
+  /** @type {import('../public/view/herdr-sidebar.js').GroupsKept} */
   const groupsShown = {
     value: () => shown,
-    /** @param {import('../public/model/group-filter.js').GroupsShown} next */
-    choose: (next) => {
+    choose(next) {
       shown = next;
       draw();
     },
+    rename: (names) => void asked.push(['rename the group shown', names]),
   };
-  const sidebar = createHerdrSidebar(element, { ...noActions, groupsShown, moveWorkspace: (id, place) => done('move', id, place), groupWorkspace: (id, group) => done('group', id, group), renameGroup: (name, to) => done('rename group', name, to), moveGroup: (name, before) => done('move group', name, before) }, page.overlays);
+  const { asked, ...parts } = partsOfViews({ lists: { groupsShown } });
+  const sidebar = createHerdrSidebar(element, parts, page.overlays);
   /** @param {string} id @param {string} [group] */
   const workspace = (id, group) => ({ ...web, id, label: id, ...(group === undefined ? {} : { group }), tabs: [{ id: `${id}:t1`, number: 1, label: 'one', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: `${id}:p1` })] }] });
   const layout = { herdr: true, groups: ['Home', 'Work'], workspaces: [workspace('api', 'Work'), workspace('notes'), workspace('trips', 'Home'), workspace('web', 'Work')] };
@@ -301,7 +275,7 @@ export function groupedSidebar() {
   };
   /** Presses a button of a group's head. @param {string} head @param {string} selector */
   const pressOn = (head, selector) => pressIn(rows()[names().indexOf(head)] ?? element, selector);
-  return { element, changes, draw, names, drag, type, pressOn, shown: groupsShown.value };
+  return { element, asked, draw, names, drag, type, pressOn, shown: groupsShown.value };
 }
 
 /** What stands open of herdr's, wherever it is in the page. */

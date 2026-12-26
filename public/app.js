@@ -32,7 +32,7 @@ import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown, watchTa
 import { createFeedPager } from './view/feed-pager.js';
 import { createSwipeAlong } from './view/swipe-along.js';
 import { createPageAddress } from './view/page-address.js';
-import { addressAfterMove, sideLinks, agentOfSession, openedAt, paneSession, parseHerdrLayout, placeOf, onOneLine, runningSessionFolder, successorIn, tabBeside, tabName } from './model/herdr.js';
+import { sideLinks, agentOfSession, openedAt, paneSession, parseHerdrLayout, placeOf, runningSessionFolder, successorIn, tabBeside, tabName } from './model/herdr.js';
 import { folderChoices, folderSearch, foundFolders, rememberFolder, systemFolder } from './model/folders.js';
 import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
@@ -658,52 +658,37 @@ function createPage() {
     const listed = await Promise.all(search.lists.map(async (folder) => /** @type {const} */ ([folder, await subfolderNames(folder)])));
     return foundFolders(search, new Map(listed));
   };
-  const herdrSidebar = createHerdrSidebar(herdrPanel, {
-    createWorkspace: async (label, folder, start, missing) => {
-      const written = systemFolder(folder, pathSeparator);
-      const outcome = await carryOut('createWorkspace', { label, folder: written, start, create: missing === 'create' });
-      if (outcome.ok) writeStorage(foldersKey, JSON.stringify(rememberFolder(typedFolders(), written)));
-      return outcome;
-    },
-    open: (target) => {
-      address.go(target);
-    },
-    folders: knownFolders,
-    foldersThere,
-    foldersOnDisk,
+  /** The folders to open a new workspace or a new tab in. @type {import('./view/folder-offers.js').Folders} */
+  const folders = {
+    workedIn: knownFolders,
+    there: foldersThere,
+    onDisk: foldersOnDisk,
     separator: () => pathSeparator,
-    renameWorkspace: (workspace, label) => carryOut('renameWorkspace', { workspace, label }),
-    closeWorkspace: (workspace) => carryOut('closeWorkspace', { workspace }),
-    moveWorkspace: (workspace, place) => carryOut('moveWorkspace', { workspace, place }),
-    groupWorkspace: (workspace, group) => carryOut('groupWorkspace', { workspace, group: group ?? null }),
-    renameGroup: async (group, name) => {
-      const outcome = await carryOut('renameGroup', { group, name });
-      // shown alone, or hidden, by its new name
-      if (outcome.ok) showGroups(withGroupRenamed(parseGroupsShown(readStorage(groupFilterKey)), { from: group, to: onOneLine(name) }));
-      return outcome;
+    remember: (folder) => writeStorage(foldersKey, JSON.stringify(rememberFolder(typedFolders(), folder))),
+  };
+  /** @type {import('./view/icon-picker.js').Icons} */
+  const icons = { recent: () => herdrLayout.recentIcons ?? [], lucideTags };
+  /** @type {import('./view/herdr-lamps.js').KeptLamps} */
+  const keptLamps = { isLit: (pane) => keptNow(pane, keptPanes), toggle: (pane) => page.toggleKept(pane) };
+  const herdrSidebar = createHerdrSidebar(herdrPanel, {
+    carryOut,
+    open: address.go,
+    folders,
+    icons,
+    keptLamps,
+    lists: {
+      recentTabs: () => recentTabs,
+      // their lamps lit first until another order is chosen
+      sessionOrder: {
+        value: () => (readStorage(sessionOrderKey) === 'activity' ? 'activity' : 'lamps'),
+        choose: (order) => writeStorage(sessionOrderKey, order),
+      },
+      groupsShown: {
+        value: groupsShown,
+        choose: showGroups,
+        rename: (names) => showGroups(withGroupRenamed(parseGroupsShown(readStorage(groupFilterKey)), names)),
+      },
     },
-    moveGroup: (group, before) => carryOut('moveGroup', { group, before: before ?? null }),
-    hideWorkspace: (workspace) => carryOut('hideWorkspace', { workspace }),
-    showWorkspace: (workspace) => carryOut('showWorkspace', { workspace }),
-    setWorkspaceIcon: (workspace, icon) => carryOut('setWorkspaceIcon', { workspace, icon: icon ?? null }),
-    iconTags: lucideTags,
-    renameTab: (tab, label) => carryOut('renameTab', { tab, label }),
-    closeTab: (tab) => carryOut('closeTab', { tab }),
-    hidePane: (pane) => carryOut('hidePane', { pane }),
-    showHidden: () => carryOut('showHiddenPanes', {}),
-    moveToWorkspace: moveTabToWorkspace,
-    elementAt,
-    // the icons put on tabs and workspaces last, at hand first: none told, none used yet
-    recentIcons: () => herdrLayout.recentIcons ?? [],
-    recentTabs: () => recentTabs,
-    keptLit: (pane) => keptNow(pane, keptPanes),
-    keepLit: (pane) => page.toggleKept(pane),
-    // the browser keeps the order chosen; their lamps lit first until another is
-    sessionOrder: {
-      value: () => (readStorage(sessionOrderKey) === 'activity' ? 'activity' : 'lamps'),
-      choose: (order) => writeStorage(sessionOrderKey, order),
-    },
-    groupsShown: { value: groupsShown, choose: showGroups },
   }, overlays);
   const openTabs = createOpenTabs({
     layout: litLayout,
@@ -763,40 +748,7 @@ function createPage() {
     if (next.kind === 'latest-in-folder') return { title: `Claude Code resumes ${named}, the latest conversation of this tab's folder, as claude --continue does` };
     return { title: `${info === undefined ? askerNames.claude : askerNames[info.agent]} resumes ${named}, the conversation that ran here last` };
   };
-  const tabBar = createTabBar({
-    keptLit: (pane) => keptNow(pane, keptPanes),
-    keepLit: (pane) => page.toggleKept(pane),
-    rename: (tab, label) => carryOut('renameTab', { tab, label }),
-    close: (tab) => carryOut('closeTab', { tab }),
-    setLamps: async (tab, lamps) => {
-      const outcome = await carryOut('setTabLamps', { tab, lamps });
-      // the robots of the sessions' own list go out with them, or come back
-      if (outcome.ok) renderList();
-      return outcome;
-    },
-    move: (tab, place) => carryOut('moveTab', { tab, place }),
-    open: (target) => {
-      address.go(target);
-    },
-    create: async (tab, start, label, folder) => {
-      const written = folder === undefined ? undefined : systemFolder(folder, pathSeparator);
-      const outcome = await carryOut('createTab', { tab, start, label, folder: written });
-      if (outcome.ok && written !== undefined) writeStorage(foldersKey, JSON.stringify(rememberFolder(typedFolders(), written)));
-      return outcome;
-    },
-    folders: knownFolders,
-    foldersThere,
-    foldersOnDisk,
-    separator: () => pathSeparator,
-    duplicate: (tab) => carryOut('duplicateTab', { tab }),
-    renameWorkspace: (workspace, label) => carryOut('renameWorkspace', { workspace, label }),
-    setWorkspaceIcon: (workspace, icon) => carryOut('setWorkspaceIcon', { workspace, icon: icon ?? null }),
-    iconTags: lucideTags,
-    corner: systemMeters.element,
-    recentIcons: () => herdrLayout.recentIcons ?? [],
-    moveToWorkspace: moveTabToWorkspace,
-    elementAt,
-  }, overlays);
+  const tabBar = createTabBar({ carryOut, open: address.go, folders, icons, keptLamps, corner: systemMeters.element }, overlays);
   /** The side questions (/btw) of the sessions opened: an answer outlives the session's box. */
   const asides = createAsideStore();
   /** The images attached in the sessions' boxes: in a box again when its session is opened again. */
@@ -3068,12 +3020,15 @@ function typedFolders() {
 }
 
 /**
- * A command carried out in herdr; once it is, the page looks at herdr again, so the change shows at once.
+ * A command carried out in herdr; once it is, the page looks at herdr again, so the change shows at once — in the sessions'
+ * own list too, where the robots of a tab go out with its lamps.
  * @type {import('./model/herdr-commands.js').CarryOut}
  */
 async function carryOut(name, parts) {
   const outcome = await tellHerdr(name, parts);
-  if (outcome.ok) await page.refreshHerdr();
+  if (!outcome.ok) return outcome;
+  await page.refreshHerdr();
+  page.renderList();
   return outcome;
 }
 
@@ -3086,29 +3041,4 @@ async function archiveSide(session) {
   const reply = parseArchiveReply(await tellViewer('/api/side/archive', { session }));
   if (reply?.ok) await page.refreshHerdr();
   return reply ?? { ok: false, error: 'send-failed' };
-}
-
-/**
- * A herdr tab dragged onto another workspace in the sidebar: it goes there, and on one of its terminals the page goes on to
- * that — herdr gives the panes it moves new ids.
- * @param {string} tab
- * @param {string} workspace
- * @returns {Promise<import('./model/herdr-commands.js').TabMoved>}
- */
-async function moveTabToWorkspace(tab, workspace) {
-  const outcome = await carryOut('moveTabToWorkspace', { tab, workspace });
-  if (!outcome.ok) return outcome;
-  const next = addressAfterMove(location.hash, outcome.panes);
-  if (next !== undefined) address.go(next);
-  return outcome;
-}
-
-/**
- * What the page shows at a point: where a tab is dragged to.
- * @param {number} x
- * @param {number} y
- * @returns {Element | undefined}
- */
-function elementAt(x, y) {
-  return document.elementFromPoint(x, y) ?? undefined;
 }

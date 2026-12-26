@@ -3,6 +3,17 @@
 import { folderOffers } from '../model/folders.js';
 import { h } from './dom.js';
 
+/**
+ * The folders to open a new workspace or a new tab in.
+ * @typedef {object} Folders
+ * @property {() => readonly string[]} workedIn — those typed before and those that sessions ran in, the latest first
+ * @property {(folders: readonly string[]) => Promise<readonly string[] | undefined>} there — which of them are folders on
+ *   the viewer's computer, as asked; none: it could not tell
+ * @property {(typed: string) => Promise<readonly string[]>} onDisk — those on its disk for what is typed
+ * @property {() => import('../model/folders.js').PathSeparator} separator — how it parts a path
+ * @property {(folder: string) => void} remember — something was opened in the folder: it is offered first from then on
+ */
+
 /** How many of the folders offered for a new workspace or tab are listed at once: the rest are found by typing. */
 const offeredFolders = 8;
 
@@ -22,13 +33,12 @@ export function folderExample(separator) {
  * worked in gone from the disk — moved, deleted — as the viewer told when the box was made: none offered until it has
  * told — a list shifting under a finger as they went would have the wrong one tapped — all of them when it could not
  * tell.
- * @param {{ folders: () => readonly string[], foldersThere: (folders: readonly string[]) => Promise<readonly string[] | undefined>, foldersOnDisk: (typed: string) => Promise<readonly string[]>, box: HTMLInputElement, onChange: () => void }} parts
- *   — folders: those worked in; foldersThere: which of them are on the viewer's computer, none: it could not tell;
- *   foldersOnDisk: those on its disk for what is typed; box: the folder's; onChange: the folder in the box typed, or
- *   one picked put there
+ * @param {Folders} folders
+ * @param {HTMLInputElement} box — the folder's
+ * @param {() => void} onChange — the folder in the box typed, or one picked put there
  * @returns {HTMLElement} — the list, to go under the box
  */
-export function offerFolders({ folders, foldersThere, foldersOnDisk, box, onChange }) {
+export function offerFolders(folders, box, onChange) {
   /** @type {readonly string[]} */
   let found = [];
   let asked = 0;
@@ -36,7 +46,7 @@ export function offerFolders({ folders, foldersThere, foldersOnDisk, box, onChan
   let gone;
   const workedIn = () => {
     const left = gone;
-    return left === undefined ? [] : folders().filter((path) => !left.has(path));
+    return left === undefined ? [] : folders.workedIn().filter((path) => !left.has(path));
   };
   const choices = h('div', { className: 'herdr-new-folders' });
   const narrow = () => {
@@ -54,14 +64,14 @@ export function offerFolders({ folders, foldersThere, foldersOnDisk, box, onChan
   };
   const lookOnDisk = () => {
     const turn = ++asked;
-    void foldersOnDisk(box.value).then((now) => {
+    void folders.onDisk(box.value).then((now) => {
       if (turn !== asked) return;
       found = now;
       narrow();
     });
   };
-  const known = folders();
-  void foldersThere(known).then((there) => {
+  const known = folders.workedIn();
+  void folders.there(known).then((there) => {
     gone = new Set(there === undefined ? [] : known.filter((path) => !there.includes(path)));
     narrow();
   });
