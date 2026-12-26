@@ -18,6 +18,8 @@ import { isRecord } from '../public/model/narrow.js';
 import { palettes } from '../public/model/palettes.js';
 import { startServer } from '../server/app.js';
 import { createSessionIndex } from '../server/sessions.js';
+import { createTranscripts } from '../server/transcripts.js';
+import { readCodexUsage } from '../server/usage.js';
 import { createDeskFiles } from '../server/desk-files.js';
 import { createDesks } from '../server/desks.js';
 import { openViewerState } from '../server/viewer-state.js';
@@ -184,21 +186,21 @@ const withPane = (tab, pane) => ({ ...webWorkspace, tabs: webWorkspace.tabs.map(
  *   recorded.
  * @property {import('../server/vscode.js').VsCode | undefined} [vscode] VS Code's web server behind /vscode/.
  * @property {import('../server/language-servers.js').LanguageServers} [languageServers] It looks names up in files.
- * @property {readonly string[] | undefined} [browse] The folders whose files open by their path.
+ * @property {readonly string[]} [browse] The folders whose files open by their path.
  * @property {readonly import('../server/other-viewer.js').Computer[]} [computers] The other computers whose files open here.
  * @property {string | undefined} [codexRoot] Codex's sessions folder.
  * @property {boolean} [codexInUse] Codex has a thread open.
  * @property {import('../public/model/usage.js').Usage | undefined} [chatgptUsage]
  * @property {import('../public/model/usage.js').Usage | undefined} [agyUsage]
  * @property {readonly import('../public/model/codex-models.js').CodexChoice[]} [codexModels]
- * @property {readonly import('../public/model/agy-models.js').AgyModel[] | undefined} [agyModels]
+ * @property {readonly import('../public/model/agy-models.js').AgyModel[]} [agyModels]
  * @property {string | undefined} [agy] agy's home.
  * @property {{ conversation: string, step: number, at: number } | undefined} [agyRewound] agy's latest rewind, from its
  *   run's log.
  * @property {import('../public/model/session-status.js').SessionStatus | undefined} [sessionStatus]
  * @property {Promise<unknown>} [statusRead] The session's status is read once this settles: a slow read.
- * @property {import('../server/app.js').Power} [power]
- * @property {(() => WebSocket) | undefined} [connectVoice]
+ * @property {import('../server/api/computer.js').Power} [power]
+ * @property {() => WebSocket} [connectVoice]
  * @property {string | undefined} [paneFolder] The folder of w1:p1's tab in herdr.
  * @property {string | undefined} [resting] The session in w1:p1, whose agent is at rest there.
  * @property {readonly import('../server/sessions.js').StartedSession[]} [started] The sessions that are open, whether their
@@ -213,7 +215,7 @@ async function withServer(
   t,
   {
     power,
-    connectVoice,
+    connectVoice = () => assert.fail('No voice in this test'),
     takenBack,
     refused,
     terminal = {},
@@ -223,14 +225,14 @@ async function withServer(
     editor = 'set',
     vscode = undefined,
     languageServers = { lookUp: async () => ({ ok: false, error: 'no-server' }), close: () => undefined },
-    browse = undefined,
+    browse = [],
     computers = [],
     codexRoot = undefined,
     codexInUse = false,
     chatgptUsage = undefined,
     agyUsage = undefined,
     codexModels = [],
-    agyModels = undefined,
+    agyModels = [],
     agy = undefined,
     agyRewound = undefined,
     sessionStatus = undefined,
@@ -272,7 +274,7 @@ async function withServer(
     if (paneFolder !== undefined) return withPane({ folder: paneFolder }, { agent: 'codex', session: emptyThread });
     return resting === undefined ? webWorkspace : withPane({}, { status: 'done', session: resting });
   };
-  /** @type {import('../server/app.js').HerdrView} */
+  /** @type {import('../server/app.js').ServerParts['herdrView'] & Pick<import('../server/herdr-view.js').HerdrView, 'forkedFrom'>} */
   const herdrView = {
     forkedFrom: async (id) => (id === forkedSession ? sessionId : undefined),
     workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
@@ -300,7 +302,7 @@ async function withServer(
   // the editor opens what is asked; a file named missing.cs is not there
   /** @type {(string | number)[][]} */
   const opened = [];
-  /** @type {import('../server/app.js').OpenEditor} */
+  /** @type {import('../server/editor.js').OpenEditor} */
   const openEditor = async (path, line) => {
     if (path.endsWith('missing.cs')) return { ok: false, error: 'not-a-file' };
     opened.push([path, line]);
@@ -309,52 +311,68 @@ async function withServer(
   // the file manager opens what is asked
   /** @type {import('../server/file-manager.js').FileManagerTarget[]} */
   const shownInFileManager = [];
-  const index = createSessionIndex(root, {
+  const sessions = createSessionIndex(root, {
     summaryBudgetMs: 1500,
     missRetryMs: 0,
     codexRoot,
     started: async () => started,
     agy: agy === undefined ? undefined : createAgyConversations(agy),
   });
+  /** @param {string} agent @returns {import('../server/agents.js').Agent['commands']} */
+  const commandsOf = (agent) => async (folder) => [{ name: `/${agent}`, hint: '', about: folder ?? 'nowhere', source: 'built-in' }];
+  /** @type {import('../server/agents.js').Agents} */
+  const agents = {
+    claude: {
+      holds: async (id) => sessionRunning && id === sessionId,
+      statusOf: async (id) => {
+        await statusRead;
+        return id === sessionId ? sessionStatus : undefined;
+      },
+      commands: commandsOf('claude'),
+      usage: async () => accountUsage,
+    },
+    agy: { holds: async () => false, commands: commandsOf('agy'), usage: async () => agyUsage, models: async () => agyModels },
+    codex: {
+      holds: async () => false,
+      commands: commandsOf('codex'),
+      usage: () => readCodexUsage({ account: async () => chatgptUsage, isInUse: async () => codexInUse, written: sessions.codexUsage }),
+      models: async () => codexModels,
+    },
+  };
   const state = openViewerState(root);
   const server = await startServer({
-    power,
-    connectVoice,
-    index,
     host: '127.0.0.1',
     port: 0,
-    pollMs: 30,
-    changesEveryMs: 40,
+    publicAddresses,
+    palette,
+    about: { name: 'claude-code-webview', version: '9.9.9' },
+    sessions,
+    agents,
+    transcripts: createTranscripts({
+      index: sessions,
+      forkedFrom: herdrView.forkedFrom,
+      agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined),
+    }),
+    herdrView,
     composer: { ...composer, ...terminal },
+    terminals,
+    tabMemory: async (tabs) => Object.fromEntries(tabs.map(({ id, panes }) => [id, panes.length * 1024])),
     state,
     desks,
-    about: { name: 'claude-code-webview', version: '9.9.9' },
-    palette,
-    publicAddresses,
-    herdrView,
-    tabMemory: async (tabs) => Object.fromEntries(tabs.map(({ id, panes }) => [id, panes.length * 1024])),
-    terminals,
-    usage: async () => accountUsage,
-    system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) },
-    processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] },
-    isRunning: async (/** @type {string} */ id) => sessionRunning && id === sessionId,
-    editor: editor === 'set' ? openEditor : undefined,
-    fileManager: async (target) => (shownInFileManager.push(target), true),
-    commands: async ({ agent, cwd }) => [{ name: `/${agent}`, hint: '', about: cwd ?? 'nowhere', source: 'built-in' }],
-    vscode,
-    languageServers,
-    ...(browse === undefined ? {} : { browse }),
-    computers,
-    codexInUse: async () => codexInUse,
-    chatgptUsage: async () => chatgptUsage,
-    agyUsage: async () => agyUsage,
-    codexModels: async () => codexModels,
-    ...(agyModels === undefined ? {} : { agyModels: async () => agyModels }),
-    agyRewound: async (conversation) => (agyRewound?.conversation === conversation ? { step: agyRewound.step, at: agyRewound.at } : undefined),
-    sessionStatus: async (id) => {
-      await statusRead;
-      return id === sessionId ? sessionStatus : undefined;
+    computer: {
+      system: { read: async () => ({ cpu: 31, memory: { used: 24_000, total: 32_000 }, gpu: undefined }) },
+      processes: { read: async (by) => [{ pid: 4120, name: `node by ${by}`, cpu: 12, memory: 104_857_600, gpu: by === 'gpu' ? 3 : undefined }] },
+      openInFileManager: async (target) => (shownInFileManager.push(target), true),
+      openInEditor: editor === 'set' ? openEditor : undefined,
+      vscode,
+      power,
     },
+    browse,
+    computers,
+    languageServers,
+    connectCodex: connectVoice,
+    pollMs: 30,
+    changesEveryMs: 40,
   });
   t.after(() => {
     server.close();

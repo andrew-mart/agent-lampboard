@@ -18,7 +18,7 @@ import { vscodeFolderOf } from '../vscode.js';
  * @property {{ read: (by: import('../processes.js').Resource) => Promise<import('../processes.js').ProcessUse[]> }} processes
  * @property {(target: import('../file-manager.js').FileManagerTarget) => Promise<boolean>} openInFileManager It tells whether
  *   the file manager started.
- * @property {((path: string, line: number) => Promise<import('../editor.js').EditorOutcome>) | undefined} openInEditor
+ * @property {import('../editor.js').OpenEditor | undefined} openInEditor
  * @property {import('../vscode.js').VsCode | undefined} vscode
  * @property {Power | undefined} power
  *
@@ -28,8 +28,10 @@ import { vscodeFolderOf } from '../vscode.js';
  * @property {() => Promise<boolean>} sleep It tells whether the computer took it.
  * @property {() => Promise<boolean>} hibernate Likewise.
  *
+ * @typedef {{ name: string, version: string }} About — the viewer's package
+ *
  * @typedef {object} ComputerDeps
- * @property {{ name: string, version: string }} about The viewer's package.
+ * @property {About} about
  * @property {Computer} computer
  * @property {readonly string[]} browse The folders whose files open by a path typed into the page.
  * @property {(request: import('../http.js').IncomingMessage) => import('../computers.js').Computers} computersOf The other

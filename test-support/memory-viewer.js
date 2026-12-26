@@ -237,7 +237,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   });
   /**
    * A session rewound to before a prompt, its message given back: what came from there on is told of no more, and the
-   * feeds that showed it start over (server/app.js: rewind). The files alone rewound, the conversation stays.
+   * feeds that showed it start over (server/api/prompts.js: rewind). The files alone rewound, the conversation stays.
    */
   const rewind = inTerminal((_, session, { prompt: from, action }) => {
     const isOfConversation = waysToRewind.get(String(action));

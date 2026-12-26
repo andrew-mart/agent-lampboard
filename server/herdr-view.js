@@ -15,6 +15,7 @@ import { claudeInTabs } from './claude-tabs.js';
 import { codexInTabs } from './codex-tabs.js';
 import { folderKey } from './folders.js';
 import { succeeded } from './herdr.js';
+import { isSessionId } from './ids.js';
 import { paneShell } from './pane-shell.js';
 import { createSessionPanes } from './session-panes.js';
 import { acceptTrust } from './trust.js';
@@ -35,7 +36,7 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  */
 
 /**
- * @typedef {object} HerdrView — what herdr showed, and what the page is told with it
+ * @typedef {object} HerdrShown — what herdr showed, and what the page is told with it
  * @property {import('./herdr.js').HerdrSnapshot} snapshot
  * @property {ReadonlyMap<string, string>} sessionByPane
  * @property {ReadonlyMap<string, string>} sideByPane — the side conversation open beside a pane's session
@@ -118,6 +119,8 @@ const noRestarting = { env: [], shell: 'posix', endProcess: async () => false };
  * @property {Restarting} [restart] - tells how a session is restarted where it runs
  */
 
+/** @typedef {ReturnType<typeof createHerdrView>} HerdrView */
+
 /** @param {HerdrViewParts} parts */
 export function createHerdrView({
   herdr,
@@ -139,7 +142,7 @@ export function createHerdrView({
 }) {
   /** @type {{ count: number, reply: SessionWorkspaces } | undefined} */
   let lastWorkspaces;
-  /** The last look at herdr; its view: none without herdr. @type {{ at: number, view: Promise<HerdrView | undefined> } | undefined} */
+  /** The last look at herdr; its view: none without herdr. @type {{ at: number, view: Promise<HerdrShown | undefined> } | undefined} */
   let latest;
   /**
    * The sessions being started, and how, until each shows in its pane; whether its agent was started is told at once.
@@ -178,7 +181,7 @@ export function createHerdrView({
     await state.history.saw(running);
   };
 
-  /** @returns {Promise<HerdrView | undefined>} — none: no herdr */
+  /** @returns {Promise<HerdrShown | undefined>} — none: no herdr */
   const lookAtHerdr = async () => {
     const seen = await sessionPanes.look();
     if (seen === undefined) return undefined;
@@ -296,7 +299,7 @@ export function createHerdrView({
    */
   const startOnce = async (session, how, start) => {
     // its id is typed into a shell: one that is no id is not
-    if (!sessionIdPattern.test(session)) return false;
+    if (!isSessionId(session)) return false;
     const underWay = starting.get(session);
     if (underWay !== undefined) return underWay.how === how && underWay.isStarted;
     const isStarted = start();
@@ -378,7 +381,7 @@ export function createHerdrView({
    * The panes' titles on the page: the one its terminal has — Claude Code and Codex title theirs by the conversation — but
    * for an agent that titles none, the title of the conversation the pane runs; none before its first message, or while the
    * list names none — its tab's name shows then.
-   * @param {HerdrView} view
+   * @param {HerdrShown} view
    * @param {KnownSessions['list']} readSessions — read only for the titles of such panes
    * @returns {Promise<Map<string, string | undefined>>} — by pane id
    */
@@ -498,7 +501,7 @@ export function createHerdrView({
       const agent = agentNamed(source.agent);
       const session = agent?.forks === true ? view.sessionByPane.get(source.paneId) : undefined;
       // a session's id is typed into a shell: one that is no id is not
-      if (session !== undefined && !sessionIdPattern.test(session)) return { ok: false, error: 'failed' };
+      if (session !== undefined && !isSessionId(session)) return { ok: false, error: 'failed' };
       const fork = session === undefined ? 'shell' : await goingOn(agent, { session, as: 'fork' });
       if (fork === undefined) return { ok: false, error: 'failed' };
       const made = await opened('tab', 'create', '--workspace', source.workspaceId, ...(source.cwd === undefined ? [] : ['--cwd', source.cwd]));
@@ -820,7 +823,7 @@ function groupedIn(groups, workspaceId) {
 /**
  * herdr's workspaces and tabs in its own order — the workspaces by their numbers, the tabs as herdr lists them: a tab
  * keeps the number it was opened with when it is moved — with the panes in each tab.
- * @param {HerdrView} view
+ * @param {HerdrShown} view
  * @param {ReadonlyMap<string, string | undefined>} titles — the panes', by id
  * @returns {import('../public/model/herdr.js').HerdrWorkspace[]}
  */
@@ -857,7 +860,7 @@ function layoutOf(view, titles) {
 
 /**
  * A pane as the page is told of it.
- * @param {HerdrView} view
+ * @param {HerdrShown} view
  * @param {Pane} pane
  * @param {{ title: string | undefined, folder: string | undefined }} told
  * @returns {import('../public/model/herdr.js').HerdrPane}
@@ -1001,9 +1004,6 @@ function folderName(folder) {
 /** The looks for a session just started to show in its pane: some seconds go by till then on a slow computer. */
 const shownLooks = 40;
 const shownStepMs = 250;
-
-/** A session's id, as Claude Code, Codex and Antigravity CLI make them. */
-const sessionIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * The name of a tab's copy: "<its name>::<n>", n the first number the workspace's tabs leave free; a copy of a copy is

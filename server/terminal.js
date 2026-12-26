@@ -13,6 +13,8 @@
  * @typedef {{ read: (pane: string) => Promise<ScreenRead>, type: (pane: string, text: string) => Promise<TypeOutcome> }} PaneIo
  */
 
+/** @typedef {ReturnType<typeof createTerminals>} Terminals */
+
 /**
  * @param {{ io: PaneIo, quickMs: number, slowMs: number, quickForMs: number }} deps — the screen is read every quickMs
  *   for quickForMs after it changed or was typed into, every slowMs otherwise

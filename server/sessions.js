@@ -59,6 +59,8 @@ const unknownSummary = { title: undefined, cwd: undefined, startedIn: undefined,
  *   has no transcript before its first message is listed by its folder.
  */
 
+/** @typedef {ReturnType<typeof createSessionIndex>} SessionIndex */
+
 /**
  * Session index with a summary cache: a file is reread only if its size or modification time changed.
  * There can be thousands of sessions, so a single list request computes summaries within a time budget

@@ -25,7 +25,7 @@ import { createRetry } from './retry.js';
 
 /** The events a feed is sent (server/stream.js). */
 const feedEvents = ['entries', 'earlier', 'ready', 'reset', 'missing', 'cursor', 'session-status'];
-/** What the viewer sends now and then over a stream that has nothing else to say (server/app.js: eventStream). */
+/** What the viewer sends now and then over a stream that has nothing else to say (server/http.js: eventStream). */
 const pingEvent = 'ping';
 const open = 1;
 const closed = 2;

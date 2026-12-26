@@ -89,6 +89,8 @@ const keptPrompts = 5;
  * @property {() => Promise<import('./agy-terminal.js').QueuedMode>} [agyQueuedMode]
  */
 
+/** @typedef {ReturnType<typeof createComposer>} Composer */
+
 /** @param {ComposerDeps} deps */
 export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) {
   /** @type {Readonly<Record<import('../public/model/composer.js').Agent, ComposedAgent>>} */

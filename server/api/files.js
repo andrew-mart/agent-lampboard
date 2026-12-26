@@ -31,8 +31,8 @@ import { askedBytes, attachment, fileToDownload, folderToZip, uploadFile, writeZ
  * @property {(request: import('../http.js').IncomingMessage) => import('../computers.js').Computers} computersOf The other
  *   computers whose files open here, as a request has them.
  * @property {readonly string[]} browse The folders whose files open by a path typed into the page (browse.js), whole paths.
- * @property {import('../language-servers.js').LanguageServers} languageServers They look names in files up, as an editor
- *   does.
+ * @property {Pick<import('../language-servers.js').LanguageServers, 'lookUp'>} languageServers They look names in files up, as
+ *   an editor does.
  */
 
 /** What HTTP says of each refusal. */
@@ -134,17 +134,14 @@ export function fileAddresses({ computersOf, browse, languageServers }) {
       '/api/file/image': at(['path'], sendImage),
       '/api/file/download': at(['path'], sendDownload),
       // who last changed each line of the file, and the commit behind one of them
-      '/api/file/blame': at(['path'], async ({ url, response }) => sendJson(response, await fileBlame(param(url, 'path'), { home: homedir(), signal: goneSignal(response) }))),
+      '/api/file/blame': at(['path'], sendBlame),
       '/api/file/commit': at(['path'], sendCommit),
       '/api/folder/download': at(['path'], sendFolderZip),
       '/api/folder/*': (asked) => whereItIs(asked, [folderAsked(asked.rest)], sendFolderFile),
-      // a project's folder for the file panel: its folders, then its files — by name, or by date modified, the latest first
-      '/api/dir': at(['path'], async ({ url, response }) => sendOutcome(response, await listFolder(param(url, 'path'), { home: homedir(), maxEntries: maxFolderEntries, order: folderOrderOf(url.searchParams.get('order')), dates }))),
-      // what is at a path typed into the page, in the folders given to browse: a file, or a folder with what is in it
-      '/api/browse': at(['path'], async ({ url, response }) => sendOutcome(response, await browsed.look(param(url, 'path'), folderOrderOf(url.searchParams.get('order'))))),
+      '/api/dir': at(['path'], sendFolder),
+      '/api/browse': at(['path'], sendTyped),
       '/api/search': at(['root', 'file'], sendSearch),
-      // a file's links in its project: what it imports, and what imports it
-      '/api/links': at(['path', 'root'], async ({ url, response }) => sendOutcome(response, await fileLinks(param(url, 'path'), param(url, 'root'), { home: homedir(), maxMatches: maxSearchMatches, maxBytes: maxFileBytes }))),
+      '/api/links': at(['path', 'root'], sendLinks),
     },
     maxBytes: { '/api/file/save': maxSaveBytes, '/api/file/create': maxSaveBytes },
     post: {
@@ -162,13 +159,32 @@ export function fileAddresses({ computersOf, browse, languageServers }) {
       }),
       // which of the paths a page found are files: a path through a folder with spaces is linked whole only if it is
       // (public/view/file-links.js)
-      '/api/paths/existing': (told) => sendExisting(told, { most: maxPathsAsked, address: '/api/paths/existing', isHere: async (path) => (await fileAt(path, homedir())).ok }),
+      '/api/paths/existing': (told) =>
+        sendExisting(told, { most: maxPathsAsked, address: '/api/paths/existing', isHere: async (path) => (await fileAt(path, homedir())).ok }),
       // which of the folders worked in are folders still: a new workspace's form offers those alone
       // (public/view/folder-offers.js)
-      '/api/folders/existing': (told) => sendExisting(told, { most: maxFoldersAsked, address: '/api/folders/existing', isHere: async (path) => (await folderAt(path, homedir())).ok }),
+      '/api/folders/existing': (told) =>
+        sendExisting(told, { most: maxFoldersAsked, address: '/api/folders/existing', isHere: async (path) => (await folderAt(path, homedir())).ok }),
     },
     bytes: { '/api/file/upload': receiveFile },
   };
+
+  /**
+   * A project's folder for the file panel: its folders, then its files.
+   * @param {Asked} asked — ?path=<the folder>&order=<by name, or by the date modified, the latest first>
+   */
+  async function sendFolder({ url, response }) {
+    const order = folderOrderOf(url.searchParams.get('order'));
+    return sendOutcome(response, await listFolder(param(url, 'path'), { home: homedir(), maxEntries: maxFolderEntries, order, dates }));
+  }
+
+  /**
+   * What is at a path typed into the page, in the folders given to browse: a file, or a folder with what is in it.
+   * @param {Asked} asked — ?path=<it>&order=<the folder's>
+   */
+  async function sendTyped({ url, response }) {
+    return sendOutcome(response, await browsed.look(param(url, 'path'), folderOrderOf(url.searchParams.get('order'))));
+  }
 
   /**
    * A file uploaded from the panel into a folder, its bytes as they are. One too big is refused by its length before anything of
@@ -226,6 +242,11 @@ async function sendImage({ url, response }) {
   return outcome.ok ? sendPicture(response, outcome, { cacheControl: 'no-store' }) : sendOutcome(response, outcome);
 }
 
+/** Who last changed each line of a file. @param {Asked} asked — ?path=<the file> */
+async function sendBlame({ url, response }) {
+  return sendJson(response, await fileBlame(param(url, 'path'), { home: homedir(), signal: goneSignal(response) }));
+}
+
 /**
  * Aborted once the reply is over — sent, or not waited for any more: the page went on to another file.
  * @param {import('../http.js').ServerResponse} response
@@ -260,14 +281,26 @@ async function sendDownload({ url, request, response }) {
   const etag = `"${found.size.toString(16)}-${Math.trunc(found.modifiedAt).toString(16)}"`;
   const lastModified = new Date(found.modifiedAt).toUTCString();
   const asked = askedBytes({ range: request.headers.range, ifRange: text(request.headers['if-range']) }, { size: found.size, etag, lastModified });
-  const headers = { 'Content-Type': 'application/octet-stream', 'Content-Disposition': attachment(found.name), 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes', ETag: etag, 'Last-Modified': lastModified };
+  const headers = {
+    'Content-Type': 'application/octet-stream',
+    'Content-Disposition': attachment(found.name),
+    'Cache-Control': 'no-store',
+    'Accept-Ranges': 'bytes',
+    ETag: etag,
+    'Last-Modified': lastModified,
+  };
   if (asked.kind === 'past-end') {
     response.writeHead(416, { 'Content-Range': `bytes */${found.size}` }).end();
     return;
   }
-  if (asked.kind === 'part') response.writeHead(206, { ...headers, 'Content-Length': String(asked.end - asked.start + 1), 'Content-Range': `bytes ${asked.start}-${asked.end}/${found.size}` });
-  else response.writeHead(200, { ...headers, 'Content-Length': String(found.size) });
-  const bytes = asked.kind === 'part' ? { start: asked.start, end: asked.end } : {};
+  let bytes = {};
+  if (asked.kind === 'part') {
+    const { start, end } = asked;
+    bytes = { start, end };
+    response.writeHead(206, { ...headers, 'Content-Length': String(end - start + 1), 'Content-Range': `bytes ${start}-${end}/${found.size}` });
+  } else {
+    response.writeHead(200, { ...headers, 'Content-Length': String(found.size) });
+  }
   // the device gone midway: nothing to tell it — it asks for the rest when it can
   await pipeline(createReadStream(found.path, bytes), response).catch(() => response.destroy());
 }
@@ -342,10 +375,21 @@ async function sendSearch({ url, response }) {
   const words = param(url, 'q');
   if (words === '' || words.length > maxSearchChars) return refuse(response, 400, 'Bad search');
   /** @type {import('../project.js').SearchQuery} */
-  const query = { text: words, mode: param(url, 'mode') === 'regex' ? 'regex' : 'text', caseSensitive: param(url, 'case') === '1', wholeWord: param(url, 'word') === '1' };
+  const query = {
+    text: words,
+    mode: param(url, 'mode') === 'regex' ? 'regex' : 'text',
+    caseSensitive: param(url, 'case') === '1',
+    wholeWord: param(url, 'word') === '1',
+  };
   const file = url.searchParams.get('file');
   const repository = file === null ? undefined : await repositoryOf(file, { home: homedir() });
   return sendOutcome(response, await searchProject(repository ?? param(url, 'root'), query, { home: homedir(), maxMatches: maxSearchMatches, timeoutMs: searchTimeoutMs }));
+}
+
+/** A file's links in its project: what it imports, and what imports it. @param {Asked} asked — ?path=<the file>&root=<the project> */
+async function sendLinks({ url, response }) {
+  const limits = { home: homedir(), maxMatches: maxSearchMatches, maxBytes: maxFileBytes };
+  return sendOutcome(response, await fileLinks(param(url, 'path'), param(url, 'root'), limits));
 }
 
 /**

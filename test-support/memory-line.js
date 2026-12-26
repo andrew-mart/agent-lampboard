@@ -9,7 +9,7 @@ const origin = 'http://localhost/';
 const pageFolder = new URL('../public/', import.meta.url);
 /** An answer is this many turns of the event loop on its way at most. */
 const turnsAtMost = 8;
-/** How often the viewer says over a stream that it is there, with nothing else to tell (server/app.js: eventStream). */
+/** How often the viewer says over a stream that it is there, with nothing else to tell (server/http.js: eventStream). */
 export const pingEveryMs = 15_000;
 
 /**
@@ -350,7 +350,7 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
   };
 }
 
-/** Whether a write comes from a page of the viewer's own: it takes no other (server/app.js: handleWrite). @param {Headers} headers */
+/** Whether a write comes from a page of the viewer's own: it takes no other (server/app.js: takeTold). @param {Headers} headers */
 function isFromThePage(headers) {
   return headers.get('X-Viewer') === '1' && headers.get('Content-Type')?.startsWith('application/json') === true;
 }

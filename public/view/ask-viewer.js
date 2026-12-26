@@ -45,7 +45,7 @@ export async function askViewer(address, query = {}, how = {}) {
  *   those words its reason: { ok: false, error }
  */
 export async function tellViewer(address, what, { withinMs, changeId, ...how } = {}) {
-  // the viewer takes these from its own page alone, and knows it by the headers (server/app.js: handleWrite)
+  // the viewer takes these from its own page alone, and knows it by the headers (server/app.js: takeTold)
   const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1', ...(changeId === undefined ? {} : { 'X-Viewer-Change': changeId }) };
   const body = JSON.stringify(what);
   const inTime = withinMs === undefined ? {} : { withinMs: withinMs + body.length * msPerCharacter };

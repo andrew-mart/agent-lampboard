@@ -48,7 +48,7 @@ export function systemLaunch(file) {
  *   handlersOf: the programs set for a kind of file, by its extension in lower case; run: a program started apart from
  *   the viewer, whether it started; openAsShell: the file opened as a double click opens it; bringForward: a program's
  *   window brought before its user, by its process's name
- * @returns {import('./app.js').OpenEditor}
+ * @returns {import('./editor.js').OpenEditor}
  */
 export function createSystemEditor({ handlersOf, run, openAsShell, bringForward }) {
   /** @param {string} program @param {boolean} started @returns {import('./editor.js').EditorOutcome} */

@@ -27,7 +27,8 @@ import { agyProcessesAmong, agyStartedSessions, createAgyCheck, createAgyProcess
 import { createAgyModels, readAgyModelsOutput } from '../server/agy-models.js';
 import { createSessionIndex } from '../server/sessions.js';
 import { createTerminals } from '../server/terminal.js';
-import { readUsage, readChatGptUsage, readAgyUsage } from '../server/usage.js';
+import { createTranscripts } from '../server/transcripts.js';
+import { readUsage, readChatGptUsage, readAgyUsage, readCodexUsage } from '../server/usage.js';
 import { createLocalSystemUsage } from '../server/system-usage.js';
 import { createLocalProcesses } from '../server/processes.js';
 import { createLocalTabMemory } from '../server/tab-memory.js';
@@ -96,16 +97,7 @@ const claudeTrustPace = { looks: 60, stepMs: 500 };
 const claudeEndPace = { waitMs: 10_000, stepMs: 100 };
 
 /**
- * @typedef {object} SessionAgent — what an agent alone can tell of a session of its
- * @property {import('../server/app.js').IsRunning} holds — whether it has the session open now
- * @property {import('../server/app.js').ReadSessionStatus} [statusOf] - the model and effort it is at, when no status line
- *   wrote them (session-status.js)
- * @property {(cwd: string | undefined) => Promise<readonly import('../server/commands.js').SlashCommand[]>} commands — what
- *   the session's "/" offers in its folder
- */
-
-/**
- * @param {{ port: number, about: import('../server/app.js').About, power?: import('../server/app.js').Power | undefined, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: import('../server/editor.js').EditorCommand | undefined, vscode: string | undefined, csharpServer: string | undefined, browse: readonly string[], computers: readonly import('../server/other-viewer.js').Computer[] }} options
+ * @param {{ port: number, about: import('../server/api/computer.js').About, power?: import('../server/api/computer.js').Power | undefined, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: import('../server/editor.js').EditorCommand | undefined, vscode: string | undefined, csharpServer: string | undefined, browse: readonly string[], computers: readonly import('../server/other-viewer.js').Computer[] }} options
  * @returns {Promise<{ url: string, close: () => void }>}
  */
 export async function serve({ port, about, power, palette, publicAddresses, herdr, claudeCommand, claudeGptCommand, chatgptUsageFile, codexCommand, agyCommand, restartEnv, editor, vscode, csharpServer, browse, computers }) {
@@ -183,37 +175,32 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     now: Date.now,
     rereadMs: 2000,
   });
-  /** @type {Readonly<Record<import('../public/model/composer.js').Agent, SessionAgent>>} */
+  /** @type {import('../server/agents.js').Agents} */
   const agents = {
     claude: {
       holds: async (id) => latestRecords(await readRecords()).has(id),
       commands: (cwd) => claudeCommands({ config: claude, cwd }),
+      usage: () => readUsage(usageFiles),
     },
     agy: {
       holds: agyProcesses.holds,
       statusOf: agyProcesses.statusOf,
       commands: (cwd) => agyCommands({ config: join(homedir(), '.gemini', 'config'), cwd }),
+      usage: () => readAgyUsage(agyStatusLine, Date.now()),
+      models: agyModels === undefined ? async () => [] : agyModels.list,
     },
     codex: {
       holds: codexThreads.holds,
       statusOf: codexScreenStatus,
       commands: (cwd) => codexCommands({ home: codexHome, user: homedir(), cwd }),
+      usage: () =>
+        readCodexUsage({
+          account: () => readChatGptUsage(chatgptUsageFile, Date.now()),
+          isInUse: async () => (await codexThreads.open()).length > 0,
+          written: index.codexUsage,
+        }),
+      models: codexModels.choices,
     },
-  };
-  /** @type {import('../server/app.js').IsRunning} */
-  const isRunning = async (id) => {
-    for (const agent of Object.values(agents)) if (await agent.holds(id)) return true;
-    return false;
-  };
-  /** @type {import('../server/app.js').ReadSessionStatus} */
-  const sessionStatus = async (id) => {
-    const written = await state.statusTold(id);
-    if (written !== undefined) return written;
-    for (const agent of Object.values(agents)) {
-      const told = await agent.statusOf?.(id);
-      if (told !== undefined) return told;
-    }
-    return undefined;
   };
   // A terminal on the page: through herdr's socket a screen is read in a millisecond or two, so it is read every 40 ms
   // while typing; through the herdr program every call starts a process, a tenth of a second.
@@ -240,40 +227,34 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
   const kinds = [typescriptKind(), csharpServer === undefined ? undefined : csharpKind(csharpServer)].filter((kind) => kind !== undefined);
   const languageServers = createLanguageServers({ kinds, isWorkedIn: async (folder) => hasWorkedIn(folder, (await index.snapshot()).sessions), ...languageServerLimits });
   const server = await startServer({
-    index,
-    power,
     host: '127.0.0.1',
     port,
-    pollMs: 400,
-    changesEveryMs: 2000,
+    publicAddresses,
+    palette,
+    about,
+    sessions: index,
+    agents,
+    transcripts: createTranscripts({ index, forkedFrom: herdrView.forkedFrom, agyRewound: agyProcesses.rewound }),
+    herdrView,
     composer,
+    terminals,
+    tabMemory: createLocalTabMemory(run),
     state,
     desks,
-    about,
-    palette,
-    publicAddresses,
-    herdrView,
-    terminals,
-    usage: () => readUsage(usageFiles),
-    system: createLocalSystemUsage(),
-    processes: createLocalProcesses(),
-    tabMemory: createLocalTabMemory(run),
-    chatgptUsage: () => readChatGptUsage(chatgptUsageFile, Date.now()),
-    agyUsage: () => readAgyUsage(agyStatusLine, Date.now()),
-    connectVoice: () => connectCodex(codexHome),
-    codexModels: codexModels.choices,
-    agyModels: agyModels === undefined ? async () => [] : agyModels.list,
-    agyRewound: agyProcesses.rewound,
-    sessionStatus,
-    isRunning,
+    computer: {
+      system: createLocalSystemUsage(),
+      processes: createLocalProcesses(),
+      openInFileManager,
+      openInEditor: editor !== undefined ? (path, line) => openInEditor(editor, path, line) : systemEditor,
+      vscode: vscodeServer,
+      power,
+    },
     browse: browse.map((folder) => resolve(wholePath(folder, homedir()))),
     computers,
-    editor: editor !== undefined ? (path, line) => openInEditor(editor, path, line) : systemEditor,
-    fileManager: openInFileManager,
-    commands: ({ agent, cwd }) => agents[agent].commands(cwd),
-    vscode: vscodeServer,
     languageServers,
-    codexInUse: async () => (await codexThreads.open()).length > 0,
+    connectCodex: () => connectCodex(codexHome),
+    pollMs: 400,
+    changesEveryMs: 2000,
   });
   const url = `http://127.0.0.1:${server.port}/`;
   console.log(`Agent Lampboard ${about.version}: ${url}`);

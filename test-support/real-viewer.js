@@ -1,6 +1,7 @@
 // The server, started over what a viewer in memory is given (memory-viewer.js: Knows): the same questions can be put to
 // both, and their answers compared (test/memory-viewer.test.js). Its home is a folder of the test's; the paths a test
 // writes, /home/ann, are in there.
+import assert from 'node:assert/strict';
 import { mkdir, realpath, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { splitTabIcon } from '../public/model/tab-icon.js';
@@ -10,6 +11,7 @@ import { createDeskFiles } from '../server/desk-files.js';
 import { createDesks } from '../server/desks.js';
 import { createHerdrView } from '../server/herdr-view.js';
 import { createSessionIndex } from '../server/sessions.js';
+import { createTranscripts } from '../server/transcripts.js';
 import { openViewerState } from '../server/viewer-state.js';
 import { tempDir } from './temp-dir.js';
 
@@ -71,28 +73,36 @@ export async function startRealViewer(t, knows) {
     const { sessions } = await herdrView.workspacesOf([info]);
     return { startedIn: info.startedIn, workspace: sessions[id] };
   };
+  /** @type {import('../server/agents.js').Agent} */
+  const claude = { holds: async () => false, commands: async () => [], usage: async () => undefined };
+  const other = { ...claude, models: async () => [] };
   const server = await startServer({
-    index,
-    herdrView,
-    composer: createComposer({ herdr: run, find: herdrView.find }),
-    desks: createDesks({ registry: kept('desks.json'), files: createDeskFiles(), limit: 200, place }),
-    state,
-    terminals: { stream: async () => undefined, type: async () => ({ ok: true }) },
-    usage: async () => undefined,
-    system: { read: async () => ({ cpu: 3, memory: { used: 1, total: 2 }, gpu: undefined }) },
-    processes: { read: async () => [] },
-    tabMemory: async () => ({}),
-    isRunning: async () => false,
-    editor: undefined,
-    fileManager: async () => true,
-    commands: async () => [],
-    codexInUse: async () => false,
-    languageServers: { lookUp: async () => ({ ok: false, error: 'no-server' }), close: () => undefined },
-    about: { name: 'viewer', version: '1.0.0' },
-    palette: 'clay',
-    publicAddresses: [],
     host: '127.0.0.1',
     port: 0,
+    publicAddresses: [],
+    palette: 'clay',
+    about: { name: 'viewer', version: '1.0.0' },
+    sessions: index,
+    agents: { claude, agy: other, codex: other },
+    transcripts: createTranscripts({ index, forkedFrom: herdrView.forkedFrom, agyRewound: async () => undefined }),
+    herdrView,
+    composer: createComposer({ herdr: run, find: herdrView.find }),
+    terminals: { stream: async () => undefined, type: async () => ({ ok: true }) },
+    tabMemory: async () => ({}),
+    state,
+    desks: createDesks({ registry: kept('desks.json'), files: createDeskFiles(), limit: 200, place }),
+    computer: {
+      system: { read: async () => ({ cpu: 3, memory: { used: 1, total: 2 }, gpu: undefined }) },
+      processes: { read: async () => [] },
+      openInFileManager: async () => true,
+      openInEditor: undefined,
+      vscode: undefined,
+      power: undefined,
+    },
+    browse: [],
+    computers: [],
+    languageServers: { lookUp: async () => ({ ok: false, error: 'no-server' }) },
+    connectCodex: () => assert.fail('No voice in this test'),
     pollMs: 1000,
     changesEveryMs: 1000,
   });
