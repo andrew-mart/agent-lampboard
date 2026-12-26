@@ -42,6 +42,8 @@
  * @property {Overlay | undefined} parent what it was opened from: its button, its place, or itself, is inside that one
  * @property {() => void} putBack leaves the page as it was before it opened
  * @property {Element | null} focusBefore
+ * @property {boolean} isSeen whether its user can see it: not while it is scrolled away with the list it is in, or in a
+ *   drawer slid off the screen or a panel put away. The browser tells of it, a moment after
  * @property {boolean} isLeft whether the last press landed elsewhere: its user has gone on to something else
  */
 
@@ -57,7 +59,7 @@ export function createOverlays() {
   /**
    * What is open, by its element, which alone holds it: a view out of the page for a while — a note, a document shown in
    * its place — comes back with what was open in it, and a view let go of takes that along.
-   * @type {WeakMap<HTMLElement, Overlay>}
+   * @type {WeakMap<Element, Overlay>}
    */
   const overlayOf = new WeakMap();
   /** The same, the one opened last at the end. */
@@ -66,16 +68,10 @@ export function createOverlays() {
   const opened = () => order.map((one) => one.deref()).filter((overlay) => overlay !== undefined);
   /** What is open in the page: the rest neither closes nor moves while its view is out of it. */
   const inPage = () => opened().filter(({ element }) => element.isConnected);
-  /**
-   * What is open and out of sight: scrolled away with the list it is in, in a drawer slid off the screen or a panel put
-   * away. The browser tells of it, a moment after.
-   * @type {WeakSet<Element>}
-   */
-  const unseen = new WeakSet();
   const sight = new window.IntersectionObserver((changes) => {
     for (const { target, isIntersecting } of changes) {
-      if (isIntersecting) unseen.delete(target);
-      else unseen.add(target);
+      const overlay = overlayOf.get(target);
+      if (overlay !== undefined) overlay.isSeen = isIntersecting;
     }
   });
   /** The listeners below, there only while something is open. */
@@ -99,7 +95,6 @@ export function createOverlays() {
   /** @param {Overlay} overlay */
   const forget = (overlay) => {
     overlayOf.delete(overlay.element);
-    unseen.delete(overlay.element);
     sight.unobserve(overlay.element);
     const left = opened().filter((one) => one !== overlay);
     order = left.map((one) => new WeakRef(one));
@@ -107,7 +102,7 @@ export function createOverlays() {
   };
 
   /** What an Escape is for: the one opened last of those its user sees, or has the cursor in. @param {KeyboardEvent} event */
-  const topmost = ({ target }) => inPage().findLast((overlay) => holds(overlay, target) || !unseen.has(overlay.element));
+  const topmost = ({ target }) => inPage().findLast((overlay) => holds(overlay, target) || overlay.isSeen);
   /** @param {Overlay} overlay @param {KeyboardEvent} event */
   const shutByEscape = (overlay, event) => {
     event.preventDefault();
@@ -184,7 +179,7 @@ export function createOverlays() {
     const from = [element, ...openedFrom(opening)];
     const parent = before.findLast((overlay) => from.some((one) => overlay.element.contains(one)));
     /** @type {Overlay} */
-    const overlay = { element, how: opening, parent, focusBefore: document.activeElement, isLeft: false, putBack: show(element, opening) };
+    const overlay = { element, how: opening, parent, focusBefore: document.activeElement, isSeen: true, isLeft: false, putBack: show(element, opening) };
     overlayOf.set(element, overlay);
     order.push(new WeakRef(overlay));
     sight.observe(element);
