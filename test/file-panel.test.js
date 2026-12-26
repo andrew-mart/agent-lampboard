@@ -254,7 +254,7 @@ test('What comes for a file only once something else was opened changes nothing'
     globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
       const isLate = new URL(String(address), 'http://localhost/').searchParams.get('path') === 'slow.txt';
       if (isLate) await late;
-      return new Response(JSON.stringify(isLate ? reply : { ok: true, content: 'quick text' }));
+      return new Response(JSON.stringify(isLate ? reply : { ok: true, content: 'quick text', version: 'v1' }));
     };
     const shown = filePanel();
     shown.open('slow.txt');
@@ -265,7 +265,7 @@ test('What comes for a file only once something else was opened changes nothing'
     await settled();
     return [standing(shown).title, (shown.panel.querySelector('.fv-code code') ?? bodyOf(shown.panel).firstElementChild)?.textContent];
   };
-  const text = { ok: true, content: 'slow text' };
+  const text = { ok: true, content: 'slow text', version: 'v1' };
   const folder = { ok: false, error: 'not-a-file' };
 
   assert.deepEqual(
@@ -471,7 +471,7 @@ function serveBlamed(files, commits = {}) {
     const file = files[url.searchParams.get('path') ?? ''];
     /** @type {Record<string, () => object>} */
     const replies = {
-      '/api/file': () => (file === undefined ? { ok: false, error: 'not-found' } : { ok: true, content: file.content }),
+      '/api/file': () => (file === undefined ? { ok: false, error: 'not-found' } : { ok: true, content: file.content, version: 'v1' }),
       '/api/file/blame': () => (file?.runs === undefined ? { ok: false, error: 'no-history' } : { ok: true, commits: [adding, rounding], runs: file.runs }),
       '/api/file/commit': () => ({ ok: true, binary: false, ...commits[url.searchParams.get('commit') ?? ''] }),
     };
@@ -1883,7 +1883,7 @@ test('filePanel_Should_ReturnToDocument_When_FollowingLinkToFolder', async (t) =
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (/** @type {string | URL | Request} */ address) => {
     const path = new URL(String(address), 'http://localhost/').searchParams.get('path') ?? '';
-    if (path === 'D:/dev/x/README.md') return new Response(JSON.stringify({ ok: true, content: '# Guide\n' }));
+    if (path === 'D:/dev/x/README.md') return new Response(JSON.stringify({ ok: true, content: '# Guide\n', version: 'v1' }));
     if (path === 'D:/dev/x/assets') return new Response(JSON.stringify({ ok: false, error: 'not-a-file' }), { status: 400 });
     return new Response(JSON.stringify({ ok: false, error: 'not-found' }), { status: 404 });
   };

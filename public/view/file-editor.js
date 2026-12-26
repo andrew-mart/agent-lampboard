@@ -5,9 +5,10 @@
 // unsaved when the panel shows something else are kept, and come back when the file is edited again. The name at the
 // cursor is looked up in the project: its definition, what implements it, its uses.
 import { isRecord, text } from '../model/narrow.js';
-import { askViewer, tellViewer } from './ask-viewer.js';
+import { refusalIn, tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { readFile } from './read-file.js';
 
 /**
  * @typedef {import('./file-links.js').FileTarget} FileTarget
@@ -26,16 +27,6 @@ import { icon } from './icons.js';
  * @typedef {{ title: () => string, switch: () => void }} NotesEngine — the notes' editor, a live preview or blocks: title
  *   names what a switch does; switch: the other one chosen — for the notes and the markdown files alike
  */
-
-/** Why a file did not open for editing. */
-/** @type {Readonly<Record<string, string>>} */
-const openRefusals = {
-  'not-found': 'File not found: it was deleted, renamed, or the path is not exact.',
-  'too-large': 'The file is larger than 20 MB and is not edited here.',
-  binary: 'This is not a text file.',
-  'not-a-file': 'This is a folder, not a file.',
-  'not-absolute': 'The path is not absolute — it is unclear which folder it is relative to.',
-};
 
 /** Why a save did not happen. */
 /** @type {Readonly<Record<string, string>>} */
@@ -120,7 +111,7 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     }
     const draft = drafts.get(target.path);
     drafts.delete(target.path);
-    const editor = await makeEditor(host, { text: draft?.text ?? read.content, path: target.path, line: target.line, onChange: showChanged, onSave: () => void saveNow(), onLook: lookUp });
+    const editor = await makeEditor(host, { text: draft?.text ?? read.text, path: target.path, line: target.line, onChange: showChanged, onSave: () => void saveNow(), onLook: lookUp });
     if (turn !== opens) {
       // overtaken while the editor was made: its text goes back to the drafts, as leaving would keep it
       if (draft !== undefined) drafts.set(target.path, draft);
@@ -230,38 +221,21 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
 }
 
 /**
- * The file's text and version, or why it is not there.
- * @param {string} path
- * @returns {Promise<{ ok: true, content: string, version: string } | { ok: false, message: string }>}
- */
-async function readFile(path) {
-  const { ok, content, version, error: reason } = fileIn(await askViewer('/api/file', { path }));
-  if (ok && content !== undefined && version !== undefined) return { ok, content, version };
-  return { ok: false, message: (reason === undefined ? undefined : openRefusals[reason]) ?? 'Could not get the file from the viewer.' };
-}
-
-/**
  * @param {{ path: string, content: string, version: string }} save
  * @returns {Promise<{ ok: true, version: string } | { ok: false, message: string, changed: { content: string, version: string } | undefined }>}
  *   — changed: what the file holds now, when it was written since it was read
  */
 async function writeFile(save) {
-  const { ok, content, version, error: reason } = fileIn(await tellViewer('/api/file/save', save));
-  if (ok && version !== undefined) return { ok, version };
+  const answer = await tellViewer('/api/file/save', save);
+  const refusal = refusalIn(answer);
+  const file = isRecord(answer) ? answer : {};
+  const [content, version] = [text(file.content), text(file.version)];
+  if (refusal === undefined && version !== undefined) return { ok: true, version };
   return {
     ok: false,
-    message: (reason === undefined ? undefined : saveRefusals[reason]) ?? 'Not saved: the viewer did not answer.',
-    changed: reason === 'changed' && content !== undefined && version !== undefined ? { content, version } : undefined,
+    message: saveRefusals[refusal ?? 'no-answer'] ?? 'Not saved: the viewer did not answer.',
+    changed: refusal === 'changed' && content !== undefined && version !== undefined ? { content, version } : undefined,
   };
-}
-
-/**
- * What the viewer tells of a file read or saved, or why it was not.
- * @param {unknown} answer
- */
-function fileIn(answer) {
-  const told = isRecord(answer) ? answer : {};
-  return { ok: told.ok === true, content: text(told.content), version: text(told.version), error: text(told.error) };
 }
 
 /**
