@@ -49,13 +49,6 @@ export function arrows(from, to, [back, ahead] = upAndDown) {
   return Array.from({ length: Math.abs(to - from) }, () => (to < from ? back : ahead));
 }
 
-/** The choice that opens a line for one's own words: Claude Code's, Codex's, agy's. */
-const ownWords = /^(?:Type something|Type your answer$|Other(?:\s*\(write an answer\))?$|Write-in\.\.\.$)/;
-/** @param {Answer} option */
-export const takesOwnWords = ({ label }) => ownWords.test(label);
-/** What picks an answer once the cursor is on it. @param {Answer} option @returns {Steps} */
-export const enterOrWords = (option) => (takesOwnWords(option) ? ['words', 'enter'] : ['enter']);
-
 /** Where the cursor is in a list; on its first answer when none is marked. @param {readonly Answer[]} options */
 const cursorIn = (options) => Math.max(0, options.findIndex((option) => option.current));
 
@@ -63,10 +56,10 @@ const cursorIn = (options) => Math.max(0, options.findIndex((option) => option.c
  * Answers gone to with the arrows, and picked there.
  * @param {readonly Answer[]} options
  * @param {{ pick?: (option: Answer) => Steps, along?: Direction }} [list] - pick: what picks the answer once the cursor is
- *   on it — Enter, one's own words before it, unless told
+ *   on it — Enter, unless told
  * @returns {TerminalOption[]}
  */
-export function byArrows(options, { pick = enterOrWords, along = upAndDown } = {}) {
+export function byArrows(options, { pick = () => ['enter'], along = upAndDown } = {}) {
   const cursor = cursorIn(options);
   return options.map((option, at) => ({ ...option, steps: [...arrows(cursor, at, along), ...pick(option)] }));
 }
@@ -75,15 +68,16 @@ export function byArrows(options, { pick = enterOrWords, along = upAndDown } = {
  * Numbered answers, picked by their digits: that of one's own words opens the line for them, and Enter sends them. One without
  * a digit is gone to with the arrows.
  * @param {readonly Answer[]} options
+ * @param {(option: Answer) => boolean} [takesWords] - none does, unless told
  * @returns {TerminalOption[]}
  */
-export function byDigits(options) {
+export function byDigits(options, takesWords = () => false) {
   const cursor = cursorIn(options);
   return options.map((option, at) => {
     const digit = digitOf(option);
     /** @type {Steps} */
     const there = digit === undefined ? arrows(cursor, at) : [digit];
-    if (takesOwnWords(option)) return { ...option, steps: [...there, 'words', 'enter'] };
+    if (takesWords(option)) return { ...option, steps: [...there, 'words', 'enter'] };
     return { ...option, steps: digit === undefined ? [...there, 'enter'] : there };
   });
 }

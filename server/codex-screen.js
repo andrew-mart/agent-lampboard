@@ -168,6 +168,8 @@ function answerLine(lines, question) {
 const optionLine = /^(›| ) (\d)\. (.+)$/;
 /** A line under an option, indented past its number: its description. */
 const detailLine = /^ {5}(\S.*)$/;
+/** The line for one's own words: the last choice of a question, or all there is under one without choices. */
+const ownWords = /^(?:Type your answer|Other(?:\s*\(write an answer\))?)$/;
 
 /**
  * What Codex asks in its terminal: the block of lines over its numbered options, and the options, the chosen one under its
@@ -205,7 +207,7 @@ export function codexDialog(screen) {
   let top = end;
   while (top > 0 && (lines[top - 1] ?? '').trim() !== '') top--;
   const asked = lines.slice(top, end).map((line, index) => (index === 0 ? line.trim().replace(/\s{2,}\d+ of \d+$/, '') : line.trim()));
-  const answers = byArrows(options);
+  const answers = byArrows(options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) });
   if (asyncQuestion !== undefined) return { lines: asked, options: answers, ways: waysFromAsync(asyncQuestion) };
   const isOneOfSeveral = lines.slice(last + 1).some((line) => /←\/→ to navigate questions/.test(line));
   return { lines: asked, question: isOneOfSeveral ? asked.at(-1) : undefined, options: answers, ways: [...(isOneOfSeveral ? besideQuestions : []), cancelling] };

@@ -10,7 +10,7 @@
 // and its panels drawn under the box, the box still on the screen though keys go to the panel — /mcp's servers over
 // "Keyboard: ↑/↓ Navigate  enter Actions  esc Exit", a server's actions over "Keyboard: ↑/↓ Navigate  ←/→ Action  enter
 // Select  esc Cancel" (from a live pane of agy 1.5.4)
-import { besideQuestions, byArrows, cancelling, effortLevels, enterOrWords, goingBack, sideways } from './dialog-steps.js';
+import { besideQuestions, byArrows, cancelling, effortLevels, goingBack, sideways } from './dialog-steps.js';
 
 /**
  * @typedef {import('./dialog-steps.js').Answer} Answer
@@ -191,9 +191,9 @@ const toSend = (name) => ({ label: `${name} (Enter)`, leaves: false, steps: ['en
  * @param {Answer} option
  * @returns {Steps}
  */
-function pickOf(option) {
-  if (option.checked !== undefined) return ['space'];
-  return option.label === writeIn ? ['enter', 'words', 'enter'] : enterOrWords(option);
+function pickOf({ label, checked }) {
+  if (checked !== undefined) return ['space'];
+  return label === writeIn ? ['enter', 'words', 'enter'] : ['enter'];
 }
 
 /** agy's prompt box, or what it asks in the box's place. @type {import('./agent-terminal.js').PromptBox} */

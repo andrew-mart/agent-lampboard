@@ -7,7 +7,7 @@
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js). Each answer comes with the keys Claude Code takes for it.
 import { endsInDialogKeys, isBoxCutAbove, showsTranscript, shownInBox } from './claude-screen.js';
-import { arrows, besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, takesOwnWords, toNext, toPrevious } from './dialog-steps.js';
+import { arrows, besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, toNext, toPrevious } from './dialog-steps.js';
 import { rewindDialog } from './rewind.js';
 
 /**
@@ -77,7 +77,7 @@ function numberedDialog(screen) {
     return { ...asked, options: answers.options, ways: [...answers.ways, out] };
   }
   // beside previews, and as it asks whether to switch the model, a digit picks nothing
-  const picked = isBesidePreviews || said[0] === 'Switch model?' ? byArrows(options) : byDigits(options);
+  const picked = isBesidePreviews || said[0] === 'Switch model?' ? byArrows(options) : byDigits(options, takesOwnWords);
   return { ...asked, options: picked, ways: [...(isTabbed ? besideQuestions : []), out] };
 }
 
@@ -115,6 +115,9 @@ function answersIn(body) {
   }
   return { said, options, goesOn, isBesidePreviews: frames.length > 0 };
 }
+
+/** Whether an answer is the line for one's own words, with none on it yet. @param {Answer} option */
+const takesOwnWords = (option) => option.label.startsWith('Type something');
 
 /**
  * The answers of a question of several, and the ways on from it. A digit ticks an answer, and ← and → go to the questions

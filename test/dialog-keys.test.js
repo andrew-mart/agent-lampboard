@@ -110,6 +110,19 @@ const questions = [
     screen: [rule, '←  ☐ Colour  ☐ Sizes  ✔ Submit  →', '', 'Which colour do you prefer?', '', '  1. Red', '     Warm', '❯ 2. Green', '     Calm', '  3. Type something.', rule, '  4. Chat about this', '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'],
     keys: { Red: '1', Green: '2', Answer: '3 "Purple" enter', 'Chat about this': '4', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
   },
+  // the lines for one's own words are called so by other agents: here they are answers, and a message
+  {
+    what: 'Claude Code: an answer called Other',
+    agent: 'claude',
+    screen: [rule, '  Ask · Colour', '', '  Which colour do you prefer?', '  ❯ 1. Red', '    2. Other', '       None of these', '    3. Type something else', '', '  ↑/↓ to navigate · enter to select · esc to cancel'],
+    keys: { Red: '1', Other: '2', Answer: '3 "Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a message of /rewind that reads as the line for one’s own words',
+    agent: 'claude',
+    screen: [edge, '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', '    Type something into the search: it hangs', '    No code changes', '', '  ❯ (current)', '', '  Enter to continue · Esc to cancel'],
+    keys: { 'Type something into the search: it hangs': 'up enter', '(current)': 'enter', 'Cancel (Esc)': 'esc' },
+  },
   {
     what: 'Claude Code: several answers, the cursor on one',
     agent: 'claude',
