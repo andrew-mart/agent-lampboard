@@ -10,7 +10,7 @@ const server = { screen: '$ npm start' };
  */
 const openedAtTerminal = (t, device = 'computer') => openPage(t, { herdr: { shop: { server } } }, { at: '#/pane/w1:p1', device });
 /** The keys the pane was told, a request each. @param {Awaited<ReturnType<typeof openPage>>} page */
-const told = (page) => page.viewer.asked('POST /api/pane/input').map(({ body }) => body);
+const told = (page) => page.viewer.asked('POST /api/pane/input').map(({ body: { pane, data } }) => ({ pane, data }));
 
 test('The keys pressed while others are on their way to a terminal wait for them and go together, in their order', async (t) => {
   const page = await openedAtTerminal(t);
@@ -50,6 +50,20 @@ for (const { how, becomes } of [
     assert.deepEqual([told(page).map(({ data }) => data), terminal(page).says], [['\u001b', '\u001b[A'], '']);
   });
 }
+
+// By that the viewer refuses the ones given up that come all the same, after those typed since
+test('Each request with keys says where it stands among those of its terminal', async (t) => {
+  const page = await openPage(t, { herdr: { shop: { server, logs: {} } } }, { at: '#/pane/w1:p1' });
+
+  await page.key('l');
+  await page.key('s');
+  await page.press('logs', { in: '.herdr-tab-bar' });
+  await page.key('w');
+
+  const orders = page.viewer.asked('POST /api/pane/input').map(({ body: { typist, turn } }) => ({ typist: String(typist), turn }));
+  assert.deepEqual(orders.map(({ turn }) => turn), [1, 2, 1]);
+  assert.equal(new Set(orders.map(({ typist }) => typist)).size, 2);
+});
 
 for (const { how, isBehindProxy } of [
   { how: 'Its viewer out of reach', isBehindProxy: false },

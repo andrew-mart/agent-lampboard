@@ -1515,7 +1515,7 @@ function workspaceOf(body) {
 /**
  * Keys from the page's terminal, typed into a herdr pane.
  * @param {Deps} deps
- * @param {unknown} body — { pane, data }
+ * @param {unknown} body — { pane, data, typist, turn } (terminal.js: KeysTurn)
  * @param {http.ServerResponse} response
  */
 async function typeIntoPane(deps, body, response) {
@@ -1524,7 +1524,8 @@ async function typeIntoPane(deps, body, response) {
     response.writeHead(400).end('Bad pane input');
     return;
   }
-  return sendJson(response, await deps.terminals.type(pane, body.data));
+  const order = typeof body.typist === 'string' && typeof body.turn === 'number' ? { typist: body.typist, turn: body.turn } : undefined;
+  return sendJson(response, await deps.terminals.type(pane, body.data, order));
 }
 
 /** @type {readonly import('./rewind.js').RewindAction[]} */

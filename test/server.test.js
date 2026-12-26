@@ -379,7 +379,7 @@ async function withServer(
     },
   };
   // A pane's terminal shows one screen and closes; the keys typed into a pane are recorded
-  /** @type {string[][]} */
+  /** @type {Parameters<ReturnType<typeof import('../server/terminal.js').createTerminals>['type']>[]} */
   const typed = [];
   /** @type {Pick<ReturnType<typeof import('../server/terminal.js').createTerminals>, 'stream' | 'type'>} */
   const terminals = {
@@ -387,8 +387,8 @@ async function withServer(
       send('screen', { text: `\u001b[32m${pane}\u001b[0m $` });
       send('gone', { missing: false });
     },
-    type: async (pane, data) => {
-      typed.push([pane, data]);
+    type: async (...keys) => {
+      typed.push(keys);
       return { ok: true };
     },
   };
@@ -3019,13 +3019,16 @@ test('pane_Should_StreamScreenOfPaneUntilItIsGone', async (t) => {
 // Keys go into a terminal — with the power of whoever sits at it — only from the viewer's own page
 test('pane_Should_TypeKeysFromViewerPage_And_RefuseOtherSites', async (t) => {
   const { port, typed } = await withServer(t);
-  const body = JSON.stringify({ pane: 'w1:p2', data: 'ls\r' });
+  const body = { pane: 'w1:p2', data: 'ls\r', typist: 'phone', turn: 7 };
+  /** @param {object} what @param {Record<string, string>} [headers] */
+  const tell = (what, headers) => post(port, '/api/pane/input', { ...pageHeaders(port), ...headers }, JSON.stringify(what));
 
-  const typedFromPage = await post(port, '/api/pane/input', pageHeaders(port), body);
-  const forged = await post(port, '/api/pane/input', { ...pageHeaders(port), origin: 'https://evil.example' }, body);
+  const typedFromPage = await tell(body);
+  const forged = await tell(body, { origin: 'https://evil.example' });
+  await tell({ pane: 'w1:p2', data: 'q' });
 
   assert.deepEqual([typedFromPage.status, JSON.parse(typedFromPage.body), forged.status], [200, { ok: true }, 403]);
-  assert.deepEqual(typed, [['w1:p2', 'ls\r']]);
+  assert.deepEqual(typed, [['w1:p2', 'ls\r', { typist: 'phone', turn: 7 }], ['w1:p2', 'q', undefined]]);
 });
 
 // The page imports the terminal as an ES module: a CommonJS file would leave the whole page script unloaded

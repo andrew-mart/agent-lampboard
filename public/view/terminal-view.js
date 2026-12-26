@@ -5,6 +5,7 @@
 // which the terminal scrolls sideways. xterm.js — over 300 KB, most pages never show a terminal — is asked for the
 // first time one is shown, not with the page.
 import { isRecord } from '../model/narrow.js';
+import { newId } from '../model/new-id.js';
 import { redraw } from '../model/terminal.js';
 import { refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { h } from './dom.js';
@@ -186,9 +187,13 @@ function followPane(pane, { draw, say }) {
 /**
  * Keys to the pane in the order typed: while one request is on its way, the keys typed meanwhile wait and go together. One
  * lost, those that waited for it go nowhere: they would say something else without it, "s" and Enter for "ls" and Enter.
+ * A request given up may come to the viewer all the same, held up on the way. Each tells its turn, by which the viewer knows
+ * one that comes after a later one, and types none of it (server/terminal.js).
  * @param {string} pane @param {(words: string) => void} say
  */
 function createKeySender(pane, say) {
+  const typist = newId();
+  let turn = 0;
   let waiting = '';
   let sending = false;
   const flush = async () => {
@@ -196,7 +201,8 @@ function createKeySender(pane, say) {
     while (waiting !== '') {
       const data = waiting;
       waiting = '';
-      const isTaken = refusalIn(await tellViewer('/api/pane/input', { pane, data }, { withinMs: keysTakenMs })) === undefined;
+      turn += 1;
+      const isTaken = refusalIn(await tellViewer('/api/pane/input', { pane, data, typist, turn }, { withinMs: keysTakenMs })) === undefined;
       if (!isTaken) waiting = '';
       say(isTaken ? '' : 'The last keys may not have reached the terminal: look before you go on.');
     }
