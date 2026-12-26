@@ -12,6 +12,7 @@ import { isRecord, text as textOf } from '../model/narrow.js';
 import { createPhraseCount } from '../model/phrases.js';
 import { answerBlocks, sideAnswerMarkdown } from '../model/side-answer.js';
 import { completeCommand, parseCommands } from '../model/command-suggest.js';
+import { changeLaterPrompts, parseLaterPrompts } from '../model/later.js';
 import { askViewer, tellViewer } from './ask-viewer.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createAttachmentStore } from './attachment-store.js';
@@ -22,10 +23,10 @@ import { createDialogCard } from './dialog-card.js';
 import { h } from './dom.js';
 import { createVoiceDock } from './voice.js';
 import { icon } from './icons.js';
-import { createLaterStore } from './later-store.js';
 import { createLaterList } from './later-view.js';
 import { renderMarkdown } from './markdown.js';
 import { browserLocks, browserStorage, createOutbox } from './outbox.js';
+import { createViewerStore } from './viewer-store.js';
 
 /** How often to check whether the session is running and busy — and at once whenever told something changed (pokeLive). */
 const liveRefreshMs = 15_000;
@@ -387,9 +388,13 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
     refreshButtons();
     if (keyboard === 'physical') input.focus();
   };
+  /** The prompts set aside for later, kept by the viewer (~/.agent-lampboard/later.json). */
+  const later = createViewerStore({ address: '/api/later', session: sessionId, parse: parseLaterPrompts, apply: changeLaterPrompts });
+  /** @param {import('../model/later.js').LaterPrompt} prompt */
+  const letGoOf = (prompt) => void later.change({ action: 'remove', id: prompt.id });
   const laterList = createLaterList({
     intoBox: (prompt) => {
-      later.remove(prompt.id);
+      letGoOf(prompt);
       putIntoBox(prompt.text);
     },
     // sent as the box sends it, from the box — an empty one: words written meanwhile are neither sent with it nor lost.
@@ -398,14 +403,14 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
       if (input.value.trim() !== '' || attachments.images().length > 0) return;
       input.value = prompt.text;
       writeDraft(draftKey, input.value);
-      later.remove(prompt.id);
+      letGoOf(prompt);
       fit();
       refreshButtons();
       submitPrompt('queued', 'typed');
     },
-    remove: (prompt) => later.remove(prompt.id),
+    remove: letGoOf,
   });
-  const later = createLaterStore(sessionId, (prompts) => laterList.show(prompts));
+  later.onChange(laterList.show);
   // the prompts sent out of the viewer's reach — or whose reply did not come — waiting to go, over the box: each to send
   // again once refused, or to take back into the box
   const waitingList = h('ul', { className: 'composer-waiting-items' });
@@ -950,7 +955,7 @@ export function createComposer(sessionId, { agent, focusBox, voices, placeOf, as
   const setAside = () => {
     const text = input.value.trim();
     if (!enabled || text === '') return;
-    later.add(text);
+    void later.change({ action: 'add', prompt: { id: newPromptId(), text, at: new Date().toISOString() } });
     input.value = '';
     writeDraft(draftKey, '');
     fit();

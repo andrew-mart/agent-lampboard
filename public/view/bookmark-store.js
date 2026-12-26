@@ -1,61 +1,34 @@
 // @ts-check
-// Session bookmarks kept by the viewer's server (~/.agent-lampboard/bookmarks.json): every device sees the same ones.
+// The messages flagged in a session, kept by the viewer (~/.agent-lampboard/bookmarks.json).
 import { changeBookmarks, parseBookmarks } from '../model/bookmarks.js';
+import { tellViewer } from './ask-viewer.js';
+import { createViewerStore } from './viewer-store.js';
 
 /**
  * @typedef {import('../model/bookmarks.js').Bookmark} Bookmark
- * @typedef {import('../model/bookmarks.js').BookmarkChange} BookmarkChange
- * @typedef {{ list: () => readonly Bookmark[], has: (id: string) => boolean, toggle: (bookmark: Bookmark) => void, onChange: (listener: () => void) => () => void, dispose: () => void }} BookmarkStore
+ * @typedef {object} BookmarkStore
+ * @property {() => readonly Bookmark[]} list
+ * @property {(id: string) => boolean} has — whether a message is flagged, by its id
+ * @property {(bookmark: Bookmark) => void} toggle
+ * @property {(listener: () => void) => () => void} onChange — called each time they change, until the function given back is
+ *   called
+ * @property {() => void} dispose
  */
 
 /**
- * A change shows at once; the server's reply then replaces the list. Coming back to the window reloads the list,
- * so bookmarks made on another device appear.
  * @param {string} sessionId
  * @returns {BookmarkStore}
  */
 export function createBookmarkStore(sessionId) {
-  /** @type {readonly Bookmark[]} */
-  let bookmarks = [];
-  /** @type {Set<() => void>} */
-  const listeners = new Set();
-  /** @param {readonly Bookmark[]} next */
-  const show = (next) => {
-    bookmarks = next;
-    for (const listener of listeners) listener();
-  };
-  /** The changes made: a reply asked for before the latest one — the list, an earlier change's — would take it away. */
-  let changes = 0;
-  const load = async () => {
-    const asked = changes;
-    const response = await fetch(`/api/bookmarks?session=${sessionId}`).catch(() => undefined);
-    if (response?.ok && asked === changes) show(parseBookmarks(await response.json()));
-  };
-  const reload = () => void load();
-  window.addEventListener('focus', reload);
-  reload();
+  const bookmarks = createViewerStore({ address: '/api/bookmarks', session: sessionId, parse: parseBookmarks, apply: changeBookmarks });
+  /** @param {string} id */
+  const has = (id) => bookmarks.now().some((bookmark) => bookmark.id === id);
   return {
-    list: () => bookmarks,
-    has: (id) => bookmarks.some((bookmark) => bookmark.id === id),
-    toggle(bookmark) {
-      /** @type {BookmarkChange} */
-      const change = this.has(bookmark.id) ? { action: 'remove', id: bookmark.id } : { action: 'add', bookmark };
-      const made = ++changes;
-      show(changeBookmarks(bookmarks, change));
-      void sendChange(sessionId, change).then((saved) => {
-        if (made !== changes) return;
-        if (saved === undefined) void load();
-        else show(saved);
-      });
-    },
-    onChange(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    dispose() {
-      window.removeEventListener('focus', reload);
-      listeners.clear();
-    },
+    list: bookmarks.now,
+    has,
+    toggle: (bookmark) => void bookmarks.change(has(bookmark.id) ? { action: 'remove', id: bookmark.id } : { action: 'add', bookmark }),
+    onChange: bookmarks.onChange,
+    dispose: bookmarks.dispose,
   };
 }
 
@@ -68,23 +41,11 @@ export async function moveLocalBookmarksToServer() {
   for (const key of localKeys()) {
     const sessionId = /^viewer\.bookmarks\.(.+)$/.exec(key)?.[1];
     if (sessionId === undefined) continue;
-    const results = await Promise.all(parseBookmarks(readJson(key)).map((bookmark) => sendChange(sessionId, { action: 'add', bookmark })));
-    if (results.every((saved) => saved !== undefined)) removeKey(key);
+    const changes = parseBookmarks(readJson(key)).map((bookmark) => ({ action: 'add', bookmark }));
+    const answers = await Promise.all(changes.map((change) => tellViewer('/api/bookmarks', { session: sessionId, change })));
+    // the viewer answers a change it made with the session's bookmarks
+    if (answers.every(Array.isArray)) removeKey(key);
   }
-}
-
-/**
- * @param {string} sessionId
- * @param {BookmarkChange} change
- * @returns {Promise<readonly Bookmark[] | undefined>} — the session's bookmarks after the change; undefined if the server did not take it
- */
-async function sendChange(sessionId, change) {
-  const response = await fetch('/api/bookmarks', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Viewer': '1' },
-    body: JSON.stringify({ session: sessionId, change }),
-  }).catch(() => undefined);
-  return response?.ok ? parseBookmarks(await response.json()) : undefined;
 }
 
 /** @returns {string[]} */
