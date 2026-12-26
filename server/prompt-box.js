@@ -1,6 +1,8 @@
 // @ts-check
 // An agent's prompt box, worked through its terminal: a text typed into it and seen there, the key that sends it, a draft
 // or a queue taken out of it. How its box is drawn, and what the agent asks in the box's place, each agent knows of itself.
+// An agent at work may ask something at any moment — whether to run a command — and a key meant for the box would answer
+// it. So a key goes to the box only right after a look that shows the text the key is for.
 import { briefLooks, settleOn, settleWhileChanging, showsEndOf, squash, stepMs } from './agent-terminal.js';
 
 /**
@@ -44,19 +46,27 @@ export function boxHolds(shown, text) {
 /**
  * A text typed into the box, and a wait until the box shows it. A long text comes into Claude Code — and Codex — as a
  * paste, and a key that comes while it is still being pasted joins it — Enter as a line break, and nothing is sent; agy
- * takes it a few characters at a time. The wait goes on while the box keeps changing; once it has stood still a few
- * seconds the next key may go all the same — unless the text must show there: it went to something over the box.
+ * takes it a few characters at a time. The wait goes on while the box keeps changing. A text that never shows was taken by
+ * something over the box: no key may follow it. A question that came up meanwhile is waited out briefly: Claude Code gives the
+ * text back to its box, with some.
  * @param {AgentTerminal} terminal
  * @param {string} text
- * @param {{ mustShow: boolean, landed?: (screen: string) => boolean }} options — landed: whether the screen shows the text in
- *   the box; unless told, one with no box has nothing to wait for
- * @returns {Promise<Sent>}
+ * @param {(screen: string) => boolean} [landed] - whether the screen shows it typed; unless told: in the box, or — a box drawn
+ *   in a way the viewer does not make out — on the screen at all
+ * @returns {Promise<Sent>} — asking: the agent asks something in the box's place
  */
-export async function typeIntoBox(terminal, text, { mustShow, landed = (screen) => showsTyped(terminal.box, screen, text) }) {
+export async function typeIntoBox(terminal, text, landed = (screen) => showsTyped(terminal.box, screen, text)) {
   if (!(await terminal.text(text))) return { ok: false, error: 'send-failed' };
-  const seen = await settleWhileChanging(terminal, landed, terminal.box.textIn, typedLooks);
-  if (seen !== undefined || !mustShow) return { ok: true };
-  // what the box showed instead: a dialog over it, or an agent slower still
+  const { box } = terminal;
+  /** The looks running that show a question. */
+  let asked = 0;
+  const seen = await settleWhileChanging(terminal, (screen) => {
+    asked = box.asks(screen) ? asked + 1 : 0;
+    return asked === briefLooks || (asked === 0 && landed(screen));
+  }, box.textIn, typedLooks);
+  if (seen !== undefined && asked === 0) return { ok: true };
+  if (seen !== undefined) return { ok: false, error: 'asking' };
+  // what the box showed instead: something over it the viewer does not know, or an agent slower still
   await warnOfScreen(terminal, `text typed into pane ${terminal.pane} never showed in its box`);
   return { ok: false, error: 'not-typed' };
 }
@@ -67,7 +77,19 @@ export async function typeIntoBox(terminal, text, { mustShow, landed = (screen) 
  * @param {string} text
  */
 function showsTyped(box, screen, text) {
-  return box.textIn(screen) === undefined || boxHolds(box.textIn(screen), text);
+  const shown = box.textIn(screen);
+  return shown === undefined ? showsEndOf(screen, text) : boxHolds(shown, text);
+}
+
+/**
+ * A prompt put into the box: typed, unless it is there already — left there when the agent asked something over it.
+ * @param {AgentTerminal} terminal
+ * @param {string} prompt
+ * @param {string} held — the text in the box, just read
+ * @returns {Promise<Sent>}
+ */
+export async function putIntoBox(terminal, prompt, held) {
+  return held !== '' && squash(held) === squash(prompt) ? { ok: true } : typeIntoBox(terminal, prompt);
 }
 
 /**
@@ -78,6 +100,16 @@ function showsTyped(box, screen, text) {
 export async function warnOfScreen(terminal, what) {
   const screen = (await terminal.read()) ?? '';
   console.warn(`${what}; its screen ends with:\n${screen.split('\n').slice(-12).join('\n')}`);
+}
+
+/**
+ * A command of the agent's own — /btw, /rewind — typed into its empty box, and entered once the box shows it.
+ * @param {AgentTerminal} terminal
+ * @param {string} command
+ * @returns {Promise<boolean>} — false: it was not entered
+ */
+export async function enterCommand(terminal, command) {
+  return (await typeIntoBox(terminal, command)).ok && terminal.keys('enter');
 }
 
 /**

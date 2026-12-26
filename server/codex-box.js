@@ -7,6 +7,7 @@ import { codexDialog, codexDraft, showsQueuedQuestion, showsSideConversation, sh
 import { emptied, erase, steadyDraft } from './prompt-box.js';
 
 /**
+ * @typedef {import('./agent-terminal.js').AgentTerminal} AgentTerminal
  * @typedef {import('./codex-terminal.js').CodexTerminal} CodexTerminal
  * @typedef {import('./prompt-box.js').Draft} Draft
  */
@@ -66,7 +67,7 @@ export function shows(shown, text) {
 
 /**
  * Takes a text back out of the box, where the box shows it and nothing else.
- * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {AgentTerminal} terminal
  * @param {string} text
  * @returns {Promise<boolean>} — whether the box is empty
  */
@@ -79,7 +80,7 @@ export async function takeOut(terminal, text) {
 
 /**
  * The keys that erase a text at the box's end: a paste's mark goes whole at one backspace — or the rest of it key by key.
- * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {AgentTerminal} terminal
  * @param {string} shown — what the box shows of it
  * @param {string} text
  */

@@ -5,7 +5,7 @@ import { driveAgyBtw, hasAgyBtwPanel, readAgyBtw, withAgyBtwClosed } from './agy
 import { driveAgyRewind } from './agy-rewind.js';
 import { agyBox, agyDialog, agyInputBox, agyQueued } from './agy-screen.js';
 import { answerDialog } from './dialog-answer.js';
-import { clearDraft, pressUntilTaken, sendTyped, takeQueueOut, typeIntoBox, warnOfScreen } from './prompt-box.js';
+import { clearDraft, pressUntilTaken, putIntoBox, sendTyped, takeQueueOut, warnOfScreen } from './prompt-box.js';
 import { stopByEsc } from './stop.js';
 
 /**
@@ -104,12 +104,13 @@ function agySession(terminal, working, queuedMode) {
 async function sendPrompt(terminal, prompt, key) {
   await withAgyBtwClosed(terminal);
   // a screen agy is drawing anew shows no box for a moment
-  if ((await settleOn(terminal, (screen) => agyInputBox(screen) !== undefined)) === undefined) {
+  const screen = await settleOn(terminal, (now) => agyInputBox(now) !== undefined);
+  if (screen === undefined) {
     // what stood in the box's place: a dialog of agy's, or a screen the viewer reads amiss
     await warnOfScreen(terminal, `agy's box not found in pane ${terminal.pane}`);
     return { ok: false, error: 'asking' };
   }
-  const typed = await typeIntoBox(terminal, prompt, { mustShow: true });
+  const typed = await putIntoBox(terminal, prompt, agyInputBox(screen) ?? '');
   return typed.ok ? sendTyped(terminal, prompt, key) : typed;
 }
 
@@ -132,7 +133,7 @@ async function sendQueueNow(terminal) {
  * @returns {import('./prompt-box.js').Draft}
  */
 function draftOf(screen) {
-  if (screen === undefined || agyDialog(screen) !== undefined || hasAgyBtwPanel(screen)) return { ok: false, error: 'asking' };
+  if (screen === undefined || hasAgyBtwPanel(screen)) return { ok: false, error: 'asking' };
   const box = agyInputBox(screen);
   return box === undefined ? { ok: false, error: 'asking' } : { ok: true, text: box };
 }

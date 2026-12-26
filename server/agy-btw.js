@@ -8,7 +8,7 @@
 // for the web page.
 import { settleOn, squash, withoutStyles } from './agent-terminal.js';
 import { agyBoxBounds, agyInputBox } from './agy-screen.js';
-import { boxHolds } from './prompt-box.js';
+import { enterCommand } from './prompt-box.js';
 
 /**
  * @typedef {{ start: number, end: number, total: number }} ScrollRange — 1-based line range in agy's expanded /btw view
@@ -52,7 +52,7 @@ const maxScrolls = 200;
 /**
  * Ask a side question in agy's terminal via /btw, expand/scroll if needed, recover Markdown from ANSI when available,
  * unwrap wrapped prose lines, and dismiss the overlay with Enter so the terminal is left clean.
- * @param {import('./agent-terminal.js').StyledTerminal} terminal
+ * @param {import('./agent-terminal.js').AgentTerminal & import('./agent-terminal.js').StyledTerminal} terminal
  * @param {string} question
  * @returns {Promise<import('./btw.js').BtwOutcome>}
  */
@@ -62,10 +62,7 @@ export async function driveAgyBtw(terminal, question) {
   const box = screen === undefined ? undefined : agyInputBox(screen);
   if (box === undefined) return { ok: false, error: 'screen-unreadable' };
   if (box !== '') return { ok: false, error: 'box-not-empty' };
-  const command = `/btw ${asked}`;
-  await terminal.text(command);
-  await settleOn(terminal, (next) => boxHolds(agyInputBox(next), command));
-  await terminal.keys('enter');
+  if (!(await enterCommand(terminal, `/btw ${asked}`))) return { ok: false, error: 'not-asked' };
   if ((await settleOn(terminal, (next) => agySidePanel(next, asked) !== undefined)) === undefined) return { ok: false, error: 'not-asked' };
   return answerOf(terminal, asked);
 }

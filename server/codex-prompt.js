@@ -68,8 +68,9 @@ export function createCodexPrompts() {
       const rest = remainder(session, terminal, held.text, draft);
       if (rest === undefined) return { ok: false, error: 'box-not-empty' };
       if (rest !== '') {
-        const typed = await typeIntoBox(terminal, rest, { mustShow: false, landed: (now) => boxHolds(codexDraft(now), rest) });
-        if (!typed.ok) return typed;
+        const typed = await typeIntoBox(terminal, rest);
+        // a paste may stop on the way: what came of it is looked at below
+        if (!typed.ok && typed.error !== 'not-typed') return typed;
         await terminal.wait(pasteRestMs);
       }
       const visible = await drawnDraft(terminal, draft);

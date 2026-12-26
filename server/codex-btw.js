@@ -3,9 +3,10 @@
 // Codex that draws it beside the thread keeps it, a session of its own, which the page goes to. One that switched its
 // whole terminal over to it had the answer read off the screen, and the terminal switched back to the main thread: the
 // page's next prompt goes there, not into the side conversation.
-import { settleOn, squash } from './agent-terminal.js';
+import { settleOn } from './agent-terminal.js';
 import { takeOut } from './codex-box.js';
 import { codexInputBox, codexPlaceholder, codexSwitchKey, showsSideConversation, showsWorking } from './codex-screen.js';
+import { enterCommand } from './prompt-box.js';
 
 /** A side answer takes as long as Codex thinks: up to a few minutes. */
 const answerStepMs = 500;
@@ -14,8 +15,8 @@ const answerLooks = 360;
 const openLooks = 60;
 
 /**
- * @param {import('./agent-terminal.js').Terminal & { recent: () => Promise<string | undefined> }} terminal — recent: what
- *   it showed lately, lines scrolled off its screen included: an answer taller than it
+ * @param {import('./agent-terminal.js').AgentTerminal & { recent: () => Promise<string | undefined> }} terminal — recent:
+ *   what it showed lately, lines scrolled off its screen included: an answer taller than it
  * @param {{ question: string, beside: () => Promise<string | undefined> }} options — beside: the side conversation Codex
  *   drew beside the thread for it — a session of its own — once Codex wrote it
  * @returns {Promise<import('./btw.js').BtwOutcome>}
@@ -28,9 +29,7 @@ export async function driveCodexBtw(terminal, { question, beside }) {
   if (screen === undefined || box === undefined || showsSideConversation(screen)) return { ok: false, error: 'screen-unreadable' };
   // a draft typed in the terminal would run into the question
   if (box !== codexPlaceholder) return { ok: false, error: 'box-not-empty' };
-  await terminal.text(`/btw ${asked}`);
-  await settleOn(terminal, (next) => squash(codexInputBox(next) ?? '').includes(squash(asked).slice(-24)));
-  await terminal.keys('enter');
+  if (!(await enterCommand(terminal, `/btw ${asked}`))) return notAsked(terminal, asked);
   // Codex draws the side conversation beside the thread and keeps it: it is a session to go to, once Codex wrote it
   for (let look = 0; look < openLooks; look++) {
     const side = await beside();
@@ -39,11 +38,8 @@ export async function driveCodexBtw(terminal, { question, beside }) {
     if (now !== undefined && showsSideConversation(now)) break;
     await terminal.wait(answerStepMs);
   }
-  if ((await settleOn(terminal, showsSideConversation)) === undefined) {
-    // a thread with nothing said yet opens none: Codex leaves the question in its box, its command taken or not
-    if (!(await takeOut(terminal, asked))) await takeOut(terminal, `/btw ${asked}`);
-    return { ok: false, error: 'not-asked' };
-  }
+  // a thread with nothing said yet opens none
+  if ((await settleOn(terminal, showsSideConversation)) === undefined) return notAsked(terminal, asked);
   /** @type {string | undefined} */
   let answer;
   for (let look = 0; look < answerLooks && answer === undefined; look++) {
@@ -62,6 +58,17 @@ export async function driveCodexBtw(terminal, { question, beside }) {
   }
   if (answer === undefined) return { ok: false, error: 'no-answer' };
   return answer === '' ? { ok: false, error: 'answer-unreadable' } : { ok: true, answer };
+}
+
+/**
+ * Takes the question back out of the box, where Codex left it — its command taken, or not even that.
+ * @param {import('./agent-terminal.js').AgentTerminal} terminal
+ * @param {string} asked
+ * @returns {Promise<import('./btw.js').BtwOutcome>}
+ */
+async function notAsked(terminal, asked) {
+  if (!(await takeOut(terminal, asked))) await takeOut(terminal, `/btw ${asked}`);
+  return { ok: false, error: 'not-asked' };
 }
 
 /**

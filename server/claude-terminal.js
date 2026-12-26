@@ -10,7 +10,7 @@ import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.
 import { choiceDialog, claudeBox } from './dialog.js';
 import { answerWhileShown, typeAnswer } from './dialog-answer.js';
 import { foregroundPids, panesRunning, succeeded } from './herdr.js';
-import { clearDraft, sendTyped, takeQueueOut, typeIntoBox } from './prompt-box.js';
+import { boxHolds, clearDraft, putIntoBox, sendTyped, takeQueueOut, typeIntoBox } from './prompt-box.js';
 import { latestRecords, processKey } from './registry.js';
 import { confirmShows, driveRewind, messagePutBackBy, takeBackPrompt } from './rewind.js';
 import { driveStop } from './stop.js';
@@ -131,23 +131,36 @@ async function sendPrompt(terminal, prompt) {
  * @returns {Promise<Sent>}
  */
 async function sendNow(terminal, prompt) {
-  if (prompt !== '') {
-    // into the box without Enter: Enter would only queue it as well
-    const typed = await typePrompt(terminal, prompt);
-    if (!typed.ok) return typed;
-  }
+  // into the box without Enter: Enter would only queue it as well
+  const ready = prompt === '' ? await freeBox(terminal) : await typePrompt(terminal, prompt);
+  if (!ready.ok) return ready;
   return (await terminal.keys('ctrl+x')) && (await terminal.keys('ctrl+s')) ? { ok: true } : { ok: false, error: 'send-failed' };
 }
 
 /**
- * A prompt typed into the box — the side panel left open over it closed first. With the box in view, its text must show
- * there: what does not was taken by something over the box, a dialog; a screen with no box made out is typed into as it is.
+ * A prompt typed into the box, not while Claude Code asks something: its keys would answer it. A screen with no box made
+ * out on it is typed into as it is.
  * @param {ClaudeTerminal} terminal
  * @param {string} prompt
+ * @returns {Promise<Sent>}
  */
 async function typePrompt(terminal, prompt) {
+  const free = await freeBox(terminal);
+  if (!free.ok) return free;
+  const held = shownInBox(free.screen);
+  if (held !== undefined) return putIntoBox(terminal, prompt, held);
+  return typeIntoBox(terminal, prompt, (screen) => shownInBox(screen) === undefined || boxHolds(shownInBox(screen), prompt));
+}
+
+/**
+ * Closes the side panel left open over the box, for the box to take the keys; asking: something else takes them.
+ * @param {ClaudeTerminal} terminal
+ * @returns {Promise<{ ok: true, screen: string } | { ok: false, error: 'asking' | 'send-failed' }>}
+ */
+async function freeBox(terminal) {
   const screen = await withPanelClosed(terminal);
-  return typeIntoBox(terminal, prompt, { mustShow: screen !== undefined && shownInBox(screen) !== undefined });
+  if (screen === undefined) return { ok: false, error: 'send-failed' };
+  return terminal.box.asks(screen) || hasBtwPanel(screen) ? { ok: false, error: 'asking' } : { ok: true, screen };
 }
 
 /**
@@ -176,7 +189,7 @@ async function openPicker(terminal) {
 function draftOf(styled) {
   if (styled === undefined) return { ok: false, error: 'asking' };
   const screen = plainScreen(styled);
-  if (choiceDialog(screen) !== undefined || hasBtwPanel(screen)) return { ok: false, error: 'asking' };
+  if (hasBtwPanel(screen)) return { ok: false, error: 'asking' };
   if (holdsQueued(styled)) return { ok: true, text: '' };
   const box = inputBox(screen);
   return box === undefined ? { ok: false, error: 'asking' } : { ok: true, text: box };

@@ -6,7 +6,7 @@
 // before Enter, once the cursor stands still. On any surprise the panel is closed and nothing is rewound.
 import { settleOn, squash, stepMs } from './agent-terminal.js';
 import { agyInputBox, rewindRows } from './agy-screen.js';
-import { erase } from './prompt-box.js';
+import { enterCommand, erase } from './prompt-box.js';
 
 /** How far from the counted row to look for the message: the panel may list a message or two the count did not. */
 const searchSteps = [0, 1, -1, 2, -2, 3, -3];
@@ -14,7 +14,7 @@ const searchSteps = [0, 1, -1, 2, -2, 3, -3];
 const stillLooks = 20;
 
 /**
- * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {import('./agent-terminal.js').AgentTerminal} terminal
  * @param {{ stepsUp: number, prompt: string }} options — stepsUp: how many of the listed messages up from "(current)" the
  *   one to rewind to is, the newest one up; prompt: its text
  * @returns {Promise<import('./rewind.js').RewindOutcome>}
@@ -34,8 +34,7 @@ export async function driveAgyRewind(terminal, { stepsUp, prompt }) {
     await erase(terminal, box.length);
     if ((await settleOn(terminal, (next) => agyInputBox(next) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
   }
-  await terminal.text('/rewind');
-  await terminal.keys('enter');
+  if (!(await enterCommand(terminal, '/rewind'))) return refuse('menu-not-shown');
   if ((await settleOn(terminal, (next) => rewindRows(next) !== undefined)) === undefined) return refuse('menu-not-shown');
   if (!(await moveToMessage(terminal, { stepsUp, prompt }))) return refuse('message-not-found');
   await terminal.keys('enter');
@@ -65,7 +64,9 @@ async function moveToMessage(terminal, { stepsUp, prompt }) {
     // the list stops at its ends: down past the bottom lands on "(current)" whatever its length
     await terminal.keys(...repeat('down', furthest), ...repeat('up', target));
     const chosen = await cursorAtRest(terminal);
-    if (chosen !== undefined && names(chosen.text, prompt)) return true;
+    // the panel is gone: what is there instead would take the arrows
+    if (chosen === undefined) return false;
+    if (names(chosen.text, prompt)) return true;
   }
   return false;
 }

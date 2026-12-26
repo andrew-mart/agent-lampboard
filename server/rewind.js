@@ -6,6 +6,7 @@ import { isRecord } from '../public/model/narrow.js';
 import { settleOn, squash, stepMs } from './agent-terminal.js';
 import { linkOf, promptText, rewoundEntries } from './branch.js';
 import { inputBox } from './claude-screen.js';
+import { enterCommand } from './prompt-box.js';
 
 /**
  * @typedef {'both' | 'conversation' | 'code' | 'summarize-from' | 'summarize-up-to'} RewindAction
@@ -60,6 +61,9 @@ function confirmFrom(screen) {
 
 /** @param {string} screen */
 const showsConfirm = (screen) => confirmFrom(screen) !== undefined;
+
+/** @param {string} screen */
+const showsList = (screen) => screen.includes(listMarker) && !showsConfirm(screen);
 
 /** A message's age as the confirmation tells it: (20s ago), (9m ago), (8h ago), (2d ago). */
 const shownAge = /\((\d+)([smhd]) ago\)/;
@@ -215,7 +219,7 @@ function blocksOf(lines) {
 }
 
 /**
- * @param {Terminal} terminal
+ * @param {import('./agent-terminal.js').AgentTerminal} terminal
  * @param {{ stepsUp: number, prompt: string, sentAt: number | undefined, now: number, action: RewindAction }} options
  *   stepsUp — how far above "(current)" the message should be: the messages sent after it, plus one; sentAt — when it
  *   was sent, ms, none when not known; now — ms
@@ -238,9 +242,8 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
     await terminal.keys('esc', 'esc');
     if ((await settleOn(terminal, (next) => inputBox(next) === '')) === undefined) return { ok: false, error: 'box-not-cleared' };
   }
-  await terminal.text('/rewind');
-  await terminal.keys('enter');
-  if ((await settleOn(terminal, (next) => next.includes(listMarker) && !showsConfirm(next))) === undefined) return refuse('menu-not-shown');
+  if (!(await enterCommand(terminal, '/rewind'))) return refuse('menu-not-shown');
+  if ((await settleOn(terminal, showsList)) === undefined) return refuse('menu-not-shown');
 
   const confirmation = await findMessage(terminal, { stepsUp, prompt, fits: (screen) => ageFits(screen, sentAt, now) });
   if (confirmation === undefined) return refuse('message-not-found');
@@ -303,16 +306,23 @@ async function findMessage(terminal, { stepsUp, prompt, fits }) {
     // "(current)" is at zero: Enter there does not open a confirmation
     if (target < 1) continue;
     // The list stops at its ends, so going down past the bottom lands on "(current)" whatever the list's length.
-    await terminal.keys(...repeat('down', furthest), ...repeat('up', target));
-    await terminal.keys('enter');
-    const confirmation = await settleOn(terminal, (screen) => showsConfirm(screen));
+    const opened = (await pressInList(terminal, ...repeat('down', furthest), ...repeat('up', target))) && (await pressInList(terminal, 'enter'));
+    if (!opened) return undefined;
+    const confirmation = await settleOn(terminal, showsConfirm);
     if (confirmation !== undefined && confirmShows(confirmation, prompt) && fits(confirmation)) return confirmation;
-    if (confirmation !== undefined) {
-      await terminal.keys('esc');
-      await settleOn(terminal, (screen) => screen.includes(listMarker) && !showsConfirm(screen));
-    }
+    if (confirmation !== undefined) await terminal.keys('esc');
   }
   return undefined;
+}
+
+/**
+ * Keys for the list of messages, once it shows: what Claude Code asks in its place would take them.
+ * @param {Terminal} terminal
+ * @param {string[]} keys
+ * @returns {Promise<boolean>} — whether they were pressed
+ */
+async function pressInList(terminal, ...keys) {
+  return (await settleOn(terminal, showsList)) !== undefined && terminal.keys(...keys);
 }
 
 /**

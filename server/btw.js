@@ -7,6 +7,7 @@
 // and not answered to the page — the viewer restarted, the network dropped — is read off its panel still open.
 import { settleOn, squash } from './agent-terminal.js';
 import { inputBox } from './claude-screen.js';
+import { enterCommand } from './prompt-box.js';
 
 /**
  * @typedef {'screen-unreadable' | 'box-not-empty' | 'not-asked' | 'no-answer' | 'answer-unreadable' | 'panel-closed'} BtwRefusal
@@ -33,7 +34,7 @@ const scrollLooks = 8;
 const maxScrolls = 1000;
 
 /**
- * @param {import('./agent-terminal.js').Terminal} terminal
+ * @param {import('./agent-terminal.js').AgentTerminal} terminal
  * @param {string} question
  * @returns {Promise<BtwOutcome>}
  */
@@ -45,8 +46,7 @@ export async function driveBtw(terminal, question) {
   if (box === undefined) return { ok: false, error: 'screen-unreadable' };
   // a draft typed in the terminal would run into the question
   if (box !== '') return { ok: false, error: 'box-not-empty' };
-  await terminal.text(`/btw ${asked}`);
-  await terminal.keys('enter');
+  if (!(await enterCommand(terminal, `/btw ${asked}`))) return { ok: false, error: 'not-asked' };
   if ((await settleOn(terminal, (next) => sidePanel(next, asked) !== undefined)) === undefined) return { ok: false, error: 'not-asked' };
   return answerOf(terminal, asked);
 }
@@ -183,7 +183,7 @@ export async function withPanelClosed(terminal) {
   const screen = await terminal.read();
   if (screen === undefined || !hasBtwPanel(screen)) return screen;
   await terminal.keys('esc');
-  return settleOn(terminal, (next) => inputBox(next) !== undefined);
+  return (await settleOn(terminal, (next) => !hasBtwPanel(next) && inputBox(next) !== undefined)) ?? (await terminal.read());
 }
 
 /**
