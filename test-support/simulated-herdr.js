@@ -25,6 +25,7 @@
  * @property {number} pid
  * @property {SimulatedAgent} terminal — takes the keys and draws the screen
  * @property {boolean} isWorking
+ * @property {Session | undefined} parked — the one Claude Code moved to the background, its record still telling of that one
  */
 
 /**
@@ -95,7 +96,7 @@ export function simulatedHerdr({ givesIdsAgain = false, hasJobControl = true } =
 
   /** @param {Tab} tab @param {Session} session */
   const start = (tab, session) => {
-    tab.runs = { session, earlier: [], pid: ++processes, terminal: session.starts(), isWorking: false };
+    tab.runs = { session, earlier: [], pid: ++processes, terminal: session.starts(), isWorking: false, parked: undefined };
     tab.named = session;
   };
   /** @param {Tab} tab */
@@ -150,6 +151,14 @@ export function simulatedHerdr({ givesIdsAgain = false, hasJobControl = true } =
       if (tab.runs === undefined) return;
       tab.runs = { ...tab.runs, session, earlier: [...tab.runs.earlier, tab.runs.session] };
       tab.named = session;
+    },
+    /**
+     * ← in Claude Code's empty box: its session goes on in the background, and the terminal shows the agents view, or another
+     * session opened from it.
+     * @param {Tab} tab @param {Session} shown
+     */
+    park(tab, shown) {
+      if (tab.runs !== undefined) tab.runs = { ...tab.runs, session: shown, parked: tab.runs.session };
     },
     /** @param {Tab} tab */
     setsToWork(tab) {

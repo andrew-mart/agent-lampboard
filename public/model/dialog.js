@@ -24,7 +24,7 @@
  *   dialog is answered with: a choice's digit, the next or the previous question, the answer above or below, Enter, Esc
  *   to cancel it
  * @typedef {{ key: DialogKey } | { text: string }} DialogStep — a key, or words typed for "Type something"
- * @typedef {{ ok: true, prompt?: string } | { ok: false, error: 'no-dialog' | 'send-failed' | 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' }} DialogReply
+ * @typedef {{ ok: true, prompt?: string } | { ok: false, error: 'no-dialog' | 'send-failed' | 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'parked' }} DialogReply
  *   prompt: the message Claude Code's rewind put back, taken out of its box for the page's; no-dialog: the terminal shows
  *   no dialog any more — answered there, or gone
  */
@@ -146,7 +146,7 @@ function optionOf(json) {
 }
 
 /** @type {ReadonlySet<string>} */
-const replyErrors = new Set(['no-dialog', 'send-failed', 'herdr-missing', 'offline', 'no-herdr', 'outside-herdr']);
+const replyErrors = new Set(['no-dialog', 'send-failed', 'herdr-missing', 'offline', 'no-herdr', 'outside-herdr', 'parked']);
 
 /**
  * Reply of /api/dialog; any other — or none, the viewer out of reach — is an answer that did not reach the terminal.

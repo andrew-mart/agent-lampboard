@@ -26,9 +26,9 @@ import { foregroundPids, paneIdIn, shellPid, snapshotOf, succeeded, terminalOf }
  * @property {'side'} [column] - its column of the terminal, for a side conversation Codex draws beside the thread it forks
  * @property {string} [side] - the side conversation open beside it
  *
- * @typedef {{ kind: 'herdr-missing' | 'offline' } | { kind: 'no-herdr' | 'outside-herdr', status: string }} NoPlace — why
- *   nothing can be typed into a session: herdr is not installed; no agent has the session open; herdr does not answer; it is
- *   open in no pane of herdr's, or in one not told apart from others
+ * @typedef {{ kind: 'herdr-missing' | 'offline' } | { kind: 'no-herdr' | 'outside-herdr' | 'parked', status: string }} NoPlace —
+ *   why nothing can be typed into a session: herdr is not installed; no agent has the session open; herdr does not answer; it
+ *   is in front of no pane of herdr's, or of one not told apart from others; its agent moved it to the background
  */
 
 /**
@@ -41,8 +41,9 @@ import { foregroundPids, paneIdIn, shellPid, snapshotOf, succeeded, terminalOf }
  * @property {(session: string) => Promise<OpenSession | undefined>} open — a session as the agent has it open now, in a pane
  *   or not
  *
- * @typedef {{ status?: string, pid?: number }} OpenSession — what an agent itself keeps of a session it has open: what it does
- *   there, and its process; an agent that keeps neither leaves them out
+ * @typedef {{ status?: string, pid?: number, isParked?: boolean }} OpenSession — what an agent itself keeps of a session it has
+ *   open, each left out by one that does not keep it: what it does there, its process, and whether it moved the session to
+ *   the background, its terminal showing another now
  */
 
 /**
@@ -195,6 +196,7 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
         const place = await placeAt(last, agent, session);
         if (place !== undefined) return place;
         const open = await agent.open(session);
+        if (open?.isParked === true) return { kind: 'parked', status: open.status ?? 'idle' };
         if (open !== undefined) return lookedForAnew(last, agent, session, open.status ?? 'idle');
       }
       return { kind: 'offline' };

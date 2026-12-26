@@ -49,14 +49,17 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
    * @param {Session['agent']} agent
    */
   const open = (agent) => [
-    ...herdr.living(agent).flatMap(({ pid, session, earlier }) => [...(agent === 'codex' ? earlier : []), session].map((one) => ({ pid, ...one }))).sort((a, b) => a.pid - b.pid),
-    ...elsewhere.filter((session) => session.agent === agent).map((session) => ({ pid: 999, ...session })),
+    ...herdr
+      .living(agent)
+      .flatMap(({ pid, session, earlier, parked }) => [...(agent === 'codex' ? earlier : []), parked ?? session].map((one) => ({ pid, isParked: parked !== undefined, ...one })))
+      .sort((a, b) => a.pid - b.pid),
+    ...elsewhere.filter((session) => session.agent === agent).map((session) => ({ pid: 999, isParked: false, ...session })),
   ];
   /** The processes the page had ended. @type {number[]} */
   const ended = [];
   const view = createHerdrView({
     herdr: herdr.run,
-    readRecords: async () => open('claude').map(({ pid, id }) => ({ pid, startedAt: pid, sessionId: id, kind: 'interactive', status: 'idle', updatedAt: pid })),
+    readRecords: async () => open('claude').map(({ pid, id, isParked }) => ({ pid, startedAt: pid, sessionId: id, kind: 'interactive', status: 'idle', updatedAt: pid, ...(isParked ? { parkedJobId: '9e46a9be' } : {}) })),
     codexThreads: codexThreads ?? (async () => open('codex').map(({ id, title }) => ({ id, cwd: '/home/ann/garden', name: title.replace(' | garden', ''), activeAt: 1 }))),
     agyRuns: agyRuns ?? (async () => open('agy').map(({ pid, id }) => ({ serverPid: pid, startedAt: pid, folder: '/home/ann/shed', conversation: id, print: false, ended: false }))),
     state: openViewerState(tempDir('ccw-session-panes-')),
@@ -414,6 +417,24 @@ test('Codex started anew is not taken for the thread before it when another sess
   herdr.start(tab, forkOf(beans));
 
   assert.deepEqual(await view.find(beansId), { kind: 'offline' });
+});
+
+// ← in the empty box of Claude Code 2.1.358 moves its session to the background, where it goes on under another id, and shows
+// the agents view: another session may be opened from it in that terminal, while the record of its process goes on naming
+// the first one, with the job that became of it
+test('Nothing is typed for a session Claude Code moved to the background, nor is the one its terminal shows ended', async () => {
+  const herdr = simulatedHerdr();
+  const tab = herdr.open('w1', agents[0].beans);
+  const { view, composer, shown, ended } = viewerOver(herdr, { refreshMs: 0 });
+  await shown();
+
+  herdr.park(tab, agents[0].apples);
+  const told = [await composer.send(beansId, 'And the peas'), await composer.liveState(beansId), await view.exit(beansId), await view.restart(beansId, 'none', 'as-it-ran')];
+
+  assert.deepEqual(
+    { told, shown: await shown(), typed: sentTo(tab), ended },
+    { told: [{ ok: false, error: 'parked' }, { state: 'parked', status: 'idle' }, { ok: false, error: 'failed' }, { ok: false, error: 'failed' }], shown: {}, typed: [], ended: [] },
+  );
 });
 
 test('A session closed is told so with nothing asked of herdr', async () => {

@@ -56,7 +56,8 @@ export function claudeInTabs({ readRecords, command, gptCommand, answerOf, histo
 
   /**
    * Which session runs in which pane: that of the process in front of it, as Claude Code's registry has it. One suspended
-   * with Ctrl+Z is in no pane: its shell is in front, or another Claude Code started there since.
+   * with Ctrl+Z is in no pane: its shell is in front, or another Claude Code started there since. Nor is one moved to the
+   * background: which session that terminal shows is told nowhere.
    * @param {readonly Pane[]} panes
    * @param {import('./session-panes.js').Fronts} fronts
    * @returns {Promise<Map<string, string>>} — session ids by pane id
@@ -75,7 +76,7 @@ export function claudeInTabs({ readRecords, command, gptCommand, answerOf, histo
     for (const pane of panes) {
       const front = await fronts.of(pane, (told) => recordIn(told) !== undefined);
       const record = recordIn(front);
-      if (record === undefined) continue;
+      if (record === undefined || record.isParked) continue;
       sessions.set(pane.paneId, record.sessionId);
       const parent = forkedFrom(front?.info, record.pid);
       if (parent !== undefined) forked.set(record.sessionId, parent);
@@ -120,7 +121,10 @@ export function claudeInTabs({ readRecords, command, gptCommand, answerOf, histo
     },
     tellsWhatIsOpen: true,
     // its record names the process: /clear or /resume there, and that process's record has another session
-    stillIn: recordOf,
+    async stillIn(session) {
+      const record = await recordOf(session);
+      return record?.isParked === true ? undefined : record;
+    },
     open: recordOf,
     async startOf({ goOn, launcher, variables }) {
       const answer = goOn === undefined ? undefined : await answerOf(goOn.session);
