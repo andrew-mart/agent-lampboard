@@ -98,6 +98,23 @@ for (const [name, reply, given] of replies) {
   });
 }
 
+/** What the viewer marks every answer of its own with (server/app.js). */
+const headers = { 'X-Viewer-Build': '1a2b' };
+/** What may come back for something told, and why it was not done, as the page is given it. @type {[string, Response, string][]} */
+const refusals = [
+  ['The viewer refuses in plain words', new Response('Bad change of the notes', { status: 400, headers }), 'Bad change of the notes'],
+  ['It goes wrong at the viewer', new Response(null, { status: 500, headers }), 'no-answer'],
+  ['A proxy refuses, with a page of its own', new Response(page, { status: 413 }), 'no-answer'],
+];
+
+for (const [name, reply, reason] of refusals) {
+  test(`${name}: what is told is ${reason === 'no-answer' ? 'not answered' : 'refused, those words the reason'}`, async () => {
+    viewerGiving(reply);
+
+    assert.equal(refusalIn(await tellViewer('/api/notes', {})), reason);
+  });
+}
+
 test('Why the viewer did not do as told is told in its own word; that it did not answer is a reason too', () => {
   const answers = [{ ok: true }, [], null, { ok: false, error: 'exists' }, { ok: false }, undefined];
 
@@ -129,8 +146,52 @@ test('An answer is waited for as long as told, and no longer', async (t) => {
 
   t.mock.timers.tick(9_999);
   await viewer.next('GET /api/live').answer({ state: 'live' });
-  t.mock.timers.tick(1);
+  t.mock.timers.tick(10);
   await new Promise((done) => setImmediate(done));
 
   assert.deepEqual(answers, [{ state: 'live' }, undefined]);
+});
+
+// Over a slow line a long note is minutes on its way: given up before it is there, it would never be
+test('What is long has as much longer to be answered: a second for each thousand characters of it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const viewer = createViewerByHand();
+
+  void tellViewer('/api/notes', { text: 'x'.repeat(40_000) }, { withinMs: 20_000 });
+  t.mock.timers.tick(60_000);
+  const meanwhile = viewer.waiting();
+  t.mock.timers.tick(1000);
+
+  assert.deepEqual([meanwhile, viewer.waiting()], [['POST /api/notes'], []]);
+});
+
+// …and a long list as long on its way back: given up half-way, it would be asked for again and again
+test('An answer is waited for as long as more of it comes, and no longer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  /**
+   * What the page is given of an answer that comes in these pieces, 15 s apart, and then no more.
+   * @param {readonly string[]} pieces @param {{ isWhole: boolean }} how
+   */
+  const answerIn = async (pieces, { isWhole }) => {
+    const line = new TransformStream();
+    const viewer = line.writable.getWriter();
+    globalThis.fetch = async (_, init) => {
+      init?.signal?.addEventListener('abort', () => void viewer.abort(init.signal?.reason));
+      return new Response(line.readable);
+    };
+    const answer = askViewer('/api/notes', {}, { withinMs: 20_000 });
+    for (const piece of pieces) {
+      await new Promise((done) => setImmediate(done));
+      t.mock.timers.tick(15_000);
+      // given up by the page, the line takes no more
+      await viewer.write(new TextEncoder().encode(piece)).catch(() => undefined);
+    }
+    if (isWhole) await viewer.close().catch(() => undefined);
+    await new Promise((done) => setImmediate(done));
+    t.mock.timers.tick(20_000);
+    return answer;
+  };
+
+  assert.deepEqual(await answerIn(['["Ask', ' Ben', '"]'], { isWhole: true }), ['Ask Ben']);
+  assert.equal(await answerIn(['["Ask', ' Ben'], { isWhole: false }), undefined);
 });

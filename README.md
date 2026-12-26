@@ -208,7 +208,7 @@ Swipe from the screen edges to reach workspaces, the Outline and your last docum
 
 ![Phone views of the conversation, workspace drawer and terminal with an extra key row](docs/mobile.png)
 
-Long conversations open at the latest turns. The browser caches recent sessions for offline reading and can queue prompts until you reconnect.
+Long conversations open at the latest turns. The browser caches recent sessions for offline reading and can queue prompts until you reconnect. Notes, pins and bookmarks you change meanwhile are saved then too, as long as the page stays open.
 
 > **Protect remote access with a login.** Conversations can contain secrets and live terminals can run commands. `--public-url` allows an address. It does not authenticate visitors.
 

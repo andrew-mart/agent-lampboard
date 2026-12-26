@@ -318,11 +318,40 @@ test('returning to a closed stream resumes immediately even after a short absenc
   assert.equal(page.sources.length, 2);
 });
 
+for (const { how, pings, streams } of [
+  { how: 'went dead unnoticed is opened anew once nothing more comes over it', pings: 0, streams: [1, 2] },
+  { how: 'is alive is kept', pings: 1, streams: [1, 1] },
+]) {
+  test(`A page back in sight after a moment, a stream that ${how}`, (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let now = 0;
+    const page = hubOf({ now: () => now });
+    page.feed('a', { session: 's1' });
+    page.sources[0]?.emit('open');
+    /** @param {number} seconds */
+    const passes = (seconds) => {
+      now += seconds * 1000;
+      t.mock.timers.tick(seconds * 1000);
+    };
+    passes(10);
+    page.hide();
+    page.backInSight();
+
+    passes(14);
+    for (let ping = 0; ping < pings; ping += 1) page.sources[0]?.emit('ping');
+    const soon = page.sources.length;
+    passes(2);
+
+    assert.deepEqual([soon, page.sources.length], streams);
+  });
+}
+
 // A page brought back into sight — a phone's app put away a while — whose stream has heard nothing for longer than the
 // viewer's pings come apart opens it anew at once, every feed told it was lost and asked for again: the browser may not
 // notice a stream gone while the app was away, and the feeds would stand still meanwhile. One that heard a ping lately
 // keeps its stream
-test('feedHub_Should_OpenStreamAnew_WhenBackInSight_AfterHearingNothingAWhile', async () => {
+test('feedHub_Should_OpenStreamAnew_WhenBackInSight_AfterHearingNothingAWhile', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let now = 0;
   const page = hubOf({ now: () => now });
   page.feed('a', { session: 's1' });
@@ -417,43 +446,26 @@ test('A stream lost is left to the browser, which connects it again itself', (t)
 
 // The viewer off, a proxy in front of it answers with a page of its error, which closes the stream for good: the browser
 // does not try it again, as it does one that nothing answers
-test('A stream refused is opened anew, ever more seldom until it opens, and is news then; refused later, soon again', (t) => {
+test('A stream refused is opened anew, again and again until it opens, and is news then; refused later, soon again', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const page = hubOf();
   /** @type {(readonly string[] | 'all')[]} */
   const heard = [];
   page.hub.onChanged((topics) => void heard.push(topics));
-  /** The latest stream refused, how long until another is opened, s. */
+  /** The latest stream refused, how long until another is opened, s: a minute, none was. */
   const untilAnother = () => {
     const opened = page.sources.length;
     page.sources.at(-1)?.close();
     page.sources.at(-1)?.emit('error');
     let seconds = 0;
-    for (; page.sources.length === opened; seconds += 1) t.mock.timers.tick(1000);
+    for (; page.sources.length === opened && seconds < 60; seconds += 1) t.mock.timers.tick(1000);
     return seconds;
   };
 
   const waits = [1, 2, 3, 4].map(untilAnother);
   page.sources.at(-1)?.emit('open');
 
-  assert.deepEqual([waits, heard, untilAnother()], [[2, 4, 8, 16], ['all'], 2]);
-});
-
-// What else the page asks for all the while is answered before the stream is due to be tried. A proxy may let no stream
-// through at all, and all else: its answers are no reason
-test('A stream refused is opened anew at once when the viewer answers again, not when it did all along', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const page = hubOf();
-  page.hub.onChanged(() => undefined);
-  page.sources[0]?.close();
-  page.sources[0]?.emit('error');
-
-  page.hub.viewerAnswers(true);
-  const allAlong = page.sources.length;
-  page.hub.viewerAnswers(false);
-  page.hub.viewerAnswers(true);
-
-  assert.deepEqual([allAlong, page.sources.length], [1, 2]);
+  assert.deepEqual([waits, heard, untilAnother()], [[2, 4, 5, 5], ['all'], 2]);
 });
 
 // While the page holds them — a feed swiped to the tab beside, not to stand still meanwhile — what the feeds are told

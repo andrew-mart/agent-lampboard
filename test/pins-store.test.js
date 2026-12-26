@@ -1,15 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isRecord } from '../public/model/narrow.js';
-import { createViewerByHand } from '../test-support/viewer-by-hand.js';
-
-// the store listens for the window's focus; nothing else of a page is needed
-Object.assign(globalThis, { window: new EventTarget() });
-const { createPinsStore } = await import('../public/view/pins-store.js');
+import { createPinsStore } from '../public/view/pins-store.js';
+import { createViewerByHand, openBarePage } from '../test-support/viewer-by-hand.js';
 
 const spec = 'D:\\dev\\shop\\docs\\spec.md';
 
-test('only a confirmed folder pin calls for a desk refresh', async () => {
+test('only a confirmed folder pin calls for a desk refresh', async (t) => {
+  openBarePage(t);
   let writes = 0;
   globalThis.fetch = async () => new Response(JSON.stringify({ folder: [], session: [] }));
   const store = createPinsStore('s1', () => {}, () => { writes++; });
@@ -21,17 +19,10 @@ test('only a confirmed folder pin calls for a desk refresh', async () => {
 
 const nothing = () => undefined;
 
-/** The changes the viewer was told and has not answered. @param {ReturnType<typeof createViewerByHand>} viewer */
-const changesTold = (viewer) =>
-  viewer.waiting().map((name) => {
-    const { scope, change } = viewer.next(name).body;
-    assert.ok(isRecord(change));
-    return { scope, change };
-  });
-
 // A file pinned shows at once where it was pinned to — the server told so — and unpinned it goes from everywhere it is
 // pinned, the server told each; the pins as the server keeps them then replace what shows
-test('pinsStore_Should_PinFileWhereAsked_AndUnpinItFromEverywhere', async () => {
+test('pinsStore_Should_PinFileWhereAsked_AndUnpinItFromEverywhere', async (t) => {
+  openBarePage(t);
   const viewer = createViewerByHand();
   /** @type {string[]} */
   const shown = [];
@@ -40,24 +31,18 @@ test('pinsStore_Should_PinFileWhereAsked_AndUnpinItFromEverywhere', async () => 
 
   store.pin('folder', spec);
   store.unpin(spec);
+  const [atOnce, now] = [[...shown], store.now()];
+  const pin = { path: spec, at: '2026-10-28T09:00:00.000Z' };
+  const told = await viewer.answersEach('POST /api/pins', [{ folder: [pin], session: [pin] }, { folder: [], session: [pin] }, { folder: [], session: [] }]);
 
-  assert.deepEqual(
-    { shown, sent: changesTold(viewer).map(({ scope, change }) => [scope, change.action]), now: store.now() },
-    {
-      shown: ['folder 0, session 1', 'folder 1, session 1', 'folder 0, session 1', 'folder 0, session 0'],
-      sent: [
-        ['folder', 'add'],
-        ['folder', 'remove'],
-        ['session', 'remove'],
-      ],
-      now: { folder: [], session: [] },
-    },
-  );
+  assert.deepEqual([atOnce, now], [['folder 0, session 1', 'folder 1, session 1', 'folder 0, session 1', 'folder 0, session 0'], { folder: [], session: [] }]);
+  assert.deepEqual(told.map(({ scope, change }) => [scope, isRecord(change) && change.action]), [['folder', 'add'], ['folder', 'remove'], ['session', 'remove']]);
 });
 
 // A pin let go at another place in the list — as listed, the session's first — shows there at once, in each list it is
 // in; the server is told of each
-test('pinsStore_Should_MovePinWhereItIsLetGo_InEachListItIsIn', async () => {
+test('pinsStore_Should_MovePinWhereItIsLetGo_InEachListItIsIn', async (t) => {
+  openBarePage(t);
   const viewer = createViewerByHand();
   const notes = { path: 'D:\\dev\\shop\\notes.md', at: '2026-10-28T09:00:00.000Z' };
   const plan = { path: 'D:\\dev\\shop\\plan.md', at: '2026-10-28T09:00:00.000Z' };
@@ -67,11 +52,14 @@ test('pinsStore_Should_MovePinWhereItIsLetGo_InEachListItIsIn', async () => {
 
   store.move(plan.path, 0);
   const names = (/** @type {readonly { path: string }[]} */ pins) => pins.map((pin) => pin.path.split('\\').pop());
+  const [session, folder] = [names(store.now().session), names(store.now().folder)];
+  const told = await viewer.answersEach('POST /api/pins', [{ folder: [plan, todo], session: [notes, plan] }, { folder: [plan, todo], session: [plan, notes] }]);
 
-  assert.deepEqual(
-    { session: names(store.now().session), folder: names(store.now().folder), sent: changesTold(viewer).map(({ scope, change }) => [scope, change.path === plan.path ? 'plan.md' : change.path, change.before]) },
-    { session: ['plan.md', 'notes.md'], folder: ['plan.md', 'todo.md'], sent: [['folder', 'plan.md', todo.path], ['session', 'plan.md', notes.path]] },
-  );
+  assert.deepEqual([session, folder], [['plan.md', 'notes.md'], ['plan.md', 'todo.md']]);
+  assert.deepEqual(told.map(({ scope, change }) => [scope, change]), [
+    ['folder', { action: 'move', path: plan.path, before: todo.path }],
+    ['session', { action: 'move', path: plan.path, before: notes.path }],
+  ]);
 });
 
 // A path typed by hand is pinned once the viewer finds a file there — then "pinned" comes back; with no file there the
@@ -99,6 +87,7 @@ test('pinsStore_Should_TellWhetherPathIsPinned_AndNamePinWhereverItIsPinned', as
   const afterGone = store.now().session.map((pin) => pin.path);
   const outcomes = [gone, await store.pin('session', 'shop/api.md'), await store.pin('session', 'D:/dev/shop/busy.md'), await store.pin('session', 'D:/dev/shop/api.md')];
   store.rename(spec, 'Spec v2');
+  await settled();
 
   assert.deepEqual(
     { outcomes, afterGone, named: sent.filter(({ change }) => change.action === 'name').map(({ scope, change }) => [scope, change.path, change.name]) },

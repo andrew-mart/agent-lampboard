@@ -87,7 +87,7 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       giveNamesBack();
     };
     try {
-      await runScript(build);
+      await runScript(build, viewer.line.isInReach);
       await settled();
     } catch (error) {
       close();

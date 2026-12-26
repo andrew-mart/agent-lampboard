@@ -261,6 +261,7 @@ export function createMemoryLine({ replies, streams: starts, settled, order }) {
     requests: Object.keys(replies),
     /** Whether an answer is on its way, one held back aside. */
     isAnswering: () => answersOnTheirWay > 0,
+    isInReach: () => isInReach,
     /** A word over every stream that is open: the page tells by it a stream gone from a quiet one. */
     ping() {
       for (const stream of streams) stream.tell('ping');

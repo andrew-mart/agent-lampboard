@@ -5,6 +5,13 @@ import { registerHooks } from 'node:module';
 /** The page's script: what public/index.html loads. */
 const script = new URL('../public/app.js', import.meta.url).href;
 
+/** Where a page's build stands in the address of a module of its own. */
+const buildIn = /\?\/b\/(\w+)\//;
+/** Whether the viewer is in a page's reach, by its build. @type {Map<string, () => boolean>} */
+const reach = new Map();
+/** The addresses a module did not come from: Chrome takes it for missing there from then on. @type {Set<string>} */
+const missing = new Set();
+
 /**
  * A page's modules are told from another page's by its build in their addresses, /b/<build>/, as the viewer serves them:
  * whatever a module of a page imports, a package too, is that page's own. With this hook in place a module imported later,
@@ -12,11 +19,18 @@ const script = new URL('../public/app.js', import.meta.url).href;
  */
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    const build = /\?\/b\/\w+\/$/.exec(context.parentURL ?? '')?.[0];
+    const build = buildIn.exec(context.parentURL ?? '')?.[0];
     if (build === undefined) return nextResolve(specifier, context);
     // the file the page's import map names: the package's main one does not tell Node what it exports
     const { url, ...resolved } = nextResolve(specifier === '@xterm/xterm' ? '@xterm/xterm/lib/xterm.mjs' : specifier, context);
     return { ...resolved, url: `${url}${build}` };
+  },
+  // the browser has the modules of a page with it, but for xterm.js: that comes from the viewer with the first terminal
+  load(url, context, nextLoad) {
+    const build = buildIn.exec(url)?.[1];
+    if (url.includes('/@xterm/xterm/') && build !== undefined && reach.get(build)?.() === false) missing.add(url);
+    if (missing.has(url)) throw new TypeError(`Failed to fetch dynamically imported module: ${url}`);
+    return nextLoad(url, context);
   },
 });
 
@@ -52,7 +66,11 @@ export function lendNames(window) {
   };
 }
 
-/** Runs the page's script, its own copy of every module with it. @param {string} build — another for each page */
-export async function runScript(build) {
+/**
+ * Runs the page's script, its own copy of every module with it.
+ * @param {string} build — another for each page @param {() => boolean} isInReach — whether the viewer is, by then
+ */
+export async function runScript(build, isInReach) {
+  reach.set(build, isInReach);
   await import(`${script}?/b/${build}/`);
 }
