@@ -4,8 +4,10 @@
 // it keeps ready. Each feed is asked for by a name of the page's; the stream's events come marked with it and go to that
 // feed alone. The stream reconnected, every feed opens again and is asked for anew from the token of its copy as it is
 // then: it goes on where it stopped. A feed the viewer refuses — it no longer knows the page's stream, restarted — and
-// the stream is opened anew. So is a stream that heard nothing, not even the viewer's pings, for a while before the page
-// came back into sight: a phone's browser may not notice a stream gone while its app was away, the feeds standing still.
+// the stream is opened anew. So is a stream refused itself, the page of a proxy's error coming in its place while the viewer
+// is off: the browser tries it no more. So is a stream that heard nothing, not even the viewer's pings, for a while before
+// the page came back into sight: a phone's browser may not notice a stream gone while its app was away, the feeds standing
+// still.
 // Over it too the viewer tells what changed of what the page shows (server/changes.js), where the page asked every few
 // seconds whether anything had.
 
@@ -17,7 +19,8 @@
  *   when the feed is asked for — none: from its start
  * @typedef {{ on: (event: string, listener: (data: unknown) => void) => void, close: () => void, closed: () => boolean }} FeedSource
  *   — a feed as an EventSource is to the page: "open" with { resumed } — whether it goes on from a copy — "error",
- *   and the viewer's events, their data read; closed: the stream given up on, opened again by the next feed asked for
+ *   and the viewer's events, their data read; closed: the browser gave the stream up — it is opened anew a while after, or
+ *   at once by the next feed asked for
  */
 
 /** The events a feed is sent (server/stream.js). */
@@ -30,9 +33,9 @@ const closed = 2;
 /**
  * @param {{ page: string, connect: (url: string) => SourceLike, post: (path: string, body: Record<string, unknown>) => Promise<boolean>, retryMs: number, onBackInSight: (resume: () => void, hide: () => void) => void, now: () => number, silentMs: number, foreground?: { session: () => string | undefined, timeoutMs: number } }} parts
  *   — page: the page's name for itself; connect: opens an EventSource; post: asks the viewer, whether it agreed;
- *   retryMs: how long after a refused feed the stream is opened anew; onBackInSight: tells when the page comes back
- *   into sight; now: the page's clock; silentMs: how long a stream that hears nothing is taken for gone — longer than
- *   the viewer's pings come apart. A home-screen app also checks delivery to its foreground conversation.
+ *   retryMs: how long after a feed or the stream itself was refused the stream is opened anew; onBackInSight: tells when
+ *   the page comes back into sight; now: the page's clock; silentMs: how long a stream that hears nothing is taken for gone
+ *   — longer than the viewer's pings come apart. A home-screen app also checks delivery to its foreground conversation.
  */
 export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now, silentMs, foreground }) {
   /** The feeds followed, by their names. */
@@ -149,6 +152,7 @@ export function createFeedHub({ page, connect, post, retryMs, onBackInSight, now
       interrupted = true;
       isNews = true;
       for (const name of feeds.keys()) tell(name, 'error', null);
+      if (opened.readyState === closed) reopenSoon();
     });
     for (const event of feedEvents) {
       listen(event, (message) => {

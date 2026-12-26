@@ -40,6 +40,12 @@ export class Stream {
     this.readyState = 0;
     this.#emit('error', null);
   }
+  /** A page in place of the stream: the browser takes it for refused, and does not try again. */
+  refused() {
+    if (this.readyState === 2) return;
+    this.readyState = 2;
+    this.#emit('error', null);
+  }
   /** What the viewer sends over it, while it is open. @param {string} event @param {unknown} [data] */
   tell(event, data = null) {
     if (this.readyState === 1 && !this.isDead) this.#emit(event, data);
@@ -69,8 +75,9 @@ export function createMemoryLine({ reply, onConnected, settled }) {
   const streams = new Set();
   /** Whether the viewer is in reach: its computer may be off. */
   let isInReach = true;
-  /** Whether a login in front of the viewer answers in its place, the page signed out. */
-  let isSignedOut = false;
+  /** The status that something in front of the viewer answers with in its place, a page of its own: a login, a proxy. */
+  /** @type {number | undefined} */
+  let answeredInPlace;
   /** The pages connected so far: what one before the last asked for is answered no more. */
   let pages = 0;
   /** The build of the page the viewer serves. */
@@ -92,6 +99,7 @@ export function createMemoryLine({ reply, onConnected, settled }) {
   };
   /** @param {Stream} stream */
   const connect = (stream) => {
+    if (answeredInPlace !== undefined) return stream.refused();
     if (!isInReach) return stream.lost();
     stream.connected();
     if (stream.readyState === 1) onConnected(stream);
@@ -131,11 +139,11 @@ export function createMemoryLine({ reply, onConnected, settled }) {
           };
           if (isInReach) asked.push(one);
           await onItsWay();
+          if (answeredInPlace !== undefined) return new Response('<!doctype html><title>Not the viewer</title>', { status: answeredInPlace });
           if (!isInReach) throw new TypeError('Failed to fetch');
           const { answer, status } = given.get(one.request) ?? { answer: reply(one), status: 200 };
           await letThrough(one.request);
           if (page !== pages) return new Promise(() => undefined);
-          if (isSignedOut) return new Response('<!doctype html><title>Log in</title>');
           const headers = { 'X-Viewer-Build': build };
           if (one.request === 'GET /') return new Response(html, { headers });
           return answer === undefined ? new Response('Not found', { status: 404, headers }) : Response.json(answer, { status, headers });
@@ -183,20 +191,29 @@ export function createMemoryLine({ reply, onConnected, settled }) {
         held.delete(request);
         await settled();
       },
-      /** Out of the page's reach: nothing it asks is answered, its streams are lost. */
-      async leaves() {
+      /**
+       * Out of the page's reach: nothing it asks is answered, its streams are lost — or, behind a proxy, that one's page of
+       * an error comes for whatever it asks.
+       * @param {{ isBehindProxy?: boolean }} [how]
+       */
+      async leaves({ isBehindProxy = false } = {}) {
         isInReach = false;
-        for (const stream of streams) stream.lost();
+        if (isBehindProxy) answeredInPlace = 502;
+        for (const stream of streams) {
+          if (isBehindProxy) stream.refused();
+          else stream.lost();
+        }
         await settled();
       },
       /** In reach again: the browser connects the page's streams anew. */
       async comesBack() {
         isInReach = true;
+        answeredInPlace = undefined;
         streams.forEach(connect);
         await settled();
       },
       /** A login in front of the viewer has run out: whatever the page asks from now on, a page to log in comes for it. */
-      signsOut: () => void (isSignedOut = true),
+      signsOut: () => void (answeredInPlace = 200),
       /** The streams open now go dead unnoticed, as a phone lets go of them with the page out of sight. */
       dropsStreams() {
         for (const stream of streams) stream.isDead = true;

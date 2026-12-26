@@ -157,8 +157,9 @@ test('feedHub_Should_OpenStreamAnew_When_ViewerRefusesFeed', async () => {
   assert.deepEqual({ sources: page.sources.length, firstClosed: first.readyState === FakeSource.CLOSED }, { sources: 2, firstClosed: true });
 });
 
-// A stream the browser gave up on — refused outright, a proxy's error page — is opened again for a feed opened later
-test('feedHub_Should_OpenStreamAgain_ForFeedOpenedAfterItClosed', () => {
+// A stream the browser gave up on — refused outright, a proxy's error page — is opened again at once for a feed opened
+// meanwhile, and not a second time after
+test('feedHub_Should_OpenStreamAgain_ForFeedOpenedAfterItClosed', async () => {
   const page = hubOf();
   const a = page.feed('a', { session: 's1' });
   const [first] = page.sources;
@@ -168,8 +169,10 @@ test('feedHub_Should_OpenStreamAgain_ForFeedOpenedAfterItClosed', () => {
 
   const closedSeen = a.closed();
   page.feed('b', { session: 's2' });
+  const atOnce = page.sources.length;
+  await page.settle();
 
-  assert.deepEqual({ closedSeen, sources: page.sources.length }, { closedSeen: true, sources: 2 });
+  assert.deepEqual({ closedSeen, atOnce, after: page.sources.length }, { closedSeen: true, atOnce: 2, after: 2 });
 });
 
 test('a foreground resume asks for the visible conversation before warm feeds and list refreshes', () => {
@@ -388,6 +391,25 @@ test('The first stream of a page is news once it opens after a failure, and not 
   };
 
   assert.deepEqual([heardOf('open'), heardOf('error', 'error', 'open')], [[], ['all']]);
+});
+
+// The viewer off, a proxy in front of it answers with a page of its error, which closes the stream for good: the browser
+// does not try it again, as it does one that nothing answers
+test('A stream refused outright is opened anew a while after, until it opens, and is news then', async () => {
+  const page = hubOf();
+  /** @type {(readonly string[] | 'all')[]} */
+  const heard = [];
+  page.hub.onChanged((topics) => void heard.push(topics));
+
+  for (const at of [0, 1]) {
+    page.sources[at]?.close();
+    page.sources[at]?.emit('error');
+    await page.settle();
+  }
+  page.sources[2]?.emit('open');
+  await page.settle();
+
+  assert.deepEqual([page.sources.length, heard], [3, ['all']]);
 });
 
 // While the page holds them — a feed swiped to the tab beside, not to stand still meanwhile — what the feeds are told

@@ -69,6 +69,22 @@ test('Opened out of reach of the viewer, the page is in reach again as soon as t
   assert.deepEqual([away, page.texts('.offline-notice')], [['Offline · reading saved copies'], []]);
 });
 
+test('Opened while a proxy answers for a viewer that is off, the page is in reach again soon after the viewer is', async (t) => {
+  const page = await openPage(t, { sessions: [checkout] });
+  await page.viewer.leaves({ isBehindProxy: true });
+  await page.reload();
+  const away = page.texts('.offline-notice');
+  await page.passes(20_000);
+
+  await page.viewer.comesBack();
+  await page.passes(2000);
+  const back = page.texts('.offline-notice');
+  await page.viewer.writes(icons, answer('Drawn.'));
+
+  assert.deepEqual([away, back], [['Offline · reading saved copies'], []]);
+  assert.deepEqual(page.list(), [icons.title, checkout.title], 'not told of what changed since');
+});
+
 test('A session a program drives is listed only once asked for', async (t) => {
   const driven = session({ title: 'Nightly triage', cwd: '/home/ann/shop', minutesAgo: 1, kind: 'sdk' });
   const page = await openPage(t, { sessions: [checkout, driven] });
