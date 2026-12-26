@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inputBox } from '../server/claude-screen.js';
 import { claudeBox } from '../server/dialog.js';
-import { confirmShows, driveRewind, optionKey, rewindTarget } from '../server/rewind.js';
+import { confirmedMessage, driveRewind, optionKey, rewindTarget } from '../server/rewind.js';
+import { entriesOf } from '../test-support/transcripts.js';
 
 // Screens of Claude Code 2.1 in a narrow terminal, as `herdr pane read --source visible` returns them.
 const idleTyped = `● Write(note.txt)
@@ -114,19 +115,69 @@ test('inputBox_Should_ReadPromptBoxAndNothingWhileMenuIsOpen', () => {
   assert.equal(inputBox(list), undefined);
 });
 
-test('confirmShows_Should_LookOnlyAtMessageInConfirmationNotAtConversationAbove', () => {
-  assert.equal(confirmShows(confirmNoCode, 'Reply with the single word OK.'), true);
-  assert.equal(confirmShows(confirmCode, 'Create a file note.txt containing the single word one. Do nothing else.'), true);
-  // the same words stand in the conversation above the menu, but the confirmation names another message
-  assert.equal(confirmShows(confirmCode, 'Reply with the single word OK.'), false);
-  assert.equal(confirmShows(list, 'Reply with the single word OK.'), false);
+const now = Date.parse('2026-11-18T18:00:00Z');
+/**
+ * Tells which of the messages the confirmation on this screen is about, by its place among them.
+ * @param {string} screen
+ * @param {readonly (string | [text: string, minutesAgo: number])[]} sent In the menu's order.
+ */
+const confirmed = (screen, ...sent) => {
+  const messages = sent.map((one, n) => {
+    const [prompt, minutesAgo] = typeof one === 'string' ? [one, undefined] : one;
+    return { prompt, sentAt: minutesAgo === undefined ? undefined : now - minutesAgo * 60_000, rewind: { rewoundFrom: String(n), lastPrompt: 'latest' } };
+  });
+  const message = confirmedMessage(screen, messages, now);
+  return message === undefined ? undefined : Number(message.rewind.rewoundFrom);
+};
+
+// Every message is looked for in the confirmation's own frame. The conversation above the menu may show the same words
+test('confirmedMessage_Should_BeTheOneInTheConfirmation_NotInTheConversationAbove', () => {
+  const [create, reply] = ['Create a file note.txt containing the single word one. Do nothing else.', 'Reply with the single word OK.'];
+
+  assert.deepEqual([confirmed(confirmNoCode, create, reply), confirmed(confirmCode, create, reply), confirmed(list, create, reply)], [1, 0, undefined]);
+  assert.deepEqual([confirmed(confirmNow, 'Reply with the single word OK'), confirmed(confirmNow, 'Create a file note.txt containing the word one. Reply with one word.')], [undefined, 0]);
+  assert.equal(optionKey(confirmNow, 'code'), '3');
 });
 
-test('confirmShows_Should_FindMessageInConfirmationAsClaudeCodeNowWordsIt', () => {
-  assert.equal(confirmShows(confirmNow, 'Create a file note.txt containing the word one. Reply with one word.'), true);
-  // the message above the menu is not the one the confirmation names
-  assert.equal(confirmShows(confirmNow, 'Reply with the single word OK'), false);
-  assert.equal(optionKey(confirmNow, 'code'), '3');
+/** Draws the confirmation of a message as Claude Code does now. @param {readonly string[]} rows @param {string} [age] */
+const confirmationOf = (rows, age = '45s') => confirmNow.replace(/  │ Create.*\n.*ago\)/, [...rows, `(${age} ago)`].map((row) => `  │ ${row}`).join('\n'));
+
+// The confirmation shows three rows of a message at most. It leaves out the marks around a pasted text, and a tag with all that
+// is in it, unless the message is nothing else
+for (const [what, rows, message] of /** @type {const} */ ([
+  ['of several short lines', ['Go on with the list:', '- one thing', '- another thing…'], 'Go on with the list:\n- one thing\n- another thing\n- a third thing'],
+  ['with an empty line', ['Go on', '', 'with the list…'], 'Go on\n\nwith the list\n\nof things'],
+  ['that was pasted', ['line 0 of the log', 'line 1 of the log', 'line 2 of the log…'], '\n\n<pasted_content id="576f">\nline 0 of the log\nline 1 of the log\nline 2 of the log\nline 3 of the log\n</pasted_content id="576f">\n'],
+  ['with tags in it', ['Make  bold, and the <Button> too'], 'Make <b>this</b> bold, and the <Button> too'],
+  ['of a tag alone', ['<b>this</b>'], '<b>this</b>'],
+  ['that ends in an ellipsis', ['Wait…'], 'Wait…'],
+  ['that ends as an age does', ['It broke', '(2h ago)'], 'It broke\n(2h ago)'],
+])) {
+  test(`confirmedMessage_Should_KnowAMessageByTheRowsOfIt (${what})`, () => {
+    assert.equal(confirmed(confirmationOf(rows), 'Go on', message, 'Publish it'), 1);
+  });
+}
+
+test('confirmedMessage_Should_GoByTheWordsAlone_When_NoAgeIsTold', () => {
+  assert.equal(confirmed(confirmationOf(['Go on']).replace(/.*ago\)\n/, ''), ['Go on', 20], ['Publish it', 5]), 0);
+});
+
+// What is told decides what leaves the feed. If the rows shown are how several messages begin, it cannot be told which it is
+test('confirmedMessage_Should_TellNone_When_MessagesOfDifferentWordsFit_OrNoneDoes', () => {
+  const template = 'Read the file\nand tell\nwhat is wrong\n';
+
+  assert.equal(confirmed(confirmationOf(['Read the file', 'and tell', 'what is wrong…']), `${template}in shop.js`, `${template}in cart.js`), undefined);
+  // the message is shown whole, so one that goes on after these words is another
+  assert.equal(confirmed(confirmationOf(['Go on']), 'Go on like this:\n- one thing', 'And go on'), undefined);
+  assert.equal(confirmed(confirmationOf(['Wait…']), 'Wait… for me'), undefined);
+});
+
+// The same words may have been sent several times, and the age is told in whole minutes or hours. Whichever of them was picked,
+// all from the latest on is gone
+test('confirmedMessage_Should_TellTheLatest_OfMessagesOfTheSameWords_ThatAreOldEnough', () => {
+  const messages = /** @type {[string, number][]} */ ([['Go on', 190], ['Show the result', 170], ['Go on', 130], ['Go on', 30]]);
+
+  assert.equal(confirmed(confirmationOf(['Go on'], '2h'), ...messages), 2);
 });
 
 test('optionKey_Should_FindNumberOfActionAsMenuNumbersIt', () => {
@@ -137,6 +188,12 @@ test('optionKey_Should_FindNumberOfActionAsMenuNumbersIt', () => {
   assert.equal(optionKey(confirmNoCode, 'summarize-from'), '2');
   assert.equal(optionKey(confirmNoCode, 'code'), undefined);
 });
+
+/** Gives what the confirmation shows of a message: three rows at most, and "…" if there are more. @param {string} text */
+function shownRows(text) {
+  const rows = text.split('\n').map((row) => row.trim());
+  return rows.length <= 3 ? rows : [...rows.slice(0, 2), `${rows[2]}…`];
+}
 
 /**
  * A stand-in for Claude Code's rewind menu: the prompt box, the list of sent messages, the confirmation.
@@ -165,7 +222,7 @@ function fakeClaude(prompts, typed = '') {
       return `▔▔▔▔\n Rewind\n Restore the code and/or conversation to the point before…\n${rows.join('\n')}\n Enter to continue · Esc to cancel`;
     }
     const prompt = prompts[state.cursor];
-    return `▔▔▔▔\n  Rewind\n\n  Restore to the point before you sent this message:\n\n  │ ${prompt?.text}\n  │ (${prompt?.ago ?? '1m ago'})\n\n  The conversation goes back to before this message.\n\n${options(prompt ?? { code: false })
+    return `▔▔▔▔\n  Rewind\n\n  Restore to the point before you sent this message:\n\n${shownRows(prompt?.text ?? '').map((row) => `  │ ${row}`).join('\n')}\n  │ (${prompt?.ago ?? '1m ago'})\n\n  The conversation goes back to before this message.\n\n${options(prompt ?? { code: false })
       .map((o, i) => `  ${i + 1}. ${o}`)
       .join('\n')}`;
   };
@@ -233,6 +290,16 @@ test('driveRewind_Should_RestoreChosenMessageAndTakeItsTextOutOfTerminalBox', as
   assert.deepEqual(outcome, { ok: true, restoredPrompt: true });
   assert.deepEqual(claude.state.restored, { text: 'Reply with the single word OK', action: 'Restore conversation' });
   assert.deepEqual({ mode: claude.state.mode, input: claude.state.input }, { mode: 'input', input: '' });
+});
+
+// The confirmation shows three rows of a message at most, so a message of several short lines is known by few words
+test('driveRewind_Should_FindAMessageOfSeveralShortLines', async () => {
+  const list = 'Go on with the list:\n- one thing\n- another thing\n- a third thing\n- the last thing';
+  const claude = fakeClaude([{ text: 'Go on', code: false }, { text: list, code: false }, { text: 'Publish it', code: false }]);
+
+  const outcome = await driveRewind(claude.terminal, { stepsUp: 2, prompt: list, sentAt: undefined, now: 0, action: 'conversation' });
+
+  assert.deepEqual({ outcome, restored: claude.state.restored }, { outcome: { ok: true, restoredPrompt: true }, restored: { text: list, action: 'Restore conversation' } });
 });
 
 test('driveRewind_Should_FindMessageWhenMenuListsOneMoreOrLessThanCounted', async () => {
@@ -372,8 +439,10 @@ test('rewindTarget_Should_CountMessagesTheMenuListsAfterChosenOne', () => {
     user('p4', 'i1', 'And deploy'),
   ];
 
-  assert.deepEqual(rewindTarget(records, 'p2'), { stepsUp: 2, prompt: 'Now test it', sentAt: Date.parse('2026-11-18T18:00:08.250Z') });
-  assert.deepEqual(rewindTarget(records, 'p1'), { stepsUp: 3, prompt: 'Build it', sentAt: undefined });
-  assert.equal(rewindTarget(records, 'p3'), undefined, 'a rewound message is no longer in the menu');
-  assert.equal(rewindTarget(records, 'a1'), undefined);
+  const conversation = { entries: entriesOf(records), rewoundFrom: undefined };
+  const rewindTo = (/** @type {string} */ rewoundFrom) => ({ rewoundFrom, lastPrompt: 'p4' });
+  assert.deepEqual(rewindTarget(conversation, 'p2'), { stepsUp: 2, prompt: 'Now test it', sentAt: Date.parse('2026-11-18T18:00:08.250Z'), rewind: rewindTo('p2') });
+  assert.deepEqual(rewindTarget(conversation, 'p1'), { stepsUp: 3, prompt: 'Build it', sentAt: undefined, rewind: rewindTo('p1') });
+  assert.equal(rewindTarget(conversation, 'p3'), undefined, 'a rewound message is no longer in the menu');
+  assert.equal(rewindTarget(conversation, 'a1'), undefined);
 });

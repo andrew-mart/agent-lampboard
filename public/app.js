@@ -64,6 +64,7 @@ import { createOverlays } from './view/overlays.js';
 import { createNotesStore } from './view/notes-store.js';
 import { createPinsStore } from './view/pins-store.js';
 import { createViewerStore } from './view/viewer-store.js';
+import { createUnsavedNotice } from './view/unsaved-notice.js';
 import { createPinsView } from './view/pins-view.js';
 import { showPicturesPressed } from './view/picture.js';
 import { pathOffers, pathTyped, scopesOf } from './model/pins.js';
@@ -160,6 +161,7 @@ const overlays = createOverlays();
 /** How busy the viewer's computer is, in the corner of the tabs' row (view/system-meters.js). */
 const systemMeters = createSystemMeters({ readProcesses }, overlays);
 const updateNotice = createUpdateNotice();
+createUnsavedNotice();
 // Out of the viewer's reach — the computer is off — the page shows what it saved: the session list and the sessions'
 // feeds (view/offline-store.js); it reconnects by itself.
 const offline = openOfflineStore();
@@ -1306,6 +1308,9 @@ function createPage() {
     });
     const deskView = createDeskView({
       change: async (what) => {
+        // what was changed at this desk is told first: the viewer takes a change to the one the session is at by then
+        const [hasNotes, hasPins] = await Promise.all([notes.flush(), pins.flush()]);
+        if (!hasNotes || !hasPins) return 'failed';
         const outcome = await desk.change(what);
         // whatever came of it: one the viewer did not answer may have been made all the same
         notes.reload();
@@ -2099,10 +2104,7 @@ async function readProcesses(by, signal) {
 
 /** How busy the viewer's computer is now; nothing while the viewer does not tell. @param {AbortSignal} signal */
 async function readSystem(signal) {
-  const answer = await askViewer('/api/system', {}, { signal });
-  // asked for far more often than anything else, it is the first to hear that the viewer is back
-  feedHub.viewerAnswers(answer !== undefined);
-  return parseSystemUsage(answer);
+  return parseSystemUsage(await askViewer('/api/system', {}, { signal }));
 }
 
 /**
@@ -2191,7 +2193,7 @@ function usageMeter(meter) {
 
 /** A strip at the top of the page while the viewer is out of reach. */
 function createOfflineNotice() {
-  const element = h('div', { className: 'offline-notice', title: 'The viewer is out of reach: the sessions saved in this browser can be read, and prompts sent wait here to go once it is back. It reconnects by itself.', attrs: { role: 'status', hidden: '' } }, [
+  const element = h('div', { className: 'offline-notice', title: 'The viewer is out of reach: the sessions saved in this browser can be read, and prompts sent, notes and whatever else you change wait here to go once it is back. It reconnects by itself.', attrs: { role: 'status', hidden: '' } }, [
     h('span', { className: 'offline-dot' }),
     h('span', { text: 'Offline · reading saved copies' }),
   ]);

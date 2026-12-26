@@ -1,25 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { viewerBackEvent } from '../public/view/ask-viewer.js';
-import { createViewerStore } from '../public/view/viewer-store.js';
-import { createViewerByHand } from '../test-support/viewer-by-hand.js';
+import { createViewerStore, unsavedEvent } from '../public/view/viewer-store.js';
+import { createViewerByHand, openBarePage } from '../test-support/viewer-by-hand.js';
 
-/** The list a store keeps here: words, a change adding one. */
+/** The lists the stores keep here: words, a change adding one. */
 const words = {
   address: '/api/words',
-  session: 's1',
   /** @param {unknown} answer @returns {readonly string[]} */
   parse: (answer) => (Array.isArray(answer) ? answer.filter((one) => typeof one === 'string') : []),
   /** @param {readonly string[]} list @param {{ add: string }} change */
   apply: (list, { add }) => [...list, add],
 };
 
-/** A store just opened, its first reading not answered yet, and the lists it showed, each time. */
-function storeOpened() {
-  // of a page a store needs no more than the window's focus: another window for each, for no store to hear another's
-  Object.assign(globalThis, { window: new EventTarget() });
+/**
+ * A store just opened, its first reading not answered yet, and the lists it showed, each time. Each test has a session of its
+ * own, named as the test is: a change one leaves unanswered waits for the next store of the same session.
+ * @param {import('node:test').TestContext} t
+ */
+function storeOpened(t) {
+  openBarePage(t);
   const viewer = createViewerByHand();
-  const store = createViewerStore(words);
+  const store = createViewerStore({ ...words, session: t.name });
   /** @type {(readonly string[])[]} */
   const shown = [];
   store.onChange((list) => void shown.push(list));
@@ -32,117 +34,320 @@ const comeBackToTheWindow = () => window.dispatchEvent(new Event('focus'));
 /** Out of reach before, the viewer is heard from again. */
 const viewerComesBack = () => window.dispatchEvent(new Event(viewerBackEvent));
 
-test('A list is empty until the viewer tells it', async () => {
-  const { store, shown, reading } = storeOpened();
+test('A list is empty until the viewer tells it', async (t) => {
+  const { store, shown, reading } = storeOpened(t);
   const [before, first] = [store.now(), reading()];
 
   await first.answer(['A', 'B']);
 
-  assert.deepEqual(first.query, { session: 's1' });
+  assert.deepEqual(first.query, { session: t.name });
   assert.deepEqual([before, store.now(), shown], [[], ['A', 'B'], [['A', 'B']]]);
 });
 
-test('A change shows at once and is told to the viewer, whose list then takes the place of what shows', async () => {
-  const { store, reading, change } = storeOpened();
+test('A change shows at once and is told to the viewer, whose list then takes the place of what shows', async (t) => {
+  const { store, reading, change } = storeOpened(t);
   await reading().answer(['A']);
 
   const making = store.change({ add: 'B' });
   const [told, atOnce] = [change(), store.now()];
   await told.answer(['A', 'added elsewhere', 'B']);
 
-  assert.deepEqual(told.body, { session: 's1', change: { add: 'B' } });
+  assert.deepEqual(told.body, { session: t.name, change: { add: 'B' } });
   assert.deepEqual([atOnce, store.now()], [['A', 'B'], ['A', 'added elsewhere', 'B']]);
   assert.deepEqual(await making, { ok: true });
 });
 
-test('A change stays as a list asked for before it comes', async () => {
-  const { store, shown, reading } = storeOpened();
+test('A change stays as a list asked for before it comes', async (t) => {
+  const { store, reading } = storeOpened(t);
 
   void store.change({ add: 'A' });
-  await reading().answer([]);
+  await reading().answer(['added elsewhere']);
 
-  assert.deepEqual(shown, [['A']]);
+  assert.deepEqual(store.now(), ['added elsewhere', 'A']);
 });
 
-test('Of two changes in a row the second stays as the first is answered, nothing read until it is answered too', async () => {
-  const { viewer, store, reading, change } = storeOpened();
+// Told together, the viewer could make them in any order: of two texts of a note the earlier could be the last
+test('Changes in a row show at once, and are told one after another, in their order', async (t) => {
+  const { viewer, store, reading, change } = storeOpened(t);
   await reading().answer([]);
   void store.change({ add: 'A' });
   void store.change({ add: 'B' });
+  const [first, meanwhile] = [change(), viewer.waiting()];
 
-  await change().answer(['A']);
+  await first.answer(['A', 'added elsewhere']);
+  const shown = store.now();
+  const second = change();
+  await second.answer(['A', 'added elsewhere', 'B']);
 
-  assert.deepEqual(store.now(), ['A', 'B']);
-  assert.deepEqual(viewer.waiting(), ['POST /api/words']);
+  assert.deepEqual([first.body.change, meanwhile, second.body.change], [{ add: 'A' }, [], { add: 'B' }]);
+  assert.deepEqual([shown, store.now()], [['A', 'added elsewhere', 'B'], ['A', 'added elsewhere', 'B']]);
+  assert.deepEqual(viewer.waiting(), []);
 });
 
-// The viewer makes two told one right after the other in any order, and their answers come in any: neither is sure to have
-// the other's change in it
-for (const [said, answered] of /** @type {const} */ ([
-  ['in their order', [0, 1]],
-  ['in the other order', [1, 0]],
-])) {
-  test(`Two changes in a row both stay as they are answered ${said}, and the list is then read`, async () => {
-    const { store, reading, change } = storeOpened();
-    await reading().answer([]);
-    void store.change({ add: 'A' });
-    void store.change({ add: 'B' });
-    const told = [change(), change()];
-
-    for (const at of answered) await told[at]?.answer([['A'], ['B']][at]);
-    assert.deepEqual(store.now(), ['A', 'B']);
-
-    await reading().answer(['B', 'A']);
-    assert.deepEqual(store.now(), ['B', 'A']);
-  });
-}
-
-test('A change the viewer refuses goes again, the list read anew, and is told refused, the reason in its own word', async () => {
-  const { store, shown, reading, change } = storeOpened();
+test('A change the viewer refuses goes again, the reason told in its own word; the one after it is told', async (t) => {
+  const { store, reading, change } = storeOpened(t);
   await reading().answer(['A']);
-
   const making = store.change({ add: 'B' });
+  void store.change({ add: 'C' });
+
   await change().answer({ ok: false, error: 'exists' }, 409);
-  await reading().answer(['A']);
+  const shown = store.now();
+  await change().answer(['A', 'C']);
 
   assert.deepEqual(await making, { ok: false, error: 'exists' });
-  assert.deepEqual(shown, [['A'], ['A', 'B'], ['A']]);
+  assert.deepEqual([shown, store.now()], [['A', 'C'], ['A', 'C']]);
 });
 
-test('A change the viewer does not answer is told so, and stands until the list can be read again', async () => {
-  const { store, reading, change } = storeOpened();
+test('A change refused, the list is read anew', async (t) => {
+  const { store, reading, change } = storeOpened(t);
   await reading().answer(['A']);
+  void store.change({ add: 'B' });
 
+  await change().answer({ ok: false, error: 'exists' }, 409);
+  await reading().answer(['A', 'added elsewhere']);
+
+  assert.deepEqual(store.now(), ['A', 'added elsewhere']);
+});
+
+test('A change the viewer does not answer stays, and is told again until it is answered, those after it waiting', async (t) => {
+  const { viewer, store, reading, change } = storeOpened(t);
+  await reading().answer(['A']);
   const making = store.change({ add: 'B' });
-  await change().fail();
-  await reading().fail();
-  const outOfReach = store.now();
-  comeBackToTheWindow();
-  await reading().answer(['A']);
+  void store.change({ add: 'C' });
 
-  assert.deepEqual(await making, { ok: false, error: 'no-answer' });
-  assert.deepEqual([outOfReach, store.now()], [['A', 'B'], ['A']]);
+  const first = change();
+  await first.fail();
+  const [outOfReach, meanwhile] = [store.now(), viewer.waiting()];
+  t.mock.timers.tick(2000);
+  const again = change();
+  await again.answer(['A', 'B']);
+
+  assert.deepEqual([outOfReach, meanwhile, store.now()], [['A', 'B', 'C'], [], ['A', 'B', 'C']]);
+  assert.deepEqual([await making, viewer.waiting()], [{ ok: true }, ['POST /api/words']]);
+  // under the id it went by: the viewer may have made it already
+  assert.deepEqual([again.body, again.changeId, typeof again.changeId], [first.body, first.changeId, 'string']);
+});
+
+test('A change that waits to be told again is told at once as another is made, or the reader or the viewer is back', async (t) => {
+  const { viewer, store, change } = storeOpened(t);
+  void store.change({ add: 'A' });
+  /** @type {string[][]} */
+  const told = [];
+
+  for (const comes of [() => void store.change({ add: 'B' }), comeBackToTheWindow, viewerComesBack]) {
+    await change().fail();
+    comes();
+    told.push(viewer.waiting());
+  }
+
+  assert.deepEqual(told, Array(3).fill(['GET /api/words', 'POST /api/words']));
 });
 
 // A phone loses requests under way as its browser is put away: such a one neither ends nor fails
-test('A change whose answer never comes is given up after a while: it is told so, and the list is read', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { store, reading, change } = storeOpened();
+test('A change whose answer never comes is given up after a while, and told again', async (t) => {
+  const { viewer, store, reading, change } = storeOpened(t);
   await reading().answer([]);
-  const making = store.change({ add: 'A' });
+  void store.change({ add: 'A' });
   change();
 
-  t.mock.timers.tick(20_000);
+  t.mock.timers.tick(21_000);
+  await new Promise((done) => setImmediate(done));
+  t.mock.timers.tick(2000);
 
-  assert.deepEqual(await making, { ok: false, error: 'no-answer' });
-  await reading().answer(['added elsewhere']);
-  assert.deepEqual(store.now(), ['added elsewhere']);
+  assert.deepEqual([viewer.waiting(), store.now()], [['POST /api/words'], ['A']]);
 });
 
 // …and a browser opens few connections to one viewer: a request that never ends has one of them
+test('A list let go of with a change still waiting shows it when it is opened again, and goes on telling it', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer(['A']);
+  void store.change({ add: 'B' });
+  await change().fail();
+
+  store.dispose();
+  const again = createViewerStore({ ...words, session: t.name });
+  const atOnce = again.now();
+  /** @type {(readonly string[])[]} */
+  const shown = [];
+  again.onChange((list) => void shown.push(list));
+  t.mock.timers.tick(2000);
+  await change().answer(['A', 'B', 'added elsewhere']);
+
+  assert.deepEqual([atOnce, shown], [['A', 'B'], [['A', 'B'], ['A', 'B', 'added elsewhere']]]);
+});
+
+// The side panel goes on showing a note as its session is left: what is written there then goes by the list let go of
+test('A change made through a list let go of is told, and shows as the list is opened again before it is answered', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer(['A']);
+  store.dispose();
+
+  void store.change({ add: 'B' });
+  const again = createViewerStore({ ...words, session: t.name });
+  const atOnce = again.now();
+  await change().answer(['A', 'B', 'added elsewhere']);
+
+  assert.deepEqual([atOnce, again.now()], [['A', 'B'], ['A', 'B', 'added elsewhere']]);
+});
+
+test('A list let go of for good tells what still waits, and then asks for nothing more', async (t) => {
+  const { viewer, store, shown, reading, change } = storeOpened(t);
+  await reading().answer(['A']);
+  void store.change({ add: 'B' });
+  void store.change({ add: 'C' });
+
+  store.dispose();
+  await change().fail();
+  t.mock.timers.tick(2000);
+  await change().answer(['A', 'B']);
+  await change().answer({ ok: false, error: 'exists' }, 409);
+  comeBackToTheWindow();
+  viewerComesBack();
+
+  assert.deepEqual(viewer.waiting(), []);
+  assert.deepEqual(shown, [['A'], ['A', 'B'], ['A', 'B', 'C']]);
+});
+
+test('The browser is to ask before the page is closed as long as the viewer has not all that was changed', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer([]);
+  /** Whether it asks, the page being closed now. */
+  const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const before = asks();
+
+  void store.change({ add: 'A' });
+  void store.change({ add: 'B' });
+  const waiting = asks();
+  await change().fail();
+  store.dispose();
+  const letGo = asks();
+  t.mock.timers.tick(2000);
+  await change().answer(['A']);
+  const answeredOne = asks();
+  await change().answer(['A', 'B']);
+
+  assert.deepEqual([before, waiting, letGo, answeredOne, asks()], [false, true, true, true, false]);
+});
+
+test('One list told, the browser asks all the same for another that waits', async (t) => {
+  const { viewer, store, change } = storeOpened(t);
+  const other = createViewerStore({ ...words, address: '/api/names', session: t.name });
+  void store.change({ add: 'A' });
+  void other.change({ add: 'Ann' });
+
+  await change().answer(['A']);
+  const isAsked = !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  await viewer.next('POST /api/names').answer(['Ann']);
+
+  assert.deepEqual([isAsked, window.dispatchEvent(new Event('beforeunload', { cancelable: true }))], [true, true]);
+});
+
+/** What the page is told of changes not saved, as they are. @returns {unknown[]} */
+function toldUnsaved() {
+  /** @type {unknown[]} */
+  const told = [];
+  window.addEventListener(unsavedEvent, (event) => {
+    if (event instanceof CustomEvent) told.push(event.detail);
+  });
+  return told;
+}
+
+test('The page is told of a change that waits for an answer in vain, until the viewer has it', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer([]);
+  const told = toldUnsaved();
+  const of = `/api/words ${t.name}`;
+
+  void store.change({ add: 'A' });
+  await change().answer(['A']);
+  const answered = [...told];
+  void store.change({ add: 'B' });
+  void store.change({ add: 'C' });
+  await change().fail();
+  t.mock.timers.tick(2000);
+  await change().fail();
+  t.mock.timers.tick(4000);
+  await change().answer(['A', 'B']);
+  const oneOfTwo = [...told];
+  await change().answer(['A', 'B', 'C']);
+
+  assert.deepEqual([answered, oneOfTwo], [[], [{ of, state: 'waits' }]]);
+  assert.deepEqual(told, [{ of, state: 'waits' }, { of, state: 'saved' }]);
+});
+
+test('The page is told of a change refused, and why', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer([]);
+  const told = toldUnsaved();
+
+  void store.change({ add: 'A' });
+  await change().answer({ ok: false, error: 'Too long' }, 413);
+
+  assert.deepEqual(told, [{ of: `/api/words ${t.name}`, state: 'refused', why: 'Too long' }]);
+});
+
+test('A change that does not show until it is made is its maker\'s to speak of: the page is told nothing', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const { address, parse } = words;
+  const store = createViewerStore({ address, session: t.name, parse });
+  const told = toldUnsaved();
+
+  const [refused, unanswered] = [store.change({ sort: 'by size' }), store.change({ sort: 'by name' })];
+  await viewer.next('POST /api/words').answer({ ok: false, error: 'no-size' }, 404);
+  await viewer.next('POST /api/words').fail();
+  await viewer.next('POST /api/words').fail();
+
+  assert.deepEqual([await refused, await unanswered], [{ ok: false, error: 'no-size' }, { ok: false, error: 'no-answer' }]);
+  assert.deepEqual(told, []);
+});
+
+test('A refusal its caller has words for is the caller\'s to say, unless it comes after the change was told in vain', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const store = createViewerStore({ ...words, session: t.name, refusals: { exists: 'It is there already.' } });
+  await viewer.next('GET /api/words').answer([]);
+  const told = toldUnsaved();
+
+  void store.change({ add: 'A' });
+  await viewer.next('POST /api/words').answer({ ok: false, error: 'exists' }, 409);
+  const atOnce = [...told];
+  void store.change({ add: 'B' });
+  await viewer.next('POST /api/words').fail();
+  t.mock.timers.tick(2000);
+  await viewer.next('POST /api/words').answer({ ok: false, error: 'exists' }, 409);
+
+  const of = `/api/words ${t.name}`;
+  assert.deepEqual([atOnce, told], [[], [{ of, state: 'waits' }, { of, state: 'refused', why: 'It is there already.' }]]);
+});
+
+// Another desk is not taken up, nor a note moved there, before the viewer has what was changed at this one
+test('Whether the viewer has all that was changed is told once it has, or as soon as it leaves a change unanswered', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer([]);
+  /** @type {boolean[]} */
+  const told = [];
+  const ask = () => void store.flush().then((hasAll) => void told.push(hasAll));
+  ask();
+  await new Promise((done) => setImmediate(done));
+  const withNothingWaiting = [...told];
+
+  void store.change({ add: 'A' });
+  void store.change({ add: 'B' });
+  ask();
+  await change().answer(['A']);
+  const withOneAnswered = [...told];
+  await change().fail();
+  const unanswered = [...told];
+  // told at once, not in its turn
+  ask();
+  await change().answer(['A', 'B']);
+
+  assert.deepEqual([withNothingWaiting, withOneAnswered, unanswered, told], [[true], [true], [true, false], [true, false, true]]);
+});
+
 test('A list whose answer never comes is given up after a while too', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { viewer } = storeOpened();
+  const { viewer } = storeOpened(t);
   const asked = viewer.waiting();
 
   t.mock.timers.tick(20_000);
@@ -150,23 +355,44 @@ test('A list whose answer never comes is given up after a while too', (t) => {
   assert.deepEqual([asked, viewer.waiting()], [['GET /api/words'], []]);
 });
 
-test('A change the page cannot make by itself shows once the viewer has made it', async () => {
-  Object.assign(globalThis, { window: new EventTarget() });
+test('A change the page cannot make by itself shows once the viewer has made it', async (t) => {
+  openBarePage(t);
   const viewer = createViewerByHand();
-  const { address, session, parse } = words;
-  const store = createViewerStore({ address, session, parse, body: (/** @type {{ sort: string }} */ order) => order });
+  const { address, parse } = words;
+  const store = createViewerStore({ address, session: t.name, parse, body: (/** @type {{ sort: string }} */ order) => order });
   await viewer.next('GET /api/words').answer(['B', 'A']);
 
   void store.change({ sort: 'by name' });
   const [told, meanwhile] = [viewer.next('POST /api/words'), store.now()];
   await told.answer(['A', 'B']);
 
-  assert.deepEqual(told.body, { session: 's1', sort: 'by name' });
+  assert.deepEqual(told.body, { session: t.name, sort: 'by name' });
   assert.deepEqual([meanwhile, store.now()], [['B', 'A'], ['A', 'B']]);
 });
 
-test('What was changed on another device shows as the window is come back to, until the store is let go of', async () => {
-  const { viewer, store, reading } = storeOpened();
+// Its reader has seen nothing come of it, and may have gone on: it is not to be made minutes later
+test('Such a change not answered is told once more, and then its maker is told that no answer came', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const { address, parse } = words;
+  const store = createViewerStore({ address, session: t.name, parse });
+  await viewer.next('GET /api/words').answer(['B', 'A']);
+
+  const [lost, late] = [store.change({ sort: 'by name' }), store.change({ sort: 'by date' })];
+  const first = viewer.next('POST /api/words');
+  await first.fail();
+  const again = viewer.next('POST /api/words');
+  await again.answer(['A', 'B']);
+  await viewer.next('POST /api/words').fail();
+  await viewer.next('POST /api/words').fail();
+
+  assert.deepEqual([again.body, again.changeId], [first.body, first.changeId]);
+  assert.deepEqual([await lost, await late], [{ ok: true }, { ok: false, error: 'no-answer' }]);
+  assert.deepEqual(viewer.waiting(), ['GET /api/words']);
+});
+
+test('What was changed on another device shows as the window is come back to, until the store is let go of', async (t) => {
+  const { viewer, store, reading } = storeOpened(t);
   await reading().answer(['A']);
 
   comeBackToTheWindow();
@@ -178,8 +404,30 @@ test('What was changed on another device shows as the window is come back to, un
   assert.deepEqual(viewer.waiting(), []);
 });
 
-test('A list asked for in vain is asked for again once the viewer is back; one it told is not, nor one let go of', async () => {
-  const { viewer, store, reading } = storeOpened();
+test('A list asked for in vain is asked for again soon, until the viewer tells it or it is let go of', async (t) => {
+  const { viewer, store, reading } = storeOpened(t);
+  await reading().fail();
+  const atOnce = viewer.waiting();
+  t.mock.timers.tick(2000);
+  await reading().fail();
+  t.mock.timers.tick(4000);
+  await reading().answer(['A']);
+  t.mock.timers.tick(60_000);
+  const told = [store.now(), viewer.waiting()];
+
+  comeBackToTheWindow();
+  comeBackToTheWindow();
+  const [waitedFor, onItsWay] = [reading(), reading()];
+  await waitedFor.fail();
+  store.dispose();
+  await onItsWay.fail();
+  t.mock.timers.tick(60_000);
+
+  assert.deepEqual([atOnce, told, viewer.waiting()], [[], [['A'], []], []]);
+});
+
+test('A list asked for in vain is asked for again once the viewer is back; one it told is not, nor one let go of', async (t) => {
+  const { viewer, store, reading } = storeOpened(t);
   await reading().fail();
 
   viewerComesBack();
@@ -194,8 +442,8 @@ test('A list asked for in vain is asked for again once the viewer is back; one i
   assert.deepEqual([told, viewer.waiting()], [[['A'], []], []]);
 });
 
-test('A list read earlier and told later does not take the place of the later one', async () => {
-  const { store, reading } = storeOpened();
+test('A list read earlier and told later does not take the place of the later one', async (t) => {
+  const { store, reading } = storeOpened(t);
   const earlier = reading();
   comeBackToTheWindow();
 
@@ -205,9 +453,32 @@ test('A list read earlier and told later does not take the place of the later on
   assert.deepEqual(store.now(), ['A', 'added elsewhere']);
 });
 
+test('A list read in vain is not asked for again once the answer to a change has told it', async (t) => {
+  const { viewer, store, reading, change } = storeOpened(t);
+  await reading().fail();
+
+  void store.change({ add: 'A' });
+  await change().answer(['A', 'added elsewhere']);
+  t.mock.timers.tick(60_000);
+
+  assert.deepEqual([store.now(), viewer.waiting()], [['A', 'added elsewhere'], []]);
+});
+
+test('An earlier reading that comes to nothing is not made up for: a later one is on its way', async (t) => {
+  const { viewer, reading } = storeOpened(t);
+  const earlier = reading();
+  comeBackToTheWindow();
+
+  await earlier.fail();
+  await reading().answer(['A']);
+  t.mock.timers.tick(60_000);
+
+  assert.deepEqual(viewer.waiting(), []);
+});
+
 // The viewer could answer without the change, not made yet; its answer to the change has the whole list
-test('The window come back to while a change is on its way, the list is not read until the change is answered', async () => {
-  const { viewer, store, reading, change } = storeOpened();
+test('The window come back to while a change is on its way, the list is not read until the change is answered', async (t) => {
+  const { viewer, store, reading, change } = storeOpened(t);
   await reading().answer([]);
   void store.change({ add: 'A' });
 
@@ -219,8 +490,8 @@ test('The window come back to while a change is on its way, the list is not read
   assert.deepEqual([meanwhile, viewer.waiting()], [['POST /api/words'], ['GET /api/words']]);
 });
 
-test('Read anew, a list takes no answer to what was asked for or told before', async () => {
-  const { store, shown, reading, change } = storeOpened();
+test('Read anew, a list takes no answer to what was asked for or told before', async (t) => {
+  const { store, shown, reading, change } = storeOpened(t);
   const [asked, making] = [reading(), store.change({ add: 'A' })];
 
   store.reload();
@@ -232,8 +503,8 @@ test('Read anew, a list takes no answer to what was asked for or told before', a
   assert.deepEqual(shown, [['A'], ['of this desk']]);
 });
 
-test('Read anew, a list does not wait for the answer to a change told before', async () => {
-  const { store, reading, change } = storeOpened();
+test('Read anew, a list does not wait for the answer to a change told before, which stays over it until then', async (t) => {
+  const { store, reading, change } = storeOpened(t);
   await reading().answer([]);
   void store.change({ add: 'A' });
 
@@ -243,11 +514,25 @@ test('Read anew, a list does not wait for the answer to a change told before', a
   await change().answer(['of the desk before', 'A']);
   await reading().answer(['of this desk']);
 
-  assert.deepEqual([atOnce, store.now()], [['of this desk'], ['of this desk']]);
+  assert.deepEqual([atOnce, store.now()], [['of this desk', 'A'], ['of this desk']]);
 });
 
-test('A listener is told of what shows until it stops listening', async () => {
-  const { store, reading } = storeOpened();
+test('A list changed by the first to hear of it is told to the others as it is then', async (t) => {
+  const { store, reading } = storeOpened(t);
+  store.onChange((list) => {
+    if (list.length === 1) void store.change({ add: 'B' });
+  });
+  /** @type {(readonly string[])[]} */
+  const heard = [];
+  store.onChange((list) => void heard.push(list));
+
+  await reading().answer(['A']);
+
+  assert.deepEqual(heard.at(-1), ['A', 'B']);
+});
+
+test('A listener is told of what shows until it stops listening', async (t) => {
+  const { store, reading } = storeOpened(t);
   /** @type {(readonly string[])[]} */
   const heard = [];
   const stop = store.onChange((list) => void heard.push(list));

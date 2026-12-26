@@ -17,15 +17,20 @@ test('runningRecords_Should_LeaveOutRecordsOfEndedProcesses_AndOfOnesStartedBefo
   );
 });
 
-// What ~/.claude/sessions/<pid>.json tells of the sessions open: each in its folder, since its process started — one a
-// program drives (claude -p) is none of them
+// ~/.claude/sessions/<pid>.json tells which sessions are open, in which folder, and since when. A session that a program drives
+// (claude -p) is not among them
 test('startedSessions_Should_GiveInteractiveSessionsOpen_InTheirFolders', () => {
   const records = [
     { pid: 3373897, sessionId: 'e4f79213-dcd2-4c6e-a3dc-084adb4e8756', cwd: '/home/ann/notes', startedAt: 1792412768319, kind: 'interactive', status: 'idle', updatedAt: 1792412964166 },
     { pid: 3373900, sessionId: '9b1d2c30-5555-4666-8777-988899990000', cwd: '/home/ann/notes', startedAt: 1792412768400, kind: 'sdk', status: 'busy', updatedAt: 1792412964200 },
+    // this process went over to its session from another one (/resume)
+    { pid: 3373911, sessionId: '5f0c2b7e-1111-4222-8333-944455556666', cwd: '/home/ann/shop', startedAt: 1792412768500, sessionSince: 1792412799000, kind: 'interactive', status: 'idle', updatedAt: 1792412964300 },
   ];
 
-  assert.deepEqual(startedSessions(records), [{ id: 'e4f79213-dcd2-4c6e-a3dc-084adb4e8756', cwd: '/home/ann/notes', startedAt: 1792412768319, agent: 'claude' }]);
+  assert.deepEqual(startedSessions(records), [
+    { id: 'e4f79213-dcd2-4c6e-a3dc-084adb4e8756', cwd: '/home/ann/notes', startedAt: 1792412768319, agent: 'claude' },
+    { id: '5f0c2b7e-1111-4222-8333-944455556666', cwd: '/home/ann/shop', startedAt: 1792412799000, agent: 'claude' },
+  ]);
 });
 
 // A session Claude Code moved to the background may be resumed elsewhere: its record is the one of the process that shows it,

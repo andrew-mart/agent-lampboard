@@ -5,9 +5,9 @@
 // went to. agy titles a conversation someone works in; a program's run (agy -p) it leaves untitled, and nothing is
 // typed to it. The summaries are read from a copy, made again when agy has written them since: agy keeps the database
 // open, writing it ahead in its WAL file.
-import { copyFile, mkdtemp, readFile, readdir, stat } from 'node:fs/promises';
+import { copyFile, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
 
 /**
@@ -17,7 +17,12 @@ import { isRecord, text } from '../public/model/narrow.js';
  *   transcript, and what agy says of it
  * @typedef {{ title: string | undefined, cwd: string | undefined, subagent: boolean }} Summary — of a conversation, as agy
  *   keeps it
+ * @typedef {ReturnType<typeof createAgyConversations>} AgyConversations
  */
+
+/** agy keeps its summaries in this database. SQLite keeps two more files beside it while agy has it open. */
+const databaseName = 'conversation_summaries.db';
+const databaseFiles = [databaseName, `${databaseName}-wal`, `${databaseName}-shm`];
 
 /**
  * @param {string} home — agy's: ~/.gemini/antigravity-cli
@@ -26,30 +31,18 @@ export function createAgyConversations(home) {
   /** The summaries read last, and of which state of agy's files: read again once they changed. */
   /** @type {{ stamp: string, summaries: ReadonlyMap<string, Summary> } | undefined} */
   let read;
-  /** Where the summaries are copied to be read: made once. */
-  /** @type {Promise<string> | undefined} */
-  let copies;
 
   /** @returns {Promise<ReadonlyMap<string, Summary>>} */
   const summaries = async () => {
-    const files = ['conversation_summaries.db', 'conversation_summaries.db-wal', 'conversation_summaries.db-shm'].map((name) => join(home, name));
+    const files = databaseFiles.map((name) => join(home, name));
     const stamps = await Promise.all(files.map((file) => stat(file).then((info) => `${info.mtimeMs}:${info.size}`, () => '-')));
+    if (stamps[0] === '-') return new Map();
     const stamp = stamps.join('|');
     if (read?.stamp === stamp) return read.summaries;
-    copies ??= mkdtemp(join(tmpdir(), 'ccw-agy-'));
-    const folder = await copies;
-    const [database] = files;
-    if (database === undefined || stamps[0] === '-') return new Map();
-    // a file agy writes may be kept from the copy — Windows refuses it then (EBUSY): read again at the next look
-    const copied = await Promise.all(files.map(async (file, at) => (stamps[at] === '-' ? 'none' : copyFile(file, join(folder, `summaries${file.slice(database.length)}`)).then(() => 'copied', () => 'refused'))));
-    const found = copied[0] === 'copied' && !copied.includes('refused') ? await readSummaries(join(folder, 'summaries')) : undefined;
-    if (found !== undefined) {
-      read = { stamp, summaries: found };
-      return found;
-    }
+    const found = await readCopied(files.filter((_, at) => stamps[at] !== '-'));
+    if (found !== undefined) read = { stamp, summaries: found };
     // a copy taken as agy wrote it may be read in part: the summaries read before stand — none before the first
-    if (read !== undefined) return read.summaries;
-    return new Map();
+    return read === undefined ? new Map() : read.summaries;
   };
 
   return {
@@ -64,7 +57,7 @@ export function createAgyConversations(home) {
         ids.map(async (id) => {
           const summary = known.get(id);
           if (summary?.subagent === true) return [];
-          const path = join(home, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl');
+          const path = transcriptPath(home, id);
           const info = await stat(path).catch(() => undefined);
           if (info === undefined || !info.isFile()) return [];
           const title = summary?.title;
@@ -75,7 +68,39 @@ export function createAgyConversations(home) {
       );
       return found.flat();
     },
+    /**
+     * Gives the path of a conversation's transcript, whether agy has written it yet or not. It serves for a subagent's
+     * conversation too, which the list leaves out.
+     * @param {string} id
+     */
+    transcriptPath: (id) => transcriptPath(home, id),
   };
+}
+
+/**
+ * Gives the path of a conversation's transcript.
+ * @param {string} home agy's.
+ * @param {string} id
+ */
+function transcriptPath(home, id) {
+  return join(home, 'brain', id, '.system_generated', 'logs', 'transcript_full.jsonl');
+}
+
+/**
+ * Reads the summaries from a copy of agy's database. The copy is made for this reading alone.
+ * @param {readonly string[]} files The database, and the files that are beside it now.
+ * @returns {Promise<Map<string, Summary> | undefined>} Nothing if the database cannot be copied whole, or cannot be read.
+ */
+async function readCopied(files) {
+  const folder = await mkdtemp(join(tmpdir(), 'ccw-agy-'));
+  try {
+    // Windows may refuse to copy a file that agy is writing (EBUSY): the next look reads it again
+    const copies = await Promise.allSettled(files.map((file) => copyFile(file, join(folder, basename(file)))));
+    return copies.every(({ status }) => status === 'fulfilled') ? await readSummaries(join(folder, databaseName)) : undefined;
+  } finally {
+    // a virus scanner on Windows may hold the copy: the conversations are listed all the same
+    await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch((error) => console.error(`The copy of agy's summaries in ${folder} was not removed`, error));
+  }
 }
 
 /**

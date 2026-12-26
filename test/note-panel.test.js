@@ -86,7 +86,7 @@ function noteOpen() {
       others: () => desks.others,
       move: async (path) => {
         asked.push(['to desk', path]);
-        return desks.moves;
+        return desks.moves ? 'moved' : 'refused';
       },
     },
     editorOf: ({ text, save }) => {

@@ -6,9 +6,20 @@
  * @property {string} name — its method and path: "GET /api/notes"
  * @property {Readonly<Record<string, string>>} query
  * @property {Readonly<Record<string, unknown>>} body
+ * @property {string | null} changeId — the id a change is told under
  * @property {(json: unknown, status?: number) => Promise<void>} answer — returns once the page has done with it
  * @property {() => Promise<void>} fail — no answer comes: the viewer is out of reach
  */
+
+/**
+ * What a module that keeps something with the viewer needs of a page: a window to hear of, whether the page is in sight, and
+ * time that goes by as the test has it. Another page for each test: none hears what is meant for another.
+ * @param {import('node:test').TestContext} t
+ */
+export function openBarePage(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  Object.assign(globalThis, { window: new EventTarget(), document: Object.assign(new EventTarget(), { visibilityState: 'visible' }) });
+}
 
 /** Takes the place of the page's `fetch`. */
 export function createViewerByHand() {
@@ -18,10 +29,12 @@ export function createViewerByHand() {
   const takeOut = (request) => {
     waiting = waiting.filter((one) => one !== request);
   };
-  // not by a timer: a test may have the page's timers in its hands
-  const settled = () => new Promise((done) => setImmediate(done));
+  // not by a timer: a test may have the page's timers in its hands. The page reads an answer piece by piece, over a few turns
+  const settled = async () => {
+    for (let turn = 0; turn < 5; turn += 1) await new Promise((done) => setImmediate(done));
+  };
   /** @type {typeof fetch} */
-  globalThis.fetch = (address, { method = 'GET', body, signal } = {}) =>
+  globalThis.fetch = (address, { method = 'GET', body, headers, signal } = {}) =>
     new Promise((resolve, reject) => {
       const { pathname, searchParams } = new URL(String(address), 'http://localhost/');
       /** @type {Unanswered} */
@@ -29,6 +42,7 @@ export function createViewerByHand() {
         name: `${method} ${pathname}`,
         query: Object.fromEntries(searchParams),
         body: typeof body === 'string' ? JSON.parse(body) : {},
+        changeId: new Headers(headers).get('X-Viewer-Change'),
         async answer(json, status = 200) {
           resolve(Response.json(json, { status }));
           await settled();
@@ -45,13 +59,28 @@ export function createViewerByHand() {
         reject(signal.reason);
       });
     });
+  /** The first of the requests by this name, for the test to answer: each is given once. @param {string} name */
+  const next = (name) => {
+    const request = waiting.find((one) => one.name === name);
+    if (request === undefined) throw new Error(`The page does not wait for ${name}`);
+    takeOut(request);
+    return request;
+  };
   return {
-    /** The first of the requests by this name, for the test to answer: each is given once. @param {string} name */
-    next(name) {
-      const request = waiting.find((one) => one.name === name);
-      if (request === undefined) throw new Error(`The page does not wait for ${name}`);
-      takeOut(request);
-      return request;
+    next,
+    /**
+     * The requests by this name answered one after another, each before the next is made: what they told.
+     * @param {string} name @param {readonly unknown[]} answers — one for each
+     */
+    async answersEach(name, answers) {
+      /** @type {Unanswered['body'][]} */
+      const told = [];
+      for (const answer of answers) {
+        const request = next(name);
+        told.push(request.body);
+        await request.answer(answer);
+      }
+      return told;
     },
     /** The names of the requests not given yet, in the order they were made; one the page gave up is none of them. */
     waiting: () => waiting.map(({ name }) => name),
