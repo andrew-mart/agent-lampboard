@@ -24,9 +24,9 @@ export const unsavedEvent = 'viewer:unsaved';
  * @property {string} session
  * @property {(answer: unknown) => Value} parse — what the viewer answered, read; undefined, nothing answered yet: as when
  *   nothing is kept
- * @property {(value: Value, change: Change) => Value} [apply] - a change made on what shows; without it a change shows once
- *   the viewer has made it, and one not answered is told once more and then given up: its reader has seen nothing come of
- *   it, and may have gone on
+ * @property {(value: Value, change: Change) => Value} [apply] - a change made on what shows, and nothing changed where it is
+ *   made already: what the viewer told may have it. Without it a change shows once the viewer has made it, and one not
+ *   answered is told once more and then given up: its reader has seen nothing come of it, and may have gone on
  * @property {(earlier: Change, later: Change) => Change | undefined} [join] - two changes that wait one behind the other told
  *   as one; undefined: each by itself, as they all are without it
  * @property {(change: Change) => object} [body] - what the viewer is told of a change, beside the session: { change } unless
