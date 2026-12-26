@@ -91,6 +91,16 @@ test('The lines of a draft stay apart by the styles that go with a saved copy of
 /** What is said of what the reader shows. */
 const said = () => document.querySelector('.meeting-note')?.textContent;
 
+test('Who follows a meeting is told at its end to save the notes, and still is once the line is closed', (t) => {
+  const reader = open(t);
+  const line = new window.EventTarget();
+  Object.assign(window, { WebSocket: class { constructor() { return Object.assign(line, { close() {} }); } } });
+  reader.follow();
+  line.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify({ kind: 'ended' }) }));
+  line.dispatchEvent(new window.CloseEvent('close', { code: 1000 }));
+  assert.equal(said(), 'Ended · save before closing');
+});
+
 test('Saved meetings that could not be read are not said to be none', async (t) => {
   const viewer = createViewerByHand();
   const reader = open(t);

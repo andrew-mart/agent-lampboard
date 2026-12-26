@@ -146,6 +146,12 @@ export function meetingReader(session) {
     if (above) body.scrollTop += view.node.getBoundingClientRect().bottom - bottom;
   }
 
+  function showEnded() {
+    end.hidden = true;
+    form.hidden = true;
+    status.textContent = 'Ended · save before closing';
+  }
+
   /** @param {unknown} data */
   function receive(data) {
     if (!isRecord(data)) return;
@@ -172,11 +178,7 @@ export function meetingReader(session) {
       end.hidden = true;
       form.hidden = true;
     }
-    if (data.kind === 'ended') {
-      status.textContent = 'Ended · save before closing';
-      end.hidden = true;
-      form.hidden = true;
-    }
+    if (data.kind === 'ended') showEnded();
     if (data.kind === 'row') renderRow(data.row);
     if (data.kind === 'section') renderSection(data.section);
   }
@@ -218,7 +220,8 @@ export function meetingReader(session) {
       if (ws !== viewer || !following) return;
       if (event.code === 1000 || event.code === 4004) {
         disconnect();
-        status.textContent = event.code === 4004 ? 'No call yet. Start on the computer, then follow again.' : 'Call ended';
+        if (event.code === 1000) showEnded();
+        else status.textContent = 'No call yet. Start on the computer, then follow again.';
         return;
       }
       status.textContent = 'Reconnecting…';
@@ -387,9 +390,7 @@ export function meetingReader(session) {
     ended() {
       if (!listening) return;
       listening = false;
-      end.hidden = true;
-      form.hidden = true;
-      status.textContent = 'Ended · save before closing';
+      showEnded();
     },
     /** @param {string} message */
     notice(message) {
