@@ -6,11 +6,10 @@
 // An upload streams into a file of its own beside where it goes and takes its place once whole: a file by that name
 // already there stays unless it is to be replaced.
 import { randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
-import { lstat, readdir, rename, rm, stat } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { lstat, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join } from 'node:path';
 import { once } from 'node:events';
-import { pipeline } from 'node:stream/promises';
 import { createDeflateRaw, crc32 } from 'node:zlib';
 import { fileAt } from './files.js';
 import { folderAt } from './project.js';
@@ -228,23 +227,10 @@ export async function uploadFile(requested, name, body, { existing, maxBytes, ho
   if (there !== undefined && !there.isFile()) return { ok: false, error: 'not-a-file' };
   if (there !== undefined && existing === 'keep') return { ok: false, error: 'exists', name: await nameThere(folder.path, name) };
   const part = `${target}.${randomUUID()}.part`;
-  let written = 0;
-  let tooLarge = false;
   try {
-    await pipeline(
-      body,
-      async function* (source) {
-        for await (const chunk of source) {
-          written += chunk.length;
-          if (written > maxBytes) {
-            tooLarge = true;
-            throw new Error(`An upload of ${name} holds more than ${maxBytes} bytes`);
-          }
-          yield chunk;
-        }
-      },
-      createWriteStream(part, { flags: 'wx' }),
-    );
+    // The file is open before the body is read, and closed before this fails, so it can be removed then. A stream opens its
+    // file by itself, and may do so only after that
+    await writeFile(part, noMoreThan(maxBytes, body), { flag: 'wx' });
     await rename(part, target);
     // a file system blind to case may keep the name the folder held, as macOS's does: the file goes under the one it came by
     const held = await nameThere(folder.path, name);
@@ -252,8 +238,25 @@ export async function uploadFile(requested, name, body, { existing, maxBytes, ho
     return { ok: true, path: target };
   } catch (error) {
     await rm(part, { force: true });
-    if (tooLarge) return { ok: false, error: 'too-large' };
+    if (error instanceof TooLarge) return { ok: false, error: 'too-large' };
     throw new Error(`Cannot upload ${name} into ${folder.path}`, { cause: error });
+  }
+}
+
+/** A body holds more than it may. */
+class TooLarge extends Error {}
+
+/**
+ * Gives the bytes of a body, until they are too many.
+ * @param {number} maxBytes
+ * @param {AsyncIterable<Buffer | Uint8Array | string>} body
+ */
+async function* noMoreThan(maxBytes, body) {
+  let given = 0;
+  for await (const chunk of body) {
+    given += chunk.length;
+    if (given > maxBytes) throw new TooLarge(`More than ${maxBytes} bytes`);
+    yield chunk;
   }
 }
 
