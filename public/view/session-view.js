@@ -47,8 +47,13 @@ import { createToolRow } from './tool-view.js';
  * Where the reader is in the feed: at the bottom, following new messages, or at a message — the one at the top of the
  * view, offset px below the view's top edge (negative: partly scrolled past).
  * @typedef {{ kind: 'bottom' } | { kind: 'message', id: string, offset: number }} ReadingPlace
- * The session's copy kept to read offline (view/offline-store.js) and whether the viewer answers now.
- * @typedef {{ load: () => Promise<import('./offline-store.js').SavedFeed | undefined>, save: (feed: import('./offline-store.js').SavedFeed) => void, online: () => boolean }} Keeping
+ */
+
+/**
+ * @typedef {object} Keeping — the session's copy kept to read offline (view/offline-store.js)
+ * @property {() => Promise<import('./offline-store.js').SavedFeed | undefined>} load
+ * @property {(feed: import('./offline-store.js').SavedFeed) => void} save
+ * @property {() => boolean} online — whether the viewer answers now
  */
 
 /** Gap between a jumped-to message and the top of the scroll area, px. */

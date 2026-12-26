@@ -31,12 +31,25 @@ const open = 1;
 const closed = 2;
 
 /**
- * @param {{ page: string, connect: (url: string) => SourceLike, post: (path: string, body: Record<string, unknown>) => Promise<boolean>, onBackInSight: (resume: () => void, hide: () => void) => void, now: () => number, silentMs: number, foreground?: { session: () => string | undefined, timeoutMs: number } }} parts
- *   — page: the page's name for itself; connect: opens an EventSource; post: asks the viewer, whether it agreed;
- *   onBackInSight: tells when the page comes back into sight; now: the page's clock; silentMs: how long a stream that hears
- *   nothing is taken for gone — longer than the viewer's pings come apart. A home-screen app also checks delivery to its
- *   foreground conversation.
+ * @typedef {object} HubParts
+ * @property {string} page — the page's name for itself
+ * @property {(url: string) => SourceLike} connect — opens an EventSource
+ * @property {(path: string, body: Record<string, unknown>) => Promise<boolean>} post — asks the viewer; whether it agreed
+ * @property {(resume: () => void, hide: () => void) => void} onBackInSight — calls the one as the page comes back into
+ *   sight, the other as it goes out of it
+ * @property {() => number} now — the page's clock
+ * @property {number} silentMs — how long a stream that hears nothing is taken for gone: longer than the viewer's pings come
+ *   apart
+ * @property {Foreground} [foreground] - in a home-screen app: come back to, it checks that its stream delivers
  */
+
+/**
+ * @typedef {object} Foreground — the conversation a home-screen app shows
+ * @property {() => string | undefined} session — its session, none while it shows no conversation
+ * @property {number} timeoutMs — how long the check may take
+ */
+
+/** @param {HubParts} parts */
 export function createFeedHub({ page, connect, post, onBackInSight, now, silentMs, foreground }) {
   /** The feeds followed, by their names. */
   /** @type {Map<string, { wanted: Wanted, listeners: Map<string, ((data: unknown) => void)[]> }>} */
