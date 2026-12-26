@@ -7,7 +7,7 @@ import { meetingAgents } from './meeting-agents.js';
 import { isRecord } from '../public/model/narrow.js';
 
 /** @typedef {{instructions:string, trigger:'manual'|'auto'|'all', frames:boolean, documentMode?:boolean,fast?:boolean,persist?:boolean,journal?:boolean,profile?:import('./meeting-profiles.js').Profile,prior?:readonly (import('./meeting-answer.js').Answer & {title:string})[],project?:import('./meeting-project.js').MeetingProject}} Meeting */
-/** @typedef {{id:number, question:string, history:string, explicit:boolean, image?:string,lines:readonly number[],received:number}} Question */
+/** @typedef {import('./meeting-document.js').Question} Question */
 /** @typedef {ReturnType<import('./meeting-feed.js').meetingFeed>} Feed */
 
 /** @param {() => Peer} connect @param {Meeting} settings @param {Feed} feed @param {{send:(message:string)=>void}} owner @param {import('./meeting-store.js').MeetingRecord} [record] */
