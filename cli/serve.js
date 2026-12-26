@@ -34,7 +34,6 @@ import { readUsage, readChatGptUsage, readAgyUsage } from '../server/usage.js';
 import { createLocalSystemUsage } from '../server/system-usage.js';
 import { createLocalProcesses } from '../server/processes.js';
 import { createLocalTabMemory } from '../server/tab-memory.js';
-import { createClaudeModels } from '../server/claude-model.js';
 import { readSessionStatus } from '../server/session-status.js';
 import { openInEditor } from '../server/editor.js';
 import { createSystemEditor, shellOpen, startApart, windowsHandlers } from '../server/system-editor.js';
@@ -140,7 +139,7 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     trust: claudeTrustPace,
     claudeCommand,
     claudeGptCommand,
-    claudeModelOf: createClaudeModels(index.find),
+    claudeModelOf: index.claudeModelOf,
     codexCommand,
     agyCommand: agyHere ? agyCommand : undefined,
     agyRuns: agyProcesses.open,

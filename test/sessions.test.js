@@ -700,6 +700,55 @@ test('Starting voice before the first prompt keeps the Codex folder and thread i
   assert.deepEqual([summary?.kind, summary?.cwd], ['interactive', 'D:/shop']);
 });
 
+// A Codex session may go on in another file. Its usage, and when Codex finished, are told at the end of that file. The file
+// before it tells older ones
+test('codexUsageAndCompletion_Should_BeThoseOfTheFileTheSessionGoesOnIn', async () => {
+  const codexRoot = tempDir('csv-codex-');
+  const id = '01a0d69a-fc7e-7fe1-9d40-9392029cb8a5';
+  const day = join(codexRoot, '2026', '10', '14');
+  await mkdir(day, { recursive: true });
+  const meta = { timestamp: '2026-10-14T10:00:00.000Z', type: 'session_meta', payload: { id, cwd: '/srv/shop', originator: 'codex_cli_rs' } };
+  /** @param {number} minute @param {number} percent */
+  const turn = (minute, percent) => [
+    { timestamp: `2026-10-14T10:0${minute}:00.000Z`, type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: { used_percent: percent, window_minutes: 300 } } } },
+    { timestamp: `2026-10-14T10:0${minute}:01.000Z`, type: 'event_msg', payload: { type: 'task_complete', last_agent_message: 'Done.' } },
+  ];
+  const text = (/** @type {readonly unknown[]} */ records) => records.map((record) => `${line(record)}\n`).join('');
+  const kept = text([meta, ...turn(1, 10)]);
+  await writeFile(join(day, `rollout-2026-10-14T10-00-00-${id}.jsonl`), kept + text(turn(2, 20)));
+  await writeFile(join(day, `rollout-2026-10-14T10-05-00-${id}_01a0d6a1-6035-7851-ac0d-fba569172c88.jsonl`), text([{ ...meta, payload: { ...meta.payload, history_base: { end_byte_offset: Buffer.byteLength(kept) } } }, ...turn(6, 30)]));
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
+
+  const usage = await index.codexUsage();
+
+  assert.deepEqual([usage?.fiveHour?.percent, (await index.summaryOf(id))?.completedAt], [30, Date.parse('2026-10-14T10:06:01.000Z')]);
+});
+
+// The model of a session's last answer is found however much follows the answer: service records, a screenshot of more than a
+// megabyte. It is read anew once the transcript grows. Another agent's session tells no model of Claude Code's
+test('claudeModelOf_Should_KeepLatestRealModel_WhenServiceRecordsFollow_AndRefreshWhenItChanges', async () => {
+  const root = tempDir('csv-');
+  const codexRoot = tempDir('csv-codex-');
+  const [id, codexId] = ['3f2c9a50-1111-4222-8333-944455556666', '01a13a06-5376-7481-9aa7-ec19297d2f7c'];
+  const day = join(codexRoot, '2026', '10', '14');
+  await mkdir(join(root, 'shop'));
+  await mkdir(day, { recursive: true });
+  const path = join(root, 'shop', `${id}.jsonl`);
+  const answered = (/** @type {string} */ timestamp, /** @type {string} */ model) => line({ type: 'assistant', timestamp, message: { model } });
+  await writeFile(path, [answered('2026-10-31T10:00:00.000Z', 'gpt-6-sol'), answered('2026-10-31T10:00:01.000Z', '<synthetic>'), line({ type: 'user', message: { content: 'x'.repeat(1_200_000) } }), line({ type: 'system' }), ''].join('\n'));
+  await writeFile(join(day, `rollout-2026-10-14T15-47-35-${codexId}.jsonl`), `${answered('2026-10-31T10:00:00.000Z', 'gpt-6-astra')}\n`);
+  const index = createSessionIndex(root, { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
+
+  const first = await index.claudeModelOf(id);
+  await appendFile(path, `${answered('2026-10-31T10:05:00.000Z', 'gpt-6.1-sol')}\n{"type":`);
+
+  assert.deepEqual([first, await index.claudeModelOf(id), await index.claudeModelOf(codexId)], [
+    { model: 'gpt-6-sol', at: Date.parse('2026-10-31T10:00:00.000Z') },
+    { model: 'gpt-6.1-sol', at: Date.parse('2026-10-31T10:05:00.000Z') },
+    undefined,
+  ]);
+});
+
 // The last answer of a session, whichever agent's, is found at its transcript's end — behind long outputs too; a prompt
 // after it, not answered yet, leaves none
 test('lastAnswer tells what the agent said last, unless its user wrote since', async () => {

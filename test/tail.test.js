@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitLines } from '../server/tail.js';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tempDir } from '../test-support/temp-dir.js';
+import { lookBack, splitLines } from '../server/tail.js';
 
 /** @param {readonly { text: string }[]} lines */
 const texts = (lines) => lines.map((line) => line.text);
@@ -35,4 +38,20 @@ test('splitLines_Should_TellWhereEachLineStartsInBytesCountingCarry', () => {
     { text: '{"t":"é"}', start: 0 },
     { text: '{"c":3}', start: 13 },
   ]);
+});
+
+// The last answer may stand far from the end, before a long output: more and more of the end is looked through until the
+// lines tell what is looked for. A line cut by the reading is not among them
+test('lookBack_Should_LookThroughMoreOfTheEnd_UntilTheLinesTell', async () => {
+  const path = join(tempDir('ccw-tail-'), 'session.jsonl');
+  await writeFile(path, `"wanted"\n${`"${'x'.repeat(998)}"\n`.repeat(300)}`);
+  /** How many lines each look gave, and whether the first was whole. @type {{ lines: number, whole: boolean }[]} */
+  const looks = [];
+
+  const told = await lookBack([{ path, end: undefined }], (lines) => {
+    looks.push({ lines: lines.length, whole: lines[0]?.startsWith('"') === true });
+    return lines.find((line) => line === '"wanted"');
+  });
+
+  assert.deepEqual({ told, looks }, { told: '"wanted"', looks: [{ lines: 66, whole: true }, { lines: 262, whole: true }, { lines: 302, whole: true }] });
 });

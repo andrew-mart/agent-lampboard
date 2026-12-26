@@ -22,6 +22,9 @@ import { parseLine } from './tail.js';
 
 /** How Codex's own instructions and context to the model begin: a user's message of them is not the user's. */
 const contextMarks = ['# AGENTS.md instructions', '<environment_context>', '<user_instructions>', '<INSTRUCTIONS>', 'Side conversation boundary.'];
+/** Codex tells its usage over two windows. Their length is in minutes. */
+const fiveHourMinutes = 300;
+const weekMinutes = 10080;
 /** What Codex ends an answer drawn from its memory with, for programs to read: the memory it cited. */
 const memoryCitations = /\s*<oai-mem-citation>(?:(?!<oai-mem-citation>)[\s\S])*<\/oai-mem-citation>\s*$/;
 
@@ -92,24 +95,55 @@ export function codexGoesOnFrom(line) {
 }
 
 /**
- * When Codex finished its last turn, in ms, as the end of a session's file tells; none while it works on, was stopped, or
- * finished with nothing said.
+ * Finds out whether Codex has finished its last turn.
  * @param {readonly string[]} lines
- * @returns {number | undefined}
+ * @returns {{ completedAt: number | undefined } | undefined} When it finished, in ms. The time is missing while Codex works,
+ *   after a stop, and after a turn that ended without words. Nothing if no turn begins or ends in these lines.
  */
-export function codexCompletedAt(lines) {
+export function codexTurnIn(lines) {
   for (const line of lines.toReversed()) {
-    // most of a session is no event: told apart before it is parsed
+    // most lines are no events, which shows before they are parsed
     const record = line.includes('event_msg') ? parseLine(line) : undefined;
     if (!isRecord(record) || record.type !== 'event_msg' || !isRecord(record.payload)) continue;
     const { type, last_agent_message: said } = record.payload;
-    if (type === 'task_started' || type === 'turn_aborted') return undefined;
+    if (type === 'task_started' || type === 'turn_aborted') return { completedAt: undefined };
     if (type === 'task_complete') {
       const at = Date.parse(text(record.timestamp) ?? '');
-      return said === null || said === '' || Number.isNaN(at) ? undefined : at;
+      return { completedAt: said === null || said === '' || Number.isNaN(at) ? undefined : at };
     }
   }
   return undefined;
+}
+
+/**
+ * Finds the account's usage. Codex writes a token count after every turn, and its rate limits with it: two windows, which
+ * their length tells apart. Either of them may be the week.
+ * @param {readonly string[]} lines
+ * @returns {import('../public/model/usage.js').Usage | undefined} The latest usage told. Nothing if these lines tell none.
+ */
+export function codexUsageIn(lines) {
+  for (const line of lines.toReversed()) {
+    const record = line.includes('"rate_limits"') ? parseLine(line) : undefined;
+    if (!isRecord(record) || !isRecord(record.payload) || !isRecord(record.payload.rate_limits)) continue;
+    const { primary, secondary } = record.payload.rate_limits;
+    const readAt = Date.parse(text(record.timestamp) ?? '');
+    if (Number.isNaN(readAt)) continue;
+    const windows = [primary, secondary].map(windowOf).filter((window) => window !== undefined);
+    /** @param {number} minutes */
+    const usageOver = (minutes) => windows.find((window) => window.minutes === minutes)?.usage;
+    return { fiveHour: usageOver(fiveHourMinutes), sevenDay: usageOver(weekMinutes), readAt };
+  }
+  return undefined;
+}
+
+/**
+ * Reads one window of the usage.
+ * @param {unknown} json It holds used_percent, window_minutes, and resets_at in seconds.
+ * @returns {{ minutes: number, usage: import('../public/model/usage.js').UsageWindow } | undefined}
+ */
+function windowOf(json) {
+  if (!isRecord(json) || typeof json.used_percent !== 'number' || typeof json.window_minutes !== 'number') return undefined;
+  return { minutes: json.window_minutes, usage: { percent: json.used_percent, resetsAt: typeof json.resets_at === 'number' ? json.resets_at * 1000 : undefined } };
 }
 
 /**

@@ -39,7 +39,6 @@ import { createSubagentWatch, withSubagentsAtWork } from './subagent-turns.js';
 import { createCutWatch } from './prompt-cuts.js';
 import { agyRequestOf } from './agy.js';
 import { formats } from './formats.js';
-import { readCodexUsage } from './codex-usage.js';
 import { openJoined } from './joined.js';
 import { parseSteps } from '../public/model/dialog.js';
 import { vscodeFileAddress } from '../public/model/vscode.js';
@@ -454,7 +453,7 @@ async function handle(deps, request, response) {
     case '/api/tabs/memory':
       return sendJson(response, await deps.tabMemory(tabsOf(await deps.herdrView.layout()).map((tab) => ({ id: tab.id, panes: tab.panes.map((pane) => pane.id) }))));
     case '/api/usage/codex': {
-      const readings = await Promise.all([deps.chatgptUsage(), (await deps.codexInUse()) ? readCodexUsage(deps.index) : undefined]);
+      const readings = await Promise.all([deps.chatgptUsage(), (await deps.codexInUse()) ? deps.index.codexUsage() : undefined]);
       const latest = readings.filter((reading) => reading !== undefined).toSorted((one, other) => other.readAt - one.readAt)[0];
       return sendJson(response, latest ?? {});
     }

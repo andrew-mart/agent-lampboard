@@ -1,10 +1,13 @@
 // @ts-check
-// Reading a JSONL file that an agent keeps appending lines to: its rest, its end, one line of it again.
-import { open } from 'node:fs/promises';
+// Reading a JSONL file that an agent keeps appending lines to: one of its lines again, its end.
 import { openJoined } from './joined.js';
 
-const readBytes = 1024 * 1024;
-/** A transcript line longer than this is not an entry the stream could have sent. */
+/** One reading of a line takes this much. A line is mostly short. */
+const lineBytes = 1024 * 1024;
+/** The end of a transcript is looked through from this much of it up to this much. A single line may hold a picture. */
+const firstTailBytes = 64 * 1024;
+const lastTailBytes = 4 * 1024 * 1024;
+/** The stream never sends an entry whose line is longer than this. */
 const maxLineBytes = 64 * 1024 * 1024;
 
 /**
@@ -43,10 +46,10 @@ export function splitLines(carry, chunk) {
 }
 
 /**
- * The whole line that starts at the offset; undefined if no line starts there (the offset points inside one).
- * @param {readonly import('./joined.js').Part[]} parts — the transcript's files, read as one: offsets count across them
+ * Reads the line that starts at a byte.
+ * @param {readonly import('./joined.js').Part[]} parts The transcript's files, read as one: bytes are counted across them.
  * @param {number} lineStart
- * @returns {Promise<string | undefined>}
+ * @returns {Promise<string | undefined>} Nothing if no line starts there, or if the line has no end yet.
  */
 export async function readLineAt(parts, lineStart) {
   const joined = await openJoined(parts);
@@ -59,9 +62,9 @@ export async function readLineAt(parts, lineStart) {
     /** @type {Buffer[]} */
     const pieces = [];
     for (let position = lineStart, length = 0; length < maxLineBytes; ) {
-      const chunk = Buffer.alloc(readBytes);
+      const chunk = Buffer.alloc(lineBytes);
       const bytesRead = await joined.read(chunk, position);
-      if (bytesRead === 0) return undefined; // the line is not finished yet — the stream has not sent it
+      if (bytesRead === 0) return undefined; // the stream has not sent a line that is not finished
       const end = chunk.subarray(0, bytesRead).indexOf(0x0a);
       pieces.push(chunk.subarray(0, end < 0 ? bytesRead : end));
       if (end >= 0) return Buffer.concat(pieces).toString('utf8');
@@ -75,20 +78,39 @@ export async function readLineAt(parts, lineStart) {
 }
 
 /**
- * The lines in a file's last bytes: the first may be cut by the reading, the last still being written.
- * @param {string} path
- * @param {number} tailBytes
- * @returns {Promise<string[]>}
+ * Looks for something at a transcript's end, further and further back until the lines tell it.
+ * @template T
+ * @param {readonly import('./joined.js').Part[]} parts
+ * @param {(lines: readonly string[]) => T | undefined} tell It gets the lines of the end, and gives nothing if they do not
+ *   tell what is looked for.
+ * @returns {Promise<T | undefined>} Nothing if no line tells it in all that is looked through.
  */
-export async function readLastLines(path, tailBytes) {
-  const handle = await open(path, 'r');
+export async function lookBack(parts, tell) {
+  const joined = await openJoined(parts);
   try {
-    const { size } = await handle.stat();
-    const length = Math.min(size, tailBytes);
-    const buffer = Buffer.alloc(length);
-    await handle.read(buffer, 0, length, size - length);
-    return buffer.toString('utf8').split('\n');
+    for await (const lines of tailsOf(joined, 0)) {
+      const told = tell(lines);
+      if (told !== undefined) return told;
+    }
+    return undefined;
   } finally {
-    await handle.close();
+    await joined.close();
+  }
+}
+
+/**
+ * Reads a transcript's end as lines, each time more of it. The first line is almost always cut, so it is left out unless
+ * it is the transcript's first.
+ * @param {import('./joined.js').Joined} joined
+ * @param {number} from Nothing before this byte is read.
+ * @returns {AsyncGenerator<readonly string[], void, void>}
+ */
+export async function* tailsOf(joined, from) {
+  for (let window = firstTailBytes; ; window *= 4) {
+    const tail = Buffer.alloc(Math.min(joined.size - from, window));
+    await joined.read(tail, joined.size - tail.length);
+    const lines = tail.toString('utf8').split('\n');
+    yield tail.length === joined.size ? lines : lines.slice(1);
+    if (tail.length === joined.size - from || window >= lastTailBytes) return;
   }
 }

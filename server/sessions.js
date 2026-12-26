@@ -1,5 +1,7 @@
 // @ts-check
-// The list of Claude Code sessions — and Codex's — for the sidebar, and lookup of transcript files.
+// The index of the agents' sessions. It answers which sessions there are, in which files each one is, and what the list and
+// the tabs show of a session: its title and folder, when Codex finished, the model Claude Code's last answer came from,
+// Codex's usage.
 // Layout: <root>/<project folder>/<session id>.jsonl, subagents — <root>/<project folder>/<session id>/subagents/agent-<id>.jsonl;
 // Codex's: <codexRoot>/<year>/<month>/<day>/rollout-<time>-<session id>.jsonl, read as Claude Code's (codex.js); one
 // its user edited a prompt of and sent again goes on in rollout-<time>-<session id>_<its own id>.jsonl (joined.js).
@@ -7,11 +9,12 @@ import { randomUUID } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { interpretEntry } from '../public/model/entry.js';
-import { codexCompletedAt, codexGoesOnFrom } from './codex.js';
+import { claudeAnswerIn } from './claude-model.js';
+import { codexGoesOnFrom, codexTurnIn, codexUsageIn } from './codex.js';
 import { formats } from './formats.js';
-import { openJoined } from './joined.js';
+import { openJoined, whileUnchanged } from './joined.js';
 import { isRecord, text } from '../public/model/narrow.js';
-import { parseLine, readLastLines, readLineAt } from './tail.js';
+import { lookBack, parseLine, readLineAt, tailsOf } from './tail.js';
 
 /**
  * interactive — someone works in it (a terminal, an IDE); sdk — a program drives it through the Agent SDK or claude -p.
@@ -35,8 +38,6 @@ const sessionFileName = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 const codexFileName = /^rollout-.*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f-]{36})?\.jsonl$/i;
 const subagentId = /^[\w-]{1,64}$/;
 const headBytes = 256 * 1024;
-const tailBytes = 64 * 1024;
-const maxTailBytes = 4 * 1024 * 1024;
 const summaryBatch = 16;
 const recentMs = 24 * 60 * 60 * 1000;
 const recheckMs = 60_000;
@@ -59,8 +60,10 @@ const unknownSummary = { title: undefined, cwd: undefined, startedIn: undefined,
 export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRoot, agy, started }) {
   /** @type {Map<string, { size: number, modifiedAt: number, summary: SessionSummary, info: SessionInfo }>} */
   const summaries = new Map();
-  /** @type {Map<string, { size: number, modifiedAt: number, completedAt: number | undefined }>} */
-  const lastTurns = new Map();
+  // a session's end tells these. A live pane needs them fresh, whether anyone has asked for the list or not
+  const codexCompletion = whileUnchanged(async ({ parts }) => (await lookBack(parts, codexTurnIn))?.completedAt);
+  const codexUsageAt = whileUnchanged(({ parts }) => lookBack(parts, codexUsageIn));
+  const claudeAnswer = whileUnchanged(({ parts }) => lookBack(parts, claudeAnswerIn));
   /** What each session's agent said last, by its transcript, and how long that was then: it only grows. */
   /** @type {Map<string, { size: number, text: string | undefined }>} */
   const lastAnswers = new Map();
@@ -335,12 +338,22 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    * The files a session is read from, in turn, each up to where the session leaves it: one, but for a Codex session
    * that went on in more.
    * @param {string} path — the session's, as find gives it
-   * @returns {Promise<readonly import('./joined.js').Part[]>}
+   * @returns {Promise<import('./joined.js').Parts>}
    */
   async function partsOf(path) {
-    const paths = codexParts.get(path) ?? [path];
-    const ends = await Promise.all(paths.slice(1).map(goesOnAt));
-    return paths.map((part, i) => ({ path: part, end: ends[i] }));
+    const [, ...next] = codexParts.get(path) ?? [path];
+    const [end, ...ends] = await Promise.all(next.map(goesOnAt));
+    return [{ path, end }, ...next.map((part, i) => ({ path: part, end: ends[i] }))];
+  }
+
+  /**
+   * Finds a session's transcript on disk.
+   * @param {string} id
+   * @returns {Promise<import('./joined.js').TranscriptFile | undefined>}
+   */
+  async function fileOf(id) {
+    const path = await find(id);
+    return path === undefined ? undefined : { agent: agentOf(path), parts: await partsOf(path) };
   }
 
   /**
@@ -357,20 +370,25 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     return end;
   }
 
-  // A live pane needs a fresh answer even when nobody has requested the session list.
-  // Only the last rollout part can grow. Leave the full summary on its normal refresh cycle.
-  /** @param {string} path */
-  async function latestCompletion(path) {
-    const last = codexParts.get(path)?.at(-1) ?? path;
-    const info = await stat(last).catch(() => undefined);
-    if (!info) return undefined;
-    const previous = lastTurns.get(last);
-    if (previous && previous.size === info.size && previous.modifiedAt === info.mtimeMs) return previous.completedAt;
-    const lines = await readLastLines(last, tailBytes).catch(() => undefined);
-    if (lines === undefined) return undefined;
-    const completedAt = codexCompletedAt(lines);
-    lastTurns.set(last, { size: info.size, modifiedAt: info.mtimeMs, completedAt });
-    return completedAt;
+  /**
+   * The model a Claude Code session last answered with, and when; none for another agent's, or before an answer.
+   * @param {string} id
+   * @returns {Promise<import('./claude-model.js').LastAnswer | undefined>}
+   */
+  async function claudeModelOf(id) {
+    const file = await fileOf(id);
+    // a transcript that cannot be read now tells nothing: its pane is shown without it
+    return file?.agent === 'claude' ? claudeAnswer(file).catch(() => undefined) : undefined;
+  }
+
+  /**
+   * Codex's usage of its account, as the session it worked in last tells it: the freshest reading.
+   * @returns {Promise<import('../public/model/usage.js').Usage | undefined>} — none until Codex has told its limits
+   */
+  async function codexUsage() {
+    const latest = (await list()).find((session) => session.agent === 'codex');
+    const file = latest === undefined ? undefined : await fileOf(latest.id);
+    return file === undefined ? undefined : codexUsageAt(file);
   }
 
   /**
@@ -391,7 +409,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     const known = summaries.get(path);
     if (known === undefined) return undefined;
     const { cwd, kind, lastActivity, side } = known.summary;
-    const completedAt = codexPaths.has(path) && kind === 'interactive' ? await latestCompletion(path) : undefined;
+    const completedAt = codexPaths.has(path) && kind === 'interactive' ? await codexCompletion({ agent: 'codex', parts: await partsOf(path) }).catch(() => undefined) : undefined;
     return { cwd, kind, activeAt: lastActivity === undefined ? known.modifiedAt : lastActivity, ...(completedAt === undefined ? {} : { completedAt }), ...(side === undefined ? {} : { side }) };
   }
 
@@ -422,7 +440,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     }
   }
 
-  return { list, info, snapshot, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf, lastAnswer };
+  return { list, info, snapshot, changes, find, subagents, findSubagent, agentOf, partsOf, summaryOf, claudeModelOf, codexUsage, lastAnswer };
 }
 
 /**
@@ -622,23 +640,6 @@ async function edgeLines(parts) {
     return [...headLines, ...tailLines];
   } finally {
     await joined.close();
-  }
-}
-
-/**
- * A transcript's end read further and further back, each time as its lines — up to maxTailBytes of it, or to where it is
- * known already. The first line, almost always cut off, is left out but at the transcript's start.
- * @param {import('./joined.js').Joined} joined
- * @param {number} from — not further back than this byte
- * @returns {AsyncGenerator<readonly string[], void, void>}
- */
-async function* tailsOf(joined, from) {
-  for (let window = tailBytes; ; window *= 4) {
-    const tail = Buffer.alloc(Math.min(joined.size - from, window));
-    await joined.read(tail, joined.size - tail.length);
-    const lines = tail.toString('utf8').split('\n');
-    yield tail.length === joined.size ? lines : lines.slice(1);
-    if (tail.length === joined.size - from || window >= maxTailBytes) return;
   }
 }
 
