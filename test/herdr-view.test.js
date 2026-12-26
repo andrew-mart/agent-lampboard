@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { lockForReading, lockForReplacing } from '../test-support/file-system.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import { parseHerdrLayout, runningSessionFolder } from '../public/model/herdr.js';
-import { groupLamp, paneLamp, seeOpened } from '../public/model/lamps.js';
+import { answersSeen, groupLamp, paneLamp, withMark } from '../public/model/lamps.js';
 import { createCodexThreads } from '../server/codex-live.js';
 import { createCodexScreenStatus } from '../server/codex-status.js';
 import { createSessionIndex } from '../server/sessions.js';
@@ -1936,7 +1936,7 @@ test('A finished Codex answer lights its pane, tab and workspace even when Herdr
   await event('task_started', 1);
   await event('task_complete', 2);
   assert.deepEqual(await lamps(), ['ready', 'ready', 'ready']);
-  seen = seeOpened(await layout(), { kind: 'session', id: running }, seen);
+  seen = answersSeen(await layout(), { kind: 'session', id: running }, seen).reduce(withMark, seen);
   assert.deepEqual(await lamps(), ['idle', 'idle', 'idle']);
 
   await event('task_started', 3);

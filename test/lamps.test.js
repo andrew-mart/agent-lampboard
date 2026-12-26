@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { finishedAgents, groupLamp, keptLit, keepToggled, mergeSeen, paneLamp, parseSeen, seeOpened, withTabLampsOff } from '../public/model/lamps.js';
+import { answersSeen, finishedAgents, groupLamp, keptLit, keepToggled, mergeSeen, paneLamp, parseMarks, withMark, withTabLampsOff } from '../public/model/lamps.js';
 
 /**
  * @param {import('../public/model/herdr.js').AgentStatus} status
@@ -17,15 +17,32 @@ test('lamps_Should_LightReadyUntilSeen_AndAgainWhenAgentFinishesAgain', () => {
   const opened = /** @type {const} */ ({ kind: 'session', id: 's1' });
   const done = pane('done', 5);
   const unseen = paneLamp(done, new Map());
-  const seen = seeOpened(layoutOf(done), opened, new Map());
-  const afterSeeing = paneLamp(done, seen);
-  const doneAgain = paneLamp(pane('done', 7), seen);
-  const working = pane('working', 8);
-  const whileWorking = seeOpened(layoutOf(working), undefined, seen);
+  const seen = answersSeen(layoutOf(done), opened, new Map()).reduce(withMark, new Map());
+
+  assert.deepEqual([...seen], [['w1:p1', 5]]);
+  assert.deepEqual(
+    [unseen, paneLamp(done, seen), paneLamp(pane('working', 6), seen), paneLamp(pane('done', 7), seen)],
+    ['ready', 'idle', 'working', 'ready'],
+  );
+});
+
+// The viewer is told of each answer once: with the page still open at it, nothing more is told of it, nor of an agent at
+// work or one the page does not show
+test('answersSeen_Should_TellTheOpenAgentsAnswerAlone_AndOnce', () => {
+  const session = /** @type {const} */ ({ kind: 'session', id: 's1' });
+  const terminal = /** @type {const} */ ({ kind: 'pane', id: 'w1:p1' });
+  const [done, seen] = [layoutOf(pane('done', 5)), new Map([['w1:p1', 5]])];
 
   assert.deepEqual(
-    { unseen, afterSeeing, doneAgain, working: paneLamp(working, whileWorking), kept: [...whileWorking] },
-    { unseen: 'ready', afterSeeing: 'idle', doneAgain: 'ready', working: 'working', kept: [['w1:p1', 5]] },
+    [
+      answersSeen(done, session, new Map([['w1:p1', 3]])),
+      answersSeen(done, terminal, new Map()),
+      answersSeen(done, session, seen),
+      answersSeen(layoutOf(pane('working', 6)), session, seen),
+      answersSeen(done, { kind: 'session', id: 's2' }, new Map()),
+      answersSeen(done, undefined, new Map()),
+    ],
+    [[{ pane: 'w1:p1', count: 5 }], [{ pane: 'w1:p1', count: 5 }], [], [], [], []],
   );
 });
 
@@ -120,11 +137,11 @@ test('keepToggled_Should_MarkAtCountNow_TakeMarkOff_AndMarkAnewOverOneOutlived',
 // device saw, a lower count too: herdr started anew counts again from the start, the page's higher count from before
 // would keep the lamp lit for ever — the page's own the viewer has not got stay; a reply of another shape is nothing seen
 test('seenAnswers_Should_TakeViewersOverPagesOwn_AndKeepPagesTheViewerHasNot', () => {
-  const fromViewer = parseSeen({ 'w1:p1': 5, 'w1:p2': 3, odd: 'x' });
+  const fromViewer = parseMarks({ 'w1:p1': 5, 'w1:p2': 3, odd: 'x' });
   const page = new Map([['w1:p2', 7], ['w2:p1', 1]]);
 
   assert.deepEqual(
-    { merged: [...mergeSeen(page, fromViewer)].sort(), other: [...parseSeen([1, 2])] },
+    { merged: [...mergeSeen(page, fromViewer)].sort(), other: [...parseMarks([1, 2])] },
     { merged: [['w1:p1', 5], ['w1:p2', 3], ['w2:p1', 1]], other: [] },
   );
 });

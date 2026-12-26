@@ -10,6 +10,12 @@
  * @typedef {ReadonlyMap<string, number>} SeenPanes — last seen answer per pane, by Codex completion time or Herdr state counter.
  */
 
+/**
+ * A mark on an agent, by its pane: its answer seen, or the agent kept lit to come back to. count: tells the answer, or the
+ * state, the mark was made at; none: the mark taken off.
+ * @typedef {{ pane: string, count: number | undefined }} Mark
+ */
+
 /** A pane herdr tells no count of: seen while it stays done. */
 const uncounted = -1;
 
@@ -81,32 +87,49 @@ export function finishedAgents(before, after) {
 }
 
 /**
- * What is seen once the page shows what it opened: the opened session's or terminal's finished agent, beside what was
- * seen before — its count tells it from the agent's next answer.
+ * The answers seen as the page shows what it opened, and not marked so yet: that of the opened session's or terminal's
+ * finished agent — its count tells it from the agent's next answer.
  * @param {import('./herdr.js').HerdrLayout} layout
  * @param {import('./herdr.js').Opened | undefined} opened — none: the page shows no session or terminal
  * @param {SeenPanes} seen
- * @returns {SeenPanes}
+ * @returns {Mark[]}
  */
-export function seeOpened(layout, opened, seen) {
-  const panes = layout.workspaces.flatMap((workspace) => workspace.tabs.flatMap((tab) => tab.panes));
-  const next = new Map(seen);
-  for (const pane of panes) {
-    const isOpen = opened !== undefined && (opened.kind === 'session' ? pane.session === opened.id : pane.id === opened.id);
-    if (pane.status === 'done' && isOpen) next.set(pane.id, answerId(pane));
-  }
-  return next;
+export function answersSeen(layout, opened, seen) {
+  if (opened === undefined) return [];
+  return layout.workspaces
+    .flatMap((workspace) => workspace.tabs.flatMap((tab) => tab.panes))
+    .filter((pane) => pane.status === 'done' && (opened.kind === 'session' ? pane.session === opened.id : pane.id === opened.id))
+    .map((pane) => ({ pane: pane.id, count: answerId(pane) }))
+    .filter(({ pane, count }) => seen.get(pane) !== count);
 }
 
 /**
- * The answers seen as the viewer keeps them (/api/seen): seen on any device, they count on every one. What cannot be
- * read is left out; a reply of another shape is nothing seen.
- * @param {unknown} json — { [pane]: herdr's count of its changes when its answer was seen }
- * @returns {SeenPanes}
+ * The marks as the viewer keeps them (/api/seen, /api/kept): made on any device, they count on every one. What cannot be
+ * read is left out; a reply of another shape is no mark.
+ * @param {unknown} json — { [pane]: the count the mark was made at }
+ * @returns {ReadonlyMap<string, number>}
  */
-export function parseSeen(json) {
+export function parseMarks(json) {
   if (json === null || typeof json !== 'object' || Array.isArray(json)) return new Map();
-  return new Map(Object.entries(json).flatMap(([pane, count]) => (typeof count === 'number' ? [/** @type {const} */ ([pane, count])] : [])));
+  return new Map(Object.entries(json).filter(([, count]) => typeof count === 'number'));
+}
+
+/**
+ * The marks with one more, or one taken off.
+ * @param {ReadonlyMap<string, number>} marks
+ * @param {Mark} mark
+ * @returns {ReadonlyMap<string, number>}
+ */
+export function withMark(marks, { pane, count }) {
+  const next = new Map(marks);
+  if (count === undefined) next.delete(pane);
+  else next.set(pane, count);
+  return next;
+}
+
+/** Whether they are the same marks. @param {ReadonlyMap<string, number>} one @param {ReadonlyMap<string, number>} other */
+export function sameMarks(one, other) {
+  return one.size === other.size && [...one].every(([pane, count]) => other.get(pane) === count);
 }
 
 /**
@@ -177,7 +200,7 @@ export function withTabLampsOff(layout) {
  * it outlived counts as none.
  * @param {import('./herdr.js').HerdrPane} pane
  * @param {KeptPanes} kept
- * @returns {{ pane: string, count: number | undefined }} — count: the mark; none: taken off
+ * @returns {Mark}
  */
 export function keepToggled(pane, kept) {
   return { pane: pane.id, count: keptNow(pane, kept) ? undefined : (pane.activity ?? uncounted) };
