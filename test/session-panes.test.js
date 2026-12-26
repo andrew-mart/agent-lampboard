@@ -337,6 +337,44 @@ test('find_Should_TellWhySessionIsInNoPane', async () => {
   ]);
 });
 
+/** A thread of the first one's name, as a fork has it. @param {Session} thread @returns {Session} */
+const forkOf = (thread) => ({ ...thread, id: applesId });
+
+// Codex gives a fork the name of the thread it goes on from, in the title too: each of the two is told by the terminal it was
+// seen in, whatever the order herdr lists the tabs in — it lists one moved to another workspace after the others
+test('Codex threads of one name keep to their own tabs when one is moved to another workspace', async () => {
+  const { beans } = agents[1];
+  const herdr = simulatedHerdr();
+  const tab = herdr.open('w1', beans);
+  const { composer, shown } = viewerOver(herdr, { refreshMs: 0 });
+  await shown();
+  const copy = herdr.open('w1', forkOf(beans));
+  await shown();
+
+  herdr.move(tab, 'w2');
+  const sent = [await composer.send(beansId, 'And the peas'), await composer.send(applesId, 'And the plums')];
+
+  assert.deepEqual(
+    { shown: await shown(), sent, typed: [sentTo(tab), sentTo(copy)] },
+    { shown: { 'w2:p1': beansId, 'w1:p2': applesId }, sent: [{ ok: true, pane: 'w2:p1' }, { ok: true, pane: 'w1:p2' }], typed: [['And the peas', 'enter'], ['And the plums', 'enter']] },
+  );
+});
+
+// Codex started again with `codex resume <id>`, as herdr brings its panes back: the command tells the thread, not its name alone
+test('Codex threads of one name are told by what they were resumed as once herdr was started again', async () => {
+  const { beans } = agents[1];
+  const herdr = simulatedHerdr();
+  const [first, second] = [herdr.open('w1', beans), herdr.open('w1', forkOf(beans))];
+  const { shown } = viewerOver(herdr, { refreshMs: 0 });
+  await shown();
+
+  herdr.startAgain();
+  herdr.start(second, { ...beans, argv: ['codex', 'resume', beansId] });
+  herdr.start(first, { ...forkOf(beans), argv: ['codex', 'resume', applesId] });
+
+  assert.deepEqual(await shown(), { 'w1:p1': applesId, 'w1:p2': beansId });
+});
+
 // While Codex and agy work a prompt goes in by another key than at rest, and herdr tells which it is: not by a look at it
 // older than what is shown
 test('What an agent does is told by a look at herdr no older than the page is shown', async () => {
@@ -348,6 +386,34 @@ test('What an agent does is told by a look at herdr no older than the page is sh
   herdr.setsToWork(tab);
 
   assert.deepEqual(await view.find(beansId), { kind: 'pane', session: beansId, agent: 'codex', pane: 'w1:p1', status: 'busy' });
+});
+
+// Two threads of one name again, one started in the pane of the other, which is asked for: while herdr is asked who is in
+// front, another session is looked for, and herdr tells of the pane for that one too — no word on the one asked for
+test('Codex started anew is not taken for the thread before it when another session is looked for meanwhile', { timeout: 5000 }, async () => {
+  const { beans } = agents[1];
+  const herdr = simulatedHerdr();
+  const tab = herdr.open('w1', beans);
+  const elsewhere = { ...beans, id: 'c2da1db1-1271-4baa-aac2-0f4026b2453a', title: 'Dig the bed | garden' };
+  /** @type {Promise<unknown> | undefined} */
+  let meanwhile;
+  const { view, shown } = viewerOver(
+    {
+      ...herdr,
+      async run(args) {
+        const isFirstAsked = args[1] === 'process-info' && meanwhile === undefined && tab.runs?.session.id === applesId;
+        if (isFirstAsked) await (meanwhile = view.find(elsewhere.id));
+        return herdr.run(args);
+      },
+    },
+    { elsewhere: [elsewhere] },
+  );
+  await shown();
+
+  herdr.quit(tab);
+  herdr.start(tab, forkOf(beans));
+
+  assert.deepEqual(await view.find(beansId), { kind: 'offline' });
 });
 
 test('A session closed is told so with nothing asked of herdr', async () => {

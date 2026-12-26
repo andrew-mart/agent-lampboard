@@ -4,7 +4,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { codexPanes } from './codex-live.js';
 import { showsWorking } from './codex-screen.js';
-import { paneTitle, succeeded, terminalOf } from './herdr.js';
+import { foregroundArguments, paneTitle, succeeded, terminalOf } from './herdr.js';
 import { paneShell, shellLooks, shellStepMs } from './pane-shell.js';
 
 /**
@@ -73,11 +73,15 @@ export function codexInTabs({ herdr, threads, command, history, restart }) {
     async look(panes, fronts) {
       const started = startsIn(panes);
       const codexOnes = panes.filter((pane) => pane.agent === 'codex');
-      // by the process in front find tells whether a thread seen in a pane runs there still
-      for (const pane of codexOnes) await fronts.of(pane);
+      /** @type {Map<string, string>} */
+      const resumed = new Map();
+      for (const pane of codexOnes) {
+        const thread = resumedBy(foregroundArguments((await fronts.of(pane))?.info));
+        if (thread !== undefined) resumed.set(pane.paneId, thread);
+      }
       // Codex's threads are looked at only while a pane runs Codex
       const open = codexOnes.length > 0 ? await threads() : [];
-      const sessions = open.length > 0 ? codexPanes(panes, open, started, await history()) : new Map();
+      const sessions = open.length > 0 ? codexPanes(panes, open, { started, resumed, history: await history() }) : new Map();
       const atRest = codexOnes.filter((pane) => pane.status !== 'working' && pane.status !== 'blocked').map((pane) => pane.paneId);
       return { sessions, sides: sidesIn(sessions, open), working: await workingAmong(atRest), done: doneAmong(atRest, sessions, open) };
     },
@@ -108,6 +112,16 @@ export function codexInTabs({ herdr, threads, command, history, restart }) {
       return false;
     },
   };
+}
+
+/**
+ * The thread a Codex was started to resume — `codex resume <id>` — by the arguments of what runs in front of its pane.
+ * @param {readonly string[]} args
+ * @returns {string | undefined}
+ */
+function resumedBy(args) {
+  const at = args.indexOf('resume');
+  return at === -1 ? undefined : args[at + 1];
 }
 
 /**

@@ -121,6 +121,15 @@ export function foregroundPrograms(json) {
 }
 
 /**
+ * The command lines of a pane's foreground processes, their arguments one after another.
+ * @param {unknown} json — the `herdr pane process-info` reply
+ * @returns {readonly string[]}
+ */
+export function foregroundArguments(json) {
+  return foregroundProcesses(json).flatMap(({ argv }) => (Array.isArray(argv) ? argv.filter((arg) => typeof arg === 'string') : []));
+}
+
+/**
  * Whether a pane's shell is at its prompt: nothing it started — Claude Code, an editor — runs in the foreground.
  * @param {unknown} json — the `herdr pane process-info` reply
  * @returns {boolean}

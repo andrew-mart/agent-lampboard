@@ -29,20 +29,21 @@ function madeAt(id) {
 }
 
 /**
- * The threads the Codex panes run: in a pane's folder, the thread its title names; then, of a folder's panes and
- * threads left, the terminal and its title can identify a thread that switched folders. One pane runs the one
- * thread with no name left in its folder; then a pane Codex was started in from the page runs the
- * first thread not written yet — Codex opened, nothing sent in it, its folder unknown — made after it started, the
- * panes taken in the order they were started; last, the one pane left with none runs the one thread not written yet.
- * Panes that cannot be told apart are left out — a terminal, not a feed. A side conversation runs in the pane of the
- * thread it forks: no pane is its own.
+ * The threads the Codex panes run: in a pane's folder, the thread its title names — of two with one name, as a fork has that
+ * of the thread it goes on from, the one Codex was started there to resume, or the one last seen in that terminal; then, of
+ * a folder's panes and threads left, the terminal and its title can identify a thread that switched folders. One pane runs
+ * the one thread with no name left in its folder; then a pane Codex was started in from the page runs the first thread not
+ * written yet — Codex opened, nothing sent in it, its folder unknown — made after it started, the panes taken in the order
+ * they were started; last, the one pane left with none runs the one thread not written yet. Panes that cannot be told apart
+ * are left out — a terminal, not a feed. A side conversation runs in the pane of the thread it forks: no pane is its own.
  * @param {readonly import('./herdr.js').Pane[]} panes
  * @param {readonly LiveThread[]} open — the threads open now
- * @param {ReadonlyMap<string, number>} started — when the page started Codex in a pane, ms, by pane id
- * @param {import('../public/model/history.js').History} [history]
+ * @param {{ started?: ReadonlyMap<string, number>, resumed?: ReadonlyMap<string, string>, history?: import('../public/model/history.js').History }} [known] -
+ *   by pane id: started — when the page started Codex in a pane, ms; resumed — the thread the Codex in a pane was started
+ *   to resume; history — where each thread was seen last
  * @returns {Map<string, string>} — thread ids by pane id
  */
-export function codexPanes(panes, open, started, history = {}) {
+export function codexPanes(panes, open, { started = new Map(), resumed = new Map(), history = {} } = {}) {
   const threads = open.filter((thread) => thread.side === undefined);
   /** @type {Map<string, string>} */
   const found = new Map();
@@ -53,19 +54,33 @@ export function codexPanes(panes, open, started, history = {}) {
     panes.flatMap((pane) => (pane.agent === 'codex' && pane.cwd !== undefined ? [{ pane, folder: folderKey(pane.cwd) }] : [])),
     ({ folder }) => folder,
   );
-  for (const [folder, there] of byFolder) {
-    for (const { pane } of there) {
-      // the longest name the title holds: a name may be part of another. Codex titles its terminal by the thread its
-      // keys go to: a side conversation's name tells the thread it forks
-      const [named] = [...left(folder), ...open.filter((thread) => thread.side !== undefined)]
-        .filter((thread) => thread.name !== undefined && pane.title?.includes(thread.name) === true)
-        .sort((a, b) => (b.name?.length ?? 0) - (a.name?.length ?? 0));
-      const runs = named?.side === undefined ? named : left(folder).find((thread) => thread.id === named.side);
-      if (runs === undefined) continue;
-      found.set(pane.paneId, runs.id);
-      taken.add(runs.id);
+  /**
+   * The threads a pane's title names, by the longest name it holds: a name may be part of another. Codex titles its terminal
+   * by the thread its keys go to: a side conversation's name tells the thread it forks.
+   * @param {import('./herdr.js').Pane} pane
+   * @param {string} folder
+   */
+  const titled = (pane, folder) => {
+    const named = [...left(folder), ...open.filter((thread) => thread.side !== undefined)].filter((thread) => thread.name !== undefined && pane.title?.includes(thread.name) === true);
+    const longest = Math.max(...named.map((thread) => thread.name?.length ?? 0));
+    const ids = named.filter((thread) => thread.name?.length === longest).map((thread) => thread.side ?? thread.id);
+    return left(folder).filter((thread) => ids.includes(thread.id));
+  };
+  /** @param {(thread: LiveThread, pane: import('./herdr.js').Pane) => boolean} isIts */
+  const pairByTitle = (isIts) => {
+    for (const [folder, there] of byFolder) {
+      for (const { pane } of there) {
+        const runs = found.has(pane.paneId) ? undefined : titled(pane, folder).find((thread) => isIts(thread, pane));
+        if (runs === undefined) continue;
+        found.set(pane.paneId, runs.id);
+        taken.add(runs.id);
+      }
     }
-  }
+  };
+  // the panes known by more than a name come first, for the others to have what is left
+  pairByTitle((thread, pane) => resumed.get(pane.paneId) === thread.id);
+  pairByTitle((thread, pane) => pane.terminal !== undefined && history[thread.id]?.terminal === pane.terminal);
+  pairByTitle(() => true);
   // Codex can enter a worktree while herdr still reports the shell's original directory.
   // Match a known terminal and the whole thread name before assigning unnamed threads.
   for (const pane of panes) {
