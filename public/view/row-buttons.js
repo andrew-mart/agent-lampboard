@@ -112,7 +112,7 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
     };
     /** @param {string} text @param {string | undefined} group */
     const choice = (text, group) => {
-      const button = h('button', { className: 'herdr-group-choice', text, attrs: { type: 'button', 'aria-pressed': String(group !== undefined && group === now) } });
+      const button = h('button', { className: 'herdr-group-choice', text, attrs: { type: 'button', 'aria-pressed': String(group === now) } });
       button.addEventListener('click', () => choose(group));
       return button;
     };

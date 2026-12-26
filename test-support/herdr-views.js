@@ -227,8 +227,12 @@ export const narrowedShop = {
   tabs: ['a', 'b', 'c', 'd', 'e'].map((name, at) => ({ id: `w7:${name}`, number: at + 1, label: name, status: /** @type {const} */ ('idle'), ...(at % 2 === 0 ? {} : { outside: /** @type {const} */ (true) }), panes: [paneOf({ id: `w7:p${name}`, session: `s-${name}`, activity: at })] })),
 };
 
-/** Workspaces in groups — notes in none, api and web in Work, trips in Home — with what the sidebar asks of the page, and the groups chosen to be shown. */
-export function groupedSidebar() {
+/**
+ * Workspaces in groups — notes in none, api and web in Work, trips in Home — with what the sidebar asks of the page, and the
+ * groups chosen to be shown.
+ * @param {Told['replies']} [replies]
+ */
+export function groupedSidebar(replies = {}) {
   const element = window.document.createElement('div');
   window.document.body.replaceChildren(element);
   /** @type {import('../public/model/group-filter.js').GroupsShown} */
@@ -242,7 +246,7 @@ export function groupedSidebar() {
     },
     rename: (names) => void asked.push(['rename the group shown', names]),
   };
-  const { asked, ...parts } = partsOfViews({ lists: { groupsShown } });
+  const { asked, ...parts } = partsOfViews({ replies, lists: { groupsShown } });
   const sidebar = createHerdrSidebar(element, parts, page.overlays);
   /** @param {string} id @param {string} [group] */
   const workspace = (id, group) => ({ ...web, id, label: id, ...(group === undefined ? {} : { group }), tabs: [{ id: `${id}:t1`, number: 1, label: 'one', status: /** @type {const} */ ('idle'), panes: [paneOf({ id: `${id}:p1` })] }] });

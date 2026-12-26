@@ -1,8 +1,9 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { barAboveSession, changingSidebar, clickOn, createHerdrSidebar, escapes, groupedSidebar, moved, nameIn, openOfHerdrs, page, paneOf, partsOfViews, pressIn, settled, shownIn, web, webWithIdOf, window } from '../test-support/herdr-views.js';
+import { barAboveSession, changingSidebar, clickOn, createHerdrSidebar, escapes, failed, groupedSidebar, moved, nameIn, openOfHerdrs, page, paneOf, partsOfViews, pressIn, settled, shownIn, web, webWithIdOf, window } from '../test-support/herdr-views.js';
 
 const { icon } = await import('../public/view/icons.js');
+const { workspaceHue } = await import('../public/model/workspace-color.js');
 beforeEach(() => window.document.body.replaceChildren());
 
 test('herdrSidebar_Should_StartWorkspaceWithGpt_WhenConfigured', async () => {
@@ -62,6 +63,28 @@ for (const [what, open] of Object.entries(forms)) {
 
     const [[, sent] = [], remembered] = asked;
     assert.deepEqual([Reflect.get(Object(sent), 'folder'), remembered], ['D:\\dev\\shop', ['remember', 'D:\\dev\\shop']]);
+  });
+}
+
+for (const [what, open] of /** @type {readonly [string, () => { name: Element | null, asked: import('../test-support/herdr-views.js').Asked[] }][]} */ ([
+  ['a new workspace', () => {
+    const { element, sidebar, asked } = changingSidebar();
+    sidebar.newButton.click();
+    return { name: element.querySelector('.herdr-new-name'), asked };
+  }],
+  ['a new tab', () => {
+    const { bar, asked, click } = barAboveSession();
+    click('.herdr-tab-new');
+    return { name: bar.element.querySelector('.herdr-tab-new-name'), asked };
+  }],
+])) {
+  test(`Enter pressed again while ${what} is being opened asks for no other`, async () => {
+    const { name, asked } = open();
+
+    for (let press = 0; press < 2; press++) name?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await settled();
+
+    assert.deepEqual(asked.filter(([asks]) => asks.startsWith('create')).map(([, parts]) => Reflect.get(Object(parts), 'start')), ['claude']);
   });
 }
 
@@ -373,6 +396,68 @@ for (const [where, start] of Object.entries(tabNamings)) {
   }
 }
 
+for (const [where, start] of Object.entries(tabNamings)) {
+  test(`The session's id pressed ahead of a name ${where} leaves the cursor in the name, which is typed on`, () => {
+    const { view, box, id } = start('release');
+
+    page.press(view.querySelector(id));
+
+    assert.deepEqual({ pressed: view.querySelector(id)?.getAttribute('aria-pressed'), cursor: window.document.activeElement === view.querySelector(box) }, { pressed: 'true', cursor: true });
+  });
+}
+
+/**
+ * The open workspace's icons opened to pick from in either view, no naming first; name: the workspace's as the view shows it
+ * once herdr has it named shop.
+ */
+const workspaceIconsOpened = {
+  'at the head of its tabs': (/** @type {string} */ label, /** @type {import('../test-support/herdr-views.js').Told} */ told) => {
+    const { bar, asked, click } = barAboveSession('s1', { ...web, label, icon: '🐙' }, told);
+    click('.herdr-chip-icon');
+    const name = () => {
+      bar.render({ herdr: true, workspaces: [{ ...web, label: 'shop' }] }, { kind: 'session', id: 's1' }, new Map());
+      // after its icon
+      return bar.element.querySelector('.herdr-chip-workspace')?.lastChild?.textContent;
+    };
+    return { asked, name };
+  },
+  'in its row': (/** @type {string} */ label, /** @type {import('../test-support/herdr-views.js').Told} */ told) => {
+    const { element, sidebar, asked } = changingSidebar(told);
+    const draw = (/** @type {import('../public/model/herdr.js').HerdrWorkspace} */ workspace) => sidebar.render({ herdr: true, workspaces: [workspace] }, { kind: 'session', id: 's1' }, '', new Map());
+    draw({ ...web, label, icon: '🐙' });
+    clickOn(element, '.herdr-workspace.selected .workspace-icon');
+    const name = () => {
+      draw({ ...web, label: 'shop' });
+      return element.querySelector('.herdr-name')?.textContent;
+    };
+    return { asked, name };
+  },
+};
+for (const [where, open] of Object.entries(workspaceIconsOpened)) {
+  for (const { what, label = '🐙 web', pick, replies = {}, asked: changes } of /** @type {readonly { what: string, label?: string, pick: string, replies?: import('../test-support/herdr-views.js').Told['replies'], asked: unknown[] }[]} */ ([
+    { what: 'an emoji goes ahead of its name', label: 'web', pick: '.herdr-icon-at-hand > button', asked: [['renameWorkspace', { workspace: 'w2', label: '🦊 web' }]] },
+    { what: "one of Lucide's is kept for it, its name left without the emoji", pick: '[data-name="wallet"]', asked: [['renameWorkspace', { workspace: 'w2', label: 'web' }], ['setWorkspaceIcon', { workspace: 'w2', icon: 'lucide:wallet' }]] },
+    { what: 'none is kept as none', label: 'web', pick: '.herdr-icon-none', asked: [['setWorkspaceIcon', { workspace: 'w2', icon: null }]] },
+    { what: 'nothing is kept for one that herdr did not name', pick: '[data-name="wallet"]', replies: { renameWorkspace: failed }, asked: [['renameWorkspace', { workspace: 'w2', label: 'web' }]] },
+  ])) {
+    test(`A workspace's icon picked ${where}: ${what}, and the view follows herdr again`, async () => {
+      const { asked, name } = open(label, { replies });
+      const icons = window.document.querySelector('.herdr-icon-palette');
+      assert.ok(icons instanceof window.HTMLElement);
+      const hue = icons.style.getPropertyValue('--workspace-hue');
+      pressIn(icons, '.herdr-icon-tab[data-tab="icons"]');
+      await settled();
+
+      pressIn(icons, pick);
+      const meanwhile = name();
+      await settled();
+
+      assert.deepEqual({ asked, icons: openOfHerdrs(), hue }, { asked: changes, icons: 0, hue: String(workspaceHue(label)) });
+      assert.deepEqual([meanwhile, name()], ['web', 'shop']);
+    });
+  }
+}
+
 /** The open tab asked about in either view, whether to close it, herdr answering when it is told to: its button that closes it. */
 const tabClosings = {
   'over the session': (/** @type {import('../test-support/herdr-views.js').Told} */ told) => {
@@ -394,6 +479,7 @@ for (const [where, start] of Object.entries(tabClosings)) {
     let answer = () => undefined;
     const { view, yes, refused, asked } = start({ replies: { closeTab: () => new Promise((resolve) => (answer = resolve)) } });
     const closes = () => asked.filter(([what]) => what === 'closeTab').length;
+    const focus = window.document.activeElement === view.querySelector(yes);
 
     pressIn(view, yes);
     pressIn(view, yes);
@@ -407,7 +493,7 @@ for (const [where, start] of Object.entries(tabClosings)) {
     answer({ ok: true });
     await settled();
 
-    assert.deepEqual({ onItsWay, told, again, asking: view.querySelector(yes) }, { onItsWay: { closes: 1, asking: true }, told: { refused: true, asking: true }, again: 2, asking: null });
+    assert.deepEqual({ focus, onItsWay, told, again, asking: view.querySelector(yes) }, { focus: true, onItsWay: { closes: 1, asking: true }, told: { refused: true, asking: true }, again: 2, asking: null });
   });
 }
 

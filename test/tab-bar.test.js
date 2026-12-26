@@ -368,19 +368,21 @@ test('tabBar_Should_KeepNameBeingTyped_When_TabsComeAgain', async () => {
 
 // A closed tab leaves the page in its workspace: on the tab after it, or before it when it was the last
 test('tabBar_Should_OpenNeighbourTab_When_OpenTabIsClosed', async () => {
-  const first = barAboveSession('s1');
-  const last = barAboveSession('s3');
+  /** @type {import('../public/model/herdr.js').HerdrWorkspace} */
+  const three = { ...web, tabs: ['a', 'b', 'c'].map((name, at) => ({ id: `w2:${name}`, number: at + 1, label: name, status: 'idle', panes: [paneOf({ id: `w2:p${name}`, session: `s-${name}` })] })) };
+  const goesTo = [];
 
-  for (const { click } of [first, last]) {
-    click('.herdr-chip.selected');
-  click('.herdr-tab-close');
-    click('.herdr-tab-confirm-close');
+  for (const name of ['a', 'b', 'c']) {
+    const { asked, click } = barAboveSession(`s-${name}`, three);
+    for (const button of ['.herdr-chip.selected', '.herdr-tab-close', '.herdr-tab-confirm-close']) click(button);
+    await settled();
+    goesTo.push(asked);
   }
-  await settled();
 
-  assert.deepEqual([first.asked, last.asked], [
-    [['closeTab', { tab: 'w2:t1' }], ['open', '#/pane/w2:p2']],
-    [['closeTab', { tab: 'w2:t3' }], ['open', '#/pane/w2:p2']],
+  assert.deepEqual(goesTo, [
+    [['closeTab', { tab: 'w2:a' }], ['open', '#/s-b']],
+    [['closeTab', { tab: 'w2:b' }], ['open', '#/s-c']],
+    [['closeTab', { tab: 'w2:c' }], ['open', '#/s-b']],
   ]);
 });
 
@@ -398,6 +400,8 @@ test('tabBar_Should_ShowOpenTabsButtons_InPopupUnderIt_WhenItIsClickedAgain', ()
     shown: shown(),
     inStrip: bar.element.querySelector('.herdr-tab-strip')?.contains(popup()),
     named: [...(popup()?.querySelectorAll('button') ?? [])].map((one) => [one.querySelector('.herdr-tab-item-name')?.textContent, one.querySelector('.herdr-tab-item-key')?.textContent]),
+    // on hover as much as to a screen reader, at least
+    told: [...(popup()?.querySelectorAll('button') ?? [])].every((one) => one.title.startsWith(one.getAttribute('aria-label') ?? 'nothing')),
   };
   click('.herdr-chip.selected');
   const clickedAgain = shown();
@@ -423,6 +427,7 @@ test('tabBar_Should_ShowOpenTabsButtons_InPopupUnderIt_WhenItIsClickedAgain', ()
           ['New tab beside', 'Alt+T'],
           ['Close', undefined],
         ],
+        told: true,
       },
       clickedAgain: false,
       pressedElsewhere: false,
@@ -467,6 +472,16 @@ test('tabBar_Should_TurnOpenTabsLampsOffAndOn_FromItsButtons', async () => {
   bar.render({ herdr: true, workspaces: [shell] }, { kind: 'pane', id: 'w5:p1' }, new Map());
 
   assert.deepEqual({ lit, off, inShell: named(), asked }, { lit: 'Turn its lamps off', off: { named: 'Turn its lamps on', keep: null, lamp: 'idle' }, inShell: 'Turn its lamps off', asked: [['setTabLamps', { tab: 'w2:t3', lamps: 'off' }], ['setTabLamps', { tab: 'w2:t3', lamps: 'on' }]] });
+});
+
+test("The open tab's menu, put away while herdr opens its copy, does not open again over the wait", async () => {
+  const { bar, click } = barAboveSession('s3', web, { replies: { duplicateTab: () => new Promise(() => undefined) } });
+  for (const button of ['.herdr-chip.selected', '.herdr-tab-duplicate', '.herdr-chip.selected']) click(button);
+  const away = shownIn(bar.element, '.herdr-tab-actions');
+
+  click('.herdr-chip.selected');
+
+  assert.deepEqual([away, shownIn(bar.element, '.herdr-tab-actions')], [false, false]);
 });
 
 // Lamps the viewer did not turn off — out of reach — are told of beside the tab's buttons, to be asked for again
@@ -549,6 +564,26 @@ test('tabBar_Should_OpenNewTabInFolderPicked_FromFolderButton', async () => {
   );
 });
 
+test('The folder typed for a new tab stands in its box as that is opened again, its button telling of it', () => {
+  const { bar, click } = barAboveSession('s1', inShop);
+  const told = () => {
+    const button = bar.element.querySelector('.herdr-tab-new-folder');
+    return [button?.getAttribute('aria-pressed'), button?.getAttribute('aria-label')];
+  };
+  click('.herdr-tab-new');
+  const before = told();
+
+  click('.herdr-tab-new-folder');
+  typeTabFolder('D:/dev/billing');
+  click('.herdr-tab-new-folder');
+  const after = told();
+  click('.herdr-tab-new-folder');
+
+  const box = tabFolderBox();
+  assert.deepEqual([before, after], [['false', "Opens in the open tab's folder, D:/dev/shop: another from here"], ['true', 'Opens in D:/dev/billing']]);
+  assert.equal(box instanceof window.HTMLInputElement ? box.value : undefined, 'D:/dev/billing');
+});
+
 // The folder box left as it opened asks for no folder: the tab opens in the open one's; Escape there puts it away, what
 // was typed dropped; a folder that is not there opens no tab — the bar says so, its choices kept to put it right
 test('tabBar_Should_AskNoFolderOfItsOwn_UnlessOneTyped_AndSayWhenItIsNotThere', async () => {
@@ -559,7 +594,7 @@ test('tabBar_Should_AskNoFolderOfItsOwn_UnlessOneTyped_AndSayWhenItIsNotThere', 
   click('.herdr-tab-new-shell');
   await settled();
   click('.herdr-tab-new');
-  click('.herdr-tab-new-folder');
+  page.press(bar.element.querySelector('.herdr-tab-new-folder'));
   typeTabFolder('D:/dev/elsewhere');
   page.escape();
   const putAway = { box: tabFolderBox() === null, form: bar.element.querySelector('.herdr-tab-new-name') === window.document.activeElement };
@@ -958,11 +993,13 @@ test("Escape closes the icons opened from a tab's buttons and leaves the buttons
 });
 
 // A new tab's form keeps what is typed in it while the page is scrolled: a finger put down outside it, the scrollbar
-// taken, come to no click. While herdr opens the tab a click outside leaves the form as well: it may say why it did not
+// taken, come to no click. While herdr opens the tab a click outside leaves the form as well, none of its buttons to be
+// pressed: it may say why it did not
 test("A new tab's form stays while the page is scrolled and while the tab is being opened", async () => {
   const { bar, click } = barAboveSession('s1', web, { replies: { createTab: unlessInAFolder } });
   const form = () => bar.element.querySelector('.herdr-tab-new-name') !== null;
   const told = () => bar.element.querySelector('.herdr-tab-new-failed')?.textContent;
+  const pressable = () => new Set([...bar.element.querySelectorAll('.herdr-tab-confirm button')].map((button) => !button.hasAttribute('disabled')));
 
   click('.herdr-tab-new');
   window.document.body.dispatchEvent(new window.MouseEvent('pointerdown', { bubbles: true }));
@@ -971,14 +1008,14 @@ test("A new tab's form stays while the page is scrolled and while the tab is bei
   typeTabFolder('D:/nowhere');
   click('.herdr-tab-new-shell');
   page.press(window.document.body);
-  const whileOpening = form();
+  const whileOpening = { form: form(), pressable: pressable() };
   await settled();
-  const refused = { form: form(), told: told() };
+  const refused = { form: form(), pressable: pressable(), told: told() };
   page.press(window.document.body);
 
   assert.deepEqual(
     { scrolled, whileOpening, refused, pressedAfter: form() },
-    { scrolled: true, whileOpening: true, refused: { form: true, told: 'No folder D:/nowhere' }, pressedAfter: false },
+    { scrolled: true, whileOpening: { form: true, pressable: new Set([false]) }, refused: { form: true, pressable: new Set([true]), told: 'No folder D:/nowhere' }, pressedAfter: false },
   );
 });
 
@@ -1094,17 +1131,6 @@ test("The open tab's menu, its icons and a new tab's folder open at what was pre
 });
 
 // herdr takes a moment to open a tab: Enter pressed twice, or held down, opens one
-test('Enter pressed again while a new tab is being opened asks for no other', async () => {
-  const { bar, asked, click } = barAboveSession();
-  click('.herdr-tab-new');
-  const name = bar.element.querySelector('.herdr-tab-new-name');
-
-  for (let press = 0; press < 2; press++) name?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  await settled();
-
-  assert.deepEqual(asked, [['createTab', { tab: 'w2:t1', start: 'claude' }], ['open', '#/pane/w2:p9']]);
-});
-
 // herdr's news draw the bar anew under the open menu: it stays, at the tab as drawn now, whose press is its own still. On
 // another tab the menu is gone
 test("The open tab's menu stays open as the bar is drawn anew, and goes with the tab", () => {
