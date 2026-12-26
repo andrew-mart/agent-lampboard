@@ -102,7 +102,7 @@ export function createOverlays() {
   };
 
   /** What an Escape is for: the one opened last of those its user sees, or has the cursor in. @param {KeyboardEvent} event */
-  const topmost = ({ target }) => inPage().findLast((overlay) => holds(overlay, target) || overlay.isSeen);
+  const topmost = ({ target }) => inPage().findLast(({ element, isSeen }) => isSeen || (target instanceof window.Node && element.contains(target)));
   /** @param {Overlay} overlay @param {KeyboardEvent} event */
   const shutByEscape = (overlay, event) => {
     event.preventDefault();

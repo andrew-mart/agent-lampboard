@@ -563,20 +563,23 @@ test('The focus stays where it went meanwhile, or where who opened it puts it', 
 });
 
 // A path half typed over the pins, scrolled away as the feed is read on; a question in a panel put away, a list in a drawer
-// slid off the screen: its user sees nothing to close, and Escape is the page's at once
+// slid off the screen: its user sees nothing to close, and Escape is the page's at once. So it is with the focus on the
+// button left behind: the desks go out of sight under it by the wheel alone
 test('What is open out of sight leaves Escape to the page', (t) => {
   const page = emptyPage(t);
+  const button = put('button');
   const form = put('div', { hidden: true });
-  page.overlays.open(form, { closesOn: 'escape' });
-  const now = () => ({ form: !form.hidden, agentStopped: page.agentStopped() });
+  page.overlays.open(form, { opener: button, closesOn: 'escape' });
+  const after = (/** @type {Element} */ focused) => {
+    page.escape(focused);
+    return { form: !form.hidden, agentStopped: page.agentStopped() };
+  };
 
   page.goesOutOfSight(form);
-  page.escape(document.body);
-  const away = now();
+  const away = [after(document.body), after(button)];
   page.comesIntoSight(form);
-  page.escape(document.body);
 
-  assert.deepEqual({ away, back: now() }, { away: { form: true, agentStopped: 1 }, back: { form: false, agentStopped: 1 } });
+  assert.deepEqual({ away, back: after(button) }, { away: [{ form: true, agentStopped: 1 }, { form: true, agentStopped: 2 }], back: { form: false, agentStopped: 2 } });
 });
 
 // The list a name is typed in may be scrolled under it, the cursor still in the name: Escape is the name's
