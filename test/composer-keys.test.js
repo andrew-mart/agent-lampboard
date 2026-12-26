@@ -286,7 +286,8 @@ for (const agent of agents) {
 
 // A box has a few lines in view: a prompt with more scrolls in it, and shows its end, a few letters where its lines are short.
 // Claude Code marks none of its lines then, nor is a question it quotes one that is asked; Codex has an ↑ at the edge, no letter
-// of the prompt. A shell command has its ! in the mark's place
+// of the prompt. A shell command has its ! in the mark's place. A numbered list in Codex's box looks as its lists to pick from
+// do, but for the rules around the box
 const quoting = [...Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`), 'It asked me this:', '────────', 'Which bed?', '❯ 1. The sunny one', '  2. The other', 'Enter to select · Esc to cancel'].join('\n');
 const shortLines = ['To buy now', 'tea', 'oil', 'rye', 'jam', 'ham', 'nut', 'egg', 'fig', 'yam', 'pea'].join('\n');
 /** @type {readonly [Agent, what: string, prompt: string][]} */
@@ -296,6 +297,7 @@ const drawnInPart = [
   ['Claude Code', 'that is a shell command', '!npm test'],
   ['Codex', 'taller than its box', Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n')],
   ['Codex', 'of short lines, taller than its box', shortLines],
+  ['Codex', 'that is a numbered list', '1. Water the beds\n2. Weed them'],
 ];
 for (const [agent, what, prompt] of drawnInPart) {
   test(`${agent}: a prompt ${what} is sent`, async () => {
@@ -303,7 +305,7 @@ for (const [agent, what, prompt] of drawnInPart) {
 
     const outcome = await atWork[agent].over(terminal).send(session, prompt);
 
-    assert.deepEqual({ outcome, sent: terminal.sent.slice(0, 1), left: terminal.box() }, { outcome: { ok: true, pane: 'w1:p1' }, sent: [prompt], left: '' });
+    assert.deepEqual({ outcome, queued: terminal.queued().map((one) => one.trimEnd()), left: terminal.box() }, { outcome: { ok: true, pane: 'w1:p1' }, queued: [prompt], left: '' });
   });
 }
 

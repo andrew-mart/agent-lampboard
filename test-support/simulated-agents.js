@@ -400,6 +400,8 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   let archiving = 'none';
 
   const footers = { none: '  ? for shortcuts', primed: '  esc again to edit previous message', browsing: '  Browsing · ↑↓/jk ←→/hl · ↵ rewind · esc back', reverted: '  ? for shortcuts' };
+  /** The hint about shortcuts stands under an empty box alone. */
+  const footer = () => (boxes.thread !== '' && footers[backtrack] === footers.none ? '  tab to queue message' : footers[backtrack]);
   /** @param {Question} question */
   const asking = (question) => ['', question.words, '', ...question.rows('›').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', '  enter to submit · esc to cancel'];
   /** @param {'thread' | 'side'} which */
@@ -418,7 +420,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     backtrack === 'reverted' ? '• Conversation reverted to this point. File changes are unchanged.' : '• Tomatoes',
     '',
     ...(queue.length === 0 ? [] : ['• Queued follow-up inputs', ...queue.map((text) => `  ↳ ${text}`), '    shift+← edit last queued message']),
-    ...(question !== undefined ? asking(question) : asks && own.isOpen() ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footers[backtrack]]),
+    ...(question !== undefined ? asking(question) : asks && own.isOpen() ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footer()]),
   ];
   /** @param {Question | undefined} question */
   const side = (question) => {

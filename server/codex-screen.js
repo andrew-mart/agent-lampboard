@@ -230,9 +230,12 @@ export function codexInputBox(screen) {
   const bottom = lines.findLastIndex((line, index) => index > top && rule.test(line));
   const end = bottom === -1 ? overFooter(lines, top) : bottom;
   const under = end === -1 ? [] : lines.slice(end);
-  // a picker's chosen option is marked as the box is — "› 1. Update now" — a numbered list typed into the box too: the
-  // box has Codex's footer under it; an open-ended question's line has its own footer under it
-  if ((/^\d+\. /.test(lines[top]?.slice(promptMark.length) ?? '') && !under.some((line) => boxFooter.test(line))) || under.some((line) => noOptionsFooter.test(line))) return undefined;
+  // an open-ended question's line is marked as the box is, its own footer under it
+  if (under.some((line) => noOptionsFooter.test(line))) return undefined;
+  // so is a picker's chosen option — "› 1. Update now": the box, a numbered list typed into it, has its rules around it, or —
+  // the keys at the other column, or an earlier Codex — its footer under it
+  const isRuled = bottom !== -1 && rule.test(lines[top - 1] ?? '');
+  if (/^\d+\. /.test(lines[top]?.slice(promptMark.length) ?? '') && !isRuled && !under.some((line) => boxFooter.test(line))) return undefined;
   const box = lines.slice(top, end === -1 ? undefined : end);
   return box.map((line, index) => (index === 0 ? line.slice(promptMark.length) : line.replace(/^ {2}/, '')).trimEnd()).join('\n');
 }
