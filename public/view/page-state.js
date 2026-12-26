@@ -29,6 +29,7 @@ import { groupedSessions, latestSession, listedSessions, rowsToDraw } from '../m
  * @property {import('../model/lamps.js').Calls} calls — the sessions on a call from this page
  * @property {number} minute — the minute it is, for what tells how long ago something was: told as the sessions are
  * @property {boolean} isInReach — the viewer answers
+ * @property {string | null} build — of the page it serves now, none until it has told
  * @property {ReadonlyMap<string, unknown>} saved — the sessions with a copy to read out of reach of the viewer, by their ids
  * @property {Opened | undefined} opened — what the address of the page names, none for the list
  * @property {import('../model/after-look.js').Shown | undefined} shown — what stands on the page: on a phone it stays so
@@ -78,6 +79,7 @@ const nothingTold = {
   calls: new Map(),
   minute: 0,
   isInReach: true,
+  build: null,
   saved: new Map(),
   opened: undefined,
   shown: undefined,

@@ -8,7 +8,7 @@ import { currentIndex, stepTarget } from './model/outline.js';
 import { keepingDue, keptEntries, sessionsToSave } from './model/offline.js';
 import { leftOut } from './model/folder-filter.js';
 import { leftOutOfGroups, parseGroupsShown, withGroupRenamed } from './model/group-filter.js';
-import { mergeSessions, parseSessions, parseWorkspaces } from './model/session-list.js';
+import { parseWorkspaces } from './model/session-list.js';
 import { actionLabel, choices, nextChoice } from './model/view-settings.js';
 import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
@@ -16,7 +16,7 @@ import { createVoiceDock } from './view/voice.js';
 import { createComposer } from './view/composer-view.js';
 import { createAsideStore } from './view/aside-store.js';
 import { foldUsageMeters } from './view/usage-folds.js';
-import { answerOf, askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
+import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
 import { createAttachmentStore } from './view/attachment-store.js';
 import { continueOffer, createContinueButton } from './view/continue-button.js';
 import { createSendingStore } from './view/sending-store.js';
@@ -32,6 +32,7 @@ import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown, watchTa
 import { createFeedPager } from './view/feed-pager.js';
 import { createSwipeAlong } from './view/swipe-along.js';
 import { createPageAddress } from './view/page-address.js';
+import { createListCatchUp } from './view/list-catch-up.js';
 import { createPageState } from './view/page-state.js';
 import { addressAfterMove, sideLinks, openedAt, parseHerdrLayout, parseNewTab, parseNewWorkspace, parseTabChange, parseTabMoved, placeOf, onOneLine, runningSessionFolder, tabBeside, tabName } from './model/herdr.js';
 import { folderChoices, folderSearch, foundFolders, rememberFolder, systemFolder } from './model/folders.js';
@@ -121,8 +122,6 @@ import { lockPageZoom } from './view/zoom-lock.js';
 /**
  * @typedef {import('./model/session-list.js').SessionInfo} SessionInfo
  * @typedef {import('./view/page-state.js').PageNow} PageNow
- * @typedef {{ version: number, total: number, changed: SessionInfo[], build: string | null }} ListAnswer — the viewer's of its
- *   list; total: how many sessions it has, those not changed too; build: of the page it serves now
  * @typedef {import('./model/view-settings.js').SettingKey} SettingKey
  */
 
@@ -337,6 +336,7 @@ const besideAfterMs = 1500;
 /** How long after a swipe is let go of the feeds' events are held at most, whatever became of it. */
 const feedsHeldMostMs = 2000;
 const page = createPage();
+state.watch(['build'], ({ build }) => updateNotice.check(build));
 state.watch(['isInReach'], ({ isInReach }) => {
   offlineNotice.hidden = isInReach;
   // prompts waiting for the viewer go once it answers: those left by a page closed out of its reach as this one opens
@@ -472,27 +472,17 @@ window.addEventListener('hashchange', () => {
   afterDrawing(window, () => page.openFromHash());
 });
 // Each is asked about again a while after its answer, and only while the page is in sight (polling.js)
-const sessionsPoll = pollWhileShown(window, {
-  ask: (signal) => page.askForList(signal),
-  told: (answer) => page.takeList(answer),
+const sessionList = createListCatchUp({
+  page: window,
   everyMs: toldEveryMs,
-  first: 'after-a-while',
+  saved: offline,
+  tell: state.change,
+  caughtUp: () => page.caughtUp(),
 });
 const workspacesPoll = pollWhileShown(window, { ask: (signal) => Promise.all([refreshWorkspaces(signal), refreshHistory(signal)]), everyMs: toldEveryMs, first: 'now' });
 // herdr's layout comes with the answers seen and kept: told any of them changed, the three are asked for
 const herdrPoll = pollWhileShown(window, { ask: refreshHerdr, everyMs: toldEveryMs, first: 'now' });
-// Bookmarks the browser kept before they moved to the server go there before a session opens.
-// The session list first — the session the address names opens from it.
-void moveLocalBookmarksToServer()
-  .then(() => page.restoreList())
-  .then(() => {
-    feedHub.onChanged((topics, observed) => {
-      if (topics === 'all') sessionsPoll.poke();
-      else if (topics.includes('sessions')) sessionsPoll.poke((signal) => page.askForList(signal, observed));
-    });
-    return sessionsPoll.look();
-  })
-  .then(() => page.openFromHash());
+void start();
 feedHub.onChanged((topics) => {
   if (topics === 'all') window.dispatchEvent(new Event(viewerBackEvent));
   // out of sight — a tab behind others — the page asks no more, but for the chime: herdr's agents are asked for as they
@@ -515,6 +505,21 @@ if ('serviceWorker' in navigator) {
 }
 void navigator.storage?.persist?.().catch(() => false);
 
+/**
+ * Opens what the address names, and from then on keeps up with the list of sessions. A session opens from the list: from the
+ * copy the browser has at once, else as the viewer has told its own, or does not answer.
+ */
+async function start() {
+  // the bookmarks the browser kept before they moved to the server go there before a session opens
+  await moveLocalBookmarksToServer();
+  if (await sessionList.restore()) page.openFromHash();
+  feedHub.onChanged((topics, observed) => {
+    if (topics === 'all' || topics.includes('sessions')) sessionList.changed(observed);
+  });
+  await sessionList.look();
+  page.openFromHash();
+}
+
 /** @returns {Storage | undefined} */
 function storageOrNone() {
   try {
@@ -525,11 +530,6 @@ function storageOrNone() {
 }
 
 function createPage() {
-  /** The version of the list the page has: the next poll asks only for what changed since. */
-  /** @type {number | undefined} */
-  let listVersion;
-  /** Last version submitted for offline storage. Empty polls only advance the network cursor. @type {number | undefined} */
-  let savedThrough;
   /** A note kept in the dock from before a reload, to open once its session's notes are read. */
   /** @type {{ noteId: string, sessionId: string } | undefined} */
   let noteToOpen;
@@ -943,14 +943,6 @@ function createPage() {
   /** Looks up which sessions have a feed saved to read offline. */
   const refreshMarks = async () => state.change({ saved: await offline.marks() });
   void refreshMarks();
-  /** The viewer does not answer: the list saved the last time it did, if the page has none yet. */
-  const goOffline = async () => {
-    state.change({ isInReach: false });
-    if (state.now().sessions.length > 0) return;
-    const saved = await offline.readList();
-    if (saved === undefined || state.now().sessions.length > 0) return;
-    state.change({ sessions: parseSessions(saved.sessions) });
-  };
   // While the viewer answers, the copies of the latest sessions worked on are brought up to date now and then — even
   // ones this browser has not opened, and with the page put away: a session opened shows what is current at once, and
   // a session read offline is not long out of date.
@@ -1823,62 +1815,8 @@ function createPage() {
     addTabBeside() {
       tabBar.addTabBeside();
     },
-    /**
-     * The session list saved the last time the viewer answered, shown at once as the page opens, and the session the
-     * address names opened from it: the viewer is then asked only for what changed since — the whole list of a thousand
-     * sessions takes seconds over a slow link. One saved without its version is left for the viewer to send whole.
-     */
-    async restoreList() {
-      const saved = await offline.readList();
-      if (saved?.version === undefined || state.now().sessions.length > 0) return;
-      listVersion = saved.version;
-      savedThrough = saved.version;
-      state.change({ sessions: parseSessions(saved.sessions) });
-      this.openFromHash();
-    },
-    /**
-     * What changed in the list since the version the page has: the whole list for none.
-     * @param {AbortSignal} signal
-     * @param {string} [observed] - the snapshot named by a session change notice, never used for a full list
-     * @returns {Promise<ListAnswer | undefined>} — none: no answer, or a proxy's error page for the viewer
-     */
-    async askForList(signal, observed) {
-      const query = new URLSearchParams({ since: listVersion === undefined ? '' : String(listVersion) });
-      if (listVersion !== undefined && observed !== undefined) query.set('observed', observed);
-      return answerOf(`/api/sessions?${query}`, { signal }, async (response) => {
-        const reply = response.ok ? await response.json() : undefined;
-        if (!isRecord(reply) || typeof reply.version !== 'number' || typeof reply.total !== 'number') return undefined;
-        return { version: reply.version, total: reply.total, changed: parseSessions(reply.sessions), build: response.headers.get('x-viewer-build') };
-      });
-    },
-    /** @param {ListAnswer | undefined} answer */
-    takeList(answer) {
-      if (answer === undefined) {
-        void goOffline();
-        return;
-      }
-      state.change({ isInReach: true });
-      updateNotice.check(answer.build);
-      const { changed } = answer;
-      const full = listVersion === undefined;
-      const { sessions } = state.now();
-      const merged = full ? changed : changed.length === 0 ? sessions : mergeSessions(sessions, changed);
-      // Deltas do not name deleted sessions. Replace the whole copy before saving another version.
-      if (merged.length !== answer.total) {
-        listVersion = undefined;
-        if (!full) sessionsPoll.poke();
-        return;
-      }
-      listVersion = answer.version;
-      // the minute goes on in the "5m"-style labels with nothing changed
-      const minute = Math.floor(Date.now() / 60_000);
-      if (!full && changed.length === 0 && minute === state.now().minute) return;
-      state.change({ sessions: merged, minute });
-      if (full || changed.length > 0) {
-        const delta = full || savedThrough === undefined ? undefined : { since: savedThrough, changed };
-        void offline.saveList(merged, listVersion, delta);
-        savedThrough = listVersion;
-      }
+    /** The list of sessions is as the viewer has it now. */
+    caughtUp() {
       void keepRecent();
       this.followLatest();
     },

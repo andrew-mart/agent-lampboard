@@ -121,9 +121,10 @@ export function listedSessions(sessions, options) {
  * @template {{ id: string, activeAt: number }} T
  * @param {readonly T[]} known
  * @param {readonly T[]} changed
- * @returns {T[]}
+ * @returns {readonly T[]} — with none changed, the very same
  */
 export function mergeSessions(known, changed) {
+  if (changed.length === 0) return known;
   const fresh = new Set(changed.map((session) => session.id));
   return [...changed, ...known.filter((session) => !fresh.has(session.id))].sort((a, b) => b.activeAt - a.activeAt);
 }
