@@ -1296,7 +1296,7 @@ function createPage() {
     /** @type {import('./model/herdr.js').Opened} */
     const opened = { kind: 'session', id };
     const herdrTab = herdrTabButtonFor(opened);
-    const restart = restartButtonFor(id, () => state.now().history[id]?.claudeGpt === true);
+    const restart = restartButtonFor(id);
     // The header sends /model directly, keeping drafts and attachments in the composer.
     /** @type {ReturnType<typeof createSessionHeader> | undefined} */
     let headerRef;
@@ -1625,10 +1625,8 @@ function createPage() {
         keepLit.show(layout, kept);
       }),
       // the history tells which launcher it runs in, for the restart in the other
-      state.watch(['layout', 'history'], ({ layout }) => {
-        restart.show(layout);
-        modelPicker.show(layout);
-      }),
+      state.watch(['layout', 'history'], ({ layout, history }) => restart.show(layout, history[id]?.claudeGpt === true)),
+      state.watch(['layout'], ({ layout }) => modelPicker.show(layout)),
     ];
     /** What shows the session — its header, outline, box — let go of. */
     const closeShown = () => {
@@ -2590,10 +2588,10 @@ function herdrTabButtonFor(opened) {
  * ordinary Claude Code) — or quits it to the tab's shell, Claude Code, Codex or agy, once a second press confirms it;
  * there while it runs in one of them in herdr, its buttons hidden — and the row with them — otherwise.
  * @param {string} sessionId
- * @param {() => boolean} throughGpt — whether the session runs through GPT now, as the history of the sessions tells
- * @returns {{ row: HTMLElement, show: (layout: import('./model/herdr.js').HerdrLayout) => void }}
+ * @returns {{ row: HTMLElement, show: (layout: import('./model/herdr.js').HerdrLayout, isThroughGpt: boolean) => void }} —
+ *   isThroughGpt: whether the session runs through GPT now
  */
-function restartButtonFor(sessionId, throughGpt) {
+function restartButtonFor(sessionId) {
   // where an agy session compacts — kept for it by the viewer — set with its restart: the box is there for agy alone
   const compact = compactAtBox(sessionId, readAgyCompact(sessionId));
   /** @param {import('./model/herdr.js').RestartLauncher} asked @param {'none' | 'given'} variables */
@@ -2607,7 +2605,7 @@ function restartButtonFor(sessionId, throughGpt) {
   /** @param {'none' | 'given'} variables @param {'as-it-ran' | 'other'} launcher */
   const made = (variables, launcher) => {
     const button = h('button', { className: 'head-restart', attrs: { type: 'button' } });
-    return { button, show: restartButton(button, sessionId, { variables, launcher, throughGpt, restart: (asked) => restartAs(asked, variables) }) };
+    return { button, show: restartButton(button, sessionId, { variables, launcher, restart: (asked) => restartAs(asked, variables) }) };
   };
   const buttons = [made('none', 'as-it-ran'), made('given', 'as-it-ran'), made('none', 'other')];
   // and beside them Claude Code, Codex or agy quit to the tab's shell
@@ -2618,10 +2616,9 @@ function restartButtonFor(sessionId, throughGpt) {
   const row = h('div', { className: 'head-detail' }, [named, h('dd', { className: 'head-restarts' }, [compact.element, ...buttons.map(({ button }) => button), exiting])]);
   return {
     row,
-    /** @param {import('./model/herdr.js').HerdrLayout} layout */
-    show: (layout) => {
+    show: (layout, isThroughGpt) => {
       compact.show(layout);
-      for (const { show } of buttons) show(layout);
+      for (const { show } of buttons) show(layout, isThroughGpt);
       showExit(layout);
       named.textContent = buttons.some(({ button }) => !button.hidden) ? 'Restart' : 'Exit';
     },
