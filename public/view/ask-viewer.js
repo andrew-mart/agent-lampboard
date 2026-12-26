@@ -39,7 +39,8 @@ export async function askViewer(address, query = {}, how = {}) {
  * @param {Readonly<Record<string, unknown>>} what
  * @param {{ keepalive?: boolean, withinMs?: number }} [how] - keepalive: it goes though the page is closed meanwhile;
  *   withinMs: given up when nothing of an answer comes for so long, and a second more for each thousand characters told
- * @returns {Promise<unknown>} — what the viewer answered, as askViewer gives it
+ * @returns {Promise<unknown>} — what the viewer answered, as askViewer gives it; a refusal in plain words is an answer here,
+ *   those words its reason: { ok: false, error }
  */
 export async function tellViewer(address, what, { withinMs, ...how } = {}) {
   // the viewer takes these from its own page alone, and knows it by the headers (server/app.js: handleWrite)
@@ -78,6 +79,7 @@ async function answerTo(address, { signal, withinMs, ...init }) {
   try {
     signal?.throwIfAborted();
     const response = heardAs(await fetch(address, { ...init, signal: givingUp.signal }), waitOn);
+    if (init.method === 'POST' && isPlainRefusal(response)) return { ok: false, error: await response.text() };
     /** @type {unknown} */
     const json = await response.json();
     // JSON with an error's status may be a proxy's: the viewer's own says that it refuses
@@ -103,4 +105,13 @@ function heardAs(response, onPiece) {
     },
   };
   return new Response(response.body.pipeThrough(new TransformStream(telling)), response);
+}
+
+/**
+ * Whether the viewer itself refuses in plain words: one it explains comes as JSON, and a proxy's page is not marked as the
+ * viewer marks all its answers (server/app.js).
+ * @param {Response} response
+ */
+function isPlainRefusal({ status, headers }) {
+  return status >= 400 && status < 500 && headers.has('X-Viewer-Build') && headers.get('Content-Type')?.startsWith('application/json') !== true;
 }
