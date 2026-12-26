@@ -50,7 +50,7 @@ export function arrows(from, to, [back, ahead] = upAndDown) {
 }
 
 /** Where the cursor is in a list; on its first answer when none is marked. @param {readonly Answer[]} options */
-const cursorIn = (options) => Math.max(0, options.findIndex((option) => option.current));
+export const cursorIn = (options) => Math.max(0, options.findIndex((option) => option.current));
 
 /**
  * Answers gone to with the arrows, and picked there.

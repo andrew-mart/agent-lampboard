@@ -69,6 +69,9 @@ const rule = '─'.repeat(60);
 /** The edge Claude Code draws its own screens under. */
 const edge = '▔'.repeat(60);
 
+/** Claude Code's question of one answer, its cursor on the line for one's own words. @param {string} header @param {string} line — what stands there */
+const colourOnLine = (header, line) => [rule, `  ${header}`, '', '  Which colour do you prefer?', '    1. Red', '       Warm', '    2. Green', `  ❯ 3. ${line}`, '', '  ↑/↓ to navigate · enter to submit · ctrl+g to edit in VS Code · esc to cancel'];
+
 /** Claude Code's question of several answers, as 2.1.358 draws it: these rows, the last of them the one that goes on. @param {string} header @param {readonly string[]} rows */
 const sizes = (header, rows) => [rule, `  ${header}`, '', '  Which sizes?', ...rows, '', '  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel'];
 
@@ -118,6 +121,26 @@ const questions = [
     agent: 'claude',
     screen: [rule, '←  ☐ Colour  ☐ Sizes  ✔ Submit  →', '', 'Which colour do you prefer?', '', '  1. Red', '     Warm', '❯ 2. Green', '     Calm', '  3. Type something.', rule, '  4. Chat about this', '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'],
     keys: { Red: '1', Green: '2', Answer: '3 "Purple" enter', 'Chat about this': '4', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
+  },
+  // on the line for one's own words, as the keys tell, digits are typed into them, and ← and → move there
+  {
+    what: 'Claude Code: a question of one answer, the cursor on the line for one’s own words',
+    agent: 'claude',
+    screen: colourOnLine('Ask · Colour', 'Type something else'),
+    keys: { Red: 'up up enter', Green: 'up enter', Answer: '"Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: one of several questions, words of one’s own on their line',
+    agent: 'claude',
+    screen: colourOnLine('Ask  Colour   Sizes   Submit', 'Violet'),
+    keys: { Red: 'up up enter', Green: 'up enter', Violet: 'enter', '← Previous': 'up up left', 'Next →': 'up up right', 'Cancel (Esc)': 'esc' },
+  },
+  // the same key is told of a plan all the time, for the file it is in
+  {
+    what: 'Claude Code: a plan to approve',
+    agent: 'claude',
+    screen: [rule, ' Would you like to proceed?', '', ' ❯ 1. Yes, and use auto mode', '   2. Yes, manually approve edits', '   3. Tell Claude what to change', '      shift+tab to approve with this feedback', '', '   ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel'],
+    keys: { 'Yes, and use auto mode': '1', 'Yes, manually approve edits': '2', 'Tell Claude what to change': '3', 'Cancel (Esc)': 'esc' },
   },
   // the lines for one's own words are called so by other agents: here they are answers, and a message
   {

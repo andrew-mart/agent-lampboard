@@ -7,7 +7,7 @@
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js). Each answer comes with the keys Claude Code takes for it.
 import { endsInDialogKeys, isBoxCutAbove, showsTranscript, shownInBox } from './claude-screen.js';
-import { arrows, besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, toNext, toPrevious } from './dialog-steps.js';
+import { arrows, besideQuestions, byArrows, byDigits, cancelling, cursorIn, digitOf, effortLevels, goingBack, toNext, toPrevious } from './dialog-steps.js';
 import { rewindDialog } from './rewind.js';
 
 /**
@@ -15,6 +15,7 @@ import { rewindDialog } from './rewind.js';
  * @typedef {import('./dialog-steps.js').Steps} Steps
  * @typedef {import('./dialog-steps.js').TerminalDialog} TerminalDialog
  * @typedef {import('./dialog-steps.js').TerminalWay} TerminalWay
+ * @typedef {Pick<TerminalDialog, 'options' | 'ways'>} Answers — of a question, and the ways on from it
  * @typedef {{ label: string, at: number }} RowGoingOn — under the answers of a question of several, the row that goes on from
  *   it: what it says, and how many answers are over it
  */
@@ -37,6 +38,7 @@ const cursorRow = /^\s*❯\s+(?=\S)/;
 const beforeName = /^\s*(?:❯\s+)?(?:([^\p{L}\p{N}\s])\s+)?/u;
 /** The mark of the one in use: in a list without marks, too, one row may have it. */
 const inUse = '✔';
+const editorKey = /ctrl\+g to edit/i;
 /** The keys told while the cursor is on a switch. */
 const switchKeys = /space to toggle/i;
 /** A screen with nothing to choose — a tool opened in /mcp — has this alone under it. */
@@ -74,15 +76,11 @@ function numberedDialog(screen) {
   const { said, options, goesOn, isBesidePreviews } = answersIn(lines.slice(top + 1, footer));
   if (options.length === 0) return undefined;
   const isTabbed = said.some((line) => questionTabs.test(line));
-  const asked = { lines: said, question: isTabbed ? said.at(-1) : undefined };
-  const out = wayOut(withNext(lines, footer));
-  if (options.some((option) => option.checked !== undefined)) {
-    const answers = tickedAnswers(options, goesOn, isTabbed);
-    return { ...asked, options: answers.options, ways: [...answers.ways, out] };
-  }
-  // beside previews, and as it asks whether to switch the model, a digit picks nothing
-  const picked = isBesidePreviews || said[0] === 'Switch model?' ? byArrows(options) : byDigits(options, takesOwnWords);
-  return { ...asked, options: picked, ways: [...(isTabbed ? besideQuestions : []), out] };
+  const keys = withNext(lines, footer);
+  const answers = options.some((option) => option.checked !== undefined)
+    ? tickedAnswers(options, goesOn, isTabbed)
+    : pickedAnswers(options, { keys, isTabbed, takesDigits: !isBesidePreviews && said[0] !== 'Switch model?' });
+  return { lines: said, question: isTabbed ? said.at(-1) : undefined, options: answers.options, ways: [...answers.ways, wayOut(keys)] };
 }
 
 /**
@@ -124,14 +122,33 @@ function answersIn(body) {
 const takesOwnWords = (option) => option.label.startsWith('Type something');
 
 /**
- * The answers of a question of several, and the ways on from it. A digit ticks an answer, and ← and → go to the questions
+ * The answers of a question that takes one of them, and the ways to the questions beside it. A digit picks its answer, but not
+ * beside previews, nor as it is asked whether to switch the model. Nor does it with the cursor on the line for one's own words,
+ * or under it: digits are typed into them there or do nothing, and ← and → go to no other question, until the arrows have gone
+ * off that line. The key that takes the words to an editor tells of it, told only there — but of a plan, all the time.
+ * @param {readonly Answer[]} options
+ * @param {{ keys: string, isTabbed: boolean, takesDigits: boolean }} question — keys: told under it; isTabbed: one of several
+ * @returns {Answers}
+ */
+function pickedAnswers(options, { keys, isTabbed, takesDigits }) {
+  const isOnWords = editorKey.test(keys) && options[0]?.current === false;
+  /** @param {Answer} option @returns {Steps} */
+  const pick = (option) => (takesOwnWords(option) ? ['words', 'enter'] : ['enter']);
+  const picked = takesDigits && !isOnWords ? byDigits(options, takesOwnWords) : byArrows(options, { pick });
+  if (!isTabbed) return { options: picked, ways: [] };
+  const offWords = isOnWords ? arrows(cursorIn(options), 0) : [];
+  return { options: picked, ways: [toPrevious([...offWords, 'left']), toNext([...offWords, 'right'])] };
+}
+
+/**
+ * The answers of a question that takes several, and the ways on from it. A digit ticks an answer, and ← and → go to the questions
  * beside it, only while the cursor is on an answer: one's own words, on the last line with a box, take them for letters, and
  * what is under them takes neither. The arrows go to an answer from there, and Space ticks it. One's own words tick their
  * line as they are typed; ↑ goes off it then, for the next digit not to be one of them.
  * @param {readonly Answer[]} options
  * @param {RowGoingOn | undefined} goesOn
  * @param {boolean} isTabbed — it is one of several questions
- * @returns {Pick<TerminalDialog, 'options' | 'ways'>}
+ * @returns {Answers}
  */
 function tickedAnswers(options, goesOn, isTabbed) {
   /** The row an answer is on: the one that goes on may be over it. @param {number} at — its place among the answers */
