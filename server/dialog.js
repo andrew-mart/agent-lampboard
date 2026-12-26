@@ -16,8 +16,6 @@ import { rewindDialog } from './rewind.js';
  * @typedef {import('./dialog-steps.js').TerminalDialog} TerminalDialog
  * @typedef {import('./dialog-steps.js').TerminalWay} TerminalWay
  * @typedef {Pick<TerminalDialog, 'options' | 'ways'>} OptionsAndWays
- * @typedef {{ label: string, at: number }} RowGoingOn — under the answers of a question of several, the row that goes on from
- *   it: what it says, and how many answers are over it
  */
 
 const rule = /^\s*[─▔]{4,}\s*$/;
@@ -73,28 +71,26 @@ function numberedDialog(screen) {
   const footer = endOf(lines);
   const top = footer < 0 ? -1 : topOf(lines, footer);
   if (top < 0) return undefined;
-  const { said, options, goesOn, isBesidePreviews } = answersIn(lines.slice(top + 1, footer));
-  if (options.length === 0) return undefined;
+  const { said, rows, isBesidePreviews } = rowsIn(lines.slice(top + 1, footer));
+  if (rows.length === 0) return undefined;
   const isOneOfSeveral = said.some((line) => questionTabs.test(line));
   const keys = withNext(lines, footer);
-  const answers = options.some((option) => option.checked !== undefined)
-    ? tickedAnswers(options, goesOn, isOneOfSeveral)
-    : pickedAnswers(options, { keys, isOneOfSeveral, takesDigits: !isBesidePreviews && said[0] !== 'Switch model?' });
-  return { lines: said, isOneOfSeveral, options: answers.options, ways: [...answers.ways, wayOut(keys)] };
+  const { options, ways } = rows.some((row) => row.checked !== undefined)
+    ? tickedAnswers(rows, isOneOfSeveral)
+    : pickedAnswers(rows, { keys, isOneOfSeveral, takesDigits: !isBesidePreviews && said[0] !== 'Switch model?' });
+  return { lines: said, isOneOfSeveral, options, ways: [...ways, wayOut(keys)] };
 }
 
 /**
- * What stands between a dialog's edge and its end: what it says, its answers, the row under them that goes on, and whether they
- * are drawn beside previews.
+ * What stands between a dialog's edge and its end: what it says; its rows, each an answer — but for the one that goes on from a
+ * question of several, which has no number; and whether they are drawn beside previews.
  * @param {readonly string[]} body
  */
-function answersIn(body) {
+function rowsIn(body) {
   /** @type {string[]} */
   const said = [];
   /** @type {ScreenOption[]} */
-  const options = [];
-  /** @type {RowGoingOn | undefined} */
-  let goesOn;
+  const rows = [];
   /** A rule under the answers: what comes after it unnumbered ("Chat about this" beside previews) is no answer. */
   let ruled = false;
   const boxColumn = body.find(hasBox)?.indexOf('[') ?? -1;
@@ -104,18 +100,18 @@ function answersIn(body) {
   for (const line of body) {
     const text = line.trim();
     const option = optionLine.exec(line);
-    const last = options.at(-1);
     const onward = rowGoingOn(line, boxColumn);
-    if (onward !== undefined) goesOn = { label: onward, at: options.length };
+    const last = rows.at(-1);
     if (rule.test(line)) ruled = last !== undefined;
     if (text === '' || rule.test(line)) continue;
-    if (option !== null) options.push(optionOf(option));
+    if (option !== null) rows.push(optionOf(option));
+    else if (onward !== undefined) rows.push({ label: onward, current: text.startsWith('❯') });
     // the question beside previews is set off by a bar
     else if (last === undefined) said.push(text.replace(/^│\s?/, ''));
     // a line far in is the previews' column — their frame, the note on notes — not a description
-    else if (onward === undefined && !ruled && indentOf(line) < previewColumn) options[options.length - 1] = { ...last, detail: last.detail === undefined ? text : `${last.detail} ${text}` };
+    else if (!ruled && indentOf(line) < previewColumn) rows[rows.length - 1] = { ...last, detail: last.detail === undefined ? text : `${last.detail} ${text}` };
   }
-  return { said, options, goesOn, isBesidePreviews: frames.length > 0 };
+  return { said, rows, isBesidePreviews: frames.length > 0 };
 }
 
 /** Whether an answer is the line for one's own words, with none on it yet. @param {ScreenOption} option */
@@ -145,37 +141,27 @@ function pickedAnswers(options, { keys, isOneOfSeveral, takesDigits }) {
  * beside it, only while the cursor is on an answer: one's own words, on the last line with a box, take them for letters, and
  * what is under them takes neither. The arrows go to an answer from there, and Space ticks it. One's own words tick their
  * line as they are typed; ↑ goes off it then, for the next digit not to be one of them.
- * @param {readonly ScreenOption[]} options
- * @param {RowGoingOn | undefined} goesOn
+ * @param {readonly ScreenOption[]} rows — the answers, and the row that goes on in its place among them, without a number
  * @param {boolean} isOneOfSeveral — of several questions
  * @returns {OptionsAndWays}
  */
-function tickedAnswers(options, goesOn, isOneOfSeveral) {
-  /** The row an answer is on: the one that goes on may be over it. @param {number} at — its place among the answers */
-  const rowOf = (at) => (goesOn !== undefined && at >= goesOn.at ? at + 1 : at);
-  const current = options.findIndex((option) => option.current);
-  const ownWords = options.findLastIndex((option) => option.checked !== undefined);
-  // on none of the answers, the cursor is on the row that goes on
-  const cursor = current === -1 ? goesOn?.at ?? 0 : rowOf(current);
-  const isOnAnswer = current !== -1 && current < ownWords;
+function tickedAnswers(rows, isOneOfSeveral) {
+  const cursor = cursorIn(rows);
+  const isOnAnswer = cursor < rows.findLastIndex((row) => row.checked !== undefined);
+  /** @param {ScreenOption} row @returns {Steps} */
+  const pick = (row) => (takesOwnWords(row) ? ['words', 'up'] : [row.checked === undefined ? 'enter' : 'space']);
+  const given = byArrows(rows, { pick }).map((row) => {
+    const digit = isOnAnswer && !takesOwnWords(row) ? digitOf(row) : undefined;
+    return digit === undefined ? row : { ...row, steps: [digit] };
+  });
+  const options = given.filter((row) => row.number !== undefined);
+  const last = given.find((row) => row.number === undefined);
   /** @type {TerminalWay | undefined} */
-  const onward = goesOn && { label: goesOn.label, leaves: false, steps: [...arrows(cursor, goesOn.at), 'enter'] };
-
-  /** @param {ScreenOption} option @param {number} at @returns {Steps} */
-  const stepsOf = (option, at) => {
-    const there = arrows(cursor, rowOf(at));
-    if (takesOwnWords(option)) return [...there, 'words', 'up'];
-    const digit = isOnAnswer ? digitOf(option) : undefined;
-    if (digit !== undefined) return [digit];
-    return [...there, option.checked === undefined ? 'enter' : 'space'];
-  };
-  const waysOn = () => {
-    // with none ticked, the review it goes to would have nothing in it
-    if (!isOneOfSeveral) return onward !== undefined && options.some((option) => option.checked) ? [onward] : [];
-    if (isOnAnswer || onward === undefined) return besideQuestions;
-    return [toPrevious([...arrows(cursor, 0), 'left']), toNext(onward.steps)];
-  };
-  return { options: options.map((option, at) => ({ ...option, steps: stepsOf(option, at) })), ways: waysOn() };
+  const onward = last && { label: last.label, leaves: false, steps: last.steps };
+  // with none ticked, the review it goes to would have nothing in it
+  if (!isOneOfSeveral) return { options, ways: onward !== undefined && options.some((option) => option.checked) ? [onward] : [] };
+  if (isOnAnswer || onward === undefined) return { options, ways: besideQuestions };
+  return { options, ways: [toPrevious([...arrows(cursor, 0), 'left']), toNext(onward.steps)] };
 }
 
 /**
