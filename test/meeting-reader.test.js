@@ -80,8 +80,119 @@ test('Streaming a correction preserves the last comparison until the winning ver
   assert.doesNotMatch(document.body.textContent, /12 min|Correction/);
 });
 
+test('The lines of a draft stay apart by the styles that go with a saved copy of the notes', (t) => {
+  const reader = open(t);
+  reader.receive({ kind: 'section', section: { ...limits, status: 'writing', draft: 'Small files: 12 min.\nArchives: 30 min.' } });
+  const draft = document.querySelector('.meeting-section aside');
+  assert.ok(draft);
+  assert.equal(window.getComputedStyle(draft).whiteSpace, 'pre-wrap');
+});
+
+/**
+ * Lays the notes' one section out as a browser would: a heading of 100 px, the lines of the draft, 20 px each, and the text of
+ * the version before, 20 px a letter. Scrolling lifts it all.
+ */
+function layOutSection() {
+  const parts = ['.meeting-body', '.meeting-section', '.meeting-section aside', '.meeting-content'];
+  const [body, section, draft, text] = parts.map((part) => document.querySelector(part));
+  assert.ok(body && section && draft && text);
+  const draftHeight = () => (draft.hasAttribute('hidden') ? 0 : 20 * (draft.textContent ?? '').split('\n').length);
+  const textTop = () => 100 + draftHeight() - body.scrollTop;
+  const bottom = () => textTop() + 20 * (text.textContent ?? '').length;
+  text.getBoundingClientRect = () => new window.DOMRect(0, textTop(), 600, bottom() - textTop());
+  section.getBoundingClientRect = () => new window.DOMRect(0, -body.scrollTop, 600, bottom() + body.scrollTop);
+  return { body, textTop, bottom };
+}
+
+test('The text being read stays where it is while the draft over it grows, and makes room for one in sight', (t) => {
+  const movedBy = [160, 40].map((scrolled) => {
+    const reader = open(t);
+    reader.receive({ kind: 'section', section: limits });
+    const { body, textTop } = layOutSection();
+    body.scrollTop = scrolled;
+    const before = textTop();
+    reader.receive({ kind: 'section', section: { ...limits, status: 'writing', draft: '' } });
+    for (const added of ['Small files: 12 min.', '\nArchives: 30 min.']) reader.receive({ kind: 'draft', id: 1, added });
+    return textTop() - before;
+  });
+  assert.deepEqual(movedBy, [0, 40]);
+});
+
+test('What is read below a section stays where it is as that gets its next version', (t) => {
+  const reader = open(t);
+  reader.receive({ kind: 'section', section: limits });
+  const { body, bottom } = layOutSection();
+  body.scrollTop = 900;
+  const before = bottom();
+  reader.receive({ kind: 'section', section: { ...limits, status: 'writing', draft: 'All files:\n45 min.' } });
+  reader.receive({ kind: 'section', section: { ...limits, revision: 2, text: 'All files: 45 min.', layout: undefined } });
+  assert.equal(bottom(), before);
+});
+
+test('A draft grows on the page by what is new of it, or gives way to another, over the version there is', (t) => {
+  const reader = open(t);
+  const writing = { ...limits, revision: 2, status: 'writing', layout: undefined };
+  const shown = () => ['small', 'aside:not([hidden])', '.meeting-content > p'].map((part) => document.querySelector('.meeting-section ' + part)?.textContent);
+  reader.receive({ kind: 'section', section: limits });
+  reader.receive({ kind: 'section', section: { ...writing, draft: '' } });
+  for (const added of ['Check ', 'the size.']) reader.receive({ kind: 'draft', id: 1, added });
+  assert.deepEqual(shown(), ['Updating… · v2', 'Check the size.', 'Different deadlines.']);
+  reader.receive({ kind: 'section', section: { ...writing, draft: 'All' } });
+  reader.receive({ kind: 'draft', id: 1, added: ' files: 45 min.' });
+  assert.deepEqual(shown(), ['Updating… · v2', 'All files: 45 min.', 'Different deadlines.']);
+});
+
 /** What is said of what the reader shows. */
 const said = () => document.querySelector('.meeting-note')?.textContent;
+
+/** Follows a meeting over a line that is in the test's hands, a new one each time the reader connects. @param {import('node:test').TestContext} t */
+function follow(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const reader = open(t);
+  let line = new window.EventTarget();
+  class Line extends window.EventTarget {
+    constructor() {
+      super();
+      line = this;
+    }
+    close() {}
+  }
+  Object.assign(window, { WebSocket: Line, setTimeout: globalThis.setTimeout });
+  reader.follow();
+  return {
+    tell: (/** @type {object} */ message) => line.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify(message) })),
+    close: (/** @type {number} */ code) => line.dispatchEvent(new window.CloseEvent('close', { code })),
+    reconnect: () => t.mock.timers.tick(2200),
+  };
+}
+
+test('Who follows a meeting is told at its end to save the notes, and still is once the line is closed', (t) => {
+  const { tell, close } = follow(t);
+  tell({ kind: 'ended' });
+  close(1000);
+  assert.equal(said(), 'Ended · save before closing');
+});
+
+test('Who is back after the end of a meeting is told to save the notes still there, not to follow again', (t) => {
+  const line = { id: 1, speaker: 'user', text: 'Which limits?', final: true };
+  for (const notes of [
+    { sections: [limits], rows: [] },
+    { sections: [], rows: [line] },
+  ]) {
+    const { tell, close, reconnect } = follow(t);
+    tell({ kind: 'snapshot', documentMode: true, ...notes });
+    close(1006);
+    reconnect();
+    close(4004);
+    assert.equal(said(), 'Ended · save before closing');
+    t.mock.timers.reset();
+  }
+});
+
+test('Who follows a meeting before it has begun is told that there is no call yet', (t) => {
+  follow(t).close(4004);
+  assert.match(said() ?? '', /^No call yet/);
+});
 
 test('Saved meetings that could not be read are not said to be none', async (t) => {
   const viewer = createViewerByHand();

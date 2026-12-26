@@ -7,7 +7,7 @@ import { meetingAgents } from './meeting-agents.js';
 import { isRecord } from '../public/model/narrow.js';
 
 /** @typedef {{instructions:string, trigger:'manual'|'auto'|'all', frames:boolean, documentMode?:boolean,fast?:boolean,persist?:boolean,journal?:boolean,profile?:import('./meeting-profiles.js').Profile,prior?:readonly (import('./meeting-answer.js').Answer & {title:string})[],project?:import('./meeting-project.js').MeetingProject}} Meeting */
-/** @typedef {{id:number, question:string, history:string, explicit:boolean, image?:string,lines:readonly number[],received:number}} Question */
+/** @typedef {import('./meeting-document.js').Question} Question */
 /** @typedef {ReturnType<import('./meeting-feed.js').meetingFeed>} Feed */
 
 /** @param {() => Peer} connect @param {Meeting} settings @param {Feed} feed @param {{send:(message:string)=>void}} owner @param {import('./meeting-store.js').MeetingRecord} [record] */
@@ -254,6 +254,8 @@ export function meetingHints(connect, settings, feed, owner, record) {
       }
       clearTimeout(pause);
       clearTimeout(deadline);
+      // Asked before the agents are stopped: none of them counts as at work after that.
+      const isFinished = drained !== undefined && !reason && !writers && !active;
       document?.close();
       controller.abort();
       for (const { timer } of frames.values()) clearTimeout(timer);
@@ -261,7 +263,7 @@ export function meetingHints(connect, settings, feed, owner, record) {
       queue.length = 0;
       record?.note({
         kind: 'finish',
-        text: drained && !reason && !writers && !active ? 'Meeting finished' : 'Connection closed',
+        text: isFinished ? 'Meeting finished' : 'Connection closed',
         durationMs: Date.now() - started,
       });
     },

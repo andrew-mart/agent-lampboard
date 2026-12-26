@@ -5,7 +5,7 @@ export const meetingStyle = `
 .meeting-paper .meeting-section>small {font-size:12px;font-weight:600;letter-spacing:.03em;color:var(--ml-accent)}
 .meeting-paper h3 {font-size:1.28em;letter-spacing:-.02em;line-height:1.28;margin:5px 0 9px}
 .meeting-paper .meeting-content>p {font-size:1.055em;line-height:1.5;margin:0;white-space:pre-wrap}
-.meeting-paper .meeting-section>aside:not([hidden]) {background:var(--bg-bubble);border-left:3px solid var(--ml-accent);margin:10px 0;padding:10px 14px;border-radius:4px 10px 10px 4px}
+.meeting-paper .meeting-section>aside:not([hidden]) {background:var(--bg-bubble);border-left:3px solid var(--ml-accent);margin:10px 0;padding:10px 14px;border-radius:4px 10px 10px 4px;white-space:pre-wrap}
 .meeting-paper aside:not([hidden]) + .meeting-content {color:var(--text-2)}
 .meeting-layout {container-type:inline-size;margin-top:14px;min-width:0}
 .meeting-layout * {box-sizing:border-box;min-width:0}
