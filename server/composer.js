@@ -8,6 +8,7 @@ import { agySessions } from './agy-terminal.js';
 import { claudeSession } from './claude-terminal.js';
 import { codexSessions } from './codex-terminal.js';
 import { toTerminalInput } from './herdr.js';
+import { createTurnsByPlace } from './turns.js';
 
 /**
  * @typedef {{ ok: true, json: unknown, text: string } | { ok: false, error: string, missing: boolean }} HerdrReply — text:
@@ -108,7 +109,7 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
    * panel or the /rewind menu is open would be the panel's or the menu's. By session, and by pane as well: two sessions may
    * have one terminal between them, as a Codex thread and its side conversation do.
    */
-  const turns = createTurns();
+  const turns = createTurnsByPlace();
 
   /**
    * @param {string} sessionId
@@ -282,41 +283,5 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode }) 
      * @returns {Promise<RewindReply>}
      */
     rewind: (sessionId, request) => drive(sessionId, (session) => session.rewind(request)),
-  };
-}
-
-/** One turn at a time at each place, whatever a place is named by. */
-function createTurns() {
-  /** The latest turn taken at a place, until it is over. @type {Map<string, Promise<unknown>>} */
-  const latest = new Map();
-  /** How many turns were taken at a place. @type {Map<string, number>} */
-  const taken = new Map();
-  return {
-    /**
-     * The action, once the turns taken at the place before it are over.
-     * @template T
-     * @param {string} place
-     * @param {() => Promise<T>} action
-     * @returns {Promise<T>}
-     */
-    take(place, action) {
-      taken.set(place, (taken.get(place) ?? 0) + 1);
-      const done = (latest.get(place) ?? Promise.resolve()).then(action);
-      const over = done.catch(() => undefined);
-      latest.set(place, over);
-      void over.then(() => {
-        if (latest.get(place) === over) latest.delete(place);
-      });
-      return done;
-    },
-    /**
-     * @param {string} place
-     * @returns {() => boolean} — whether a turn has been under way at the place at any moment since
-     */
-    watch(place) {
-      const underWay = latest.has(place);
-      const before = taken.get(place) ?? 0;
-      return () => underWay || (taken.get(place) ?? 0) !== before;
-    },
   };
 }
