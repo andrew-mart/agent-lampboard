@@ -121,13 +121,15 @@ test('A tab closed leaves the bar, the page going on to the one beside it', asyn
 test('A tab herdr does not close stays open, the page saying so', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   page.viewer.answers('POST /api/herdr/closeTab', { ok: false, error: 'failed' });
-
   await page.press('tests');
   await page.press('Close this tab');
+  const looks = page.viewer.asked('GET /api/herdr').length;
+
   await page.press('Close');
 
   assert.match(page.texts('[role="alertdialog"]').join(), /herdr did not close the tab/);
   assert.deepEqual([page.tabs(), page.address()], [['tests', 'server', 'logs'], `#/${checkout.id}`]);
+  assert.equal(page.viewer.asked('GET /api/herdr').length, looks, 'nothing changed in herdr, and it was looked at again');
 });
 
 test('A tab dragged along the bar goes to the place it is let go at', async (t) => {
@@ -286,6 +288,7 @@ test('An agent quit from the page leaves its tab at the shell, and the page goes
   await page.press('Press again to exit');
 
   assert.deepEqual([page.address(), page.title(), page.tabs()], ['#/pane/w1:p1', 'shop · tests', ['tests', 'server', 'logs']]);
+  assert.deepEqual(page.viewer.asked('POST /api/herdr/exitSession').map(({ body }) => body), [{ session: checkout.id }]);
 });
 
 test('The folders worked in lately are offered for a new workspace, the one opened last first, those gone left out', async (t) => {
