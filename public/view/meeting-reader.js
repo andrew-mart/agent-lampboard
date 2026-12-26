@@ -220,7 +220,8 @@ export function meetingReader(session) {
       if (ws !== viewer || !following) return;
       if (event.code === 1000 || event.code === 4004) {
         disconnect();
-        if (event.code === 1000) showEnded();
+        // Notes on the page though there is no call: it ended while the line was down.
+        if (event.code === 1000 || sections.size || rows.size) showEnded();
         else status.textContent = 'No call yet. Start on the computer, then follow again.';
         return;
       }

@@ -91,14 +91,53 @@ test('The lines of a draft stay apart by the styles that go with a saved copy of
 /** What is said of what the reader shows. */
 const said = () => document.querySelector('.meeting-note')?.textContent;
 
-test('Who follows a meeting is told at its end to save the notes, and still is once the line is closed', (t) => {
+/** Follows a meeting over a line that is in the test's hands, a new one each time the reader connects. @param {import('node:test').TestContext} t */
+function follow(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const reader = open(t);
-  const line = new window.EventTarget();
-  Object.assign(window, { WebSocket: class { constructor() { return Object.assign(line, { close() {} }); } } });
+  let line = new window.EventTarget();
+  class Line extends window.EventTarget {
+    constructor() {
+      super();
+      line = this;
+    }
+    close() {}
+  }
+  Object.assign(window, { WebSocket: Line, setTimeout: globalThis.setTimeout });
   reader.follow();
-  line.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify({ kind: 'ended' }) }));
-  line.dispatchEvent(new window.CloseEvent('close', { code: 1000 }));
+  return {
+    tell: (/** @type {object} */ message) => line.dispatchEvent(new window.MessageEvent('message', { data: JSON.stringify(message) })),
+    close: (/** @type {number} */ code) => line.dispatchEvent(new window.CloseEvent('close', { code })),
+    reconnect: () => t.mock.timers.tick(2200),
+  };
+}
+
+test('Who follows a meeting is told at its end to save the notes, and still is once the line is closed', (t) => {
+  const { tell, close } = follow(t);
+  tell({ kind: 'ended' });
+  close(1000);
   assert.equal(said(), 'Ended · save before closing');
+});
+
+test('Who is back after the end of a meeting is told to save the notes still there, not to follow again', (t) => {
+  const line = { id: 1, speaker: 'user', text: 'Which limits?', final: true };
+  for (const notes of [
+    { sections: [limits], rows: [] },
+    { sections: [], rows: [line] },
+  ]) {
+    const { tell, close, reconnect } = follow(t);
+    tell({ kind: 'snapshot', documentMode: true, ...notes });
+    close(1006);
+    reconnect();
+    close(4004);
+    assert.equal(said(), 'Ended · save before closing');
+    t.mock.timers.reset();
+  }
+});
+
+test('Who follows a meeting before it has begun is told that there is no call yet', (t) => {
+  follow(t).close(4004);
+  assert.match(said() ?? '', /^No call yet/);
 });
 
 test('Saved meetings that could not be read are not said to be none', async (t) => {
