@@ -1,0 +1,141 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openPage } from '../test-support/page.js';
+import { answer, prompt } from '../test-support/memory-viewer.js';
+import { checkout, icons, questions } from '../test-support/sessions.js';
+
+test('A session chosen in the list shows what was said in it, under its title, at an address of its own', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  const before = page.texts('.main');
+
+  await page.open(icons);
+
+  assert.deepEqual(before, ['Pick a session on the left']);
+  assert.deepEqual([page.title(), page.address()], [icons.title, `#/${icons.id}`]);
+  assert.deepEqual(page.feed(), ['Draw the icons', 'Which size?']);
+  assert.deepEqual(page.texts('.session-item.selected .session-title'), [icons.title]);
+});
+
+test('The page opens on the session its address names, and Back returns to the one shown before', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${icons.id}` });
+  const opened = page.title();
+  await page.open(checkout);
+  const next = page.title();
+
+  await page.back();
+
+  assert.deepEqual([opened, next, page.title()], [icons.title, checkout.title, icons.title]);
+});
+
+test('Following the active session the page goes to the one written to last, at once and from then on, a reload between', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${icons.id}` });
+  await page.press('Options of the list');
+  await page.press('Follow the active session');
+  const titles = [page.title()];
+
+  await page.viewer.writes(icons, answer('Drawn.'));
+  titles.push(page.title());
+  await page.reload();
+  await page.viewer.writes(checkout, answer('Fixed.'));
+  titles.push(page.title());
+
+  assert.deepEqual(titles, [checkout.title, icons.title, checkout.title]);
+});
+
+test('A session gone to by following leaves the cursor out of its box: what is typed was meant for the one before', async (t) => {
+  const herdr = { shop: { tests: { session: checkout } }, site: { icons: { session: icons } } };
+  const page = await openPage(t, { sessions: [checkout, icons], herdr }, { at: `#/${checkout.id}` });
+  const opened = page.cursor();
+  await page.press('Every session, latest first');
+  await page.press('Options of the list');
+  await page.press('Follow the active session');
+  await page.press('Prompt for Claude');
+
+  await page.viewer.writes(icons, answer('Drawn.'));
+
+  assert.deepEqual([opened, page.title(), page.cursor()], ['Prompt for Claude', icons.title, undefined]);
+});
+
+test('A session left goes on out of sight: come back to, it shows at once with what was said meanwhile', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  await page.open(checkout);
+  await page.open(icons);
+  await page.viewer.writes(checkout, prompt('Then use a fake one'), answer('Done.'));
+  const whileAway = page.feed();
+  const feedsAsked = page.viewer.asked('POST /api/feeds/watch').length;
+
+  await page.open(checkout);
+
+  assert.deepEqual(whileAway, ['Draw the icons', 'Which size?']);
+  assert.deepEqual(page.feed(), ['Why is it flaky?', 'It waits for a real clock.', 'Then use a fake one', 'Done.']);
+  assert.equal(page.viewer.asked('POST /api/feeds/watch').length, feedsAsked, 'its feed was asked for anew');
+});
+
+test('A session come back to stands at the message its reader left it at', async (t) => {
+  const page = await openPage(t, { sessions: [questions, icons] }, { at: `#/${questions.id}` });
+  const opened = page.inSight();
+  await page.scrollTo('Question 3');
+
+  await page.open(icons);
+  await page.viewer.writes(questions, prompt('Question 9'));
+  await page.open(questions);
+
+  assert.deepEqual([opened, page.inSight()], [['Question 6', 'Question 7', 'Question 8'], ['Question 3', 'Question 4', 'Question 5']]);
+});
+
+test('A session read before can be read with the viewer out of reach, the page opened anew', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  await page.open(checkout);
+  await page.viewer.leaves();
+
+  await page.reload();
+  const read = [page.title(), page.feed(), page.texts('.offline-notice')];
+  await page.open(icons);
+
+  assert.deepEqual(read, [checkout.title, ['Why is it flaky?', 'It waits for a real clock.'], ['Offline · reading saved copies']]);
+  assert.match(page.texts('.loading').join(), /not saved to read offline/);
+});
+
+test('Sessions worked on lately can be read out of reach though never opened', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] });
+  await page.passes(30_000);
+  await page.viewer.writes(checkout, answer('Fixed.'));
+  await page.viewer.leaves();
+
+  await page.open(icons);
+
+  assert.deepEqual(page.feed(), ['Draw the icons', 'Which size?']);
+});
+
+test('A session rewound to a prompt has that prompt back in the box; Escape leaves it as it is', async (t) => {
+  const herdr = { shop: { tests: { session: checkout } } };
+  const page = await openPage(t, { sessions: [checkout], herdr }, { at: `#/${checkout.id}` });
+  page.viewer.answers('POST /api/rewind', { ok: true, prompt: 'Why is it flaky?' });
+
+  await page.press('Rewind to before this message');
+  await page.key('Escape');
+  const left = [page.texts('.rewind-dialog'), page.box().text];
+  await page.press('Rewind to before this message');
+  await page.press('Restore conversation');
+
+  assert.deepEqual(left, [[], '']);
+  assert.equal(page.box().text, 'Why is it flaky?');
+});
+
+test('Of a session left only the feed goes on: what stood around it is asked for no more', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons] }, { at: `#/${checkout.id}` });
+  await page.open(icons);
+  /** How often the page has asked for what stands around each of the two. */
+  const asked = () => [checkout, icons].map(({ id }) => {
+    const requests = ['GET /api/live', 'GET /api/tasks', 'GET /api/branch', 'GET /api/desk', 'GET /api/notes', 'GET /api/pins'];
+    return requests.flatMap(page.viewer.asked).filter(({ query }) => query.session === id).length;
+  });
+  const [left, shown] = asked();
+
+  await page.passes(120_000);
+  await page.isComeBackTo();
+
+  const [leftSince, shownSince] = asked();
+  assert.equal(leftSince, left);
+  assert.ok(Number(shownSince) > Number(shown), 'nothing asked for the session shown either');
+});
