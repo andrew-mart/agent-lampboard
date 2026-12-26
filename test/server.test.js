@@ -274,10 +274,14 @@ async function withServer(
     if (paneFolder !== undefined) return withPane({ folder: paneFolder }, { agent: 'codex', session: emptyThread });
     return resting === undefined ? webWorkspace : withPane({}, { status: 'done', session: resting });
   };
+  let looks = 0;
   /** @type {import('../server/app.js').ServerParts['herdrView']} */
   const herdrView = {
     workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
-    layout: async () => ({ herdr: true, workspaces: [workspaceShown()] }),
+    layout: async () => {
+      looks += 1;
+      return { herdr: true, workspaces: [workspaceShown()] };
+    },
     history: async () => ({ [sessionId]: closedPlace }),
     carryOut: async (name, parts) => {
       carriedOut.push([name, parts]);
@@ -377,7 +381,7 @@ async function withServer(
     server.close();
     state.close();
   });
-  return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, carriedOut, opened, shownInFileManager, deskLookups };
+  return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, carriedOut, opened, shownInFileManager, deskLookups, looksAtHerdr: () => looks };
 }
 
 /**
@@ -451,6 +455,21 @@ test('btw_Should_PassSideQuestionFromViewerPage_And_GiveAnswerBack', async (t) =
 
   assert.deepEqual({ status: response.status, body: JSON.parse(response.body) }, { status: 200, body: { ok: true, answer: 'In src/config.ts.' } });
   assert.deepEqual(calls, [['btw', sessionId, 'Where is the retry limit?']]);
+});
+
+// Claude may think over it for minutes, and what stands between gives up on a reply of which nothing comes
+test('The reply to a side question shows that it is coming until the answer is there', async (t) => {
+  /** @type {((reply: import('../server/composer.js').BtwReply) => void) | undefined} */
+  let answer;
+  const { port } = await withServer(t, { terminal: { btw: () => new Promise((resolve) => (answer = resolve)) } });
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const reply = post(port, '/api/btw', pageHeaders(port), JSON.stringify({ session: sessionId, question: 'Which limit?' }));
+  while (answer === undefined) await new Promise((resolve) => setTimeout(resolve, 5));
+
+  t.mock.timers.tick(30_000);
+  answer({ ok: true, answer: '60 a minute' });
+
+  assert.equal((await reply).body, '  {"ok":true,"answer":"60 a minute"}');
 });
 
 // The page asking again for its side question — its request lost — gets the answer of the one asked, not a question
@@ -901,6 +920,16 @@ test('feeds_Should_FollowSessionsOverOneStream_EachMarked_UntilLetGo', async (t)
   );
 });
 
+test('A feed asked for wrongly is refused, whatever of it is wrong', async (t) => {
+  const { port } = await withServer(t);
+  /** @param {object} asked */
+  const watch = async (asked) => (await post(port, '/api/feeds/watch', pageHeaders(port), JSON.stringify({ page: 'p1', feed: 'a', session: sessionId, ...asked }))).status;
+  const wrong = [{ page: 'p 1' }, { feed: '' }, { session: 'none' }, { agent: '../x' }, { agent: null }, { tail: 0 }, { tail: '5' }, { from: '' }, { from: 'x'.repeat(401) }];
+
+  // this page has no stream open, which is told to one that asks rightly
+  assert.deepEqual([await Promise.all(wrong.map(watch)), await watch({ agent: 'a1', tail: 5, from: 'x' })], [wrong.map(() => 400), 404]);
+});
+
 test('feeds identify the session snapshot that pages can request after a change', async (t) => {
   const { base, file } = await withServer(t);
   const first = await (await fetch(base + '/api/sessions?since=')).json();
@@ -937,6 +966,22 @@ test('feeds_Should_TellEveryPageWhatChanged_AnAnswerSeenElsewhere', async (t) =>
   await post(port, '/api/seen', pageHeaders(port), JSON.stringify({ pane: 'w1:p1', count: 3 }));
 
   assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: ['seen'] } });
+});
+
+test('What every page shows is looked at while a page is open, and left alone otherwise', async (t) => {
+  const { base, looksAtHerdr } = await withServer(t);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const alone = looksAtHerdr();
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+
+  await fetch(`${base}/api/feeds?page=p1`, { signal: controller.signal });
+
+  assert.equal(alone, 0);
+  for (let tries = 0; looksAtHerdr() < 2; tries++) {
+    assert.ok(tries < 200, 'herdr is not looked at');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 });
 
 // Firefox tells its page that a stream is open once the first byte of it is there: a feed waited for the first ping
@@ -1075,6 +1120,16 @@ test('server_Should_RejectRequestForForeignHost', async (t) => {
   });
 
   assert.equal(status, 403);
+});
+
+// The thread runs in no pane, which is told only to who may ask
+test('A socket is refused at a host that is not the viewer\'s, though it says that it comes from its page', async (t) => {
+  const { base, port } = await withServer(t);
+  const asked = { Origin: base, Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==' };
+  /** @param {string} host @returns {Promise<number | undefined>} */
+  const statusAt = (host) => new Promise((done) => http.get(`${base}/api/voice?session=${emptyThread}`, { headers: { ...asked, Host: host } }, (reply) => done(reply.resume().statusCode)));
+
+  assert.deepEqual([await statusAt(`127.0.0.1:${port}`), await statusAt('evil.example:80')], [404, 403]);
 });
 
 // Behind a tunnel (Cloudflare Tunnel, say) the page is opened at a public address: its requests carry that Host and Origin
@@ -1330,6 +1385,20 @@ test('notes_Should_BeSharedBySessionsOfOneFolder_AndRefuseChangeOfUnknownShape',
   assert.deepEqual({ added: [added.status, added.body], listed, refused: refused.status }, { added: [200, JSON.stringify([note])], listed: [JSON.stringify([note]), '[]'], refused: 400 });
 });
 
+test('What goes on a desk is refused for a session that no folder is known of', async (t) => {
+  const { port } = await withServer(t);
+  const nowhere = 'aaaaaaaa-0000-4000-8000-000000000000';
+  /** @param {string} address @param {object} told */
+  const tell = (address, told) => post(port, address, pageHeaders(port), JSON.stringify({ session: nowhere, ...told }));
+
+  const refused = [
+    await tell('/api/notes', { change: { action: 'add', note } }),
+    await tell('/api/pins', { scope: 'folder', change: { action: 'add', pin: { path: fileURLToPath(import.meta.url), at } } }),
+  ];
+
+  assert.deepEqual(refused, [0, 1].map(() => ({ status: 404, body: 'No folder known for the session to keep its desk in' })));
+});
+
 /** The page's changes of what the viewer keeps, by where they are told: one made, one that takes it back, and what is kept after. */
 const thisFile = fileURLToPath(import.meta.url);
 /** @type {[address: string, made: Record<string, unknown>, takenBack: Record<string, unknown>, after: unknown][]} */
@@ -1367,6 +1436,20 @@ test('A change refused and told again under its id is looked at anew', async (t)
   const pinned = await pin();
 
   assert.deepEqual([refused.status, pinned.status, JSON.parse(pinned.body).session.length], [404, 200, 1]);
+});
+
+// Two tabs tell the same change, which one of them had kept waiting: the second one waits for what becomes of the first
+test('A change that is refused is refused as well to who tells it meanwhile', async (t) => {
+  const pc = await viewerOnPc(t, (_, response) => {
+    const gone = JSON.stringify({ ok: false, error: 'not-found' });
+    setTimeout(() => response.writeHead(200, { 'content-type': 'application/json' }).end(gone), 100);
+  });
+  const { port } = await withServer(t, { computers: [pc.computer] });
+  const pin = () => post(port, '/api/pins', { ...pageHeaders(port), 'x-viewer-change': 'c1' }, JSON.stringify({ session: sessionId, scope: 'session', change: { action: 'add', pin: { path: 'Q:/gone.md', at: note.at } } }));
+
+  const replies = await Promise.all([pin(), pin()]);
+
+  assert.deepEqual(replies.map(({ status }) => status), [404, 404]);
 });
 
 // The page tells its reader why a change was not kept, in the viewer's words, and goes on over the same connection
@@ -1444,6 +1527,19 @@ test('desk_Should_TellSessionsDesk_TakeUpOneMadeOrChosen_AndMoveItOrANote', asyn
     },
   );
   assert.equal(onNext.ok, true);
+});
+
+test('A desk is not put into a folder that is not there, nor where another has its name', async (t) => {
+  const { port, work } = await withServer(t);
+  const act = async (/** @type {Record<string, unknown>} */ told) => {
+    const { status, body } = await post(port, '/api/desk', pageHeaders(port), JSON.stringify({ session: sessionId, ...told }));
+    return [status, JSON.parse(body).error];
+  };
+  await act({ action: 'create', name: 'Release' });
+  await mkdir(join(work, 'y', '.desks'));
+  await writeFile(join(work, 'y', '.desks', 'Release.json'), '{}');
+
+  assert.deepEqual([await act({ action: 'move', folder: join(work, 'z') }), await act({ action: 'move', folder: join(work, 'y') })], [[404, 'not-found'], [409, 'exists']]);
 });
 
 /** The start of a PNG file: the bytes do not have to form a whole picture, only to come back unchanged. */
@@ -1698,6 +1794,18 @@ test('send_Should_SaveAttachedImageAndSendItsPathAfterText', async (t) => {
   const served = await fetch(`${base}/api/upload/${basename(path)}`);
   assert.equal(served.headers.get('content-type'), 'image/png');
   assert.deepEqual(Buffer.from(await served.arrayBuffer()), pngBytes);
+});
+
+test('A picture that came with a prompt is kept only if the terminal took the prompt', async (t) => {
+  const { port, root } = await withServer(t, { refused: (prompt) => prompt.startsWith('Look') });
+  const picture = { mediaType: 'image/png', data: pngBytes.toString('base64') };
+  /** @param {string} text */
+  const kept = async (text) => {
+    await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text, images: [picture] }));
+    return (await readdir(join(root, 'uploads'))).length;
+  };
+
+  assert.deepEqual([await kept('Look at the legend'), await kept('Mend the legend')], [0, 1]);
 });
 
 test('send_Should_RefuseImagesItCannotSafelyShowAndSaveNothing', async (t) => {
@@ -1969,6 +2077,34 @@ test('stream_Should_ShowOnlyActiveBranchOfRewoundConversation', async (t) => {
   const next = await openStream(base, t);
 
   assert.deepEqual(uuids(await next()), ['u1', 'a1', 'p3']);
+});
+
+// The README tells of this address, for whoever follows one session alone
+test('A stream asked for with the token of a copy goes on from it', async (t) => {
+  const { file, base } = await withServer(t);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const { body } = await fetch(`${base}/api/stream?session=${sessionId}`, { signal: controller.signal });
+  assert.ok(body);
+  const copied = sseEvents(body, 'read');
+  const [entries, cursor] = [await copied(), await copied()];
+  await appendFile(file, promptLine('u2', 'Second question'));
+
+  const next = await openStream(base, t, `&from=${encodeURIComponent(cursor.data.token)}`);
+
+  assert.deepEqual([uuids(entries), uuids(await next())], [['u1'], ['u2']]);
+});
+
+// Its status line tells of the session. A subagent may be at another model
+test("The feed of a subagent does not tell its session's model", async (t) => {
+  const { file, base } = await withServer(t, { sessionStatus: { at: 1000, model: 'claude-opus-5-5' } });
+  const folder = join(file.replace(/[.]jsonl$/, ''), 'subagents');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'agent-a1.jsonl'), promptLine('s1', 'Look for the limit'));
+
+  const [ofSession, ofSubagent] = [await openStream(base, t), await openStream(base, t, '&agent=a1')];
+
+  assert.deepEqual([(await ofSession()).event, (await ofSubagent()).event], ['session-status', 'entries']);
 });
 
 // A session started just now has no transcript until its first message: it is ready, with nothing in it — waiting for

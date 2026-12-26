@@ -173,6 +173,15 @@ test("The usage of an account is told as the agent's status line had it, or its 
   assert.deepEqual([(await ask('/api/usage')).fiveHour?.percent, (await ask('/api/usage/codex')).fiveHour?.percent], [17, 39]);
 });
 
+test('The model of a session is told as its status line had it, ahead of what the agent keeps', async (t) => {
+  const home = await newHome();
+  await keptByAgy(home, 102, `Created conversation ${apples.id}`, 'I1109 09:00:01.000000 1 model.go:1] Propagating selected model override to backend: label="Gemini 4 (High)"');
+  await putLines(home, `kept/session-status/${apples.id}.json`, { at: 1000, model: 'Gemini 4 Neon', effort: 'low' });
+  const { feed } = pageOf(await startViewerIn(t, home, { herdr: { run: simulatedHerdr().run, isQuick: true }, computer }));
+
+  assert.match(await feed(apples.id, /event: (?:ready|missing)/), /"model":"Gemini 4 Neon","effort":"low"/);
+});
+
 test('The model of a Codex session is the one its terminal shows now', async (t) => {
   const home = await newHome();
   const herdr = simulatedHerdr();
