@@ -6,6 +6,7 @@
 // the question it answers.
 import { createHash } from 'node:crypto';
 import { briefLooks, settleOn, showsEndOf } from './agent-terminal.js';
+import { isWhereMeant } from './dialog-steps.js';
 
 /**
  * @typedef {import('./agent-terminal.js').AgentTerminal} AgentTerminal
@@ -87,24 +88,42 @@ function stepsOf({ options, effort, ways }, pressed) {
 }
 
 /**
- * The keys and words of an answer, one after another, each while the terminal shows what the ones before it lead to.
+ * The keys and words of an answer, one after another, each only once the terminal shows what the one before it was to lead to.
  * @param {AgentTerminal} terminal
  * @param {Typing} typing
- * @param {(now: TerminalDialog | undefined, typed: Steps) => boolean} [follows] - whether what is asked now follows from the steps
- *   typed so far; unless told, it is the same question
  * @returns {Promise<DialogReply>}
  */
-export async function typeAnswer(terminal, { asked, steps, words }, follows = (now) => asksStill(now, asked)) {
-  for (const [at, step] of steps.entries()) {
-    const typed = steps.slice(0, at);
-    /** @param {string} screen */
-    const goesOn = (screen) => follows(terminal.box.dialogOf(screen), typed) || (typed.at(-1) === 'words' && holdsWords(terminal, screen, words));
-    if (at > 0 && (await settleOn(terminal, goesOn, briefLooks)) === undefined) return { ok: false, error: 'no-dialog' };
-    const taken = step === 'words' ? await terminal.text(words) : await terminal.keys(step);
+export async function typeAnswer(terminal, typing) {
+  let shown = typing.asked;
+  for (const [at, step] of typing.steps.entries()) {
+    const key = typing.steps[at - 1];
+    const now = key === undefined ? shown : await shownAfter(terminal, typing, { before: shown, key, next: step });
+    if (now === undefined) return { ok: false, error: 'no-dialog' };
+    const taken = step === 'words' ? await terminal.text(typing.words) : await terminal.keys(step);
     if (!taken) return { ok: false, error: 'send-failed' };
     await terminal.wait(answerStepMs);
+    shown = now;
   }
   return { ok: true };
+}
+
+/**
+ * What the terminal asks after a key, once that is the same still and its cursor is where the next one is meant to be pressed.
+ * @param {AgentTerminal} terminal
+ * @param {Typing} typing
+ * @param {{ before: TerminalDialog, key: Steps[number], next: Steps[number] }} step — before: what it showed as the key was pressed
+ * @returns {Promise<TerminalDialog | undefined>} — none: the next key would answer something else
+ */
+async function shownAfter(terminal, { asked, words }, { before, key, next }) {
+  /** @param {string} screen */
+  const isReady = (screen) => {
+    const now = terminal.box.dialogOf(screen);
+    if (now !== undefined && asksStill(now, asked) && isWhereMeant(now, { asked, before, key, next })) return true;
+    return key === 'words' && holdsWords(terminal, screen, words);
+  };
+  const screen = await settleOn(terminal, isReady, briefLooks);
+  // with one's own words alone in view the question is what it was
+  return screen === undefined ? undefined : terminal.box.dialogOf(screen) ?? before;
 }
 
 /**
@@ -122,10 +141,10 @@ function holdsWords(terminal, screen, words) {
  * Whether what the agent asks now is what was asked: all it said over the answers it says still. Of one of several questions the
  * last line alone: their tabs over it are ticked as they are answered, and a long one loses its first line in a low terminal. The
  * answers change with the keys: the cursor goes along them, one is ticked, own words take a choice's place.
- * @param {TerminalDialog | undefined} now
+ * @param {TerminalDialog} now
  * @param {TerminalDialog} asked
  */
 function asksStill(now, { lines, isOneOfSeveral }) {
   const stays = isOneOfSeveral ? lines.slice(-1) : lines;
-  return now !== undefined && stays.every((line) => now.lines.includes(line));
+  return stays.every((line) => now.lines.includes(line));
 }

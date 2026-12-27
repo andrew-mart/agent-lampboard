@@ -19,6 +19,7 @@
  * @property {readonly string[]} lines
  * @property {boolean} [isOneOfSeveral] - one of several questions: over it, among its lines, stand their tabs, or how many are left
  * @property {readonly TerminalOption[]} options
+ * @property {readonly ScreenOption[]} [rows] - all that the arrows go along, where the options are only some of it
  * @property {{ levels: readonly TerminalLevel[], about?: string | undefined } | undefined} [effort]
  * @property {readonly TerminalWay[]} ways
  * @property {boolean} [sessionOnly]
@@ -42,6 +43,15 @@ export function labelAndDetail(row) {
   const [label = '', ...notes] = row.split(/\s{2,}/);
   return { label, detail: notes.length === 0 ? undefined : notes.join(' ') };
 }
+
+/** A row that the terminal has no room for: the arrows go over it all the same. @type {ScreenOption} */
+const outOfView = { label: '', current: false };
+
+/** So many rows out of view. @param {number} count */
+export const rowsOutOfView = (count) => Array.from({ length: count }, () => outOfView);
+
+/** The rows of a numbered list from its first on: the number of the first in view tells how many are over it. @param {readonly ScreenOption[]} rows */
+export const fromFirstRow = (rows) => [...rowsOutOfView(Number(rows[0]?.number ?? 1) - 1), ...rows];
 
 /** The digit of a numbered answer; the tenth and those after it have none. @param {ScreenOption} option */
 export const digitOf = (option) => digits.find((digit) => digit === option.number);
@@ -116,3 +126,47 @@ export const toPrevious = (steps) => ({ label: '← Previous', leaves: false, st
 export const toNext = (steps) => ({ label: 'Next →', leaves: false, steps });
 /** The questions beside one of several. @type {readonly TerminalWay[]} */
 export const besideQuestions = [toPrevious(['left']), toNext(['right'])];
+
+/** Where the cursor is: the row, and the effort set; -1 for none. @typedef {{ row: number, level: number }} Place */
+
+/** @param {TerminalDialog} dialog */
+const rowsOf = ({ rows, options }) => rows ?? options;
+
+/** @param {TerminalDialog} dialog @returns {Place} */
+const cursorOf = (dialog) => ({
+  row: rowsOf(dialog).findIndex((row) => row.current),
+  level: dialog.effort?.levels.findIndex((level) => level.current) ?? -1,
+});
+
+/** How far each arrow goes. @type {ReadonlyMap<string, number>} */
+const moves = new Map([['up', -1], ['down', 1], ['left', -1], ['right', 1]]);
+
+/**
+ * Where a key takes the cursor, unless it picks what is there: ← and → go along the levels of effort where there are any.
+ * @param {TerminalDialog} dialog
+ * @param {Steps[number]} key
+ * @returns {Place}
+ */
+function takenTo(dialog, key) {
+  const { row, level } = cursorOf(dialog);
+  const by = moves.get(key) ?? 0;
+  const isAlongLevels = dialog.effort !== undefined && (key === 'left' || key === 'right');
+  return isAlongLevels ? { row, level: level + by } : { row: row + by, level };
+}
+
+/**
+ * Whether a key has taken the cursor where the next one is meant to be pressed: a terminal may lose an arrow, or count one that it
+ * shows nothing of, and the next would pick what nobody chose. One's own words go only where the cursor is on a line for them.
+ * @param {TerminalDialog} now
+ * @param {{ asked: TerminalDialog, before: TerminalDialog, key: Steps[number], next: Steps[number] }} step — asked: what the answer is
+ *   to; before: what the terminal showed right before the key
+ */
+export function isWhereMeant(now, { asked, before, key, next }) {
+  if (next === 'words') return now.options.find((option) => option.current)?.steps[0] === 'words';
+  const { row, level } = takenTo(before, key);
+  const cursor = cursorOf(now);
+  if (cursor.row !== row || cursor.level !== level) return false;
+  const meant = rowsOf(asked)[row];
+  // words typed on a line are its name from then on; and what a row out of view is called was not seen
+  return key === 'words' || meant === outOfView || meant?.label === rowsOf(now)[row]?.label;
+}

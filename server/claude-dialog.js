@@ -6,8 +6,8 @@
 // drawn their own way: the /model picker; lists with no digits — /mcp's servers, a server's tools, /cd's question
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js). Each answer comes with the keys Claude Code takes for it.
-import { endsInDialogKeys, isBoxCutAbove, showsTranscript, shownInBox } from './claude-screen.js';
-import { besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, labelAndDetail, onRow, toNext, toPrevious } from './dialog-steps.js';
+import { endsInDialogKeys, isBoxCutAbove, rowsInView, showsTranscript, shownInBox } from './claude-screen.js';
+import { besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, fromFirstRow, goingBack, labelAndDetail, onRow, rowsOutOfView, toNext, toPrevious } from './dialog-steps.js';
 import { rewindDialog } from './rewind.js';
 
 /**
@@ -85,7 +85,7 @@ function numberedDialog(screen) {
   const { options, ways } = answers.some((answer) => answer.checked !== undefined)
     ? tickedAnswers(rows, { line, isOneOfSeveral })
     : pickedAnswers(rows, { line, isOneOfSeveral, takesDigits: !isBesidePreviews && said[0] !== 'Switch model?' });
-  return { lines: said, isOneOfSeveral, options, ways: [...ways, wayOut(withNext(lines, footer))] };
+  return { lines: said, isOneOfSeveral, options, rows: fromFirstRow(rows), ways: [...ways, wayOut(withNext(lines, footer))] };
 }
 
 /**
@@ -243,6 +243,7 @@ function modelDialog(screen) {
   return {
     lines: ['Select model', 'Applies to this session only.'],
     options: byArrows(models, { pick: () => [thisSession] }),
+    rows: fromFirstRow(models),
     effort: effortIn(body),
     ways: [...(isCut ? alongModels : []), { ...cancelling, label: 'Cancel' }],
     sessionOnly: true,
@@ -270,14 +271,14 @@ function cursorList(screen) {
   const lines = screen.split('\n');
   const footer = lines.findLastIndex((_, at) => listFooter.test(withNext(lines, at)));
   const top = lines.findLastIndex((line, at) => at < footer && rule.test(line));
-  const body = lines.slice(top + 1, footer);
+  const { inView: body, above } = rowsInView(lines.slice(top + 1, footer));
   const chosen = chosenRow(body, withNext(lines, footer));
   if (footer < 0 || top < 0 || chosen === undefined || body.some(hasBox)) return undefined;
   const rows = body.filter((line) => isRowBeside(chosen, line));
   const options = rows.map((line) => ({ ...labelAndDetail(line.replace('❯', ' ').trim()), current: line === chosen }));
   const start = cursorRow.exec(chosen)?.[0].length ?? 0;
   const said = body.slice(0, body.indexOf(rows[0] ?? chosen)).filter((line) => line.trim() !== '' && indentOf(line) < start);
-  return { lines: said.map((line) => line.trim()), options: byArrows(options), ways: [wayOut(withNext(lines, footer))] };
+  return { lines: said.map((line) => line.trim()), options: byArrows(options), rows: [...rowsOutOfView(above), ...options], ways: [wayOut(withNext(lines, footer))] };
 }
 
 /**

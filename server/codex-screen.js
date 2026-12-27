@@ -4,7 +4,7 @@
 // the blank line over the footer. A
 // picker — an update offer, a choice of model — marks its chosen option with › as well, numbered: no box then, unless
 // Codex's footer is under it — a numbered list typed into the box.
-import { besideQuestions, byArrows, cancelling, toNext, toPrevious } from './dialog-steps.js';
+import { besideQuestions, byArrows, cancelling, fromFirstRow, toNext, toPrevious } from './dialog-steps.js';
 
 /**
  * @typedef {import('./dialog-steps.js').ScreenOption} ScreenOption
@@ -179,9 +179,10 @@ export function codexDialog(screen) {
   if (list === undefined) return undefined;
   const said = saidOver(lines, list.first);
   const options = byArrows(list.options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) });
-  if (beside !== undefined) return { lines: said, options, ways: waysFromAsync(beside) };
+  const rows = fromFirstRow(list.options);
+  if (beside !== undefined) return { lines: said, options, rows, ways: waysFromAsync(beside) };
   const isOneOfSeveral = lines.slice(list.last + 1).some((line) => betweenQuestions.test(line));
-  return { lines: said, isOneOfSeveral, options, ways: [...(isOneOfSeveral ? besideQuestions : []), cancelling] };
+  return { lines: said, isOneOfSeveral, options, rows, ways: [...(isOneOfSeveral ? besideQuestions : []), cancelling] };
 }
 
 /** What a question can be answered with, and the lines it stands on. @typedef {{ options: ScreenOption[], first: number, last: number }} OptionList */

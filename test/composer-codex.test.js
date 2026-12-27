@@ -18,8 +18,8 @@ const subagentBanner = ['■ This sub-agent is controlled by its parent. Direct 
 /**
  * A fake herdr whose pane shows Codex's screen: its box empty until text is typed, then with the text, until Enter or
  * Tab takes it — or a picker in its place. Records the calls that change something.
- * @param {{ initial?: string, picker?: string, stuck?: 'subagent' | 'silently' | 'newline' | 'burst' | 'pasting', blank?: number, long?: 'pasted' | 'pasted, erased by letters' | 'scrolled' }} [options] - picker:
- *   what the screen shows instead of the box; stuck: Codex takes nothing typed — a sub-agent's thread shows, saying so
+ * @param {{ initial?: string, picker?: string | ((sent: number) => string), stuck?: 'subagent' | 'silently' | 'newline' | 'burst' | 'pasting', blank?: number, long?: 'pasted' | 'pasted, erased by letters' | 'scrolled' }} [options] - picker:
+ *   what the screen shows instead of the box, once so many things were sent; stuck: Codex takes nothing typed — a sub-agent's thread shows, saying so
  *   once something was typed, or it says nothing; blank: how many reads find the screen blank first, Codex drawing it
  *   anew; long: how a long text shows in the box — as a paste's mark, taken out whole by one backspace, or a letter of it by
  *   each, or its end only, the box scrolled, ↑ at the edge of the first line in view
@@ -50,7 +50,8 @@ function fakeHerdr({ initial, picker, stuck, blank = 0, long } = {}) {
       setTimeout(() => { bursting = false; }, 120);
     }
     if (command === 'read' && stuck === 'newline') return { ok: true, json: undefined, text: ['─────────', '› ' + shown, '─────────', ...footer].join('\n') };
-    if (command === 'read') return { ok: true, json: undefined, text: picker ?? [...(refused && stuck === 'subagent' ? subagentBanner : []), codexScreen(shown)].join('\n') };
+    const asked = typeof picker === 'function' ? picker(changes.length) : picker;
+    if (command === 'read') return { ok: true, json: undefined, text: asked ?? [...(refused && stuck === 'subagent' ? subagentBanner : []), codexScreen(shown)].join('\n') };
     const typed = long?.startsWith('pasted') === true && argument !== undefined && argument.length > 1000 ? `[Pasted Content ${argument.length} chars]` : argument;
     if ((command === 'send-text' || command === 'paste-text') && typed !== undefined) {
       bursting = stuck === 'pasting' || (command === 'send-text' && typed.includes('\n'));
@@ -149,7 +150,8 @@ test('send_Should_NotTypeIntoCodex_WhileItAsksSomethingInItsTerminal', async () 
 // What Codex asks shows on the page with its options, and is answered from there — the keys go to its terminal; with
 // its box back on the screen, nothing is asked and nothing is answered
 test('liveState_And_answer_Should_ShowWhatCodexAsks_AndAnswerItFromThePage', async () => {
-  const asking = fakeHerdr({ picker: ['  Trust this folder?', '', '› 1. Trust and continue', '  2. Quit', '', '  enter continue · esc quit'].join('\n') });
+  const answers = [['› 1. Trust and continue', '  2. Quit'], ['  1. Trust and continue', '› 2. Quit']];
+  const asking = fakeHerdr({ picker: (sent) => ['  Trust this folder?', '', ...(answers[sent] ?? []), '', '  enter continue · esc quit'].join('\n') });
   const typing = fakeHerdr();
 
   const live = await composerOf(atRest, asking).liveState(thread);
@@ -525,7 +527,17 @@ test('liveState_Should_OpenCodexsQueuedQuestionWithShiftLeft_ForThePageToAnswer'
   /** @type {string[]} */
   const changes = [];
   const waiting = ['• Waiting for background terminal (32m 38s • esc to interrupt)', '', '• Queued follow-up inputs', '  ? 1 question', '  shift+← to answer', '', '› Ask Codex to do anything', ...footer].join('\n');
-  const question = ['• Waiting for background terminal (32m 38s • esc to interrupt)', '', '👉 Оставить исходные файлы на ПК?                                   1 of 1', '', '› 1. Оставить исходники на ПК', '  2. Удалить после проверки переноса', '  3. Other', '', 'option 1/3 · enter submit · esc skip · shift+→ main prompt'].join('\n');
+  const answers = ['Оставить исходники на ПК', 'Удалить после проверки переноса', 'Other'];
+  /** @param {number} cursor */
+  const question = (cursor) => [
+    '• Waiting for background terminal (32m 38s • esc to interrupt)',
+    '',
+    '👉 Оставить исходные файлы на ПК?                                   1 of 1',
+    '',
+    ...answers.map((answer, at) => `${at === cursor ? '›' : ' '} ${at + 1}. ${answer}`),
+    '',
+    'option 1/3 · enter submit · esc skip · shift+→ main prompt',
+  ].join('\n');
   const herdr = {
     changes,
     /** @param {readonly string[]} args @returns {Promise<import('../server/composer.js').HerdrReply>} */
@@ -533,7 +545,7 @@ test('liveState_Should_OpenCodexsQueuedQuestionWithShiftLeft_ForThePageToAnswer'
       const [, command, pane] = args;
       const keys = args.slice(3);
       if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'codex', pane_id: 'w4:p1' }] } }, text: '' };
-      if (command === 'read') return { ok: true, json: undefined, text: opened ? question : waiting };
+      if (command === 'read') return { ok: true, json: undefined, text: opened ? question(changes.length - 1) : waiting };
       if (keys.includes('shift+left')) opened = true;
       changes.push(`${command} ${pane} ${keys.join(' ')}`);
       return { ok: true, json: { result: { type: 'ok' } }, text: '' };

@@ -289,6 +289,17 @@ test('Claude Code: one’s own words are not given to the question asked since',
   assert.deepEqual([await answering('Type something', 'Purple')(composer), terminal.sent], [{ ok: false, error: 'no-dialog' }, ['2']]);
 });
 
+// A list may change as the cursor goes along it — a server comes up in Claude Code's /mcp: what is picked is what was pressed, not
+// what stands in its place by then
+test('Nothing is picked in the place of an answer that the list has moved on', async () => {
+  const servers = (/** @type {readonly string[]} */ names, /** @type {number} */ cursor) => ['▔▔▔▔▔▔▔▔', '  MCP servers', '', ...names.map((name, at) => `  ${at === cursor ? '❯' : ' '} ✔ ${name}`), '', '  ↑/↓ to navigate · enter to view · esc to close'];
+  const [before, after] = [['weather', 'tickets', 'browser'], ['weather', 'tickets', 'calendar', 'browser']];
+  const terminal = simulatedClaude({ shows: 'question' });
+  const composer = claudeIs('busy')(showing(terminal, ({ sent }) => servers(sent === 0 ? before : after, sent)));
+
+  assert.deepEqual([await answering('✔ browser')(composer), terminal.sent], [{ ok: false, error: 'no-dialog' }, ['down', 'down']]);
+});
+
 // Over one of several questions stand their tabs, ticked as they are answered, or how many are left; a long one of agy's loses its
 // first line in a low terminal, once the line for one's own words opens under it: it is the same question still
 test('An answer goes on though what stands over its question changes', async () => {

@@ -232,6 +232,33 @@ const manyClaudeModels = (sent) => {
   ];
 };
 
+/**
+ * Claude Code's /rewind with more messages than it has room for: the one under the cursor and the one over it, and how many there are
+ * more over and under those.
+ * @param {readonly string[]} sent
+ */
+const manyMessages = (sent) => {
+  const messages = ['Water the tomatoes', 'Water the beans', 'Water the peas', 'Water the leeks', '(current)'];
+  const cursor = 2 + moved(sent, 'down', 'up');
+  return [
+    edge,
+    '  Rewind',
+    '',
+    '  Restore the code and/or conversation to the point before…',
+    '',
+    ...(cursor > 1 ? [`    ↑ ${cursor - 1} more`] : []),
+    `    ${messages[cursor - 1]}`,
+    '    No code changes',
+    '',
+    `  ❯ ${messages[cursor]}`,
+    '    No code changes',
+    '',
+    `    ↓ ${messages.length - cursor - 1} more`,
+    '',
+    '  ↑/↓ to navigate · enter to continue · esc to cancel',
+  ];
+};
+
 const beds = ['Tomatoes', 'Beans', 'Peas', 'Carrots', 'Onions', 'Beets', 'Leeks', 'Chard', 'Kale', 'Basil'];
 
 const agyRule = ['      Antigravity CLI 1.5.8', '', rule];
@@ -660,6 +687,26 @@ const questions = [
     ],
     keys: { '✔ weather': 'up enter', '✘ tickets': 'enter', '✔ browser': 'down enter', 'Cancel (Esc)': 'esc' },
   },
+  // what tells of rows out of view is no answer
+  {
+    what: 'Claude Code: more servers of /mcp than it has room for',
+    agent: 'claude',
+    screen: [
+      edge,
+      '  MCP servers',
+      '  7 servers',
+      '',
+      '    ↑ 2 more',
+      '    ✘ calendar',
+      '  ❯ ✘ tickets',
+      '    ✘ browser',
+      '    ↓ 2 more',
+      '  Learn more: https://code.claude.com/docs/en/mcp',
+      '',
+      '  ↑/↓ to navigate · enter to view · esc to close',
+    ],
+    keys: { '✘ calendar': 'up enter', '✘ tickets': 'enter', '✘ browser': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
   // the theme in use has a mark before its name, the others a gap
   {
     what: 'Claude Code: /theme, the cursor beside the theme in use',
@@ -796,6 +843,12 @@ const questions = [
       '  Enter to continue · Esc to cancel',
     ],
     keys: { 'Add a price filter': 'up enter', 'Run the tests': 'enter', '(current)': 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: more messages of /rewind than it has room for',
+    agent: 'claude',
+    screen: manyMessages,
+    keys: { 'Water the beans': 'up enter', 'Water the peas': 'enter', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: a message of /rewind',
@@ -1161,3 +1214,13 @@ for (const question of questions) {
     assert.deepEqual(await keysOfEachButton(question.agent, goneAlong(question)), Object.entries(question.keys).map(([button, keys]) => `${button}: ${keys}`));
   });
 }
+
+// A terminal may lose an arrow, or count one that it shows nothing of: Claude Code counts those past the last row of what to do with a
+// plan. The key that picks would give another answer then
+test('No answer is picked where the cursor is not seen to come to it', async () => {
+  /** What comes of keys that go somewhere first; own words go to the line under the cursor at once. @param {string} keys */
+  const stopped = (keys) => (keys.includes(' ') && !keys.startsWith('"') ? `no-dialog after ${keys.split(' ')[0]}` : keys);
+  const seen = await Promise.all(questions.map(async (question) => [question.what, ...(await keysOfEachButton(question.agent, () => goneAlong(question)([])))]));
+
+  assert.deepEqual(seen, questions.map(({ what, keys }) => [what, ...Object.entries(keys).map(([button, all]) => `${button}: ${stopped(all)}`)]));
+});

@@ -4,8 +4,8 @@
 // nothing is restored.
 import { settleOn, squash, stepMs } from './agent-terminal.js';
 import { countedEntries, latestPrompt, promptText } from './branch.js';
-import { inputBox } from './claude-screen.js';
-import { byArrows, byDigits, cancelling, goingBack } from './dialog-steps.js';
+import { inputBox, rowsInView } from './claude-screen.js';
+import { byArrows, byDigits, cancelling, goingBack, rowsOutOfView } from './dialog-steps.js';
 import { boxHolds, enterCommand } from './prompt-box.js';
 
 /**
@@ -209,13 +209,15 @@ function messagesDialog(panel) {
   const head = panel.findIndex((line) => line.includes(listMarker));
   const keys = panel.findLastIndex((line) => listKeys.test(line));
   if (head === -1 || keys < head) return undefined;
-  const [said = [], ...messages] = blocksOf(panel.slice(head, keys));
+  const { inView, above } = rowsInView(panel.slice(head, keys));
+  const [said = [], ...messages] = blocksOf(inView);
   const options = messages.map(([first = '', ...under]) => {
     const words = first.trim();
     const detail = under.length === 0 ? undefined : under.map((line) => line.trim()).join(' ');
     return { label: words.replace(/^❯\s+/, ''), detail, current: words.startsWith('❯') };
   });
-  return options.length === 0 ? undefined : { lines: ['Rewind', said.map((line) => line.trim()).join(' ')], options: byArrows(options), ways: [cancelling] };
+  if (options.length === 0) return undefined;
+  return { lines: ['Rewind', said.map((line) => line.trim()).join(' ')], options: byArrows(options), rows: [...rowsOutOfView(above), ...options], ways: [cancelling] };
 }
 
 /**
