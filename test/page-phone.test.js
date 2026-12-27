@@ -265,6 +265,41 @@ for (const { which, chosen, asked } of [
   });
 }
 
+// The browser says no more of a feed that stands at its top: what was not asked for by then never would be
+for (const { which, chosen } of [
+  { which: 'far below', chosen: 'Question 50' },
+  { which: 'right under that', chosen: 'Question 41' },
+]) {
+  test(`On a phone a feed drawn up to its top, while it was on its way to a prompt ${which}, brings the rest of the session`, async (t) => {
+    const said = Array.from({ length: 60 }, (_, at) => prompt(`Question ${at}`));
+    const long = session({ title: 'Ask on and on', cwd: '/home/ann/shop', minutesAgo: 1, said });
+    const page = await openPage(t, { sessions: [long] }, { at: `#/${long.id}`, device: 'phone' });
+    await page.press('Outline');
+
+    const goes = page.press(chosen, { in: '.outline' });
+    await page.scrollTo('Question 40');
+    await goes;
+    await page.passes(5000);
+
+    assert.deepEqual(page.viewer.asked('POST /api/feeds/watch').map(({ body }) => body.tail), [20, 800]);
+  });
+}
+
+test('On a phone a session left on the way to a prompt asks for no more of itself out of sight', async (t) => {
+  const said = Array.from({ length: 60 }, (_, at) => prompt(`Question ${at}`));
+  const long = session({ title: 'Ask on and on', cwd: '/home/ann/shop', minutesAgo: 1, said });
+  const page = await openPage(t, { sessions: [long, icons, checkout] }, { at: `#/${long.id}`, device: 'phone' });
+  await page.press('Outline');
+
+  const goes = page.press('Question 50', { in: '.outline' });
+  // the one left last stays laid out beside the one shown
+  for (const other of [icons, checkout]) await page.open(other);
+  await goes;
+  await page.passes(5000);
+
+  assert.deepEqual(page.viewer.asked('POST /api/feeds/watch').filter(({ body }) => body.session === long.id).map(({ body }) => body.tail), [20]);
+});
+
 test('On a phone what is opened from the outline beside the feed shows, the outline gone', async (t) => {
   const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md', '/home/ann/shop/src/'] };
   const files = { '/home/ann/shop/CHANGELOG.md': 'Faster checkout.', '/home/ann/shop/src/clock.ts': '' };
