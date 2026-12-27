@@ -4,7 +4,8 @@
 // page is open only to who the viewer lets in, and other sites cannot reach it (../app.js).
 //
 // A path may be on another computer. A request about it goes on to the viewer there, and what that one says comes back: so
-// each address here says where it names a path.
+// each address here says where it names a path, and what answers there is given that path, in place of the request to read it
+// from.
 import { createReadStream } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute } from 'node:path';
@@ -96,36 +97,37 @@ export function fileAddresses({ computersOf, browse, languageServers }) {
 
   /**
    * A request answered by the viewer on another computer, if all the paths it names are there; else by this one.
-   * @template {Asked} Request
-   * @param {Request} asked
+   * @param {Asked} asked
    * @param {readonly string[]} paths
-   * @param {(asked: Request) => Promise<void> | void} answer
+   * @param {() => Promise<void> | void} answer
    * @param {unknown} [body] - the request's JSON, once it is read
    */
   async function whereItIs(asked, paths, answer, body) {
     const there = computersOf(asked.request).holding(paths);
-    if (there === undefined) return answer(asked);
+    if (there === undefined) return answer();
     if ((await there.pass(asked.request, asked.response, body)) === 'away') return sendJson(asked.response, { ok: false, error: 'computer-away' }, 502);
   }
 
   /**
-   * A question about files, and the parameters that name their paths.
-   * @template {Asked} Request
+   * A question about files, by the parameters that name their paths.
    * @param {readonly string[]} names
-   * @param {(asked: Request) => Promise<void> | void} answer
-   * @returns {(asked: Request) => Promise<void>}
+   * @param {(asked: Asked, ...paths: string[]) => Promise<void> | void} answer — paths: in that order, "" for one not named
+   * @returns {(asked: Asked) => Promise<void>}
    */
-  const at = (names, answer) => (asked) => whereItIs(asked, names.flatMap((name) => asked.url.searchParams.get(name) ?? []), answer);
+  const at = (names, answer) => (asked) => {
+    const named = names.flatMap((name) => asked.url.searchParams.get(name) ?? []);
+    return whereItIs(asked, named, () => answer(asked, ...names.map((name) => param(asked.url, name))));
+  };
 
   /**
-   * Something told of a file, and the field that names its path.
+   * Something told of a file, by the field that names its path.
    * @param {string} field
-   * @param {(told: Told) => Promise<void> | void} take
+   * @param {(told: Told, path: string | undefined) => Promise<void> | void} take
    * @returns {(told: Told) => Promise<void>}
    */
   const toldAt = (field, take) => (told) => {
     const path = text(fieldsOf(told.body)[field]);
-    return whereItIs(told, path === undefined ? [] : [path], take, told.body);
+    return whereItIs(told, path === undefined ? [] : [path], () => take(told, path), told.body);
   };
 
   return {
@@ -137,7 +139,10 @@ export function fileAddresses({ computersOf, browse, languageServers }) {
       '/api/file/blame': at(['path'], sendBlame),
       '/api/file/commit': at(['path'], sendCommit),
       '/api/folder/download': at(['path'], sendFolderZip),
-      '/api/folder/*': (asked) => whereItIs(asked, [folderAsked(asked.rest)], sendFolderFile),
+      '/api/folder/*': (asked) => {
+        const [folder, inside] = folderAsked(asked.rest);
+        return whereItIs(asked, [folder], () => sendFolderFile(asked, folder, inside));
+      },
       '/api/dir': at(['path'], sendFolder),
       '/api/browse': at(['path'], sendTyped),
       '/api/search': at(['root', 'file'], sendSearch),
@@ -147,13 +152,13 @@ export function fileAddresses({ computersOf, browse, languageServers }) {
     post: {
       '/api/file/save': toldAt('path', saveFile),
       '/api/file/create': toldAt('path', createFile),
-      '/api/names': toldAt('path', async ({ body, response }) => {
-        const question = nameQuestionOf(body);
+      '/api/names': toldAt('path', async ({ body, response }, path) => {
+        const question = nameQuestionOf(body, path);
         if (question === undefined) return refuse(response, 400, 'Bad name to look up');
         return sendJson(response, await languageServers.lookUp(question));
       }),
-      '/api/paths/in-document': toldAt('document', async ({ body, request, response }) => {
-        const asked = namedInDocument(body);
+      '/api/paths/in-document': toldAt('document', async ({ body, request, response }, document) => {
+        const asked = namedInDocument(body, document);
         if (asked === undefined) return refuse(response, 400, 'Bad paths');
         return sendJson(response, { files: await filesNamed(asked, computersOf(request)) });
       }),
@@ -171,19 +176,21 @@ export function fileAddresses({ computersOf, browse, languageServers }) {
 
   /**
    * A project's folder for the file panel: its folders, then its files.
-   * @param {Asked} asked — ?path=<the folder>&order=<by name, or by the date modified, the latest first>
+   * @param {Asked} asked — &order=<by name, or by the date modified, the latest first>
+   * @param {string} folder
    */
-  async function sendFolder({ url, response }) {
+  async function sendFolder({ url, response }, folder) {
     const order = folderOrderOf(url.searchParams.get('order'));
-    return sendOutcome(response, await listFolder(param(url, 'path'), { home: homedir(), maxEntries: maxFolderEntries, order, dates }));
+    return sendOutcome(response, await listFolder(folder, { home: homedir(), maxEntries: maxFolderEntries, order, dates }));
   }
 
   /**
    * What is at a path typed into the page, in the folders given to browse: a file, or a folder with what is in it.
-   * @param {Asked} asked — ?path=<it>&order=<the folder's>
+   * @param {Asked} asked — &order=<the folder's>
+   * @param {string} path
    */
-  async function sendTyped({ url, response }) {
-    return sendOutcome(response, await browsed.look(param(url, 'path'), folderOrderOf(url.searchParams.get('order'))));
+  async function sendTyped({ url, response }, path) {
+    return sendOutcome(response, await browsed.look(path, folderOrderOf(url.searchParams.get('order'))));
   }
 
   /**
@@ -228,23 +235,24 @@ function sendOutcome(response, outcome, statuses = statusOf) {
   return sendJson(response, outcome, outcome.ok ? 200 : statuses[outcome.error]);
 }
 
-/** A file's text for the right-hand panel. @param {Asked} asked */
-async function sendFile({ url, response }) {
-  return sendOutcome(response, await readTextFile(param(url, 'path'), { maxBytes: maxFileBytes, home: homedir() }));
+/** A file's text for the right-hand panel. @param {Asked} asked @param {string} path */
+async function sendFile({ response }, path) {
+  return sendOutcome(response, await readTextFile(path, { maxBytes: maxFileBytes, home: homedir() }));
 }
 
 /**
  * A picture for the right-hand panel's <img>. The file may change, so the browser keeps nothing.
  * @param {Asked} asked
+ * @param {string} path
  */
-async function sendImage({ url, response }) {
-  const outcome = await readImageFile(param(url, 'path'), { maxBytes: maxImageBytes, home: homedir() });
+async function sendImage({ response }, path) {
+  const outcome = await readImageFile(path, { maxBytes: maxImageBytes, home: homedir() });
   return outcome.ok ? sendPicture(response, outcome, { cacheControl: 'no-store' }) : sendOutcome(response, outcome);
 }
 
-/** Who last changed each line of a file. @param {Asked} asked — ?path=<the file> */
-async function sendBlame({ url, response }) {
-  return sendJson(response, await fileBlame(param(url, 'path'), { home: homedir(), signal: goneSignal(response) }));
+/** Who last changed each line of a file. @param {Asked} asked @param {string} path */
+async function sendBlame({ response }, path) {
+  return sendJson(response, await fileBlame(path, { home: homedir(), signal: goneSignal(response) }));
 }
 
 /**
@@ -260,23 +268,25 @@ function goneSignal(response) {
 
 /**
  * A commit a line of the file goes by, as the blame named it.
- * @param {Asked} asked — ?path=<the file>&commit=<sha>&file=<its path in that commit>&old=<before it>
+ * @param {Asked} asked — &commit=<sha>&file=<the file's path in that commit>&old=<before it>
+ * @param {string} file
  */
-async function sendCommit({ url, response }) {
+async function sendCommit({ url, response }, file) {
   const commit = param(url, 'commit');
   const path = param(url, 'file');
   if (!isCommit(commit) || path === '') return refuse(response, 400, 'Bad commit or file');
-  return sendJson(response, await fileCommit(param(url, 'path'), { home: homedir(), commit, path, oldPath: param(url, 'old') || undefined }));
+  return sendJson(response, await fileCommit(file, { home: homedir(), commit, path, oldPath: param(url, 'old') || undefined }));
 }
 
 /**
  * A file saved on the device that asked under its own name. A download cut midway — a tablet's connection gone — is taken up
  * by the browser from where it stopped (transfer.js: askedBytes): the file says it can be sent in parts, and what it is now,
  * by its ETag and its date.
- * @param {Asked} asked — ?path=<the file>
+ * @param {Asked} asked
+ * @param {string} path
  */
-async function sendDownload({ url, request, response }) {
-  const found = await fileToDownload(param(url, 'path'), homedir());
+async function sendDownload({ request, response }, path) {
+  const found = await fileToDownload(path, homedir());
   if (!found.ok) return refuse(response, statusOf[found.error], `Cannot download: ${found.error}`);
   const etag = `"${found.size.toString(16)}-${Math.trunc(found.modifiedAt).toString(16)}"`;
   const lastModified = new Date(found.modifiedAt).toUTCString();
@@ -307,10 +317,11 @@ async function sendDownload({ url, request, response }) {
 
 /**
  * A folder as a zip under its own name, written as its files are read (transfer.js).
- * @param {Asked} asked — ?path=<the folder>
+ * @param {Asked} asked
+ * @param {string} folder
  */
-async function sendFolderZip({ url, response }) {
-  const found = await folderToZip(param(url, 'path'), { home: homedir(), maxBytes: maxZipBytes, maxEntries: maxZipEntries });
+async function sendFolderZip({ response }, folder) {
+  const found = await folderToZip(folder, { home: homedir(), maxBytes: maxZipBytes, maxEntries: maxZipEntries });
   if (!found.ok) return refuse(response, statusOf[found.error], `Cannot download the folder: ${found.error}`);
   response.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': attachment(found.name), 'Cache-Control': 'no-store' });
   try {
@@ -323,12 +334,13 @@ async function sendFolderZip({ url, response }) {
 }
 
 /**
- * The folder of a document drawn in the panel, as its address has it (public/model/folder-address.js).
- * @param {string} rest — of the address: <the folder's absolute path in base64url>/<path from it>
+ * The folder of a document drawn in the panel, and the path from it, as its address has them (public/model/folder-address.js).
+ * @param {string} rest — of the address: <the folder's absolute path in base64url>/<path from it, its steps escaped>
+ * @returns {[folder: string, inside: string]}
  */
 function folderAsked(rest) {
-  const [token = ''] = rest.split('/');
-  return Buffer.from(token, 'base64url').toString('utf8');
+  const [token = '', ...steps] = rest.split('/');
+  return [Buffer.from(token, 'base64url').toString('utf8'), steps.join('/')];
 }
 
 /**
@@ -336,20 +348,20 @@ function folderAsked(rest) {
  * inside its folder. A page comes in a sandbox — also when opened by its address in a tab of its own — that runs no script;
  * with ?scripts=1 it runs them, in an origin of its own: then it cannot reach the viewer's page or read what the viewer
  * sends — nor can the viewer's page read it, so a script at its end tells the panel its height and its scroll.
- * @param {Asked} asked
+ * @param {Asked} asked — ?scripts=1
+ * @param {string} folder
+ * @param {string} inside
  */
-async function sendFolderFile({ url, rest, response }) {
-  const [, ...steps] = rest.split('/');
-  // a folder named from the home folder — ~/docs, as an answer links a document there — made whole
-  const folder = wholePath(folderAsked(rest), homedir());
+async function sendFolderFile({ url, response }, folder, inside) {
   /** @type {string} */
   let relative;
   try {
-    relative = steps.map((step) => decodeURIComponent(step)).join('/');
+    relative = decodeURIComponent(inside);
   } catch {
     return sendOutcome(response, { ok: false, error: 'not-found' }); // a % that escapes nothing names no file
   }
-  const outcome = await folderFileAt(folder, relative, { maxBytes: maxFolderFileBytes });
+  // a folder named from the home folder — ~/docs, as an answer links a document there — made whole
+  const outcome = await folderFileAt(wholePath(folder, homedir()), relative, { maxBytes: maxFolderFileBytes });
   if (!outcome.ok) return sendOutcome(response, outcome);
   const scripts = param(url, 'scripts') === '1' ? 'on' : 'off';
   const ending = Buffer.from(scripts === 'on' && outcome.mediaType === 'text/html' ? scrollBridge : '');
@@ -368,10 +380,11 @@ async function sendFolderFile({ url, rest, response }) {
 
 /**
  * A project's text searched, for the file panel.
- * @param {Asked} asked — ?root=<the project's folder>&q=<what>&mode=text|regex&case=1&word=1, and &file=<a file> to search the
- *   repository the file is in, if it is in one, in place of the folder
+ * @param {Asked} asked — &q=<what>&mode=text|regex&case=1&word=1
+ * @param {string} root — the project's folder
+ * @param {string} file — the repository that it is in, if it is in one, is searched in place of the folder
  */
-async function sendSearch({ url, response }) {
+async function sendSearch({ url, response }, root, file) {
   const words = param(url, 'q');
   if (words === '' || words.length > maxSearchChars) return refuse(response, 400, 'Bad search');
   /** @type {import('../project.js').SearchQuery} */
@@ -381,41 +394,42 @@ async function sendSearch({ url, response }) {
     caseSensitive: param(url, 'case') === '1',
     wholeWord: param(url, 'word') === '1',
   };
-  const file = url.searchParams.get('file');
-  const repository = file === null ? undefined : await repositoryOf(file, { home: homedir() });
-  return sendOutcome(response, await searchProject(repository ?? param(url, 'root'), query, { home: homedir(), maxMatches: maxSearchMatches, timeoutMs: searchTimeoutMs }));
+  const repository = file === '' ? undefined : await repositoryOf(file, { home: homedir() });
+  return sendOutcome(response, await searchProject(repository ?? root, query, { home: homedir(), maxMatches: maxSearchMatches, timeoutMs: searchTimeoutMs }));
 }
 
-/** A file's links in its project: what it imports, and what imports it. @param {Asked} asked — ?path=<the file>&root=<the project> */
-async function sendLinks({ url, response }) {
+/** A file's links in its project: what it imports, and what imports it. @param {Asked} asked @param {string} file @param {string} project */
+async function sendLinks({ response }, file, project) {
   const limits = { home: homedir(), maxMatches: maxSearchMatches, maxBytes: maxFileBytes };
-  return sendOutcome(response, await fileLinks(param(url, 'path'), param(url, 'root'), limits));
+  return sendOutcome(response, await fileLinks(file, project, limits));
 }
 
 /**
  * A text edited in the panel, saved over its file while the file is the one read; else what the file holds now.
- * @param {Told} told — { path, content, version }
+ * @param {Told} told — { content, version }
+ * @param {string | undefined} path
  */
-async function saveFile({ body, response }) {
-  const { path, content, version } = fieldsOf(body);
-  if (typeof path !== 'string' || typeof content !== 'string' || typeof version !== 'string') return refuse(response, 400, 'Bad file save');
+async function saveFile({ body, response }, path) {
+  const { content, version } = fieldsOf(body);
+  if (path === undefined || typeof content !== 'string' || typeof version !== 'string') return refuse(response, 400, 'Bad file save');
   return sendOutcome(response, await saveTextFile(path, { content, version }, { maxBytes: maxFileBytes, home: homedir() }));
 }
 
 /**
  * A note saved to a file: a new one, or one there written over when the page says to replace it.
- * @param {Told} told — { path, content, replace }
+ * @param {Told} told — { content, replace }
+ * @param {string | undefined} path
  */
-async function createFile({ body, response }) {
-  const { path, content, replace } = fieldsOf(body);
-  if (typeof path !== 'string' || typeof content !== 'string' || typeof replace !== 'boolean') return refuse(response, 400, 'Bad file to create');
+async function createFile({ body, response }, path) {
+  const { content, replace } = fieldsOf(body);
+  if (path === undefined || typeof content !== 'string' || typeof replace !== 'boolean') return refuse(response, 400, 'Bad file to create');
   return sendOutcome(response, await createTextFile(path, { content, replace }, { maxBytes: maxFileBytes, home: homedir() }), statusOfMaking);
 }
 
-/** @param {Asked} asked — see receiveFile */
-async function putFile({ url, request, response }) {
+/** @param {Asked} asked — see receiveFile @param {string} folder */
+async function putFile({ url, request, response }, folder) {
   const existing = param(url, 'replace') === '1' ? 'replace' : 'keep';
-  const outcome = await uploadFile(param(url, 'folder'), param(url, 'name'), request, { existing, maxBytes: maxUploadBytes, home: homedir() });
+  const outcome = await uploadFile(folder, param(url, 'name'), request, { existing, maxBytes: maxUploadBytes, home: homedir() });
   if (!outcome.ok) request.resume();
   return sendOutcome(response, outcome, statusOfMaking);
 }
@@ -437,13 +451,14 @@ function pathsIn(asked, most) {
  * @property {readonly string[]} paths The paths in it to look for: they start from a folder the document does not tell.
  * @property {readonly string[]} folders Its whole paths, a folder's among them.
  *
- * @param {unknown} body
+ * @param {unknown} body — { paths, folders }
+ * @param {string | undefined} document
  * @returns {NamedInDocument | undefined}
  */
-function namedInDocument(body) {
-  const { document, paths, folders } = fieldsOf(body);
+function namedInDocument(body, document) {
+  const { paths, folders } = fieldsOf(body);
   const [asked, whole] = [pathsIn(paths, maxDocumentPaths), pathsIn(folders, maxDocumentPaths)];
-  if (typeof document !== 'string' || !isAbsolute(wholePath(document, homedir())) || asked === undefined || whole === undefined) return undefined;
+  if (document === undefined || !isAbsolute(wholePath(document, homedir())) || asked === undefined || whole === undefined) return undefined;
   return { document, paths: asked, folders: whole };
 }
 
@@ -464,14 +479,15 @@ const nameIntents = ['definition', 'implementations', 'uses'];
 
 /**
  * A name in a file to be looked up by the language servers.
- * @param {unknown} body — { name, path, line, column, intent }
+ * @param {unknown} body — { name, line, column, intent }
+ * @param {string | undefined} path — the file's
  * @returns {import('../language-servers.js').NameQuestion | undefined}
  */
-function nameQuestionOf(body) {
-  const { name, path, ...where } = fieldsOf(body);
+function nameQuestionOf(body, path) {
+  const { name, ...where } = fieldsOf(body);
   const [line, column] = [positive(where.line), positive(where.column)];
   const intent = nameIntents.find((one) => one === where.intent);
-  if (typeof name !== 'string' || name === '' || name.length > maxSearchChars || typeof path !== 'string' || !isAbsolute(path)) return undefined;
+  if (typeof name !== 'string' || name === '' || name.length > maxSearchChars || path === undefined || !isAbsolute(path)) return undefined;
   return line === undefined || column === undefined || intent === undefined ? undefined : { name, path, line, column, intent };
 }
 
