@@ -362,19 +362,60 @@ for (const [agent, what, asked, pressed] of alikeAtTheirEnd) {
 }
 
 // The question may be answered in the terminal between the keys of an answer, and the next one asked in the same words about
-// another command: the keys left are not for it. Claude Code takes one key for either answer
+// another command, its cursor on the first answer — where the arrows were going, it may be: the keys left are not for it. Claude Code
+// takes one key for either answer
 /** @type {readonly Agent[]} */
 const goneAlong = ['Codex', 'agy'];
 for (const agent of goneAlong) {
   test(`${agent}: the rest of an answer is not given to the question asked since`, async () => {
-    const terminal = atWork[agent].starts({ trouble: { at: 1, what: 'asked' } });
-    terminal.asks('rm -rf build');
+    const ahead = atWork[agent].starts({ trouble: { at: 1, what: 'asked' } });
+    ahead.asks('rm -rf build');
+    const back = atWork[agent].starts({ trouble: { at: 2, what: 'asked' } });
+    back.asks('rm -rf build');
+    await back.run(['pane', 'send-keys', 'w1:p1', 'down']);
 
-    const outcome = await answering('No')(atWork[agent].over(terminal));
+    const outcomes = [await answering('No')(atWork[agent].over(ahead)), await answering('Yes')(atWork[agent].over(back))];
 
-    assert.deepEqual({ outcome, sent: terminal.sent, answered: terminal.answer() }, { outcome: { ok: false, error: 'no-dialog' }, sent: ['down'], answered: undefined });
+    const refused = { ok: false, error: 'no-dialog' };
+    assert.deepEqual({ outcomes, sent: [ahead.sent, back.sent], answered: [ahead.answer(), back.answer()] }, { outcomes: [refused, refused], sent: [['down'], ['down', 'up']], answered: [undefined, undefined] });
   });
 }
+
+// Over a question its agent goes on: a mark goes on and off, the seconds are counted. That is no part of what is asked
+test('An answer is taken though the conversation over its question goes on', async () => {
+  const rows = (/** @type {string} */ mark, /** @type {number} */ sent) => ['1. Yes', '2. No'].map((row, at) => `${at === Math.min(sent, 1) ? mark : ' '} ${row}`);
+  const lit = (/** @type {number} */ look) => (look % 2 === 0 ? '●' : ' ');
+  /** @type {readonly { agent: Agent, asked: (look: number, sent: number) => readonly string[], sent: readonly string[] }[]} */
+  const questions = [
+    {
+      agent: 'Claude Code',
+      asked: (look, sent) => [`${lit(look)} Running the tests`, '', '─'.repeat(40), ' Bash command', ' npm test', '', ' Do you want to proceed?', ...rows('❯', sent), '', ' esc to cancel'],
+      sent: ['down', 'enter'],
+    },
+    {
+      agent: 'Claude Code',
+      asked: (look, sent) => [`${lit(look)} Planning`, '▔'.repeat(40), '   Ready to code?', '', '   Water the beds', '', `  ${'─'.repeat(36)}`, '   Would you like to proceed?', '', ...rows('❯', sent), '   shift+tab to approve with this feedback', '', '   esc to cancel'],
+      sent: ['2'],
+    },
+    {
+      agent: 'Codex',
+      asked: (look, sent) => [`• Working (${look}s • esc to interrupt)`, '', '    ▸ Running npm test', '', '  Would you like to run the following command?', '', '  $ npm test', '', ...rows('›', sent), '', '  Press enter to confirm or esc to cancel'],
+      sent: ['down', 'enter'],
+    },
+    {
+      agent: 'agy',
+      asked: (look, sent) => [`⢿  Generating... (${look}s)`, '─'.repeat(40), 'Run command?', '  npm test', '', ...rows('>', sent), '', '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command', 'esc to cancel'],
+      sent: ['down', 'enter'],
+    },
+  ];
+  const outcomes = await Promise.all(questions.map(async ({ agent, asked }) => {
+    const terminal = atWork[agent].starts();
+    const outcome = await answering('No')(atWork[agent].over(showing(terminal, ({ look, sent }) => asked(look, sent))));
+    return { outcome, sent: terminal.sent };
+  }));
+
+  assert.deepEqual(outcomes, questions.map(({ sent }) => ({ outcome: { ok: true }, sent })));
+});
 
 // Claude Code takes several for one's own words: a question asked in the same words about something else gets none of them
 test('Claude Code: one’s own words are not given to the question asked since', async () => {

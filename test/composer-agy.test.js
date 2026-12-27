@@ -169,7 +169,7 @@ test('answer_Should_PasteOwnWordsIntoAgysWriteInQuestion', async () => {
     choosing(['  1. Catalog', '> 2. Write-in...']),
     ['  1. Catalog', '> 2. Write-in...', '', '  Your answer:', '  ', '', '  enter Submit · esc Back'],
   ];
-  const herdr = fakeHerdr({ panel: (sent) => ['Question', rule, '', 'Question 1/1: Which page?', '', ...(shown[sent] ?? shown.at(-1) ?? []), 'esc to cancel'] });
+  const herdr = fakeHerdr({ panel: (sent) => ['Question', rule, '', 'Question 1/1: Which page of the shop', 'do you mean?', '', ...(shown[sent] ?? shown.at(-1) ?? []), 'esc to cancel'] });
   const composer = composerOf(atRest, herdr);
 
   const live = await composer.liveState(conversation);

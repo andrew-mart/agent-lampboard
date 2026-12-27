@@ -118,9 +118,9 @@ const edge = '▔'.repeat(60);
  * Claude Code's question of one answer, its cursor on the line for one's own words.
  * @param {string} header
  * @param {string} line — what stands there
- * @param {readonly string[]} keys — told under it
+ * @param {readonly string[]} under — the keys told
  */
-const colourOnLine = (header, line, keys) => [rule, `  ${header}`, '', '  Which colour do you prefer?', '    1. Red', '       Warm', '    2. Green', `  ❯ 3. ${line}`, '', ...keys];
+const colourOnLine = (header, line, under) => [rule, `  ${header}`, '', '  Which colour do you prefer?', '    1. Red', '       Warm', '    2. Green', `  ❯ 3. ${line}`, ...under];
 
 /**
  * Claude Code's question whether to run a command, as 2.1.358 draws it with the cursor on a row that has words to change.
@@ -141,8 +141,11 @@ const permission = ({ rows, cursor }) => [
   ' esc to cancel',
 ];
 
-/** Claude Code's plan, and what to do with it, as 2.1.358 draws them. @param {{ cursor: string }} at — the row it is on */
-const plan = ({ cursor }) => [
+/**
+ * Claude Code's plan, and what to do with it, as 2.1.358 draws them.
+ * @param {{ cursor: string, keys?: string }} at — cursor: the row it is on; keys: told under it
+ */
+const plan = ({ cursor, keys = 'ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel' }) => [
   edge,
   '   Ready to code?',
   "   Here is Claude's plan:",
@@ -161,7 +164,7 @@ const plan = ({ cursor }) => [
   `   ${cursor.startsWith('3.') ? `❯ ${cursor}` : '  3. Tell Claude what to change'}`,
   '        shift+tab to approve with this feedback',
   '',
-  '   ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel',
+  `   ${keys}`,
 ];
 
 /**
@@ -215,7 +218,7 @@ const lowQuestion = ({ header, answers, onward, room, cursor }) => (sent) => {
     '  Which beds need water?',
     ...rows,
     ...(onward === undefined ? [] : [`  ${at === answers.length ? '❯' : ' '}    ${onward}`]),
-    `  +${answers.length - room} more options${answers.at(-1) === '[✔] Moist' && below > 0 ? ` · Option ${answers.length} selected` : ''}`,
+    `  +${answers.length - room} more option${answers.length - room === 1 ? '' : 's'}${answers.at(-1) === '[✔] Moist' && below > 0 ? ` · Option ${answers.length} selected` : ''}`,
     '  ↑/↓ to navigate · space to toggle · esc to cancel',
   ];
 };
@@ -234,6 +237,18 @@ const lowList = (rows, { room, cursor }, sent) => {
     ...(below > 0 ? [`    ↓ ${below} more`] : []),
   ];
 };
+
+/** A question of one answer as 2.1.296 draws it, one more choice apart from them. @param {{ cursor: string }} at — the row it is on */
+const colourAndChat = ({ cursor }) => [
+  rule,
+  '←  ☐ Colour  ☐ Sizes  ✔ Submit  →',
+  '',
+  'Which colour do you prefer?',
+  '',
+  ...['1. Red', '   Warm', '2. Green', '   Calm', '3. Type something.', rule, '4. Chat about this'].map((row) => (row === rule ? row : `${row === cursor ? '❯' : ' '} ${row}`)),
+  '',
+  'Enter to select · Tab/Arrow keys to navigate · Esc to cancel',
+];
 
 /** A question of several answers as 2.1.296 draws it, one more choice apart from them, its cursor on this row. @param {{ cursor: string }} at */
 const bedsAndChat = ({ cursor }) => {
@@ -349,11 +364,9 @@ const agyActions = (sent) => {
     'Keyboard: ↑/↓ Navigate  ←/→ Action  enter Select  esc Cancel',
   ]);
 };
-/** agy's /model: ← and → take the effort of the model chosen along its levels. @param {readonly string[]} sent */
-const agyModels = (sent) => {
-  const set = 1 + moved(sent, 'right', 'left');
-  const gauge = [0, 1, 2].map((level) => (level === set ? '◉' : level < set ? '●' : '○'));
-  return underBox([
+/** agy's /model, its gauge of the effort drawn so. @param {readonly string[]} gauge */
+const agyModelsAt = (gauge) =>
+  underBox([
     'Switch Model',
     '  Search:',
     `          ${rule}`,
@@ -364,6 +377,10 @@ const agyModels = (sent) => {
     '                low      medium      high',
     'Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back',
   ]);
+/** ← and → take the effort of the model chosen along its levels. @param {readonly string[]} sent */
+const agyModels = (sent) => {
+  const set = 1 + moved(sent, 'right', 'left');
+  return agyModelsAt([0, 1, 2].map((level) => (level === set ? '◉' : level < set ? '●' : '○')));
 };
 
 /** @type {readonly Question[]} */
@@ -412,22 +429,7 @@ const questions = [
   {
     what: 'Claude Code: one of several questions',
     agent: 'claude',
-    screen: [
-      rule,
-      '←  ☐ Colour  ☐ Sizes  ✔ Submit  →',
-      '',
-      'Which colour do you prefer?',
-      '',
-      '  1. Red',
-      '     Warm',
-      '❯ 2. Green',
-      '     Calm',
-      '  3. Type something.',
-      rule,
-      '  4. Chat about this',
-      '',
-      'Enter to select · Tab/Arrow keys to navigate · Esc to cancel',
-    ],
+    screen: colourAndChat({ cursor: '2. Green' }),
     keys: {
       Red: '1',
       Green: '2',
@@ -438,19 +440,34 @@ const questions = [
       'Cancel (Esc)': 'esc',
     },
   },
+  // under the line for one's own words neither digits do anything, nor ← and →
+  {
+    what: 'Claude Code: one of several questions, the cursor on what stands apart from its answers',
+    agent: 'claude',
+    screen: colourAndChat({ cursor: '4. Chat about this' }),
+    keys: {
+      Red: 'up up up enter',
+      Green: 'up up enter',
+      Answer: 'up "Purple" enter',
+      'Chat about this': 'enter',
+      '← Previous': 'up up up left',
+      'Next →': 'up up up right',
+      'Cancel (Esc)': 'esc',
+    },
+  },
   // on the line for one's own words digits are typed into them, and ← and → move there. A key told there alone takes them to an
   // editor — but none is where the computer has no editor, and in a narrow terminal it stands a line higher
   {
     what: 'Claude Code: a question of one answer, the cursor on the line for one’s own words',
     agent: 'claude',
-    screen: colourOnLine('Ask · Colour', 'Type something else', ['  ↑/↓ to navigate · enter to submit · esc to cancel']),
+    screen: colourOnLine('Ask · Colour', 'Type something else', ['', '  ↑/↓ to navigate · enter to submit · esc to cancel']),
     keys: { Red: 'up up enter', Green: 'up enter', Answer: '"Purple" enter', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: one of several questions, words of one’s own on their line',
     agent: 'claude',
-    screen: colourOnLine('Ask  Colour   Sizes   Submit', 'Violet', ['  enter to submit · ctrl+g to edit in VS Code ·', '  esc to cancel']),
-    keys: { Red: 'up up enter', Green: 'up enter', Violet: 'enter', '← Previous': 'up up left', 'Next →': 'up up right', 'Cancel (Esc)': 'esc' },
+    screen: colourOnLine('Ask  Colour   Sizes   Submit', 'Violet, or press space to pick', ['  enter to submit · ctrl+g to edit in VS Code ·', '  esc to cancel']),
+    keys: { Red: 'up up enter', Green: 'up enter', 'Violet, or press space to pick': 'enter', '← Previous': 'up up left', 'Next →': 'up up right', 'Cancel (Esc)': 'esc' },
   },
   // that line is the last one: an answer may be called the same
   {
@@ -486,9 +503,9 @@ const questions = [
     keys: { 'Yes, and use auto mode': '1', 'Yes, manually approve edits': '2', 'Tell Claude what to change': '3', 'Cancel (Esc)': 'esc' },
   },
   {
-    what: 'Claude Code: a plan to approve, the cursor on its second row',
+    what: 'Claude Code: a plan to approve, the cursor on its second row, no editor to take it to',
     agent: 'claude',
-    screen: plan({ cursor: '2. Yes, manually approve edits' }),
+    screen: plan({ cursor: '2. Yes, manually approve edits', keys: 'esc to cancel' }),
     keys: { 'Yes, and use auto mode': '1', 'Yes, manually approve edits': '2', 'Tell Claude what to change': '3', 'Cancel (Esc)': 'esc' },
   },
   {
@@ -635,12 +652,13 @@ const questions = [
   {
     what: 'Claude Code: several answers in a low terminal, the cursor on the first',
     agent: 'claude',
-    screen: lowQuestion({ header: 'Ask · Beds', answers: ['[✔] Sunny', '[ ] Shady', '[ ] Dry', '[ ] Low', '[ ] Type something else'], onward: 'Submit', room: 3, cursor: 0 }),
+    screen: lowQuestion({ header: 'Ask · Beds', answers: ['[✔] Sunny', '[ ] Shady', '[ ] Dry', '[ ] Low', '[ ] Type something else'], onward: 'Submit', room: 4, cursor: 0 }),
     keys: {
       '☑ Sunny': '1',
       '☐ Shady': '2',
       '☐ Dry': '3',
-      '↓ 2 more': 'down down down down',
+      '☐ Low': '4',
+      '↓ 1 more': 'down down down down',
       Submit: 'down down down down down enter',
       'Cancel (Esc)': 'esc',
     },
@@ -1019,6 +1037,13 @@ const questions = [
     ],
     keys: { 'Add a price filter': 'up enter', 'Run the tests': 'enter', '(current)': 'down enter', 'Cancel (Esc)': 'esc' },
   },
+  // where no cursor shows nobody knows what the arrows would come to
+  {
+    what: 'Claude Code: the messages of /rewind, the cursor on none',
+    agent: 'claude',
+    screen: [edge, '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', '    Run the tests', '    No code changes', '', '    (current)', '', '  Enter to continue · Esc to cancel'],
+    keys: { 'Run the tests': 'no-dialog after no key', '(current)': 'no-dialog after no key', 'Cancel (Esc)': 'esc' },
+  },
   {
     what: 'Claude Code: more messages of /rewind than it has room for',
     agent: 'claude',
@@ -1129,22 +1154,23 @@ const questions = [
   {
     what: 'Codex: a question of its plan mode, a note to the answer open',
     agent: 'codex',
-    screen: [
-      '› Water the beds',
-      '',
-      '  Question 1/1 (1 unanswered)',
-      '  Which bed?',
-      '',
-      '    1. Tomatoes           The sunny one.',
-      '  › 2. Beans              By the fence.',
-      '    3. None of the above  Optionally, add details in notes (tab)',
-      '',
-      `  ${rule}`,
-      '  › 1. Near the wall',
-      `  ${rule}`,
-      '',
-      '  tab or esc to clear notes | enter to submit answer',
-    ],
+    screen: (sent) => {
+      const answers = ['1. Tomatoes           The sunny one.', '2. Beans              By the fence.', '3. None of the above  Optionally, add details in notes (tab)'];
+      return [
+        '› Water the beds',
+        '',
+        '  Question 1/1 (1 unanswered)',
+        '  Which bed?',
+        '',
+        ...answers.map((answer, at) => `  ${at === 1 + moved(sent, 'down', 'up') ? '›' : ' '} ${answer}`),
+        '',
+        `  ${rule}`,
+        '  › 1. Near the wall',
+        `  ${rule}`,
+        '',
+        '  tab or esc to clear notes | enter to submit answer',
+      ];
+    },
     keys: { Tomatoes: 'up enter', Beans: 'enter', 'None of the above': 'down enter', 'Cancel (Esc)': 'esc' },
   },
   {
@@ -1448,6 +1474,20 @@ const questions = [
       'Back (Esc)': 'esc',
     },
   },
+  {
+    what: 'agy: /model, no effort shown to be set',
+    agent: 'agy',
+    screen: agyModelsAt(['○', '○', '○']),
+    keys: {
+      'Gemini 4 Carbon': 'up',
+      'Gemini 4 Argon': 'enter',
+      low: 'no-dialog after no key',
+      medium: 'no-dialog after no key',
+      high: 'no-dialog after no key',
+      'GPT-OSS 120B (Medium)': 'down',
+      'Back (Esc)': 'esc',
+    },
+  },
 ];
 
 for (const question of questions) {
@@ -1460,7 +1500,7 @@ for (const question of questions) {
 // plan. The key that picks would give another answer then
 test('No answer is picked where the cursor is not seen to come to it', async () => {
   /** What comes of keys that go somewhere first; own words go to the line under the cursor at once. @param {string} keys */
-  const stopped = (keys) => (keys.includes(' ') && !keys.startsWith('"') ? `no-dialog after ${keys.split(' ')[0]}` : keys);
+  const stopped = (keys) => (keys.includes(' ') && !/^(?:"|no-dialog)/.test(keys) ? `no-dialog after ${keys.split(' ')[0]}` : keys);
   const seen = await Promise.all(questions.map(async (question) => [question.what, ...(await keysOfEachButton(question.agent, () => goneAlong(question)([])))]));
 
   assert.deepEqual(seen, questions.map(({ what, keys }) => [what, ...Object.entries(keys).map(([button, all]) => `${button}: ${stopped(all)}`)]));

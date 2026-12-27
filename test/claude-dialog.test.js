@@ -72,16 +72,17 @@ for (const keys of [
       `  ${'─'.repeat(56)}`,
       '   Would you like to proceed?',
       '',
-      '   ❯ 1. Yes, and use auto mode',
+      '     1. Yes, and use auto mode',
       '     2. Yes, manually approve edits',
-      '     3. Tell Claude what to change',
+      '   ❯ 3. Press enter to go on',
+      '        shift+tab to approve with this feedback',
       ...keys.map((line) => `   ${line}`),
     ].join('\n');
     const dialog = claudeBox.dialogOf(plan);
 
     assert.deepEqual(
       { asks: claudeBox.asks(plan), lines: dialog?.lines, answers: dialog?.options.map((option) => [option.label, option.detail]) },
-      { asks: true, lines: ['Would you like to proceed?'], answers: [['Yes, and use auto mode', undefined], ['Yes, manually approve edits', undefined], ['Tell Claude what to change', undefined]] },
+      { asks: true, lines: ['Would you like to proceed?'], answers: [['Yes, and use auto mode', undefined], ['Yes, manually approve edits', undefined], ['Press enter to go on', 'shift+tab to approve with this feedback']] },
     );
   });
 }
@@ -172,6 +173,33 @@ test('choiceDialog_Should_ReadQuestionsInTabs_And_TheRowUnderAnswersThatGoesOn',
     { lines: ['Ask  Sizes ✔   Finish   Submit', 'Which sizes?'], options: [small, own], ways: ['← Previous', 'Next →', 'Cancel (Esc)'] },
     { lines: ['Ask · Sizes', 'Which sizes?'], options: [{ ...small, current: false }, own], ways: ['Submit', 'Cancel (Esc)'] },
   ]);
+});
+
+// A low terminal has room for a few of the answers: an arrow stands at the edge beyond which there are more, and under them how many
+test('choiceDialog_Should_ReadTheAnswersInView_InLowTerminal', () => {
+  const asked = [
+    rule,
+    '  Ask · Colour',
+    '',
+    '  Which colour do you prefer?',
+    '  ↑ 3. Blue',
+    '       about Blue',
+    '  ❯ 4. Grey',
+    '       about Grey',
+    '    5. Type something else',
+    '  +2 more options',
+    '  ↑/↓ to navigate · enter to select · esc to cancel',
+  ];
+
+  assert.deepEqual(read(asked.join('\n')), {
+    lines: ['Ask · Colour', 'Which colour do you prefer?'],
+    options: [
+      { number: '3', label: 'Blue', detail: 'about Blue', current: false },
+      { number: '4', label: 'Grey', detail: 'about Grey', current: true },
+      { number: '5', label: 'Type something else', current: false },
+    ],
+    ways: ['↑ 2 more', 'Cancel (Esc)'],
+  });
 });
 
 // Answers with a preview are drawn beside it: the question set off by a bar, each answer's line running on into the

@@ -93,7 +93,7 @@ function numberedDialog(screen) {
   const isOneOfSeveral = said.some((line) => questionTabs.test(line));
   const above = rowsOver(answers);
   const list = wholeList(answers, { above, below: Math.max(0, outOfView - above) });
-  const hasLine = !isBesidePreviews && hasLineForWords(said, answers);
+  const hasLine = hasLineForWords(said, answers);
   const line = hasLine ? list.length - 1 : Number.POSITIVE_INFINITY;
   const rows = [...list, ...under];
   const takesDigits = !isBesidePreviews && said[0] !== 'Switch model?' && (hasLine || !escAlone.test(keys));
@@ -155,8 +155,8 @@ function rowsIn(body) {
  * @param {readonly ScreenOption[]} answers
  */
 function hasLineForWords(said, answers) {
-  const { label = '', detail = '', checked } = answers.at(-1) ?? {};
-  return questionHead.test(said[0] ?? '') || checked !== undefined || emptyLine.test(label) || feedbackKey.test(detail);
+  const { label = '', detail = '' } = answers.at(-1) ?? {};
+  return questionHead.test(said[0] ?? '') || emptyLine.test(label) || feedbackKey.test(detail);
 }
 
 /**
