@@ -46,6 +46,7 @@ test('The bookmarks a browser kept itself, as it did once, go to the viewer; tho
   localStorage.setItem('viewer.bookmarks.s1', JSON.stringify([bookmark('A'), bookmark('B')]));
   localStorage.setItem('viewer.bookmarks.s2', JSON.stringify([bookmark('C')]));
   localStorage.setItem('viewer.bookmarks.s3', JSON.stringify([bookmark('D')]));
+  localStorage.setItem('viewer.bookmarks.s4', JSON.stringify([bookmark('E')]));
 
   const moved = moveLocalBookmarksToServer();
   const [a, b] = [viewer.next('POST /api/bookmarks'), viewer.next('POST /api/bookmarks')];
@@ -53,8 +54,10 @@ test('The bookmarks a browser kept itself, as it did once, go to the viewer; tho
   await b.answer([bookmark('A'), bookmark('B')]);
   await viewer.next('POST /api/bookmarks').fail();
   await viewer.next('POST /api/bookmarks').answer({ ok: false, error: 'read-only' }, 403);
+  // by a login in its place
+  await viewer.next('POST /api/bookmarks').answer({ error: 'login' });
   await moved;
 
   assert.deepEqual([a.body, b.body], ['A', 'B'].map((id) => ({ session: 's1', change: { action: 'add', bookmark: bookmark(id) } })));
-  assert.deepEqual(['s1', 's2', 's3'].map((id) => localStorage.getItem(`viewer.bookmarks.${id}`) !== null), [false, true, true]);
+  assert.deepEqual(['s1', 's2', 's3', 's4'].map((id) => localStorage.getItem(`viewer.bookmarks.${id}`) !== null), [false, true, true, true]);
 });

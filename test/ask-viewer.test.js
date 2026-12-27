@@ -125,9 +125,22 @@ test('A question the viewer fails at has no answer', async () => {
 });
 
 test('Why the viewer did not do as told is told in its own word; that it did not answer is a reason too', () => {
-  const answers = [{ ok: true }, [], null, { ok: false, error: 'exists' }, { ok: false }, undefined];
+  const answers = [{ ok: true }, { ok: false, error: 'exists' }, { ok: false }, undefined];
 
-  assert.deepEqual(answers.map(refusalIn), [undefined, undefined, undefined, 'exists', 'unexplained', 'no-answer']);
+  assert.deepEqual(answers.map((answer) => refusalIn(answer)), [undefined, 'exists', 'unexplained', 'no-answer']);
+});
+
+// A login or a proxy in front of the viewer may answer for it, in JSON and with 200
+test('Only what the viewer says to be done is done: to any other answer there was none', () => {
+  const answers = [{ error: 'login' }, { ok: 'yes' }, {}, [], null, 'OK', 200, true];
+
+  assert.deepEqual(answers.map((answer) => refusalIn(answer)), answers.map(() => 'no-answer'));
+});
+
+test('Told what is there now, whoever changed it knows it to be done, and by nothing else', () => {
+  const answers = [[], ['A'], { ok: true }, { error: 'login' }, { ok: false, error: 'exists' }, undefined];
+
+  assert.deepEqual(answers.map((answer) => refusalIn(answer, Array.isArray)), [undefined, undefined, 'no-answer', 'no-answer', 'exists', 'no-answer']);
 });
 
 test('There is no answer from a viewer out of reach, nor to a question given up, before it is asked or on its way', async () => {

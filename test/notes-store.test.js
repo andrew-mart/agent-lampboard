@@ -73,10 +73,12 @@ test('notesStore_Should_AddNoteTheWayAsked_UndoStepAtOnce_AndReadHistory', async
   const undone = await nextChange();
   const reading = store.history();
   await viewer.next('GET /api/notes/history').answer([removed, { id: 's0', action: 'fly' }]);
-  const readInVain = store.history();
+  // the second time by a login in the place of the viewer
+  const readInVain = [store.history(), store.history()];
   await viewer.next('GET /api/notes/history').fail();
+  await viewer.next('GET /api/notes/history').answer({ error: 'login' });
 
-  assert.equal(await readInVain, undefined);
+  assert.deepEqual(await Promise.all(readInVain), [undefined, undefined]);
   assert.deepEqual(
     { added, undone, shown: atOnce, history: (await reading)?.map((step) => step.id) },
     {
@@ -224,6 +226,7 @@ for (const [how, answer, outcome] of /** @type {const} */ ([
   ['not moved, its desk gone', { json: { ok: false, error: 'no-desk' }, status: 404 }, 'refused'],
   // it may have been moved all the same
   ['not known to be moved, no answer coming', undefined, 'no-answer'],
+  ['not known to be moved, a login answering for the viewer', { json: { error: 'login' }, status: 200 }, 'no-answer'],
 ])) {
   test(`A note put on another desk is ${how}: the notes are read again whatever came of it`, async (t) => {
     const { store, shown, viewer } = await storeOver(t, [note('# Plan', '1')]);

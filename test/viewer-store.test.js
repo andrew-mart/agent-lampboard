@@ -372,6 +372,27 @@ test('The page is told that the viewer fails at a change, which stays, and is to
   assert.deepEqual([await making, told.slice(2)], [{ ok: true }, [{ of, state: 'saved' }]]);
 });
 
+// It answers with 200, as the viewer does, and in JSON
+test('What a login answers in the place of the viewer is no answer: the list stays, and what was changed waits', async (t) => {
+  const { viewer, store, shown, reading, change } = storeOpened(t);
+  await reading().answer(['A']);
+  comeBackToTheWindow();
+  await reading().answer({ error: 'login' });
+  void store.change({ add: 'B' });
+  await change().answer({ error: 'login' });
+
+  t.mock.timers.tick(2000);
+  await change().answer(null);
+  const flushed = store.flush();
+  await change().answer('OK');
+  const [hasAll, meanwhile] = [await flushed, store.now()];
+  viewerComesBack();
+  await change().answer(['A', 'B']);
+
+  assert.deepEqual([hasAll, meanwhile, store.now(), viewer.waiting()], [false, ['A', 'B'], ['A', 'B'], []]);
+  assert.deepEqual(shown, [['A'], ['A', 'B'], ['A', 'B']]);
+});
+
 test('Whether the viewer has all that was changed: not while it fails at a change', async (t) => {
   const { store, reading, change } = storeOpened(t);
   await reading().answer([]);
@@ -532,7 +553,8 @@ test('Such a change not answered is told once more, and then its maker is told t
   await first.fail();
   const again = viewer.next('POST /api/words');
   await again.answer(['A', 'B']);
-  await viewer.next('POST /api/words').fail();
+  // by a login in the place of the viewer
+  await viewer.next('POST /api/words').answer({ error: 'login' });
   await viewer.next('POST /api/words').fail();
 
   assert.deepEqual([again.body, again.changeId], [first.body, first.changeId]);

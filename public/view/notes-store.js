@@ -4,6 +4,7 @@
 // by the time the viewer hears of it. The history of their changes is read from the viewer too; a step of it undone is a
 // change as any other.
 import { isAtDesk, onDeskLeft } from '../model/desks.js';
+import { isRecord } from '../model/narrow.js';
 import { newId } from '../model/new-id.js';
 import { changeNotes, joinNoteChanges, markOf, parseNotesOfDesk, withName } from '../model/notes.js';
 import { parseSteps, undoStep } from '../model/notes-history.js';
@@ -59,6 +60,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     // a page loaded before asks for the notes without their desk (server/api/kept.js)
     address: '/api/notes?with=desk',
     session: sessionId,
+    isKept: (answer) => isRecord(answer) && Array.isArray(answer.notes),
     parse: parseNotesOfDesk,
     /** @param {NotesOfDesk} now @param {ChangeAtDesk} made */
     apply: (now, { desk, change }) => (isAtDesk(desk, now.desk) ? { ...now, notes: changeNotes(now.notes, change) } : now),
@@ -143,7 +145,8 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
       const desk = deskOf(id);
       // with the last words written in it
       if (!(await notes.flush())) return 'unsaved';
-      const error = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, desk, to }, { withinMs: answerMs }));
+      // moved, it is answered with the notes that are left
+      const error = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, desk, to }, { withinMs: answerMs }), Array.isArray);
       notes.reload();
       if (error === undefined) return 'moved';
       return error === 'no-answer' || error === 'viewer-failed' ? error : 'refused';
@@ -155,7 +158,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     /** @returns {Promise<readonly NoteStep[] | undefined>} — the desk's changes, the latest first; none if the server did not answer */
     async history() {
       const steps = await askViewer('/api/notes/history', { session: sessionId, desk: notes.now().desk }, { withinMs: answerMs });
-      return steps === undefined ? undefined : parseSteps(steps);
+      return refusalIn(steps, Array.isArray) === undefined ? parseSteps(steps) : undefined;
     },
     dispose: notes.dispose,
   };

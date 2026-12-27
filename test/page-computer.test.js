@@ -30,10 +30,15 @@ test('A file in the side panel opens in the editor of the computer at its line; 
   const opened = page.texts('.panel-note');
   page.viewer.answers('POST /api/open-in-editor', { ok: false, error: 'not-a-file' });
   await page.press('Open in the editor at this line');
+  const notThere = page.texts('.panel-note').join();
+  // by a login in the place of the viewer
+  page.viewer.answers('POST /api/open-in-editor', { error: 'login' });
+  await page.press('Open in the editor at this line');
 
-  assert.deepEqual(told('POST /api/open-in-editor'), Array(2).fill({ path, line: 2 }));
+  assert.deepEqual(told('POST /api/open-in-editor'), Array(3).fill({ path, line: 2 }));
   assert.deepEqual(opened, []);
-  assert.match(page.texts('.panel-note').join(), /The editor did not open it: the file is not there/);
+  assert.match(notThere, /The editor did not open it: the file is not there/);
+  assert.match(page.texts('.panel-note').join(), /The viewer did not answer/);
 });
 
 test('The folder of a session, and a file in its own, show in the file manager of the computer', async (t) => {

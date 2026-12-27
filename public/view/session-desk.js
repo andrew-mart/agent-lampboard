@@ -3,7 +3,7 @@
 // desk, by which another is taken up (desk-view.js). A note set apart is written in the side panel, and the history of the
 // notes is there too. The panel has them still once their session is left: whatever becomes of a note, and wherever, shows
 // there as long as the page is open.
-import { deskRefusalOf, parseDeskState } from '../model/desks.js';
+import { deskRefusalOf, isDeskState, parseDeskState } from '../model/desks.js';
 import { noteFilePath, parseFileCreated } from '../model/notes.js';
 import { scopesOf } from '../model/pins.js';
 import { tellViewer } from './ask-viewer.js';
@@ -59,6 +59,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
     const desk = createViewerStore({
       address: '/api/desk',
       session: sessionId,
+      isKept: isDeskState,
       parse: parseDeskState,
       /** @param {import('../model/desks.js').DeskChange} what */
       body: (what) => what,

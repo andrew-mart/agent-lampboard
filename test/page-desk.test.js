@@ -429,6 +429,26 @@ test('Words the viewer cannot write are said to wait for that, not for its answe
   assert.deepEqual([kept, saved, desk(page).name], [['Release', [isUnsaved]], [], 'Ideas']);
 });
 
+// It answers with 200, and in JSON, as the viewer does
+test('What a login answers in the place of the viewer saves no note, and takes none away', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  for (const request of ['GET /api/desk', 'GET /api/notes', 'POST /api/notes', 'GET /api/pins', 'POST /api/pins']) page.viewer.answers(request, { error: 'login' });
+  await page.press('Write a note');
+  await page.type('Book the room');
+  await page.passes(2000);
+  await page.press('Unpin CHANGELOG.md');
+  await page.isComeBackTo();
+  const meanwhile = [desk(page), page.texts('.unsaved-notice')];
+
+  for (const request of ['GET /api/desk', 'GET /api/notes', 'POST /api/notes', 'GET /api/pins', 'POST /api/pins']) isMendedAt(page.viewer, request);
+  await page.passes(31_000);
+  const saved = page.texts('.unsaved-notice');
+  await page.reload();
+
+  const changed = { name: 'Release', notes: ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday'], pins: [] };
+  assert.deepEqual([meanwhile, saved, desk(page)], [[changed, ['Not saved yet: the viewer does not answer']], [], changed]);
+});
+
 test('Another desk is taken up only once the viewer has what was unpinned from this one', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   failsAt(page.viewer, 'POST /api/pins');

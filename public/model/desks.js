@@ -33,6 +33,9 @@ export const deskRefusals = {
   failed: 'The viewer did not answer.',
 };
 
+/** Whether an answer is the /api/desk reply. @param {unknown} json */
+export const isDeskState = (json) => isRecord(json) && Array.isArray(json.offered);
+
 /**
  * The /api/desk reply; a desk of another shape is none, and left out of those offered.
  * @param {unknown} json

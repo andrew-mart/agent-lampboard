@@ -27,6 +27,8 @@ export const unsavedEvent = 'viewer:unsaved';
  * @typedef {object} Kept — what the viewer keeps of a session, and how it is changed
  * @property {string} address — the viewer tells it there, and is told its changes
  * @property {string} session
+ * @property {(answer: unknown) => boolean} [isKept] - whether an answer is what the viewer keeps there, and not of something
+ *   that answers in its place: a list unless given
  * @property {(answer: unknown) => Value} parse — what the viewer answered, read; undefined, nothing answered yet: as when
  *   nothing is kept
  * @property {(value: Value, change: Change) => Value} [apply] - a change made on what shows, and nothing changed where it is
@@ -113,16 +115,19 @@ export function createViewerStore(kept) {
  * @param {Kept<Value, Change>} kept
  * @returns {SharedValue<Value, Change>}
  */
-function createHeld(of, { address, session, body = (change) => ({ change }), refusals = {}, isSaidThere, elsewhere, ...kind }) {
+function createHeld(of, { address, session, isKept = Array.isArray, body = (change) => ({ change }), refusals = {}, isSaidThere, elsewhere, ...kind }) {
   /** The browser asks its user before it closes the page. @param {Event} event */
   const askBeforeClosing = (event) => event.preventDefault();
   const unsaved = createUnsavedTeller(of, refusals);
+  /** @param {unknown} answer */
+  const refusalOf = (answer) => refusalIn(answer, isKept);
   return createSharedValue({
     ...kind,
+    refusalOf,
     ask: () => askViewer(address, { session }, { withinMs: answerMs }),
     async tell(change, id) {
       const answer = await tellViewer(address, { session, ...body(change) }, { withinMs: answerMs, changeId: id });
-      const error = refusalIn(answer);
+      const error = refusalOf(answer);
       // a change that does not show until it is made is its maker's to speak of
       if (kind.apply !== undefined) unsaved.answered(error, { isSaidThere: isSaidThere?.(change) === true });
       const where = error === undefined ? elsewhere?.(kind.parse(answer), change) : undefined;
@@ -183,6 +188,7 @@ function createUnsavedTeller(of, refusals) {
  * @property {() => Promise<unknown>} ask — the viewer's answer, undefined for none
  * @property {(change: Change, id: string) => Promise<unknown>} tell — its answer to a change; id: the change's own, by which
  *   the viewer makes it once, however often it is told (server/told-once.js)
+ * @property {(answer: unknown) => string | undefined} refusalOf — why an answer does not have what the viewer keeps (refusalIn)
  * @property {(answer: unknown) => Value} parse
  * @property {(value: Value, change: Change) => Value} [apply]
  * @property {(earlier: Change, later: Change) => Change | undefined} [join]
@@ -228,7 +234,7 @@ function waitingOf(change) {
  * @param {Shared<Value, Change>} shared
  * @returns {SharedValue<Value, Change>}
  */
-function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll }) {
+function createSharedValue({ ask, tell, refusalOf, parse, apply, join, onWaiting, onToldAll }) {
   const untold = parse(undefined);
   /** What the viewer told last. */
   let told = untold;
@@ -263,7 +269,7 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     turns += 1;
     const turn = turns;
     const answer = await ask();
-    if (refusalIn(answer) !== undefined) {
+    if (refusalOf(answer) !== undefined) {
       // in vain, and nothing was asked or told since
       if (turn === turns) retry.later();
     } else if (take(turn, answer)) show();
@@ -281,7 +287,7 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
   /** The viewer's answer to a change. @param {Waiting<Change>} one */
   const answerTo = async ({ change, id }) => {
     const answer = await tell(change, id);
-    return answer === undefined && apply === undefined ? tell(change, id) : answer;
+    return refusalOf(answer) === 'no-answer' && apply === undefined ? tell(change, id) : answer;
   };
   /**
    * What waits is told, or else the list read, if anybody shows it: read before the viewer has made a change on its way, it
@@ -302,7 +308,7 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     const turn = turns;
     const answer = await answerTo(first);
     isTelling = false;
-    const error = refusalIn(answer);
+    const error = refusalOf(answer);
     if (isToCome(error) && apply !== undefined) {
       tellAsking(false);
       return retry.later();

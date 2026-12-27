@@ -3,6 +3,7 @@
 // — and its own (~/.agent-lampboard/pins.json). A change of its desk's belongs to the desk that showed as it was made, as one
 // of the notes does (notes-store.js).
 import { isAtDesk, onDeskLeft } from '../model/desks.js';
+import { isRecord } from '../model/narrow.js';
 import { changePins, parseSessionPins, pinKey, pinMoves, scopesOf } from '../model/pins.js';
 import { createViewerStore } from './viewer-store.js';
 
@@ -39,6 +40,7 @@ export function createPinsStore(sessionId, onChange, onDeskWrite) {
   const pins = createViewerStore({
     address: '/api/pins',
     session: sessionId,
+    isKept: (answer) => isRecord(answer) && Array.isArray(answer.folder),
     parse: parseSessionPins,
     /** @param {SessionPins} now @param {PinChangeMade} made @returns {SessionPins} */
     apply: (now, { scope, desk, change }) => (isAtDesk(desk, now.desk) ? { ...now, [scope]: changePins(now[scope], change) } : now),
