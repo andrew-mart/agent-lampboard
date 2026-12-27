@@ -76,7 +76,6 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
    * @param {string} id @param {F} feed
    */
   const keep = (id, feed) => {
-    kept.delete(id);
     const others = [...kept].map(([other, { scroller }]) => ({ other, elements: elementsIn(scroller) }));
     kept.set(id, feed);
     let elements = others.reduce((sum, one) => sum + one.elements, elementsIn(feed.scroller));
