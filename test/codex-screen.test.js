@@ -286,6 +286,11 @@ test('Paragraphs of own words among the answers are not taken for all there is t
   assert.deepEqual([asked?.lines, asked?.options.map(({ label, current }) => [label, current])], [['Which bed?'], [['The sunny one', false], ['by the wall', true]]]);
 });
 
+// Enter would give whichever has the cursor
+test('Answers of a question asked while Codex works are not told of with the cursor on none', () => {
+  assert.equal(codexDialog(['  Which bed?', '', '    1. The sunny one', '    2. Other', '', '  enter submit   ^] skip   shift+→ main prompt'].join('\n')), undefined);
+});
+
 // Its keys may be cut by the end of a low terminal: with those to leave it by out of view nothing is told, for Esc would stop the turn
 test('What is asked while Codex works is told only with all of its keys in view', () => {
   const asked = (/** @type {readonly string[]} */ keys) => ['• Queued follow-up inputs', '', '  Which bed?', '', '  › 1. Tomatoes', '    2. Beans', '', ...keys].join('\n');

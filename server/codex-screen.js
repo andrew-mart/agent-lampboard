@@ -286,8 +286,8 @@ function typedOver(lines) {
   const last = lines.findLastIndex((line, at) => at < keys && line.trim() !== '');
   const first = lines.findLastIndex((line, at) => at < last && line.trim() === '') + 1;
   const block = lines.slice(first, last + 1);
-  const isUnderQuestion = lines.slice(0, first).some((line) => line.trim() !== '');
-  if (!isUnderQuestion || block.some((line) => optionLine.test(line))) return undefined;
+  // options with the cursor on none
+  if (block.some((line) => optionLine.test(line))) return undefined;
   return { options: [{ label: block.map((line) => line.trim()).join(' '), current: true }], first, last };
 }
 
