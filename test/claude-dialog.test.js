@@ -11,12 +11,15 @@ const read = (screen) => factsOf(choiceDialog(screen));
 /** The conversation above the dialog: the prompt that asked, with a numbered list in it that is no choice. */
 const above = [' ▐▛███▛█   Claude Code v2.1.296', '❯ Ask me two questions:', '  1. a colour', '  2. the sizes', ''];
 
+// A model's name and, after a gap, what it is for: with a gap of its own that is one note still
 test('choiceDialog_Should_ShowGptModelPicker', () => {
-  const picker = [rule, '  Select model', '  Switch between models.', '', '  1. Default (recommended)', ' > 2. GPT-6 Sol √            Custom model (gpt-6-sol)', ' ↓ 3. GPT-6.1 Sol            Custom model (gpt-6.1-sol)', '    … +1 model', '', '  Enter to set as default · s to use this session only · Esc to', '  cancel'].join('\n');
-  const dialog = choiceDialog(picker);
+  const picker = [rule, '  Select model', '  Switch between models.', '', '  1. Default (recommended)', ' > 2. GPT-6 Sol √            Custom model (gpt-6-sol)', ' ↓ 3. GPT-6.1 Sol            Custom model   (gpt-6.1-sol)', '    … +1 model', '', '  Enter to set as default · s to use this session only · Esc to', '  cancel'].join('\n');
 
-  assert.deepEqual(dialog?.options.map((option) => [option.number, option.current]), [['1', false], ['2', true], ['3', false]]);
-  assert.match(dialog?.options[1]?.label ?? '', /GPT-6 Sol/);
+  assert.deepEqual(read(picker)?.options, [
+    { number: '1', label: 'Default (recommended)', current: false },
+    { number: '2', label: 'GPT-6 Sol √', detail: 'Custom model (gpt-6-sol)', current: true },
+    { number: '3', label: 'GPT-6.1 Sol', detail: 'Custom model (gpt-6.1-sol)', current: false },
+  ]);
 });
 
 // The effort line under Claude Code's models tells the level set, one of five, gone along with ← and →; a model with none

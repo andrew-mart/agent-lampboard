@@ -166,6 +166,17 @@ test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDia
   );
 });
 
+// A line set in as far as what an option goes on with, but right over the first one, is the question's: there is no option over it
+test('What stands set in over the first option belongs to the question', () => {
+  const asked = codexDialog(['  Which path should we use?', '     The fast one skips validation.', '› 1. Fast path', '  2. Safe path', '', '  enter to submit answer · esc to interrupt'].join('\n'));
+
+  assert.deepEqual(factsOf(asked), {
+    lines: ['Which path should we use?', 'The fast one skips validation.'],
+    options: [{ number: '1', label: 'Fast path', current: true }, { number: '2', label: 'Safe path', current: false }],
+    ways: ['Cancel (Esc)'],
+  });
+});
+
 // The explicit question shortcut can open the queue even with a draft. A queued message can own that key instead.
 test('showsQueuedQuestion_Should_FollowTheQuestionHintWithOrWithoutADraft', () => {
   const ready = ['• Working (12s • esc to interrupt)', '', '• Queued follow-up inputs', '  ? 1 question', '  shift+← to answer', '', '› Ask Codex to do anything', ...footer].join('\n');
