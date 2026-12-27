@@ -31,12 +31,13 @@ test('What is asked goes in the address, whatever is in it, but for what is not 
   assert.deepEqual(answer, { entries: [] });
 });
 
-test('A question that is all in its address goes to it as it is', async () => {
+test('What a question has in its address already stays there', async () => {
   const got = viewerGiving(Response.json([]));
 
   await askViewer('/api/phrases');
+  await askViewer('/api/notes?with=desk', { session: 's1' });
 
-  assert.equal(got[0]?.url, 'http://localhost/api/phrases');
+  assert.deepEqual(got.map(({ url }) => url), ['http://localhost/api/phrases', 'http://localhost/api/notes?with=desk&session=s1']);
 });
 
 test('What is told goes as JSON, with what the viewer knows its own page by', async () => {

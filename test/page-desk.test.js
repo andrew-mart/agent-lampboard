@@ -334,9 +334,55 @@ for (const [how, becomes] of unheard) {
   });
 }
 
+/** The files of the desks. */
+const [atRelease, atIdeas] = ['/home/ann/shop/.desks/Release.json', '/home/ann/.desks/Ideas.json'];
+const hasLeft = 'What you wrote is on the desk “Release”, which this session has left.';
+
+// From another device, or another session of the folder, another desk is taken up meanwhile, with the same file pinned
+test('What was changed at a desk out of reach is changed there, though its session is at another one by then', async (t) => {
+  const page = await openPage(t, { ...knows, desks: [release, { ...ideas, pins: ['/home/ann/ideas.txt', '/home/ann/shop/CHANGELOG.md'] }] }, { at: `#/${checkout.id}` });
+  await page.viewer.leaves();
+  await page.press('Write a note');
+  await page.type('Book the room');
+  await page.passes(2000);
+  await page.press('Unpin CHANGELOG.md');
+  await page.viewer.deskIsTakenUpElsewhere(checkout, atIdeas);
+
+  await page.viewer.comesBack();
+  assert.deepEqual(desk(page), { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt', 'CHANGELOG.md'] });
+  assert.deepEqual(page.texts('.unsaved-notice'), [hasLeft]);
+
+  await page.press('Ideas');
+  await page.press(atRelease);
+  assert.deepEqual(desk(page), { name: 'Release', notes: ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday'], pins: [] });
+});
+
+// The answer to the first words brings the notes of the other desk, and the note goes from the page with the last ones unsaved
+for (const { where, opens, note } of [
+  { where: 'beside the session', opens: 'Show the note in full here', note: '.note' },
+  { where: 'in the side panel', opens: 'Freeze on Friday', note: '.note-panel' },
+]) {
+  test(`All that is typed in a note ${where} is in it, though its session is at another desk by the time the viewer hears of it`, async (t) => {
+    const page = await openPage(t, { ...knows, desks: [{ ...release, notes: ['Freeze on Friday'] }, ideas] }, { at: `#/${checkout.id}` });
+    await page.press(opens);
+    await page.press('Freeze on Friday', { in: note });
+    await page.viewer.deskIsTakenUpElsewhere(checkout, atIdeas);
+    page.viewer.hold('POST /api/notes', { times: 1 });
+    await page.type('Tell Ann. ');
+    await page.passes(2000);
+    await page.type('And Ben. ');
+
+    await page.viewer.release('POST /api/notes');
+    assert.deepEqual([desk(page), page.texts(note)], [{ name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] }, []]);
+
+    await page.press('Ideas');
+    await page.press(atRelease);
+    assert.deepEqual([...desk(page).notes, ...page.texts('.note .cm-content')], ['Tell Ann. And Ben.']);
+  });
+}
+
 const isUnsaved = 'What was changed at this desk is not saved yet. Try again once it is.';
 
-// The viewer takes a change of the notes to the desk the session is at by then
 test('Another desk is taken up only once the viewer has the note written at this one', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   losesNextNote(page.viewer);

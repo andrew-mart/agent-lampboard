@@ -63,9 +63,9 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
       /** @param {import('../model/desks.js').DeskChange} what */
       body: (what) => what,
     });
-    /** The first note, or file pinned, makes the desk. */
-    const onWrite = () => {
-      if (desk.now().current === undefined) desk.reload();
+    /** The first note, or file pinned, makes the desk, and another session may have taken up another. @param {string | undefined} at */
+    const onWrite = (at) => {
+      if (desk.now().current?.path !== at) for (const kept of [desk, notes, pins]) kept.reload();
     };
     let areNotesRead = false;
     const notes = createNotesStore(sessionId, (list) => {
@@ -122,7 +122,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
 
     const deskView = createDeskView({
       async change(what) {
-        // the viewer takes a change to the desk the session is at by then: what was changed at this one goes first
+        // what was changed at this desk goes first: once another one shows, nobody sees here that it waits, or is refused
         notesView.save();
         for (const note of inPanel(sessionId)) note.save();
         const [hasNotes, hasPins] = await Promise.all([notes.flush(), pins.flush()]);

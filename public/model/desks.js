@@ -15,7 +15,8 @@ import { isRecord, text } from './narrow.js';
  *   note or file pinned makes one
  * @typedef {'no-desk' | 'no-folder' | 'exists' | 'not-found' | 'not-a-folder' | 'not-absolute' | 'unsaved' | 'viewer-failed' | 'failed'} DeskRefusal
  *   — unsaved: what was changed at the desk the session is at waits to be saved there
- * @typedef {{ action: 'choose', path: string } | { action: 'create', name: string } | { action: 'move', folder: string }} DeskChange
+ * @typedef {{ action: 'choose', path: string } | { action: 'create', name: string } | { action: 'move', path: string | undefined, folder: string }} DeskChange
+ *   — path: the file of the desk taken up, or of the one that is moved, as the page shows it
  */
 
 /** Why a desk was not taken up, made or moved, as the page tells it. */
@@ -50,6 +51,17 @@ export function parseDeskState(json) {
 export function deskRefusalOf(error) {
   return refusalKinds.find((kind) => kind === error) ?? 'failed';
 }
+
+/**
+ * Whether what was changed at a desk is among what is told of a desk by now: its session may have left it since.
+ * @param {string | undefined} madeAt — the desk's file; undefined: there was none yet, or it was not told, and the viewer makes
+ *   the change at whichever the session is at
+ * @param {string | undefined} told — that of the one told of now
+ */
+export const isAtDesk = (madeAt, told) => madeAt === undefined || madeAt === told;
+
+/** Where something is that was changed at a desk which its session has left, for whoever looks for it. @param {string} desk */
+export const onDeskLeft = (desk) => `is on the desk “${desk.split(/[\\/]/).at(-1)?.replace(/\.json$/i, '')}”, which this session has left.`;
 
 /** @type {readonly DeskRefusal[]} */
 const refusalKinds = ['no-desk', 'no-folder', 'exists', 'not-found', 'not-a-folder', 'not-absolute', 'viewer-failed', 'failed'];

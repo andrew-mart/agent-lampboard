@@ -413,6 +413,11 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
         replies['POST /api/notes']?.({ request: 'POST /api/notes', query: {}, body: { session: id, change } });
         await changed();
       },
+      /** On another device a session takes up another desk. @param {Session} session @param {string} path — the desk's file */
+      async deskIsTakenUpElsewhere({ id }, path) {
+        replies['POST /api/desk']?.({ request: 'POST /api/desk', query: {}, body: { session: id, action: 'choose', path } });
+        await changed();
+      },
     },
   };
 }

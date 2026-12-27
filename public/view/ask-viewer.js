@@ -38,7 +38,7 @@ export async function askViewer(address, query = {}, patience = {}) {
     if (value !== undefined) params.set(name, String(value));
   }
   const asked = params.toString();
-  return answerOf(asked === '' ? address : `${address}?${asked}`, patience, readJson);
+  return answerOf(asked === '' ? address : `${address}${address.includes('?') ? '&' : '?'}${asked}`, patience, readJson);
 }
 
 /**

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isRecord } from '../public/model/narrow.js';
 import { createPinsStore } from '../public/view/pins-store.js';
+import { unsavedEvent } from '../public/view/viewer-store.js';
 import { createViewerByHand, openBarePage } from '../test-support/viewer-by-hand.js';
 
 const spec = 'D:\\dev\\shop\\docs\\spec.md';
@@ -102,3 +103,53 @@ test('pinsStore_Should_TellWhetherPathIsPinned_AndNamePinWhereverItIsPinned', as
     },
   );
 });
+
+/** The files of two desks: the one the session is at as the page shows it, and the one it is at by the time the viewer hears of a change. */
+const [release, ideas] = ['D:\\dev\\shop\\.desks\\Release.json', 'D:\\dev\\.desks\\Ideas.json'];
+
+// Another session of the folder takes the other desk up meanwhile, which has the same file pinned
+test('What is pinned to the desk and unpinned is told with the desk that is shown, and shows on no other', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  /** @type {(string | undefined)[]} */
+  const at = [];
+  const [pin, plan] = [spec, 'D:\\dev\\shop\\plan.md'].map((path) => ({ path, at: '2026-10-28T09:00:00.000Z' }));
+  const store = createPinsStore(t.name, nothing, (desk) => at.push(desk));
+  await viewer.next('GET /api/pins').answer({ desk: release, folder: [pin], session: [plan] });
+  store.unpin(spec);
+  store.unpin('D:\\dev\\shop\\plan.md');
+  store.pin('folder', 'D:\\dev\\shop\\todo.md');
+
+  const byThen = { desk: ideas, folder: [pin], session: [plan] };
+  const told = [viewer.next('POST /api/pins')];
+  await told[0]?.answer(byThen);
+  const shown = store.now();
+  for (const answer of [{ ...byThen, session: [] }, { ...byThen, session: [] }]) {
+    const request = viewer.next('POST /api/pins');
+    told.push(request);
+    await request.answer(answer);
+  }
+
+  assert.deepEqual(told.map(({ body }) => [body.scope, body.desk]), [['folder', release], ['session', undefined], ['folder', release]]);
+  assert.deepEqual([shown, store.now(), at], [{ ...byThen, session: [] }, { ...byThen, session: [] }, [ideas, ideas]]);
+});
+
+for (const { how, by, said } of [
+  { how: 'to a desk that was left', by: { desk: ideas, folder: [] }, said: ['What you pinned is on the desk “Release”, which this session has left.'] },
+  { how: 'to a desk that was moved', by: { desk: 'D:\\dev\\.desks\\Release.json', folder: [{ path: 'd:/dev/shop/docs/spec.md', at: '2026-10-28T09:00:00.000Z' }] }, said: [] },
+]) {
+  test(`Of a file pinned ${how} the page is told ${said.length === 0 ? 'nothing' : 'where it is'}`, async (t) => {
+    openBarePage(t);
+    const viewer = createViewerByHand();
+    /** @type {string[]} */
+    const where = [];
+    window.addEventListener(unsavedEvent, (event) => event instanceof CustomEvent && where.push(event.detail.where));
+    const store = createPinsStore(t.name, nothing, nothing);
+    await viewer.next('GET /api/pins').answer({ desk: release, folder: [], session: [] });
+
+    store.pin('folder', spec);
+    await viewer.next('POST /api/pins').answer({ ...by, session: [] });
+
+    assert.deepEqual(where, said);
+  });
+}
