@@ -1,6 +1,5 @@
 // @ts-check
 // Viewer page: session list on the left, the selected session on the right. Session address is #/<id>.
-import { isRecord } from './model/narrow.js';
 import { parseSkills } from './model/command-suggest.js';
 import { leftOut } from './model/folder-filter.js';
 import { leftOutOfGroups, parseGroupsShown, withGroupRenamed } from './model/group-filter.js';
@@ -525,22 +524,10 @@ function createPage() {
   // on a phone, the strip under the box — the space it leaves there — slides the recent tabs up from the bottom
   const tabsGrip = h('button', { className: 'tabs-grip', title: 'Recent tabs', attrs: { type: 'button', 'aria-label': 'Recent tabs' } }, [h('span', { className: 'tabs-grip-bar' })]);
   tabsGrip.addEventListener('click', () => tabSwitcher.openFromBottom());
-  /** The words Lucide's icons are found by: asked for the first time its icons are, once. */
-  /** @type {Promise<Readonly<Record<string, readonly string[]>>> | undefined} */
-  let lucideWords;
-  const lucideTags = () => {
-    lucideWords ??= askViewer(new URL('vendor/lucide/tags.json', document.baseURI).href).then((json) => {
-      // out of reach of the viewer: asked for again the next time
-      if (json === undefined) lucideWords = undefined;
-      return parseLucideTags(json);
-    });
-    return lucideWords;
-  };
   const herdrSidebar = createHerdrSidebar(herdrPanel, {
     carryOut: herdr.carryOut,
     open: address.go,
     folders,
-    lucideTags,
     toggleKept: herdr.toggleKept,
     lists: {
       chooseOrder: (sessionOrder) => {
@@ -586,7 +573,7 @@ function createPage() {
       state.change({ listChosen });
     },
   }, overlays);
-  const tabBar = createTabBar({ carryOut: herdr.carryOut, open: address.go, folders, lucideTags, toggleKept: herdr.toggleKept, corner: systemMeters.element }, overlays);
+  const tabBar = createTabBar({ carryOut: herdr.carryOut, open: address.go, folders, toggleKept: herdr.toggleKept, corner: systemMeters.element }, overlays);
   /** What the prompt boxes of the sessions hold, whichever of them is shown. */
   const boxes = createPromptBoxes({
     onTaken: (session, text) => {
@@ -1121,16 +1108,6 @@ function createOfflineNotice() {
   ]);
   document.body.append(element);
   return element;
-}
-
-/**
- * The words each of Lucide's icons is found by, by its name; none for what is not so.
- * @param {unknown} json — Lucide's tags.json
- * @returns {Readonly<Record<string, readonly string[]>>}
- */
-function parseLucideTags(json) {
-  if (!isRecord(json)) return {};
-  return Object.fromEntries(Object.entries(json).flatMap(([name, words]) => (Array.isArray(words) ? [[name, words.filter((word) => typeof word === 'string')]] : [])));
 }
 
 /**

@@ -20,14 +20,14 @@ import { startButtons } from './start-buttons.js';
  * @param {Parameters<typeof startButtons>[0]} parts.installed
  * @param {import('../model/herdr-commands.js').CarryOut} parts.carryOut
  * @param {import('./folder-offers.js').Folders} parts.folders
- * @param {import('./icon-picker.js').Icons} parts.icons
+ * @param {readonly string[]} parts.recentIcons - those picked last, the latest first
  * @param {(target: string) => void} parts.open - goes to a page address: the new tab's
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, focus: () => void }}
  */
-export function createNewTabForm({ within, beside, installed, carryOut, folders, icons, open }, overlays) {
+export function createNewTabForm({ within, beside, installed, carryOut, folders, recentIcons, open }, overlays) {
   const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
-  const picker = createIconPicker(undefined, name, { icons: iconsAtHand(icons.recent, tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
+  const picker = createIconPicker(undefined, name, { icons: iconsAtHand(recentIcons, tabIcons), title: 'Icon of the tab', withLucide: false }, overlays);
   const folder = createFolderChoice({ beside: beside.folder, folders, onDropped: () => name.focus(), onEnter: () => void add('claude') }, overlays);
   const cancel = iconButton('herdr-tab-new-cancel', 'cross', 'Cancel (Esc)');
   const message = h('span', { className: 'herdr-tab-new-failed', attrs: { hidden: '' } });

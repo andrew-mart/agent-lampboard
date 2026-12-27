@@ -99,12 +99,12 @@ function emojiOf(icon) {
  * @param {import('../model/herdr.js').HerdrWorkspace} workspace
  * @param {object} how
  * @param {import('../model/herdr-commands.js').CarryOut} how.carryOut
- * @param {import('./icon-picker.js').Icons} how.icons
+ * @param {readonly string[]} how.recentIcons - those picked last, the latest first
  * @param {() => void} how.onDone - one was picked, and herdr has answered
  * @param {(by: import('./overlays.js').ClosedBy) => void} how.onAway - they are put away, none picked
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function pickWorkspaceIcon(from, workspace, { carryOut, icons, onDone, onAway }, overlays) {
+export function pickWorkspaceIcon(from, workspace, { carryOut, recentIcons, onDone, onAway }, overlays) {
   /** @param {string | undefined} icon */
   const mark = async (icon) => {
     await nameWorkspace(carryOut, workspace, splitTabIcon(workspace.label).name, { icon });
@@ -113,8 +113,8 @@ export function pickWorkspaceIcon(from, workspace, { carryOut, icons, onDone, on
   openIconPalette({
     from,
     hue: String(workspaceHue(workspace.label)),
-    icons: iconsAtHand(icons.recent, workspaceIcons),
-    lucide: { tags: icons.lucideTags },
+    icons: iconsAtHand(recentIcons, workspaceIcons),
+    withLucide: true,
     onChoose: (icon) => void mark(icon),
     onAway,
   }, overlays);

@@ -30,7 +30,6 @@ import { tintByWorkspace } from './workspace-tint.js';
  * @property {import('../model/herdr-commands.js').CarryOut} carryOut — resolves once the page shows the change
  * @property {(target: string) => void} open — goes to a page address
  * @property {import('./folder-offers.js').Folders} folders
- * @property {import('./icon-picker.js').Icons['lucideTags']} lucideTags
  * @property {(pane: import('../model/herdr.js').HerdrPane) => void} toggleKept — its agent's lamp is kept lit to come back to, or
  *   let go out
  * @property {ListsChosen} lists
@@ -82,7 +81,7 @@ export function paneFacts({ workspace, tab, pane }, seen) {
  * @param {SidebarParts} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createHerdrSidebar(element, { carryOut, open, folders, lucideTags, toggleKept, lists }, overlays) {
+export function createHerdrSidebar(element, { carryOut, open, folders, toggleKept, lists }, overlays) {
   /** How long each workspace and agent has been at work: their robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   let shown = '';
@@ -118,8 +117,8 @@ export function createHerdrSidebar(element, { carryOut, open, folders, lucideTag
   };
   /** What the sidebar was given last: drawn again once a name is typed or a closing answered. @type {SidebarNow | undefined} */
   let given;
-  /** The icons at hand first are those herdr's layout tells. @returns {import('./icon-picker.js').Icons} */
-  const iconsNow = () => ({ recent: given?.lit.recentIcons ?? [], lucideTags });
+  /** The icons put on tabs and workspaces last, as herdr's layout tells them. */
+  const recentIcons = () => given?.lit.recentIcons ?? [];
   /** While a row is being named or closed the lists stay as they are: a look at herdr every few seconds would undo the
    * typing. */
   let busy = false;
@@ -218,7 +217,7 @@ export function createHerdrSidebar(element, { carryOut, open, folders, lucideTag
       event.stopPropagation();
       if (busy) return;
       busy = true;
-      pickWorkspaceIcon(shown, workspace, { carryOut, icons: iconsNow(), onDone: redraw, onAway: goOn }, overlays);
+      pickWorkspaceIcon(shown, workspace, { carryOut, recentIcons: recentIcons(), onDone: redraw, onAway: goOn }, overlays);
     });
   };
   /**
@@ -228,7 +227,7 @@ export function createHerdrSidebar(element, { carryOut, open, folders, lucideTag
    */
   const workspaceNaming = (workspace) => (box) => {
     box.value = workspaceName(workspace);
-    const picker = createIconPicker(workspace.icon, box, { icons: iconsAtHand(iconsNow().recent, workspaceIcons), title: 'Icon of the workspace', lucide: { tags: lucideTags } }, overlays);
+    const picker = createIconPicker(workspace.icon, box, { icons: iconsAtHand(recentIcons(), workspaceIcons), title: 'Icon of the workspace', withLucide: true }, overlays);
     return { beside: [picker.element], send: () => (box.value.trim() === '' ? undefined : nameWorkspace(carryOut, workspace, box.value, picker.picked())) };
   };
   /**
