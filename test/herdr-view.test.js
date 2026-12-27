@@ -2056,6 +2056,29 @@ test('continueTab_Should_ResumeTabsLatestConversationInItsShell_NeverOverWhatRun
   });
 });
 
+// Enter would run what someone left unfinished at the prompt, the command after it its last words
+test('A tab goes on by its command alone, whatever was left unfinished at its prompt', async () => {
+  const conversation = 'a1b2c3d4-1111-4222-8333-944455556601';
+  const herdr = tabsHerdr({ panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', cwd: 'D:/shop', pid: 300, shell_pid: 300 }] });
+  let line = 'rm -r old ';
+  /** @type {string[]} */
+  const ran = [];
+  const view = viewOf({
+    herdr: async (args) => {
+      const [, command, , ...what] = args;
+      if (command === 'send-text') line += what[0];
+      if (command === 'send-keys' && what.includes('enter')) ran.push(line);
+      if (command === 'send-keys') line = '';
+      return herdr.run(args);
+    },
+    sessions: sessionsOf({ id: conversation, cwd: 'D:\\shop' }),
+  });
+
+  const outcome = await view.carryOut('continueTab', { tab: 'w2:t1' });
+
+  assert.deepEqual([outcome, ran], [{ ok: true }, [`claude --resume ${conversation}`]]);
+});
+
 // A tab whose last conversation was agy's goes on with it in agy; one agy holds open now — a program's run writing it,
 // another terminal — is not started twice
 test('continueTab_Should_ResumeAgysConversationInAgy_UnlessAgyHoldsItNow', async () => {
@@ -2145,6 +2168,12 @@ test('restart_Should_EndAgyOverItsShell_AndResumeConversationOrStartFreshInItsTa
   /** @type {number[]} */
   const vouched = [];
   const env = [{ name: 'CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP', value: '1' }];
+  /** @param {number} pid */
+  const backToTheShell = (pid) => {
+    const pane = panes.find((one) => one.pid === pid);
+    if (pane !== undefined) Object.assign(pane, { pid: pane.shell_pid, argv: undefined });
+    return true;
+  };
   /** @param {{ hasAgy?: boolean, ends?: boolean, refreshMs?: number }} [setup] */
   const viewer = ({ hasAgy = true, ends = true, refreshMs = 0 } = {}) =>
     viewOf({
@@ -2153,14 +2182,14 @@ test('restart_Should_EndAgyOverItsShell_AndResumeConversationOrStartFreshInItsTa
       agySeen: (pids) => vouched.push(...pids),
       refreshMs,
       agyCommand: hasAgy ? 'my-agy' : undefined,
-      restart: { env, shell: 'powershell', endProcess: async (pid) => (ended.push(pid), ends) },
+      restart: { env, shell: 'powershell', endProcess: async (pid) => (ended.push(pid), ends && backToTheShell(pid)) },
     });
 
   // cached view & agyProcessesTold before restart: once restarted with a new process, the next layout sees it
   const cached = viewer({ refreshMs: 60_000 });
   await cached.layout();
   const resumed = await cached.carryOut('restartSession', { session: filters, variables: 'none', launcher: 'as-it-ran' });
-  filtersPane.pid = 51599;
+  Object.assign(filtersPane, { pid: 51599, argv: ['agy', '--conversation', filters] });
   await cached.layout();
   const vouchedAfterRestart = vouched.includes(51599);
   filtersRun.serverPid = 51599;

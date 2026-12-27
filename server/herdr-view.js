@@ -467,7 +467,8 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
      * computer — goes on with the conversation that ran last in it (model/history.js): Claude Code resumes it there,
      * through GPT when it ran so, or Codex does, or agy; a tab the history does not know goes on with its folder's latest
      * Claude Code conversation, as claude --continue would, resumed by its id. Nothing is typed into a tab where
-     * something runs, nor is a conversation Claude Code or agy runs anywhere now started twice.
+     * something runs, nor is a conversation Claude Code or agy runs anywhere now started twice; and a line left unfinished
+     * at the prompt is not run with the command.
      */
     async continueTab({ tab: tabId }) {
       const known = await sessions.list();
@@ -484,9 +485,10 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       const whose = known.find((one) => one.id === session)?.agent ?? 'claude';
       const started = await startOnce(session, `gone on with in ${tabId}`, async () => {
         if (await isOpen(session)) return false;
-        for (const one of panes) if ((await paneShell(herdr, one.paneId).isAtPrompt()) !== true) return false;
         const start = await goingOn(agentNamed(whose), { session, as: 'resume' });
-        return start !== undefined && startIn(pane.paneId, start);
+        if (start === undefined) return false;
+        for (const one of panes) if ((await paneShell(herdr, one.paneId).isAtPrompt()) !== true) return false;
+        return (await paneShell(herdr, pane.paneId).giveUpLine()) && startIn(pane.paneId, start);
       });
       return started ? { ok: true } : { ok: false, error: 'failed' };
     },
