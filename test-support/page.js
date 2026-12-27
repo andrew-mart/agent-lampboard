@@ -76,8 +76,8 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
     pagesOpened += 1;
     const build = pagesOpened.toString(16);
     const { window } = new JSDOM(html, { url: `http://localhost/${hash}`, pretendToBeVisual: true, virtualConsole: consoleTelling(errors) });
-    browser.open(window, { files: ['app.js', 'style.css'].map((name) => `/b/${build}/${name}`), now: clock.now });
-    Object.assign(window, clock.globals, viewer.line.connect({ html, ofBuild: build }));
+    browser.open(window, { now: clock.now });
+    Object.assign(window, clock.globals, viewer.line.connect({ ofBuild: build }));
     setVisibility(window.document, visibility);
     const editors = listenersOf(window.document, 'selectionchange');
     clock.globals.setInterval(viewer.line.ping, pingEveryMs);
@@ -178,8 +178,8 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
     sounds: browser.sounds,
     /** The addresses it opened in other tabs of the browser. */
     openedBeside: browser.tabs,
-    /** What the browser holds to open the page with, the viewer out of reach. */
-    leftToOpenOffline: browser.cached,
+    /** What the service worker of the browser was told, by this page and those before it. */
+    toldWorker: browser.toldWorker,
   };
 }
 

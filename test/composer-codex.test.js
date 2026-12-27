@@ -313,7 +313,6 @@ test('Clearing a Codex draft also removes the text after a cursor in the middle'
       if (args[1] === 'read' && suffix) return { ok: true, json: undefined, text: codexScreen(terminal.state.box + suffix) };
       if (args[1] === 'send-keys') {
         for (const key of args.slice(3)) {
-          if (key === 'delete') suffix = suffix.slice(1);
           if (key === 'ctrl+k') suffix = suffix.replace(/^[^\n]+|^\n/, '');
         }
       }

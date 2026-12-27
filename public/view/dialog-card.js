@@ -71,28 +71,30 @@ export function createDialogCard({ session, asker, answer }) {
     for (const button of element.querySelectorAll('button')) button.disabled = !areUsable && !button.matches('.dialog-card-fold');
   };
 
-  /** @param {Pressed} pressed @param {string} [words] - one's own */
-  const send = (pressed, words = '') => {
-    if (shown === undefined) return;
+  /**
+   * @param {Pressed} pressed
+   * @param {string} [words] - one's own
+   * @returns {Promise<boolean>} — whether the terminal took it
+   */
+  const send = async (pressed, words = '') => {
+    if (shown === undefined) return false;
     answering = true;
     setButtons(false);
     status.textContent = '';
-    void answer({ dialog: shown.id, pressed, words }).then((reply) => {
-      answering = false;
-      // a way on leaves the question as it was, to come back to
-      if (reply.ok && 'option' in pressed) unsent.forget();
-      // what the agent asks next may read word for word the same: the next look at the terminal (show) opens the card again
-      if (reply.ok) return;
-      setButtons(!isAway());
-      isRefusalNew = true;
-      status.textContent = reply.error === 'no-dialog' ? 'Your answer came too late: the question had changed in the terminal.' : 'The answer did not reach the terminal.';
-    });
+    const reply = await answer({ dialog: shown.id, pressed, words });
+    answering = false;
+    // what the agent asks next may read word for word the same: the next look at the terminal (show) opens the card again
+    if (reply.ok) return true;
+    setButtons(!isAway());
+    isRefusalNew = true;
+    status.textContent = reply.error === 'no-dialog' ? 'Your answer came too late: the question had changed in the terminal.' : 'The answer did not reach the terminal.';
+    return false;
   };
 
   /** @param {string} text @param {Pressed} pressed @param {string} className */
   const button = (text, pressed, className) => {
     const made = h('button', { className, text, attrs: { type: 'button' } });
-    made.addEventListener('click', () => send(pressed));
+    made.addEventListener('click', () => void send(pressed));
     return made;
   };
 
@@ -108,7 +110,7 @@ export function createDialogCard({ session, asker, answer }) {
     made.classList.toggle('current', option.current);
     // the terminal's cursor on it: lit again once one's own words no longer take Enter
     made.dataset.current = String(option.current);
-    made.addEventListener('click', () => send({ option: at }));
+    made.addEventListener('click', () => void send({ option: at }));
     return made;
   };
 
@@ -122,19 +124,20 @@ export function createDialogCard({ session, asker, answer }) {
   const ownWords = (dialog, option, at) => {
     const words = h('input', { className: 'dialog-own', attrs: { type: 'text', placeholder: 'An answer of your own', 'aria-label': 'An answer of your own' } });
     const go = h('button', { className: 'dialog-own-send', text: option.checked === undefined ? 'Answer' : 'Add', attrs: { type: 'button' } });
-    const submit = () => {
-      const text = words.value.replace(/\s+/g, ' ').trim();
-      if (text === '' || go.disabled) return;
-      send({ option: at }, text);
-    };
-    go.addEventListener('click', submit);
     const line = `${dialog.id} ${at}`;
+    const submit = async () => {
+      const written = words.value;
+      const text = written.replace(/\s+/g, ' ').trim();
+      if (text === '' || go.disabled) return;
+      if (await send({ option: at }, text)) unsent.forget(line, written);
+    };
+    go.addEventListener('click', () => void submit());
     words.value = unsent.of(line);
     words.addEventListener('input', () => unsent.keep(line, words.value));
     words.addEventListener('keydown', (event) => {
       if (!isEnterMeant(event)) return;
       event.preventDefault();
-      submit();
+      void submit();
     });
     // what Enter presses is lit: with words typed here, this button — else the choice the terminal's cursor is on
     const lightWhatEnterPresses = () => {
@@ -228,15 +231,20 @@ export function createDialogCard({ session, asker, answer }) {
  */
 function unsentWords(session) {
   const key = `viewer.answer.${session}`;
+  /** @param {string} line — of which question, and where in it @param {string} words */
+  const keptAs = (line, words) => `${line}\n${words}`;
   return {
-    /** @param {string} line — of which question, and where in it */
+    /** @param {string} line */
     of(line) {
       const [kept, words = ''] = recall(key).split('\n');
       return kept === line ? words : '';
     },
     /** @param {string} line @param {string} words */
-    keep: (line, words) => void remember(key, `${line}\n${words}`),
-    forget: () => void remember(key, ''),
+    keep: (line, words) => void remember(key, keptAs(line, words)),
+    /** Words that were sent; what was written since, in that line or for another question, is kept. @param {string} line @param {string} words */
+    forget(line, words) {
+      if (recall(key) === keptAs(line, words)) remember(key, '');
+    },
   };
 }
 

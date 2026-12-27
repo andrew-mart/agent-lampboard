@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { composerOver as createComposer } from '../test-support/agents.js';
 import { overTheWire, pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
+import { simulatedAgy } from '../test-support/simulated-agents.js';
 
 const conversation = 'c2da1db1-1271-4baa-aac2-0f4026b2453a';
 const rule = '─'.repeat(60);
@@ -49,10 +50,7 @@ function fakeHerdr({ asking, takes = Number.POSITIVE_INFINITY, scrolled, panel }
 const atWork = inPane({ agent: 'agy', pane: 'w2:p1', status: 'busy' });
 const atRest = inPane({ agent: 'agy', pane: 'w2:p1', status: 'idle' });
 
-/**
- * @param {import('../server/composer.js').Find} find
- * @param {ReturnType<typeof fakeHerdr>} herdr
- */
+/** @param {import('../server/composer.js').Find} find @param {{ run: import('../server/composer.js').RunHerdr }} herdr */
 const composerOf = (find, herdr) => createComposer({ herdr: herdr.run, find });
 
 // What agy does in its pane, and what it asks there, read off its screen
@@ -326,13 +324,9 @@ test('Clearing CLI input refuses an agy side answer above a draft', async () => 
 });
 
 test('Clearing the agy input removes the draft without taking back queued messages', async () => {
-  const agy = queueingAgy({ typedThere: ['Next'], draft: 'Partial message' });
-  const composer = createComposer({
-    herdr: agy.run,
-    find: atWork,
-  });
-  assert.deepEqual(await composer.clearInput(conversation), { ok: true, cleared: true });
-  assert.deepEqual(agy.left(), { box: '', queue: ['Next'] });
+  const agy = simulatedAgy({ queue: ['Next'], box: 'Partial message' });
+  assert.deepEqual(await composerOf(atWork, agy).clearInput(conversation), { ok: true, cleared: true });
+  assert.deepEqual([agy.box(), agy.queued()], ['', ['Next']]);
 });
 
 // What waits in agy's queue comes back out of its terminal for the page's box, to be changed or dropped there: ↑ on its

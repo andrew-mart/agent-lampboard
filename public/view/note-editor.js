@@ -8,7 +8,7 @@
 import { fileRefFromHref, findFileRefs } from '../model/file-ref.js';
 import { actionLabel, nextChoice } from '../model/view-settings.js';
 import { h } from './dom.js';
-import { createEditedText } from './edited-text.js';
+import { createEditedText, editorIsMissing } from './edited-text.js';
 import { icon } from './icons.js';
 import { renderMarkdown } from './markdown.js';
 import { saveAsTyped } from './save-as-typed.js';
@@ -132,7 +132,10 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     save(written);
   });
   let shownAs = shown;
+  /** How the editor that is there shows it. */
+  let mountedAs = shown;
   let wantsFocus = false;
+  const missing = h('div', { className: 'note-editor-missing', text: editorIsMissing });
   const undo = h('button', { className: 'icon-button note-undo', title: 'Undo — Ctrl+Z', attrs: { type: 'button', 'aria-label': 'Undo' } }, [icon('undo')]);
   const redo = h('button', { className: 'icon-button note-redo', title: 'Redo — Ctrl+Shift+Z', attrs: { type: 'button', 'aria-label': 'Redo' } }, [icon('redo')]);
   /** ↶ and ↷ there to press only while there is something to undo, or to do again. */
@@ -162,21 +165,33 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
   redo.addEventListener('click', () => words.editor()?.redo());
   // pressed, they take no focus: the cursor stays where it was in the note, on a phone the keyboard stays up
   for (const button of [undo, redo]) button.addEventListener('mousedown', (event) => event.preventDefault());
+  /** The editor cannot be made: the note goes on in the one it is in, shown as it is there; in none yet, it is there to read. */
+  const goOnWithout = () => {
+    if (words.editor() === undefined) element.append(missing);
+    shownAs = mountedAs;
+    return undefined;
+  };
   const makeEditor = async () => {
-    const host = h('div', { className: `note-editor-host ${shownAs}` });
-    const options = { shown: shownAs, placeholder, onChange: changed, onBlur: left, onOpen };
-    const editor = await words.editIn((given) => mount(host, { ...options, text: given }));
+    const asked = shownAs;
+    const host = h('div', { className: `note-editor-host ${asked}` });
+    const making = words.editIn(async (given) => {
+      const made = await mount(host, { text: given, shown: asked, placeholder, onChange: changed, onBlur: left, onOpen });
+      // the cursor may be in the one before, which goes now
+      if (words.editor()?.hasFocus() === true) wantsFocus = true;
+      return made;
+    });
+    const editor = await making.catch(goOnWithout);
     if (editor === undefined) return;
+    mountedAs = asked;
     showPressable();
     element.replaceChildren(host);
     if (wantsFocus) editor.focus();
     wantsFocus = false;
   };
   void makeEditor();
-  /** The editor made anew, what was typed saved first, the cursor kept in it if it was. */
+  /** The editor made anew, what was typed saved first. */
   const remake = () => {
     saving.saveNow();
-    wantsFocus = words.editor()?.hasFocus() ?? wantsFocus;
     void makeEditor();
   };
 

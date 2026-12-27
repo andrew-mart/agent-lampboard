@@ -703,7 +703,7 @@ pollWhileShown(window, {
   everyMs: computer.load.everyMs,
   first: 'now',
 });
-keepPageToOpen();
+keepPageToOpen(state);
 
 /**
  * Opens what the address names, and from then on keeps up with the list of sessions. A session opens from the list: from the

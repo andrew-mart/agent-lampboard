@@ -202,7 +202,8 @@ test('One’s own words are not taken away while they are typed', () => {
 test('One’s own words not sent yet come back with their question, and with no other', async () => {
   const session = 'one opened again';
   const card = cardShowing(colour, { session });
-  card.write('Purple');
+  // typed so far: a space after a word
+  card.write('Purple ');
   /** The words in the line of a question, as a card shows it. @param {ReturnType<typeof cardShowing>} by @param {readonly (Dialog | undefined)[]} asked */
   const wordsIn = (by, ...asked) => {
     for (const dialog of asked) by.show(dialog);
@@ -219,9 +220,28 @@ test('One’s own words not sent yet come back with their question, and with no 
   const words = { goneForAMoment, next, goneBackTo, notTaken: notTaken.ownWords().value, ofAnother };
   await notTaken.press('Answer');
 
-  assert.deepEqual(words, { goneForAMoment: 'Purple', next: '', goneBackTo: 'Purple', notTaken: 'Purple', ofAnother: '' });
+  assert.deepEqual(words, { goneForAMoment: 'Purple ', next: '', goneBackTo: 'Purple ', notTaken: 'Purple ', ofAnother: '' });
   assert.deepEqual([notTaken.answers.map((given) => given.words), cardShowing(colour, { session }).ownWords().value], [['Purple'], '']);
 });
+
+// The next question may be asked, and written for, while the answer to the one before is on its way still; or the reader may write on in the same line
+for (const [pressed, asked] of /** @type {const} */ ([['Answer', sizes], ['Green', sizes], ['Answer', colour]])) {
+  test(`What is written for ${asked.id} while “${pressed}” for colour is on its way is kept once that is taken`, async () => {
+    const session = `one asked for ${asked.id} after ${pressed}`;
+    /** @type {(reply: DialogReply) => void} */
+    let arrive = () => undefined;
+    const card = cardShowing(colour, { session, reply: new Promise((resolve) => (arrive = resolve)) });
+    card.write('Purple');
+
+    await card.press(pressed);
+    card.show(asked);
+    card.write('Medium');
+    arrive({ ok: true });
+    await settled();
+
+    assert.equal(cardShowing(asked, { session }).ownWords().value, 'Medium');
+  });
+}
 
 // Codex adds a line of its own to answers among which one is called as that is
 test('Of two lines for one’s own words each has its own back', () => {

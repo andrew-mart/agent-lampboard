@@ -23,7 +23,7 @@ function editorOver(text, { isSlow } = { isSlow: false }) {
   const writtenOver = [];
   /** @type {string[]} */
   const mounted = [];
-  /** The editors being loaded on a slow line, each let in by its call. @type {(() => void)[]} */
+  /** The editors being loaded on a slow line, each let in, or lost, by its call. @type {{ letIn: () => void, lose: () => void }[]} */
   const loading = [];
   /** @type {HTMLTextAreaElement | undefined} */
   let box;
@@ -57,7 +57,7 @@ function editorOver(text, { isSlow } = { isSlow: false }) {
       const area = window.document.createElement('textarea');
       area.value = given.text;
       host.replaceChildren(area);
-      if (isSlow) await new Promise((letIn) => void loading.push(() => letIn(undefined)));
+      if (isSlow) await new Promise((come, fail) => void loading.push({ letIn: () => come(undefined), lose: () => fail(new TypeError('Failed to fetch dynamically imported module')) }));
       box = area;
       done.length = 0;
       undone.length = 0;
@@ -94,7 +94,12 @@ function editorOver(text, { isSlow } = { isSlow: false }) {
   };
   /** The editor asked for as the first, second… comes at last. @param {number} nth */
   const letIn = async (nth) => {
-    loading[nth]?.();
+    loading[nth]?.letIn();
+    await mounting();
+  };
+  /** …or does not come after all. @param {number} nth */
+  const lose = async (nth) => {
+    loading[nth]?.lose();
     await mounting();
   };
   const leave = () => {
@@ -103,7 +108,7 @@ function editorOver(text, { isSlow } = { isSlow: false }) {
   };
   const shown = () => box?.value;
   const hasCursor = () => box !== undefined && window.document.activeElement === box;
-  return { editor, saved, writtenOver, mounted, letIn, type, leave, shown, hasCursor };
+  return { editor, saved, writtenOver, mounted, letIn, lose, type, leave, shown, hasCursor };
 }
 
 /** The editor made: its making's promises settled — setImmediate, not the timers a test may have taken over. */
@@ -291,7 +296,7 @@ test('The cursor asked for while the editor is made, or in it as another one is 
   const waiting = hasCursor();
   await letIn(1);
 
-  assert.deepEqual([asked, waiting, hasCursor()], [true, false, true]);
+  assert.deepEqual([asked, waiting, hasCursor()], [true, true, true]);
 });
 
 test('A note left with words just typed goes on showing them', async () => {
@@ -337,6 +342,53 @@ test('Shown the other way while its editor is still being made, a note stays so,
   await letIn(0);
 
   assert.deepEqual([...editor.element.querySelectorAll('.note-editor-host')].map(({ className }) => className), ['note-editor-host source']);
+});
+
+// A page open since before an update of the viewer is refused what it has not loaded yet
+test('A note whose editor does not come is shown as it reads, and says why; made anew it is there once one comes', async () => {
+  const { editor, letIn, lose, shown } = editorOver('# Plan', { isSlow: true });
+  const said = () => editor.element.querySelector('.note-editor-missing')?.textContent;
+  await mounting();
+  await lose(0);
+  const missing = [said(), editor.element.querySelector('h1')?.textContent];
+
+  editor.remake();
+  await mounting();
+  await letIn(1);
+
+  assert.deepEqual([missing, said(), shown()], [['The editor could not load: the viewer is out of reach, or was updated since this page was opened.', 'Plan'], undefined, '# Plan']);
+});
+
+test('A note stays in the editor it is in, to be typed in, when the one switched to does not come', async () => {
+  const { editor, saved, letIn, lose, type, leave, shown } = editorOver('# Plan', { isSlow: true });
+  await mounting();
+  await letIn(0);
+  editor.setShown('source');
+  await mounting();
+  await letIn(1);
+  editor.setShown('preview');
+  await mounting();
+  type('# Plan\n- one');
+
+  await lose(2);
+  type('# Plan\n- one\n- two');
+  leave();
+
+  assert.deepEqual([editor.shown(), shown(), saved], ['source', '# Plan\n- one\n- two', ['# Plan\n- one\n- two']]);
+  assert.deepEqual([...editor.element.children].map(({ className }) => className), ['note-editor-host source']);
+});
+
+test('What is typed in a note while its other editor is on its way is saved, and is in that once it has come', async () => {
+  const { editor, saved, mounted, letIn, type, shown } = editorOver('# Plan', { isSlow: true });
+  await mounting();
+  await letIn(0);
+  editor.setShown('source');
+  await mounting();
+  type('# Plan\n- one');
+
+  await letIn(1);
+
+  assert.deepEqual([mounted, shown(), editor.shown(), saved], [['preview: # Plan', 'source: # Plan'], '# Plan\n- one', 'source', ['# Plan\n- one']]);
 });
 
 // Shown as its source — the fallback — and back as it reads: the editor made anew each time with the text as it stands,

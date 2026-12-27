@@ -7,7 +7,7 @@
 import { isRecord, text } from '../model/narrow.js';
 import { answerMs, refusalIn, tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
-import { createEditedText } from './edited-text.js';
+import { createEditedText, editorIsMissing } from './edited-text.js';
 import { icon } from './icons.js';
 import { readFile } from './read-file.js';
 import { unsavedEvent } from './viewer-store.js';
@@ -82,7 +82,7 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
   const status = h('span', { className: 'code-edit-status', attrs: { role: 'status' } });
   const note = h('div', { className: 'code-edit-note' });
   note.hidden = true;
-  const host = h('div', { className: 'code-edit-host' });
+  let host = h('div', { className: 'code-edit-host' });
   const element = h('div', { className: 'code-edit' }, [h('div', { className: 'code-edit-bar' }, [save, undo, redo, find, definition, implementations, uses, notesSwitch, status]), note, host]);
   /** The file in the editor. @type {FileEdited | undefined} */
   let editing;
@@ -188,11 +188,31 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
 
   /** The file's text in an editor made for it, at a line. @param {FileEdited} file @param {number | undefined} line */
   const edit = async (file, line) => {
-    const editor = await file.words.editIn((text) => makeEditor(host, { text, path: file.path, line, onChange: typed, onSave: () => void saveNow(), onLook: lookUp }));
+    // the editor it is in stays before its reader until this one has come
+    const place = file.words.editor() === undefined ? host : h('div', { className: 'code-edit-host' });
+    const making = file.words.editIn((text) => makeEditor(place, { text, path: file.path, line, onChange: typed, onSave: () => void saveNow(), onLook: lookUp }));
+    const editor = await making.catch(() => goOnWithout(file));
     if (editor === undefined) return;
+    if (place !== host) {
+      host.replaceWith(place);
+      host = place;
+    }
     dressFor(editor);
     status.textContent = '';
     showChanged();
+  };
+
+  /**
+   * The editor cannot be made: the file goes on in the one it is in. In none yet, it is left, and what is not saved of it is
+   * there the next time.
+   * @param {FileEdited} file
+   */
+  const goOnWithout = (file) => {
+    if (file.words.editor() === undefined) leave();
+    status.textContent = '';
+    showChanged();
+    say(editorIsMissing);
+    return undefined;
   };
 
   /** The bar's tools for what is edited: a code's, or a markdown file's switch of the notes' editor. @param {CodeEditor} editor */

@@ -7,7 +7,7 @@
 import { isRecord } from '../model/narrow.js';
 import { newId } from '../model/new-id.js';
 import { redraw } from '../model/terminal.js';
-import { refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
+import { refusalIn, tellViewer, viewerBackEvent, whyPartIsMissing } from './ask-viewer.js';
 import { readClipboard } from './clipboard.js';
 import { h } from './dom.js';
 import { createKeyBar } from './key-bar.js';
@@ -84,7 +84,7 @@ function mountTerminal({ pane, size }, keys) {
   const start = async () => {
     const xterm = await loadXterm();
     if (disposed) return;
-    notice.say(xterm === undefined ? 'The terminal could not load: the viewer is out of reach.' : '');
+    notice.say(xterm === undefined ? `The terminal could not load: ${whyPartIsMissing}.` : '');
     if (xterm === undefined) return retry.later();
     running = startTerminal(xterm.Terminal, { pane, size: sized, host, view, say: notice.say, send: keys.send });
     if (isCursorDue) running.focus();
@@ -116,7 +116,7 @@ function mountTerminal({ pane, size }, keys) {
 let xtermInVain = 0;
 
 /**
- * @returns {Promise<typeof import('@xterm/xterm') | undefined>} — undefined: it did not come, the viewer being out of reach.
+ * @returns {Promise<typeof import('@xterm/xterm') | undefined>} — undefined: it did not come, the viewer being out of reach, say.
  *   Chrome takes a module that did not come once for missing as long as the page is there, but not by an address that
  *   differs, if only by the mark at its end
  */

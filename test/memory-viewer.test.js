@@ -231,7 +231,7 @@ const questions = [
 
 test('The viewer in memory answers what the page asks as the server does', { skip: sep === '\\' && 'its paths are written with a slash' }, async (t) => {
   const { line } = createMemoryViewer(knows, { now: () => opensAt, settled: async () => undefined, order: '' });
-  const inMemory = askedBy(line.connect({ html: '', ofBuild: '1' }).fetch);
+  const inMemory = askedBy(line.connect({ ofBuild: '1' }).fetch);
   const real = await startRealViewer(t, knows);
   /** @type {Record<string, string[]>} */
   const differing = {};

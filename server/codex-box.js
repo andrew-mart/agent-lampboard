@@ -2,9 +2,9 @@
 // Codex's prompt box: what it holds, whether keys may go to it, and what is taken back out of it — a draft of the
 // terminal's own, a prompt Codex refused, a message out of its queue, one its rewind put back, a side question it did not
 // open.
-import { briefLooks, isSameDrawn, lettersDrawn, settleWhileChanging } from './agent-terminal.js';
+import { isSameDrawn, lettersDrawn, settleWhileChanging } from './agent-terminal.js';
 import { codexDialog, codexDraft, showsSideConversation, showsSubagent } from './codex-screen.js';
-import { emptied, erase, isEndOf, steadyDraft } from './prompt-box.js';
+import { clearDraft, erase, isEndOf } from './prompt-box.js';
 
 /**
  * @typedef {import('./agent-terminal.js').AgentTerminal} AgentTerminal
@@ -20,10 +20,6 @@ const removedLooks = { still: 20, most: 1200 };
 const moreMark = / {2,}[↑↓]$/gm;
 /** The first of the two. */
 const moreAbove = / {2,}↑$/m;
-/** How many times a draft taller than its box is erased at most, a part of it in view each time. */
-const clearPasses = 3;
-/** The looks such a draft may stand still, before the lines that came into view are erased as well. */
-const scrolledStill = 4;
 
 /** @type {import('./agent-terminal.js').PromptBox} */
 export const codexBox = {
@@ -46,7 +42,7 @@ export function draftIn(screen, column) {
   if (screen === undefined || text === undefined) return { ok: false, error: 'asking' };
   if (showsSubagent(screen)) return { ok: false, error: 'subagent' };
   if (column === 'main' && showsSideConversation(screen)) return { ok: false, error: 'side' };
-  return { ok: true, text };
+  return { ok: true, text, isCut: text.search(moreMark) !== -1 };
 }
 
 /**
@@ -95,25 +91,15 @@ async function eraseShown(terminal, shown, text) {
 }
 
 /**
- * Clears the box of a draft, nothing sent and no turn stopped, the keys brought over to the box before each look. A draft
- * taller than the box shows a part alone, marked so: it is erased again as more of it comes into view.
+ * Clears the box of a draft (clearDraft), line by line, the keys brought over to the box first.
  * @param {CodexTerminal} terminal
- * @returns {Promise<import('../public/model/composer.js').ClearInputOutcome>}
  */
-export async function clearCodexDraft(terminal) {
-  /** @param {string | undefined} screen */
-  const draftOf = (screen) => draftIn(screen, terminal.column);
-  for (let pass = 0; pass < clearPasses; pass++) {
-    const draft = await steadyDraft({ read: terminal.focus, wait: terminal.wait }, draftOf);
-    if (!draft.ok) return draft;
-    if (draft.text === '') return { ok: true, cleared: pass > 0 };
-    const erasers = [...lineErasers(draft.text, 'ctrl+u'), ...lineErasers(draft.text, 'ctrl+k'), ...shellMarkEraser(draft.text)];
-    if (!(await terminal.keys(...erasers))) return { ok: false, error: 'send-failed' };
-    const taller = draft.text.search(moreMark) !== -1;
-    if (await emptied(terminal, draftOf, taller ? scrolledStill : briefLooks)) return { ok: true, cleared: true };
-    if (!taller) break;
-  }
-  return { ok: false, error: 'box-not-cleared' };
+export function clearCodexDraft(terminal) {
+  return clearDraft(terminal, {
+    draftOf: (screen) => draftIn(screen, terminal.column),
+    eraseAround: (shown) => terminal.keys(...lineErasers(shown, 'ctrl+u'), ...lineErasers(shown, 'ctrl+k'), ...shellMarkEraser(shown)),
+    lookToPress: terminal.focus,
+  });
 }
 
 /**

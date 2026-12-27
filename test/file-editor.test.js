@@ -42,7 +42,7 @@ function editing(files, { tools = 'code', isSlow = false } = {}) {
   const madeEditors = [];
   /** The editor's cursor, in its text. */
   let cursor = 0;
-  /** The editors being loaded on a slow line, each let in by its call. @type {(() => void)[]} */
+  /** The editors being loaded on a slow line, each let in, or lost, by its call. @type {{ letIn: () => void, lose: () => void }[]} */
   const loading = [];
   /** What the viewer waits for before it writes a file it is told to, and before it answers with one it has read. */
   const slowly = { writes: Promise.resolve(), reads: Promise.resolve() };
@@ -75,9 +75,14 @@ function editing(files, { tools = 'code', isSlow = false } = {}) {
         void files_.remake();
       },
     },
-    makeEditor: async (_host, { text, line, onChange, onLook }) => {
+    makeEditor: async (host, { text, line, onChange, onLook }) => {
       madeIn.push(notes);
-      if (isSlow) await new Promise((letIn) => void loading.push(() => letIn(undefined)));
+      // as the markdown's editor does, before it is there itself
+      const box = document.createElement('div');
+      box.className = 'editor-box';
+      box.dataset.nth = String(madeIn.length - 1);
+      host.replaceChildren(box);
+      if (isSlow) await new Promise((come, fail) => void loading.push({ letIn: () => come(undefined), lose: () => fail(new TypeError('Failed to fetch dynamically imported module')) }));
       const made = {
         text,
         line,
@@ -106,7 +111,12 @@ function editing(files, { tools = 'code', isSlow = false } = {}) {
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   /** The editor asked for as the first, second… comes at last. @param {number} nth */
   const letIn = async (nth) => {
-    loading[nth]?.();
+    loading[nth]?.letIn();
+    await settle();
+  };
+  /** …or does not come after all. @param {number} nth */
+  const lose = async (nth) => {
+    loading[nth]?.lose();
     await settle();
   };
   /** The files written, or read, slowly from now on, until what is given back is called. @param {'writes' | 'reads'} what */
@@ -126,7 +136,10 @@ function editing(files, { tools = 'code', isSlow = false } = {}) {
     const text = editor?.text ?? '';
     cursor = word === undefined ? text.length : text.indexOf(word) + 1;
   };
-  return { files: files_, disk, saves, editor: () => editor, editors: () => madeEditors, madeIn, press, status, settle, letIn, hold, named, cursorOn };
+  const says = () => files_.element.querySelector('.code-edit-note:not([hidden])')?.textContent ?? '';
+  /** Which editors are on the page: the first asked for is 0. */
+  const inSight = () => [...files_.element.querySelectorAll('.editor-box')].map((box) => (box instanceof HTMLElement ? Number(box.dataset.nth) : undefined));
+  return { files: files_, disk, saves, editor: () => editor, editors: () => madeEditors, madeIn, press, status, says, inSight, settle, letIn, lose, hold, named, cursorOn };
 }
 
 // A file opened for editing shows its text at the line asked for; what is typed is saved from the viewer's page with
@@ -369,6 +382,100 @@ for (const { when, isWritten } of [
     assert.deepEqual([page.editor()?.text, isToSave(page), page.status()], ['one, two', false, '']);
   });
 }
+
+// A page open since before an update of the viewer is refused what it has not loaded yet
+const missing = 'The editor could not load: the viewer is out of reach, or was updated since this page was opened.';
+
+test('A file whose editor does not come says why, and the words left unsaved in it are there once one does', async () => {
+  const target = { path: 'D:/dev/shop/limits.ts', line: undefined, endLine: undefined };
+  const page = editing({ [target.path]: 'one' }, { isSlow: true });
+  const open = async () => {
+    void page.files.open(target);
+    await page.settle();
+  };
+  await open();
+  await page.letIn(0);
+  page.editor()?.typed('one, two');
+
+  await open();
+  await page.lose(1);
+  const refused = [page.says(), page.status(), isToSave(page)];
+  await open();
+  await page.letIn(2);
+
+  assert.deepEqual([refused, page.editor()?.text, page.says()], [[missing, '', false], 'one, two', '']);
+});
+
+/** A markdown file in the live preview, the other editor of the notes on its way to it. */
+const switching = async () => {
+  const path = 'D:/dev/shop/plan.md';
+  const page = editing({ [path]: '- one\n' }, { tools: 'prose', isSlow: true });
+  void page.files.open({ path, line: undefined, endLine: undefined });
+  await page.settle();
+  await page.letIn(0);
+  page.press(switchTitles.live);
+  await page.settle();
+  return page;
+};
+
+test('A markdown file goes on in the editor it is in, to be typed in and saved, when the one switched to does not come', async () => {
+  const page = await switching();
+  page.editor()?.typed('- one\n- two\n');
+
+  await page.lose(1);
+  const said = [page.says(), page.status()];
+  page.press('Save');
+  await page.settle();
+
+  assert.deepEqual([said, page.inSight(), page.editors().map(({ disposed }) => disposed)], [[missing, 'Unsaved changes'], [0], [false]]);
+  assert.equal(page.disk.get('D:/dev/shop/plan.md')?.text, '- one\n- two\n');
+});
+
+test('What is typed while the editor switched to is on its way is in that once it has come', async () => {
+  const page = await switching();
+  page.editor()?.typed('- one\n- two\n');
+  const before = page.inSight();
+
+  await page.letIn(1);
+
+  assert.deepEqual([before, page.inSight(), page.editors().map(({ disposed }) => disposed)], [[0], [1], [true, false]]);
+  assert.deepEqual([page.madeIn, page.editor()?.text, page.status()], [['live', 'blocks'], '- one\n- two\n', 'Unsaved changes']);
+});
+
+test("The notes' editor switched there and back while it is on its way, a markdown file is in the one chosen last", async () => {
+  const page = await switching();
+  page.press(switchTitles.live);
+  await page.settle();
+
+  await page.letIn(2);
+  await page.letIn(1);
+
+  assert.deepEqual([page.madeIn.at(-1), page.inSight(), page.editors().map(({ disposed }) => disposed)], ['live', [2], [true, false, true]]);
+});
+
+test('A file opened after the editor of another was switched is in the place of that one', async () => {
+  const page = await switching();
+  await page.letIn(1);
+
+  void page.files.open({ path: 'D:/dev/shop/plan.md', line: undefined, endLine: undefined });
+  await page.settle();
+  await page.letIn(2);
+
+  assert.deepEqual(page.inSight(), [2]);
+});
+
+test('An editor that does not come once another file is opened is nothing to say over that one', async () => {
+  const page = editing({ 'D:/dev/shop/limits.ts': 'one', 'D:/dev/shop/clock.ts': 'now' }, { isSlow: true });
+  for (const path of ['D:/dev/shop/limits.ts', 'D:/dev/shop/clock.ts']) {
+    void page.files.open({ path, line: undefined, endLine: undefined });
+    await page.settle();
+  }
+
+  await page.lose(0);
+  await page.letIn(1);
+
+  assert.deepEqual([page.says(), page.editor()?.text], ['', 'now']);
+});
 
 test("Code being edited stays in its editor as the notes' editor is switched elsewhere", async () => {
   const page = editing({ 'D:/dev/shop/limits.ts': 'one' });

@@ -1,5 +1,5 @@
 // The browser a page under test is opened in: what a browser has and jsdom lacks, as much of it as the page asks for, and
-// what it keeps from one page to the next — its storage, its databases, its caches.
+// what it keeps from one page to the next — its storage, its databases, its service worker.
 import { giveDialogs } from './browser-dialogs.js';
 import { layOutFeeds } from './feed-layout.js';
 import { giveVoice } from './voice-line.js';
@@ -44,14 +44,8 @@ export function createBrowser(device, kept = {}) {
   for (const [name, stores] of Object.entries(kept.databases ?? {})) {
     databases.set(name, new Map(Object.entries(stores).map(([store, values]) => [store, new Map(Object.entries(values))])));
   }
-  /** What the pages left in its caches, by the cache's name: the addresses held. @type {Map<string, Set<string>>} */
-  const caches = new Map();
-  /** @param {string} name */
-  const cacheNamed = (name) => {
-    const held = caches.get(name) ?? new Set();
-    caches.set(name, held);
-    return held;
-  };
+  /** What the pages told its service worker (public/sw.js). @type {unknown[]} */
+  const toldWorker = [];
   /** The addresses the pages opened in tabs of their own. @type {string[]} */
   const tabs = [];
   let sounds = 0;
@@ -74,14 +68,13 @@ export function createBrowser(device, kept = {}) {
     /** How many sounds the pages have made. */
     sounds: () => sounds,
     tabs: () => tabs,
-    /** What it holds to open the page with out of reach of its viewer, as the service worker finds it (public/sw.js). */
-    cached: () => ({ page: cacheNamed('viewer-page').has('/'), files: [...cacheNamed('viewer-files')] }),
+    toldWorker: () => toldWorker,
     /**
      * A page's window given what jsdom lacks, and what the pages before it left.
      * @param {import('jsdom').DOMWindow} window
-     * @param {{ files: readonly string[], now: () => number }} page — files: those it was loaded with; now: its clock
+     * @param {{ now: () => number }} page — now: its clock
      */
-    open(window, { files, now }) {
+    open(window, { now }) {
       for (const [name, items] of stored) for (const [key, value] of Object.entries(items)) window[name].setItem(key, value);
       Object.assign(window, {
         matchMedia: (/** @type {string} */ query) => ({ ...steady, matches: query.split(', ').some((one) => holding[device].includes(one)) }),
@@ -95,18 +88,12 @@ export function createBrowser(device, kept = {}) {
         indexedDB: indexedDbOf(databases),
         AudioContext: Audio,
         open: (/** @type {string} */ address) => void tabs.push(address),
-        caches: {
-          open: async (/** @type {string} */ name) => ({
-            put: async (/** @type {string} */ address) => void cacheNamed(name).add(address),
-            addAll: async (/** @type {readonly string[]} */ addresses) => addresses.forEach((address) => cacheNamed(name).add(address)),
-          }),
-        },
       });
       Object.assign(window.URL, { createObjectURL: () => 'blob:picture', revokeObjectURL: nothing });
-      Object.defineProperty(window.navigator, 'serviceWorker', { value: { register: async () => undefined, ready: Promise.resolve() } });
-      const loaded = files.map((path) => ({ name: new URL(path, window.location.href).href }));
+      const worker = { postMessage: (/** @type {unknown} */ data) => void toldWorker.push(data) };
+      Object.defineProperty(window.navigator, 'serviceWorker', { value: { controller: worker, register: async () => undefined } });
       const openedAt = now();
-      const measured = { now: () => now() - openedAt, getEntriesByType: (/** @type {string} */ type) => (type === 'resource' ? loaded : []) };
+      const measured = { now: () => now() - openedAt, getEntriesByType: () => [] };
       Object.defineProperty(window, 'performance', { value: { ...measured, setResourceTimingBufferSize: nothing, clearResourceTimings: nothing } });
       if (device === 'home-screen app') Object.defineProperty(window.navigator, 'standalone', { value: true });
       if (device === 'Mac') Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel' });

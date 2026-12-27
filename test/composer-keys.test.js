@@ -90,7 +90,7 @@ const inClaude = [
   claude('a prompt now', { start: { queue: ['later'] }, command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['fix the flaky test', 'ctrl+x', 'ctrl+s'] }),
   claude('its queue now', { start: { queue: ['Check the limits'] }, command: (c) => c.sendNow(session, ''), sent: ['ctrl+x', 'ctrl+s'] }),
   claude('its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['up', 'backspace×26'], refused: ['send-failed', 'ok, backspace×26'] }),
-  claude('a draft cleared', { start: { box: 'half a thought' }, command: (c) => c.clearInput(session), sent: ['backspace×14', 'delete×14'] }),
+  claude('a draft cleared', { start: { box: 'half a thought' }, command: (c) => c.clearInput(session), sent: ['backspace×24', 'delete×24'] }),
   claude('a side question', { command: (c) => c.btw(session, 'where is the limit?'), sent: ['/btw where is the limit?', 'enter', 'down', 'esc'], refused: ['not-asked', 'not-asked', 'ok, esc', 'ok'] }),
   claude('an answer', { start: { shows: 'question' }, command: answering('Green'), sent: ['2'] }),
   claude('an answer in own words', { start: { shows: 'question' }, command: answering('Type something', 'Purple'), sent: ['3', 'Purple', 'enter'] }),
@@ -173,7 +173,7 @@ const commands = [
   agy('a prompt now', { command: (c) => c.sendNow(session, 'fix the flaky test'), sent: ['fix the flaky test', 'alt+m'] }),
   agy('its queue now', { start: { queue: ['Check the limits'] }, command: (c) => c.sendNow(session, ''), sent: ['alt+m'] }),
   agy('its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['up', 'backspace×26'], refused: ['send-failed', 'ok, backspace×26'] }),
-  agy('a draft cleared', { start: { box: 'half a thought' }, command: (c) => c.clearInput(session), sent: ['backspace×14', 'delete×14'] }),
+  agy('a draft cleared', { start: { box: 'half a thought' }, command: (c) => c.clearInput(session), sent: ['backspace×24', 'delete×24'] }),
   agy('a side question', { command: (c) => c.btw(session, 'is it?'), sent: ['/btw is it?', 'enter', 'enter'], refused: ['not-asked', 'not-asked', 'ok'] }),
   agy('an answer', { start: { shows: 'question' }, command: answering('Checkout'), sent: ['down', 'enter'] }),
   agy('rewound', {
@@ -1152,6 +1152,32 @@ test('A command that fails does not hold up the next', async () => {
   broken = false;
 
   assert.deepEqual(await composer.send(session, 'two'), { ok: true, pane: 'w1:p1' });
+});
+
+// The cursor may stand anywhere in a draft, and no box shows the blanks at its end
+for (const [agent, simulated, is] of /** @type {const} */ ([['Claude Code', simulatedClaude, claudeIs], ['agy', simulatedAgy, agyIs]])) {
+  for (const [what, draft] of /** @type {const} */ ([
+    ['with what is behind its cursor', { box: 'half a ', behind: 'thought\nand another' }],
+    ['with the cursor before all of it', { behind: 'half a thought' }],
+    ['with the blanks at its end', { box: 'half a thought  \n' }],
+  ])) {
+    test(`${agent}: a draft is cleared ${what}`, async () => {
+      const terminal = simulated(draft);
+
+      assert.deepEqual({ outcome: await is('busy')(terminal).clearInput(session), left: terminal.box() }, { outcome: { ok: true, cleared: true }, left: '' });
+    });
+  }
+}
+
+// Its box has a part of it in view alone, and says so in the rule over it
+test('Claude Code: a draft taller than its box is cleared, all that is out of view with it; the model picker is not opened over one', async () => {
+  const tall = Array.from({ length: 30 }, (_, at) => `Water bed ${at + 1}`).join('\n');
+  const [cleared, asked] = [simulatedClaude({ box: tall }), simulatedClaude({ box: tall })];
+
+  const outcomes = [await claudeIs('busy')(cleared).clearInput(session), await claudeIs('busy')(asked).send(session, '/model')];
+
+  assert.deepEqual(outcomes, [{ ok: true, cleared: true }, { ok: false, error: 'box-not-empty' }]);
+  assert.deepEqual([cleared.box(), asked.box(), asked.sent], ['', tall, []]);
 });
 
 // Someone types in the terminal just as the page clears its box: what is being typed is let be

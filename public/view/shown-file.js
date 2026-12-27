@@ -4,6 +4,7 @@
 // wrapped, who last changed each line — and the one that copies its text. One file at a time: what comes late — file-views
 // itself, a text, a blame — is for the file asked for last, or for none.
 import { folderAddress } from '../model/folder-address.js';
+import { whyPartIsMissing } from './ask-viewer.js';
 import { createCodeNames } from './code-names.js';
 import { copyTicked } from './copy-ticked.js';
 import { h, isByTouch, isDark } from './dom.js';
@@ -338,7 +339,7 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
         });
       },
       () => {
-        if (drawing === mine) body.replaceChildren(h('div', { className: 'panel-message', text: 'The file cannot be shown: the viewer is out of reach.' }));
+        if (drawing === mine) body.replaceChildren(h('div', { className: 'panel-message', text: `The file cannot be shown: ${whyPartIsMissing}.` }));
       },
     );
   };

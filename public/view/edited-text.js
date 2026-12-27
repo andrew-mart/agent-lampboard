@@ -1,8 +1,10 @@
 // @ts-check
 // A text edited on the page, whichever editor it is in, or in none yet. An editor is loaded and made in a while, on a slow line
 // in seconds, and meanwhile the text may come anew from elsewhere, another editor may be chosen, or none be wanted any more.
-// The editor asked for last is the one that stays, with the text as it is by then; one that comes after that is let go of.
-// The text stays when its editor goes, as it was typed.
+// The editor it is in stays until the next has come, to go on typing in, and if that does not come: a page still open from
+// before an update of the viewer is refused one it has not loaded yet. The editor asked for last is the one that stays, with the
+// text as it is by then; one that comes after that is let go of. The text stays when its editor goes, as it was typed.
+import { whyPartIsMissing } from './ask-viewer.js';
 
 /**
  * What an editor has to do for that.
@@ -17,12 +19,16 @@
  * @template {TextEditor} Editor
  * @typedef {object} EditedText
  * @property {() => string} now — the text as typed by now
- * @property {() => Editor | undefined} editor — the one it is in; none while that is being made
+ * @property {() => Editor | undefined} editor — the one it is in; none until the first has come
  * @property {(text: string) => void} replace — with one come from elsewhere
  * @property {(make: (text: string) => Promise<Editor>) => Promise<Editor | undefined>} editIn — put into an editor made for it,
- *   in place of the one it is in; none comes of it if another was asked for meanwhile, or none is wanted any more
+ *   in place of the one it is in; none comes of it if another was asked for meanwhile, or none is wanted any more. Rejects if
+ *   that one, still wanted, cannot be made
  * @property {() => void} letGo — taken out of its editor
  */
+
+/** Said where an editor was asked for that cannot be made. */
+export const editorIsMissing = `The editor could not load: ${whyPartIsMissing}.`;
 
 /**
  * @template {TextEditor} Editor
@@ -54,16 +60,22 @@ export function createEditedText(text) {
       editor?.replace(next);
     },
     async editIn(make) {
-      letGo();
+      turn += 1;
       const mine = turn;
-      const given = kept;
-      const made = await make(given);
-      if (mine !== turn) {
-        made.dispose();
+      const given = now();
+      const made = await make(given).catch((error) => {
+        if (mine === turn) throw error;
+        return undefined; // nobody waits for it any more
+      });
+      if (made === undefined || mine !== turn) {
+        made?.dispose();
         return undefined;
       }
-      if (kept !== given) made.replace(kept);
+      const text = now();
+      if (text !== given) made.replace(text);
+      const before = editor;
       editor = made;
+      before?.dispose();
       return made;
     },
     letGo,
