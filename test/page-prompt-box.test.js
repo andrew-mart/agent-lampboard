@@ -260,6 +260,34 @@ test('What waits for a session not shown goes in its order, each once, as soon a
   assert.deepEqual([sent(page).length, waiting(page)], [2, []]);
 });
 
+test('What waits for a session not shown goes as soon as the viewer is back, though the page has not noticed that it was away', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  await page.viewer.leaves();
+  await page.type('Run the tests');
+  await page.key('Enter');
+  await page.open(icons);
+
+  await page.viewer.comesBack();
+
+  assert.deepEqual(sent(page), [[checkout.id, 'Run the tests']]);
+});
+
+test('What waits for a session not shown goes within a minute of its agent being answered, though herdr shows nothing else by it', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  await page.viewer.leaves();
+  await page.type('Run the tests');
+  await page.key('Enter');
+  await page.open(icons);
+  page.viewer.answers('GET /api/live', { state: 'live', status: 'idle', pane: 'w1:p1', queued: [], dialog: rewindMenu });
+  await page.viewer.comesBack();
+  const whileAsked = sent(page);
+
+  page.viewer.answers('GET /api/live', { state: 'live', status: 'idle', pane: 'w1:p1', queued: [] });
+  await page.passes(60_000);
+
+  assert.deepEqual([whileAsked, sent(page)], [[], [[checkout.id, 'Run the tests']]]);
+});
+
 test('The phrases over the box are counted anew as a prompt is sent; turned off, they are not asked for', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   await page.type('Go on');

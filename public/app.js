@@ -325,11 +325,9 @@ const page = createPage();
 state.watch(['build'], ({ build }) => updateNotice.check(build));
 state.watch(['isInReach'], ({ isInReach }) => {
   offlineNotice.hidden = isInReach;
-  // prompts waiting for the viewer go once it answers: those left by a page closed out of its reach as this one opens
-  if (isInReach) page.sendWaiting();
 });
-// an agent that asked something may have been answered: what waits for it goes
-state.watch(['layout'], () => page.sendWaiting());
+// an agent that asked something may have been answered, whether herdr shows anything of it or not: what waits for it goes
+state.watch(['layout', 'minute'], () => page.sendWaiting());
 const layout = byId('layout', HTMLElement);
 // a file's project: the open session's folder when the file is in it, else the file's own folder
 // files' icons, Material Icon Theme's: its light theme's own on the light page

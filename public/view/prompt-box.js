@@ -7,7 +7,7 @@ import { boxWith, isBusy, notHeard, outOfReach, whatCan } from '../model/box-sta
 import { btwMessage, composerState, noAnswer, oneAfterAnother, parseHeldCut, parseLiveState, promptCutMessage, promptForBox, sideQuestionOf } from '../model/composer.js';
 import { changeLaterPrompts, parseLaterPrompts } from '../model/later.js';
 import { newId } from '../model/new-id.js';
-import { askViewer, tellViewer } from './ask-viewer.js';
+import { askViewer, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { createTerminalCommands } from './box-terminal.js';
 import { browserLocks, browserStorage, createOutbox, waitingSessions } from './outbox.js';
 import { pollWhileShown } from './polling.js';
@@ -55,14 +55,17 @@ export function createPromptBoxes(page) {
     boxes.set(session, box);
     return box;
   };
+  /** Has the prompts that wait go, those of sessions not shown too, and those a page before this one left in the browser. */
+  const sendWaiting = () => {
+    const sessions = new Set([...boxes.keys(), ...waitingSessions(browserStorage)]);
+    for (const session of sessions) of(session).sendWaiting();
+  };
+  // a short time out of its reach the page may not have noticed at all: a box that sent something then has
+  window.addEventListener(viewerBackEvent, sendWaiting);
   return {
     /** The box of a session: the same one each time. */
     of,
-    /** Has the prompts that wait go, those of sessions not shown too, and those a page before this one left in the browser. */
-    sendWaiting() {
-      const sessions = new Set([...boxes.keys(), ...waitingSessions(browserStorage)]);
-      for (const session of sessions) of(session).sendWaiting();
-    },
+    sendWaiting,
   };
 }
 
