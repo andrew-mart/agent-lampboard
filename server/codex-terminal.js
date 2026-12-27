@@ -46,11 +46,10 @@ export function codexSessions(sideToggle = process.platform === 'win32' ? 'win32
       pane: pane.pane,
       look: async () => seenOn(terminal, await terminal.read(), working),
       // while Codex works Tab queues a prompt: its Enter would put it into the turn under way
-      send: (prompt) => focused(terminal, 'asking', () => prompts.send(session, terminal, prompt, working ? 'tab' : 'enter')),
-      sendNow: (prompt) => focused(terminal, 'asking', () => (prompt === '' ? sendLastNow(terminal) : prompts.send(session, terminal, prompt, 'enter'))),
-      async takeOut(texts) {
-        if ((await terminal.focus()) === undefined) return;
-        for (const text of texts) if (await takeOut(terminal, text)) return;
+      send: (prompt, how) => focused(terminal, 'asking', () => prompts.send(session, terminal, prompt, { ...how, key: working ? 'tab' : 'enter' })),
+      sendNow: (prompt, how) => focused(terminal, 'asking', () => (prompt === '' ? sendLastNow(terminal) : prompts.send(session, terminal, prompt, { ...how, key: 'enter' }))),
+      async takeOut(text) {
+        if ((await terminal.focus()) !== undefined) await takeOut(terminal, text);
       },
       takeBackQueue: (asked) => focused(terminal, 'asking', () => takeBackLast(terminal, asked)),
       clearInput() {

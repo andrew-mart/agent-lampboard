@@ -504,6 +504,20 @@ for (const { name, starts, over, command } of commands.filter((one) => one.name 
   });
 }
 
+// Left in the box, a tall prompt shows its end alone, and a long one the mark of a paste: sent again, each is there already
+for (const [what, prompt] of /** @type {const} */ ([['taller than its box', Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n')], ['taken for a paste', 'Water the beds. '.repeat(60).trim()]])) {
+  test(`Claude Code: a prompt ${what} is not typed again once what was asked over it is answered`, async () => {
+    const terminal = simulatedClaude({ trouble: { at: 1, what: 'asked' } });
+    const composer = claudeIs('busy')(terminal);
+
+    const first = await composer.send(session, prompt);
+    await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+    const second = await composer.send(session, prompt);
+
+    assert.deepEqual({ first, second, queued: terminal.queued(), left: terminal.box() }, { first: refused, second: queued, queued: [prompt], left: '' });
+  });
+}
+
 // Changed in the page before it is sent again, the prompt takes the place of the one in the terminal's box; typed behind it,
 // both would go as one. A draft of someone's own there it joins, as ever. Codex has a long text erased by its lines, and the ! of a
 // command for the shell is on none of them
@@ -527,6 +541,30 @@ for (const [agent, what, left] of leftInTheBox) {
     assert.deepEqual({ first, whileAsked, second, queued: terminal.queued(), left: terminal.box() }, { first: refused, whileAsked: refused, second: queued, queued: ['fix the slow test first'], left: '' });
   });
 }
+
+// A paste shows by a mark alone, and words by what they are but for the breaks a narrow box puts in: neither is the page's own for that
+test('What someone else left in the box is not taken for a prompt of the page', async () => {
+  const pasted = simulatedCodex({ box: '[Pasted Content 3456 chars]' });
+  const codexOnes = codexIs('idle')(pasted);
+  const almost = simulatedClaude({ box: 'Deploy nowhere' });
+
+  const outcomes = [await codexOnes.send(session, 'First'), await codexOnes.send(session, 'Second'), await claudeIs('busy')(almost).send(session, ', but now here')];
+  const alike = simulatedClaude({ box: 'Deploy nowhere' });
+  await claudeIs('busy')(alike).send(session, 'Deploy now here');
+  // the page's own, and something else typed in its place in the terminal
+  const changed = simulatedClaude({ trouble: { at: 1, what: 'asked' } });
+  const claudes = claudeIs('busy')(changed);
+  await claudes.send(session, 'fix it');
+  for (const keys of [['down', 'enter'], Array.from({ length: 6 }, () => 'backspace')]) await changed.run(['pane', 'send-keys', 'w1:p1', ...keys]);
+  await changed.run(['pane', 'send-text', 'w1:p1', 'prefix its name, ']);
+  await claudes.send(session, 'fix it');
+
+  const refusal = { ok: false, error: 'box-not-empty' };
+  assert.deepEqual(
+    { outcomes, codex: [pasted.box(), pasted.sent], claude: [almost, alike, changed].map((terminal) => terminal.queued()) },
+    { outcomes: [refusal, refusal, queued], codex: ['[Pasted Content 3456 chars]', []], claude: [['Deploy nowhere, but now here'], ['Deploy nowhereDeploy now here'], ['prefix its name, fix it']] },
+  );
+});
 
 // An agent hung, or slower than anyone waits, takes no keys: the page is told what became of its command, and the terminal is free
 // for the next one

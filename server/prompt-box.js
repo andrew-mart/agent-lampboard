@@ -10,7 +10,8 @@ import { briefLooks, settleOn, settleWhileChanging, showsEndOf, squash, stepMs }
  * @typedef {import('./agent-terminal.js').AgentTerminal} AgentTerminal
  * @typedef {import('./agent-terminal.js').PromptBox} PromptBox
  * @typedef {import('../public/model/composer.js').SendRefusal} SendRefusal
- * @typedef {{ ok: true } | { ok: false, error: SendRefusal }} Sent
+ * @typedef {{ ok: true } | { ok: false, error: SendRefusal, isTyped?: true }} Sent — isTyped: the text went to the terminal all the
+ *   same, and may stand in its box
  * @typedef {{ ok: true, text: string } | { ok: false, error: SendRefusal }} Draft — what the box holds not sent yet, empty
  *   without any; or why no key may go to the box now
  * @typedef {(screen: string | undefined) => Draft} DraftOf
@@ -36,6 +37,7 @@ const erasedMost = 40;
 
 /** The mark Claude Code — or Codex — puts into its box for a paste. */
 const pasteMark = /\[Pasted (?:text|Content)/;
+const pasteAlone = /^\[Pasted (?:text|Content)[^\]]*\]$/;
 
 /**
  * Whether the box holds the text typed into it: it shows the text's end — of one taller than the box what there is room for,
@@ -59,11 +61,11 @@ export function boxHolds(box, screen, text) {
  * stand anywhere on the screen: a shell that came to the front shows it on its line, too, but gets no key after it (pane-turns.js).
  * @param {AgentTerminal} terminal
  * @param {string} text
- * @returns {Promise<{ ok: true, screen: string } | { ok: false, error: SendRefusal }>} — screen: the one that shows it; asking:
- *   the agent asks something in the box's place
+ * @returns {Promise<{ ok: true, screen: string } | { ok: false, error: SendRefusal, isTyped: true }>} — screen: the one that shows
+ *   it; asking: the agent asks something in the box's place
  */
 export async function typeIntoBox(terminal, text) {
-  if (!(await terminal.text(text))) return { ok: false, error: 'send-failed' };
+  if (!(await terminal.text(text))) return { ok: false, error: 'send-failed', isTyped: true };
   const { box } = terminal;
   /** The looks running that show a question. */
   let asked = 0;
@@ -74,11 +76,11 @@ export async function typeIntoBox(terminal, text) {
   if (seen === undefined) {
     // what the box showed instead: something over it the viewer does not know, or an agent slower still
     await warnOfScreen(terminal, `text typed into pane ${terminal.pane} never showed in its box`);
-    return { ok: false, error: 'not-typed' };
+    return { ok: false, error: 'not-typed', isTyped: true };
   }
   if (asked > 0) {
     await takeOutOfQuestion(terminal, seen, text);
-    return { ok: false, error: 'asking' };
+    return { ok: false, error: 'asking', isTyped: true };
   }
   return { ok: true, screen: seen };
 }
@@ -115,24 +117,36 @@ function showsTyped(box, screen, text) {
 }
 
 /**
- * A prompt put into the box: typed, unless it is there already — left there when the agent asked something over it.
- * @param {AgentTerminal} terminal
+ * Whether a prompt stands in the box already: the page's own, left there when the agent asked something over it — behind a draft or
+ * before one, as much of it as shows, its words broken where the box is narrow — or else the same words, whoever typed them.
+ * @param {PromptBox} box
+ * @param {string} screen
  * @param {string} prompt
- * @param {string} held — the text in the box, just read
- * @returns {Promise<Sent>}
+ * @param {{ wasLeft: boolean }} how
  */
-export async function putIntoBox(terminal, prompt, held) {
-  return held !== '' && squash(held) === squash(prompt) ? { ok: true } : typeIntoBox(terminal, prompt);
+export function isInBox(box, screen, prompt, { wasLeft }) {
+  const shown = box.textIn(screen) ?? '';
+  if (!wasLeft) return isSameWords(shown, prompt);
+  const [held, own] = [squash(shown), squash(prompt)];
+  if (held.startsWith(own) || held.endsWith(own) || pasteAlone.test(shown)) return true;
+  return held !== '' && box.isCutAbove(screen) && own.endsWith(held);
+}
+
+/** @param {string} one @param {string} other */
+export function isSameWords(one, other) {
+  /** @param {string} text */
+  const spaced = (text) => text.normalize('NFC').replace(/\s+/g, ' ').trim();
+  return spaced(one) === spaced(other);
 }
 
 /**
- * Empties the box where it holds one of these texts and nothing else.
+ * Empties the box where it holds this text and nothing else.
  * @param {AgentTerminal} terminal
- * @param {readonly string[]} texts
+ * @param {string} text
  */
-export async function takeOutOneOf(terminal, texts) {
+export async function takeOut(terminal, text) {
   const shown = terminal.box.textIn((await terminal.read()) ?? '') ?? '';
-  if (shown !== '' && texts.some((text) => squash(text) === squash(shown))) await emptyBox(terminal, shown);
+  if (shown !== '' && squash(text) === squash(shown)) await emptyBox(terminal, shown);
 }
 
 /**
@@ -168,8 +182,9 @@ export async function enterCommand(terminal, command) {
  * @param {string} key
  * @returns {Promise<Sent>}
  */
-export function sendTyped(terminal, text, key) {
-  return pressUntilTaken(terminal, key, (screen) => !boxHolds(terminal.box, screen, text));
+export async function sendTyped(terminal, text, key) {
+  const sent = await pressUntilTaken(terminal, key, (screen) => !boxHolds(terminal.box, screen, text));
+  return sent.ok ? sent : { ...sent, isTyped: true };
 }
 
 /**
