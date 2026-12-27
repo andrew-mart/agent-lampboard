@@ -59,6 +59,8 @@ export const unsavedEvent = 'viewer:unsaved';
  *   was asked for or told before is not shown
  * @property {(listener: (value: Value) => void) => () => void} onChange — the listener called with it soon, if it shows
  *   already, and each time it shows anew, until the function given back is called
+ * @property {(listener: () => void) => void} hearForGood — the listener called each time it shows anew from now on, whether
+ *   the store is let go of or not
  * @property {() => void} dispose — it is shown here no more; what was changed is told to the viewer still
  */
 
@@ -95,6 +97,7 @@ export function createViewerStore(kept) {
       stops.add(stop);
       return stop;
     },
+    hearForGood: shared.hearForGood,
     dispose() {
       for (const stop of stops) stop();
     },
@@ -184,7 +187,7 @@ function createUnsavedTeller(of, refusals) {
 
 /**
  * @template Value, Change
- * @typedef {Pick<ViewerStore<Value, Change>, 'now' | 'change' | 'flush' | 'reload' | 'onChange'> & {
+ * @typedef {Pick<ViewerStore<Value, Change>, 'now' | 'change' | 'flush' | 'reload' | 'onChange' | 'hearForGood'> & {
  *   follow: () => () => void,
  * }} SharedValue — follow: it is shown from now on, and read for that, until the function given back is called
  */
@@ -358,5 +361,6 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
       if (value !== untold) queueMicrotask(() => listeners.has(listener) && listener(value));
       return () => void listeners.delete(listener);
     },
+    hearForGood: (listener) => void listeners.add(listener),
   };
 }

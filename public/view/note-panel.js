@@ -25,9 +25,8 @@ import { saveAsTyped } from './save-as-typed.js';
  *   panel leaves it; toDesk: the note put on another desk — others: the desks around but the session's; move: the note
  *   put on the one picked, and what came of it
  * @param {import('./overlays.js').Overlays} overlays
- * @returns {{ element: HTMLElement, actions: HTMLElement, name: () => string, reload: () => Promise<void>, summary: () => string | undefined, focus: () => void }}
- *   — the side panel's list in place of a file (file-panel.js: ShownList): actions — its buttons, for the panel's head;
- *   name — the panel's title, the note's name as it is now; focus: the cursor in the note, to write it
+ * @returns {{ element: HTMLElement, actions: HTMLElement, name: () => string, reload: () => Promise<void>, summary: () => string | undefined, save: () => void, remakeEditor: () => void, focus: () => void }}
+ *   — the note as the side panel holds it (file-panel.js: NoteShown); focus: the cursor in the note, to write it
  */
 export function createNotePanel({ toFile, engine, note, edit, rename, remove, leave, toDesk, editorOf }, overlays) {
   const first = note();
@@ -35,7 +34,7 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   const actions = h('span', { className: 'note-panel-actions' });
   if (first === undefined) {
     element.replaceChildren(gone());
-    return { element, actions, name: () => 'Note', reload: async () => undefined, summary: () => undefined, focus: () => undefined };
+    return { element, actions, name: () => 'Note', reload: async () => undefined, summary: () => undefined, save: () => undefined, remakeEditor: () => undefined, focus: () => undefined };
   }
   const id = first.id;
   const field = h('input', { className: 'note-panel-name', attrs: { type: 'text', 'aria-label': 'Name — its first line names the note if none', autocomplete: 'off', spellcheck: 'false' } });
@@ -208,6 +207,8 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
       const now = note();
       return now === undefined ? undefined : `Written ${new Date(now.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
     },
+    save: editor.save,
+    remakeEditor: editor.remake,
     focus: () => editor.focus(),
   };
 }

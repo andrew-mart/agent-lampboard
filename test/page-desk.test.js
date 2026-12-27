@@ -392,6 +392,49 @@ test('Words written in the side panel are in the note beside the session too, th
   assert.deepEqual(desk(page).notes, ['Ask Ben about the clock', 'Tell Ann.']);
 });
 
+// It stands on the screen all the same: what its reader does with it there has to show
+for (const { how, act } of [
+  { how: 'removed', act: ['Remove the note', 'Remove the note'] },
+  { how: 'moved to another desk', act: ['Move the note to another desk', '/home/ann/.desks/Ideas.json'] },
+]) {
+  test(`A note ${how} in the side panel once its session was left is gone from there`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+    await page.press('Freeze on Friday');
+    await page.open(icons);
+
+    for (const name of act) await page.press(name, { in: '.file-panel' });
+
+    assert.deepEqual([page.title(), page.texts('.panel-name'), page.texts('.doc-card')], [icons.title, [], []]);
+  });
+}
+
+test('A note in the side panel shows what becomes of it on another device, though its session was left and come back to', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.open(icons);
+  await page.open(checkout);
+
+  await page.viewer.noteIsChangedElsewhere(checkout, { action: 'edit', id: 'Release-1', text: 'Freeze on Monday' });
+  await page.isComeBackTo();
+  const written = [page.texts('.panel-name'), page.texts('.note-panel .cm-content')];
+  await page.viewer.noteIsChangedElsewhere(checkout, { action: 'remove', id: 'Release-1' });
+  await page.isComeBackTo();
+
+  assert.deepEqual([written, page.texts('.panel-name')], [[['Freeze on Monday'], ['Freeze on Monday']], []]);
+});
+
+test('Notes put away leave the dock as they are removed on another device, not only the one opened last', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  for (const note of release.notes) await page.press(note, { in: '.outline' });
+  await page.key('Escape');
+  const cards = page.texts('.doc-card');
+
+  for (const id of ['Release-0', 'Release-1']) await page.viewer.noteIsChangedElsewhere(checkout, { action: 'remove', id });
+  await page.isComeBackTo();
+
+  assert.deepEqual([cards, page.texts('.doc-card')], [['Freeze on Friday', 'Ask Ben about the clock'], []]);
+});
+
 // Neither text takes the place of the other: whoever wrote it would not know
 for (const { how, change, others } of /** @type {const} */ ([
   { how: 'written on', change: { action: 'edit', id: 'Release-1', text: 'Freeze on Monday' }, others: ['Ask Ben about the clock', 'Freeze on Monday'] },
@@ -417,14 +460,15 @@ for (const { how, change, others } of /** @type {const} */ ([
 }
 
 // What is typed is saved a second later: once the note is gone from the desk, it would be words of a note that is not there
-for (const { how, shows, note, act, here, there } of [
+for (const { how, shows, note, act, here, there, comesBack = false } of [
   { how: 'removed beside the session', shows: 'Show the note in full here', note: '.note', act: ['Remove the note', 'Remove the note'], here: [], there: ['A dark theme'] },
   { how: 'removed in the side panel', shows: 'Freeze on Friday', note: '.note-panel', act: ['Remove the note', 'Remove the note'], here: [], there: ['A dark theme'] },
   { how: 'moved to another desk', shows: 'Freeze on Friday', note: '.note-panel', act: ['Move the note to another desk', '/home/ann/.desks/Ideas.json'], here: [], there: ['Tell Ann.', 'A dark theme'] },
   { how: 'left at its desk', shows: 'Freeze on Friday', note: '.note-panel', act: ['Release', '/home/ann/.desks/Ideas.json'], here: ['Tell Ann.'], there: ['A dark theme'] },
+  { how: 'left at its desk, its session come back to since it was opened,', shows: 'Freeze on Friday', note: '.note-panel', comesBack: true, act: ['Release', '/home/ann/.desks/Ideas.json'], here: ['Tell Ann.'], there: ['A dark theme'] },
 ]) {
   test(`A note ${how} right after its last change has that change, and nothing of it is left behind`, async (t) => {
-    const page = await openPage(t, { sessions: [checkout], desks: [{ ...release, notes: ['Freeze on Friday'] }, ideas] }, { at: `#/${checkout.id}` });
+    const page = await openPage(t, { sessions: [checkout, icons], desks: [{ ...release, notes: ['Freeze on Friday'] }, ideas] }, { at: `#/${checkout.id}` });
     /** The notes at a desk, taken up for that: those listed, and those in full. @param {string} name @param {string} folder */
     const notesAt = async (name, folder) => {
       if (desk(page).name !== name) {
@@ -434,6 +478,7 @@ for (const { how, shows, note, act, here, there } of [
       return [...desk(page).notes, ...page.texts('.note .cm-content')];
     };
     await page.press(shows);
+    if (comesBack) for (const session of [icons, checkout]) await page.open(session);
     await page.press('Freeze on Friday', { in: note });
     await page.type('Tell Ann. ');
     await page.passes(2000);
@@ -566,6 +611,45 @@ test('A change of the notes is undone from their history, whichever of the readi
 
   assert.deepEqual([removed, steps()], [['Removed', 'Freeze on Friday'], ['Put back', 'Freeze on Friday', 'Removed', 'Freeze on Friday']]);
   assert.deepEqual(desk(page).notes.toSorted(), ['Ask Ben about the clock', 'Freeze on Friday']);
+});
+
+test('A change undone from the history of the notes is listed there, though their session was left', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.press('Remove the note');
+  await page.press('Remove the note');
+  await page.press("The notes' changes");
+  await page.open(icons);
+
+  await page.press('Undo it');
+
+  assert.deepEqual(page.texts('.notes-step-what'), ['Put back', 'Removed']);
+});
+
+const toBlocks = 'Edit notes as blocks, as Notion does (Milkdown)';
+/** Which editor the notes stand in: those beside the session, and the one in the side panel. @param {Awaited<ReturnType<typeof openPage>>} page */
+const editors = (page) => ['.outline', '.file-panel'].map((place) => ({ live: page.texts(`${place} .cm-editor`).length, blocks: page.texts(`${place} .milkdown`).length }));
+
+test('The other editor of the notes takes its place in the notes beside the session and in the side panel', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Show the note in full here', { in: '[data-id="Release-0"]' });
+  await page.press('Freeze on Friday');
+  const before = editors(page);
+
+  await page.press(toBlocks, { in: '.file-panel' });
+
+  const [live, blocks] = [{ live: 1, blocks: 0 }, { live: 0, blocks: 1 }];
+  assert.deepEqual([before, editors(page)], [[live, live], [blocks, blocks]]);
+});
+
+test('The other editor of the notes takes its place over a note in the side panel, though its session was left', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.open(icons);
+
+  await page.press(toBlocks, { in: '.file-panel' });
+
+  assert.deepEqual(editors(page)[1], { live: 0, blocks: 1 });
 });
 
 test("A note is saved to a file in the session's folder, named as the note is; one there is replaced once its user says so", async (t) => {

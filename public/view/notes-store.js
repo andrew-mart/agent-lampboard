@@ -38,6 +38,10 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     if (ok) onDeskWrite();
   };
   return {
+    /** The notes as they stand now, as far as the page knows. */
+    now: notes.now,
+    /** Told each time they change, though the store is let go of. */
+    hearForGood: notes.hearForGood,
     /** What was changed told at once: whether the viewer has all of it. */
     flush: notes.flush,
     /** The notes read anew: another desk taken up. */

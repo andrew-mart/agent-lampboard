@@ -34,8 +34,10 @@ import { createShownFile } from './shown-file.js';
  * @property {(history: ShownList) => void} showNotesHistory — the changes of the session's notes (notes-history-view.js)
  * @property {(source: ProjectSource) => void} showProject — the project's files
  * @property {(path: string) => void} showFolder — a folder's files, as a project of its own
- * @property {(list: ShownList) => Promise<void>} listChanged — a list drawn again, changed elsewhere; the panel's title
- *   too, if it is the one shown
+ * @property {(list: ShownList) => Promise<void>} listChanged — a list drawn again, changed elsewhere, as long as the panel
+ *   has it; the panel's title too, if it is the one shown
+ * @property {() => readonly NoteShown[]} notes — the notes opened in it, shown now or put away. One the browser kept over a
+ *   reload is none of them until it is opened
  * @property {() => void} pinsChanged — the pin over a file drawn again for the files pinned now
  * @property {() => void} notesEditorChanged — the notes' editor chosen anew, here or elsewhere: a markdown file being
  *   edited is made anew in it, its text kept
@@ -62,8 +64,14 @@ import { createShownFile } from './shown-file.js';
 
 /**
  * A note as the page has the panel show it (note-panel.js).
- * @typedef {ShownList & { id: string, session: string, name: () => string, actions: HTMLElement }} NoteShown — session: the
- *   one it was opened from
+ * @typedef {object} OfNote
+ * @property {string} id
+ * @property {string} session — the one it was opened from
+ * @property {() => string} name — the panel's title: the note's as it is now
+ * @property {HTMLElement} actions — its buttons, for the panel's head
+ * @property {() => void} save — what was typed in it saved now
+ * @property {() => void} remakeEditor — made anew in the notes' editor chosen now, its text kept
+ * @typedef {ShownList & OfNote} NoteShown
  */
 
 /**
@@ -77,6 +85,7 @@ import { createShownFile } from './shown-file.js';
  * @property {() => { path: string, kind: 'file' | 'folder' }} [pinned] what the pin over it pins: of a project's files,
  *   what is chosen in the tree
  * @property {ProjectFiles} [files] the project's files, when it is those
+ * @property {NoteShown} [note] the note, when it is one
  * @property {() => void} [onBack] what is done as Back leaves it
  * @typedef {ShownList & ListingParts} Listing
  */
@@ -386,6 +395,11 @@ export function createFilePanel(parts, overlays) {
     const { shown } = trail.now();
     if (shown !== undefined && shown.kind !== 'file' && shown.list.element === list.element) drawTitle(shown.list);
   };
+  /** Whether a list is shown, put away as a note is, or one Back leads to. @param {ShownList} list */
+  const holds = ({ element }) => {
+    const { shown, behind } = trail.now();
+    return [shown, ...behind, ...trail.docs()].some((step) => step !== undefined && step.kind !== 'file' && step.list?.element === element);
+  };
   /**
    * Takes one of the trail's ways to a step. A list come to so is read anew; gone back to, it is as it was left.
    * @template {Step} S
@@ -494,13 +508,16 @@ export function createFilePanel(parts, overlays) {
     },
     showHistory: (history) => go(trail.open, listStep(history, { name: 'History', icon: 'history', back: 'Back to the history' })),
     showNotesHistory: (history) => go(trail.open, listStep(history, { name: 'Notes history', icon: 'history', back: 'Back to the notes history' })),
-    showNote({ id, session, element, reload, summary, name, actions }) {
-      const list = { element, reload, summary, name, icon: 'note', back: undefined, beside: false, actions };
-      go(trail.open, { kind: 'note', id, session, list });
+    showNote(note) {
+      const { id, session, element, reload, summary, name, actions } = note;
+      go(trail.open, { kind: 'note', id, session, list: { element, reload, summary, name, icon: 'note', back: undefined, beside: false, actions, note } });
     },
     showFolder: (path) => go(trail.open, filesOf(path)),
     showProject: (source) => go(trail.open, { kind: 'list', list: filesListing(projectFiles(source)) }),
-    listChanged: read,
+    async listChanged(list) {
+      if (holds(list)) await read(list);
+    },
+    notes: () => trail.docs().flatMap((doc) => (doc.kind === 'note' && doc.list?.note !== undefined ? [doc.list.note] : [])),
     pinsChanged: () => pin.refresh(),
     notesEditorChanged: file.remakeEditor,
     close: () => trail.putAway(),

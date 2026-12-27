@@ -169,7 +169,18 @@ const shopChanges = {
   loadDiff: async () => undefined,
 };
 /** A note as the page shows it in the panel. @param {string} id @param {() => Promise<void>} [reload] */
-const noteShown = (id, reload = async () => undefined) => ({ id, session: 'a1c2a10b-1111-4222-8333-000000000001', element: Object.assign(window.document.createElement('div'), { textContent: `What note ${id} says` }), actions: window.document.createElement('span'), name: () => `Note ${id}`, reload, summary: () => undefined });
+const noteShown = (id, reload = async () => undefined) => ({
+  id,
+  session: 'a1c2a10b-1111-4222-8333-000000000001',
+  element: Object.assign(window.document.createElement('div'), { textContent: `What note ${id} says` }),
+  actions: window.document.createElement('span'),
+  name: () => `Note ${id}`,
+  reload,
+  /** @returns {string | undefined} */
+  summary: () => undefined,
+  save: () => undefined,
+  remakeEditor: () => undefined,
+});
 /** A link's target. @param {string} path @param {number} [line] */
 const at = (path, line) => ({ path, line, endLine: undefined });
 
@@ -1008,7 +1019,7 @@ test('filePanel_Should_ShowNoteOpenedFromItsName_UnderItsNameAsItIsNow', async (
   const shown = window.document.createElement('div');
   shown.className = 'note-panel';
   const named = { now: 'Plan for the week' };
-  const note = { id: 'n2', session: 'a1c2a10b-1111-4222-8333-000000000001', element: shown, actions: window.document.createElement('span'), name: () => named.now, reload: async () => undefined, summary: () => 'Written 27 Oct 2026, 09:05' };
+  const note = { ...noteShown('n2'), element: shown, name: () => named.now, summary: () => 'Written 27 Oct 2026, 09:05' };
   const title = () => [panel.querySelector('.panel-name')?.textContent, panel.querySelector('.panel-path')?.textContent];
 
   files.showNote(note);
@@ -1040,7 +1051,7 @@ test('filePanel_Should_ShowNotesButtonsInItsHeadBeforeReload_AndNoneForAFile', a
   /** The head's buttons shown, of the note's ✎ and ↻, in their order. */
   const shown = () => [...(head?.querySelectorAll('.note-panel-edit, .panel-reload') ?? [])].filter((one) => one.closest('[hidden]') === null).map((one) => (one.classList.contains('panel-reload') ? '↻' : '✎'));
 
-  files.showNote({ id: 'n1', session: 'a1c2a10b-1111-4222-8333-000000000001', element: window.document.createElement('div'), actions, name: () => 'Plan', reload: async () => undefined, summary: () => undefined });
+  files.showNote({ ...noteShown('n1'), actions });
   await new Promise((done) => setTimeout(done, 0));
   const note = shown();
   files.open({ path: 'D:/dev/shop/src/limits.ts', line: undefined, endLine: undefined });
@@ -1594,7 +1605,7 @@ test('filePanel_Should_KeepDocumentsPutAway_OverReload_FileOpenedAgain_NoteByThe
   const kept = keptInMemory();
   const before = filePanel({ kept });
   before.files.open({ path: 'D:/dev/shop/src/limits.ts', line: 42, endLine: undefined });
-  before.files.showNote({ id: 'n3', session: 'a1c2a10b-1111-4222-8333-000000000001', element: window.document.createElement('div'), actions: window.document.createElement('span'), name: () => 'Plan for the week', reload: async () => undefined, summary: () => undefined });
+  before.files.showNote({ ...noteShown('n3'), name: () => 'Plan for the week' });
   before.files.close();
   /** @type {string[][]} */
   const notesOpened = [];
@@ -1622,7 +1633,7 @@ test('filePanel_Should_ReopenWhatItShowedLast', async () => {
   const { panel, files } = filePanel();
   const shown = window.document.createElement('div');
   shown.className = 'note-panel';
-  const note = { id: 'n3', session: 'a1c2a10b-1111-4222-8333-000000000001', element: shown, actions: window.document.createElement('span'), name: () => 'Plan for the week', reload: async () => undefined, summary: () => 'Written 27 Oct 2026, 09:05' };
+  const note = { ...noteShown('n3'), element: shown };
 
   files.open({ path: 'D:/dev/shop/src/limits.ts', line: 42, endLine: undefined });
   files.close();
@@ -1883,7 +1894,7 @@ test('filePanel_Should_ReturnToNote_When_FollowingLinkFromNote_UnlessForgotten',
   noteElement.className = 'note-panel';
   const noteActions = window.document.createElement('span');
   noteActions.append(Object.assign(window.document.createElement('button'), { className: 'note-panel-edit' }));
-  const note = { id: 'n1', session: 'a1c2a10b-1111-4222-8333-000000000001', element: noteElement, actions: noteActions, name: () => 'Plan for the week', reload: async () => undefined, summary: () => 'Written today' };
+  const note = { ...noteShown('n1'), element: noteElement, actions: noteActions, name: () => 'Plan for the week', summary: () => 'Written today' };
   const backButton = () => {
     const button = panel.querySelector('.panel-back');
     assert.ok(button instanceof window.HTMLButtonElement);
@@ -2211,6 +2222,29 @@ test('A link followed in the history of the notes leads back to the history', as
   await press(panel, '.panel-back');
 
   assert.deepEqual([file.title, file.back, standing({ panel, files }).title], ['limits.ts', '← Notes history', 'Notes history']);
+});
+
+test('A list changed elsewhere is read anew as long as it is shown or Back leads to it, and no more once it is closed', async () => {
+  serveTexts({ 'D:/dev/shop/limits.ts': 'export const rate = 10;\n' });
+  const { panel, files } = filePanel();
+  let readings = 0;
+  /** What comes of a change: how often the history was read by then. */
+  const changed = async () => {
+    await files.listChanged(history);
+    return readings;
+  };
+  const history = { element: window.document.createElement('div'), reload: async () => void (readings += 1), summary: () => undefined };
+  files.showNotesHistory(history);
+  await settled();
+
+  const shown = await changed();
+  files.follow(at('D:/dev/shop/limits.ts'));
+  await settled();
+  const behind = await changed();
+  await press(panel, '.panel-back');
+  files.close();
+
+  assert.deepEqual([shown, behind, await changed()], [2, 3, 3]);
 });
 
 // A note put away and removed since — on another device — is found gone as its card is opened: nothing is left of it, no
