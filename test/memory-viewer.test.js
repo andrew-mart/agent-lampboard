@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { commandsAddress } from '../public/model/herdr-commands.js';
 import { isRecord } from '../public/model/narrow.js';
 import { opensAt } from '../test-support/clock.js';
 import { createMemoryViewer, prompt, session } from '../test-support/memory-viewer.js';
@@ -202,6 +203,8 @@ test('The viewer in memory answers what the page asks as the server does', { ski
   const differing = {};
   for (const [request, told = {}] of questions) {
     const found = differences(read(await inMemory(request, told)), read(await real(request, told)));
+    // the page looks at herdr as soon as a command is done
+    if (request.startsWith(`POST ${commandsAddress}`)) found.push(...differences(read(await inMemory('GET /api/herdr')), read(await real('GET /api/herdr')), 'herdr'));
     if (found.length > 0) differing[`${request} ${JSON.stringify(told)}`] = found;
   }
   assert.deepEqual(differing, {});

@@ -59,7 +59,8 @@ export async function startRealViewer(t, knows) {
     readRecords,
     codexThreads: async () => [],
     state,
-    refreshMs: 0,
+    // a look is kept as long as the test runs: what a command changes has to show without waiting for the next
+    refreshMs: 60_000,
     trust: { looks: 1, stepMs: 1 },
     claudeCommand: 'claude',
     codexCommand: 'codex',
