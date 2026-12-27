@@ -103,7 +103,7 @@ function createPromptBox(session, page) {
     held = { ...held, ...change };
     if (held.text === '' && held.sending === undefined) held.wasCut = false;
     // the browser goes on keeping the words that left for a line it has no room for
-    if (held.text !== draft && (held.text !== '' || prompts.isLineKept())) {
+    if (held.text !== draft && (held.text !== '' || !prompts.isHereAlone(draft))) {
       const wereOlder = showsOlder && recall(draftKey) === '';
       draft = held.text;
       isDraftKept = remember(draftKey, draft);

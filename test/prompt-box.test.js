@@ -28,6 +28,16 @@ function isSentAgo({ session }, ms) {
   window.localStorage.setItem(key, JSON.stringify(line.map((/** @type {object} */ prompt) => ({ ...prompt, at }))));
 }
 
+/** The browser takes a few words at most from now on. @param {import('node:test').TestContext} t */
+function hasNoMoreRoom(t) {
+  const storage = Object.getPrototypeOf(window.localStorage);
+  const { setItem } = storage;
+  t.mock.method(storage, 'setItem', (/** @type {string} */ key, /** @type {string} */ value) => {
+    if (value.length > 20) throw new Error('QuotaExceededError');
+    setItem.call(window.localStorage, key, value);
+  });
+}
+
 eachInItsOwnBrowser();
 
 // ---------- A prompt goes to the terminal
@@ -1845,12 +1855,7 @@ test('Where the browser has no more room a prompt that cannot go now stays in th
   const page = openPage(t);
   await page.open(outOfReach);
   page.box.type('Keep this');
-  const storage = Object.getPrototypeOf(window.localStorage);
-  const { setItem } = storage;
-  t.mock.method(storage, 'setItem', (/** @type {string} */ key, /** @type {string} */ value) => {
-    if (value.length > 20) throw new Error('QuotaExceededError');
-    setItem.call(window.localStorage, key, value);
-  });
+  hasNoMoreRoom(t);
 
   await page.send();
   const outOfIt = [page.shown().text, page.shown().waiting, page.draft(), page.shown().notice?.text];
@@ -1861,6 +1866,23 @@ test('Where the browser has no more room a prompt that cannot go now stays in th
 
   assert.deepEqual(outOfIt, ['Keep this', [], 'Keep this', 'This browser has no room to keep the prompt until it goes: it stays in the box.']);
   assert.deepEqual([onItsWay, page.inFeed, page.draft()], [['', 'Keep this', 'Keep this'], ['Keep this'], '']);
+});
+
+test('Where the browser has no more room a prompt that is in the terminal is kept with the box no longer, whatever waits here still', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  await page.write('Run the tests');
+  await page.viewer.next('POST /api/send').fail();
+  hasNoMoreRoom(t);
+  page.box.takeWaiting(page.shown().waiting[0]?.id ?? '');
+  await page.viewer.next('POST /api/send/back').fail();
+
+  await page.write('Then commit');
+  const onItsWay = page.draft();
+  await page.viewer.next('POST /api/send').answer(taken);
+
+  assert.deepEqual([onItsWay, page.inFeed, page.draft()], ['Then commit', ['Then commit'], '']);
+  assert.deepEqual(wordsOf(page.shown().waiting), ['Run the tests']);
 });
 
 test('Words are kept with the page where the browser keeps none, and go from there', async (t) => {

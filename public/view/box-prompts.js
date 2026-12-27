@@ -286,8 +286,8 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     flush,
     /** Whether one of the line may go now. */
     isToGo: () => line.next() !== undefined,
-    /** Whether the browser has the line as it is: else what is in it is in this page alone. */
-    isLineKept: line.isKept,
+    /** Whether a prompt of these words is in this page alone, the browser having no room for the line. @param {string} words */
+    isHereAlone: (words) => !line.isKept() && line.all().some(({ text }) => text === words),
     /** @param {string} id */
     sendAgain(id) {
       line.sendAgain(id);
