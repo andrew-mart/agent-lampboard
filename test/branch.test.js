@@ -93,6 +93,8 @@ test('stoppedPrompt_Should_FindStoppedPromptOnlyIfNothingAnsweredIt', () => {
 
   assert.equal(stoppedPrompt(stoppedLate, 'Now  test\nit'), 'p2');
   assert.equal(stoppedPrompt(stoppedLate, 'Build it'), undefined);
+  // of a \ in a tag that it speaks of nothing tells whose it is
+  assert.equal(stoppedPrompt(entriesOf([prompt('p1', null, 'Why <\\pasted_content>?')]), 'Why <\\pasted_content>?'), 'p1');
   assert.equal(stoppedPrompt(stoppedEarly, 'Now test it'), undefined);
 });
 

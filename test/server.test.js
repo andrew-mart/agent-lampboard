@@ -1515,6 +1515,20 @@ for (const [how, address] of /** @type {const} */ ([['taken back out of the queu
   });
 }
 
+// Claude Code took a long prompt for a paste where a viewer of an older version sent it all at once: its tags are no piece gone, nor added
+test('A long prompt that is written down within the tags of a pasted text is there whole', async (t) => {
+  const [first, second, third] = longLines;
+  const sent = [first, second, third].join('\n');
+  const { base, port, file } = await withServer(t);
+  await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: sent }));
+
+  // it is looked for no more by the next one, which is made of its words
+  await appendFile(file, promptLine('u2', `\n\n<pasted_content id="0cf2">\n${sent}\n</pasted_content id="0cf2">\n`) + promptLine('u3', [first, third].join('\n')));
+  await new Promise((resolve) => setTimeout(resolve, 700));
+
+  assert.equal(await cutHeld(base, sessionId), undefined);
+});
+
 /** Makes the line of a prompt that Claude Code writes down now. @param {string} uuid @param {string} text */
 const promptWrittenNow = (uuid, text) => promptLine(uuid, text).replace(at, new Date().toISOString());
 

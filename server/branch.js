@@ -3,7 +3,7 @@
 // simply follows (parentUuid) the entry that the conversation went back to, or none after a rewind to the first message. So
 // the conversation is its latest prompt and all that this follows. A branch beside it that prompts were sent in was rewound.
 import { isRecord, text } from '../public/model/narrow.js';
-import { withoutPasteTags } from '../public/model/pasted.js';
+import { asCompared, withoutPasteTags } from '../public/model/pasted.js';
 
 /**
  * An entry's place in the conversation.
@@ -279,5 +279,5 @@ export function unansweredPrompt(entries) {
  * @param {string} b
  */
 function sameLetters(a, b) {
-  return a.replace(/\s+/g, '') === b.replace(/\s+/g, '');
+  return asCompared(a).replace(/\s+/g, '') === asCompared(b).replace(/\s+/g, '');
 }

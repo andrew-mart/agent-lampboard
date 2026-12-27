@@ -15,6 +15,7 @@ const looks = [
   ['one written down after its place is found', [['Go on', 'u1']], { u1: 'Question', u2: 'Go on' }, []],
   ['the same words before its place are another prompt', [['Go on', 'u1']], { u1: 'Go on' }, ['Go on']],
   ['spaces, line breaks and one after a "!" are as the terminal has them', [['Check the  limits\nagain ', 'u1'], ['!git status', 'u1']], { u1: 'Question', u2: 'Check the limits again', u3: '! git status' }, []],
+  ['a \\ in a tag of a pasted text that it speaks of may be gone', [['Why <\\pasted_content>?', 'u1'], ['Then commit', 'u1']], { u1: 'Question', u2: 'Why <pasted_content>?' }, ['Then commit']],
   ['of the same words sent twice one is found, the other one waited for', [['Go on', 'u1'], ['Go on', 'u1']], { u1: 'Question', u2: 'Go on' }, ['Go on']],
   ['another prompt written in their place lets all go: edited in the terminal, one does not come as it was sent', [['Check', 'u1'], ['Then commit', 'u1']], { u1: 'Question', u2: 'Check it all' }, []],
   ['but one that was sent too does not', [['Check', 'u1'], ['Then commit', 'u1']], { u1: 'Question', u2: 'Then commit' }, ['Check']],
@@ -36,10 +37,11 @@ test('What was found stays found as the feed is laid out anew: it is neither tak
 });
 
 test('Of the prompts sent those that the agent gave back are waited for no more, several at once from its queue', () => {
-  const unwritten = ['Run the tests', 'Then  commit\nit', 'And push'].map((text) => ({ text, lastInFeed: 'u1' }));
+  const unwritten = ['Run the tests', 'Then  commit\nit', 'And push', 'Why <\\pasted_content>?'].map((text) => ({ text, lastInFeed: 'u1' }));
   const sent = { ...nothingSent, unwritten };
 
-  const left = ['Then commit it', 'Run the tests\n\nThen commit\n\n  it', 'Something else'].map((words) => withoutGivenBack(sent, words).unwritten.map(({ text }) => text));
+  const left = ['Then commit it', 'Run the tests\n\nThen commit\n\n  it', 'And push\n\nWhy <pasted_content>?', 'Something else'].map((words) => withoutGivenBack(sent, words).unwritten.map(({ text }) => text));
 
-  assert.deepEqual(left, [['Run the tests', 'And push'], ['And push'], ['Run the tests', 'Then  commit\nit', 'And push']]);
+  const [run, commit, push, why] = unwritten.map(({ text }) => text);
+  assert.deepEqual(left, [[run, push, why], [push, why], [run, commit], [run, commit, push, why]]);
 });

@@ -6,7 +6,7 @@
 // it, gives the prompt back to its box and the box is emptied — and the prompt is held whole for a page to put back
 // into its box, whichever page opens the session first.
 import { randomUUID } from 'node:crypto';
-import { promptCut } from '../public/model/composer.js';
+import { oneSpaced, promptCut } from '../public/model/composer.js';
 import { count, isRecord, recordOf, text as textOf } from '../public/model/narrow.js';
 import { createStateFile } from './state-file.js';
 
@@ -144,9 +144,4 @@ function parseHeldCut(json) {
   if (!isRecord(json) || !isRecord(json.cut)) return undefined;
   const [id, text, after, lost] = [textOf(json.id), textOf(json.text), textOf(json.cut.after), count(json.cut.lost)];
   return id === undefined || text === undefined || after === undefined || lost === undefined ? undefined : { id, text, cut: { lost, after } };
-}
-
-/** @param {string} text — its spaces and line ends one space each, none at its ends */
-function oneSpaced(text) {
-  return text.replace(/\s+/g, ' ').trim();
 }

@@ -20,6 +20,15 @@ export function withoutPasteTags(written) {
 }
 
 /**
+ * A prompt as it is compared with what withoutPasteTags read of it: of a \ in a tag that it speaks of nothing tells there whether its
+ * writer had put it.
+ * @param {string} prompt
+ */
+export function asCompared(prompt) {
+  return prompt.replace(/<\\+(?=\/?\s*pasted_content\b)/gi, '<');
+}
+
+/**
  * A prompt to another agent, which has no such tags, as Claude Code would write it down: withoutPasteTags gives it back as it is.
  * @param {string} prompt
  */

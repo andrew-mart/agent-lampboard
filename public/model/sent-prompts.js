@@ -2,6 +2,7 @@
 // The prompts sent from the page that the agent has yet to write down: the feed shows them as sent until it does. The same
 // words may stand there from before, and the clocks of two computers differ, so a prompt is known by its place alone: it is
 // written down after the one that stood last in the feed when it went.
+import { oneSpaced } from './composer.js';
 
 /**
  * @typedef {object} SentPrompt
@@ -57,5 +58,5 @@ export function withoutGivenBack({ unwritten, written }, words) {
  * @param {string} text
  */
 export function spaced(text) {
-  return text.replace(/\s+/g, ' ').trim().replace(/^! ?/, '! ');
+  return oneSpaced(text).replace(/^! ?/, '! ');
 }

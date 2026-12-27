@@ -73,6 +73,20 @@ test('A prompt that the agent gave back is looked for no more, and the next one 
   }
 });
 
+// Claude Code puts a \ into a tag that somebody's words speak of. As they are read of its transcript there is none, and one that its writer
+// had put there is gone as well
+test('A prompt that quotes the tags about a pasted text is known by what was written down of it: whole, given back, or cut short', async () => {
+  const quoting = `Why does it write <\\pasted_content id="0cf2"> there?\n${sent}`;
+  const [whole, short] = [quoting, `Why does it write <\\pasted_content id="0cf2"> there?\n${cut}`].map((words) => words.replace('<\\', '<'));
+  const { watch, givenBack, done } = watched({ whole: [[whole ?? '']], back: [[], [short ?? '']], cut: [[short ?? '']] });
+
+  const watching = ['whole', 'back', 'cut'].map((session) => watch(session, quoting, 0));
+  givenBack('back', `Fix the build first\n\n${whole}`);
+  await Promise.all(watching);
+
+  assert.deepEqual(done, [['cut', { text: quoting, cut: whatIsGone }], 'cut stopped']);
+});
+
 test('A prompt given back and sent again, which then comes cut short, is held once', async () => {
   const { watch, givenBack, done } = watched({ s1: [[], [], [cut]] });
   const watching = watch('s1', sent, 0);
