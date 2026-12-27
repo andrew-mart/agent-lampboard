@@ -78,14 +78,14 @@ export function sessionAddresses({ sessions, agents, herdrView }) {
 
   /**
    * The list of sessions.
-   * @param {Asked} asked — ?since=<version from the last reply>: only what changed since; an empty one: everything, with a
-   *   version; &observed=<the look the page was told of>
+   * @param {Asked} asked — ?since=<version from the last reply>&run=<its run>: only what changed since; an empty version, or
+   *   another run: everything; &observed=<the look the page was told of>
    */
   async function sendSessions({ url, response }) {
     const since = url.searchParams.get('since');
     if (since === null) return sendJson(response, await sessions.list());
-    const version = since === '' || !Number.isFinite(Number(since)) ? undefined : Number(since);
-    return sendJson(response, await sessions.changes(version, url.searchParams.get('observed') ?? undefined));
+    const from = since === '' || !Number.isFinite(Number(since)) ? undefined : { run: url.searchParams.get('run') ?? '', version: Number(since) };
+    return sendJson(response, await sessions.changes(from, url.searchParams.get('observed') ?? undefined));
   }
 
   /**

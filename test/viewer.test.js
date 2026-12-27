@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFile, cp, mkdir, readFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readFile, utimes } from 'node:fs/promises';
 import { once } from 'node:events';
 import http from 'node:http';
 import { homedir } from 'node:os';
@@ -10,6 +10,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { markOf } from '../public/model/notes.js';
+import { createListCatchUp } from '../public/view/list-catch-up.js';
+import { createPageState } from '../public/view/page-state.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { agyHome, agyTranscript } from '../test-support/agy-home.js';
 import { freePort } from '../test-support/free-port.js';
@@ -149,6 +151,58 @@ test('What a page tells again after the viewer was started anew is not done a se
   assert.deepEqual([sent, tab.runs?.terminal.sent], [{ ok: true, pane: tab.pane }, ['Commit all of it and push', 'enter']]);
   assert.deepEqual(notes.map((/** @type {{ text: string }} */ { text }) => text), ['Buy a long hose']);
 });
+
+/** The list of sessions in a page that stays open while one viewer takes the place of another. @param {import('node:test').TestContext} t */
+function listOfPage(t) {
+  const { fetch } = globalThis;
+  t.after(() => void (globalThis.fetch = fetch));
+  const state = createPageState();
+  const list = createListCatchUp({
+    page: { document: { visibilityState: 'visible', addEventListener: () => undefined, removeEventListener: () => undefined }, setTimeout: () => 0, clearTimeout: () => undefined },
+    everyMs: 60_000,
+    saved: { readList: async () => undefined, saveList: async () => undefined },
+    tell: state.change,
+    caughtUp: () => undefined,
+  });
+  return {
+    /** The titles of the sessions, once it has asked the viewer at this address. @param {string} origin */
+    async asks(origin) {
+      globalThis.fetch = (address, init) => fetch(new URL(String(address), origin), init);
+      await list.look();
+      return state.now().sessions.map(({ title }) => title);
+    },
+  };
+}
+
+// The battery of the computer is dead, or another system on it keeps another time
+for (const { looks, minutesOn } of [
+  { looks: 'at once', minutesOn: 0 },
+  { looks: 'when it is later than before again', minutesOn: 90 },
+]) {
+  test(`A page learns what changed until the viewer was started anew, the clock set back an hour meanwhile, though it looks ${looks}`, async (t) => {
+    const home = await newHome();
+    const start = () => startViewerIn(t, home, { herdr: { run: simulatedHerdr().run, isQuick: true }, computer });
+    /** @param {string} title */
+    const isNamed = async (title) => {
+      const transcript = `claude/projects/garden/${beans.id}.jsonl`;
+      await putLines(home, transcript, { type: 'custom-title', customTitle: title, cwd: garden });
+      await utimes(join(home, transcript), 1, 1);
+    };
+    const noon = Date.parse('2026-11-09T12:00:00Z');
+    t.mock.timers.enable({ apis: ['Date'], now: noon });
+    const page = listOfPage(t);
+    await isNamed('Water the beans');
+    const before = await page.asks(await start());
+
+    await isNamed('Pick the beans');
+    t.mock.timers.setTime(noon - 60 * 60_000);
+    const viewer = await start();
+    await listOfPage(t).asks(viewer);
+    t.mock.timers.setTime(noon + (minutesOn - 60) * 60_000);
+
+    assert.deepEqual([before, await page.asks(viewer)], [['Water the beans'], ['Pick the beans']]);
+  });
+}
 
 // Nothing was said in them yet, so none has a transcript. Claude Code leaves its record behind when it is killed, or ends with
 // the computer

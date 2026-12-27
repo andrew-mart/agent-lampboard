@@ -9,6 +9,7 @@ import { pollWhileShown } from './polling.js';
 
 /**
  * @typedef {import('../model/session-list.js').SessionInfo} SessionInfo
+ * @typedef {import('../model/session-list.js').ListCursor} ListCursor
  * @typedef {Pick<import('./offline-store.js').OfflineStore, 'readList' | 'saveList'>} SavedLists
  * @typedef {import('./page-state.js').Told} Told
  */
@@ -16,8 +17,8 @@ import { pollWhileShown } from './polling.js';
 /**
  * What the viewer answers.
  * @typedef {object} Answer
- * @property {boolean} isWhole — the whole list was asked for, not what changed
- * @property {number} version
+ * @property {boolean} isWhole — it is the whole list, not what changed
+ * @property {ListCursor} cursor
  * @property {readonly SessionInfo[]} sessions — all, or those that changed: one gone is not told of
  * @property {number} total — how many there are, changed or not
  * @property {string | null} build — of the page the viewer serves now
@@ -39,10 +40,10 @@ const minuteNow = () => Math.floor(Date.now() / 60_000);
 export function createListCatchUp({ page, everyMs, saved, tell, caughtUp }) {
   /** The list as the page has it. @type {readonly SessionInfo[]} */
   let sessions = [];
-  /** Its version at the viewer: with none the whole list is asked for next. @type {number | undefined} */
-  let version;
-  /** That of the browser's copy: with none the whole list is saved next. Nothing is while nothing changes. @type {number | undefined} */
-  let savedVersion;
+  /** Where that stands at the viewer: with none the whole list is asked for next. @type {ListCursor | undefined} */
+  let cursor;
+  /** Where the browser's copy does: with none the whole list is saved next. Nothing is while nothing changes. @type {ListCursor | undefined} */
+  let savedCursor;
   /** The minute it was as the page was told last. */
   let minute = 0;
 
@@ -52,14 +53,16 @@ export function createListCatchUp({ page, everyMs, saved, tell, caughtUp }) {
    * @returns {Promise<Answer | undefined>} — none: no answer, or that of a proxy in the viewer's place
    */
   const ask = (patience, observed) => {
-    const isWhole = version === undefined;
-    const query = new URLSearchParams({ since: isWhole ? '' : String(version) });
-    if (!isWhole && observed !== undefined) query.set('observed', observed);
+    const from = cursor;
+    const query = new URLSearchParams(from === undefined ? { since: '' } : { since: String(from.version), run: from.run });
+    if (from !== undefined && observed !== undefined) query.set('observed', observed);
     return answerOf(`/api/sessions?${query}`, patience, async (response) => {
       const reply = response.ok ? await response.json() : undefined;
-      if (!isRecord(reply) || typeof reply.version !== 'number' || typeof reply.total !== 'number') return undefined;
+      if (!isRecord(reply) || typeof reply.run !== 'string' || typeof reply.version !== 'number' || typeof reply.total !== 'number') return undefined;
       const build = response.headers.get('x-viewer-build');
-      return { isWhole, version: reply.version, sessions: parseSessions(reply.sessions), total: reply.total, build };
+      // one started anew since cannot say what changed, and tells the whole list as well
+      const isWhole = reply.run !== from?.run;
+      return { isWhole, cursor: { run: reply.run, version: reply.version }, sessions: parseSessions(reply.sessions), total: reply.total, build };
     });
   };
 
@@ -83,13 +86,13 @@ export function createListCatchUp({ page, everyMs, saved, tell, caughtUp }) {
     const next = isWhole ? answer.sessions : mergeSessions(sessions, answer.sessions);
     if (next.length !== total) {
       // some are gone, and what changed does not tell which: neither the list nor its copy goes on from here
-      version = undefined;
-      savedVersion = undefined;
+      cursor = undefined;
+      savedCursor = undefined;
       tell({ isInReach: true, build });
       if (!isWhole) poll.poke();
       return;
     }
-    version = answer.version;
+    cursor = answer.cursor;
     const isChanged = next !== sessions;
     const isAnotherMinute = minute !== minuteNow();
     sessions = next;
@@ -101,9 +104,9 @@ export function createListCatchUp({ page, everyMs, saved, tell, caughtUp }) {
 
   /** Only what changed is written over a copy that can go on; the whole list takes its place. @param {Answer} answer */
   const save = (answer) => {
-    const delta = answer.isWhole || savedVersion === undefined ? undefined : { since: savedVersion, changed: answer.sessions };
-    void saved.saveList(sessions, answer.version, delta);
-    savedVersion = answer.version;
+    const delta = answer.isWhole || savedCursor === undefined ? undefined : { since: savedCursor.version, changed: answer.sessions };
+    void saved.saveList(sessions, answer.cursor, delta);
+    savedCursor = answer.cursor;
   };
 
   const poll = pollWhileShown(page, { ask, told: take, everyMs, first: 'after-a-while' });
@@ -116,10 +119,10 @@ export function createListCatchUp({ page, everyMs, saved, tell, caughtUp }) {
      */
     async restore() {
       const copy = await saved.readList();
-      if (version !== undefined) return true;
+      if (cursor !== undefined) return true;
       if (copy?.version === undefined) return false;
-      version = copy.version;
-      savedVersion = copy.version;
+      cursor = { run: copy.run, version: copy.version };
+      savedCursor = cursor;
       sessions = parseSessions(copy.sessions);
       tell({ sessions });
       return true;

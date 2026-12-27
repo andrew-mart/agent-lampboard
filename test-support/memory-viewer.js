@@ -155,6 +155,8 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     seen: () => Object.fromEntries(marks.seen),
     kept: () => Object.fromEntries(marks.kept),
   };
+  /** Counts the times it was started: a version of the list says nothing to a viewer started since. */
+  let runs = 1;
   /** The version of the list, and the one each session changed at last, by its id: the page asks for what changed since its own. */
   let version = 0;
   /** @type {Map<string, number>} */
@@ -283,9 +285,10 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   const replies = {
     ...nothingToTell,
     ...createMemoryComputer(disk),
-    'GET /api/sessions': ({ query: { since } }) => {
+    'GET /api/sessions': ({ query: { since, run: ofRun } }) => {
       const all = [...listed.values()].sort((one, other) => other.activeAt - one.activeAt);
-      return { version, total: all.length, sessions: since === '' ? all : all.filter(({ id }) => (changedAt.get(id) ?? 0) > Number(since)) };
+      const [run, isWhole] = [String(runs), since === '' || ofRun !== String(runs)];
+      return { run, version, total: all.length, sessions: isWhole ? all : all.filter(({ id }) => (changedAt.get(id) ?? 0) > Number(since)) };
     },
     'GET /api/herdr': topics.herdr,
     'GET /api/workspaces': topics.workspaces,
@@ -378,8 +381,14 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
       },
       /** The viewer is started again: what it was asked is broken off, what it did under an id it knows still (server/told-once.js). */
       async restarts() {
+        runs += 1;
         await line.byTest.leaves();
         await line.byTest.comesBack();
+      },
+      /** A session is given another name. @param {Session} session @param {string} title */
+      async isNamed(session, title) {
+        listed.set(session.id, { ...(listed.get(session.id) ?? find(session)), title });
+        await changed();
       },
       /** A session is deleted from the computer. @param {Session} session */
       async forgets({ id }) {

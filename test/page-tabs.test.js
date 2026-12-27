@@ -51,13 +51,11 @@ test('A terminal left, for another one or for a session, lets go of its stream a
 test("The browser's tab is named by what is open, whatever becomes of the terminal and the session left", async (t) => {
   const page = await openPage(t, knows, { at: '#/pane/w1:p2' });
   await page.press('tests', { in: '.herdr-tab-bar' });
-  const { said: _, ...listed } = checkout;
 
   await page.viewer.tab('server', { status: 'working' });
   const terminalLeft = page.texts('title');
   await page.open(icons);
-  page.viewer.answers('GET /api/sessions', { version: 1000, total: 2, sessions: [{ ...listed, title: 'Stop the clock' }] });
-  await page.passes(60_000);
+  await page.viewer.isNamed(checkout, 'Stop the clock');
   // its feed goes on out of sight, and tells what it is called there
   await page.viewer.writes(checkout, { type: 'custom-title', customTitle: 'Stop the clock' });
 
