@@ -388,6 +388,7 @@ function createPromptBox(session, page) {
     },
     /** A prompt set aside sent, by the box: not taken, it stays there. @param {LaterPrompt} prompt */
     sendLater(prompt) {
+      catchUp();
       if (!whatCan(held).sendLater) return;
       later.remove(prompt.id);
       set({ text: prompt.text });

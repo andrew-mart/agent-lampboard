@@ -1649,6 +1649,17 @@ test('Words that another tab has added are seen in the box before they go from i
   assert.deepEqual(seen, [[[], 'Run the tests and commit'], [[], 'Run the tests and commit it']]);
 });
 
+test('A prompt set aside does not go by a box that another tab has written in, though it looks empty here', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  openPage(t, { after: page }).box.type('Half a thought');
+
+  page.box.sendLater({ id: 'l1', text: 'Then commit', at: '2026-11-10T12:00:00.000Z' });
+  await settled();
+
+  assert.deepEqual([page.told(), page.shown().text, page.draft()], [[], 'Half a thought', 'Half a thought']);
+});
+
 test('Words that another tab has sent, or set aside, do not go from a box that shows them still', async (t) => {
   const page = openPage(t);
   await page.open();
