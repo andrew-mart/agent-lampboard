@@ -199,7 +199,39 @@ function foregroundProcesses(json) {
  * @returns {Record<string, unknown>}
  */
 function processInfo(json) {
-  return isRecord(json) && isRecord(json.result) && isRecord(json.result.process_info) ? json.result.process_info : {};
+  return partOf(json, 'process_info') ?? {};
+}
+
+/**
+ * What a new tab or workspace opened with.
+ * @param {unknown} json — the `herdr tab create` or `herdr workspace create` reply
+ * @returns {{ pane: string | undefined, tab: string | undefined }} — their ids
+ */
+export function openedWith(json) {
+  return { pane: text(partOf(json, 'root_pane')?.pane_id), tab: text(partOf(json, 'tab')?.tab_id) };
+}
+
+/**
+ * Where herdr moved a pane.
+ * @param {unknown} json — the `herdr pane move` reply
+ * @returns {{ pane: string | undefined, tab: string | undefined }} — pane: its id there, a new one; tab: the one made for it, none
+ *   when it went into one there was
+ */
+export function movedTo(json) {
+  const { pane, created_tab: tab } = partOf(json, 'move_result') ?? {};
+  return { pane: isRecord(pane) ? text(pane.pane_id) : undefined, tab: isRecord(tab) ? text(tab.tab_id) : undefined };
+}
+
+/**
+ * A part of what herdr replies with, by its name.
+ * @param {unknown} json
+ * @param {string} name
+ * @returns {Record<string, unknown> | undefined} — none in an error, or in a reply to something else
+ */
+function partOf(json, name) {
+  const result = isRecord(json) ? json.result : undefined;
+  const part = isRecord(result) ? result[name] : undefined;
+  return isRecord(part) ? part : undefined;
 }
 
 /**
@@ -224,7 +256,7 @@ const agentStatuses = /** @type {const} */ (['idle', 'working', 'blocked', 'done
  * @returns {HerdrSnapshot | undefined}
  */
 export function snapshotOf(json) {
-  const snapshot = isRecord(json) && isRecord(json.result) && isRecord(json.result.snapshot) ? json.result.snapshot : undefined;
+  const snapshot = partOf(json, 'snapshot');
   if (snapshot === undefined) return undefined;
   const sizes = paneSizes(snapshot.layouts);
   const activity = agentActivity(snapshot.agents);
@@ -258,7 +290,7 @@ export function terminalOf(pane) {
  * @returns {string | undefined}
  */
 export function paneTitle(json) {
-  return isRecord(json) && isRecord(json.result) && isRecord(json.result.pane) ? text(json.result.pane.terminal_title_stripped) : undefined;
+  return text(partOf(json, 'pane')?.terminal_title_stripped);
 }
 
 /**
