@@ -1026,6 +1026,33 @@ test('feeds_Should_FollowSessionsOverOneStream_EachMarked_UntilLetGo', async (t)
   );
 });
 
+// The page heard no answer: its request was lost, or the answer was, and what was sent since may still be on its way over a slow line
+test('A feed that its page asks for again goes on where it is, and begins if the viewer had not heard of it', async (t) => {
+  const { file, base, port } = await withServer(t);
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const response = await fetch(`${base}/api/feeds?page=p1`, { signal: controller.signal });
+  assert.ok(response.body);
+  const next = sseEvents(response.body);
+  /** @param {object} asked */
+  const watch = async (asked) => (await post(port, '/api/feeds/watch', pageHeaders(port), JSON.stringify({ page: 'p1', session: sessionId, ...asked }))).status;
+  /** The entries of the feed told of next, by their ids, and the feed. */
+  const told = async () => {
+    const { event, data } = await next();
+    return event === 'entries' && isRecord(data) && Array.isArray(data.data) ? [data.feed, ...data.data.map(({ uuid }) => uuid)] : event;
+  };
+  await watch({ feed: 'a' });
+  const opening = [await told(), await told()];
+
+  const again = await watch({ feed: 'a', again: true });
+  await appendFile(file, promptLine('u2', 'Second question'));
+  const goesOn = await told();
+  await watch({ feed: 'b', again: true });
+
+  assert.deepEqual([opening, again, goesOn], [[['a', 'u1'], 'ready'], 200, ['a', 'u2']]);
+  assert.deepEqual(await told(), ['b', 'u1', 'u2']);
+});
+
 test('A feed asked for wrongly is refused, whatever of it is wrong', async (t) => {
   const { port } = await withServer(t);
   /** @param {object} asked */

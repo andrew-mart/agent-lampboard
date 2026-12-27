@@ -156,7 +156,9 @@ export async function feedAddresses({ transcripts, sessions, agents, state, topi
   function watch({ body, response }) {
     const watched = feedToWatch(body);
     if (watched === undefined) return refuse(response, 400, 'Bad feed');
-    const { page, feed, asked } = watched;
+    const { page, feed, asked, isAgain } = watched;
+    // it goes on: what was sent since the first request may be on its way to the page yet, which heard no answer
+    if (isAgain && pages.follows(page, feed)) return sendJson(response, { ok: true });
     const following = pages.watch(page, feed);
     if (following === undefined) return sendJson(response, { ok: false, error: 'no-stream' }, 404);
     streamTranscript({ ...feedOf(asked), send: following.send, signal: following.signal })
@@ -261,16 +263,16 @@ export async function feedAddresses({ transcripts, sessions, agents, state, topi
 }
 
 /**
- * @param {unknown} body — { page, feed, session, agent?, tail?, from? }
- * @returns {{ page: string, feed: string, asked: FeedAsked } | undefined}
+ * @param {unknown} body — { page, feed, session, agent?, tail?, from?, again? }; again: asked for before, and not answered
+ * @returns {{ page: string, feed: string, asked: FeedAsked, isAgain: boolean } | undefined}
  */
 function feedToWatch(body) {
-  const { page, feed, session, agent, tail, from } = fieldsOf(body);
+  const { page, feed, session, agent, tail, from, again } = fieldsOf(body);
   if (!isName(page) || !isName(feed) || !isSessionId(session)) return undefined;
   if (agent !== undefined && !isSubagentId(agent)) return undefined;
   if (tail !== undefined && !isPositive(tail)) return undefined;
   if (from !== undefined && !isToken(from)) return undefined;
-  return { page, feed, asked: { session, subagent: agent ?? null, tail, from } };
+  return { page, feed, asked: { session, subagent: agent ?? null, tail, from }, isAgain: again === true };
 }
 
 /** A page's name for itself, or for a feed it follows. @param {unknown} name @returns {name is string} */

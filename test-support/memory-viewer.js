@@ -204,9 +204,11 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
    * ready for it while its agent runs, and missing otherwise (server/stream.js).
    * @param {Asked['body']} asked
    */
-  const follow = ({ page, feed: name, session, agent, tail, from }) => {
+  const follow = ({ page, feed: name, session, agent, tail, from, again }) => {
     const stream = line.streamOf(page);
     if (stream === undefined) return refusal('no-stream', 404);
+    // asked for before, and not answered: it goes on
+    if (again === true && feeds.get(String(name))?.stream === stream) return { ok: true };
     /** @type {Feed} */
     const feed = { name: String(name), stream, session: String(agent ?? session), tail: Number(tail ?? Number.POSITIVE_INFINITY), isReady: true };
     feeds.set(feed.name, feed);
