@@ -136,8 +136,8 @@ test('A blank paragraph inside a Codex queue preview does not hide the last edit
   assert.deepEqual(codexQueued(screen), ['Check this? More detail …', 'Last request']);
 });
 
-// A question Codex asks while it works — or with descriptions under its options, or with no options at all — is read as
-// a dialog: the counter at the top right of the question's first line left off, each option's indented description kept
+// A question Codex asks while it works — or in its plan mode, with descriptions beside its options, or with no options at all —
+// is read as a dialog: the counter at the top right of the question's first line left off, each option's description kept
 // with it, and ←/→ between several questions told from its footer; its free-text line is no prompt box
 test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDialog_NotPromptBox', () => {
   const asyncQuestion = [
@@ -152,16 +152,20 @@ test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDia
     '',
     'option 1/3 · enter submit · esc skip · shift+→ main prompt',
   ].join('\n');
+  // the plan mode's, under the prompt that asked for it: no line of its own marks it as the box is
   const detailed = [
-    'Question 1/2 (2 unanswered)',
-    'Which path should we use?',
+    '› Move the music',
     '',
-    '  1. Fast path',
-    '     Skip validation and write directly.',
-    '› 2. Safe path',
-    '     Validate every file before moving.',
+    '  Question 1/2 (2 unanswered)',
+    '  Which path should we use?',
     '',
-    'enter to submit answer · ←/→ to navigate questions · esc to interrupt',
+    '    1. Fast path          Skip validation and write directly.',
+    '  › 2. Safe path          Validate every file before',
+    '                          moving.',
+    '    3. None of the above  Optionally, add details in notes (tab)',
+    '',
+    '  tab to add notes | enter to submit answer',
+    '  ←/→ to navigate questions | esc to interrupt',
   ].join('\n');
   const openEnded = [
     'What should we name the playlist?                                   1 of 1',
@@ -193,6 +197,7 @@ test('codexDialog_Should_ReadAsyncAndDetailedQuestions_AndOpenEndedQuestionAsDia
           options: [
             { number: '1', label: 'Fast path', detail: 'Skip validation and write directly.', current: false },
             { number: '2', label: 'Safe path', detail: 'Validate every file before moving.', current: true },
+            { number: '3', label: 'None of the above', detail: 'Optionally, add details in notes (tab)', current: false },
           ],
           ways: ['← Previous', 'Next →', 'Cancel (Esc)'],
         },
