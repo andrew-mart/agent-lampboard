@@ -429,6 +429,35 @@ test('A note written at a desk that cannot be read waits there, and is on it bes
   assert.deepEqual(page.texts('.desk-trouble'), []);
 });
 
+// Elsewhere another desk is taken up for the session while its reader goes on here
+test('What is written and pinned at a desk that could not be read since the page was opened goes there once it can, though its session is at another one by then', async (t) => {
+  const files = { '/home/ann/shop/README.md': 'A shop.' };
+  const page = await openPage(t, { ...knows, desks: [{ ...release, isBroken: true }, ideas], files }, { at: `#/${checkout.id}` });
+  await page.press('Pin a file or folder by its path');
+  await page.type('README.md');
+  await page.press('To the desk');
+  await page.press('Write a note');
+  await page.type('Count the icons');
+  await page.passes(2000);
+  const waiting = desk(page);
+  await page.viewer.deskIsTakenUpElsewhere(checkout, atIdeas);
+  await page.isComeBackTo();
+  const meanwhile = [desk(page), page.texts('.unsaved-notice')];
+
+  await page.viewer.mendsDesk('Release');
+  await page.passes(60_000);
+  const [taken, said] = [desk(page), page.texts('.unsaved-notice')];
+  await page.isComeBackTo();
+  await page.press('Ideas');
+  await page.press(atRelease);
+
+  const atOther = { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] };
+  assert.deepEqual([waiting, meanwhile], [{ name: 'Release', notes: ['Count the icons'], pins: ['README.md'] }, [atOther, [cannotWrite]]]);
+  assert.deepEqual([taken, said.length], [atOther, 1]);
+  assert.match(said.join(), /^What you (wrote|pinned) is on the desk “Release”, which this session has left\.$/, 'whichever went last');
+  assert.deepEqual(desk(page), { name: 'Release', notes: ['Count the icons', 'Ask Ben about the clock', 'Freeze on Friday'], pins: ['README.md', 'CHANGELOG.md'] });
+});
+
 test('A desk that can be read again shows what is on it, nothing written there meanwhile', async (t) => {
   const page = await openPage(t, { ...knows, desks: [{ ...release, isBroken: true }] }, { at: `#/${checkout.id}` });
 

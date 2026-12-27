@@ -7,7 +7,7 @@ import { stepOf } from '../public/model/notes-history.js';
 import { changeNotes, changesFrom, parseNoteChange } from '../public/model/notes.js';
 import { changePins, parsePinChange, pinAsFound } from '../public/model/pins.js';
 import { home, wholePath } from './memory-disk.js';
-import { failed, notFound, ofSession, refusal } from './memory-line.js';
+import { failed, notFound, ofSession, refusal, refusalWith } from './memory-line.js';
 
 /**
  * @typedef {import('./memory-line.js').Asked} Asked
@@ -111,13 +111,13 @@ export function createMemoryDesks(known, { placeOf, disk }) {
   /** The desk that the page names by its file. @param {unknown} path */
   const byPath = (path) => desks.find((desk) => desk.path === path);
 
+  /** Why a broken desk cannot be read. @param {Desk} desk */
+  const troubleOf = ({ path }) => `Cannot read the desk in ${path}: it is not valid JSON; fix or remove the file`;
   /** What the page is told of a desk besides what is on it. @param {Desk} desk */
-  const told = ({ path, name, folder, isBroken }) => ({
-    path,
-    name,
-    folder,
-    ...(isBroken && { trouble: `Cannot read the desk in ${path}: it is not valid JSON; fix or remove the file` }),
-  });
+  const told = (desk) => {
+    const { path, name, folder } = desk;
+    return desk.isBroken ? { path, name, folder, trouble: troubleOf(desk) } : { path, name, folder };
+  };
   /** @param {string} session */
   const state = (session) => {
     const place = placeOf(session);
@@ -136,9 +136,17 @@ export function createMemoryDesks(known, { placeOf, disk }) {
     const { path, pins = [] } = at(session) ?? {};
     return { desk: path, home, folder: pins, session: ownPins.get(session) ?? [] };
   };
-  /** A reply about what is on a desk, the one the page names and the session's own: it fails where either cannot be read. */
+  /** The desk that cannot be read, of the one the page names and the session's own. @param {string} session @param {Asked} asked */
+  const unread = (session, { body, query }) => [byPath(body.desk ?? query.desk), at(session)].find((desk) => desk?.isBroken);
+  /** A reply about a desk: it fails where that cannot be read. @param {(session: string, asked: Asked) => unknown} reply */
+  const ofDesk = (reply) => ofSession((session, asked) => (unread(session, asked) === undefined ? reply(session, asked) : failed));
+  /** A reply with what is on the desk of a session: where that fails, the page is told which one it is at all the same. */
   /** @param {(session: string, asked: Asked) => unknown} reply */
-  const ofDesk = (reply) => ofSession((session, asked) => ([at(session), byPath(asked.body.desk ?? asked.query.desk)].some((desk) => desk?.isBroken) ? failed : reply(session, asked)));
+  const onDesk = (reply) =>
+    ofSession((session, asked) => {
+      const broken = unread(session, asked);
+      return broken === undefined ? reply(session, asked) : refusalWith({ error: 'viewer-failed', desk: at(session)?.path, why: troubleOf(broken) }, 500);
+    });
 
   /** @type {Record<string, Reply>} */
   const replies = {
@@ -156,8 +164,8 @@ export function createMemoryDesks(known, { placeOf, disk }) {
       } else return undefined;
       return { ok: true, ...state(session) };
     }),
-    'GET /api/notes': ofDesk((session, { query }) => notesOf(session, query)),
-    'POST /api/notes': ofDesk((session, { query, body }) => {
+    'GET /api/notes': onDesk((session, { query }) => notesOf(session, query)),
+    'POST /api/notes': onDesk((session, { query, body }) => {
       const change = parseNoteChange(body.change);
       if (change === undefined) return undefined;
       const desk = byPath(body.desk) ?? toChange(session);
@@ -177,8 +185,8 @@ export function createMemoryDesks(known, { placeOf, disk }) {
       return to.notes.some(({ id }) => id === body.id) ? from.notes : notFound;
     }),
     'GET /api/notes/history': ofDesk((session, { query }) => (byPath(query.desk) ?? at(session))?.steps ?? []),
-    'GET /api/pins': ofDesk(pinsOf),
-    'POST /api/pins': ofDesk((session, { body: { scope, desk: named, change: told } }) => {
+    'GET /api/pins': onDesk(pinsOf),
+    'POST /api/pins': onDesk((session, { body: { scope, desk: named, change: told } }) => {
       const change = parsePinChange(told);
       if (change === undefined || (scope !== 'folder' && scope !== 'session')) return undefined;
       const found = change.action === 'add' ? disk.kindAt(change.pin.path) : undefined;

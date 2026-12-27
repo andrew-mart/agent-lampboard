@@ -184,8 +184,8 @@ export function createViewerStore(kept) {
  *   tell: (one: Pick<Waiting<Value, Change>, 'change' | 'id'>, name: string | undefined) => Promise<Answered>,
  *   hear: (answered: Answered) => List<Value, Change> | undefined,
  * }} Holder — follow: it is shown from now on, and read for that, until the function given back is called; isFollowed: whether
- *   it is; show: its list shows anew; tell: a change of the list of that name told as this session's; hear: which list the
- *   session has, by the viewer's answer, and what is in that one. It tells the list that took the answer, if any did
+ *   it is; show: its list shows anew; tell: a change of the list of that name told as this session's; hear: what the answer to
+ *   that says, of the list that the session has by then. It tells the one that took the answer, if any did
  */
 
 /**
@@ -243,6 +243,24 @@ function createHolder(key, kept) {
   };
   const heard = { focus: look, [viewerBackEvent]: lookIfBehind };
 
+  /**
+   * Which list the session has, by an answer to what was asked for or told as this one's, and what is in that.
+   * @param {Answered} answered
+   * @returns {List<Value, Change> | undefined} — the one that took the answer, if any did
+   */
+  const learn = ({ turn, answer }) => {
+    const name = nameIn?.(answer);
+    if (!isKept(answer) && name === undefined) return undefined;
+    const named = listNamed(name);
+    const isTaken = isKept(answer) && named.take({ turn, answer });
+    if (turn >= namedTurn) {
+      namedTurn = turn;
+      goTo(named);
+      if (isKept(answer) && turn === askedTurn) retry.stop();
+    }
+    return isTaken ? named : undefined;
+  };
+
   /** @type {Holder<Value, Change>} */
   const holder = {
     name: () => list.name,
@@ -279,7 +297,7 @@ function createHolder(key, kept) {
     async read() {
       const turn = takeTurn();
       const answer = await askViewer(address, { session }, { withinMs: answerMs });
-      holder.hear({ turn, answer });
+      learn({ turn, answer });
       // in vain, and nothing was asked or told since
       if (!isKept(answer) && turn === askedTurn) retry.later();
     },
@@ -288,20 +306,12 @@ function createHolder(key, kept) {
       const answer = await tellViewer(address, { session, ...body(change, name) }, { withinMs: answerMs, changeId: id });
       return { turn, answer };
     },
-    hear({ turn, answer }) {
-      const name = nameIn?.(answer);
-      if (!isKept(answer) && name === undefined) return undefined;
-      const named = listNamed(name);
-      const isTaken = isKept(answer) && named.take({ turn, answer });
-      if (turn >= namedTurn) {
-        namedTurn = turn;
-        const isAnother = named !== list;
-        goTo(named);
-        if (isKept(answer) && turn === askedTurn) retry.stop();
-        // named, and not told what is in it
-        if (isAnother && !isKept(answer)) retry.later();
-      }
-      return isTaken ? named : undefined;
+    hear(answered) {
+      const before = list;
+      const taking = learn(answered);
+      // it has another one by now, and is not told what is in that
+      if (list !== before && taking === undefined) goOn();
+      return taking;
     },
   };
   list.add(holder, []);

@@ -1077,8 +1077,8 @@ test('A list the viewer cannot read has what is changed meanwhile, and keeps it 
   t.mock.timers.tick(2000);
   await change().answer(...failsAt(another));
   const left = [store.name(), store.now()];
-  t.mock.timers.tick(4000);
   await reading().answer(wordsOf(another, 'Z'));
+  t.mock.timers.tick(4000);
   const told = change();
   await told.answer(wordsOf(another, 'Z'));
 
