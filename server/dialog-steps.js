@@ -47,11 +47,19 @@ export function labelAndDetail(row) {
 /** A row that the terminal has no room for: the arrows go over it all the same. @type {ScreenOption} */
 const outOfView = { label: '', current: false };
 
-/** So many rows out of view. @param {number} count */
-export const rowsOutOfView = (count) => Array.from({ length: count }, () => outOfView);
+/**
+ * A list from its first row to its last, those out of view among them.
+ * @param {readonly ScreenOption[]} inView
+ * @param {{ above: number, below: number }} outside — how many are out of view over those, and under them
+ * @returns {ScreenOption[]}
+ */
+export function wholeList(inView, { above, below }) {
+  const unseen = (/** @type {number} */ count) => Array.from({ length: count }, () => outOfView);
+  return [...unseen(above), ...inView, ...unseen(below)];
+}
 
-/** The rows of a numbered list from its first on: the number of the first in view tells how many are over it. @param {readonly ScreenOption[]} rows */
-export const fromFirstRow = (rows) => [...rowsOutOfView(Number(rows[0]?.number ?? 1) - 1), ...rows];
+/** How many rows of a numbered list are out of view over those in it: their first number tells. @param {readonly ScreenOption[]} inView */
+export const rowsOver = (inView) => Number(inView[0]?.number ?? 1) - 1;
 
 /** The digit of a numbered answer; the tenth and those after it have none. @param {ScreenOption} option */
 export const digitOf = (option) => digits.find((digit) => digit === option.number);
@@ -114,6 +122,24 @@ export function byDigits(options, takesWords = () => false) {
  */
 export function effortLevels(names, { chosen, pick }) {
   return names.map((name, at) => ({ name, current: at === chosen, steps: chosen === undefined ? [] : [...arrows(chosen, at, sideways), pick] }));
+}
+
+/**
+ * The ways to the rows of a list out of view, over those in it and under them: each tells how many there are, and brings the next ones into
+ * view, as many as are in it now.
+ * @param {readonly ScreenOption[]} rows
+ * @param {number} [end] - where the list ends, with rows of another kind under it
+ * @returns {TerminalWay[]}
+ */
+export function toRowsOutOfView(rows, end = rows.length) {
+  const first = rows.findIndex((row) => row !== outOfView);
+  const cutAt = rows.indexOf(outOfView, first);
+  const last = (cutAt === -1 ? end : cutAt) - 1;
+  const [above, inView, below] = [first, last - first + 1, end - 1 - last];
+  return [
+    ...(above > 0 ? [{ label: `↑ ${above} more`, leaves: false, steps: onRow(rows, Math.max(0, first - inView), []) }] : []),
+    ...(below > 0 ? [{ label: `↓ ${below} more`, leaves: false, steps: onRow(rows, Math.min(end - 1, last + inView), []) }] : []),
+  ];
 }
 
 /** @type {TerminalWay} */

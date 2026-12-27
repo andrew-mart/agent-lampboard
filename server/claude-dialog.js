@@ -7,7 +7,7 @@
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js). Each answer comes with the keys Claude Code takes for it.
 import { endsInDialogKeys, isBoxCutAbove, rowsInView, showsTranscript, shownInBox } from './claude-screen.js';
-import { besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, fromFirstRow, goingBack, labelAndDetail, onRow, rowsOutOfView, toNext, toPrevious } from './dialog-steps.js';
+import { besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, labelAndDetail, onRow, rowsOver, toNext, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { rewindDialog } from './rewind.js';
 
 /**
@@ -25,7 +25,10 @@ const footerLine = /Enter to select|Esc to cancel/i;
 const escBack = /Esc to (?:go )?back/i;
 /** Where a preview's frame starts on an answer's line, after a gap. */
 const previewFrame = /(?<=\s{3})[┌│└]/;
-const optionLine = /^\s*(❯)?\s*(\d+)\.\s+(?:\[([ ✔])\]\s+)?(.*\S)\s*$/;
+/** A numbered answer: under the cursor ❯, or at the edge beyond which there are more, ↑ or ↓; with its box, in a question of several. */
+const optionLine = /^\s*(?:(❯)|[↑↓])?\s*(\d+)\.\s+(?:\[([ ✔])\]\s+)?(.*\S)\s*$/;
+/** How many of a question's answers are out of view, over those in it and under them. */
+const optionsOutOfView = /^\s*\+(\d+) more options?\s*$/;
 /** The line over a question of AskUserQuestion: what it is about, in Claude Code 2.1.358 after "Ask", before that after a box. */
 const questionHead = /^(?:Ask|←|[☐☒✔])\s/;
 /** The same with the tabs of several: between ← and →, or after "Ask" and a gap. */
@@ -77,20 +80,23 @@ function numberedDialog(screen) {
   const footer = endOf(lines);
   const top = footer < 0 ? -1 : topOf(lines, footer);
   if (top < 0) return undefined;
-  const { said, answers, under, isBesidePreviews } = rowsIn(lines.slice(top + 1, footer));
+  const { said, answers, outOfView, under, isBesidePreviews } = rowsIn(lines.slice(top + 1, footer));
   if (answers.length === 0) return undefined;
   const isOneOfSeveral = said.some((line) => questionTabs.test(line));
-  const line = !isBesidePreviews && hasLineForWords(said, answers) ? answers.length - 1 : Number.POSITIVE_INFINITY;
-  const rows = [...answers, ...under];
+  const above = rowsOver(answers);
+  const list = wholeList(answers, { above, below: Math.max(0, outOfView - above) });
+  const line = !isBesidePreviews && hasLineForWords(said, answers) ? list.length - 1 : Number.POSITIVE_INFINITY;
+  const rows = [...list, ...under];
   const { options, ways } = answers.some((answer) => answer.checked !== undefined)
     ? tickedAnswers(rows, { line, isOneOfSeveral })
     : pickedAnswers(rows, { line, isOneOfSeveral, takesDigits: !isBesidePreviews && said[0] !== 'Switch model?' });
-  return { lines: said, isOneOfSeveral, options, rows: fromFirstRow(rows), ways: [...ways, wayOut(withNext(lines, footer))] };
+  return { lines: said, isOneOfSeveral, options, rows, ways: [...toRowsOutOfView(rows, list.length), ...ways, wayOut(withNext(lines, footer))] };
 }
 
 /**
- * What stands between a dialog's edge and its end: what it says; its answers; the rows under them — the one that goes on from a
- * question of several, which has no number, and what a rule sets apart; and whether they are drawn beside previews.
+ * What stands between a dialog's edge and its end: what it says; its answers, and how many are out of view; the rows under them — the
+ * one that goes on from a question of several, which has no number, and what a rule sets apart; and whether they are drawn beside
+ * previews.
  * @param {readonly string[]} body
  */
 function rowsIn(body) {
@@ -106,7 +112,8 @@ function rowsIn(body) {
   // answers drawn beside previews: the column the previews' frame starts in, which no description reaches
   const frames = body.flatMap((line) => (optionLine.test(line) && previewFrame.test(line) ? [line.search(previewFrame)] : []));
   const previewColumn = Math.min(Number.POSITIVE_INFINITY, ...frames);
-  for (const line of body) {
+  const outOfView = body.map((line) => Number(optionsOutOfView.exec(line)?.[1] ?? 0)).find((count) => count > 0) ?? 0;
+  for (const line of body.filter((line) => !optionsOutOfView.test(line))) {
     const text = line.trim();
     const option = optionLine.exec(line);
     const onward = rowGoingOn(line, boxColumn);
@@ -121,7 +128,7 @@ function rowsIn(body) {
     // a line far in is the previews' column — their frame, the note on notes — not a description
     else if (!isRuled && indentOf(line) < previewColumn) rows[rows.length - 1] = { ...last, detail: last.detail === undefined ? text : `${last.detail} ${text}` };
   }
-  return { said, answers: rows.slice(0, end), under: end === undefined ? [] : rows.slice(end), isBesidePreviews: frames.length > 0 };
+  return { said, answers: rows.slice(0, end), outOfView, under: end === undefined ? [] : rows.slice(end), isBesidePreviews: frames.length > 0 };
 }
 
 /**
@@ -147,7 +154,8 @@ function pickedAnswers(rows, { line, isOneOfSeveral, takesDigits }) {
   const isOnLine = rows.findIndex((row) => row.current) >= line;
   /** @param {ScreenOption} row @param {number} at */
   const takesWords = ({ label, current }, at) => at === line && (emptyLine.test(label) || (current && emptyPlanLine.test(label)));
-  const options = takesDigits && !isOnLine ? byDigits(rows, takesWords) : byArrows(rows, { pick: (row, at) => (takesWords(row, at) ? ['words', 'enter'] : ['enter']) });
+  const given = takesDigits && !isOnLine ? byDigits(rows, takesWords) : byArrows(rows, { pick: (row, at) => (takesWords(row, at) ? ['words', 'enter'] : ['enter']) });
+  const options = given.filter((row) => row.number !== undefined);
   if (!isOneOfSeveral) return { options, ways: [] };
   return { options, ways: isOnLine ? [toPrevious(onRow(rows, 0, ['left'])), toNext(onRow(rows, 0, ['right']))] : besideQuestions };
 }
@@ -171,7 +179,7 @@ function tickedAnswers(rows, { line, isOneOfSeveral }) {
   };
   const given = rows.map((row, at) => ({ ...row, steps: stepsOf(row, at) }));
   const options = given.filter((row) => row.number !== undefined);
-  const last = given.find((row) => row.number === undefined);
+  const last = given.find((row) => row.number === undefined && row.label !== '');
   /** @type {TerminalWay | undefined} */
   const onward = last && { label: last.label, leaves: false, steps: last.steps };
   // with none ticked, the review it goes to would have nothing in it
@@ -236,14 +244,14 @@ function modelDialog(screen) {
   if (!/(?:^|· )s to use this session only\b/i.test(keys)) {
     return { lines: ['Select model', 'Use the terminal to switch models with this key binding.'], options: [], ways: [goingBack] };
   }
-  const body = lines.slice(top + 1, footer);
+  const { inView: body, above, below } = rowsInView(lines.slice(top + 1, footer));
   const models = body.flatMap(modelOf);
   if (!models.some((model) => model.current)) return undefined;
-  const isCut = models[0]?.number !== '1' || body.some((line) => /^\s*(?:[↑↓]\s*\d+\.|…\s*\+\d+)/.test(line));
+  const isCut = above + below > 0 || models[0]?.number !== '1' || body.some((line) => /^\s*(?:[↑↓]\s*\d+\.|…\s*\+\d+)/.test(line));
   return {
     lines: ['Select model', 'Applies to this session only.'],
     options: byArrows(models, { pick: () => [thisSession] }),
-    rows: fromFirstRow(models),
+    rows: wholeList(models, { above: rowsOver(models), below: 0 }),
     effort: effortIn(body),
     ways: [...(isCut ? alongModels : []), { ...cancelling, label: 'Cancel' }],
     sessionOnly: true,
@@ -271,14 +279,15 @@ function cursorList(screen) {
   const lines = screen.split('\n');
   const footer = lines.findLastIndex((_, at) => listFooter.test(withNext(lines, at)));
   const top = lines.findLastIndex((line, at) => at < footer && rule.test(line));
-  const { inView: body, above } = rowsInView(lines.slice(top + 1, footer));
+  const { inView: body, above, below } = rowsInView(lines.slice(top + 1, footer));
   const chosen = chosenRow(body, withNext(lines, footer));
   if (footer < 0 || top < 0 || chosen === undefined || body.some(hasBox)) return undefined;
   const rows = body.filter((line) => isRowBeside(chosen, line));
   const options = rows.map((line) => ({ ...labelAndDetail(line.replace('❯', ' ').trim()), current: line === chosen }));
   const start = cursorRow.exec(chosen)?.[0].length ?? 0;
   const said = body.slice(0, body.indexOf(rows[0] ?? chosen)).filter((line) => line.trim() !== '' && indentOf(line) < start);
-  return { lines: said.map((line) => line.trim()), options: byArrows(options), rows: [...rowsOutOfView(above), ...options], ways: [wayOut(withNext(lines, footer))] };
+  const all = wholeList(options, { above, below });
+  return { lines: said.map((line) => line.trim()), options: byArrows(options), rows: all, ways: [...toRowsOutOfView(all), wayOut(withNext(lines, footer))] };
 }
 
 /**

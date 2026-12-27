@@ -160,6 +160,62 @@ const sizes = (header, rows) => [
   '  ↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel',
 ];
 
+/**
+ * What is in view of a list with more rows than there is room for: they move along only as the cursor leaves them.
+ * @param {{ count: number, room: number, cursor: number }} list — cursor: where it is at first, the last row in view; the row after the
+ *   list's last one is under it, always in view
+ * @param {readonly string[]} sent
+ */
+const inView = ({ count, room, cursor }, sent) => {
+  let first = Math.max(0, Math.min(cursor, count - 1) - room + 1);
+  let at = cursor;
+  for (const key of sent) {
+    at += moved([key], 'down', 'up');
+    if (at < count) first = Math.min(at, Math.max(first, at - room + 1));
+  }
+  return { first, at, below: count - first - room };
+};
+
+/**
+ * Claude Code's question in a low terminal: at the edge beyond which it has more answers stands an arrow, and under them how many are
+ * out of view.
+ * @param {{ header: string, answers: readonly string[], onward?: string, room: number, cursor: number }} question — onward: the
+ *   row that goes on from it; room: for so many answers
+ * @returns {Drawn}
+ */
+const lowQuestion = ({ header, answers, onward, room, cursor }) => (sent) => {
+  const { first, at, below } = inView({ count: answers.length, room, cursor }, sent);
+  const rows = answers.slice(first, first + room).flatMap((answer, place) => {
+    const edge = place === 0 && first > 0 ? '↑' : place === room - 1 && below > 0 ? '↓' : ' ';
+    return [`  ${first + place === at ? '❯' : edge} ${first + place + 1}. ${answer}`, `           about ${answer.replace(/^\[.\] /, '')}`];
+  });
+  return [
+    rule,
+    `  ${header}`,
+    '',
+    '  Which beds need water?',
+    ...rows,
+    ...(onward === undefined ? [] : [`  ${at === answers.length ? '❯' : ' '}    ${onward}`]),
+    `  +${answers.length - room} more options`,
+    '  ↑/↓ to navigate · space to toggle · esc to cancel',
+  ];
+};
+
+/**
+ * The rows of a list of Claude Code's in a low terminal, between lines that tell how many are out of view.
+ * @param {readonly string[]} rows
+ * @param {{ room: number, cursor: number }} list
+ * @param {readonly string[]} sent
+ */
+const lowList = (rows, { room, cursor }, sent) => {
+  const { first, at, below } = inView({ count: rows.length, room, cursor }, sent);
+  return [
+    ...(first > 0 ? [`    ↑ ${first} more`] : []),
+    ...rows.slice(first, first + room).map((row, place) => `  ${first + place === at ? '❯' : ' '} ${row}`),
+    ...(below > 0 ? [`    ↓ ${below} more`] : []),
+  ];
+};
+
 /** A question of several answers as 2.1.296 draws it, one more choice apart from them, its cursor on this row. @param {{ cursor: string }} at */
 const bedsAndChat = ({ cursor }) => {
   const rows = ['1. [ ] The sunny one', '2. [ ] The shady one', '3. [ ] Type something', '   Next', rule, '4. Chat about this'];
@@ -532,6 +588,39 @@ const questions = [
     screen: sizes('Ask · Sizes', ['  ❯ 1. [✔] Small', '    2. [ ] Type something else', '       Submit']),
     keys: { '☑ Small': '1', Add: 'down "Purple" up', Submit: 'down down enter', 'Cancel (Esc)': 'esc' },
   },
+  // in a low terminal some of the answers are out of view: the arrows go over those as well
+  {
+    what: 'Claude Code: several answers in a low terminal, the cursor on the first',
+    agent: 'claude',
+    screen: lowQuestion({ header: 'Ask · Beds', answers: ['[✔] Sunny', '[ ] Shady', '[ ] Dry', '[ ] Low', '[ ] Type something else'], onward: 'Submit', room: 3, cursor: 0 }),
+    keys: {
+      '☑ Sunny': '1',
+      '☐ Shady': '2',
+      '☐ Dry': '3',
+      '↓ 2 more': 'down down down down',
+      Submit: 'down down down down down enter',
+      'Cancel (Esc)': 'esc',
+    },
+  },
+  {
+    what: 'Claude Code: several answers in a low terminal, the cursor on the row that goes on',
+    agent: 'claude',
+    screen: lowQuestion({ header: 'Ask  Beds   When   Submit', answers: ['[✔] Sunny', '[ ] Shady', '[ ] Dry', '[ ] Low', '[ ] Type something else'], onward: 'Next', room: 2, cursor: 5 }),
+    keys: {
+      '☐ Low': 'up up space',
+      Add: 'up "Purple" up',
+      '↑ 3 more': 'up up up up',
+      '← Previous': 'up up up up up left',
+      'Next →': 'enter',
+      'Cancel (Esc)': 'esc',
+    },
+  },
+  {
+    what: 'Claude Code: one of several questions in a very low terminal, the cursor on the line for one’s own words',
+    agent: 'claude',
+    screen: lowQuestion({ header: 'Ask  Colour   When   Submit', answers: ['Red', 'Green', 'Blue', 'Type something else'], room: 1, cursor: 3 }),
+    keys: { Answer: '"Purple" enter', '↑ 3 more': 'up', '← Previous': 'up up up left', 'Next →': 'up up up right', 'Cancel (Esc)': 'esc' },
+  },
   {
     what: 'Claude Code: the review of the answers',
     agent: 'claude',
@@ -659,6 +748,33 @@ const questions = [
     keys: { Cancel: 'esc', Opus: 'up s', 'Sonnet ✔': 's', Haiku: 'down s', '↑ Previous': 'up', '↓ Next': 'down' },
   },
   {
+    what: 'Claude Code: /model with more models than it shows, as 2.1.358 draws it',
+    agent: 'claude',
+    screen: (sent) => [
+      edge,
+      '  Select model',
+      '  Your pick is the default for new sessions. For other models, use --model.',
+      '',
+      ...lowList(['1. Default ✔', '2. Opus', '3. Fable', '4. Sonnet'], { room: 2, cursor: 1 }, sent),
+      '',
+      `  ◐ ${levels[1 + moved(sent, 'right', 'left')]} effort (default) ←/→ to adjust`,
+      '',
+      modelKeys,
+    ],
+    keys: {
+      Cancel: 'esc',
+      low: 'left s',
+      medium: 's',
+      high: 'right s',
+      xhigh: 'right right s',
+      max: 'right right right s',
+      'Default ✔': 'up s',
+      Opus: 's',
+      '↑ Previous': 'up',
+      '↓ Next': 'down',
+    },
+  },
+  {
     what: 'Claude Code: /model with another key for this session alone',
     agent: 'claude',
     screen: [
@@ -687,25 +803,28 @@ const questions = [
     ],
     keys: { '✔ weather': 'up enter', '✘ tickets': 'enter', '✔ browser': 'down enter', 'Cancel (Esc)': 'esc' },
   },
-  // what tells of rows out of view is no answer
+  // the lines that tell of rows out of view are no answers, but ways to those rows
   {
     what: 'Claude Code: more servers of /mcp than it has room for',
     agent: 'claude',
-    screen: [
+    screen: (sent) => [
       edge,
       '  MCP servers',
       '  7 servers',
       '',
-      '    ↑ 2 more',
-      '    ✘ calendar',
-      '  ❯ ✘ tickets',
-      '    ✘ browser',
-      '    ↓ 2 more',
+      ...lowList(['✘ weather', '✘ calendar', '✘ tickets', '✘ browser', '✘ music', '✘ maps', '✘ notes'], { room: 3, cursor: 3 }, sent),
       '  Learn more: https://code.claude.com/docs/en/mcp',
       '',
       '  ↑/↓ to navigate · enter to view · esc to close',
     ],
-    keys: { '✘ calendar': 'up enter', '✘ tickets': 'enter', '✘ browser': 'down enter', 'Cancel (Esc)': 'esc' },
+    keys: {
+      '✘ calendar': 'up up enter',
+      '✘ tickets': 'up enter',
+      '✘ browser': 'enter',
+      '↑ 1 more': 'up up up',
+      '↓ 3 more': 'down down down',
+      'Cancel (Esc)': 'esc',
+    },
   },
   // the theme in use has a mark before its name, the others a gap
   {
@@ -848,7 +967,7 @@ const questions = [
     what: 'Claude Code: more messages of /rewind than it has room for',
     agent: 'claude',
     screen: manyMessages,
-    keys: { 'Water the beans': 'up enter', 'Water the peas': 'enter', 'Cancel (Esc)': 'esc' },
+    keys: { 'Water the beans': 'up enter', 'Water the peas': 'enter', '↑ 1 more': 'up up', '↓ 2 more': 'down down', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: a message of /rewind',
