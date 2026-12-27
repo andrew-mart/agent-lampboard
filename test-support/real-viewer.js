@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { splitTabIcon } from '../public/model/tab-icon.js';
 import { openViewerState } from '../server/viewer-state.js';
 import { startViewer } from '../server/viewer.js';
+import { keepOwnAgentsOut } from './own-agents.js';
 import { tempDir } from './temp-dir.js';
 
 /**
@@ -53,13 +54,14 @@ export const idleComputer = {
  * @returns {Promise<string>} — its address
  */
 export async function startViewerIn(t, home, parts) {
+  keepOwnAgentsOut(t);
   const state = parts.state ?? openViewerState(join(home, 'kept'));
   const viewer = await startViewer({
     state,
     agents: {
-      claude: { folder: join(home, 'claude'), stateFile: join(home, '.claude.json'), command: 'claude', gptCommand: undefined },
-      agy: { folder: join(home, 'gemini'), command: 'agy' },
-      codex: { folder: join(home, 'codex'), command: 'codex', chatgptUsageFile: undefined },
+      claude: { folder: join(home, 'claude'), stateFile: join(home, '.claude.json'), command: 'my-claude', gptCommand: undefined },
+      agy: { folder: join(home, 'gemini'), command: 'my-agy' },
+      codex: { folder: join(home, 'codex'), command: 'my-codex', chatgptUsageFile: undefined },
     },
     restartEnv: [],
     computer: idleComputer,

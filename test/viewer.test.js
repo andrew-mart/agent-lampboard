@@ -196,7 +196,7 @@ test('The model of a Codex session is the one its terminal shows now', async (t)
 test('The models to choose from in agy are those it lists itself, by the command that the viewer was given for it', async (t) => {
   const home = await newHome();
   await mkdir(join(home, 'gemini', 'antigravity-cli'), { recursive: true });
-  const agyModels = async (/** @type {string} */ command) => (command === 'agy' ? 'gemini-4-neon-high\tGemini 4 Neon (High)\n' : '');
+  const agyModels = async (/** @type {string} */ command) => (command === 'my-agy' ? 'gemini-4-neon-high\tGemini 4 Neon (High)\n' : '');
   const { ask } = pageOf(await startViewerIn(t, home, { herdr: { run: simulatedHerdr().run, isQuick: true }, computer: { ...computer, agyModels } }));
 
   assert.deepEqual((await ask('/api/agy/models')).models.map((/** @type {{ name: string }} */ { name }) => name), ['Gemini 4 Neon']);
@@ -248,7 +248,7 @@ test('A session restarted from the page goes on in its tab, its agent ended firs
   const setAhead = process.platform === 'win32' ? "$env:GARDEN='north'; " : 'GARDEN=north ';
   assert.deepEqual(
     { replies, ended, typed: [tab.typed, other.typed], answered: asking.sent },
-    { replies: [{ ok: true }, { ok: true }], ended: pids, typed: [[`${setAhead}claude --resume ${beans.id}`, 'enter'], ['claude', 'enter']], answered: ['enter', 'enter'] },
+    { replies: [{ ok: true }, { ok: true }], ended: pids, typed: [[`${setAhead}my-claude --resume ${beans.id}`, 'enter'], ['my-claude', 'enter']], answered: ['enter', 'enter'] },
   );
 });
 
