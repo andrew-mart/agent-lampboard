@@ -569,10 +569,13 @@ export function createFilePanel(parts, overlays) {
     shownDoc: () => trail.now().doc,
     showDoc(key) {
       const doc = trail.docs().find((one) => one.key === key);
-      if (doc === undefined || key === trail.now().doc) return;
-      // kept from before a reload: the page opens it, in the session it was opened from, and shows it here
-      if (doc.kind === 'note' && doc.list === undefined) openKeptNote(doc.id, doc.session);
-      else open(doc);
+      if (doc === undefined) return;
+      // there already, under what covers it on a phone
+      if (key === trail.now().doc) return onOpen();
+      if (doc.kind !== 'note' || doc.list !== undefined) return open(doc);
+      // kept from before a reload: the page opens it, in the session it was opened from, and shows it here once it is read
+      onOpen();
+      openKeptNote(doc.id, doc.session);
     },
     forgetDoc: trail.forget,
   };

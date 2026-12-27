@@ -152,6 +152,31 @@ test('On a phone the outline swiped from the right edge again gives way to the d
   assert.deepEqual([page.drawer(), page.texts('.panel-name')], [undefined, ['notes.md']]);
 });
 
+test('On a phone the outline swiped from the right edge again goes though the document is under it already, and at once though that is a note still to be read', async (t) => {
+  const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md'] };
+  const page = await openPage(t, { ...knows, desks: [release], files: { '/home/ann/shop/CHANGELOG.md': 'Faster checkout.' } }, { at: `#/${checkout.id}`, device: 'phone' });
+  /** The drawer there is after a swipe from the edge, and after the next. */
+  const swipeTwice = async () => {
+    await page.swipe('left', { from: 'edge' });
+    const once = page.drawer();
+    await page.swipe('left', { from: 'edge' });
+    return [once, page.drawer()];
+  };
+
+  await page.press('Outline');
+  await page.press('CHANGELOG.md', { in: '.outline' });
+  const overTheDocument = await swipeTwice();
+  await page.press('Outline');
+  await page.press('Freeze on Friday', { in: '.outline' });
+  page.viewer.hold('GET /api/notes');
+  await page.reload();
+  const overNothingYet = [...(await swipeTwice()), ...page.texts('.panel-name')];
+  await page.viewer.release('GET /api/notes');
+
+  assert.deepEqual([overTheDocument, overNothingYet], [['outline', undefined], ['outline', undefined]]);
+  assert.deepEqual([page.drawer(), page.texts('.panel-name')], [undefined, ['Freeze on Friday']]);
+});
+
 test('On a phone the session shown chosen in the list again shows, the list gone', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
   await page.press('Sessions');

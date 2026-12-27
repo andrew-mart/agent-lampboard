@@ -2100,8 +2100,8 @@ test('Whatever is opened in the panel from outside is told before it shows; a li
   await settled();
   await press(panel, '.panel-back');
 
-  // the note shown last is the one reopened: nothing else is opened for that
-  assert.deepEqual([told, opened], [[1, 2, 3, 4, 5, 6, 7, 8, 8], 8]);
+  // the note shown last is the one reopened: it is there, and what may cover it is told all the same
+  assert.deepEqual([told, opened], [[1, 2, 3, 4, 5, 6, 7, 8, 9], 9]);
 });
 
 // Gone back to the list a file was opened from, the panel shows the list: the file is put away among the documents, and
