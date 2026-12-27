@@ -203,27 +203,43 @@ test('pullDown_Should_PutSheetAway_WhenDrawnFarEnoughDown_FollowingTheFinger', (
   assert.deepEqual(seen, { pulled: 1, followed: [40, 110, 0, 30, 0] });
 });
 
-test('A sheet pulled down a little goes back up once let go of, another finger put down on it meanwhile', (t) => {
-  const { window } = new JSDOM('<!doctype html><html><body></body></html>');
-  t.after(() => window.close());
-  const { body } = window.document;
-  /** @type {number[]} */
-  const followed = [];
-  watchPullDown(body, { follow: (down) => void followed.push(down), pulled: () => assert.fail('put away') });
-  /** @param {string} type @param {readonly number[]} down - how far down the screen each finger is */
-  const touch = (type, down) => {
-    const touches = down.map((clientY, identifier) => ({ identifier, clientX: 100, clientY }));
-    body.dispatchEvent(Object.assign(new window.Event(type), { touches }));
-  };
+/** @typedef {readonly [finger: number, y: number]} FingerDown — which it is, and how far down the screen */
+// a browser does not promise to tell of the one put down first before the others
+/** @type {readonly { what: string, touches: readonly (readonly [type: string, fingers: readonly FingerDown[]])[], comes: readonly (number | string)[] }[]} */
+const fingersOnSheet = [
+  {
+    what: 'another put down beside it and lifted leaves a sheet to the one that pulls it, far down as it is',
+    touches: [['touchstart', [[1, 100]]], ['touchmove', [[1, 195]]], ['touchstart', [[1, 195], [2, 110]]], ['touchend', [[1, 195]]], ['touchmove', [[1, 120]]], ['touchend', []]],
+    comes: [95, 20, 0],
+  },
+  {
+    what: 'a sheet is put away as the one that pulled it is lifted, whatever another does',
+    touches: [['touchstart', [[1, 100]]], ['touchstart', [[1, 100], [2, 110]]], ['touchmove', [[2, 110], [1, 195]]], ['touchend', [[2, 110]]], ['touchmove', [[2, 300]]], ['touchend', []]],
+    comes: [95, 'put away', 0],
+  },
+  {
+    what: 'a sheet pulled down a little goes back up as the one that pulled it is lifted, another on it still',
+    touches: [['touchstart', [[1, 100]]], ['touchmove', [[1, 160]]], ['touchstart', [[1, 160], [2, 170]]], ['touchend', [[2, 170]]]],
+    comes: [60, 0],
+  },
+];
+for (const { what, touches, comes } of fingersOnSheet) {
+  test(`Of two fingers ${what}`, (t) => {
+    const { window } = new JSDOM('<!doctype html><html><body></body></html>');
+    t.after(() => window.close());
+    const { body } = window.document;
+    /** @type {(number | string)[]} */
+    const came = [];
+    watchPullDown(body, { follow: (down) => void came.push(down), pulled: () => void came.push('put away') });
 
-  touch('touchstart', [100]);
-  touch('touchmove', [160]);
-  touch('touchstart', [160, 170]);
-  touch('touchend', [160]);
-  touch('touchend', []);
+    for (const [type, fingers] of touches) {
+      const down = fingers.map(([identifier, clientY]) => ({ identifier, clientX: 100, clientY }));
+      body.dispatchEvent(Object.assign(new window.Event(type), { touches: down }));
+    }
 
-  assert.deepEqual(followed, [60, 0]);
-});
+    assert.deepEqual(came, comes);
+  });
+}
 
 /**
  * A finger put down on the element at the first point and drawn through the others, then lifted — each point with when
@@ -323,7 +339,7 @@ test('feedSwipe_Should_GoOn_When_WhatTheFingerCameDownOnLeavesThePage', (t) => {
 const twoFingers = [
   {
     what: 'one put down beside it and lifted leaves the feed to the finger that draws it',
-    touches: [['touchstart', [[1, 300]]], ['touchmove', [[1, 200]]], ['touchstart', [[1, 200], [2, 350]]], ['touchmove', [[1, 150], [2, 350]]], ['touchend', [[1, 150]]], ['touchmove', [[1, 60]]], ['touchend', []]],
+    touches: [['touchstart', [[1, 300]]], ['touchmove', [[1, 200]]], ['touchstart', [[1, 200], [2, 350]]], ['touchmove', [[2, 350], [1, 150]]], ['touchend', [[1, 150]]], ['touchmove', [[1, 60]]], ['touchend', []]],
     comes: [-100, -150, -240, 'next'],
   },
   {

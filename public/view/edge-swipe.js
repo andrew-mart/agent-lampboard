@@ -146,6 +146,13 @@ function isElement(target) {
   return target !== null && 'nodeType' in target && target.nodeType === 1;
 }
 
+/**
+ * Where a finger is now, none once it is lifted: others may be on the screen beside it.
+ * @param {TouchEvent} event
+ * @param {number | undefined} finger — the browser's number for it
+ */
+const fingerIn = ({ touches }, finger) => Array.from(touches).find(({ identifier }) => identifier === finger);
+
 /** How far down a sheet is pulled to be put away, in CSS pixels. */
 const pullLength = 80;
 
@@ -157,7 +164,8 @@ const pullLength = 80;
  *   in its place; pulled: it is to be put away
  */
 export function watchPullDown(top, { follow, pulled }) {
-  /** @type {{ x: number, y: number } | undefined} — where the finger came down; none once drawn sideways */
+  /** Which finger pulls it, by the browser's number for it, and where it came down; none once drawn sideways. */
+  /** @type {{ finger: number, x: number, y: number } | undefined} */
   let start;
   let down = 0;
   top.addEventListener(
@@ -166,7 +174,7 @@ export function watchPullDown(top, { follow, pulled }) {
       // one more beside the finger that pulls it
       if (event.touches.length > 1) return;
       const touch = event.touches[0];
-      start = touch === undefined ? undefined : { x: touch.clientX, y: touch.clientY };
+      start = touch === undefined ? undefined : { finger: touch.identifier, x: touch.clientX, y: touch.clientY };
       down = 0;
     },
     { passive: true },
@@ -174,7 +182,7 @@ export function watchPullDown(top, { follow, pulled }) {
   top.addEventListener(
     'touchmove',
     (event) => {
-      const touch = event.touches[0];
+      const touch = fingerIn(event, start?.finger);
       if (start === undefined || touch === undefined) return;
       const across = Math.abs(touch.clientX - start.x);
       const along = touch.clientY - start.y;
@@ -187,8 +195,9 @@ export function watchPullDown(top, { follow, pulled }) {
     },
     { passive: true },
   );
-  const letGo = () => {
-    if (start === undefined) return;
+  const letGo = (/** @type {TouchEvent} */ event) => {
+    // another may have been lifted beside it
+    if (start === undefined || fingerIn(event, start.finger) !== undefined) return;
     start = undefined;
     if (down >= pullLength) pulled();
     if (down > 0) follow(0);
@@ -336,14 +345,12 @@ export function watchFeedSwipe(view, area, { holds, follow, settle }) {
    * @type {{ finger: number, x: number, y: number, across: number, at: number, speed: number, taken: boolean, scrollers: readonly Element[] } | undefined}
    */
   let start;
-  /** Where that finger is now, none once it is lifted. @param {TouchEvent} event */
-  const fingerIn = ({ touches }) => Array.from(touches).find(({ identifier }) => identifier === start?.finger);
   /** What the touch began on, its moves and lift listened to there; none between touches. */
   /** @type {GlobalEventHandlers | undefined} */
   let began;
   // not passive: once the feed follows the finger, the page is not to scroll under it
   const move = (/** @type {TouchEvent} */ event) => {
-    const touch = fingerIn(event);
+    const touch = fingerIn(event, start?.finger);
     if (start === undefined || touch === undefined) return;
     const across = touch.clientX - start.x;
     const along = Math.abs(touch.clientY - start.y);
@@ -371,7 +378,7 @@ export function watchFeedSwipe(view, area, { holds, follow, settle }) {
   };
   const letGo = (/** @type {TouchEvent} */ event) => {
     // another was lifted beside it
-    if (fingerIn(event) !== undefined) return;
+    if (fingerIn(event, start?.finger) !== undefined) return;
     forget();
     const went = start;
     start = undefined;
