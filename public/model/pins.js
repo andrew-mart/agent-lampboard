@@ -12,9 +12,8 @@ import { isRecord, text } from './narrow.js';
  * @typedef {{ action: 'add', pin: Pin } | { action: 'remove', path: string } | { action: 'name', path: string, name: string } | { action: 'move', path: string, before: string | undefined }} PinChange
  *   — name: the pin named so, a blank name giving back the file's; move: the pin put before the one at before, or —
  *   none, or one not in the list — at its end
- * @typedef {{ desk?: string, home?: string, folder: readonly Pin[], session: readonly Pin[] }} SessionPins — a session's pins:
- *   its desk's, its own; desk: the desk's file, none where the session has no desk; home: the home folder of the viewer's
- *   computer, not known until the viewer has told it
+ * @typedef {{ home?: string, folder: readonly Pin[], session: readonly Pin[] }} SessionPins — a session's pins: its desk's, its
+ *   own; home: the home folder of the viewer's computer, not known until the viewer has told it
  */
 
 /**
@@ -137,8 +136,8 @@ export function pinAsFound({ kind: _said, ...pin }, kind) {
  */
 export function parseSessionPins(json) {
   if (!isRecord(json)) return { folder: [], session: [] };
-  const [desk, home] = [text(json.desk), text(json.home)];
-  return { ...(desk === undefined ? {} : { desk }), ...(home === undefined ? {} : { home }), folder: parsePins(json.folder), session: parsePins(json.session) };
+  const home = text(json.home);
+  return { ...(home === undefined ? {} : { home }), folder: parsePins(json.folder), session: parsePins(json.session) };
 }
 
 /**

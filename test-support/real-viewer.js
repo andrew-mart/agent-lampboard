@@ -151,14 +151,14 @@ async function layOut({ sessions = [], desks = [], files = {} }, { claude, recor
     await utimes(transcript, activeAt / 1000, activeAt / 1000);
   }
   for (const record of records) await put(join(claude, 'sessions', `${record.pid}.json`), JSON.stringify(record));
-  for (const { name, folder, notes = [], pins = [] } of desks) {
+  for (const { name, folder, notes = [], pins = [], isBroken } of desks) {
     const desk = {
       name,
       notes: notes.map((text, at) => ({ id: `${name}-${at}`, text, at: written, shown: 'panel' })),
       pins: pins.map((path) => ({ path: there(path), at: written })),
       history: [],
     };
-    await put(there(`${folder}/.desks/${name}.json`), JSON.stringify(desk));
+    await put(there(`${folder}/.desks/${name}.json`), isBroken ? '<<<<<<< HEAD' : JSON.stringify(desk));
   }
 }
 

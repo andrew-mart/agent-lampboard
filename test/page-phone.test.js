@@ -152,6 +152,31 @@ test('On a phone the outline swiped from the right edge again gives way to the d
   assert.deepEqual([page.drawer(), page.texts('.panel-name')], [undefined, ['notes.md']]);
 });
 
+test('On a phone the outline swiped from the right edge again goes though the document is under it already, and at once though that is a note still to be read', async (t) => {
+  const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md'] };
+  const page = await openPage(t, { ...knows, desks: [release], files: { '/home/ann/shop/CHANGELOG.md': 'Faster checkout.' } }, { at: `#/${checkout.id}`, device: 'phone' });
+  /** The drawer there is after a swipe from the edge, and after the next. */
+  const swipeTwice = async () => {
+    await page.swipe('left', { from: 'edge' });
+    const once = page.drawer();
+    await page.swipe('left', { from: 'edge' });
+    return [once, page.drawer()];
+  };
+
+  await page.press('Outline');
+  await page.press('CHANGELOG.md', { in: '.outline' });
+  const overTheDocument = await swipeTwice();
+  await page.press('Outline');
+  await page.press('Freeze on Friday', { in: '.outline' });
+  page.viewer.hold('GET /api/notes');
+  await page.reload();
+  const overNothingYet = [...(await swipeTwice()), ...page.texts('.panel-name')];
+  await page.viewer.release('GET /api/notes');
+
+  assert.deepEqual([overTheDocument, overNothingYet], [['outline', undefined], ['outline', undefined]]);
+  assert.deepEqual([page.drawer(), page.texts('.panel-name')], [undefined, ['Freeze on Friday']]);
+});
+
 test('On a phone the session shown chosen in the list again shows, the list gone', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
   await page.press('Sessions');
@@ -240,6 +265,41 @@ for (const { which, chosen, asked } of [
   });
 }
 
+// The browser says no more of a feed that stands at its top: what was not asked for by then never would be
+for (const { which, chosen } of [
+  { which: 'far below', chosen: 'Question 50' },
+  { which: 'right under that', chosen: 'Question 41' },
+]) {
+  test(`On a phone a feed drawn up to its top, while it was on its way to a prompt ${which}, brings the rest of the session`, async (t) => {
+    const said = Array.from({ length: 60 }, (_, at) => prompt(`Question ${at}`));
+    const long = session({ title: 'Ask on and on', cwd: '/home/ann/shop', minutesAgo: 1, said });
+    const page = await openPage(t, { sessions: [long] }, { at: `#/${long.id}`, device: 'phone' });
+    await page.press('Outline');
+
+    const goes = page.press(chosen, { in: '.outline' });
+    await page.scrollTo('Question 40');
+    await goes;
+    await page.passes(5000);
+
+    assert.deepEqual(page.viewer.asked('POST /api/feeds/watch').map(({ body }) => body.tail), [20, 800]);
+  });
+}
+
+test('On a phone a session left on the way to a prompt asks for no more of itself out of sight', async (t) => {
+  const said = Array.from({ length: 60 }, (_, at) => prompt(`Question ${at}`));
+  const long = session({ title: 'Ask on and on', cwd: '/home/ann/shop', minutesAgo: 1, said });
+  const page = await openPage(t, { sessions: [long, icons, checkout] }, { at: `#/${long.id}`, device: 'phone' });
+  await page.press('Outline');
+
+  const goes = page.press('Question 50', { in: '.outline' });
+  // the one left last stays laid out beside the one shown
+  for (const other of [icons, checkout]) await page.open(other);
+  await goes;
+  await page.passes(5000);
+
+  assert.deepEqual(page.viewer.asked('POST /api/feeds/watch').filter(({ body }) => body.session === long.id).map(({ body }) => body.tail), [20]);
+});
+
 test('On a phone what is opened from the outline beside the feed shows, the outline gone', async (t) => {
   const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md', '/home/ann/shop/src/'] };
   const files = { '/home/ann/shop/CHANGELOG.md': 'Faster checkout.', '/home/ann/shop/src/clock.ts': '' };
@@ -300,6 +360,23 @@ test('The home-screen app come back to after a moment asks whether its stream st
 
   assert.deepEqual(await lastMessages(page, { awayMs: 5000 }), ['It waits for a real clock.', 'Fixed.']);
 });
+
+for (const { how, event } of [
+  { how: 'back on the line', event: { type: 'online' } },
+  { how: 'taken from the pages the phone had put by', event: { type: 'pageshow', persisted: true } },
+]) {
+  test(`The home-screen app ${how} asks whether its stream still delivers, and shows what it missed`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'home-screen app' });
+    page.viewer.dropsStreams();
+    await page.viewer.writes(checkout, answer('Fixed.'));
+    const before = page.feed().at(-1);
+
+    await page.hears(event);
+    await page.passes(2000);
+
+    assert.deepEqual([before, page.feed().at(-1)], ['It waits for a real clock.', 'Fixed.']);
+  });
+}
 
 test('In the home-screen app a session the phone let go of opens at the message it was read at', async (t) => {
   const page = await openPage(t, { sessions: [questions] }, { at: `#/${questions.id}`, device: 'home-screen app' });

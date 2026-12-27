@@ -2,7 +2,7 @@
 // The files pinned beside a session, kept by the viewer: its desk's — every session at the desk shows them (server/desks.js)
 // — and its own (~/.agent-lampboard/pins.json). A change of its desk's belongs to the desk that showed as it was made, as one
 // of the notes does (notes-store.js).
-import { isAtDesk, onDeskLeft } from '../model/desks.js';
+import { deskIn, onDeskLeft } from '../model/desks.js';
 import { isRecord } from '../model/narrow.js';
 import { changePins, parseSessionPins, pinMoves, scopesOf } from '../model/pins.js';
 import { createViewerStore } from './viewer-store.js';
@@ -11,8 +11,7 @@ import { createViewerStore } from './viewer-store.js';
  * @typedef {import('../model/pins.js').SessionPins} SessionPins
  * @typedef {import('../model/pins.js').PinScope} PinScope
  * @typedef {import('../model/pins.js').PinChange} PinChange
- * @typedef {{ scope: PinScope, desk?: string | undefined, change: PinChange }} PinChangeMade — desk: the file of the one it was
- *   made at, for one of the desk's pins
+ * @typedef {{ scope: PinScope, change: PinChange }} PinChangeMade
  * @typedef {'not-found' | 'not-absolute' | 'computer-away' | 'failed'} PinRefusal — why a file or folder was not pinned:
  *   there is none at the path, the path is not absolute, the other computer it is on does not answer, or some other reason,
  *   which the page has been told
@@ -30,20 +29,22 @@ export const pinRefusals = {
 /** @param {string} error @returns {error is PinRefusal} */
 const isPinRefusal = (error) => Object.hasOwn(pinRefusals, error);
 
-/** @satisfies {Omit<import('./viewer-store.js').Kept<SessionPins, PinChangeMade>, 'session'>} */
+/** A session's pins at each desk that it is at. @satisfies {Omit<import('./viewer-store.js').Kept<SessionPins, PinChangeMade>, 'session'>} */
 const pinsKept = {
   address: '/api/pins',
   isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.folder),
+  nameIn: deskIn,
+  goesAlong: (/** @type {PinChangeMade} */ { scope }) => scope === 'session',
   parse: parseSessionPins,
   /** @param {SessionPins} now @param {PinChangeMade} made @returns {SessionPins} */
-  apply: (now, { scope, desk, change }) => (isAtDesk(desk, now.desk) ? { ...now, [scope]: changePins(now[scope], change, now.home) } : now),
-  body: (/** @type {PinChangeMade} */ { scope, desk, change }, /** @type {SessionPins} */ now) => ({ scope, ...(scope === 'folder' ? { desk: desk ?? now.desk } : {}), change }),
+  apply: (now, { scope, change }) => ({ ...now, [scope]: changePins(now[scope], change, now.home) }),
+  body: (/** @type {PinChangeMade} */ { scope, change }, /** @type {string | undefined} */ desk) => (scope === 'folder' ? { scope, desk, change } : { scope, change }),
   refusals: pinRefusals,
-  /** @param {SessionPins} told @param {PinChangeMade} made */
-  elsewhere(told, { desk, change }) {
-    if (desk === undefined || isAtDesk(desk, told.desk) || change.action !== 'add') return undefined;
+  /** @param {SessionPins} told @param {PinChangeMade} made @param {string | undefined} left — the desk, if it was left */
+  elsewhere(told, { scope, change }, left) {
+    if (left === undefined || scope !== 'folder' || change.action !== 'add') return undefined;
     // a desk that was moved has another file, and its pins
-    return scopesOf(told, change.pin.path).includes('folder') ? undefined : `What you pinned ${onDeskLeft(desk)}`;
+    return scopesOf(told, change.pin.path).includes('folder') ? undefined : `What you pinned ${onDeskLeft(left)}`;
   },
 };
 
@@ -58,9 +59,9 @@ export function createPinsStore(sessionId, onChange, onDeskWrite) {
   pins.onChange(onChange);
   /** @param {PinScope} scope @param {PinChange} change @returns {Promise<PinOutcome>} */
   const change = async (scope, change) => {
-    const outcome = await pins.change({ scope, ...(scope === 'folder' ? { desk: pins.now().desk } : {}), change });
+    const outcome = await pins.change({ scope, change });
     if (!outcome.ok) return isPinRefusal(outcome.error) ? outcome.error : 'failed';
-    if (scope === 'folder') onDeskWrite(pins.now().desk);
+    if (scope === 'folder') onDeskWrite(pins.name());
     return 'pinned';
   };
   return {

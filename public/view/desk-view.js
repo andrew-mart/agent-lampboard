@@ -1,7 +1,8 @@
 // @ts-check
 // The session's desk over its notes (model/desks.js): its name; pressed, the desks around — the session's marked — one
 // picked taken up; a desk made anew by its name; the session's desk moved to another folder typed, the folders on the
-// disk offered as it is typed, folder by folder. What was refused is told under them; Esc puts them away.
+// disk offered as it is typed, folder by folder. What was refused is told under them; Esc puts them away. Of a desk that
+// cannot be read it is told why, and what becomes of what is written meanwhile.
 import { deskRefusals } from '../model/desks.js';
 import { h, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
@@ -19,8 +20,9 @@ import { icon } from './icons.js';
  *   — change: another desk taken up, one made, the desk moved — or why not; the desk after it comes by show;
  *   foldersOnDisk: what is on the disk for a path typed
  * @param {import('./overlays.js').Overlays} overlays
- * @returns {{ label: HTMLButtonElement, panel: HTMLElement, show: (state: DeskState) => void }} — label: for the notes'
- *   title; panel: under it; show: the desk as it is now
+ * @returns {{ label: HTMLButtonElement, panel: HTMLElement, trouble: HTMLElement, show: (state: DeskState) => void }} — label: for the
+ *   notes' title; panel: under it; trouble: where the notes would stand, hidden but for a desk that cannot be read; show: the
+ *   desk as it is now
  */
 export function createDeskView({ change, foldersOnDisk }, overlays) {
   const name = h('span', { className: 'desk-label-name' });
@@ -31,6 +33,7 @@ export function createDeskView({ change, foldersOnDisk }, overlays) {
   const offers = h('div', { className: 'desk-offers' });
   const told = h('div', { className: 'desk-told', attrs: { role: 'status' } });
   const panel = h('div', { className: 'desk-panel', attrs: { hidden: '' } }, [list, newName, moveFolder, offers, told]);
+  const trouble = h('div', { className: 'desk-trouble', attrs: { role: 'status', hidden: '' } });
   /** @type {DeskState} */
   let shown = { current: undefined, offered: [] };
   /** The panel as it was opened last. @type {import('./overlays.js').OpenOverlay | undefined} */
@@ -41,12 +44,13 @@ export function createDeskView({ change, foldersOnDisk }, overlays) {
   /** @param {DeskRef} desk */
   const rowOf = (desk) => {
     const current = desk.path === shown.current?.path;
-    const row = h('button', { className: 'desk-row', title: desk.path, attrs: { type: 'button', 'aria-current': String(current) } }, [
-      h('span', { className: 'desk-row-name', text: desk.name }),
+    const row = h('button', { className: 'desk-row', title: desk.trouble ?? desk.path, attrs: { type: 'button', 'aria-current': String(current) } }, [
+      h('span', { className: 'desk-row-name' }, nameInList(desk)),
       h('span', { className: 'desk-row-folder', text: folderLabel(desk.folder) }),
     ]);
     row.addEventListener('click', () => {
-      if (!current) void send({ action: 'choose', path: desk.path });
+      if (desk.trouble !== undefined) told.textContent = desk.trouble;
+      else if (!current) void send({ action: 'choose', path: desk.path });
     });
     return row;
   };
@@ -56,6 +60,8 @@ export function createDeskView({ change, foldersOnDisk }, overlays) {
     label.title = current === undefined ? "The first note or file pinned makes this session's desk, in the folder it started in" : `This session's desk, in ${current.folder} — press for the others`;
     list.replaceChildren(...shown.offered.map(rowOf));
     moveFolder.hidden = current === undefined;
+    trouble.hidden = current?.trouble === undefined;
+    if (current?.trouble !== undefined) trouble.replaceChildren(...unread(current.name, current.trouble));
   };
   /** @param {DeskChange} what */
   const send = async (what) => {
@@ -126,11 +132,26 @@ export function createDeskView({ change, foldersOnDisk }, overlays) {
   return {
     label,
     panel,
+    trouble,
     show(state) {
       shown = state;
       draw();
     },
   };
+}
+
+/** A desk's name as a list of desks has it: one that cannot be read is marked. @param {DeskRef} desk @returns {(Node | string)[]} */
+export function nameInList({ name, trouble }) {
+  return trouble === undefined ? [name] : [icon('alert'), name];
+}
+
+/** What is told of a desk that cannot be read. @param {string} name @param {string} why — in the words of the viewer */
+function unread(name, why) {
+  return [
+    h('strong', {}, [icon('alert'), `The desk ${name} cannot be read`]),
+    h('div', { className: 'desk-trouble-why', text: why }),
+    h('div', { text: 'Nothing in its file was changed. Notes written and files pinned meanwhile wait here, and go there once it can be read.' }),
+  ];
 }
 
 /**

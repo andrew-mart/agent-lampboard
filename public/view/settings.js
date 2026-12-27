@@ -12,33 +12,30 @@ import { activityModeEvent } from './session-view.js';
 /** @typedef {'notes' | 'phrases' | 'diagnostics'} HeardKey — one that something on the page is to hear of */
 /** @typedef {ReturnType<typeof createSettings>} Settings */
 
-/** Those with a button over what is shown, in the order of the buttons, and those used rarely, behind ⋯ on a wide screen too. */
-/** @type {readonly SettingKey[]} */
-const atHand = ['activity', 'edits', 'service', 'outline', 'copy'];
-/** @type {readonly SettingKey[]} */
-const rare = ['width', 'tables', 'lamps', 'notes', 'theme', 'sound', 'phrases', 'meters', 'diagnostics'];
-
 /**
- * The icon of a setting's button. Where it shows what a press does — folded actions unfolded, the conversation widened — it
- * goes by the option a press leads to.
- * @type {Partial<Record<SettingKey, string | Readonly<Record<string, string>>>>}
+ * @typedef {string | Readonly<Record<string, string>>} Glyph — the icon of a setting's button: one, or, where it shows what a press
+ *   does — folded actions unfolded, the conversation widened — by the option a press leads to
  */
-const glyphs = {
-  activity: { detailed: 'unfold', compact: 'fold' },
-  edits: 'edit',
-  service: 'eye',
-  outline: 'list',
-  copy: 'copy',
-  width: { full: 'widen', column: 'narrow' },
-  tables: 'table',
-  lamps: 'agent',
-  notes: 'type',
-  theme: 'moon',
-  sound: 'bell',
-  phrases: 'type',
-  meters: 'gauge',
-  diagnostics: 'sliders',
-};
+/** Those with a button over what is shown, in the order of the buttons. @type {readonly (readonly [SettingKey, Glyph])[]} */
+const atHand = [
+  ['activity', { detailed: 'unfold', compact: 'fold' }],
+  ['edits', 'edit'],
+  ['service', 'eye'],
+  ['outline', 'list'],
+  ['copy', 'copy'],
+];
+/** Those used rarely, behind ⋯ on a wide screen too. @type {readonly (readonly [SettingKey, Glyph])[]} */
+const rare = [
+  ['width', { full: 'widen', column: 'narrow' }],
+  ['tables', 'table'],
+  ['lamps', 'agent'],
+  ['notes', 'type'],
+  ['theme', 'moon'],
+  ['sound', 'bell'],
+  ['phrases', 'type'],
+  ['meters', 'gauge'],
+  ['diagnostics', 'sliders'],
+];
 
 /** @type {readonly SettingKey[]} */
 const onRoot = ['service', 'outline', 'tables', 'width', 'lamps', 'meters'];
@@ -62,7 +59,7 @@ export function createSettings(keepPlace) {
     remember(`viewer.${key}`, value);
     keepPlace(applyAll);
   };
-  /** Another window of the browser may have chosen some of them meanwhile. */
+  /** All of them, not only the one just chosen: another window of the browser may have chosen others meanwhile. */
   const applyAll = () => {
     const root = document.documentElement;
     const theme = get('theme');
@@ -88,12 +85,11 @@ export function createSettings(keepPlace) {
 
   /** A button says, and mostly shows, what a press on it does: that changes with each. @param {HTMLButtonElement} button */
   const label = (button) => {
-    const key = [...atHand, ...rare].find((one) => one === button.dataset.setting);
+    const [key, glyph] = [...atHand, ...rare].find(([one]) => one === button.dataset.setting) ?? [];
     if (key === undefined) return;
     const words = actionLabel(key, get(key));
     button.title = words;
     button.setAttribute('aria-label', words);
-    const glyph = glyphs[key];
     const shown = typeof glyph === 'object' ? glyph[nextChoice(key, get(key))] : glyph;
     // the words are hidden over a session, and shown in the menu the buttons fold into on a narrow screen
     if (shown !== undefined) button.replaceChildren(icon(shown), h('span', { className: 'head-tool-label', text: words }));
@@ -122,9 +118,9 @@ export function createSettings(keepPlace) {
       return () => void listeners.get(key)?.delete(listener);
     },
     /** What stands over a session or a terminal: made anew for each. */
-    controls: () => [h('span', { className: 'head-group' }, atHand.map(buttonOf))],
+    controls: () => [h('span', { className: 'head-group' }, atHand.map(([key]) => buttonOf(key)))],
     /** What stands behind ⋯ there. */
-    rareControls: () => [sizeControl('size', 'Text size'), sizeControl('noteSize', 'Note text size'), ...rare.map(buttonOf)],
+    rareControls: () => [sizeControl('size', 'Text size'), sizeControl('noteSize', 'Note text size'), ...rare.map(([key]) => buttonOf(key))],
   };
 }
 

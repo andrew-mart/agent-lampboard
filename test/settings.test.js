@@ -165,3 +165,19 @@ test('In a browser that keeps nothing for the page a setting chosen holds as lon
 
   assert.deepEqual([root.dataset.theme, settings.get('theme'), button('System theme').title], ['dark', 'dark', 'System theme']);
 });
+
+test('A setting the browser had no room for once is the one chosen last as soon as it has room again', (t) => {
+  const { settings } = settingsOf();
+  const { setItem } = window.Storage.prototype;
+  t.after(() => void Object.assign(window.Storage.prototype, { setItem }));
+  window.Storage.prototype.setItem = () => {
+    throw new window.DOMException('The quota has been exceeded.', 'QuotaExceededError');
+  };
+  settings.set('theme', 'light');
+  const withoutRoom = settings.get('theme');
+
+  Object.assign(window.Storage.prototype, { setItem });
+  settings.set('theme', 'dark');
+
+  assert.deepEqual([withoutRoom, settings.get('theme')], ['light', 'dark']);
+});

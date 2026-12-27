@@ -77,8 +77,12 @@ function notesShown() {
       editors.push(editor);
       return editor;
     },
-    // the session's desk: its name for the title, its panel under it (desk-view.js)
-    desk: { label: Object.assign(window.document.createElement('button'), { className: 'desk-label', textContent: 'orders' }), panel: Object.assign(window.document.createElement('div'), { className: 'desk-panel' }) },
+    // the session's desk: its name for the title, its panel under it, nothing wrong with it (desk-view.js)
+    desk: {
+      label: Object.assign(window.document.createElement('button'), { className: 'desk-label', textContent: 'orders' }),
+      panel: Object.assign(window.document.createElement('div'), { className: 'desk-panel' }),
+      trouble: Object.assign(window.document.createElement('div'), { hidden: true }),
+    },
   }, page.overlays);
   window.document.body.replaceChildren(view.element);
   view.show([todo, idea]);

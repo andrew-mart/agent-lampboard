@@ -184,6 +184,17 @@ test('A model or an effort chosen shows at once, by /model typed into the termin
   assert.deepEqual(over.typed, ['/model gemini-4-hydrogen-xhigh', '/model claude-opus-5-5-high', '/model gemini-pro-orchestrator-neon']);
 });
 
+test('What was chosen shows until the session tells that it runs on that; from then on shows what its terminal changes it to', async (t) => {
+  const over = pickerOver(t, 'agy');
+  over.picker.showCurrent('Gemini 4 Hydrogen', 'high');
+  await over.open();
+  over.choose('xhigh');
+
+  const shown = [['Gemini 4 Hydrogen', 'high'], ['Gemini 4 Hydrogen', 'xhigh'], ['Claude Opus 5.5', 'low']].map(([model, effort]) => (over.picker.showCurrent(model, effort), over.trigger()));
+
+  assert.deepEqual(shown, ['Gemini 4 Hydrogenxhigh', 'Gemini 4 Hydrogenxhigh', 'Claude Opus 5.5low']);
+});
+
 test('A choice the terminal does not take is taken back, and told', async (t) => {
   const over = pickerOver(t, 'agy', { takes: async () => false });
   over.picker.showCurrent('Gemini 4 Hydrogen', 'high');
@@ -249,9 +260,12 @@ test('The model of a session of Claude Code is chosen in the menu that /model op
   over.picker.trigger.click();
   over.picker.trigger.click();
   await settled();
+  const pressedTwice = [...over.typed];
+  over.picker.trigger.click();
+  await settled();
   over.picker.show({ herdr: false, workspaces: [] });
 
-  assert.deepEqual([named, over.typed, over.loaded], [['Model', 'Sonnet 5.6high'], ['/model'], []]);
+  assert.deepEqual([named, pressedTwice, over.typed, over.loaded], [['Model', 'Sonnet 5.6high'], ['/model'], ['/model', '/model'], []]);
   assert.equal(over.picker.trigger.hidden, true);
 });
 

@@ -7330,6 +7330,37 @@ table.diff tr.gap td {
   font-size: 12.5px;
 }
 
+/* A desk whose file the viewer cannot read: marked wherever desks are listed; and told of where its notes would stand, over
+   those written meanwhile */
+.desk-trouble {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 4px 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+  border-radius: 8px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.desk-trouble strong {
+  color: var(--text);
+}
+
+.desk-trouble-why {
+  overflow-wrap: anywhere;
+}
+
+:is(.desk-trouble, .desk-row, .note-desk-row) .icon {
+  width: 13px;
+  height: 13px;
+  margin-right: 5px;
+  color: var(--warning);
+  vertical-align: -2px;
+}
+
 /* a note put on another desk (note-panel.js): the desks around but the session's, under the note's name */
 .note-desks {
   display: flex;

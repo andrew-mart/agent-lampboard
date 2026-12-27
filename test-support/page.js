@@ -165,6 +165,12 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       window.dispatchEvent(new window.Event('focus'));
       await settled();
     },
+    /** The window hears of something from the browser. @param {{ type: string, persisted?: boolean }} event - persisted: with a page kept as it was left */
+    async hears({ type, ...how }) {
+      const { window } = opened;
+      window.dispatchEvent(Object.assign(new window.Event(type), how));
+      await settled();
+    },
     /** Another window of the browser stores something, and this one is told so. @param {string} key @param {string} value */
     async anotherWindowStores(key, value) {
       const { window } = opened;

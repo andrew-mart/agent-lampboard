@@ -227,6 +227,33 @@ test('A session come back to is taken to where its reader left it, its feed as i
   assert.deepEqual(done(), ['one mounted for claude', 'one taken to its end', 'two mounted for claude', 'two taken to its end', 'one taken to m7', 'two taken to its end']);
 });
 
+test('A session left for a terminal is come back to where its reader left it', (t) => {
+  const { open, openTerminal, readers, done } = columnOf(t);
+  open('one');
+  readers.one = { kind: 'message', id: 'm7', offset: 12 };
+
+  openTerminal('w1:p1');
+  done();
+  open('one');
+
+  assert.deepEqual(done(), ['one taken to m7']);
+});
+
+// The head of a session has the page show its tables as was chosen for that one: another message is at the top of the feed left by then
+test('A reader comes back to where they left a session, though the page was laid out another way for the one that came in its place', (t) => {
+  const { column, done, open, readers, window } = columnOf(t);
+  open('one');
+  readers.one = { kind: 'message', id: 'm7', offset: 3 };
+
+  const next = column.take(idOf('two'));
+  readers.one = { kind: 'message', id: 'm9', offset: 0 };
+  column.showFeed(idOf('two'), next, { head: window.document.createElement('div'), under: [], beside: [] });
+  done();
+  open('one');
+
+  assert.deepEqual(done(), ['one taken to m7']);
+});
+
 test('A session shown, or kept, for the agent it was taken for is mounted anew for the one it is of, its reader where they were', (t) => {
   const { column, open, readers, agents, done } = columnOf(t);
   open('one');
