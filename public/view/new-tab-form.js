@@ -13,8 +13,8 @@ import { startButtons } from './start-buttons.js';
 
 /**
  * @param {object} parts
- * @param {HTMLElement} parts.within - what the form is to stand in, open over the page (overlays.js): closed once the tab is
- *   opened, or by Cancel
+ * @param {import('./overlays.js').OpenOverlay} parts.within - what the form is to stand in: closed once the tab is opened, or
+ *   by Cancel
  * @param {import('../model/herdr.js').HerdrTab} parts.beside - the open tab
  * @param {Parameters<typeof startButtons>[0]} parts.installed
  * @param {import('../model/herdr-commands.js').CarryOut} parts.carryOut
@@ -54,13 +54,13 @@ export function createNewTabForm({ within, beside, installed, carryOut, folders,
     const typed = folder.typed();
     const written = typed === undefined ? undefined : systemFolder(typed, folders.separator());
     const lead = willLead(element);
-    const outcome = await overlays.keepOpen(within, carryOut('createTab', { tab: beside.id, start, label: label === '' ? undefined : label, folder: written }));
+    const outcome = await within.keepOpen(carryOut('createTab', { tab: beside.id, start, label: label === '' ? undefined : label, folder: written }));
     if (outcome.ok && written !== undefined) folders.remember(written);
     // left meanwhile, there is no one to tell, nor to lead there
-    if (!element.isConnected) return;
+    if (!within.isOpen()) return;
     if (outcome.ok) {
       lead(outcome.target);
-      overlays.close(within);
+      within.close();
       return;
     }
     markSending(false);
@@ -72,7 +72,7 @@ export function createNewTabForm({ within, beside, installed, carryOut, folders,
     event.preventDefault();
     void add('claude');
   });
-  cancel.addEventListener('click', () => overlays.close(within));
+  cancel.addEventListener('click', within.close);
   return { element, focus: () => name.focus() };
 }
 

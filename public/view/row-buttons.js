@@ -64,8 +64,7 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
     const { beside, send } = subject.naming(box);
     text.replaceWith(...beside, box);
     dressed.querySelector('.herdr-row-actions')?.remove();
-    overlays.open(dressed, { closesOn: 'click' });
-    askName(box, { within: dressed, send, refused: 'herdr did not rename it.' }, overlays);
+    askName(box, { within: overlays.open(dressed, { closesOn: 'click' }), send, refused: 'herdr did not rename it.' });
   };
 
   /**
@@ -80,16 +79,15 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
     const no = iconButton('herdr-row-confirm-cancel', 'cross', 'Keep it');
     const failed = h('span', { className: 'herdr-row-failed', attrs: { hidden: '' } });
     askToClose({
-      within: dressed,
+      within: overlays.open(dressed, { closesOn: 'escape' }),
       yes,
       no,
       close: subject.close,
-      onClosed: () => overlays.close(dressed),
       onRefused: () => {
         failed.hidden = false;
         failed.textContent = 'herdr did not close it.';
       },
-    }, overlays);
+    });
     dressed.querySelector('.herdr-row-actions')?.replaceChildren(yes, no, failed);
     yes.focus();
   };

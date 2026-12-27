@@ -28,56 +28,9 @@ const onlyChoice = /** @type {const} */ ({ codex: 'conversation', agy: 'both' })
 /**
  * @param {{ onDone: (session: string, rewound: { says: string, prompt: string | undefined }) => void }} hooks — a session was
  *   rewound: the page may show another one by then; says: what its reader is told of it; prompt: the message, back for editing
+ * @param {import('./overlays.js').Overlays} overlays
  */
-export function createRewindDialog({ onDone }) {
-  const quote = h('blockquote', { className: 'rewind-quote' });
-  const status = h('div', { className: 'rewind-status', attrs: { role: 'status' } });
-  // The dialog opens with the harmless choice focused: a stray Enter must not restore anything.
-  const cancel = h('button', { className: 'rewind-cancel', text: 'Never mind', attrs: { type: 'button', autofocus: '' } });
-  const note = h('span', { className: 'rewind-note' });
-  const choices = actions.map(([action, label, detail]) => {
-    const button = h('button', { className: 'rewind-choice', attrs: { type: 'button' } }, [h('span', { className: 'rewind-label', text: label }), h('span', { className: 'rewind-detail', text: detail })]);
-    button.dataset.action = action;
-    return button;
-  });
-  const dialog = h('dialog', { className: 'rewind-dialog', attrs: { 'aria-label': 'Rewind' } }, [
-    h('h2', { text: 'Rewind to before this message' }),
-    quote,
-    h('div', { className: 'rewind-choices' }, choices),
-    status,
-    h('div', { className: 'rewind-foot' }, [note, cancel]),
-  ]);
-  document.body.append(dialog);
-  /** @type {{ sessionId: string, prompt: Anchor, agent: import('../model/composer.js').Agent } | undefined} */
-  let target;
-  let busy = false;
-
-  const setBusy = (/** @type {boolean} */ next) => {
-    busy = next;
-    for (const button of [...choices, cancel]) button.disabled = next;
-  };
-  cancel.addEventListener('click', () => dialog.close());
-  for (const button of choices) {
-    button.addEventListener('click', () => {
-      const action = button.dataset.action;
-      if (target === undefined || action === undefined || busy) return;
-      const { sessionId, prompt, agent } = target;
-      setBusy(true);
-      status.textContent = 'Rewinding in the terminal…';
-      status.dataset.tone = 'ok';
-      void post(sessionId, prompt.id, action).then((reply) => {
-        setBusy(false);
-        if (reply?.ok === true) {
-          dialog.close();
-          onDone(sessionId, { says: rewindMessage(reply, agent), prompt: reply.prompt });
-          return;
-        }
-        status.textContent = reply === undefined ? 'The viewer server did not answer.' : rewindMessage(reply, agent);
-        status.dataset.tone = 'error';
-      });
-    });
-  }
-
+export function createRewindDialog({ onDone }, overlays) {
   return {
     /**
      * @param {string} sessionId
@@ -86,15 +39,52 @@ export function createRewindDialog({ onDone }) {
      *   conversation with the files changed since
      */
     open(sessionId, prompt, agent) {
-      target = { sessionId, prompt, agent };
-      quote.textContent = prompt.label;
-      note.textContent = notes[agent];
-      for (const button of choices) button.hidden = agent !== 'claude' && button.dataset.action !== onlyChoice[agent];
-      status.textContent = '';
-      setBusy(false);
-      dialog.showModal();
+      const status = h('div', { className: 'rewind-status', attrs: { role: 'status' } });
+      // The dialog opens with the harmless choice focused: a stray Enter must not restore anything.
+      const cancel = h('button', { className: 'rewind-cancel', text: 'Never mind', attrs: { type: 'button', autofocus: '' } });
+      const offered = actions.filter(([action]) => agent === 'claude' || action === onlyChoice[agent]);
+      const choices = offered.map((choice) => choiceButton(choice, (action) => void rewind(action)));
+      const dialog = h('dialog', { className: 'rewind-dialog', attrs: { 'aria-label': 'Rewind' } }, [
+        h('h2', { text: 'Rewind to before this message' }),
+        h('blockquote', { className: 'rewind-quote', text: prompt.label }),
+        h('div', { className: 'rewind-choices' }, choices),
+        status,
+        h('div', { className: 'rewind-foot' }, [h('span', { className: 'rewind-note', text: notes[agent] }), cancel]),
+      ]);
+      /** @param {'ok' | 'error'} tone @param {string} words */
+      const tell = (tone, words) => {
+        status.textContent = words;
+        status.dataset.tone = tone;
+      };
+      /** @param {boolean} isBusy */
+      const showBusy = (isBusy) => {
+        for (const button of [...choices, cancel]) button.disabled = isBusy;
+      };
+      /** @param {string} action */
+      const rewind = async (action) => {
+        showBusy(true);
+        tell('ok', 'Rewinding in the terminal…');
+        const reply = await post(sessionId, prompt.id, action);
+        showBusy(false);
+        if (reply?.ok !== true) return tell('error', reply === undefined ? 'The viewer server did not answer.' : rewindMessage(reply, agent));
+        within.close();
+        onDone(sessionId, { says: rewindMessage(reply, agent), prompt: reply.prompt });
+      };
+      const within = overlays.open(dialog, { closesOn: 'escape' });
+      cancel.addEventListener('click', within.close);
     },
   };
+}
+
+/**
+ * What can be rewound, and under it what that does.
+ * @param {typeof actions[number]} choice
+ * @param {(action: string) => void} onChoose
+ */
+function choiceButton([action, label, detail], onChoose) {
+  const button = h('button', { className: 'rewind-choice', attrs: { type: 'button', 'data-action': action } }, [h('span', { className: 'rewind-label', text: label }), h('span', { className: 'rewind-detail', text: detail })]);
+  button.addEventListener('click', () => onChoose(action));
+  return button;
 }
 
 /**

@@ -265,7 +265,7 @@ const rewindDialog = createRewindDialog({
     if (prompt !== undefined) box.giveBack(prompt);
     box.poke();
   },
-});
+}, overlays);
 
 /**
  * A session's feed: it goes on for as long as the page keeps it, shown or out of sight, while its head, its outline and its

@@ -10,7 +10,7 @@ import { forWorkspace, openIconPalette } from './icon-picker.js';
 /**
  * What a name is asked with (askName).
  * @typedef {object} NameAsked
- * @property {HTMLElement} within what the box stands in, open over the page until a click elsewhere (overlays.js)
+ * @property {import('./overlays.js').OpenOverlay} within what the box stands in, open until a click elsewhere
  * @property {() => Promise<{ ok: boolean }> | undefined} send sends the name typed; none when it is as it was
  * @property {string} refused told by the box when the name was not taken
  */
@@ -21,20 +21,18 @@ import { forWorkspace, openIconPalette } from './icon-picker.js';
  * taken.
  * @param {HTMLInputElement} box
  * @param {NameAsked} asked
- * @param {import('./overlays.js').Overlays} overlays
  */
-export function askName(box, { within, send, refused }, overlays) {
-  const close = () => overlays.close(within);
+export function askName(box, { within, send, refused }) {
   box.addEventListener('keydown', (event) => {
     if (!isEnterMeant(event) || box.disabled) return;
     event.preventDefault();
     const sent = send();
-    if (sent === undefined) return close();
+    if (sent === undefined) return within.close();
     box.disabled = true;
-    void overlays.keepOpen(within, sent).then(({ ok }) => {
-      if (ok) return close();
+    void within.keepOpen(sent).then(({ ok }) => {
+      if (ok) return within.close();
       // left meanwhile, there is no one to tell
-      if (!box.isConnected) return;
+      if (!within.isOpen()) return;
       box.classList.add('failed');
       box.title = refused;
       box.disabled = false;

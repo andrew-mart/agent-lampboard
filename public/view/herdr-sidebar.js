@@ -189,12 +189,11 @@ export function createHerdrSidebar(element, { carryOut, address, folders, toggle
       const box = h('input', { className: 'herdr-group-name', attrs: { type: 'text', maxlength: '60', 'aria-label': 'Name of the group' } });
       box.value = name;
       const labelAnew = () => [...workspacesList.querySelectorAll('.herdr-group-label')].find((one) => one.textContent === name);
-      overlays.open(box, { insteadOf: head, closesOn: 'click', onClose: redraw, openerAnew: labelAnew });
       askName(box, {
-        within: box,
+        within: overlays.open(box, { insteadOf: head, closesOn: 'click', onClose: redraw, openerAnew: labelAnew }),
         send: () => (box.value.trim() === '' || box.value === name ? undefined : renameGroup(name, box.value)),
         refused: 'The group stayed as it was.',
-      }, overlays);
+      });
     });
     return head;
   };
@@ -305,9 +304,9 @@ export function createHerdrSidebar(element, { carryOut, address, folders, toggle
   });
   const newButton = h('button', { className: 'icon-button herdr-workspace-new', title: 'New herdr workspace', attrs: { type: 'button', 'aria-label': 'New workspace', 'aria-expanded': 'false' } }, [icon('plus')]);
   const startForm = () => {
-    const form = createNewWorkspaceForm({ within: slot, installed: given?.lit ?? {}, carryOut, folders, willLead: address.willLead }, overlays);
+    const within = overlays.open(slot, { opener: newButton, closesOn: 'escape', onClose: () => slot.replaceChildren() });
+    const form = createNewWorkspaceForm({ within, installed: given?.lit ?? {}, carryOut, folders, willLead: address.willLead });
     slot.replaceChildren(form.element);
-    overlays.open(slot, { opener: newButton, closesOn: 'escape', onClose: () => slot.replaceChildren() });
     form.focus();
   };
   newButton.addEventListener('click', () => (slot.hidden ? startForm() : overlays.close(slot)));

@@ -38,6 +38,20 @@
  */
 
 /**
+ * One opening of an element, for who opened it. What was asked for in it may come once the element was closed and opened
+ * again, for something else: theirs is over by then, and closing it does nothing.
+ * @typedef {object} OpenOverlay
+ * @property {() => boolean} isOpen
+ * @property {() => void} close closes it, and what was opened from it first
+ * @property {<Answer>(asked: Promise<Answer>) => Promise<Answer>} keepOpen keeps it open, whatever is pressed elsewhere, until
+ *   what was asked in it is answered: it may have to tell that nothing came of that. Escape closes it all the same. Gives
+ *   the answer, the element closing again as it did
+ */
+
+/** What had no place to open in. @type {OpenOverlay} */
+const neverOpen = { isOpen: () => false, close: () => undefined, keepOpen: (asked) => asked };
+
+/**
  * @typedef {object} Overlay
  * @property {HTMLElement} element
  * @property {Opening} how what it was opened with, and told since
@@ -213,7 +227,7 @@ export function createOverlays() {
     window.addEventListener('scroll', onMove, early);
   };
 
-  /** @param {HTMLElement} element @param {Opening} opening */
+  /** @param {HTMLElement} element @param {Opening} opening @returns {Overlay} */
   const add = (element, opening) => {
     const before = opened();
     if (before.length === 0) listen();
@@ -224,18 +238,48 @@ export function createOverlays() {
     overlayOf.set(element, overlay);
     order.push(new WeakRef(overlay));
     sight.observe(element);
+    if (element instanceof window.HTMLDialogElement) followBrowser(element, overlay);
+    return overlay;
+  };
+  /**
+   * The browser closes a dialog of its own by itself, at Escape or a phone's Back, and says so a moment after. It says so of
+   * one closed here as well, which may be open again by then.
+   * @param {HTMLDialogElement} dialog
+   * @param {Overlay} overlay
+   */
+  const followBrowser = (dialog, overlay) => {
+    const onClosed = () => {
+      if (dialog.open) return;
+      dialog.removeEventListener('close', onClosed);
+      shut(overlay, 'escape');
+    };
+    dialog.addEventListener('close', onClosed);
   };
   /** @param {Overlay} overlay @param {Opening} opening */
   const tellAnew = (overlay, opening) => {
     if (opening.opener !== undefined) overlay.how.opener?.setAttribute('aria-expanded', 'false');
     overlay.how = { ...overlay.how, ...opening };
   };
+  /** @param {Overlay} overlay @returns {OpenOverlay} */
+  const openingOf = (overlay) => ({
+    isOpen: () => opened().includes(overlay),
+    close: () => shut(overlay, 'view'),
+    async keepOpen(asked) {
+      overlay.awaited.add(asked);
+      try {
+        return await asked;
+      } finally {
+        overlay.awaited.delete(asked);
+      }
+    },
+  });
 
   return {
     /**
      * Opens an element: hidden, it is shown; in no page yet, it is put at the end of this one. Closed, it is as it was.
      * One open already takes what it is told anew — its button drawn again, what closes it now — and keeps the rest, its
-     * place in the order too.
+     * place in the order too. A dialog opens as the browser's own, over all the page, which nothing reaches meanwhile, and it
+     * is the browser that closes it by Escape.
      *
      * An Escape pressed in the element has to come to the page, which asks handleEscape: a field in it that keeps its keys
      * from the page lets that one by, or nothing closes the element.
@@ -245,36 +289,25 @@ export function createOverlays() {
      * more, and what it opens would come out at the end of the page. That click closes it then as well.
      * @param {HTMLElement} element
      * @param {Opening} [opening]
+     * @returns {OpenOverlay}
      */
     open(element, opening = {}) {
       lastKey.isDone = true;
-      const known = overlayOf.get(element);
-      if (known !== undefined) tellAnew(known, opening);
-      else if (hasPlace(element, opening)) add(element, opening);
-      else return opening.onClose?.('press');
+      let overlay = overlayOf.get(element);
+      if (overlay !== undefined) tellAnew(overlay, opening);
+      else if (hasPlace(element, opening)) overlay = add(element, opening);
+      else {
+        opening.onClose?.('press');
+        return neverOpen;
+      }
       opening.opener?.setAttribute('aria-expanded', 'true');
       // all of them: a question asked in a menu makes the menu wider
-      for (const overlay of inPage()) overlay.how.place?.(overlay.element);
+      for (const { element: one, how } of inPage()) how.place?.(one);
+      return openingOf(overlay);
     },
     /**
-     * Keeps an open element open, whatever is pressed elsewhere, until what was asked in it is answered: it may have to tell that
-     * nothing came of that. Escape closes it all the same.
-     * @template Answer
-     * @param {HTMLElement} element
-     * @param {Promise<Answer>} asked
-     * @returns {Promise<Answer>} the answer, the element closing again as it did
-     */
-    async keepOpen(element, asked) {
-      const awaited = overlayOf.get(element)?.awaited;
-      awaited?.add(asked);
-      try {
-        return await asked;
-      } finally {
-        awaited?.delete(asked);
-      }
-    },
-    /**
-     * Closes an element if it is open, and what was opened from it first.
+     * Closes an element if it is open, and what was opened from it first. One that is opened again and again is closed so at
+     * once, at a press say: who has waited for an answer closes the opening it was asked for in (OpenOverlay).
      * @param {HTMLElement} element
      */
     close(element) {
@@ -316,10 +349,13 @@ function hasPlace(element, { opener, insteadOf }) {
  */
 function show(element, { insteadOf }) {
   const { hidden, parentNode } = element;
+  const dialog = element instanceof window.HTMLDialogElement ? element : undefined;
   if (insteadOf !== undefined) insteadOf.replaceWith(element);
   else if (parentNode === null) document.body.append(element);
   element.hidden = false;
+  dialog?.showModal();
   return () => {
+    dialog?.close();
     element.hidden = hidden;
     if (insteadOf !== undefined) element.replaceWith(insteadOf);
     else if (parentNode === null) element.remove();
