@@ -10,7 +10,7 @@ import { parseHerdrLayout, runningSessionFolder } from '../public/model/herdr.js
 import { answersSeen, groupLamp, paneLamp, withMark } from '../public/model/lamps.js';
 import { createCodexThreads } from '../server/codex-live.js';
 import { createSessionIndex } from '../server/sessions.js';
-import { agyStartedId } from '../server/agy-live.js';
+import { agyStartedId, createAgyProcesses } from '../server/agy-live.js';
 import { openViewerState } from '../server/viewer-state.js';
 import { placeOf } from '../test-support/session-place.js';
 import { herdrViewOver } from '../test-support/agents.js';
@@ -1444,6 +1444,34 @@ test('herdrView_Should_TellAgyPanesOfOneFolderApart_ByTheirProcesses', async () 
     { sessions: layout.workspaces[0]?.tabs.map((tab) => tab.panes[0]?.session), places: [await placeOf(view, filter), await placeOf(view, sort)] },
     { sessions: [filter, sort], places: [{ kind: 'pane', session: filter, agent: 'agy', pane: 'w5:p1', status: 'idle' }, { kind: 'pane', session: sort, agent: 'agy', pane: 'w5:p2', status: 'busy' }] },
   );
+});
+
+// /resume has the same process go on with another conversation. agy's logs are read again only after a while: what is to be typed
+// does not wait for that
+test('An agy conversation gone on with in another tab is found there at once', async () => {
+  const [beans, apples] = ['c2da1db1-1271-4baa-aac2-0f4026b2453a', '9342f993-b892-4839-845d-ce2d261b092e'];
+  const home = tempDir('ccw-agy-resumed-');
+  await mkdir(join(home, 'log'));
+  /** @param {number} pid @param {string} at @param {readonly string[]} conversations */
+  const writeLog = (pid, at, conversations) => {
+    const started = [`I1110 08:19:17.602285 82 server.go:2312] Starting language server process with pid ${pid}`, 'I1110 08:19:17.693459 1 server.go:313] Creating CLI server backend: product=antigravity workspaceDirs=[D:\\dev\\garden] appDataDir=x'];
+    return writeFile(join(home, 'log', `cli-20261110_${at}.log`), [...started, ...conversations.map((id) => `I1110 08:19:26 1126 conversation_manager.go:1107] Streaming conversation ${id}`)].join('\n'));
+  };
+  await Promise.all([writeLog(101, '081917', [beans]), writeLog(102, '082040', [apples])]);
+  const processes = createAgyProcesses({ home, agyOnes: (pids) => new Set(pids) });
+  const herdr = fakeHerdr({
+    workspaces: [{ workspace_id: 'w5', label: 'garden', active_tab_id: 'w5:t1' }],
+    tabs: [1, 2].map((number) => ({ tab_id: `w5:t${number}`, workspace_id: 'w5', number, label: String(number), agent_status: 'idle' })),
+    panes: [1, 2].map((number) => ({ pane_id: `w5:p${number}`, workspace_id: 'w5', tab_id: `w5:t${number}`, cwd: 'D:/dev/garden', agent: 'agy', agent_status: 'idle', pid: 100 + number, state_change_seq: 2 })),
+  });
+  const view = viewOf({ herdr, agyRuns: processes.open, agyRunsNow: processes.openNow, agyCommand: 'agy' });
+  const panes = async () => Promise.all([beans, apples].map(async (id) => paneOf(await placeOf(view, id))));
+  const paneOf = (/** @type {Awaited<ReturnType<typeof placeOf>>} */ place) => (place.kind === 'pane' ? place.pane : place.kind);
+
+  const before = await panes();
+  await Promise.all([writeLog(101, '081917', [beans, apples]), writeLog(102, '082040', [apples, beans])]);
+
+  assert.deepEqual([before, await panes()], [['w5:p1', 'w5:p2'], ['w5:p2', 'w5:p1']]);
 });
 
 // agy writes its log a moment after it started: till then the one run known in the folder may be another's, in a terminal

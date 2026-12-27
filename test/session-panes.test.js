@@ -68,7 +68,7 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
     herdr: herdr.run,
     readRecords: async () => open('claude').map(({ pid, id, isParked }) => ({ pid, startedAt: pid, sessionId: id, kind: 'interactive', status: 'idle', updatedAt: pid, ...(isParked ? { parkedJobId: '9e46a9be' } : {}) })),
     codexPrompts: { last: async (id) => promptsOf(id).at(-1), has: async (id, isIt) => promptsOf(id).some(isIt) },
-    codexThreads: codexThreads ?? (async () => open('codex').map(({ id, title }) => ({ id, cwd: '/home/ann/garden', name: title.replace(' | garden', ''), activeAt: 1 }))),
+    codexThreads: codexThreads ?? (async () => [...new Map(open('codex').map(({ id, title }) => [id, { id, cwd: '/home/ann/garden', name: title.replace(' | garden', ''), activeAt: 1 }])).values()]),
     agyRuns: agyRuns ?? (async () => open('agy').map(({ pid, id }) => ({ serverPid: pid, startedAt: pid, folder: '/home/ann/shed', conversation: id, print: false, ended: false }))),
     // none is opened again here, which would ask for its folder
     sessions: { list: async () => [], info: async () => undefined },
@@ -209,6 +209,21 @@ for (const { beans, apples } of agents) {
       );
     });
   }
+
+  // Each goes on with the other's, by /resume: both are open still, neither where it was
+  test(`${agent}_Should_GetPromptWhereItIs_When_TwoSessionsChangedTheirTabs`, async () => {
+    const herdr = simulatedHerdr();
+    const tab = herdr.open('w1', beans);
+    const other = herdr.open('w1', apples);
+    const { composer, shown } = viewerOver(herdr);
+    await shown();
+
+    herdr.goOn(tab, apples);
+    herdr.goOn(other, beans);
+    const sent = await composer.send(beans.id, 'And the peas');
+
+    assert.deepEqual({ sent, own: sentTo(other), apples: sentTo(tab) }, { sent: { ok: true, pane: 'w1:p2' }, own: ['And the peas', 'enter'], apples: [] });
+  });
 
   for (const [name, { leave, hasJobControl }] of Object.entries(waysBackToTheShell)) {
     test(`${agent}_Should_LeaveTheShellAlone_When_${name}`, async () => {
