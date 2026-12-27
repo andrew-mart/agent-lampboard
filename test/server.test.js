@@ -15,6 +15,7 @@ import { gunzipSync } from 'node:zlib';
 import { tempDir } from '../test-support/temp-dir.js';
 import {execFileSync} from 'node:child_process';
 import { agyHome, agyTranscript } from '../test-support/agy-home.js';
+import { lockForReading } from '../test-support/file-system.js';
 import { gitRepo } from '../test-support/git-repo.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { folderAddress } from '../public/model/folder-address.js';
@@ -664,17 +665,27 @@ test('tasks_Should_AnswerUnchangedListWithNotModified', async (t) => {
   );
 });
 
+/**
+ * Sets a subagent of the session's going in the background, "Find the routes".
+ * @param {string} file - the session's transcript
+ * @returns {Promise<(when: Date) => Promise<void>>} has the subagent write to its own transcript last at that time
+ */
+async function launchSubagent(file) {
+  const folder = join(file.replace(/[.]jsonl$/, ''), 'subagents');
+  await mkdir(folder, { recursive: true });
+  const transcript = join(folder, 'agent-aroutes.jsonl');
+  await writeFile(transcript, '{}');
+  const call = { type: 'assistant', uuid: 'a3', timestamp: '2026-10-09T07:04:00.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_routes', name: 'Agent', input: { description: 'Find the routes', subagent_type: 'Explore', prompt: 'Find them' } }] } };
+  const launched = { type: 'user', uuid: 'u4', timestamp: '2026-10-09T07:04:01.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_routes', content: 'Async agent launched successfully.' }] }, toolUseResult: { status: 'async_launched', isAsync: true, agentId: 'aroutes' } };
+  await appendFile(file, `${JSON.stringify(call)}\n${JSON.stringify(launched)}\n`);
+  return (when) => utimes(transcript, when, when);
+}
+
 // A subagent at work tells when it last wrote to its transcript: one silent for long has likely stopped without a word
 test('tasks_Should_TellWhenSubagentLastWrote', async (t) => {
   const { file, base } = await withServer(t);
-  const subagents = join(file.replace(/[.]jsonl$/, ''), 'subagents');
-  await mkdir(subagents, { recursive: true });
-  const transcript = join(subagents, 'agent-aroutes.jsonl');
-  await writeFile(transcript, '{}');
-  await utimes(transcript, new Date('2026-10-09T07:10:00.000Z'), new Date('2026-10-09T07:10:00.000Z'));
-  const call = { type: 'assistant', uuid: 'a3', timestamp: '2026-10-09T07:04:00.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_routes', name: 'Agent', input: { description: 'Find the routes', subagent_type: 'Explore', prompt: 'Find them' } }] } };
-  const launched = { type: 'user', uuid: 'u4', timestamp: '2026-10-09T07:04:01.000Z', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_routes', content: 'Async agent launched successfully.' }] }, toolUseResult: { status: 'async_launched', isAsync: true, agentId: 'aroutes' } };
-  await appendFile(file, [call, launched].map((entry) => JSON.stringify(entry)).join(String.fromCharCode(10)) + String.fromCharCode(10));
+  const wroteAt = await launchSubagent(file);
+  await wroteAt(new Date('2026-10-09T07:10:00.000Z'));
 
   const tasks = await (await fetch(`${base}/api/tasks?session=${sessionId}`)).json();
 
@@ -752,6 +763,27 @@ test('subagents_Should_OpenFromTheFeedOfAgy_ByTheCallsThatSetThemGoing', async (
 
   assert.deepEqual(subagents, [{ agentId: subagent, toolUseId: 'agy-1-0', agentType: 'research', description: 'Cart reviewer' }]);
   assert.deepEqual([uuids(feed), (await entry.json()).message], [['agy-0'], { role: 'user', content: 'Review the cart' }]);
+});
+
+// A transcript may be another user's, or held by another program: its error was the answer to every page, for all of herdr. The
+// agent is shown as herdr tells it then, with no word of how its last answer ended. The log tells of each of the two once
+test('A transcript that cannot be read leaves herdr and its tabs shown', async (t) => {
+  const { file, base } = await withServer(t, { resting: sessionId });
+  await launchSubagent(file);
+  const logged = t.mock.method(console, 'error', () => undefined);
+  /** @param {string} address */
+  const read = async (address) => {
+    const reply = await fetch(base + address);
+    return reply.ok ? reply.json() : reply.status;
+  };
+  const shown = async () => ({ status: (await read('/api/herdr')).workspaces?.[0].tabs[0].panes[0].status, endings: await read('/api/tabs/endings') });
+
+  const letGo = lockForReading(t, file);
+  const held = [await shown(), await shown()];
+  letGo();
+
+  assert.deepEqual({ held, then: (await shown()).status }, { held: Array(2).fill({ status: 'done', endings: {} }), then: 'working' });
+  assert.deepEqual(logged.mock.calls.map(({ arguments: [said] }) => String(said).includes(sessionId)), [true, true]);
 });
 
 // The page tells whether it is opened on the viewer's own computer: it asks the viewer at 127.0.0.1 which instance
