@@ -31,7 +31,6 @@ function fakeHerdr({ asking, takes = Number.POSITIVE_INFINITY, scrolled, panel }
   const run = async (args) => {
     const [, command, pane, argument] = args;
     const keys = args.slice(3);
-    if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'agy', pane_id: 'w2:p1' }] } }, text: '' };
     if (command === 'read') {
       box += coming.slice(0, takes);
       coming = coming.slice(takes);
@@ -224,7 +223,6 @@ test('liveState_And_sendNow_Should_ExposeAgyQueuedMessages_AndFlushThemWithAltM_
     const run = async (args) => {
       const [, command, pane] = args;
       const keys = args.slice(3);
-      if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'agy', pane_id: 'w2:p1' }] } }, text: '' };
       if (command === 'read') {
         const queuedLines = initial.length === 0
           ? []
@@ -287,7 +285,6 @@ function queueingAgy({ typedThere = [], draft = '' } = {}) {
   const run = async (args) => {
     const [, command, , argument] = args;
     const keys = args.slice(3);
-    if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'agy', pane_id: 'w2:p1' }] } }, text: '' };
     if (command === 'read') {
       const queued = queue.map((item, at) => (at === queue.length - 1 ? `▸ ${item} (alt+m to send immediately)` : `▸ ${item}`));
       const wrapped = box.split('\n').flatMap((line) => line.match(/.{1,40}/g) ?? ['']);
@@ -415,7 +412,6 @@ test('btw_And_resumeBtw_Should_DriveAgySideQuestion_AndResumeOpenOverlay', async
     const run = async (args) => {
       const [, command, pane, argument] = args;
       const keys = args.slice(3);
-      if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'agy', pane_id: 'w2:p1' }] } }, text: '' };
       if (command === 'read') {
         const isAnsi = args.includes('ansi');
         const ready = isAnsi ? looks > 0 : looks++ > 0;
@@ -484,7 +480,6 @@ test('liveState_Should_NotLeakRewindPanelAsDialog_While_RewindIsDrivingAgy', asy
   const run = async (args) => {
     const [, command, , argument] = args;
     const keys = args.slice(3);
-    if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'agy', pane_id: 'w2:p1' }] } }, text: '' };
     if (command === 'read') {
       if (mode === 'rewind') return { ok: true, json: undefined, text: [agyScreen(''), ...rewindPanelLines].join('\n') };
       return { ok: true, json: undefined, text: agyScreen(box) };
