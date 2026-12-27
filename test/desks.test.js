@@ -479,10 +479,11 @@ test('A desk that cannot be read is told of by the name of its file, and keeps n
 
   const told = await Promise.all(['task', 'plain', 'other'].map(async (id) => {
     const { current, offered } = await desks.state(id);
-    return [current?.name, offered.map(({ name }) => name)];
+    return [current?.name, offered.map(({ name, trouble }) => [name, trouble !== undefined])];
   }));
 
-  assert.deepEqual(told, [['release', ['release', 'shop']], ['release', ['release', 'shop']], ['shop', ['shop', 'release']]]);
+  const [release, shop] = [['release', true], ['shop', false]];
+  assert.deepEqual(told, [['release', [release, shop]], ['release', [release, shop]], ['shop', [shop, release]]]);
   await assert.rejects(desks.notes('task'), /release\.json/);
   await assert.rejects(desks.changeNotes('plain', { action: 'add', note: note('n1', 'Rent') }), /release\.json/);
   await assert.rejects(desks.choose('other', deskPathIn(folder('acme'), 'release')), /release\.json/);

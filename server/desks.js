@@ -25,7 +25,7 @@ import { createStateFile, fileBehind } from './state-file.js';
  * @typedef {import('./desk-files.js').DeskFiles} DeskFiles
  * @typedef {{ startedIn: string | undefined, workspace: string | undefined }} SessionPlace — the folder a session started
  *   in, and the herdr workspace it runs or ran in: none of each when it is not known
- * @typedef {{ path: string, name: string, folder: string }} DeskRef — a desk's file, its name, the folder it is of
+ * @typedef {import('../public/model/desks.js').DeskRef} DeskRef
  * @typedef {{ ok: true, path: string } | { ok: false, error: 'exists' | 'no-desk' }} DeskMove
  * @typedef {{ workspaces: Readonly<Record<string, string>>, folders: Readonly<Record<string, string>>, recent: readonly string[] }} Chosen
  * @typedef {ReturnType<typeof createDesks>} Desks
@@ -51,12 +51,12 @@ export function createDesks({ registry, files, place }) {
   const choices = createStateFile(registry, { what: 'desks chosen', empty: { workspaces: {}, folders: {}, recent: [] }, parse: chosenIn, startsOver: false });
   /** @param {string} path @returns {Promise<DeskRef | undefined>} — none where there is no desk */
   const refOf = async (path) => {
-    const name = await files.nameOf(path);
-    return name === undefined ? undefined : { path, name, folder: deskFolder(path) };
+    const told = await files.about(path);
+    return told === undefined ? undefined : { path, folder: deskFolder(path), ...told };
   };
 
   /** @param {string} path */
-  const isThere = async (path) => (await files.nameOf(path)) !== undefined;
+  const isThere = async (path) => (await files.about(path)) !== undefined;
   /**
    * The desk a session is at: its workspace's, else its folder's or one above it — chosen, else found there.
    * @param {SessionPlace} where
