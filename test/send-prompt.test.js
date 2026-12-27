@@ -89,3 +89,36 @@ test('A long prompt is waited for as much longer as a slow line takes with it, b
 
   assert.deepEqual([again, await sending], [[], { kind: 'taken' }]);
 });
+
+test('A prompt with pictures is asked about under its id for as long as the viewer is there: its terminal may be busy for minutes', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const viewer = createViewerByHand();
+  const images = [{ mediaType: 'image/png', blob: new Blob(['one'], { type: 'image/png' }), uploaded: 'one.png' }];
+  const send = () => sendWithPictures('s1', { id: 'p1', text: 'Look', images }, { signal: new AbortController().signal, onUpload: () => undefined });
+  /** The request for it, and half a minute without a word. */
+  const lost = async () => {
+    await settled();
+    const { body } = viewer.next('POST /api/send');
+    mock.timers.tick(31_000);
+    await settled();
+    return body.id;
+  };
+  /** The viewer is asked whether it is there. @param {unknown} live */
+  const isAsked = (live) => viewer.next('GET /api/live').answer(live);
+
+  const typedLate = send();
+  const ids = [await lost()];
+  for (let times = 0; times < 3; times += 1) {
+    ids.push(await lost());
+    await isAsked({ state: 'live', status: 'busy', pane: 'w1:p1', queued: [] });
+  }
+  await viewer.next('POST /api/send').answer({ ok: true, pane: 'w1:p1' });
+  const neverAnswered = send();
+  await lost();
+  await lost();
+  await isAsked(null);
+
+  assert.deepEqual([ids, (await typedLate).sent], [['p1', 'p1', 'p1', 'p1'], { kind: 'taken' }]);
+  assert.deepEqual((await neverAnswered).sent, unanswered);
+  mock.timers.reset();
+});

@@ -5,7 +5,7 @@
 import { outcomeMessage, parseOutcome } from '../model/composer.js';
 import { uploadImages } from '../model/image-upload.js';
 import { isRecord, text as textOf } from '../model/narrow.js';
-import { msPerCharacter } from './ask-viewer.js';
+import { askViewer, msPerCharacter } from './ask-viewer.js';
 import { sendUploadChunk } from './upload-chunk.js';
 
 /**
@@ -36,6 +36,12 @@ import { sendUploadChunk } from './upload-chunk.js';
  */
 const answerMs = 30_000;
 const triesAtMost = 2;
+/**
+ * One with pictures, which the browser cannot keep to ask about later, is sent on while the viewer is in reach, so often at
+ * most: its terminal may be busy for minutes with a side question of another device, and is given the prompt after it.
+ */
+const triesWithPictures = 10;
+const inReachMs = 10_000;
 
 /** The pictures the viewer has cleaned up since they were uploaded go up once more, and then the reader is asked. */
 const uploadsAtMost = 2;
@@ -108,11 +114,13 @@ async function upload(images, { signal, onUpload }) {
  */
 async function post(session, payload) {
   const body = JSON.stringify({ session, ...payload });
-  for (let tries = 1; tries <= triesAtMost; tries += 1) {
+  const mayGoOn = async (/** @type {number} */ tries) =>
+    payload.uploads !== undefined && tries < triesWithPictures && isRecord(await askViewer('/api/live', { session }, { withinMs: inReachMs }));
+  for (let tries = 1; ; tries += 1) {
     const answer = await postOnce(body);
     if (answer !== 'lost') return answer;
+    if (tries >= triesAtMost && !(await mayGoOn(tries))) return undefined;
   }
-  return undefined;
 }
 
 /** @param {string} body @returns {Promise<Answer | undefined | 'lost'>} */
