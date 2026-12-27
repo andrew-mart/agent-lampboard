@@ -3071,6 +3071,23 @@ test('sessions_Should_SendOnlySessionsChangedSinceVersionPageHas', async (t) => 
   assert.equal(written.total, 1);
 });
 
+// It was loaded before the viewer told of its runs, and stays open over an update. The clock may have been set back since the run
+// before: what that one told is ahead of all that this one has
+test('A page that names no run is told what changed since what this run told it, and the whole list for the version of another', async (t) => {
+  const { file, base } = await withServer(t);
+  await writeFile(join(dirname(file), '3f2c9a50-1111-4222-8333-944455557777.jsonl'), promptLine('u1', 'Another one'));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  /** @param {number | ''} version @returns {Promise<{ version: number, sessions: unknown[] }>} */
+  const since = async (version) => (await fetch(`${base}/api/sessions?since=${version}`)).json();
+  const first = await since('');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await appendFile(file, promptLine('u2', 'Next question'));
+
+  const [ofThisRun, ofOneBefore, ofOneAhead] = [await since(first.version), await since(first.version - 1), await since(first.version + 3_600_000)];
+
+  assert.deepEqual([first, ofThisRun, ofOneBefore, ofOneAhead].map(({ sessions }) => sessions.length), [2, 1, 2, 2]);
+});
+
 test('stream_Should_SendOnlyLatestEntriesOfLongSessionAndCountEarlierOnes', async (t) => {
   const { file, base } = await withServer(t);
   await appendFile(file, answerLine('a1', 'u1') + childPrompt('p2', 'a1', 'Second question') + answerLine('a2', 'p2'));
