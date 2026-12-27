@@ -19,10 +19,21 @@ import { sendWords } from './send-prompt.js';
  */
 
 /**
+ * @typedef {object} ModelPicker
+ * @property {HTMLButtonElement} trigger — says what the session runs on, and opens the choice
+ * @property {HTMLElement} panel — the choice, for the head to hold
+ * @property {(layout: import('../model/herdr.js').HerdrLayout) => void} show — what herdr has now
+ * @property {(model: string | undefined, effort: string | undefined) => void} showCurrent — what the session runs on, as its status
+ *   tells
+ * @property {() => void} dispose
+ */
+
+/**
  * @param {string} id
  * @param {PickerHooks & { agent: import('../model/composer.js').Agent, openModels: () => Promise<boolean> }} options —
  *   openModels: has Claude Code open its menu, whether it did
  * @param {import('./overlays.js').Overlays} overlays
+ * @returns {ModelPicker}
  */
 export function createSessionModelPicker(id, { agent, openModels, onActiveChange, onOpen }, overlays) {
   if (agent === 'claude') return claudePicker(id, { openModels, onActiveChange, onOpen }, overlays);
@@ -117,7 +128,7 @@ function claudePicker(id, { openModels, onActiveChange, onOpen }, overlays) {
   });
   showCurrent(undefined, undefined);
   return {
-    trigger, panel, showCurrent, close,
+    trigger, panel, showCurrent,
     /** @param {import('../model/herdr.js').HerdrLayout} layout */
     show(layout) {
       const active = placeOf(layout, { kind: 'session', id })?.tab.panes.some((pane) => pane.session === id && pane.agent === 'claude') === true;
@@ -133,6 +144,19 @@ function claudePicker(id, { openModels, onActiveChange, onOpen }, overlays) {
 /**
  * @typedef {Readonly<{ name: string, efforts: readonly Readonly<{ level: string, id: string }>[] }>} Model
  * @typedef {Readonly<{ id: string, model: string, effort: string | undefined }>} Selection
+ */
+
+/**
+ * An agent's models, and how one is chosen.
+ * @template {Model} M
+ * @typedef {object} Catalog
+ * @property {'agy' | 'codex'} agent
+ * @property {() => Promise<readonly M[]>} load
+ * @property {(models: readonly M[], name: string | undefined) => M | undefined} find
+ * @property {(told: string | undefined) => string | undefined} parseEffort — of the session's status
+ * @property {(model: M, preferred: string | undefined) => Selection} choose — preferred: the effort until then, kept if the
+ *   model has it
+ * @property {(model: M, level: string) => Selection | undefined} chooseEffort
  */
 
 /**
@@ -152,16 +176,11 @@ function effortHint(model) {
  * model over the others. What is chosen shows at once, and is taken back if the terminal does not take it.
  * @template {Model} M
  * @param {string} sessionId
- * @param {{ agent: 'agy' | 'codex', load: () => Promise<readonly M[]>, set: (args: string) => Promise<boolean>,
- *   onActiveChange: () => void, onOpen: () => void,
- *   find: (models: readonly M[], name: string | undefined) => M | undefined,
- *   parseEffort: (value: string | undefined) => string | undefined,
- *   choose: (model: M, preferred: string | undefined) => Selection,
- *   chooseEffort: (model: M, level: string) => Selection | undefined }} deps
+ * @param {Catalog<M> & CatalogHooks} catalogOf
  * @param {import('./overlays.js').Overlays} overlays
- * @returns {{ trigger: HTMLButtonElement, panel: HTMLElement, show: (layout: import('../model/herdr.js').HerdrLayout) => void, showCurrent: (model: string | undefined, effort: string | undefined) => void, close: () => void, dispose: () => void }}
+ * @returns {ModelPicker}
  */
-function listPicker(sessionId, { agent, find, parseEffort, choose, chooseEffort, load, set, onActiveChange, onOpen }, overlays) {
+function listPicker(sessionId, { agent, load, find, parseEffort, choose, chooseEffort, set, onActiveChange, onOpen }, overlays) {
   /** What the session currently runs on, as reported by its status. @type {{ model: string | undefined, effort: string | undefined }} */
   let current = { model: undefined, effort: undefined };
   /** Optimistic target sent to the terminal, until confirmed or rejected. @type {Selection | undefined} */
@@ -244,13 +263,9 @@ function listPicker(sessionId, { agent, find, parseEffort, choose, chooseEffort,
       }),
     );
 
-    if (catalog.length === 0) {
-      emptyNote.hidden = false;
-      emptyNote.textContent = loading ? 'Loading models…' : loadedOnce ? 'No models available.' : '';
-      modelList.replaceChildren();
-      return;
-    }
-    emptyNote.hidden = true;
+    emptyNote.hidden = catalog.length > 0;
+    if (loading) emptyNote.textContent = 'Loading models…';
+    else emptyNote.textContent = loadedOnce ? 'No models available.' : '';
     modelList.replaceChildren(
       ...catalog.map((model) => {
         const selected = activeModel?.name === model.name;
@@ -325,7 +340,6 @@ function listPicker(sessionId, { agent, find, parseEffort, choose, chooseEffort,
       if (asked !== undefined && asked.model === model && asked.effort === parsedEffort) asked = undefined;
       draw();
     },
-    close,
     dispose: close,
   };
 }

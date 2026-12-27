@@ -63,7 +63,10 @@ export function usageView(usage, now) {
     return { ...known, window, elapsed, isCounted: known.name !== '5h' || read !== undefined };
   });
   return {
-    meters: shown.map(({ name, isCounted, window, elapsed }) => ({ name, isCounted, percent: window?.percent, elapsed, gap: window === undefined || elapsed === undefined ? undefined : gapOf(Math.min(100, window.percent), elapsed) })),
+    meters: shown.map(({ name, isCounted, window, elapsed }) => {
+      const gap = window === undefined || elapsed === undefined ? undefined : gapOf(Math.min(100, window.percent), elapsed);
+      return { name, isCounted, percent: window?.percent, elapsed, gap };
+    }),
     title: [
       ...shown.filter(({ isCounted }) => isCounted).map(({ said, whole, window, elapsed }) =>
         window === undefined

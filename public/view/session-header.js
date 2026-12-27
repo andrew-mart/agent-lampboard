@@ -261,7 +261,10 @@ export function createPaneHeader({ paneId, title: initialTitle, folder: initialF
   let branch;
 
   /** @param {import('../model/herdr.js').AgentStatus} paneStatus @returns {SessionStatus | undefined} */
-  const statusOf = (paneStatus) => (paneStatus === 'unknown' ? undefined : paneStatus === 'working' ? 'working' : 'idle');
+  const statusOf = (paneStatus) => {
+    if (paneStatus === 'unknown') return undefined;
+    return paneStatus === 'working' ? 'working' : 'idle';
+  };
 
   const render = () => {
     frame.title.textContent = heading;

@@ -29,10 +29,17 @@ const refusals = {
 };
 
 /**
- * @param {{ folders: Promise<readonly string[]>, foldersElsewhere: Promise<readonly string[]>, look: (path: string) => Promise<Browsed | undefined>, openFile: (target: FileTarget) => void, openFolder: (path: string) => void, iconOf: import('./file-icons.js').IconOf }} parts
- *   — folders: those the viewer was given, their whole paths; foldersElsewhere: those the viewers on other computers were,
- *   told once they answer; look: what the viewer says is at a path, none when it does not answer; openFile, openFolder:
- *   shown in the side panel
+ * @typedef {object} PathOpenerParts
+ * @property {Promise<readonly string[]>} folders — those the viewer was given, their whole paths
+ * @property {Promise<readonly string[]>} foldersElsewhere — those the viewers on other computers were, told once they answer
+ * @property {(path: string) => Promise<Browsed | undefined>} look — what the viewer says is at a path, none when it does not answer
+ * @property {(target: FileTarget) => void} openFile — in the side panel
+ * @property {(path: string) => void} openFolder — there too
+ * @property {import('./file-icons.js').IconOf} iconOf
+ */
+
+/**
+ * @param {PathOpenerParts} parts
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ button: HTMLButtonElement, element: HTMLElement }} — button: for the sidebar's head; element: for the
  *   page's body

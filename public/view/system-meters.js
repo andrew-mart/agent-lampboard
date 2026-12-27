@@ -147,7 +147,12 @@ export function createSystemMeters({ readProcesses }, overlays) {
 }
 
 /**
- * @typedef {import('./polling.js').PollingPage & { IntersectionObserver: new (seen: (entries: readonly { isIntersecting: boolean }[]) => void) => { observe: (target: Element) => void, disconnect: () => void } }} SystemRowPage
+ * @typedef {object} InView — what tells whether something is in view
+ * @property {(target: Element) => void} observe
+ * @property {() => void} disconnect
+ * @typedef {import('./polling.js').PollingPage & {
+ *   IntersectionObserver: new (seen: (entries: readonly { isIntersecting: boolean }[]) => void) => InView,
+ * }} SystemRowPage
  */
 
 /**
