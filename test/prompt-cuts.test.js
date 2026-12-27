@@ -6,10 +6,14 @@ import { tempDir } from '../test-support/temp-dir.js';
 import { createCutWatch, createHeldCuts } from '../server/prompt-cuts.js';
 
 const notes = ' Keep the notes short and clear.'.repeat(12);
-const [first, second, third] = ['1. Check the totals of last month.', '2. Round the taxes to cents.', '3. Send the report to the team.'].map((line) => `${line}${notes}`);
+const first = `1. Check the totals of last month.${notes}`;
+const second = `2. Round the taxes to cents.${notes}`;
+const third = `3. Send the report to the team.${notes}`;
 /** A prompt longer than Claude Code's read of its terminal, 1,024 bytes: it comes in several reads. */
 const sent = [first, second, third].join('\n');
 const cut = [first, third].join('\n');
+/** Another long one. */
+const other = `${third} And archive it.`.repeat(3);
 
 /**
  * Sessions under watch, in which the agents write down what a test has them write, a look at a time.
@@ -44,17 +48,28 @@ test('cutWatch_Should_StopClaudeAndHoldThePromptWhole_OnlyWhenItIsWrittenDownCut
   assert.deepEqual(done, [['cut', { text: sent, cut: whatIsGone }], 'cut stopped']);
 });
 
+test('A long prompt is watched for though the one before it is there by then', async () => {
+  const { watch, done } = watched({ s1: [[sent], [cut]] });
+
+  await watch('s1', sent, 0);
+  await watch('s1', sent, 1);
+
+  assert.deepEqual(done, [['s1', { text: sent, cut: whatIsGone }], 's1 stopped']);
+});
+
+/** The prompts held as cut short, in this order. @param {readonly unknown[]} done */
+const heldIn = (done) => done.flatMap((one) => (Array.isArray(one) ? [one[1].text] : []));
+
 // what is sent next may be made of its words: the reader took a sentence out of it
 test('A prompt that the agent gave back is looked for no more, and the next one is not taken for it cut short', async () => {
-  const other = `${third} And archive it.`.repeat(3);
   for (const words of [sent, `Fix the build first\n\n${sent.replaceAll('\n', '\n  ')}`]) {
-    const { watch, givenBack, done } = watched({ s1: [[], [cut]] });
+    const { watch, givenBack, done } = watched({ s1: [[], [cut], [other.slice(500)]] });
     const watching = [watch('s1', sent, 0), watch('s1', other, 0)];
 
     givenBack('s1', words);
     await Promise.all(watching);
 
-    assert.deepEqual(done, []);
+    assert.deepEqual(heldIn(done), [other]);
   }
 });
 
@@ -68,14 +83,24 @@ test('A prompt given back and sent again, which then comes cut short, is held on
   assert.deepEqual(done, [['s1', { text: sent, cut: whatIsGone }], 's1 stopped']);
 });
 
-// both wait in the queue of the agent; the one it comes to first has the words of the other but the last sentence
-test('A prompt that came whole is not taken for a longer one, sent after it, cut short', async () => {
+// they wait in the queue of the agent together, and each may be made of the words of another one
+test('Each prompt is looked for until it is there, whole or cut short, and is not taken for another one that lost a piece', async () => {
   const longer = `${sent}\n4. Archive it.`;
-  const { watch, done } = watched({ s1: [[], [sent], [], [longer]] });
+  /** What was sent, what each look finds, and which of them came cut short. @type {(readonly [string[], string[][], string[]])[]} */
+  const cases = [
+    [[sent, longer], [[], [sent], [], [longer]], []],
+    [[sent, other], [[], [sent], [cut], [other.slice(500)]], [other]],
+    [[sent, other], [[cut], [cut]], [sent]],
+    // it came in one read: with a piece gone it is another prompt, typed in the terminal
+    [[sent, first], [[first], [sent]], []],
+    [[sent, 'Then commit, and push it'], [['Then commit'], [sent]], []],
+  ];
 
-  await Promise.all([watch('s1', sent, 0), watch('s1', longer, 0)]);
-
-  assert.deepEqual(done, []);
+  for (const [prompts, looks, cutShort] of cases) {
+    const { watch, done } = watched({ s1: looks });
+    await Promise.all(prompts.map((prompt) => watch('s1', prompt, 0)));
+    assert.deepEqual(heldIn(done), cutShort);
+  }
 });
 
 /** The prompts held in a file of the test's. Each call of open is a viewer started on it. */
@@ -83,12 +108,13 @@ function heldCuts() {
   const file = join(tempDir('prompt-cuts-'), 'cut-prompts.json');
   return { file, open: () => createHeldCuts(file, { startsOver: true }) };
 }
-const [checks, sends] = ['1. Check the totals.', '3. Send the report.'].map((text) => ({ text, cut: whatIsGone }));
+const checks = { text: '1. Check the totals.', cut: whatIsGone };
+const sends = { text: '3. Send the report.', cut: whatIsGone };
 
 test('Of prompts cut short one after another each is held until a page has taken that one, the same words twice too, by a viewer started anew as well', async () => {
   const { open } = heldCuts();
   const before = open();
-  for (const one of [checks, checks, sends]) await before.hold('s1', /** @type {typeof checks & {}} */ (one));
+  for (const session of ['s2', 's1']) for (const one of [checks, checks, sends]) await before.hold(session, one);
   const viewer = open();
 
   const taken = [];
@@ -100,7 +126,7 @@ test('Of prompts cut short one after another each is held until a page has taken
 
   assert.deepEqual(taken.map(({ id, ...one }) => one), [checks, checks, sends]);
   assert.equal(new Set(taken.map(({ id }) => id)).size, 3);
-  assert.deepEqual([await open().first('s1'), await open().first('s2')], [undefined, undefined]);
+  assert.deepEqual([await open().first('s1'), (await open().first('s2'))?.text], [undefined, checks.text]);
 });
 
 // Another program may hold the file, as on Windows, or the disk is full
@@ -117,6 +143,8 @@ test('A prompt cut short is held though it cannot be written down, for as long a
     await viewer.hold('s1', { text: 'Then commit', cut: whatIsGone });
 
     const { id, ...first } = (await open().first('s1')) ?? {};
+    await viewer.take('s1', id);
     assert.deepEqual([locked?.id, first], [id, { text: sent, cut: whatIsGone }]);
+    assert.equal((await viewer.first('s1'))?.text, 'Then commit');
   }
 });
