@@ -1,8 +1,6 @@
 // @ts-check
 // Viewer page: session list on the left, the selected session on the right. Session address is #/<id>.
 import { parseSkills } from './model/command-suggest.js';
-import { leftOut } from './model/folder-filter.js';
-import { leftOutOfGroups, parseGroupsShown, withGroupRenamed } from './model/group-filter.js';
 import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
 import { createVoiceDock } from './view/voice.js';
@@ -28,11 +26,8 @@ import { createFolders } from './view/folder-offers.js';
 import { whereItRan } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
 import { createPhraseCount, parsePhrases } from './model/phrases.js';
-import { createFolderFilter } from './view/folder-filter.js';
-import { createGroupFilter } from './view/group-filter.js';
-import { createHerdrSidebar, paneFacts } from './view/herdr-sidebar.js';
-import { parseEndings, parseMemory } from './model/open-tabs.js';
-import { createOpenTabs } from './view/open-tabs.js';
+import { paneFacts } from './view/herdr-sidebar.js';
+import { createSidebar } from './view/sidebar.js';
 import { createOtherComputers } from './view/other-computers.js';
 import { createPathOpener } from './view/path-opener.js';
 import { createComputer } from './view/computer.js';
@@ -57,7 +52,7 @@ import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js
 import { createNotesEditing } from './view/note-editor.js';
 import { createDesks } from './view/session-desk.js';
 import { fileLinkTarget } from './view/file-links.js';
-import { h, isNarrow } from './view/dom.js';
+import { byId, h, isNarrow } from './view/dom.js';
 import { createFilePanel } from './view/file-panel.js';
 import { projectOfFile } from './model/project.js';
 import { browsed, browsedProjectAt, projectAt } from './view/viewer-files.js';
@@ -65,15 +60,11 @@ import { createFileIcons } from './view/file-icons.js';
 import { parseMachine } from './model/machine.js';
 import { parseComputersNow } from './model/computers.js';
 import { tabName } from './model/tab-name.js';
-import { createResizer, restoreWidth } from './view/resizer.js';
-import { icon } from './view/icons.js';
 import { mountSession, openSubagentTranscript } from './view/session-view.js';
 import { createFeedHub } from './view/feed-hub.js';
 import { createFeedKeeper } from './view/feed-keeper.js';
 import { createSessionRelay } from './view/session-relay.js';
 import { createDiagnostics } from './view/diagnostics.js';
-import { createSessionList } from './view/session-list.js';
-import { createSidebarHead } from './view/sidebar-head.js';
 import { createTasksView } from './view/tasks-view.js';
 import { createHistoryView, linkToEarlier } from './view/history-view.js';
 import { lockPageZoom } from './view/zoom-lock.js';
@@ -94,18 +85,6 @@ const toldEveryMs = 60_000;
 const usageEveryMs = 60_000;
 
 const layout = byId('layout', HTMLElement);
-const list = byId('session-list', HTMLElement);
-const search = byId('search', HTMLInputElement);
-const follow = byId('follow', HTMLInputElement);
-const showSdk = byId('show-sdk', HTMLInputElement);
-const groupWorkspaces = byId('group-workspaces', HTMLInputElement);
-const groupWorkspacesOption = byId('group-workspaces-option', HTMLElement);
-const closedOnly = byId('closed-only', HTMLInputElement);
-const closedOnlyOption = byId('closed-only-option', HTMLElement);
-const brand = byId('brand', HTMLElement);
-const searchRow = byId('search-row', HTMLElement);
-const sessionOptions = byId('session-options', HTMLElement);
-const herdrPanel = byId('herdr-panel', HTMLElement);
 const main = byId('main', HTMLElement);
 const emptyState = byId('empty-state', HTMLElement);
 const usageBadge = byId('usage', HTMLElement);
@@ -207,42 +186,15 @@ settings.onChange('diagnostics', () => diagnostics.turn(settings.get('diagnostic
 /** The sessions and terminals opened lately, the latest first, as the browser keeps them for Ctrl+Tab. */
 const recentTabsKey = 'viewer.recentTabs';
 const recentTabsKept = 40;
-/** The order the herdr sidebar lists the sessions in: their lamps lit first, or the latest change first. */
-const sessionOrderKey = 'viewer.sessionOrder';
-/** The folder the sidebar's lists are narrowed to (model/folder-filter.js), empty once it is let go. */
-const folderFilterKey = 'viewer.folderFilter';
-/** The groups of workspaces the lists show (group-filter.js): none kept — every one. */
-const groupFilterKey = 'viewer.groupFilter';
-/**
- * Which list the sidebar shows, in what order and what it is narrowed to, as this browser keeps it for all its windows.
- * @returns {Partial<import('./view/page-state.js').Told>}
- */
-const listsKept = () => ({
-  listChosen: settings.get('sidebar') === 'sessions' ? 'sessions' : 'herdr',
-  sessionOrder: readStorage(sessionOrderKey) === 'activity' ? 'activity' : 'lamps',
-  folder: readStorage(folderFilterKey) || undefined,
-  groupsChosen: parseGroupsShown(readStorage(groupFilterKey)),
-});
 /** What the page knows and what is chosen on it: whatever shows it is drawn from here (view/page-state.js). */
 const state = createPageState({
-  ...listsKept(),
   opened: openedAt(location.hash),
   recentTabs: recentOpened(),
   isInSight: document.visibilityState === 'visible',
-  search: search.value,
-  withSdk: settings.get('sdk') === 'shown',
-  closedOnly: settings.get('closed') === 'only',
-  byWorkspace: settings.get('workspaces') === 'grouped',
-  // on a touch screen the first so many — a thousand rows were most of a phone's page — more as the reader gets to the end
-  // of them
-  rowsAtOnce: matchMedia('(pointer: coarse)').matches ? 150 : Number.POSITIVE_INFINITY,
 });
 /** herdr as the page has it, and what the page has done there. */
 const herdr = createHerdrCatchUp({ page: window, state, everyMs: toldEveryMs });
 document.addEventListener('visibilitychange', () => state.change({ isInSight: document.visibilityState === 'visible' }));
-window.addEventListener('storage', ({ key }) => {
-  if (key === folderFilterKey || key === groupFilterKey || key === sessionOrderKey || key === 'viewer.sidebar') state.change(listsKept());
-});
 /**
  * What the viewer says of itself: whether it has an editor, whether it runs VS Code in the browser, how its computer
  * parts a path — asked before the page is made, which waits for it.
@@ -316,7 +268,6 @@ watchPullDown(filePanel.top, {
     if (isNarrow()) filePanel.close();
   },
 });
-mountSidebarResizer(byId('sidebar', HTMLElement));
 settings.applyAll();
 // A part of an answer copies as markdown, as the answer was written: on Ctrl+Shift+C, and on Ctrl+C when the reader asks.
 listenForCopies(document, () => (settings.get('copy') === 'markdown' ? 'markdown' : 'plain'));
@@ -376,28 +327,6 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     herdr.toggleKeptOpen();
   }
-});
-follow.checked = settings.get('follow') === 'on';
-showSdk.checked = state.now().withSdk;
-search.addEventListener('input', () => state.change({ search: search.value }));
-follow.addEventListener('change', () => {
-  settings.set('follow', follow.checked ? 'on' : 'off');
-  page.followLatest();
-});
-showSdk.addEventListener('change', () => {
-  settings.set('sdk', showSdk.checked ? 'shown' : 'hidden');
-  state.change({ withSdk: showSdk.checked });
-  page.followLatest();
-});
-groupWorkspaces.checked = state.now().byWorkspace;
-groupWorkspaces.addEventListener('change', () => {
-  settings.set('workspaces', groupWorkspaces.checked ? 'grouped' : 'flat');
-  state.change({ byWorkspace: groupWorkspaces.checked });
-});
-closedOnly.checked = state.now().closedOnly;
-closedOnly.addEventListener('change', () => {
-  settings.set('closed', closedOnly.checked ? 'only' : 'all');
-  state.change({ closedOnly: closedOnly.checked });
 });
 window.addEventListener('hashchange', () => {
   drawers.arrive();
@@ -491,25 +420,6 @@ function createPage() {
     reopen: (session) => herdr.carryOut('reopenSession', { session }),
     now: () => Date.now(),
   });
-  /** @param {import('./model/group-filter.js').GroupsShown} groupsChosen */
-  const showGroups = (groupsChosen) => {
-    writeStorage(groupFilterKey, JSON.stringify(groupsChosen));
-    state.change({ groupsChosen });
-  };
-  const folderFilter = createFolderFilter({
-    // what the list shown now is of: herdr's tabs, or every session
-    paths: () => {
-      const { mode, layout, sessions } = state.now();
-      const folders = mode === 'herdr' ? layout.workspaces.flatMap((workspace) => workspace.tabs.map((tab) => tab.folder)) : sessions.map((session) => session.cwd);
-      return folders.filter((folder) => folder !== undefined);
-    },
-    choose: (folder) => {
-      writeStorage(folderFilterKey, folder ?? '');
-      state.change({ folder });
-    },
-  }, overlays);
-  const groupFilter = createGroupFilter({ choose: showGroups });
-  list.before(groupFilter.now, folderFilter.now);
   const tabSwitcher = createTabSwitcher({
     // the lamps as in the session list
     entries: () => switcherEntries(state.now().recentTabs, state.now().lit),
@@ -518,37 +428,12 @@ function createPage() {
       address.go(place.kind === 'session' ? `#/${place.id}` : `#/pane/${place.id}`);
     },
     // drawn as the session list draws its rows, its robots going on from where the list's are
-    rowOf: (entry) => herdrSidebar.rowOf(paneFacts(entry, state.now().seen)),
+    rowOf: (entry) => sidebar.rowOf(paneFacts(entry, state.now().seen)),
   }, overlays);
   document.body.append(tabSwitcher.element);
   // on a phone, the strip under the box — the space it leaves there — slides the recent tabs up from the bottom
   const tabsGrip = h('button', { className: 'tabs-grip', title: 'Recent tabs', attrs: { type: 'button', 'aria-label': 'Recent tabs' } }, [h('span', { className: 'tabs-grip-bar' })]);
   tabsGrip.addEventListener('click', () => tabSwitcher.openFromBottom());
-  const herdrSidebar = createHerdrSidebar(herdrPanel, {
-    carryOut: herdr.carryOut,
-    open: address.go,
-    folders,
-    toggleKept: herdr.toggleKept,
-    lists: {
-      chooseOrder: (sessionOrder) => {
-        writeStorage(sessionOrderKey, sessionOrder);
-        state.change({ sessionOrder });
-      },
-      chooseGroups: showGroups,
-      renameGroup: (names) => showGroups(withGroupRenamed(state.now().groupsChosen, names)),
-    },
-  }, overlays);
-  const openTabs = createOpenTabs({
-    readEndings: async () => parseEndings(await askViewer('/api/tabs/endings')),
-    readMemory: async () => parseMemory(await askViewer('/api/tabs/memory')),
-    now: () => Date.now(),
-    // drawn as the session list draws its rows, its robots going on from where the list's are
-    rowOf: herdrSidebar.rowOf,
-    open: (target) => {
-      address.go(target);
-    },
-  }, overlays);
-  document.body.append(openTabs.element);
   // a file or folder opened by its path, in the folders the viewer was given for it (--browse), shown in the side panel
   const pathOpener = createPathOpener({
     folders: machine.then((known) => known?.browse ?? []),
@@ -560,19 +445,7 @@ function createPage() {
     byTouch: () => matchMedia('(pointer: coarse)').matches,
   }, overlays);
   document.body.append(pathOpener.element);
-  // the sidebar's head: the usage, and the lists' buttons in a row under it; there is no herdr list before herdr is heard from
-  const sidebarHead = createSidebarHead({
-    row: brand,
-    searchRow,
-    search,
-    options: sessionOptions,
-    newWorkspace: herdrSidebar.newButton,
-    tools: [openTabs.button, folderFilter.button, pathOpener.button, folderFilter.choices],
-    onMode: (listChosen) => {
-      settings.set('sidebar', listChosen);
-      state.change({ listChosen });
-    },
-  }, overlays);
+  const sidebar = createSidebar({ layout, state, herdr, folders, go: address.go, pathButton: pathOpener.button }, overlays);
   const tabBar = createTabBar({ carryOut: herdr.carryOut, open: address.go, folders, toggleKept: herdr.toggleKept, corner: systemMeters.element }, overlays);
   /** What the prompt boxes of the sessions hold, whichever of them is shown. */
   const boxes = createPromptBoxes({
@@ -597,13 +470,6 @@ function createPage() {
    */
   let followedTo;
   const heads = createHeads({ state, herdr, settings, computer, panel: () => filePanel, history: historyView, toggleDrawer: drawers.toggle, go: address.go }, overlays);
-  const sessionList = createSessionList(list, {
-    more() {
-      const { rowsAtMost, rowsAtOnce } = state.now();
-      state.change({ rowsAtMost: rowsAtMost + rowsAtOnce });
-    },
-  });
-
   /**
    * The terminal of a herdr pane — a shell, nvim, another agent — in place of a session.
    * @param {string} paneId
@@ -818,37 +684,26 @@ function createPage() {
     open(id);
   };
 
+  /** The page goes to the session written to last, if its user has it follow that. */
+  const followLatest = () => {
+    const { isFollowing, latest } = state.now();
+    if (!isFollowing || latest === undefined || latest.id === current?.id) return;
+    followedTo = latest.id;
+    address.go(`#/${latest.id}`);
+  };
+
   // Each part of the page, and what it is drawn from
+  state.watch(['isFollowing', 'withSdk'], followLatest);
   state.watch(['isHerdrThere'], ({ isHerdrThere }) => {
     // what only herdr has — its tabs' history — shows with it
     document.documentElement.toggleAttribute('data-herdr', isHerdrThere);
-    openTabs.button.hidden = !isHerdrThere;
-  });
-  state.watch(['mode', 'isHerdrThere'], ({ mode, isHerdrThere }) => {
-    sidebarHead.show({ mode, herdr: isHerdrThere });
-    herdrPanel.hidden = mode !== 'herdr';
-    list.hidden = mode === 'herdr';
-  });
-  state.watch(['mode', 'workspaces'], ({ mode, workspaces }) => {
-    if (mode === 'herdr') search.placeholder = 'Search workspaces, sessions';
-    else search.placeholder = workspaces.herdr ? 'Search by title, folder or workspace' : 'Search by title or folder';
-    groupWorkspacesOption.hidden = !workspaces.herdr;
-    closedOnlyOption.hidden = !workspaces.herdr;
-  });
-  state.watch(['folder', 'lit', 'seen'], ({ folder, lit, seen }) => folderFilter.show(folder, leftOut(lit, seen)));
-  state.watch(['groups', 'lit', 'seen'], ({ groups, lit, seen }) => groupFilter.show(groups, leftOutOfGroups(lit, seen)));
-  state.watch(['mode', 'lit', 'groups', 'opened', 'recentTabs', 'search', 'sessionOrder', 'seen'], (now) => {
-    if (now.mode === 'herdr') herdrSidebar.show(now);
   });
   state.watch(['lit', 'opened', 'seen'], ({ lit, opened, seen }) => {
     // a Codex side conversation open in its thread's tab shows that tab's row, as the thread does
     const beside = opened?.kind === 'session' ? sideLinks(lit, opened.id, undefined) : undefined;
     tabBar.show({ lit, seen, opened: beside?.open === true && beside.thread !== undefined ? { kind: 'session', id: beside.thread } : opened });
   });
-  state.watch(['lit', 'seen', 'sessions', 'minute'], openTabs.show);
   state.watch(['history', 'sessions', 'layout', 'shown', 'minute'], historyView.show);
-  // how long ago each was worked on goes on with the minutes
-  state.watch(['listing', 'rowsAtOnce', 'shown', 'workspaces', 'history', 'layout', 'copies', 'minute'], sessionList.show);
   state.watch(['layout'], ({ layout }) => voices.update(layout));
   // what follows from what herdr and the list tell now (model/after-look.js)
   state.watch(['layout', 'sessions', 'shown'], (now, before) => {
@@ -906,13 +761,7 @@ function createPage() {
     /** The list of sessions is as the viewer has it now. */
     caughtUp() {
       void feedKeeper.keepUp(state.now().sessions, (id) => column.feedOf(id) !== undefined);
-      this.followLatest();
-    },
-    followLatest() {
-      const { latest } = state.now();
-      if (!follow.checked || latest === undefined || latest.id === current?.id) return;
-      followedTo = latest.id;
-      address.go(`#/${latest.id}`);
+      followLatest();
     },
     openFromHash() {
       const opened = openedAt(location.hash);
@@ -946,49 +795,6 @@ function createUpdateNotice() {
       if (ownBuild !== undefined && serverBuild !== null && serverBuild !== ownBuild) element.hidden = false;
     },
   };
-}
-
-/**
- * The session list keeps its width while hidden. The narrow-screen drawer is independent.
- * @param {HTMLElement} sidebar
- */
-function mountSidebarResizer(sidebar) {
-  /** @type {import('./view/resizer.js').PanelWidth} */
-  const width = { property: '--sidebar-width', storageKey: 'viewer.sidebarWidth' };
-  restoreWidth(layout, width);
-  const key = 'viewer.sidebarCollapsed';
-  layout.classList.toggle('sidebar-collapsed', readStorage(key) === 'yes');
-  const show = h('button', {
-    className: 'sidebar-restore',
-    title: 'Show session list',
-    attrs: { type: 'button', 'aria-label': 'Show session list', 'aria-controls': sidebar.id },
-  }, [icon('chevron')]);
-  const handle = createResizer({
-    layout,
-    width,
-    side: 'left',
-    min: 200,
-    max: () => Math.min(520, window.innerWidth * 0.45),
-    measure: () => sidebar.getBoundingClientRect().width,
-    label: 'Session list width',
-    className: 'sidebar-resizer',
-    collapse() {
-      const focused = document.activeElement === handle;
-      layout.classList.add('sidebar-collapsed');
-      writeStorage(key, 'yes');
-      if (focused) show.focus();
-    },
-  });
-  // Like dragging the divider, a click beside the conversation leaves the cursor in the draft.
-  show.addEventListener('mousedown', (event) => event.preventDefault());
-  show.addEventListener('click', () => {
-    const focused = document.activeElement === show;
-    layout.classList.remove('sidebar-collapsed');
-    writeStorage(key, 'no');
-    if (focused) handle.focus();
-  });
-  sidebar.append(handle);
-  sidebar.after(show);
 }
 
 /**
@@ -1107,18 +913,6 @@ function createOfflineNotice() {
     h('span', { text: 'Offline · reading saved copies' }),
   ]);
   document.body.append(element);
-  return element;
-}
-
-/**
- * @template {HTMLElement} T
- * @param {string} id
- * @param {new () => T} type
- * @returns {T}
- */
-function byId(id, type) {
-  const element = document.getElementById(id);
-  if (!(element instanceof type)) throw new Error(`Element #${id} is missing in index.html`);
   return element;
 }
 

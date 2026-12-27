@@ -45,11 +45,7 @@ import { branchOf, changesOf, projectAt } from './viewer-files.js';
  */
 export function createHeads({ state, herdr, settings, computer, panel, history, toggleDrawer, go }, overlays) {
   /** Shown only on a narrow screen (style.css). @param {import('./drawers.js').Drawer} name @param {string} iconName @param {string} label */
-  const drawerButton = (name, iconName, label) => {
-    const button = onPress(iconButton('drawer-button', iconName, label), () => toggleDrawer(name));
-    button.dataset.drawer = name;
-    return button;
-  };
+  const drawerButton = (name, iconName, label) => onPress(iconButton('drawer-button', iconName, label), () => toggleDrawer(name));
 
   /**
    * The buttons over what is open, a session or a terminal. From the conversation outward: what the side panel shows of it, its

@@ -1,5 +1,5 @@
 // @ts-check
-// Shorthand for creating DOM elements.
+// Shorthand for the page's elements: those made, those found in it, and in what order they stand.
 
 /**
  * @typedef {{ className?: string, text?: string, title?: string, attrs?: Readonly<Record<string, string>> }} Props
@@ -30,6 +30,19 @@ export function h(tag, props = {}, children = []) {
  */
 export function link(target, className, children) {
   return target === undefined ? h('span', { className: `${className} empty` }, children) : h('a', { className, attrs: { href: target } }, children);
+}
+
+/**
+ * One of the elements the page comes with.
+ * @template {HTMLElement} T
+ * @param {string} id
+ * @param {new () => T} type
+ * @returns {T}
+ */
+export function byId(id, type) {
+  const element = document.getElementById(id);
+  if (!(element instanceof type)) throw new Error(`Element #${id} is missing in index.html`);
+  return element;
 }
 
 /** Whether the page is as narrow as a phone: what stands beside the feed on a wider one slides over it there (style.css). */

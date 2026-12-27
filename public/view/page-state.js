@@ -44,6 +44,7 @@ import { groupedSessions, latestSession, listedSessions, rowsToDraw } from '../m
  * @property {boolean} withSdk — whether the sessions a program drives are listed too
  * @property {boolean} closedOnly — whether only the sessions closed in herdr are
  * @property {boolean} byWorkspace — whether the sessions are listed under their workspaces
+ * @property {boolean} isFollowing — the page goes by itself to the session written to last
  * @property {number} rowsAtOnce — how many sessions are drawn at first, and as more are asked for each time
  * @property {number} rowsAtMost — how many are drawn now
  */
@@ -97,6 +98,7 @@ const nothingTold = {
   withSdk: false,
   closedOnly: false,
   byWorkspace: false,
+  isFollowing: false,
   rowsAtOnce: Number.POSITIVE_INFINITY,
   rowsAtMost: Number.POSITIVE_INFINITY,
   isHerdrThere: false,

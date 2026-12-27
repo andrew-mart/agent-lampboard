@@ -80,7 +80,7 @@ function headsOf(t) {
   }, createOverlays());
   const scroller = window.document.createElement('div');
   const over = {
-    'a session': () => heads.overSession(id, { feed: { scroller, agent: 'claude', view: { keepPlace: (change) => change() } }, openModels: async () => true, openers: [] }),
+    'a session': () => heads.overSession(id, { feed: { scroller, agent: 'claude', view: { keepPlace: (change) => change() } }, openModels: async () => true, openers: [Object.assign(window.document.createElement('button'), { title: 'Clear the terminal' })] }),
     'a terminal': () => heads.overTerminal('w2:p2'),
   };
   return {
@@ -166,6 +166,13 @@ for (const what of /** @type {const} */ (['a session', 'a terminal'])) {
     assert.ok(['/api/system', '/api/branch'].every((address) => asked.some((one) => one.startsWith(address))), asked.join());
   });
 }
+
+test('What is used rarely over a session stands in the view menu with its words: VS Code, then what the box of the session gives', (t) => {
+  const { names, element } = headsOf(t).head('a session');
+
+  assert.deepEqual(names('.head-rare button'), ["Open the session's folder in VS Code", 'Clear the terminal']);
+  assert.deepEqual([...element.querySelectorAll('.head-rare .head-tool-label')].map((words) => words.textContent), names('.head-rare button'));
+});
 
 test('The terminal of a plain shell has no lamp to keep lit', (t) => {
   const { state, head } = headsOf(t);
