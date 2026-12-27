@@ -5,7 +5,7 @@
 import { withoutPasteTags } from '../public/model/pasted.js';
 import { isSameDrawn, lettersDrawn, settleOn, startsDrawn, stepMs } from './agent-terminal.js';
 import { countedEntries, latestPrompt, writtenPrompt } from './branch.js';
-import { inputBox, pasteMark, rowsInView, shownInBox } from './claude-screen.js';
+import { holdsPaste, inputBox, rowsInView, shownInBox } from './claude-screen.js';
 import { byArrows, byDigits, cancelling, goingBack, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { boxHolds, enterCommand } from './prompt-box.js';
 
@@ -372,7 +372,7 @@ export function messagePutBackBy(screen, number) {
  */
 export async function isPutBack(terminal, prompt, action) {
   const looks = action === 'summarize-from' ? summaryLooks : undefined;
-  const holdsIt = (/** @type {string} */ screen) => boxHolds(terminal.box, screen, prompt) || pasteMark.test(terminal.box.textIn(screen) ?? '');
+  const holdsIt = (/** @type {string} */ screen) => boxHolds(terminal.box, screen, prompt) || holdsPaste(terminal.box.textIn(screen) ?? '');
   return (await settleOn(terminal, holdsIt, looks)) !== undefined;
 }
 

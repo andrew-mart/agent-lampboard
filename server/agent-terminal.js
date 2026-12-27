@@ -144,7 +144,7 @@ export async function settleWhileChanging(terminal, ready, watched, { still, mos
  * accent, two characters in the name of a file on a Mac, are the one letter they make: an agent may show them so.
  * @param {string} text
  */
-function squash(text) {
+export function squash(text) {
   return text.normalize('NFC').replace(/[\s│…]/g, '');
 }
 

@@ -295,6 +295,8 @@ for (const [agent, prompt, expected] of promptsIntoQuestions) {
 
 /** More lines than there is room for, on either of the screens that Claude Code draws on. */
 const tall = Array.from({ length: 30 }, (_, at) => `Water bed ${at + 1}`).join('\n');
+/** So many letters that of a prompt put back into its box Claude Code shows the first and the last alone. */
+const endless = Array.from({ length: 1000 }, (_, at) => `Water bed ${at + 1}.`).join(' ');
 const screensOfClaude = /** @type {const} */ ([['its box', { isOnOwnScreen: false }], ['the terminal', { isOnOwnScreen: true }]]);
 for (const [place, screen] of screensOfClaude) {
   test(`Claude Code: a draft taller than ${place} is in the way of a command as any other`, async () => {
@@ -979,6 +981,7 @@ const stoppedAtOnce = [
   ['taller than the terminal', { stopped: tall, isOnOwnScreen: true }],
   ['that was pasted', { stopped: tall, pasted: tall }],
   ['pasted in part', { stopped: `Water these:\n${tall}`, pasted: tall }],
+  ['too long to be shown whole', { stopped: endless }],
 ];
 for (const [what, start] of stoppedAtOnce) {
   test(`Claude Code: a prompt ${what} comes back whole from the terminal, stopped before its answer`, async () => {
@@ -1069,6 +1072,17 @@ test('Claude Code: a message that was pasted comes back out of the queue as what
   const told = await claudeIs('busy')(terminal).takeBackQueue(session, undefined, async () => ['Mind the frost', `Water these:\n${tall}`]);
 
   assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, text: `Mind the frost\n\nWater these:\n${tall}` }, left: '' });
+});
+
+// The last one alone is the page's, and the transcript does not have it yet
+test('Claude Code: messages too long to be shown whole come back out of the queue', async () => {
+  const [known, late] = [simulatedClaude({ queue: ['Mind the frost'] }), simulatedClaude()];
+  const composers = [known, late].map(claudeIs('busy'));
+  for (const composer of composers) await composer.send(session, endless);
+
+  const told = await Promise.all(composers.map((composer, at) => composer.takeBackQueue(session, undefined, async () => (at === 0 ? ['Mind the frost', endless] : []))));
+
+  assert.deepEqual({ told, left: [known.box(), late.box()] }, { told: [{ ok: true, text: `Mind the frost\n\n${endless}` }, { ok: true, text: endless }], left: ['', ''] });
 });
 
 const [stoppedAt, next] = [{ uuid: 'p1', text: 'Count the shop tests' }, { uuid: 'p2', text: 'Water the beans' }];

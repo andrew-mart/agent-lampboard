@@ -208,10 +208,11 @@ async function takeBackQueue(terminal, { sent, waiting }) {
   const styled = await settleOn({ ...terminal, read: terminal.styled }, (styled) => !holdsQueued(styled) && (shownInBox(plainScreen(styled)) ?? '') !== '');
   if (styled === undefined) return { ok: false, error: 'not-taken' };
   const back = plainScreen(styled);
-  // of a box that shows a part alone the transcript tells how many they are
-  const typed = inputBox(back) === undefined ? [] : lastOnesOf(sent);
+  const shown = inputBox(back);
+  // of a box that shows the end alone the transcript tells how many they are
+  const typed = shown === undefined ? [] : lastOnesOf(sent);
   const messages = textInBox(back, { typed, written: written.length === 0 ? undefined : written.join('\n\n') });
-  return messages !== undefined && (await emptyBox(terminal, messages)) ? { ok: true, text: messages } : { ok: false, error: 'box-not-cleared' };
+  return messages !== undefined && (await emptyBox(terminal, shown ?? messages)) ? { ok: true, text: messages } : { ok: false, error: 'box-not-cleared' };
 }
 
 /**

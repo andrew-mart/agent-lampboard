@@ -91,6 +91,12 @@ const marked = [
   ['a paste behind other words', 'Mind [Pasted text #1 +4 lines]', `Water\n${list}`, undefined],
   ['a paste before other words', '[Pasted text #1 +4 lines] now', `${list}\nlater`, undefined],
   ['a paste that is not written down yet', '[Pasted text #1 +4 lines]', undefined, undefined],
+  // of a very long text put back into it the box shows the beginning and the end
+  ['a mark for the middle', 'Water one [...Truncated text #1 +3 lines...] five and tell me', `Water\n${list}\nand tell me`, `Water\n${list}\nand tell me`],
+  // the terminal breaks a long word at its edge, and the mark with it
+  ['a mark broken at the edge', 'wwwwwwwwww[...Trunca ted text #1 +0 lines...]wwww wwwwww', 'w'.repeat(12_000), 'w'.repeat(12_000)],
+  ['words about a mark', 'What is [Pasted text #1 +4 lines]?', 'What is [Pasted text #1 +4 lines]?', 'What is [Pasted text #1 +4 lines]?'],
+  ['a mark for the middle, of another', 'Water one [...Truncated text #1 +3 lines...] five and tell me', `Rake\n${list}\nand tell me`, undefined],
 ];
 for (const [what, shown, written, whole] of marked) {
   test(`The text of a box that shows ${what} is told by the transcript`, () => {
@@ -99,6 +105,13 @@ for (const [what, shown, written, whole] of marked) {
     assert.equal(textInBox(screen, { typed: ['1\n2\n3\n4\n5\n6\n7\n8\n9\n10'], written }), whole);
   });
 }
+
+// Of messages that the page and the terminal had queued the page knows its own alone, and the first and the last of them may be those
+test('Of two texts that a box with a mark may show the one in the transcript counts', () => {
+  const screen = [rule, '❯ one [...Truncated text #1 +2 lines...] four', rule, footer].join('\n');
+
+  assert.equal(textInBox(screen, { typed: ['one\ntwo\n\nfour'], written: 'one\ntwo\nthree\nfour' }), 'one\ntwo\nthree\nfour');
+});
 
 // The view of the whole conversation is told by its last line, which opens with what Claude is at while it works; the same words
 // may stand in the conversation over the box

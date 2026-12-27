@@ -276,8 +276,10 @@ function markOf(text, number) {
   const more = breaks === 1 ? ' +1 line' : ` +${breaks} lines`;
   return `[Pasted text #${number}${breaks === 0 ? '' : more}]`;
 }
-/** That mark at the end of the box, or its last character: what a Backspace takes. */
-const lastInBox = /(?:\[Pasted text #\d+(?: \+\d+ lines?)?\]|[^])$/u;
+/** Of a text this long that is put back into its box it shows the beginning and the end alone, and a mark for the rest. */
+const shownWhole = { atMost: 10_000, atEachEnd: 500 };
+/** A mark at the end of the box, or its last character: what a Backspace takes. */
+const lastInBox = /(?:\[Pasted text #\d+(?: \+\d+ lines?)?\]|\[\.\.\.Truncated text #\d+ \+\d+ lines\.\.\.\]|[^])$/u;
 
 /** What the model reads in place of the mark. @param {string} text */
 const asPasted = (text) => `\n\n<pasted_content id="0cf2">\n${text}\n</pasted_content id="0cf2">\n`;
@@ -357,9 +359,18 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     const isLong = text.length > wordsAtMost.characters || (isPasted && text.split('\n').length > wordsAtMost.pastedLines);
     box += isLong ? marked(text) : text.replaceAll('\t', isPasted ? '    ' : '');
   };
+  /** The words back in the box, of many the first and the last. @param {string} words */
+  const shortened = (words) => {
+    if (words.length <= shownWhole.atMost) return words;
+    const [first, last] = [words.slice(0, shownWhole.atEachEnd), words.slice(-shownWhole.atEachEnd)];
+    const middle = words.slice(first.length, -last.length);
+    const mark = `[...Truncated text #${pastes.size + 1} +${middle.split('\n').length - 1} lines...]`;
+    pastes.set(mark, middle);
+    return `${first}${mark}${last}`;
+  };
   /** A prompt back in the box. @param {string} prompt */
   const putBack = (prompt) => {
-    box = prompt.slice(0, prompt.length - pasted.length);
+    box = shortened(prompt.slice(0, prompt.length - pasted.length));
     putInBox(pasted, { isPasted: true });
   };
   let queue = [...waiting];
@@ -430,7 +441,7 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
       else if (key === 'enter' && box !== '') queue.push(prompt());
       if (key === 'enter' || key === 'ctrl+s') box = '';
       if (key === 'ctrl+s') queue = [];
-      if (key === 'up' && box === '') [box, queue] = [queue.map((one) => one.replace(pastedPart, (_, pasted) => marked(pasted))).join('\n'), []];
+      if (key === 'up' && box === '') [box, queue] = [shortened(queue.map((one) => one.replace(pastedPart, (_, pasted) => marked(pasted))).join('\n')), []];
       if (key === 'backspace') box = box.replace(lastInBox, '');
       if (key !== 'esc') return;
       if (shortcuts || listsFiles) {
