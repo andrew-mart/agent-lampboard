@@ -6,9 +6,10 @@
 // come back to. An answer to what was asked before the latest one answered comes too late, and is dropped.
 //
 // A list may have a name, as the notes have that of their desk. Every answer names the list that the session has by then, and
-// is taken by that one, whichever was asked for: another desk may have been taken up meanwhile. What was changed in a list
-// stays with it, and goes on being told though no session has it any more. What sessions have in common is one list here,
-// whichever of them it is shown and changed beside.
+// is taken by that one, whichever was asked for: another desk may have been taken up meanwhile. One that cannot be read is
+// named all the same, and what was changed is made then. What was changed in a list stays with it, and goes on being told
+// though no session has it any more. Given another name, as a desk is that was moved, it is the same list. What sessions have
+// in common is one list here, whichever of them it is shown and changed beside.
 //
 // A change of a session that was left goes on being told, and one of those left last shows at once what it showed as it is
 // come back to. Of any other session left the page holds no list, unless somebody has it still: the side panel has the notes
@@ -36,16 +37,20 @@ export const unsavedEvent = 'viewer:unsaved';
  *   is: made within what shows it, they would hold all of that
  * @property {string} address — the viewer tells it there, and is told its changes
  * @property {string} session
- * @property {(answer: unknown) => boolean} [isKept] - whether an answer is what the viewer keeps there, and not of something
- *   that answers in its place: a list unless given
+ * @property {(answer: unknown) => boolean} [isKept] - whether an answer is what the viewer keeps there, all of it, and not of
+ *   something that answers in its place: a list unless given
  * @property {(answer: unknown) => string | undefined} [nameIn] - the name of the list that the session has, by an answer: one
- *   that the viewer cannot read is named too. None: the session's own has no name, as no list has where this is not given
+ *   that the viewer cannot read is named too, and is asked for again soon. None: the session's own has no name, as no list has
+ *   where this is not given
+ * @property {(answer: unknown) => readonly string[]} [namesBefore] - the names that the list of an answer had before: it is the one
+ *   that the page has by one of them, with all that was changed in it and whoever has it
  * @property {boolean} [isInCommon] - whether the sessions that have a list of one name have the same one: what each has by
  *   a name is its own unless told
  * @property {(change: Change) => boolean} [goesAlong] - whether such a change is of the session itself, and so of whichever list
  *   it has by the time the viewer hears of it: none is of a list in common. Any other stays with the list that it was made in
- * @property {(answer: unknown) => Value} parse — what the viewer answered, read; undefined, nothing answered yet: as when
- *   nothing is kept
+ * @property {(answer: unknown, before?: Value) => Value} parse — what the viewer answered, read; undefined, nothing answered yet:
+ *   as when nothing is kept. before: what it told before, which stays of what it does not tell now, and is given back itself
+ *   where it tells nothing
  * @property {(value: Value, change: Change) => Value} [apply] - a change made on what shows, and nothing changed where it is
  *   made already: what the viewer told may have it. Without it a change shows once the viewer has made it, and one not
  *   answered is told once more and then given up: its reader has seen nothing come of it, and may have gone on
@@ -73,14 +78,17 @@ export const unsavedEvent = 'viewer:unsaved';
  * @property {() => string | undefined} name — that of the list the session has, as the viewer told it last
  * @property {() => Value} now — as it shows
  * @property {(change: Change, how?: { name?: string | undefined, id?: string }) => Promise<ChangeOutcome>} change — made on what
- *   shows, and told to the viewer; how it went, once the viewer has answered. name: that of the list to change, if it is not the
- *   session's any more; id: the one it was told under before, by a page that is gone
+ *   shows, and told to the viewer; how it went, once the viewer has answered. name: one that the list to change has or had, if it is
+ *   not the session's any more; id: the one it was told under before, by a page that is gone
  * @property {(name?: string) => Promise<boolean>} flush — what waits told at once: whether the viewer has all of it, or
  *   something waits on. What is to come after the changes made here waits for this. name: as for change
- * @property {(name?: string) => void} reload — read anew: it was changed in some other way. An answer to what was asked for or
- *   told before is not shown. name: that of the list which the session has from now on, whatever an earlier answer says
+ * @property {(name?: string, before?: readonly string[]) => void} reload — read anew: it was changed in some other way. An answer
+ *   to what was asked for or told before is not shown. name: that of the list which the session has from now on, whatever an
+ *   earlier answer says; before: the names that it had before
  * @property {(listener: (value: Value) => void) => () => void} onChange — the listener called with it soon, if it shows
  *   already, and each time it shows anew, until the function given back is called
+ * @property {(listener: (name: string | undefined) => void) => void} onName — the listener called with the name of the list that
+ *   the session has, each time the viewer names it, until the store is let go of
  * @property {(listener: () => void) => void} hearForGood — the listener called each time it shows anew from now on, whether
  *   the store is let go of or not: it is held for good, and what it was made within
  * @property {() => void} dispose — it is shown here no more; what was changed is told to the viewer still
@@ -92,7 +100,7 @@ export const unsavedEvent = 'viewer:unsaved';
  * @type {Map<string, WeakRef<object>>}
  */
 const allHolders = new Map();
-/** The lists, by the address and whose each is, and its name. @type {Map<string, WeakRef<object>>} */
+/** The lists, by the address and whose each is, and the names that it has and had. @type {Map<string, WeakRef<object>>} */
 const allLists = new Map();
 /** What was let go of last, the latest at the end: held for whoever comes back to it, the viewer out of reach too. */
 /** @type {Set<object>} */
@@ -114,20 +122,6 @@ function holdAwhile(holder) {
 }
 
 /**
- * What is held by its key, or made if nobody holds it.
- * @param {Map<string, WeakRef<object>>} all
- * @param {string} key
- * @param {() => object} make
- */
-function heldBy(all, key, make) {
-  const known = all.get(key)?.deref();
-  if (known !== undefined) return known;
-  const made = make();
-  all.set(key, new WeakRef(made));
-  return made;
-}
-
-/**
  * Has these hear the window, or no more: it holds whoever hears it. Whoever hears it already does so once.
  * @param {boolean} isToHear
  * @param {Readonly<Record<string, (event: Event) => void>>} listeners — by what they hear of
@@ -145,7 +139,9 @@ function hearWindow(isToHear, listeners) {
 export function createViewerStore(kept) {
   const key = `${kept.address} ${kept.session}`;
   // of one kind with this: what the viewer keeps at an address is changed by one module alone
-  const holder = /** @type {Holder<Value, Change>} */ (heldBy(allHolders, key, () => createHolder(key, kept)));
+  const known = /** @type {Holder<Value, Change> | undefined} */ (allHolders.get(key)?.deref());
+  const holder = known ?? createHolder(key, kept);
+  allHolders.set(key, new WeakRef(holder));
   /** What ends here with the store. @type {Set<() => void>} */
   const stops = new Set([holder.follow()]);
   return {
@@ -163,6 +159,7 @@ export function createViewerStore(kept) {
       stops.add(stop);
       return stop;
     },
+    onName: (listener) => void stops.add(holder.onName(listener)),
     hearForGood: (listener) => void toldForGood.set(key, [...(toldForGood.get(key) ?? []), listener]),
     dispose() {
       for (const stop of stops) stop();
@@ -174,36 +171,70 @@ export function createViewerStore(kept) {
 /** @typedef {{ turn: number, answer: unknown }} Answered — what the viewer answered, and the turn of what it was asked or told */
 
 /**
+ * Why the viewer did not do as it was told (refusalIn). A list named is its word that it did, though it cannot read that one.
+ * @param {Pick<Kept<never, never>, 'isKept' | 'nameIn'>} kept
+ * @param {unknown} answer
+ */
+function refusalOf({ isKept = Array.isArray, nameIn }, answer) {
+  return refusalIn(answer, (told) => isKept(told) || nameIn?.(told) !== undefined);
+}
+
+/**
  * @template Value, Change
- * @typedef {Omit<ViewerStore<Value, Change>, 'hearForGood' | 'dispose'> & {
+ * @typedef {Omit<ViewerStore<Value, Change>, 'onName' | 'hearForGood' | 'dispose'> & {
+ *   onName: (listener: (name: string | undefined) => void) => () => void,
  *   follow: () => () => void,
  *   isFollowed: () => boolean,
  *   show: () => void,
  *   read: () => Promise<void>,
  *   tell: (one: Pick<Waiting<Value, Change>, 'change' | 'id'>, name: string | undefined) => Promise<Answered>,
  *   hear: (answered: Answered) => List<Value, Change> | undefined,
- * }} Holder — follow: it is shown from now on, and read for that, until the function given back is called; isFollowed: whether
- *   it is; show: its list shows anew; tell: a change of the list of that name told as this session's; hear: what the answer to
- *   that says, of the list that the session has by then. It tells the one that took the answer, if any did
+ * }} Holder — onName: as in ViewerStore, until the function given back is called; follow: it is shown from now on, and read for
+ *   that, until the function given back is called; isFollowed: whether it is; show: its list shows anew; tell: a change of the
+ *   list of that name told as this session's; hear: what the answer to that says, of the list that the session has by then. It
+ *   tells the one that took the answer, if any did
  */
 
 /**
- * A session as one that has a list: the one the viewer named last.
+ * A session as one that has a list: the one that the viewer told of last, or could not read. Until either is known of the list
+ * that it names, the session has the one before.
  * @template Value, Change
  * @param {string} key — the name of what is its own
  * @param {Kept<Value, Change>} kept
  * @returns {Holder<Value, Change>}
  */
 function createHolder(key, kept) {
-  const { address, session, isKept = Array.isArray, nameIn, isInCommon = false, body = (change) => ({ change }) } = kept;
+  const { address, session, isKept = Array.isArray, nameIn, namesBefore = () => [], isInCommon = false, body = (change) => ({ change }) } = kept;
   /** @param {string | undefined} name */
-  const listNamed = (name) => {
-    const of = name === undefined ? key : `${isInCommon ? address : key} ${name}`;
-    return /** @type {List<Value, Change>} */ (heldBy(allLists, of, () => createList(of, name, kept)));
+  const keyOf = (name) => (name === undefined ? key : `${isInCommon ? address : key} ${name}`);
+  /** The list that had a name last, and may have another by now. @param {string | undefined} name */
+  const listOnceBy = (name) => /** @type {List<Value, Change> | undefined} */ (allLists.get(keyOf(name))?.deref());
+  /** The list that the page has by a name. @param {string | undefined} name */
+  const listBy = (name) => {
+    const known = listOnceBy(name);
+    return known?.name === name ? known : undefined;
+  };
+  /**
+   * The list of a name: the one that the page has by it, or by a name that it had before, or else a new one.
+   * @param {string | undefined} name @param {readonly string[]} [before]
+   */
+  const listNamed = (name, before = []) => {
+    const known = listBy(name);
+    if (known !== undefined) return known;
+    const named = before.map(listBy).find((one) => one !== undefined) ?? createList(keyOf(name), name, kept);
+    named.name = name;
+    allLists.set(keyOf(name), new WeakRef(named));
+    return named;
   };
   let list = listNamed(undefined);
+  /** The session's own, unless one is named. @param {string | undefined} name */
+  const listToChange = (name) => (name === undefined ? list : (listOnceBy(name) ?? listNamed(name)));
+  /** The one that is shown: that before stands until it is known what is in this. @type {List<Value, Change> | undefined} */
+  let shown;
   /** @type {Set<(value: Value) => void>} */
   const listeners = new Set();
+  /** @type {Set<(name: string | undefined) => void>} */
+  const hearingName = new Set();
   /** Those that show it, for whom it is read. @type {Set<object>} */
   const followers = new Set();
 
@@ -217,6 +248,12 @@ function createHolder(key, kept) {
     return turns;
   };
 
+  /** What is in the list by now, for those who show it. */
+  const tellListeners = () => {
+    shown = list;
+    // as it is by then: one of them may change it
+    for (const listener of listeners) listener(list.now());
+  };
   /** The session has this list from now on. @param {List<Value, Change>} next */
   const goTo = (next) => {
     if (next === list) return;
@@ -250,12 +287,18 @@ function createHolder(key, kept) {
   const learn = ({ turn, answer }) => {
     const name = nameIn?.(answer);
     if (!isKept(answer) && name === undefined) return undefined;
-    const named = listNamed(name);
-    const isTaken = isKept(answer) && named.take({ turn, answer });
-    if (turn >= namedTurn) {
+    // one that comes too late to name the list tells what is in one all the same, if the page has that
+    const named = turn < namedTurn ? listBy(name) : listNamed(name, namesBefore(answer));
+    const isTaken = named?.take({ turn, answer }) === true;
+    if (named !== undefined && turn >= namedTurn) {
       namedTurn = turn;
-      goTo(named);
+      // the viewer failed at something, and only names it
+      const isUnknown = refusalOf(kept, answer) !== undefined;
+      if (!isUnknown || list.name === undefined) goTo(named);
+      // it cannot be read: nothing of the one before is to stand in its place
+      if (!isUnknown && shown !== undefined && shown !== list) tellListeners();
       if (isKept(answer) && turn === askedTurn) retry.stop();
+      for (const listener of hearingName) listener(name);
     }
     return isTaken ? named : undefined;
   };
@@ -264,11 +307,11 @@ function createHolder(key, kept) {
   const holder = {
     name: () => list.name,
     now: () => list.now(),
-    change: (change, { name, id } = {}) => (name === undefined ? list : listNamed(name)).change(change, holder, id),
-    flush: (name) => (name === undefined ? list : listNamed(name)).flush(),
-    reload(name) {
+    change: (change, { name, id } = {}) => listToChange(name).change(change, holder, id),
+    flush: (name) => listToChange(name).flush(),
+    reload(name, before) {
       namedTurn = takeTurn();
-      if (name !== undefined) goTo(listNamed(name));
+      if (name !== undefined) goTo(listNamed(name, before));
       list.takesFrom(namedTurn);
       void holder.read();
     },
@@ -276,6 +319,10 @@ function createHolder(key, kept) {
       listeners.add(listener);
       if (list.isTold()) queueMicrotask(() => listeners.has(listener) && listener(list.now()));
       return () => void listeners.delete(listener);
+    },
+    onName(listener) {
+      hearingName.add(listener);
+      return () => void hearingName.delete(listener);
     },
     follow() {
       const follower = {};
@@ -289,8 +336,7 @@ function createHolder(key, kept) {
     },
     isFollowed: () => followers.size > 0,
     show() {
-      // as it is by then: one of them may change it
-      for (const listener of listeners) listener(list.now());
+      tellListeners();
       for (const listener of toldForGood.get(key) ?? []) listener();
     },
     async read() {
@@ -307,9 +353,12 @@ function createHolder(key, kept) {
     hear(answered) {
       const before = list;
       const taking = learn(answered);
-      // it has another one by now, and is not told what is in that
-      if (list !== before && taking === undefined) goOn();
-      return taking;
+      if (taking !== undefined) return taking;
+      // there is another one by now, and it is not told what is in that
+      const name = nameIn?.(answered.answer);
+      if (list !== before) goOn();
+      else if (name !== undefined && name !== list.name && followers.size > 0) void holder.read();
+      return undefined;
     },
   };
   list.add(holder, []);
@@ -319,14 +368,14 @@ function createHolder(key, kept) {
 /**
  * @template Value, Change
  * @typedef {object} List
- * @property {string | undefined} name
+ * @property {string | undefined} name — the one that it has by now
  * @property {() => Value} now
  * @property {() => boolean} isTold — whether it shows what the viewer told, or what was changed here
  * @property {(change: Change, holder: Holder<Value, Change>, id?: string) => Promise<ChangeOutcome>} change — holder: the session it
  *   is told as; id: as in ViewerStore
  * @property {() => Promise<boolean>} flush
  * @property {(answered: Answered) => boolean} take — what the viewer answered takes the place of what it told before: whether
- *   it does, for it may come too late
+ *   it does, for it may come too late, or tell nothing of what is in the list
  * @property {(turn: number) => void} takesFrom — no answer to what was asked for or told before this turn takes that place
  * @property {() => void} look — what waits told at once
  * @property {(holder: Holder<Value, Change>) => boolean} tellsNextAs — whether the change on its way, or told next, is told as
@@ -368,12 +417,13 @@ function waitingOf(change, holder, id = newId()) {
 /**
  * A list as this page shows it: what the viewer told of it last, and what was changed here since.
  * @template Value, Change
- * @param {string} of — whose it is and its name, for the page to be told of what is not saved
+ * @param {string} of — whose it is and its first name, for the page to be told of what is not saved
  * @param {string | undefined} name
  * @param {Kept<Value, Change>} kept — of any session that has it
  * @returns {List<Value, Change>}
  */
-function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse, apply, join, refusals = {}, isSaidThere, elsewhere }) {
+function createList(of, name, kept) {
+  const { nameIn, goesAlong, parse, apply, join, refusals = {}, isSaidThere, elsewhere } = kept;
   const untold = parse(undefined);
   /** What the viewer told last, with what was changed here and made since. */
   let told = untold;
@@ -415,12 +465,12 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
    * @param {unknown} answer
    */
   const tellPage = (change, answer) => {
-    const error = refusalIn(answer, isKept);
+    const error = refusalOf(kept, answer);
     // one that does not show until it is made is its maker's to speak of
     if (apply !== undefined) unsaved.answered(error, { isSaidThere: isSaidThere?.(change) === true });
     if (error !== undefined) return;
-    const isLeft = nameIn?.(answer) !== name && !isFollowed();
-    const where = elsewhere?.(parse(answer), change, isLeft ? name : undefined);
+    const isLeft = nameIn?.(answer) !== list.name && !isFollowed();
+    const where = elsewhere?.(parse(answer), change, isLeft ? list.name : undefined);
     if (where !== undefined) unsaved.isElsewhere(where);
   };
   /** The browser asks its user before it closes the page. @param {Event} event */
@@ -434,8 +484,9 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
 
   /** The viewer's answer to a change. @param {Waiting<Value, Change>} one */
   const answerTo = async (one) => {
-    const answered = await one.holder.tell(one, name);
-    return apply === undefined && refusalIn(answered.answer, isKept) === 'no-answer' ? one.holder.tell(one, name) : answered;
+    const tell = () => one.holder.tell(one, list.name);
+    const answered = await tell();
+    return apply === undefined && refusalOf(kept, answered.answer) === 'no-answer' ? tell() : answered;
   };
   let isTelling = false;
   /** The first change that waits told, and those after it in their turn. */
@@ -445,7 +496,7 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
     isTelling = true;
     const answered = await answerTo(first);
     isTelling = false;
-    const isAnswered = apply === undefined || !isToCome(refusalIn(answered.answer, isKept));
+    const isAnswered = apply === undefined || !isToCome(refusalOf(kept, answered.answer));
     if (isAnswered && waiting[0] === first) return settle(first, answered);
     first.holder.hear(answered);
     // gone along with its session, it is told again where that has it now
@@ -465,7 +516,7 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
    * @param {Answered} answered
    */
   const settle = (first, answered) => {
-    const error = refusalIn(answered.answer, isKept);
+    const error = refusalOf(kept, answered.answer);
     // refused, it may be taken as it was before the latest change was joined to it
     const before = error === undefined ? undefined : first.before;
     waiting = before === undefined ? waiting.slice(1) : [before, ...waiting.slice(1)];
@@ -508,10 +559,11 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
       });
     },
     take({ turn, answer }) {
-      if (turn < toldTurn) return false;
+      const next = turn < toldTurn ? told : parse(answer, told);
+      if (next === told) return false;
       toldTurn = turn;
       made = made.filter((one) => one.turn >= turn);
-      told = withMade(parse(answer), made);
+      told = withMade(next, made);
       show();
       return true;
     },
@@ -530,7 +582,7 @@ function createList(of, name, { isKept = Array.isArray, nameIn, goesAlong, parse
     },
     remove(holder) {
       holders.delete(holder);
-      const along = waiting.filter(({ change }) => name === undefined || goesAlong?.(change) === true);
+      const along = waiting.filter(({ change }) => list.name === undefined || goesAlong?.(change) === true);
       if (along.length > 0) {
         waiting = waiting.filter((one) => !along.includes(one));
         tellAsking(false);

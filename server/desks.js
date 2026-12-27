@@ -18,7 +18,7 @@ import { changePins } from '../public/model/pins.js';
 import { deskFolder, deskPathIn, withNoteChange } from './desk-files.js';
 import { folderKey, withOlderKeysOf } from './folders.js';
 import { formats } from './formats.js';
-import { createStateFile, fileBehind } from './state-file.js';
+import { createStateFile, fileBehind, inTrouble } from './state-file.js';
 
 /**
  * @typedef {import('../public/model/notes.js').Note} Note
@@ -29,8 +29,10 @@ import { createStateFile, fileBehind } from './state-file.js';
  * @typedef {{ startedIn: string | undefined, workspace: string | undefined }} SessionPlace — the folder a session started
  *   in, and the herdr workspace it runs or ran in: none of each when it is not known
  * @typedef {import('../public/model/desks.js').DeskRef} DeskRef
- * @typedef {{ path: string | undefined } & Pick<Desk, 'notes' | 'pins' | 'history'>} DeskShown — what is on a session's desk;
- *   path: the desk's file, none where the session has no desk, and nothing on it
+ * @typedef {{ path: string | undefined, was?: readonly string[] }} DeskPlace — the desk's file, none where a session has no desk; was:
+ *   the files where it was before it was moved, by one of which a page may know it still
+ * @typedef {DeskPlace & Pick<Desk, 'notes' | 'pins' | 'history'>} DeskShown — what is on a session's desk, nothing where it has none
+ * @typedef {DeskPlace & { why: string }} DeskUnread — a session's desk whose file cannot be read, and why
  * @typedef {{ ok: true, path: string } | { ok: false, error: 'exists' | 'no-desk' }} DeskMove
  * @typedef {{ workspaces: Readonly<Record<string, string>>, folders: Readonly<Record<string, string>>, recent: readonly string[], moved: Readonly<Record<string, string>> }} Chosen
  *   — moved: where the desks are that were moved from the page, by the places where they were
@@ -150,27 +152,51 @@ export function createDesks({ registry, files, place }) {
     return path;
   };
 
-  /** @param {{ where: SessionPlace, named?: string | undefined }} of @returns {Promise<DeskShown>} */
-  const shownAt = async (of) => {
-    const shown = await atDesk(of, async ({ path }) => {
-      const desk = path === undefined ? undefined : await files.read(path);
-      return desk && { path, ...desk };
-    });
-    return shown ?? noDesk;
+  /**
+   * Where a desk was before it was moved, but for a file in which another desk is by now.
+   * @param {string} path
+   * @param {Chosen} chosen
+   * @returns {Promise<Pick<DeskPlace, 'was'>>}
+   */
+  const placesBefore = async (path, { moved }) => {
+    /** @type {string[]} */
+    const was = [];
+    for (const [from, to] of Object.entries(moved)) if (to === path && !(await isThere(from))) was.push(from);
+    return was.length === 0 ? {} : { was };
   };
+  /**
+   * What is on a desk, the one named or the session's own; nothing where there is none.
+   * @template {object} Read
+   * @param {{ where: SessionPlace, named?: string | undefined }} of
+   * @param {(path: string) => Promise<Read | undefined>} read — tells undefined when the desk is not there any more
+   */
+  const toldAt = async (of, read) => {
+    const told = await atDesk(of, async ({ path, chosen }) => {
+      const desk = path === undefined ? undefined : await read(path);
+      return path === undefined || desk === undefined ? undefined : { path, ...(await placesBefore(path, chosen)), ...desk };
+    });
+    return told ?? noDesk;
+  };
+  /**
+   * The session's own desk, or why that cannot be read: what was done at another one is done.
+   * @param {SessionPlace} where
+   * @returns {Promise<DeskShown | DeskUnread>}
+   */
+  const ownOf = (where) => toldAt({ where }, (path) => files.read(path).catch(inTrouble((why) => ({ why }))));
   /**
    * Changes a desk: the one named, else the session's own, or a new one.
    * @param {{ where: SessionPlace, named: string | undefined }} of
    * @param {(desk: Desk, found: Pick<Found, 'isInstead'>) => Desk} change
-   * @returns {Promise<DeskShown | undefined>} — the session's own desk then, whichever was changed; undefined where it has none
-   *   and no folder to make one in
+   * @returns {Promise<DeskShown | DeskUnread | undefined>} — the session's own desk then, whichever was changed; undefined where it
+   *   has none and no folder to make one in
    */
   const changeDesk = async ({ where, named }, change) => {
-    const changed = await atDesk({ where, named }, async ({ path, own, isInstead }) => {
+    const changed = await atDesk({ where, named }, async ({ path, own, isInstead, chosen }) => {
       const desk = path === undefined ? undefined : await files.change(path, (held) => change(held, { isInstead }));
-      return desk && { shown: path === own ? { path, ...desk } : undefined };
+      if (path === undefined || desk === undefined) return undefined;
+      return { shown: path === own ? { path, ...(await placesBefore(path, chosen)), ...desk } : undefined };
     });
-    if (changed !== undefined) return changed.shown ?? shownAt({ where });
+    if (changed !== undefined) return changed.shown ?? ownOf(where);
     return (await makeDesk(where)) === undefined ? undefined : changeDesk({ where, named }, change);
   };
 
@@ -200,7 +226,8 @@ export function createDesks({ registry, files, place }) {
         const paths = await distinct([at, forWorkspace, ...(await inFoldersOf(where)), ...chosen.recent].filter((path) => path !== undefined));
         const offered = (await Promise.all(paths.map(refOf))).filter((ref) => ref !== undefined);
         const current = offered.find((desk) => desk.path === at);
-        return at !== undefined && current === undefined ? undefined : { current, offered };
+        if (at === undefined) return { current: undefined, offered };
+        return current && { current, offered, ...(await placesBefore(at, chosen)) };
       });
       return state ?? { current: undefined, offered: [] };
     },
@@ -208,10 +235,19 @@ export function createDesks({ registry, files, place }) {
      * What is on a desk: the one that the page names, else the session's own.
      * @param {string} sessionId
      * @param {string} [named] - is the desk's file, as the page was told it
+     * @returns {Promise<DeskShown>}
      */
     async at(sessionId, named) {
       const where = await place(sessionId);
-      return where === undefined ? noDesk : shownAt({ where, named });
+      return where === undefined ? noDesk : toldAt({ where, named }, files.read);
+    },
+    /**
+     * What is on the session's own desk, or why it cannot be read.
+     * @param {string} sessionId
+     */
+    async own(sessionId) {
+      const where = await place(sessionId);
+      return where === undefined ? noDesk : ownOf(where);
     },
     /**
      * Changes the notes of a desk. Where the one that the change was made at is gone, it is made on the session's own: nobody's
@@ -219,8 +255,8 @@ export function createDesks({ registry, files, place }) {
      * @param {string} sessionId
      * @param {NoteChange} change
      * @param {string} [named] - is the file of the desk that the page showed as the change was made
-     * @returns {Promise<DeskShown | undefined>} — the session's own desk then; undefined where it has none and no folder to make
-     *   one in
+     * @returns {Promise<DeskShown | DeskUnread | undefined>} — the session's own desk then; undefined where it has none and no folder
+     *   to make one in
      */
     async changeNotes(sessionId, change, named) {
       const where = await place(sessionId);
@@ -232,7 +268,7 @@ export function createDesks({ registry, files, place }) {
      * @param {string} sessionId
      * @param {PinChange} change
      * @param {string} [named] - as for changeNotes
-     * @returns {Promise<DeskShown | undefined>} — as for changeNotes
+     * @returns {Promise<DeskShown | DeskUnread | undefined>} — as for changeNotes
      */
     async changePins(sessionId, change, named) {
       const where = await place(sessionId);

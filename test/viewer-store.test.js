@@ -894,7 +894,9 @@ const named = {
   /** @param {unknown} answer */
   nameIn: (answer) => (isRecord(answer) ? text(answer.of) : undefined),
   /** @param {unknown} answer */
-  parse: (answer) => words.parse(isRecord(answer) ? answer.words : undefined),
+  namesBefore: (answer) => (isRecord(answer) && Array.isArray(answer.was) ? answer.was : []),
+  /** @param {unknown} answer @param {readonly string[]} [before] */
+  parse: (answer, before = []) => (isRecord(answer) && Array.isArray(answer.words) ? words.parse(answer.words) : before),
   /** @param {readonly string[]} list @param {{ add: string }} change */
   apply: (list, { add }) => (list.includes(add) ? list : [...list, add]),
   /** @param {{ add: string }} change @param {string | undefined} of */
@@ -1169,6 +1171,41 @@ test('A list that is not told yet shows nothing in place of the one before, unti
   assert.deepEqual([untold, shown], [[[], [['A']]], [['A'], ['Z']]]);
 });
 
+test('What is in the list before stands until the one taken up is told, though the viewer fails meanwhile at what was changed before', async (t) => {
+  const { ben, openAt, reading, change, desk, another } = storesOfTwo(t);
+  const store = await openAt(ben, wordsOf(desk, 'A'));
+  /** @type {(readonly string[])[]} */
+  const shown = [];
+  store.onChange((list) => void shown.push(list));
+  await settled();
+  void store.change({ add: 'B' });
+  await change().fail();
+  store.reload(another);
+
+  t.mock.timers.tick(2000);
+  await change().answer(...failsAt(another));
+  const meanwhile = shown.at(-1);
+  await reading().answer(wordsOf(another, 'Z'));
+
+  assert.deepEqual([meanwhile, shown.at(-1)], [['A', 'B'], ['Z']]);
+});
+
+test('A session goes over to another list once it is known what is in that, or that it cannot be read: what is changed until then is in the one before', async (t) => {
+  const { ben, openAt, reading, change, desk, another } = storesOfTwo(t);
+  const store = await openAt(ben, wordsOf(desk, 'A'));
+  /** @type {(readonly string[])[]} */
+  const shown = [];
+  store.onChange((list) => void shown.push(list));
+  void store.change({ add: 'B' });
+
+  await change().answer(...failsAt(another));
+  void store.change({ add: 'C' });
+  const onItsWay = [store.name(), shown.at(-1)];
+  await reading().answer({ of: another });
+
+  assert.deepEqual([onItsWay, [store.name(), shown.at(-1)]], [[desk, ['A', 'B', 'C']], [another, []]]);
+});
+
 // A desk whose file is broken by a merge: the viewer can say which it is, and no more
 test('A list the viewer cannot read has what is changed meanwhile, and keeps it though its session has another one by the time it can', async (t) => {
   const { viewer, ben, open, reading, change, desk, another } = storesOfTwo(t);
@@ -1181,14 +1218,28 @@ test('A list the viewer cannot read has what is changed meanwhile, and keeps it 
 
   t.mock.timers.tick(2000);
   await change().answer(...failsAt(another));
-  const left = [store.name(), store.now()];
   await reading().answer(wordsOf(another, 'Z'));
+  const left = [store.name(), store.now()];
   t.mock.timers.tick(4000);
   const told = change();
   await told.answer(wordsOf(another, 'Z'));
 
-  assert.deepEqual([name, waiting, left], [desk, ['A'], [another, []]]);
+  assert.deepEqual([name, waiting, left], [desk, ['A'], [another, ['Z']]]);
   assert.deepEqual([told.body, store.now(), viewer.waiting()], [{ session: ben, of: desk, change: { add: 'A' } }, ['Z'], []]);
+});
+
+// Made at a desk that can be read, it is answered with the one that the session is at by then
+test('A change is made though the viewer only names the list that the session has by then, for it cannot read that', async (t) => {
+  const { viewer, ben, openAt, reading, change, desk, another } = storesOfTwo(t);
+  const store = await openAt(ben, wordsOf(desk, 'A'));
+  const making = store.change({ add: 'B' });
+  void store.change({ add: 'C' });
+
+  await change().answer({ of: another });
+  await change().answer({ of: another });
+  await reading().answer({ of: another });
+
+  assert.deepEqual([await making, store.name(), viewer.waiting()], [{ ok: true }, another, []]);
 });
 
 test('The list a session has by now is asked for until it is told, whatever fails at the one before', async (t) => {
@@ -1207,6 +1258,17 @@ test('The list a session has by now is asked for until it is told, whatever fail
   assert.deepEqual(viewer.waiting(), ['GET /api/words']);
 });
 
+test('What fails beside a session that nobody is shown has nothing read for it', async (t) => {
+  const { viewer, ben, openAt, change, desk, another } = storesOfTwo(t);
+  const store = await openAt(ben, wordsOf(desk, 'A'));
+  void store.change({ add: 'B' });
+  store.dispose();
+
+  await change().answer(...failsAt(another));
+
+  assert.deepEqual(viewer.waiting(), []);
+});
+
 test('A list the viewer cannot read is read again soon', async (t) => {
   const { viewer, ben, open, reading, desk } = storesOfTwo(t);
   const store = open(ben);
@@ -1217,6 +1279,74 @@ test('A list the viewer cannot read is read again soon', async (t) => {
   await reading().answer(wordsOf(desk, 'A'));
 
   assert.deepEqual([atOnce, store.now()], [[], ['A']]);
+});
+
+// A desk was moved to another folder, on another device
+test('A list that has another name by now is the same one: what waits in it stays in sight beside each session that has it, and is told by the new name', async (t) => {
+  const { viewer, ann, ben, openAt, change, desk, another } = storesOfTwo(t);
+  const [first, second] = [await openAt(ann, wordsOf(desk, 'A')), await openAt(ben, wordsOf(desk, 'A'))];
+  for (const add of ['B', 'C']) void second.change({ add });
+  /** @type {(readonly string[])[]} */
+  const shown = [];
+  for (const store of [first, second]) store.hearForGood(() => void shown.push(store.now()));
+  const hasAll = second.flush();
+
+  await change().answer({ ...wordsOf(another, 'A', 'B'), was: ['the first one', desk] });
+  const names = [first, second].map((store) => store.name());
+  const next = change();
+  await next.answer({ ...wordsOf(another, 'A', 'B', 'C'), was: [desk] });
+
+  assert.deepEqual([names, next.body], [[another, another], { session: ben, of: another, change: { add: 'C' } }]);
+  assert.deepEqual([shown.filter((list) => list.join() !== 'A,B,C'), first.now(), second.now()], [[], ['A', 'B', 'C'], ['A', 'B', 'C']]);
+  assert.deepEqual([await hasAll, viewer.waiting()], [true, []]);
+});
+
+// The window was come back to just before the desk was moved here, over a slow line
+test('An answer that comes too late to name the list of a session leaves what waits in that in sight as the next one names it', async (t) => {
+  const { ben, openAt, change, reading, desk, another } = storesOfTwo(t);
+  const store = await openAt(ben, wordsOf(desk, 'A'));
+  comeBackToTheWindow();
+  const askedBefore = reading();
+  void store.change({ add: 'B' });
+  await change().fail();
+  store.reload();
+
+  await askedBefore.answer({ ...wordsOf(another, 'A'), was: [desk] });
+  const late = store.name();
+  await reading().answer({ ...wordsOf(another, 'A'), was: [desk] });
+
+  assert.deepEqual([late, store.name(), store.now()], [desk, another, ['A', 'B']]);
+});
+
+// The last words of a note that was removed, or a step of the history undone, are told by what the page knew of its desk
+test('A list is changed by a name that it had before too, but no longer once another one has that', async (t) => {
+  const { ann, ben, openAt, change, reading, desk, another } = storesOfTwo(t);
+  const store = await openAt(ben, wordsOf(desk, 'A'));
+  comeBackToTheWindow();
+  await reading().answer({ ...wordsOf(another, 'A'), was: [desk] });
+
+  void store.change({ add: 'B' }, { name: desk });
+  const renamed = [store.now(), change().body.of];
+  const beside = await openAt(ann, wordsOf(desk, 'Z'));
+  void store.change({ add: 'Y' }, { name: desk });
+
+  assert.deepEqual([renamed, store.now(), beside.now()], [[['A', 'B'], another], ['A', 'B'], ['Z', 'Y']]);
+});
+
+test('A list goes on under its new name though the viewer fails at what is changed in it, or cannot read it', async (t) => {
+  const { ben, openAt, change, reading, desk, another } = storesOfTwo(t);
+  const store = await openAt(ben, wordsOf(desk, 'A'));
+  void store.change({ add: 'B' });
+  const [failure, status] = failsAt(another);
+
+  await change().answer({ ...failure, was: [desk] }, status);
+  const failed = [store.name(), store.now()];
+  t.mock.timers.tick(2000);
+  await change().answer(wordsOf(another, 'A', 'B'));
+  comeBackToTheWindow();
+  await reading().answer({ of: 'the third one', was: [desk, another] });
+
+  assert.deepEqual([failed, [store.name(), store.now()]], [[another, ['A', 'B']], ['the third one', ['A', 'B']]]);
 });
 
 // The last words typed in a note come once it is gone with its desk
@@ -1270,6 +1400,21 @@ test('The page is told which list has what was changed if its session has anothe
   await viewer.next('POST /api/words').answer(wordsOf(desk));
 
   assert.deepEqual(told, [{ of: `/api/words ${desk}`, state: 'elsewhere', where: `B is in ${desk}.` }]);
+});
+
+test('The page is told of a list that its session has left by the name it has by now, and not that it was left where it has another name', async (t) => {
+  const { viewer, ben, desk, another } = storesOfTwo(t);
+  const store = createViewerStore({ ...named, elsewhere: (_told, { add }, left) => left && `${add} is in ${left}.`, session: ben });
+  await viewer.next('GET /api/words').answer(wordsOf(desk));
+  store.dispose();
+  const told = toldUnsaved();
+
+  void store.change({ add: 'A' });
+  await viewer.next('POST /api/words').answer({ ...wordsOf(another, 'A'), was: [desk] });
+  void store.change({ add: 'B' });
+  await viewer.next('POST /api/words').answer(wordsOf('the third one'));
+
+  assert.deepEqual(told.map((one) => isRecord(one) && one.where), [`B is in ${another}.`]);
 });
 
 test('The browser is to ask before the page is closed as long as something waits in a list that no session has any more', async (t) => {

@@ -72,6 +72,16 @@ test('parseSessionPins_And_parsePinChange_Should_ReadOnlyWellFormed', () => {
   );
 });
 
+// The desk's file is broken, or that of the pins of the sessions alone
+test('What the viewer does not tell of the pins stays as it was told before', () => {
+  const before = { home: '/home/ann', folder: [spec], session: [design] };
+
+  const [withoutDesk, withoutOwn, nothing] = [{ session: [] }, { folder: [] }, { why: 'Neither can be read' }].map((reply) => parseSessionPins(reply, before));
+
+  assert.deepEqual([withoutDesk, withoutOwn], [{ ...before, session: [] }, { ...before, folder: [] }]);
+  assert.equal(nothing, before, 'by which it is known that nothing was told');
+});
+
 // A pin moved goes before the pin named — however either path is written — or, none named or one not in the list, to
 // its end; a pin not in the list moves nothing. The change goes to the server and back as it is
 test('changePins_Should_MovePinBeforeAnother_OrToTheEnd', () => {

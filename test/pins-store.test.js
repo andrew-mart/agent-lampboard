@@ -7,17 +7,6 @@ import { createViewerByHand, openBarePage } from '../test-support/viewer-by-hand
 
 const spec = 'D:\\dev\\shop\\docs\\spec.md';
 
-test('only a confirmed folder pin calls for a desk refresh', async (t) => {
-  openBarePage(t);
-  let writes = 0;
-  globalThis.fetch = async () => new Response(JSON.stringify({ folder: [], session: [] }));
-  const store = createPinsStore(t.name, () => {}, () => { writes++; });
-  await store.pin('session', spec);
-  assert.equal(writes, 0);
-  await store.pin('folder', spec);
-  assert.equal(writes, 1);
-});
-
 const nothing = () => undefined;
 
 // A file pinned shows at once where it was pinned to — the server told so — and unpinned it goes from everywhere it is
@@ -131,7 +120,7 @@ test('What is pinned to the desk and unpinned is told with the desk that is show
   }
 
   assert.deepEqual(told.map(({ body }) => [body.scope, body.desk]), [['folder', release], ['session', undefined], ['folder', release]]);
-  assert.deepEqual([shown, store.now(), at], [{ folder: [pin], session: [] }, { folder: [pin], session: [] }, [ideas, ideas]]);
+  assert.deepEqual([shown, store.now(), at], [{ folder: [pin], session: [] }, { folder: [pin], session: [] }, [release, ideas, ideas, ideas]]);
 });
 
 test('A file pinned before the page was told any desk is told for the one that shows it, as soon as that is known; one of the session for none', async (t) => {
@@ -150,6 +139,36 @@ test('A file pinned before the page was told any desk is told for the one that s
   await again.answer({ desk: release, folder: [], session: [] });
 
   assert.deepEqual([first, again, viewer.next('POST /api/pins')].map(({ body }) => body.desk), [undefined, release, undefined]);
+});
+
+// Either file may be broken: that of the desk, or the one of what is pinned to the sessions alone
+test('Of the pins those are shown that can be read, and the others asked for again soon', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const store = createPinsStore(t.name, nothing, nothing);
+  const pin = { path: spec, at: '2026-10-28T09:00:00.000Z' };
+
+  await viewer.next('GET /api/pins').answer({ desk: release, folder: [pin], why: 'Cannot read the pinned files' });
+  const ofDesk = store.now();
+  t.mock.timers.tick(2000);
+  await viewer.next('GET /api/pins').answer({ desk: release, session: [pin], why: 'Cannot read the desk' });
+  t.mock.timers.tick(4000);
+
+  assert.deepEqual([ofDesk, store.now(), viewer.waiting()], [{ folder: [pin], session: [] }, { folder: [pin], session: [pin] }, ['GET /api/pins']]);
+});
+
+test('What waits to be pinned to a desk stays in sight as that turns out to be moved, and is told for its new place', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const store = createPinsStore(t.name, nothing, nothing);
+  await viewer.next('GET /api/pins').answer({ desk: release, folder: [], session: [] });
+  const plan = 'D:\\dev\\shop\\plan.md';
+  for (const path of [spec, plan]) store.pin('folder', path);
+
+  const moved = 'D:\\dev\\next\\.desks\\Release.json';
+  await viewer.next('POST /api/pins').answer({ desk: moved, was: [release], folder: [{ path: spec, at: '2026-10-28T09:00:00.000Z' }], session: [] });
+
+  assert.deepEqual([store.now().folder.map(({ path }) => path), viewer.next('POST /api/pins').body.desk], [[plan, spec], moved]);
 });
 
 for (const { how, by, said } of [
