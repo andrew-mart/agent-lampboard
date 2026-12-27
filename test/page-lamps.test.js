@@ -81,6 +81,17 @@ test('An answer seen on another device puts its lamp out here, until the next on
   assert.deepEqual([seen, page.lamp(checkout)], ['idle', 'ready']);
 });
 
+test('An answer seen on another device puts the lamp of its tab out in the row of the tabs too', async (t) => {
+  const tabs = { tests: { session: checkout, status: /** @type {const} */ ('done') }, icons: { session: icons } };
+  const page = await openPage(t, { sessions: [checkout, icons], herdr: { shop: tabs } }, { at: `#/${icons.id}` });
+  const lit = () => page.texts('.herdr-chip:has([data-status="ready"])').length;
+  const before = lit();
+
+  await page.viewer.isSeenElsewhere('tests');
+
+  assert.deepEqual([before, lit()], [1, 0]);
+});
+
 test('An answer that came out of sight and was seen on another device lights no lamp as the page is come back to', async (t) => {
   const working = { shop: { tests: { session: checkout, status: /** @type {const} */ ('working') } } };
   const page = await openPage(t, { sessions: [checkout], herdr: working }, { kept: { localStorage: { 'viewer.sound': 'off' } } });
@@ -104,6 +115,8 @@ test('An agent kept lit by Ctrl+Q stays lit though its answer is seen, on every 
   const kept = page.lamp(checkout);
   await page.reload();
   const reloaded = page.lamp(checkout);
+  // what the page itself brought about is told by then: the next news is of this mark alone
+  await page.passes(1000);
   await page.viewer.isLetGoElsewhere('tests');
 
   assert.deepEqual([seen, kept, reloaded, page.lamp(checkout)], ['idle', 'kept', 'kept', 'idle']);

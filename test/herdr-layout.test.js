@@ -93,6 +93,16 @@ test('placeOf_Should_FindWorkspaceTabAndPaneOfOpenSessionOrPane', () => {
   assert.deepEqual(places, ['trip_plans / hotels / Packing list draft', 'notebook / 1 / Checklist', undefined]);
 });
 
+test('In a split tab the place of a session, or of a terminal, is its own pane, not the one beside it', () => {
+  const [tab] = notebook.tabs;
+  const [pane] = tab?.panes ?? [];
+  assert.ok(tab && pane);
+  const beside = { ...pane, id: 'w3:p2', session: 'beside' };
+  const split = { herdr: true, workspaces: [{ ...notebook, tabs: [{ ...tab, panes: [pane, beside] }] }] };
+
+  assert.deepEqual([placeOf(split, { kind: 'session', id: 'beside' })?.pane, placeOf(split, { kind: 'pane', id: 'w3:p2' })?.pane], [beside, beside]);
+});
+
 // A workspace whose name matches keeps all its tabs; otherwise only the tabs whose name or terminal title match
 test('searchLayout_Should_KeepMatchingWorkspacesAndTabs_IgnoringCase', () => {
   const found = (/** @type {string} */ text) => searchLayout(layout.workspaces, text).map((workspace) => `${workspace.label}: ${workspace.tabs.map((tab) => tab.label).join(', ')}`);

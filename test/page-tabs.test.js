@@ -92,12 +92,13 @@ test('What herdr tells of the session or the terminal open comes as soon as herd
   await page.press('server', { in: '.herdr-tab-bar' });
   page.viewer.hold('GET /api/herdr');
   await page.reload();
-  const terminal = [page.title()];
+  // its name, and how many rows it has: as many as herdr has it, once that is known
+  const terminal = () => [page.title(), page.texts('.xterm-rows > div').length];
+  const unnamed = terminal();
   await page.viewer.release('GET /api/herdr');
-  terminal.push(page.title());
 
   assert.deepEqual([unheard, heard], [[[], 0], [['api'], 1]]);
-  assert.deepEqual(terminal, ['w1:p2', 'shop · server']);
+  assert.deepEqual([unnamed, terminal()], [['w1:p2', 40], ['shop · server', 30]]);
 });
 
 test('A tab named from the bar gives its new name to the terminal open in it', async (t) => {
@@ -250,6 +251,22 @@ test('A terminal an agent was quit to offers to go on with its conversation as s
   assert.deepEqual([untold, offers()], [['shop · tests', []], ['Continue']]);
 });
 
+test('A terminal an agent was quit to offers to go on with its conversation once herdr tells that it is gone, the history having told it', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  // done, and herdr tells the agent in its tab for some seconds yet
+  page.viewer.answers('POST /api/herdr/exitSession', { ok: true });
+  await page.press('Show session details');
+  await page.press('Exit to the terminal');
+  await page.press('Press again to exit');
+  page.viewer.hold('GET /api/herdr');
+  await page.viewer.tab('tests', { session: undefined, agent: undefined, status: 'unknown' });
+  const untold = page.texts('.continue-tab');
+
+  await page.viewer.release('GET /api/herdr');
+
+  assert.deepEqual([untold, page.texts('.continue-tab')], [[], ['Continue']]);
+});
+
 test('An agent quit from the page, which herdr tells only later, has its feed again as its conversation goes on', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   // done, and herdr tells the agent in its tab for some seconds yet
@@ -374,14 +391,17 @@ for (const { where, known, times } of [
   });
 }
 
-test('Ctrl+Tab goes back to the tab opened before', async (t) => {
+test('Ctrl+Tab goes back to the tab opened before, though the page was loaded anew since', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.open(icons);
-  const second = page.title();
+  const titles = [page.title()];
 
   await page.key('Ctrl+Tab');
+  titles.push(page.title());
+  await page.reload();
+  await page.key('Ctrl+Tab');
 
-  assert.deepEqual([second, page.title()], [icons.title, checkout.title]);
+  assert.deepEqual([...titles, page.title()], [icons.title, checkout.title, icons.title]);
 });
 
 test('An agent quit from the page leaves its tab at the shell, and the page goes on to it', async (t) => {

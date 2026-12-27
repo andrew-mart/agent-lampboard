@@ -220,6 +220,40 @@ test('With herdr the list of every session goes by its workspaces too, and eithe
   assert.deepEqual(page.texts('#session-options label'), ['Follow the active session', 'Show SDK sessions', 'Group by herdr workspace', 'Closed in herdr']);
 });
 
+test("In a browser that shows the list of every session the way to herdr's own is offered where herdr is, and there is what herdr has", async (t) => {
+  const kept = { localStorage: { 'viewer.sidebar': 'sessions' } };
+  const toHerdr = "herdr's workspaces and their tabs, as herdr shows them";
+  const without = await openPage(t, { sessions: [checkout] }, { kept });
+  const offered = [without.texts(`[title="${toHerdr}"]`).length];
+  const page = await openPage(t, { sessions: [checkout], herdr }, { kept });
+  offered.push(page.texts(`[title="${toHerdr}"]`).length);
+  await page.press('Options of the list');
+  const options = page.texts('#session-options label');
+  const before = page.texts('.herdr-workspace').length;
+
+  await page.press(toHerdr);
+
+  assert.deepEqual([offered, before, page.texts('.herdr-workspace').length > 0], [[0, 1], 0, true]);
+  assert.deepEqual(options, ['Follow the active session', 'Show SDK sessions', 'Group by herdr workspace', 'Closed in herdr']);
+});
+
+for (const option of ['Show SDK sessions', 'Group by herdr workspace', 'Closed in herdr']) {
+  test(`The option of the list "${option}" holds as the page is loaded anew`, async (t) => {
+    const driven = session({ title: 'Nightly triage', cwd: '/home/ann/shop', minutesAgo: 1, kind: 'sdk' });
+    const page = await openPage(t, { sessions: [checkout, icons, driven], herdr: { shop: { tests: { session: checkout } } } }, { kept: { localStorage: { 'viewer.sidebar': 'sessions' } } });
+    const listed = () => page.texts('#session-list .session-title, #session-list .session-group').join();
+    const before = listed();
+    await page.press('Options of the list');
+    await page.press(option);
+    const chosen = listed();
+
+    await page.reload();
+
+    assert.notEqual(chosen, before);
+    assert.equal(listed(), chosen);
+  });
+}
+
 test('The list of every session goes by workspaces, or holds the closed ones alone, as asked', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons], herdr });
   await page.viewer.tab('icons', quit);

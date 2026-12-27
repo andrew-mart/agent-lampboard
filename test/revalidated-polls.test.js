@@ -49,7 +49,7 @@ test('A reply whose tag was dropped on the way, sent whole each time, gives the 
 
 test('A poll with no answer gives nothing, and goes on from the reply it had', async () => {
   const page = '<!doctype html><title>Log in</title>';
-  const askedWith = viewerGiving([tagged('one', 'W/"a"'), new Error('out of reach'), new Response(page), new Response(page, { status: 502 }), unchanged()]);
+  const askedWith = viewerGiving([tagged('one', 'W/"a"'), new Error('out of reach'), new Response(page), Response.json({ error: 'bad gateway' }, { status: 502 }), unchanged()]);
   const poll = revalidatedPoll('/api/herdr', read);
 
   const got = [await poll(), await poll(), await poll(), await poll(), await poll()];

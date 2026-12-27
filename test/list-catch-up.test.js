@@ -130,6 +130,15 @@ test('A session gone is told by the count alone: the whole list is asked for at 
   assert.deepEqual(shown(), ['docs']);
 });
 
+test('A whole list of which one session cannot be read is not asked for again at once: it would be so without end', async (t) => {
+  const { list, answers, waiting } = listOf(t);
+
+  void list.look();
+  await answers({ version: 5, total: 2, sessions: [api, { id: 'docs' }] });
+
+  assert.deepEqual(waiting(), []);
+});
+
 test('What a notice names is asked for with what changed, and not with the whole list, which it says nothing of', async (t) => {
   const { list, answers } = listOf(t);
 

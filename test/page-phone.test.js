@@ -113,6 +113,20 @@ test('On a phone a drawer goes back by a swipe toward its side, and the side pan
   assert.deepEqual([opened, page.texts('.panel-name')], [['History'], []]);
 });
 
+test('On a phone with the lists narrowed to a folder neither the tabs opened lately nor a swipe bring one from outside it', async (t) => {
+  const elsewhere = { ...icons, cwd: '/home/ann/site' };
+  const tabs = { tests: { session: checkout }, icons: { session: elsewhere } };
+  const page = await openPage(t, { sessions: [checkout, elsewhere], herdr: { shop: tabs } }, { at: `#/${elsewhere.id}`, device: 'phone', kept: { localStorage: { 'viewer.folderFilter': '/home/ann/shop' } } });
+  await page.open(checkout);
+
+  await page.press('Recent tabs');
+  const recent = page.texts('.tab-switcher-item .herdr-tab-title');
+  await page.press(checkout.title, { in: '.tab-switcher-list' });
+  await page.swipe('left');
+
+  assert.deepEqual([recent, page.title()], [[checkout.title], checkout.title]);
+});
+
 test('On a phone the tabs opened lately slide up from the grip under the box, and the one chosen opens', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
   await page.open(icons);

@@ -14,6 +14,16 @@ const closeTab = 'Close its tab: what runs in it stops';
 /** The workspaces in the sidebar, those of a group under its name. @param {Awaited<ReturnType<typeof openPage>>} page */
 const workspaces = (page) => page.texts('.herdr-group-label, .herdr-workspace .herdr-name');
 
+test('What is open is marked in the sidebar, and the workspace it is in', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  const marked = () => page.texts('.herdr-workspace.selected .herdr-name, .herdr-tab.selected .herdr-tab-title');
+  const before = marked();
+
+  await page.open(icons);
+
+  assert.deepEqual([before, marked()], [['shop', checkout.title], ['site', icons.title]]);
+});
+
 test('A workspace is named from its row in the sidebar', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
 

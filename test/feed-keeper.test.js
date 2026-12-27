@@ -15,8 +15,8 @@ const entry = (uuid) => ({ type: 'assistant', uuid, timestamp: at, message: { ro
  * @param {string} token @param {readonly unknown[]} held @param {number} [earlier] - how many came before them
  */
 const cursor = (token, held, earlier = 0) => ({ token, shown: earlier + held.length, check: tailCheck(held.slice(-16)) });
-/** @param {readonly unknown[]} entries @param {string} [token] @returns {SavedFeed} */
-const copyOf = (entries, token) => ({ entries: [...entries], earlier: 0, token, lastActivity: Date.parse(at), savedAt: 1 });
+/** @param {readonly unknown[]} entries @param {string} [token] @param {number} [earlier] - how many came before them @returns {SavedFeed} */
+const copyOf = (entries, token, earlier = 0) => ({ entries: [...entries], earlier, token, lastActivity: Date.parse(at), savedAt: 1 });
 /** A session written to after the copies here were. @param {string} id @returns {import('../public/view/feed-keeper.js').Listed} */
 const listed = (id) => ({ id, kind: 'interactive', activeAt: Date.parse(at) + minute });
 /** What the page has a turn of the event loop for. */
@@ -81,14 +81,15 @@ async function keeperOf(t, kept, { openForMs = minute, everyMs = 5 * minute } = 
 const none = () => false;
 
 test('The copy of a session is brought up to date with what came since its token alone, and kept with the new token', async (t) => {
-  const { keeper, copies, asked, sends } = await keeperOf(t, { api: copyOf([entry('a1')], 't1') });
+  const { keeper, copies, asked, sends } = await keeperOf(t, { api: copyOf([entry('a1')], 't1', 2) });
 
   void keeper.keepUp([listed('api')], none);
   await settled();
-  await sends(['entries', [entry('a2')]], ['cursor', cursor('t2', [entry('a1'), entry('a2')])], ['ready']);
+  await sends(['entries', [entry('a2')]], ['cursor', cursor('t2', [entry('a1'), entry('a2')], 2)], ['ready']);
 
   assert.deepEqual(asked.map(({ from, isOpen }) => ({ from, isOpen })), [{ from: 't1', isOpen: false }]);
-  assert.deepEqual([copies.get('api')?.entries, copies.get('api')?.token], [[entry('a1'), entry('a2')], 't2']);
+  const { entries, earlier, token } = copies.get('api') ?? {};
+  assert.deepEqual({ entries, earlier, token }, { entries: [entry('a1'), entry('a2')], earlier: 2, token: 't2' });
 });
 
 test('A session with no copy gets its latest entries, and the page is told that it can be read', async (t) => {
