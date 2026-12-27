@@ -226,6 +226,20 @@ for (const { beans, apples } of agents) {
     });
   }
 
+  // Nothing told before what was in front there then: a shell is no agent, though herdr names one a moment longer
+  for (const [name, { leave, hasJobControl }] of Object.entries(waysBackToTheShell)) {
+    test(`${agent}_Should_LeaveTheShellAlone_When_${name}BeforeTheFirstLook`, async () => {
+      const herdr = simulatedHerdr({ hasJobControl });
+      const tab = herdr.open('w1', beans);
+      leave(herdr, tab);
+      const { composer } = viewerOver(herdr);
+
+      const outcomes = [await composer.send(beans.id, 'And the peas'), await composer.interrupt(beans.id)];
+
+      assert.deepEqual([outcomes.map(({ ok }) => ok), tab.typed], [[false, false], []]);
+    });
+  }
+
   test(`${agent}_Should_GetPrompt_When_HerdrStartedAgainAndItGoesOnInAnotherPane`, async () => {
     const herdr = simulatedHerdr();
     const tab = herdr.open('w1', apples);

@@ -68,7 +68,7 @@ import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, suc
  * @property {(panes: readonly Pane[]) => void} doubt — herdr is asked about these again, once that is wanted
  *
  * @typedef {object} Front
- * @property {readonly number[]} pids — the processes that have the pane's keys: its shell alone when nothing runs over it
+ * @property {readonly number[]} pids — the processes that have the pane's keys, but for a shell known to be one
  * @property {unknown} info — all that it told (the `herdr pane process-info` reply)
  */
 
@@ -287,20 +287,20 @@ function createFronts(herdr) {
   };
 }
 
-/** The shells one may start within a pane's, by their programs. */
+/** The programs of shells: a pane's own, or one started within it. */
 const shells = new Set(['bash', 'dash', 'fish', 'ksh', 'nu', 'sh', 'tcsh', 'zsh']);
 
 /**
- * The processes that have a pane's keys. Nobody's when its shell alone is in front where something else was before, or one
- * started within it: the agent is gone, or suspended there, though herdr may name it a moment longer, or all the time. An agent
- * herdr started without a shell is told as the pane's shell from the first.
+ * The processes that have a pane's keys. Nobody's while a shell alone is in front: the agent is gone, or suspended there, though
+ * herdr may name it a moment longer, or all the time. A shell not known by its program is told by something else having been in
+ * front before; an agent herdr started without a shell is told as the pane's shell from the first.
  * @param {unknown} info — the `herdr pane process-info` reply
  * @param {Front | undefined} before
  */
 function inFront(info, before) {
   const shell = shellPid(info);
-  const within = new Set(foregroundPrograms(info).flatMap(({ pid, program }) => (pid !== shell && shells.has(program) ? [pid] : [])));
-  const pids = foregroundPids(info).filter((pid) => !within.has(pid));
+  const known = new Set(foregroundPrograms(info).flatMap(({ pid, program }) => (shells.has(program) ? [pid] : [])));
+  const pids = foregroundPids(info).filter((pid) => !known.has(pid));
   const overShell = pids.filter((pid) => pid !== shell);
   if (overShell.length > 0) return overShell;
   return before === undefined || before.pids.some((pid) => pid === shell) ? pids : [];
