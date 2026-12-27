@@ -172,6 +172,34 @@ test('A session just started is ready for its first prompt, as its agent tells t
   assert.match(feeds[1] ?? '', /"model":"Gemini 4","effort":"high"/);
 });
 
+// The viewer asks every agent which sessions it has open, whose a session is and what model it is at. What keeps one of them from
+// telling is no trouble of the others: here the system fails to answer about a process of agy's. The log tells of it once
+test('The sessions of the other agents are listed and shown though one cannot tell what it has open', async (t) => {
+  const home = await newHome();
+  const herdr = simulatedHerdr();
+  herdr.open('w1', peas);
+  await saidToClaude(home, beans);
+  await keptByCodex(home, peas);
+  await putLines(home, 'codex/models_cache.json', { models: [{ slug: 'gpt-6-luna', display_name: 'GPT-6-Luna' }] });
+  await keptByAgy(home, 102);
+  const isAlive = (/** @type {number} */ pid) => {
+    if (pid === 102) throw new Error('the system does not answer');
+    return true;
+  };
+  const logged = t.mock.method(console, 'error', () => undefined);
+  const { ask, feed } = pageOf(await startViewerIn(t, home, { herdr: { run: herdr.run, isQuick: true }, computer: { ...computer, isAlive } }));
+
+  const told = [];
+  for (const address of ['/api/sessions', `/api/tasks?session=${beans.id}`, `/api/tasks?session=${peas.id}`, '/api/sessions']) told.push(await ask(address).catch(() => 'no answer'));
+  const [listed, ...rest] = told;
+
+  assert.deepEqual(listed.map?.((/** @type {{ id: string }} */ { id }) => id).toSorted(), [peas.id, beans.id].toSorted());
+  assert.deepEqual(rest, [[], [], listed]);
+  assert.match(await feed(peas.id, /event: ready/), /"model":"gpt-6-luna"/);
+  const troubles = logged.mock.calls.map(({ arguments: [said] }) => String(said));
+  assert.deepEqual(troubles, [...new Set(troubles)]);
+});
+
 // Codex tells of a thread just started by its lock alone: it is not among the sessions listed yet
 test('A session just started offers the commands of its own agent', async (t) => {
   const home = await newHome();

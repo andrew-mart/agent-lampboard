@@ -1,8 +1,8 @@
 // @ts-check
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isSessionId } from '../public/model/ids.js';
 import { parseSessionStatus } from '../public/model/session-status.js';
-import { isSessionId } from './ids.js';
 
 /**
  * @param {string} directory

@@ -45,13 +45,14 @@ export async function fileAt(requested, home) {
  * What is at a path to pin: a file, or a folder; none — the path not whole, or nothing there.
  * @param {string} requested — as typed: from the home folder (~/…) too
  * @param {string} home
- * @returns {Promise<{ ok: true, kind: 'file' | 'folder' } | { ok: false, error: 'not-absolute' | 'not-found' }>}
+ * @returns {Promise<{ ok: true, path: string, kind: 'file' | 'folder' } | { ok: false, error: 'not-absolute' | 'not-found' }>}
+ *   — path: made whole
  */
 export async function pinnableAt(requested, home) {
   const path = wholePath(requested, home);
   if (!isAbsolute(path)) return { ok: false, error: 'not-absolute' };
   const kind = await kindAt(path);
-  return kind === undefined ? { ok: false, error: 'not-found' } : { ok: true, kind };
+  return kind === undefined ? { ok: false, error: 'not-found' } : { ok: true, path, kind };
 }
 
 /**

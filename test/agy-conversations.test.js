@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readdir } from 'node:fs/promises';
+import { mkdir, readdir, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { agyHome } from '../test-support/agy-home.js';
 import { tempDir } from '../test-support/temp-dir.js';
@@ -15,7 +15,7 @@ test('agyConversations_Should_ListTopConversationsWithTheirTitleFolderAndWhoRuns
     conversations: [
       { id: 'a1', request: 'Count the shop tests', summary: { title: 'Count the shop tests', folder: 'file:///D:/dev/shop' } },
       { id: 'b2', request: 'Summarize the log', summary: { title: '', folder: 'file:///D:/dev/shop' } },
-      { id: 'c3', request: 'Tidy the notes', summary: { title: '', folder: 'file:///home/ann/notes' } },
+      { id: 'c3', request: 'Tidy the notes', summary: { title: '', folder: 'file:///home/ann/100% notes' } },
       { id: 'd4', request: 'Read the config', summary: { title: 'Read the config', folder: 'file:///D:/dev/shop', depth: 1, parent: 'a1' } },
       { id: 'e5', request: 'Just begun' },
       { id: 'f6', summary: { title: 'Gone', folder: 'file:///D:/dev/shop' } },
@@ -32,7 +32,7 @@ test('agyConversations_Should_ListTopConversationsWithTheirTitleFolderAndWhoRuns
     [
       { id: 'a1', itsTranscript: true, facts: { title: 'Count the shop tests', cwd: 'D:/dev/shop', kind: 'interactive' } },
       { id: 'b2', itsTranscript: true, facts: { title: undefined, cwd: 'D:/dev/shop', kind: 'sdk' } },
-      { id: 'c3', itsTranscript: true, facts: { title: undefined, cwd: '/home/ann/notes', kind: 'interactive' } },
+      { id: 'c3', itsTranscript: true, facts: { title: undefined, cwd: '/home/ann/100% notes', kind: 'interactive' } },
       { id: 'e5', itsTranscript: true, facts: { title: undefined, cwd: undefined, kind: 'sdk' } },
     ],
   );
@@ -59,20 +59,46 @@ test('agyConversations_Should_ListConversations_WhenTheirSummariesCannotBeCopied
   );
 });
 
-// The viewer reads agy's summaries from a copy of its database, which it makes in the system's temporary folder. It removes
-// the copy once it is read, so a viewer that is started day after day leaves none there
-test('agyConversations_Should_LeaveNothingInTheTemporaryFolder_OnceTheSummariesAreRead', async (t) => {
-  const home = await agyHome({ conversations: [{ id: 'a1', request: 'Count the shop tests', summary: { title: 'Count the shop tests', folder: 'file:///D:/dev/shop' } }], typedIn: [] });
-  const temporary = tempDir('ccw-temporary-');
-  // these variables name the system's temporary folder: the first on Linux and macOS, the others on Windows
+/**
+ * Has the system's temporary folder be this one, till the test ends.
+ * @param {import('node:test').TestContext} t
+ * @param {string} folder
+ */
+function keepTemporaryIn(t, folder) {
+  // the first of these variables names it on Linux and macOS, the others on Windows
   for (const name of ['TMPDIR', 'TEMP', 'TMP']) {
     const before = process.env[name];
-    process.env[name] = temporary;
+    process.env[name] = folder;
     t.after(() => {
       if (before === undefined) delete process.env[name];
       else process.env[name] = before;
     });
   }
+}
+
+// The viewer copies agy's database into the system's temporary folder. That folder may be gone, or full: the conversations are
+// listed all the same, titled as they were, and the log tells of it once, however often a page asks
+test('agyConversations_Should_ListConversations_WhenThereIsNoRoomForACopyOfTheirSummaries', async (t) => {
+  const home = await agyHome({ conversations: [{ id: 'a1', request: 'Count the shop tests', summary: { title: 'Count the shop tests', folder: 'file:///D:/dev/shop' } }], typedIn: [] });
+  const [known, first] = [createAgyConversations(home), createAgyConversations(home)];
+  await known.list();
+  const logged = t.mock.method(console, 'error', () => undefined);
+  keepTemporaryIn(t, join(home, 'no such folder'));
+  // agy has written its summaries since
+  await utimes(join(home, 'conversation_summaries.db'), new Date(), new Date('2026-11-11T07:00:00Z'));
+  const titles = async (/** @type {typeof known} */ conversations) => (await conversations.list()).map(({ id, facts }) => [id, facts.title]);
+
+  const listed = [await titles(known), await titles(known), await titles(first)];
+
+  assert.deepEqual({ listed, logged: logged.mock.callCount() }, { listed: [[['a1', 'Count the shop tests']], [['a1', 'Count the shop tests']], [['a1', undefined]]], logged: 2 });
+});
+
+// The viewer reads agy's summaries from a copy of its database, which it makes in the system's temporary folder. It removes
+// the copy once it is read, so a viewer that is started day after day leaves none there
+test('agyConversations_Should_LeaveNothingInTheTemporaryFolder_OnceTheSummariesAreRead', async (t) => {
+  const home = await agyHome({ conversations: [{ id: 'a1', request: 'Count the shop tests', summary: { title: 'Count the shop tests', folder: 'file:///D:/dev/shop' } }], typedIn: [] });
+  const temporary = tempDir('ccw-temporary-');
+  keepTemporaryIn(t, temporary);
 
   const [listed] = await createAgyConversations(home).list();
 

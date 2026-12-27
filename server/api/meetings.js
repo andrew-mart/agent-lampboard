@@ -2,9 +2,9 @@
 // A meeting that a Codex session follows by voice: the socket its sound is set up over, what was written down of the meetings
 // before, and the project that the page may tell Codex of.
 import { placeOf } from '../../public/model/herdr.js';
+import { isSessionId } from '../../public/model/ids.js';
 import { createVoiceGateway } from '../codex-voice.js';
 import { refuseSocket, sendJson } from '../http.js';
-import { isSessionId } from '../ids.js';
 import { projectIdentity } from '../meeting-project.js';
 import { sessionFolder } from '../session-folder.js';
 

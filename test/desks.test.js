@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from 'node:path';
 import { atEveryMoment, lockForReplacing } from '../test-support/file-system.js';
 import { tempDir } from '../test-support/temp-dir.js';
+import { undoStep } from '../public/model/notes-history.js';
+import { markOf } from '../public/model/notes.js';
 import { createDeskFiles, deskPathIn } from '../server/desk-files.js';
 import { createDesks } from '../server/desks.js';
 
@@ -31,7 +33,6 @@ function desksOf(sessions) {
     createDesks({
       registry,
       files: createDeskFiles(),
-      limit: 50,
       place: async (id) => {
         const known = sessions[id];
         return known === undefined ? undefined : { startedIn: known.startedIn === undefined ? undefined : folder(known.startedIn), workspace: known.workspace };
@@ -281,9 +282,7 @@ test('A note added while its desk is moved is on the desk where it is then, and 
     return moments.filter(({ left }) => !left).map(({ at }) => at);
   };
 
-  assert.deepEqual([await brokenAt('move', false), await brokenAt('add', false), await brokenAt('move', true)], [[], [], []]);
-  // a viewer that has looked at the file for the last time does not learn that the desk goes
-  assert.deepEqual(await brokenAt('add', true), ['rename']);
+  assert.deepEqual([await brokenAt('move', false), await brokenAt('add', false), await brokenAt('move', true), await brokenAt('add', true)], [[], [], [], []]);
 });
 
 // The note is refused, or it is kept: then every page has it, wherever the desk is in the end.
@@ -335,6 +334,89 @@ test('A desk is shown all the while it is moved', async (t) => {
   assert.deepEqual(moments.map(({ left }) => left), moments.map(() => ({ notes: ['First'], desk: 'orders' })));
 });
 
+/** A note to be moved from the desk of a session onto that of another one, the shop's. */
+async function noteToMove() {
+  const { desks, open, folder, deskOf } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' }, next: { startedIn: 'shop', workspace: 'shop' } });
+  await desks.changeNotes('task', { action: 'add', note: note('n1', 'Keep') });
+  await desks.changeNotes('task', { action: 'add', note: note('n2', 'Rent') });
+  await desks.changeNotes('next', { action: 'add', note: note('n3', 'Food') });
+  const shop = (await deskOf('next'))?.path ?? '';
+  return {
+    desks,
+    open,
+    folder,
+    shop,
+    move: () => desks.moveNote('task', 'n2', shop),
+    /** What is on the desk that the note is moved from, wherever it is, and on the shop's: "Keep / Rent, Food". */
+    async shown() {
+      const files = createDeskFiles();
+      const here = (await files.read(deskPathIn(folder('acme'), 'orders'))) ?? (await files.read(deskPathIn(folder('notes'), 'orders')));
+      return [here, await files.read(shop)].map((desk) => desk?.notes.map(({ text }) => text).join(', ')).join(' / ');
+    },
+  };
+}
+
+test('A note that was put back and written on, and is moved to the other desk once more, takes nothing away there', async () => {
+  const { desks, move, shown } = await noteToMove();
+  await move();
+  const [removal] = await desks.history('task');
+  assert.ok(removal !== undefined);
+  await desks.changeNotes('task', undoStep(removal));
+  const putBack = await shown();
+  await desks.changeNotes('task', { action: 'edit', id: 'n2', text: 'Rent, Ann' });
+
+  await move();
+
+  assert.deepEqual([putBack, await shown()], ['Keep, Rent / Rent, Food', 'Keep / Rent, Ann, Rent, Food']);
+});
+
+/**
+ * Something else done in the middle of the note's move.
+ * @typedef {object} Meanwhile
+ * @property {string} what
+ * @property {(desks: import('../server/desks.js').Desks, places: { shop: string, elsewhere: string }) => Promise<unknown>} act
+ * @property {readonly string[]} become - what may be on the two desks after both
+ */
+for (const { what, act, become } of /** @type {Meanwhile[]} */ ([
+  // the note is not on the session's desk any more, if that is the shop's before it is looked for
+  { what: 'its session takes up the other desk', act: (desks, { shop }) => desks.choose('task', shop), become: ['Keep / Rent, Food', 'Rent, Keep / Food'] },
+  { what: 'its desk is moved', act: (desks, { elsewhere }) => desks.move('task', elsewhere), become: ['Keep / Rent, Food'] },
+  // words that come once the note has gone are a note of their own
+  {
+    what: 'it is written on',
+    act: (desks) => desks.changeNotes('task', { action: 'edit', id: 'n2', text: 'Rent, Ann', over: markOf('Rent'), apart: { id: 'n4', at: '2026-10-31T09:01:00.000Z', shown: 'inline' } }),
+    become: ['Keep / Rent, Ann, Food', 'Rent, Ann, Keep / Rent, Food'],
+  },
+])) {
+  test(`Nothing is lost of a note that is moved to another desk while ${what}`, async (t) => {
+    for (const inAnotherViewer of [false, true]) {
+      const moments = await atEveryMoment(t, async () => {
+        const { desks, open, folder, shop, move, shown } = await noteToMove();
+        const other = inAnotherViewer ? open() : desks;
+        /** @type {unknown} */
+        let told;
+        return {
+          work: async () => void (told = await move()),
+          other: () => act(other, { shop, elsewhere: folder('notes') }),
+          left: async () => ({ isMoved: told !== undefined, shown: await shown() }),
+        };
+      }, { apart: inAnotherViewer });
+
+      const wrong = moments.filter(({ left }) => !become.includes(left.shown) || left.isMoved !== left.shown.includes('/ Rent'));
+      assert.deepEqual(wrong, [], inAnotherViewer ? 'in another viewer' : 'in this viewer');
+    }
+  });
+}
+
+// Each move holds the desk that the note leaves, and waits for the one it goes to: at once, the two would wait for each other.
+test("Two notes that go to each other's desks at once both get there", { timeout: 20_000 }, async () => {
+  const { desks, folder, move, shown } = await noteToMove();
+
+  await Promise.all([move(), desks.moveNote('next', 'n3', deskPathIn(folder('acme'), 'orders'))]);
+
+  assert.equal(await shown(), 'Food, Keep / Rent');
+});
+
 test('A note stays on its desk when the one it is to go to is not there any more', async () => {
   const { desks, folder, notesOf } = desksOf({ task: { startedIn: 'acme/billing-fix', workspace: 'orders' } });
   await desks.changeNotes('task', { action: 'add', note: note('n1', 'First') });
@@ -359,6 +441,42 @@ test('A desk that a link leads to as well is offered once, and a note put onto i
   const left = await desks.moveNote('linked', 'n1', deskPathIn(folder('acme'), 'orders'));
 
   assert.deepEqual({ offered: offered.map(({ path }) => path), left, notes: await notesOf('task') }, { offered: [deskPathIn(folder('link'), 'orders')], left: undefined, notes: ['First'] });
+});
+
+// By the link the desk has another path.
+test('Of the notes put on one desk at once, by its folder and by a link to that, none is lost', async (t) => {
+  const { desks, folder, notesOf } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' }, linked: { startedIn: 'link', workspace: 'same orders', gone: true } });
+  await desks.create('task', 'release');
+  try {
+    symlinkSync(folder('acme'), folder('link'), 'junction');
+  } catch {
+    return t.skip('this system makes no links here');
+  }
+  await desks.choose('linked', deskPathIn(folder('link'), 'release'));
+  const names = Array.from({ length: 12 }, (_, n) => `note ${n}`).sort();
+
+  await Promise.all(names.map((name, n) => desks.changeNotes(n % 2 === 0 ? 'task' : 'linked', { action: 'add', note: note(name, name) })));
+
+  assert.deepEqual((await notesOf('task')).sort(), names);
+});
+
+// It is among those offered to others, for it was taken up lately. Its user is to find it there, and to mend it.
+test('A desk that cannot be read is told of by the name of its file, and keeps no session from another', async (t) => {
+  t.mock.method(console, 'error', () => undefined);
+  const { desks, folder } = desksOf({ task: { startedIn: 'acme', workspace: 'orders' }, plain: { startedIn: 'acme' }, other: { startedIn: 'shop', workspace: 'shop' } });
+  await desks.create('other', 'shop');
+  await desks.create('task', 'release');
+  writeFileSync(deskPathIn(folder('acme'), 'release'), '{"name":"Release of May","notes":7}');
+
+  const told = await Promise.all(['task', 'plain', 'other'].map(async (id) => {
+    const { current, offered } = await desks.state(id);
+    return [current?.name, offered.map(({ name }) => name)];
+  }));
+
+  assert.deepEqual(told, [['release', ['release', 'shop']], ['release', ['release', 'shop']], ['shop', ['shop', 'release']]]);
+  await assert.rejects(desks.notes('task'), /release\.json/);
+  await assert.rejects(desks.changeNotes('plain', { action: 'add', note: note('n1', 'Rent') }), /release\.json/);
+  await assert.rejects(desks.choose('other', deskPathIn(folder('acme'), 'release')), /release\.json/);
 });
 
 test('While the file of the desks chosen is broken no desk is chosen, and the file is left as it is', async (t) => {

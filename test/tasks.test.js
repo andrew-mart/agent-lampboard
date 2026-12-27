@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { appendFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { createAgyReading } from '../server/agy.js';
-import { createTaskTracker } from '../server/tasks.js';
+import { createTaskTracker, readTaskOutput } from '../server/tasks.js';
+import { tempDir } from '../test-support/temp-dir.js';
 
 /**
  * @param {string} at
@@ -263,4 +266,49 @@ test('tasks_Should_EndAgysSubagent_When_ItsReportIsCutShort', () => {
     tracker.list().map(({ title, state, note }) => ({ title, state, note })),
     [{ title: 'Cart reviewer', state: 'completed', note: 'Cart review' }],
   );
+});
+
+/** What a command wrote, letters of one to four bytes in it: more than is read at once, wherever the reading begins. */
+const written = `${'x'.repeat(5)}${'я'.repeat(50_000)}${'€'.repeat(30_000)}${'🌱'.repeat(25_000)}`;
+
+// The page reads a command's output on piece by piece. A piece may end in the middle of a letter, and the command may have
+// written half of one so far: the letter comes whole with the next piece
+test('readTaskOutput_Should_GiveEveryLetterWhole_ReadOnFromPieceToPiece', async () => {
+  const path = join(tempDir('ccw-output-'), 'bdev.output');
+  const bytes = Buffer.from(written);
+  await writeFile(path, bytes.subarray(0, -2));
+  /** @type {string[]} */
+  const pieces = [];
+  let from = 0;
+  /** Reads on till nothing new comes. */
+  const readOn = async () => {
+    for (;;) {
+      const piece = await readTaskOutput(path, from);
+      if (piece === undefined || piece.text === '') return;
+      pieces.push(piece.text);
+      from = piece.size;
+    }
+  };
+
+  await readOn();
+  const sofar = pieces.join('');
+  await appendFile(path, bytes.subarray(-2));
+  await readOn();
+
+  assert.ok(pieces.length > 5, `read in ${pieces.length} pieces`);
+  assert.deepEqual([sofar === written.slice(0, -2), pieces.join('') === written, from], [true, true, bytes.length]);
+});
+
+// The first look takes the output's end alone, which may begin in the middle of a letter
+test('readTaskOutput_Should_BeginWithAWholeLetter_AtTheEndOfALongOutput', async () => {
+  const path = join(tempDir('ccw-output-'), 'bdev.output');
+
+  const seen = [];
+  for (const { letter, end } of [{ letter: 'я', end: '.' }, { letter: '€', end: '..' }, { letter: '🌱', end: '.' }]) {
+    await writeFile(path, `${letter.repeat(70_000)}${end}`);
+    const piece = await readTaskOutput(path, undefined);
+    seen.push([piece?.text.replaceAll(letter, ''), Buffer.byteLength(piece?.text ?? '') === (piece?.size ?? 0) - (piece?.from ?? 0)]);
+  }
+
+  assert.deepEqual(seen, [['.', true], ['..', true], ['.', true]]);
 });

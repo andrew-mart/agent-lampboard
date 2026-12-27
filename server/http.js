@@ -23,9 +23,16 @@ import { isRecord } from '../public/model/narrow.js';
  * @property {Readonly<Record<string, number>>} [maxBytes] How much may be told where that is more than usual.
  * @property {Answers<Asked>} [any] Whatever the method and whoever asks: the group looks at that itself.
  * @property {Answers<AskedSocket>} [sockets] A connection that is to go on as a socket, from a page of the viewer's own.
+ * @property {Topics} [topics] What every page shows of all this. A page asks for it when it is told that it changed.
  * @property {() => void} [close] What the group has going ends with the server.
  */
 /** @template Request @typedef {Readonly<Record<string, (asked: Request) => Promise<void> | void>>} Answers */
+/**
+ * What each topic is now, by the name a page is told of it by (changes.js): what a page gets that asks, or what changes with
+ * that.
+ * @typedef {Readonly<Record<string, (read: () => ReturnType<import('./sessions.js').SessionIndex['snapshot']>) => Promise<unknown>>>} Topics
+ *   — read: the sessions, listed once for all the topics of a look
+ */
 
 /**
  * A request that may be answered: who sent it was looked at before (app.js).

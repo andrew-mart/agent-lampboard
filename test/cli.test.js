@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseCommand } from '../cli/args.js';
+import { promisify } from 'node:util';
+import { backgroundArguments, parseCommand } from '../cli/args.js';
 import { main, viewerPidFromHealth } from '../cli/main.js';
 import { chooseStateDir } from '../cli/serve.js';
 import { isTemporaryInstall } from '../cli/shortcut.js';
@@ -218,6 +219,28 @@ test('parseCommand_Should_ReadFileOfOtherComputers_AndRejectOneNotWhole', () => 
   assert.match(file(['--computers', 'computers.json']) ?? '', /--computers.*computers\.json/);
 });
 
+// However it was given: by its short name, together with another, in one word with its value — the only way for a value that
+// begins with a dash — or more than once
+test('The viewer in the background is given every option that the command was', () => {
+  /** @param {readonly string[]} argv */
+  const commandOf = (argv) => {
+    const parsed = parseCommand(argv);
+    if (!parsed.ok) throw new Error(parsed.error);
+    return parsed.command;
+  };
+  const options = [
+    ...['--palette', 'moss', '--no-herdr', '--start-menu', '--public-url', 'https://garden.example.com', '--public-url=https://shed.example.com:8443/'],
+    ...['--claude-command', 'my-claude', '--claude-gpt-command', 'my-claude-gpt', '--codex-command', 'codex --yolo', '--agy-command=agy --model "Gemini 4"'],
+    ...['--restart-env', 'GARDEN=beans', '--restart-env=SHED=', '--chatgpt-usage-file=-quota.json', '--vscode', 'code', '--csharp-server', 'roslyn-language-server'],
+    ...['--editor-command', '"C:/Some Editor/editor.exe" {path} {line}', '--browse', '/srv/garden', '--browse', '~/a shed', '--computers', '~/computers.json'],
+  ];
+
+  for (const given of [['--background', '--port', '7801'], ['-bp', '7801'], ['--restart', '-p7801', '--no-open']]) {
+    const started = commandOf(backgroundArguments([...given, ...options]));
+    assert.deepEqual(started, { ...commandOf([...given, ...options]), action: 'serve', open: false });
+  }
+});
+
 // Told in the terminal it was started from: in the background the mistake would be in the log alone, the viewer that ran
 // stopped already
 test('A mistake in the settings of the other computers starts no viewer, and stops none', async (t) => {
@@ -241,9 +264,17 @@ test('A mistake in the settings of the other computers starts no viewer, and sto
   for (const { arguments: [line] } of told.mock.calls) assert.ok(String(line).includes(file), String(line));
 });
 
+const binPath = fileURLToPath(new URL('../bin/agent-lampboard.js', import.meta.url));
+
 /**
- * A viewer started by its command, in a process of its own, for a user with this home folder and no program installed: an
- * agent of whoever runs the tests is not to be started.
+ * What the environment tells the command of a user with this home folder and no program installed: an agent of whoever runs
+ * the tests is not to be started.
+ * @param {string} home
+ */
+const environmentAt = (home) => ({ ...process.env, PATH: join(home, 'no-programs'), HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex') });
+
+/**
+ * A viewer started by its command, in a process of its own, for a user with this home folder.
  * @param {import('node:test').TestContext} t
  * @param {string} home
  * @param {readonly string[]} options
@@ -252,8 +283,8 @@ test('A mistake in the settings of the other computers starts no viewer, and sto
  */
 async function startedFor(t, home, options, more) {
   const port = String(await freePort());
-  const env = { ...process.env, PATH: join(home, 'no-programs'), HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex'), ...more };
-  const viewer = spawn(process.execPath, [fileURLToPath(new URL('../bin/agent-lampboard.js', import.meta.url)), '--no-open', '--port', port, ...options], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  const env = { ...environmentAt(home), ...more };
+  const viewer = spawn(process.execPath, [binPath, '--no-open', '--port', port, ...options], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => viewer.kill());
   for await (const said of viewer.stdout.iterator({ destroyOnReturn: false })) if (String(said).includes('Press Ctrl+C')) break;
   return `http://127.0.0.1:${port}`;
@@ -382,4 +413,27 @@ test('The viewer started by its command has what the command line tells of it', 
   const opened = () => readFile(join(home, 'opened.txt'), 'utf8').catch(() => '');
   for (let looks = 0; looks < 200 && (await opened()) === ''; looks++) await delay(50);
   assert.equal(await opened(), `${file} 12`);
+});
+
+// It has no window, and what it says goes to its log: nobody sees at once that it is not as it was asked to be
+test('The viewer put in the background is the one that the command line asks for, until it is stopped', async (t) => {
+  const home = tempDir('cli-home-');
+  const port = String(await freePort());
+  /** The command run to its end. @param {...string} options */
+  const run = (...options) => promisify(execFile)(process.execPath, [binPath, ...options, '--no-open', '--port', port], { env: environmentAt(home) });
+  t.after(() => run('--stop'));
+  const shown = async () => {
+    const page = await (await fetch(`http://127.0.0.1:${port}`)).text();
+    const { browse } = await (await fetch(`http://127.0.0.1:${port}/api/machine`)).json();
+    return { palette: /data-palette="(\w+)"/.exec(page)?.[1], browse };
+  };
+
+  await run('--background', '--no-herdr', '--palette', 'moss', '--browse', home);
+  assert.deepEqual(await shown(), { palette: 'moss', browse: [home] });
+
+  await run('--restart', '--no-herdr', '--palette', 'sea');
+  assert.deepEqual(await shown(), { palette: 'sea', browse: [] });
+
+  await run('--stop');
+  await assert.rejects(fetch(`http://127.0.0.1:${port}`));
 });
