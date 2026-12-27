@@ -104,7 +104,11 @@ export async function createAgents(settings, deps) {
   const { agent: claude, forkedFrom } = claudeCode(settings.claude, shared);
   const { agent: agy, rewound } = await antigravity(settings.agy, agyHome, shared);
   /** @type {Agents} */
-  const agents = { claude: askedByItself('Claude Code', claude), agy: askedByItself('agy', agy), codex: askedByItself('Codex', codex(settings.codex, shared)) };
+  const agents = {
+    claude: askedByItself('Claude Code', claude),
+    agy: askedByItself('agy', agy),
+    codex: askedByItself('Codex', codex(settings.codex, shared)),
+  };
   return { agents, sessions, transcripts: createTranscripts({ index: sessions, forkedFrom, agyRewound: rewound }) };
 }
 

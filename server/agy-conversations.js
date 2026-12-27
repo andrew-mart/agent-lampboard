@@ -42,7 +42,8 @@ export function createAgyConversations(home) {
     if (stamps[0] === '-') return new Map();
     const stamp = stamps.join('|');
     if (read?.stamp === stamp) return read.summaries;
-    const found = await attempt("agy's summaries cannot be read: its conversations have the titles they had", () => readCopied(files.filter((_, at) => stamps[at] !== '-')), undefined);
+    const there = files.filter((_, at) => stamps[at] !== '-');
+    const found = await attempt("agy's summaries cannot be read: its conversations have the titles they had", () => readCopied(there), undefined);
     if (found !== undefined) read = { stamp, summaries: found };
     // a copy taken as agy wrote it may be read in part: the summaries read before stand — none before the first
     return read === undefined ? new Map() : read.summaries;

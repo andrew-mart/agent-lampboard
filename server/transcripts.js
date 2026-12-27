@@ -334,7 +334,18 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
  * @returns {SubagentInfo[]}
  */
 function subagentsIn(tasks) {
-  return tasks.flatMap(({ kind, id, taskId, title, detail }) => (kind === 'agent' && taskId !== undefined ? [{ agentId: taskId, toolUseId: id, agentType: detail, description: title }] : []));
+  /** @type {SubagentInfo[]} */
+  const subagents = [];
+  for (const task of tasks) {
+    if (task.kind !== 'agent' || task.taskId === undefined) continue;
+    subagents.push({
+      agentId: task.taskId,
+      toolUseId: task.id,
+      agentType: task.detail,
+      description: task.title,
+    });
+  }
+  return subagents;
 }
 
 /**
