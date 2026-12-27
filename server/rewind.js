@@ -2,8 +2,9 @@
 // Rewinding a live session from the page: Claude Code's /rewind menu, driven with keys in its terminal. Every step is
 // checked against the screen, the message by its full text on the confirmation; on any surprise the menu is closed and
 // nothing is restored.
+import { withoutPasteTags } from '../public/model/pasted.js';
 import { isSameDrawn, lettersDrawn, settleOn, startsDrawn, stepMs } from './agent-terminal.js';
-import { countedEntries, latestPrompt, promptText } from './branch.js';
+import { countedEntries, latestPrompt, writtenPrompt } from './branch.js';
 import { inputBox, rowsInView } from './claude-screen.js';
 import { byArrows, byDigits, cancelling, goingBack, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { boxHolds, enterCommand } from './prompt-box.js';
@@ -17,7 +18,7 @@ import { boxHolds, enterCommand } from './prompt-box.js';
  *
  * A message that the rewind menu lists.
  * @typedef {object} MenuMessage
- * @property {string} prompt Its text as the transcript has it, whole.
+ * @property {string} prompt Its text as its user has it, whole.
  * @property {number | undefined} sentAt When it was sent, in ms. The confirmation tells its age.
  * @property {import('./branch.js').Rewind} rewind What is to be noted once the session is rewound to before it.
  */
@@ -46,8 +47,7 @@ const optionPatterns = {
 const mostRows = 3;
 /** What of a message was pasted Claude Code shows by a mark in its box. */
 const markInBox = /\[Pasted text #\d+(?: \+\d+ lines?)?\]/;
-/** On the confirmation it shows a message without the marks around a pasted text, and without a tag and all that is in it. */
-const pasteMark = /<\/?pasted_content\b[^>]*>/g;
+/** On the confirmation it shows a message without a tag and all that is in it. */
 const tagWithText = /<([a-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
 
 /**
@@ -82,9 +82,8 @@ function confirmShows(screen, prompt) {
   const shown = rows.join('');
   if (lettersDrawn(shown) === 0) return false;
   const isCut = rows.length >= mostRows && rows.at(-1)?.endsWith('…') === true;
-  const words = prompt.replace(pasteMark, '');
   // a message that is nothing but a tag is shown with it
-  return [words, words.replace(tagWithText, '')].some((text) => (isCut ? startsDrawn(text, shown) : isSameDrawn(text, shown)));
+  return [prompt, prompt.replace(tagWithText, '')].some((text) => (isCut ? startsDrawn(text, shown) : isSameDrawn(text, shown)));
 }
 
 /**
@@ -482,15 +481,15 @@ export function menuMessages(conversation) {
   const lastPrompt = latestPrompt(conversation.entries);
   if (lastPrompt === undefined) return messages;
   for (const { link, slim } of countedEntries(conversation)) {
-    const prompt = link.turn && slim?.isCompactSummary !== true ? promptText(slim) : undefined;
-    if (link.uuid === undefined || prompt === undefined || !isMenuPrompt(prompt)) continue;
-    messages.push({ prompt, sentAt: link.time, rewind: { rewoundFrom: link.uuid, lastPrompt } });
+    const written = link.turn && slim?.isCompactSummary !== true ? writtenPrompt(slim) : undefined;
+    if (link.uuid === undefined || written === undefined || !isMenuPrompt(written)) continue;
+    messages.push({ prompt: withoutPasteTags(written), sentAt: link.time, rewind: { rewoundFrom: link.uuid, lastPrompt } });
   }
   return messages;
 }
 
 /**
- * @param {string} text
+ * @param {string} text As it is written down: what was pasted may begin as a command is written.
  */
 function isMenuPrompt(text) {
   return !/^\s*(?:<command-name>|<command-message>|<local-command-|<bash-|<task-notification>|\[Request interrupted)/.test(text);

@@ -35,6 +35,13 @@ test('queue_Should_HideNotesOnBackgroundTasks_ButKeepTheirPlaceInLine', () => {
   assert.deepEqual(waitingAfter([enqueue(notification), enqueue('Next'), dequeue]), ['Next']);
 });
 
+// What was pasted into Claude Code's box is queued within tags of its own, and leaves the queue so
+test('A pasted text that waits in the queue shows without its tags', () => {
+  const pasted = 'Look:\n\n<pasted_content id="0cf2">\none\ntwo\n</pasted_content id="0cf2">';
+
+  assert.deepEqual([waitingAfter([enqueue(pasted), enqueue('Next')]), waitingAfter([enqueue(pasted), enqueue('Next'), remove(pasted)])], [['Look:\none\ntwo', 'Next'], ['Next']]);
+});
+
 // An image without words is queued with no text at all
 test('queue_Should_KeepPromptWithoutText', () => {
   const imageOnly = { type: 'queue-operation', operation: 'enqueue', timestamp: at };

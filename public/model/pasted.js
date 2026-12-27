@@ -1,0 +1,20 @@
+// @ts-check
+// A text pasted into Claude Code's box. The model is given it within tags, as words that may not be its user's own, and the prompt is
+// written down so; Claude Code's own screen shows it without them, and so does the page.
+
+/**
+ * The lines of tags, the same id in both, and what Claude Code puts about them: a blank line over the opening one, whether or not
+ * the paste begins its line, and a line break behind the closing one before words that have none of their own. Of a prompt that
+ * waited in the queue these are gone at both ends.
+ */
+const paste = /(?:^|\n{2,3})<pasted_content id="([^"\n]*)">\n([^]*?)\n<\/pasted_content id="\1">(?:\n(?=\n|$))?(?=\n|$)/g;
+/** In the words of others such a tag has a \, for it not to be taken for one of these. */
+const spokenOf = /<\\(?=\/?\s*pasted_content\b)/gi;
+
+/**
+ * A prompt as its user has it: what was pasted on lines of its own, without the tags.
+ * @param {string} written — as the transcript has it
+ */
+export function withoutPasteTags(written) {
+  return written.replace(paste, (_, id, words, at) => (at === 0 ? words : `\n${words}`)).replace(spokenOf, '<');
+}
