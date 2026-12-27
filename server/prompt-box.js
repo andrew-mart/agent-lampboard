@@ -41,7 +41,6 @@ const scrolledStill = 4;
 
 /** The mark Claude Code — or Codex — puts into its box for a paste. */
 const pasteMark = /\[Pasted (?:text|Content)/;
-const pasteAlone = /^\[Pasted (?:text|Content)[^\]]*\]$/;
 
 /**
  * Whether the box holds the text typed into it: it shows the text's end — of one taller than the box what there is room for,
@@ -77,12 +76,12 @@ function isForTheShell(shown, text) {
 }
 
 /**
- * A text typed into the box, and a wait until the box shows it. A long text comes into Claude Code — and Codex — as a
- * paste, and a key that comes while it is still being pasted joins it — Enter as a line break, and nothing is sent; agy
- * takes it a few characters at a time. The wait goes on while the box keeps changing. A text that never shows was taken by
- * something over the box: no key may follow it. A question that came up meanwhile is waited out briefly: Claude Code gives the
- * text back to its box, with some. Where no box is made out — it may be drawn in a way the viewer does not know — the text may
- * stand anywhere on the screen: a shell that came to the front shows it on its line, too, but gets no key after it (pane-turns.js).
+ * A text typed into the box, and a wait until the box shows it. A key that comes along with a text may join it — Enter as a line
+ * break, and nothing is sent — and a long one is a while in coming: agy takes it a few characters at a time. The wait goes on
+ * while the box keeps changing. A text that never shows was taken by something over the box: no key may follow it. A question that
+ * came up meanwhile is waited out briefly: Claude Code gives the text back to its box, with some. Where no box is made out — it
+ * may be drawn in a way the viewer does not know — the text may stand anywhere on the screen: a shell that came to the front shows
+ * it on its line, too, but gets no key after it (pane-turns.js).
  * @param {AgentTerminal} terminal
  * @param {string} text
  * @returns {Promise<{ ok: true, screen: string } | NotSent & { isTyped: true }>} — screen: the one that shows it; asking: the
@@ -154,7 +153,7 @@ export function isInBox(box, screen, prompt, { wasLeft }) {
   const shown = box.textIn(screen) ?? '';
   if (isForTheShell(shown, prompt)) return false;
   if (!wasLeft) return isSameWords(shown, prompt);
-  if (startsDrawn(shown, prompt) || endsDrawn(shown, prompt) || pasteAlone.test(shown)) return true;
+  if (startsDrawn(shown, prompt) || endsDrawn(shown, prompt)) return true;
   return box.isCutAbove(screen) && isEndOf(shown, prompt);
 }
 
@@ -187,8 +186,8 @@ export async function warnOfScreen(terminal, what) {
 }
 
 /**
- * A command of the agent's own — /btw, /rewind — typed into its empty box, and entered once the box shows it. One so long that
- * the agent took it for a paste stands there as the mark of one, and would go as a prompt: it is taken out again.
+ * A command of the agent's own — /btw, /rewind — typed into its empty box, and entered once the box shows it. Of one so long that
+ * Codex shows the mark of a paste for it no command is read, and it would go as a prompt: it is taken out again.
  * @param {AgentTerminal} terminal
  * @param {string} command
  * @returns {Promise<boolean>} — false: it was not entered

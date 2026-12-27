@@ -80,17 +80,21 @@ export async function findHerdr(env, saved) {
   return { bin: 'herdr', socketPath: undefined, source: 'path' };
 }
 
+/** What a terminal sends for a text that is pasted: every agent asks its terminal for these marks about it. @param {string} text */
+export function asPaste(text) {
+  return `\u001b[200~${text}\u001b[201~`;
+}
+
 /**
  * herdr's program with the one command of the viewer's it does not have: only its socket pastes (herdr-socket.js). A text to paste
- * is typed there within the marks a terminal puts about a paste, which every agent asks its terminal for. Without them each
- * letter would be a key, and answer what an agent may ask by then.
+ * is typed there as a terminal sends one: as plain text each letter would be a key, and answer what an agent may ask by then.
  * @param {import('./composer.js').RunHerdr} program
  * @returns {import('./composer.js').RunHerdr}
  */
 export function withPaste(program) {
   return (args) => {
     const [subject, command, pane = '', text = ''] = args;
-    return program(subject === 'pane' && command === 'paste-text' ? ['pane', 'send-text', pane, `\u001b[200~${text}\u001b[201~`] : args);
+    return program(subject === 'pane' && command === 'paste-text' ? ['pane', 'send-text', pane, asPaste(text)] : args);
   };
 }
 

@@ -5,6 +5,7 @@ import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from '
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
 import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
+import { asTyped } from './claude-typing.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
 import { byLetters, clearDraft, isEmpty, isInBox, sendTyped, takeOut, takeQueueOut, typeIntoBox } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
@@ -19,7 +20,7 @@ import { driveStop } from './stop.js';
  * Claude Code's screen is read with its styles: a reply it suggests in its empty box is drawn as typed text is, only dim.
  * With its pane scrolled up in herdr what is in view leaves out its box, and what it asks there: its last lines tell then.
  * A text is typed: of one pasted, longer than three lines, the model is told it was pasted, and a picture's path pasted
- * turns into the picture. A \ right before Enter is taken for a line break: a space parts the last one of a text from it.
+ * turns into the picture.
  * @param {import('./agent-terminal.js').PaneTerminal} pane
  * @param {number | undefined} waitingSince — when it began to wait for an answer, if it waits for one and tells since when
  */
@@ -33,10 +34,7 @@ function claudeTerminal(pane, waitingSince) {
       return takesKeysOn(inView) ? inView : (await pane.lastLines()) ?? inView;
     },
     /** @param {string} text */
-    text(text) {
-      const whole = text.endsWith('\\') ? `${text} ` : text;
-      return holdsKeys(text) ? pane.paste(whole) : pane.type(whole);
-    },
+    text: (text) => pane.type(asTyped(text)),
     box: {
       ...claudeBox,
       /** @param {string} screen */
@@ -46,15 +44,6 @@ function claudeTerminal(pane, waitingSince) {
       },
     },
   };
-}
-
-/**
- * Whether Claude Code takes a part of a typed text for keys: a character alone, or — the first line of several a single
- * word — a line of one. Should it ask something by then, a digit would pick an answer.
- * @param {string} text
- */
-function holdsKeys(text) {
-  return [...text].length === 1 || (/^\S*\n/.test(text) && /^\d$/m.test(text));
 }
 
 /**

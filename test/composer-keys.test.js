@@ -263,16 +263,20 @@ const atWork = {
 const agents = ['Claude Code', 'Codex', 'agy'];
 
 // A question may come between the look and the text. Codex takes every letter for a key then — y allows the command — and
-// Claude Code a text of one character, and the lines of one that opens with a single word: a digit picks an answer. What
-// it takes for a text goes into its box under the question, and Enter sends it from there
+// Claude Code each line of a text that does not begin with two words: a digit picks an answer. What it takes for words goes
+// into its box under the question, and Enter sends it from there
 const queued = { ok: true, pane: 'w1:p1' };
 const refused = { ok: false, error: 'asking' };
 /** @type {readonly [Agent, prompt: string, told: object][]} */
 const promptsIntoQuestions = [
-  ['Claude Code', 'fix the flaky test', refused],
+  ['Claude Code', 'fix', refused],
+  ['Claude Code', 'fix the flaky test', queued],
   ['Claude Code', 'fix it\nand tell me why', queued],
   ['Claude Code', '1', queued],
   ['Claude Code', 'fix\n1', queued],
+  ['Claude Code', ' fix\n1\nand 2', queued],
+  ['Claude Code', '\nfix it\n 1', queued],
+  ['Claude Code', `fix:\n${'1\n'.repeat(1000)}2`, queued],
   ['Codex', 'fix the flaky test', refused],
   ['Codex', 'fix it\nand tell me why', refused],
   ['Codex', '1', refused],
@@ -683,19 +687,18 @@ for (const { name, starts, over, command } of commands.filter((one) => one.name 
   });
 }
 
-// Left in the box, a tall prompt shows its end alone, and a long one the mark of a paste: sent again, each is there already
-for (const [what, prompt] of /** @type {const} */ ([['taller than its box', Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n')], ['taken for a paste', 'Water the beds. '.repeat(60).trim()]])) {
-  test(`Claude Code: a prompt ${what} is not typed again once what was asked over it is answered`, async () => {
-    const terminal = simulatedClaude({ trouble: { at: 1, what: 'asked' } });
-    const composer = claudeIs('busy')(terminal);
+// Left in the box, a tall prompt shows its end alone: sent again, it is there already
+test('Claude Code: a prompt taller than its box is not typed again once what was asked over it is answered', async () => {
+  const terminal = simulatedClaude({ trouble: { at: 1, what: 'asked' } });
+  const composer = claudeIs('busy')(terminal);
+  const prompt = Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n');
 
-    const first = await composer.send(session, prompt);
-    await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
-    const second = await composer.send(session, prompt);
+  const first = await composer.send(session, prompt);
+  await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+  const second = await composer.send(session, prompt);
 
-    assert.deepEqual({ first, second, queued: terminal.queued(), left: terminal.box() }, { first: refused, second: queued, queued: [prompt], left: '' });
-  });
-}
+  assert.deepEqual({ first, second, queued: terminal.queued(), left: terminal.box() }, { first: refused, second: queued, queued: [prompt], left: '' });
+});
 
 // Changed in the page before it is sent again, the prompt takes the place of the one in the terminal's box; typed behind it,
 // both would go as one. A draft of someone's own there it joins, as ever. Codex has a long text erased by its lines, and the ! of a
@@ -988,14 +991,33 @@ for (const agent of agents) {
   });
 }
 
-// A side question of many words is taken for a paste, and a paste is a prompt to the agent, no command: it is not entered, to go
-// into the conversation, but taken out again
-test('A side question too long for a command is not sent as a prompt', async () => {
-  const terminal = simulatedClaude();
+// Claude Code takes more than so much that comes at once for a paste: the model is told that the words may not be its user's, and no
+// command is read out of them
+const sentences = (/** @type {number} */ length) => Array.from({ length }, (_, at) => (at % 40 === 39 ? '\n' : 'Water the beds. '[at % 16])).join('');
+/** @type {readonly [what: string, prompt: string, reads?: string][]} */
+const longPrompts = [
+  ['of as much as it takes for typed', `${sentences(799)}.`],
+  ['of a character more', `${sentences(800)}.`],
+  ['of many times that', `${sentences(5000)}.`],
+  ['of one word', 'w'.repeat(3000)],
+  ['of emoji', `Beds:${'🌱'.repeat(1500)}`],
+  ['of emoji, a letter further on', `Beds: ${'🌱'.repeat(1500)}`],
+  ['with tabs', 'Beds:\n\tsunny\n\tshady', 'Beds:\n    sunny\n    shady'],
+];
+for (const [what, prompt, reads = prompt] of longPrompts) {
+  test(`Claude Code: a prompt ${what} is its user's own words`, async () => {
+    const terminal = simulatedClaude();
 
-  const outcome = await claudeIs('busy')(terminal).btw(session, 'Is the soil in this bed too dry for tomatoes? '.repeat(20));
+    const outcome = await claudeIs('busy')(terminal).send(session, prompt);
 
-  assert.deepEqual({ outcome, entered: terminal.sent.includes('enter'), left: terminal.box() }, { outcome: { ok: false, error: 'not-asked' }, entered: false, left: '' });
+    assert.deepEqual({ outcome, queued: terminal.queued(), left: terminal.box() }, { outcome: queued, queued: [reads], left: '' });
+  });
+}
+
+test('Claude Code: a side question of any length is asked', async () => {
+  const outcome = await claudeIs('busy')(simulatedClaude()).btw(session, 'Is the soil in this bed too dry for tomatoes? '.repeat(40));
+
+  assert.deepEqual(outcome, { ok: true, answer: 'It is in src/config.ts.' });
 });
 
 // The view of the transcript has no use for a command's letters — but for a q, which closes it: the letters after it would stand
@@ -1146,24 +1168,21 @@ test('An answer tells what it rewound though the message stays in the terminal',
   assert.deepEqual({ outcome, left: terminal.box() }, { outcome: { ok: true, rewind: { rewoundFrom: 'p1', lastPrompt: 'p2' } }, left: 'Add a price filter' });
 });
 
-// A message with more lines than the box has room for comes back with its first ones out of view, and a long one as the mark of a
-// paste. Left in the box, it would go to Claude once more, in front of the next prompt
+// A message with more lines than the box has room for comes back with its first ones out of view, and one pasted in the terminal as
+// the mark of a paste. Left in the box, it would go to Claude once more, in front of the next prompt
 test('A rewound message is taken out of the terminal however its box shows it', async () => {
-  const things = (/** @type {number} */ count) => Array.from({ length: count }, (_, at) => `- the thing number ${at + 1}`).join('\n');
   const rewind = { rewoundFrom: 'p1', lastPrompt: 'p2' };
-  const [tall, long] = [things(20), things(60)];
+  const message = Array.from({ length: 60 }, (_, at) => `- the thing number ${at + 1}`).join('\n');
 
-  const seen = await Promise.all([tall, long].map(async (message) => {
-    const [byButton, byCard] = [simulatedClaude({ message }), simulatedClaude({ message, shows: 'confirmation' })];
+  const seen = await Promise.all([false, true].map(async (wasPasted) => {
+    const [byButton, byCard] = [simulatedClaude({ message, wasPasted }), simulatedClaude({ message, wasPasted, shows: 'confirmation' })];
     const button = await rewinding(message, 'conversation')(claudeIs('idle')(byButton));
     const card = await answering('Restore conversation', undefined, async () => [{ prompt: message, sentAt: undefined, rewind }])(claudeIs('idle')(byCard));
     return { button, card, left: [byButton.box(), byCard.box()] };
   }));
 
-  assert.deepEqual(seen, [
-    { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: tall, rewind }, left: ['', ''] },
-    { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: long, rewind }, left: ['', ''] },
-  ]);
+  const taken = { button: { ok: true, restoredPrompt: true }, card: { ok: true, prompt: message, rewind }, left: ['', ''] };
+  assert.deepEqual(seen, [taken, taken]);
 });
 
 // The message that the confirmation is about is looked up in the transcript, and a long one takes a while to read. The key goes
