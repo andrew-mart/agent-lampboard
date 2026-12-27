@@ -196,7 +196,8 @@ export function isWhereMeant(now, { asked, before, key, next }) {
   const { row, level } = takenTo(before, key);
   const cursor = cursorOf(now);
   if (cursor.row !== row || cursor.level !== level) return false;
+  // on the way to it, and in one's own words, a row may be called otherwise by now; and what is out of view was not seen
+  if (moves.has(next) || key === 'words') return true;
   const meant = rowsOf(asked)[row];
-  // words typed on a line are its name from then on; and what a row out of view is called was not seen
-  return key === 'words' || meant === outOfView || meant?.label === rowsOf(now)[row]?.label;
+  return meant === outOfView || meant?.label === rowsOf(now)[row]?.label;
 }

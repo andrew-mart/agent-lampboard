@@ -415,6 +415,27 @@ const questions = [
       'Cancel (Esc)': 'esc',
     },
   },
+  // in a narrow terminal that row is drawn anew under the cursor: the arrows go over it all the same, and it is picked once it has the cursor
+  {
+    what: 'Claude Code: whether to run a command in a narrow terminal, the cursor under what not to ask about again',
+    agent: 'claude',
+    screen: (sent) => {
+      const cursor = 2 + moved(sent, 'down', 'up');
+      const command = cursor === 1 ? ['2. Yes, and don’t   npm te…', '   ask again for:'] : ['2. Yes, and don’t ask', '   again for: npm test *'];
+      const rows = [['1. Yes'], command, ['3. Yes, and switch to auto', '   mode'], ['4. No']];
+      return [
+        '─'.repeat(30),
+        ' Bash command',
+        ' npm test',
+        '',
+        ' Do you want to proceed?',
+        ...rows.flatMap((row, at) => row.map((line, part) => ` ${at === cursor && part === 0 ? '❯' : ' '} ${line}`)),
+        '',
+        ' esc to cancel',
+      ];
+    },
+    keys: { Yes: 'up up enter', 'Yes, and don’t ask': 'no-dialog after up', 'Yes, and switch to auto': 'enter', No: 'down enter', 'Cancel (Esc)': 'esc' },
+  },
   {
     what: 'Claude Code: whether to run a command, a note to the answer open',
     agent: 'claude',
@@ -675,6 +696,12 @@ const questions = [
       Submit: 'down down down down down enter',
       'Cancel (Esc)': 'esc',
     },
+  },
+  {
+    what: 'Claude Code: several answers in a very low terminal, the cursor in one’s own words, ticked',
+    agent: 'claude',
+    screen: lowQuestion({ header: 'Ask · Beds', answers: ['[ ] Sunny', '[ ] Shady', '[ ] Dry', '[ ] Low', '[✔] Moist'], onward: 'Submit', room: 1, cursor: 4 }),
+    keys: { '☑ Moist': 'up 5', '↑ 4 more': 'up', Submit: 'down enter', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: several answers in a low terminal, the cursor on the row that goes on',
