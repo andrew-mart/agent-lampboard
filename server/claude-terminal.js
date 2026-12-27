@@ -4,7 +4,7 @@ import { briefLooks, hasDrawn, isSameDrawn, settleOn, settleWhileChanging } from
 import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
-import { holdsQueued, inputBox, isBoxAtTheEdge, plainScreen, shownInBox, textInBox } from './claude-screen.js';
+import { holdsQueued, inputBox, isBoxAtTheEdge, isBoxForShell, plainScreen, shownInBox, textInBox } from './claude-screen.js';
 import { asTyped, backspacesFor, wordsOf } from './claude-typing.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
 import { byLetters, clearDraft, emptyBox, erase, erasedLooks, isAtItsEnd, isEmpty, isInBox, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
@@ -199,21 +199,23 @@ function draftOf(styled) {
  * @param {import('./composer.js').QueueAsked} asked
  * @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>}
  */
-async function takeBackQueue(terminal, { sent, waiting }) {
+async function takeBackQueue(terminal, { sent, queue }) {
   // a transcript that cannot be read has nothing to tell, and the box may show them all
-  const written = await waiting().catch(() => []);
+  const { waiting, takenBack } = await queue().catch(() => ({ waiting: [], takenBack: async () => [] }));
   const screen = await terminal.read();
   if (screen === undefined || shownInBox(screen) === undefined) return { ok: false, error: 'asking' };
-  // the hint shows in the empty box alone, though its first letter may read as one typed
+  // the hint shows in the empty box alone
   if (!holdsQueued((await terminal.styled()) ?? '')) return { ok: false, error: inputBox(screen) === '' ? 'empty' : 'box-not-empty' };
   if (!(await terminal.keys('up'))) return { ok: false, error: 'send-failed' };
   const styled = await settleOn({ ...terminal, read: terminal.styled }, (styled) => !holdsQueued(styled) && (shownInBox(plainScreen(styled)) ?? '') !== '');
   if (styled === undefined) return { ok: false, error: 'not-taken' };
   const back = plainScreen(styled);
   const shown = inputBox(back);
-  // of a box that shows the end alone the transcript tells how many they are
+  // of a box that shows the end alone the transcript tells how many they are. Each is written down within a moment
   const typed = shown === undefined ? [] : lastOnesOf(sent);
-  const messages = textInBox(back, { typed, written: written.length === 0 ? undefined : written.join('\n\n') });
+  const went = (await settleOn({ read: takenBack, wait: terminal.wait }, (words) => words.length > 0, briefLooks)) ?? waiting;
+  const written = went.length === 0 ? undefined : `${isBoxForShell(back) ? '!' : ''}${went.join('\n\n')}`;
+  const messages = textInBox(back, { typed, written });
   return messages !== undefined && (await emptyBox(terminal, shown ?? messages)) ? { ok: true, text: messages } : { ok: false, error: 'box-not-cleared' };
 }
 

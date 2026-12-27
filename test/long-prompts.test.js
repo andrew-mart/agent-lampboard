@@ -13,6 +13,8 @@ const composerTo = (agent, terminal) => composerOver({ herdr: terminal.run, find
 /** @param {number} count @param {(n: number) => string} line */
 const lines = (count, line) => Array.from({ length: count }, (_, at) => line(at + 1)).join('\n');
 const sent = { ok: true, pane: 'w1:p1' };
+/** What Claude Code writes down of its queue: the messages there, and those that went back into its box. @param {readonly string[]} waiting @param {readonly string[]} takenBack */
+const queueOf = (waiting, takenBack) => async () => ({ waiting, takenBack: async () => takenBack });
 
 /** The screens that Claude Code draws on: what is taller than its box there, and what than the terminal. */
 const screens = /** @type {const} */ ([['its box', { isOnOwnScreen: false }], ['the terminal', { isOnOwnScreen: true }]]);
@@ -79,6 +81,26 @@ for (const [place, screen] of screens) {
   });
 }
 
+// What Claude Code writes down as its messages go back into the box is what is there. Those of one that was killed are in the transcript's
+// queue for good. A command for the shell is written down without its !, and stays in the queue while there are other messages
+for (const [place, screen] of screens) {
+  /** @type {readonly [what: string, queue: readonly string[], waiting: readonly string[], takenBack: readonly string[], text: string, left: readonly string[]][]} */
+  const queues = [
+    ['of a Claude Code that was killed before', [tall], ['Lost long ago', tall], [tall], tall, []],
+    ['that is a command for the shell', [`!${tall}`], [tall], [tall], `!${tall}`, []],
+    ['among which is a command for the shell', ['Mind the frost', '!npm test', tall], ['Mind the frost', 'npm test', tall], ['Mind the frost', tall], `Mind the frost\n\n${tall}`, ['!npm test']],
+  ];
+  for (const [what, queue, waiting, takenBack, text, left] of queues) {
+    test(`Claude Code: a queue taller than ${place}, ${what}, comes back as it is in the box`, async () => {
+      const terminal = simulatedClaude({ ...screen, queue });
+
+      const told = await composerTo('claude', terminal).takeBackQueue(session, undefined, queueOf(waiting, takenBack));
+
+      assert.deepEqual({ told, left: terminal.box(), queued: terminal.queued() }, { told: { ok: true, text }, left: '', queued: left });
+    });
+  }
+}
+
 // On the alternate screen of a low terminal the rule under the box is out of view, and so may be the last lines of the draft
 const threeLines = 'Water the beds\nand the pots\nby the wall';
 for (const [rows, rowsOfBox] of /** @type {const} */ ([['11 rows', 3], ['9 rows', 2], ['7 rows', 1]])) {
@@ -88,7 +110,7 @@ for (const [rows, rowsOfBox] of /** @type {const} */ ([['11 rows', 3], ['9 rows'
 
       const told = {
         sent: await composerTo('claude', terminal).send(session, prompt),
-        takenBack: await composerTo('claude', terminal).takeBackQueue(session, undefined, async () => [prompt]),
+        takenBack: await composerTo('claude', terminal).takeBackQueue(session, undefined, queueOf([prompt], [prompt])),
         stopped: await composerTo('claude', stopped).interrupt(session, async () => ({ uuid: 'p1', text: prompt })),
       };
 

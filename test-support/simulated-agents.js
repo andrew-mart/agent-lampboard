@@ -378,6 +378,13 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     putInBox(pasted, { isPasted: true });
   };
   let queue = [...waiting];
+  /** The messages out of its queue into the box: commands for the shell stay there while there are others, and come back as one. */
+  const takeQueueBack = () => {
+    const commands = queue.filter((one) => one.startsWith('!'));
+    const words = queue.filter((one) => !one.startsWith('!')).map((one) => one.replace(pastedPart, (_, pasted) => marked(pasted)));
+    box = shortened(words.length > 0 ? words.join('\n') : commands.map((one, at) => (at === 0 ? one : one.slice(1))).join('\n'));
+    queue = words.length > 0 ? commands : [];
+  };
   let back = stopped;
   let shortcuts = isHelpOpen;
   /** @type {'box' | 'question' | 'models' | 'panel' | 'messages' | 'confirmation' | 'transcript' | 'help'} */
@@ -448,7 +455,7 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
       else if (key === 'enter' && box !== '') queue.push(prompt());
       if (key === 'enter' || key === 'ctrl+s') box = '';
       if (key === 'ctrl+s') queue = [];
-      if (key === 'up' && box === '') [box, queue] = [shortened(queue.map((one) => one.replace(pastedPart, (_, pasted) => marked(pasted))).join('\n')), []];
+      if (key === 'up' && box === '') takeQueueBack();
       if (key === 'backspace') box = box.replace(lastInBox, '');
       if (key !== 'esc') return;
       if (shortcuts || listsFiles) {

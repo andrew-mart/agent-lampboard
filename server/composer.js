@@ -68,10 +68,11 @@ import { toTerminalInput } from './herdr.js';
  * @typedef {object} QueueAsked
  * @property {readonly string[]} sent — the prompts the page sent the session, the latest last
  * @property {string | undefined} offered — the message the page offered to edit, where it is one
- * @property {Waiting} waiting
+ * @property {QueueNow} queue
  *
- * @typedef {() => Promise<readonly string[]>} Waiting — the prompts in Claude Code's queue, by its transcript: it writes down none of
- *   another agent's, and none once they are out of the queue
+ * @typedef {() => Promise<{ waiting: readonly string[], takenBack: () => Promise<readonly string[]> }>} QueueNow — Claude Code's queue, as
+ *   its transcript has it, which tells of no other agent's. waiting: the messages in it, those of a Claude Code that was killed among
+ *   them; takenBack: those that went back into the box since. A command for the shell is there without its !
  * @typedef {() => Promise<readonly import('./rewind.js').MenuMessage[]>} RewindMenu — the messages the rewind menu lists; read only
  *   when an answer puts one back
  * @typedef {() => Promise<{ uuid: string, text: string } | undefined>} Unanswered — the last prompt of the conversation, where the
@@ -213,11 +214,11 @@ export function createComposer({ herdr, panes, agents }) {
      * terminal shows them when they were queued there. The turn under way goes on.
      * @param {string} sessionId
      * @param {string} [offered] The Codex follow-up the page offered to edit.
-     * @param {Waiting} [waiting]
+     * @param {QueueNow} [queue]
      * @returns {Promise<TakeBackOutcome>}
      */
-    takeBackQueue: (sessionId, offered, waiting = async () => []) =>
-      drive(sessionId, (session) => session.takeBackQueue({ sent: sentTo(sessionId), offered, waiting })),
+    takeBackQueue: (sessionId, offered, queue = async () => ({ waiting: [], takenBack: async () => [] })) =>
+      drive(sessionId, (session) => session.takeBackQueue({ sent: sentTo(sessionId), offered, queue })),
     /**
      * A side question, as /btw in the session's terminal: the agent answers from the conversation without adding to it.
      * @param {string} sessionId

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { queueAfter, waitingPrompts } from '../public/model/queue.js';
+import { queueAfter, takenBack, waitingPrompts } from '../public/model/queue.js';
 
 const at = '2026-10-11T09:00:00.000Z';
 /** @param {string} content */
@@ -27,6 +27,13 @@ test('queue_Should_ShowPromptsSentWhileClaudeWorks_UntilClaudeTakesTheOldest', (
 test('queue_Should_DropPromptTakenOutOfTurn', () => {
   assert.deepEqual(waitingAfter([enqueue('First'), enqueue('Second'), remove('Second')]), ['First']);
   assert.deepEqual(waitingAfter([enqueue('First'), enqueue('Second'), popAll]), []);
+});
+
+// One record for each message that goes back into the box, with its words; an earlier Claude Code writes one alone, without any, for them all
+test('A message that goes back into the box is told by its words', () => {
+  const words = { ...popAll, content: 'First' };
+
+  assert.deepEqual([words, popAll, enqueue('First'), remove('First'), answer].map(takenBack), ['First', undefined, undefined, undefined, undefined]);
 });
 
 // Claude Code queues its own notes on finished background tasks too: not the user's to see as waiting, but in the line

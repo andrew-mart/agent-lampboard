@@ -252,6 +252,9 @@ test('A question drawn only after the look at what was typed is left as it came'
   assert.deepEqual(touched.flat(), []);
 });
 
+/** What Claude Code writes down of its queue: the messages there, and those that went back into its box. @param {readonly string[]} waiting @param {readonly string[]} [takenBack] */
+const queueOf = (waiting, takenBack = []) => async () => ({ waiting, takenBack: async () => takenBack });
+
 /** Each agent at work. */
 const atWork = {
   'Claude Code': { starts: simulatedClaude, over: claudeIs('busy') },
@@ -1078,7 +1081,7 @@ for (const [place, screen] of screensOfClaude) {
     // the page's own is the last of them, and what the box shows is the end of that one alone, too
     await composer.send(session, tall);
 
-    const told = await composer.takeBackQueue(session, undefined, async () => ['Mind the frost\nin the morning', tall]);
+    const told = await composer.takeBackQueue(session, undefined, queueOf(['Mind the frost\nin the morning', tall]));
 
     assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, text: `Mind the frost\nin the morning\n\n${tall}` }, left: '' });
   });
@@ -1106,7 +1109,7 @@ test('Claude Code: a queue is out of the box once nothing is left there, out of 
     },
   });
 
-  const told = await composer.takeBackQueue(session, undefined, async () => [message]);
+  const told = await composer.takeBackQueue(session, undefined, queueOf([message]));
 
   assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, text: message }, left: '' });
 });
@@ -1114,7 +1117,7 @@ test('Claude Code: a queue is out of the box once nothing is left there, out of 
 test('Claude Code: a message that was pasted comes back out of the queue as what was pasted', async () => {
   const terminal = simulatedClaude({ queue: ['Mind the frost', `Water these:\n\n\n<pasted_content id="0cf2">\n${tall}\n</pasted_content id="0cf2">`] });
 
-  const told = await claudeIs('busy')(terminal).takeBackQueue(session, undefined, async () => ['Mind the frost', `Water these:\n${tall}`]);
+  const told = await claudeIs('busy')(terminal).takeBackQueue(session, undefined, queueOf(['Mind the frost', `Water these:\n${tall}`]));
 
   assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, text: `Mind the frost\n\nWater these:\n${tall}` }, left: '' });
 });
@@ -1125,7 +1128,7 @@ test('Claude Code: messages too long to be shown whole come back out of the queu
   const composers = [known, late].map(claudeIs('busy'));
   for (const composer of composers) await composer.send(session, endless);
 
-  const told = await Promise.all(composers.map((composer, at) => composer.takeBackQueue(session, undefined, async () => (at === 0 ? ['Mind the frost', endless] : []))));
+  const told = await Promise.all(composers.map((composer, at) => composer.takeBackQueue(session, undefined, queueOf(at === 0 ? ['Mind the frost', endless] : []))));
 
   assert.deepEqual({ told, left: [known.box(), late.box()] }, { told: [{ ok: true, text: `Mind the frost\n\n${endless}` }, { ok: true, text: endless }], left: ['', ''] });
 });

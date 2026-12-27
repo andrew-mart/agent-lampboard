@@ -2844,18 +2844,25 @@ test('queueBack_Should_PassTheCodexPreviewTheUserChoseToEdit', async (t) => {
   assert.deepEqual(calls.filter(([name]) => name === 'takeBackQueue'), [['takeBackQueue', sessionId, 'Check the limits']]);
 });
 
-// The terminal's box may show a part of them alone, or a mark for what was pasted
+// The terminal's box may show a part of them alone, or a mark for what was pasted. Claude Code writes down each as it goes there. It did so
+// for all of an earlier queue as well
 test('The messages taken back out of the queue are told by the transcript', async (t) => {
-  /** @type {(id: string, shown?: string, waiting?: import('../server/composer.js').Waiting) => Promise<import('../public/model/composer.js').TakeBackOutcome>} */
-  const takeBackQueue = async (_, shown, waiting = async () => []) => ({ ok: true, text: (await waiting()).join('|') });
-  const { file, port } = await withServer(t, { terminal: { takeBackQueue } });
   const noted = (/** @type {string} */ operation, /** @type {string} */ content) => `${JSON.stringify({ type: 'queue-operation', operation, timestamp: at, content })}\n`;
   const pasted = 'Look:\n\n<pasted_content id="0cf2">\none\ntwo\n</pasted_content id="0cf2">';
-  await appendFile(file, noted('enqueue', 'Water the beans') + noted('dequeue', 'Water the beans') + noted('enqueue', 'Mind the frost') + noted('enqueue', pasted));
+  /** @type {import('../server/composer.js').Composer['takeBackQueue']} */
+  const takeBackQueue = async (_, shown, queue) => {
+    if (queue === undefined) throw new Error('nobody tells of the queue');
+    const { waiting, takenBack } = await queue();
+    const before = await takenBack();
+    await appendFile(file, noted('popAll', 'Mind the frost') + noted('popAll', pasted));
+    return { ok: true, text: [waiting, before, await takenBack()].map((messages) => messages.join('|')).join(' / ') };
+  };
+  const { file, port } = await withServer(t, { terminal: { takeBackQueue } });
+  await appendFile(file, noted('enqueue', 'Water the beans') + noted('popAll', 'Water the beans') + noted('enqueue', 'Mind the frost') + noted('enqueue', pasted));
 
   const response = await post(port, '/api/queue/back', pageHeaders(port), JSON.stringify({ session: sessionId }));
 
-  assert.deepEqual(JSON.parse(response.body), { ok: true, text: 'Mind the frost|Look:\none\ntwo' });
+  assert.deepEqual(JSON.parse(response.body), { ok: true, text: 'Mind the frost|Look:\none\ntwo /  / Mind the frost|Look:\none\ntwo' });
 });
 
 // A Codex side conversation is archived from the page, as Codex archives it in its terminal

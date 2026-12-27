@@ -227,22 +227,24 @@ export function showsTranscript(screen) {
 /** Dim text — SGR 2 — up to the next escape: where its style is reset, or the line ends. */
 const dimText = /\u001b\[2m[^\u001b]*/g;
 
+/** What Claude Code's empty prompt box tells — dim, but for the letter under the cursor — while messages wait in its queue. */
+const queuedHint = /^\s*❯\s+Press up to edit queued messages\s*$/;
+
 /**
  * The screen as text, from what the terminal shows with its styles: what Claude Code draws dim in its prompt box — a
- * reply it suggests, which Tab takes — is not in the box, and is left out, the box as empty as it is.
+ * reply it suggests, which Tab takes, or its hint about the queue — is not in the box, and is left out, the box as empty as it is.
  * @param {string} styled — the screen with its escape sequences, as herdr reads it in ansi
  * @returns {string} — as herdr reads the screen in text
  */
 export function plainScreen(styled) {
   const plain = withoutStyles(styled);
-  const at = promptLine(plain.split('\n'));
+  const plainLines = plain.split('\n');
+  const at = promptLine(plainLines);
   if (at === undefined) return plain;
+  if (queuedHint.test(plainLines[at] ?? '')) return plainLines.with(at, '❯').join('\n');
   const lines = styled.split('\n');
   return withoutStyles(lines.with(at, (lines[at] ?? '').replace(dimText, '')).join('\n'));
 }
-
-/** What Claude Code's empty prompt box tells — dim — while messages wait in its queue. */
-const queuedHint = /^\s*❯\s+Press up to edit queued messages\s*$/;
 
 /**
  * Whether messages wait in Claude Code's queue, as its empty prompt box tells: its line alone — the conversation over it
