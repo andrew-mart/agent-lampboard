@@ -89,7 +89,8 @@ test('A draft that goes over the edge of a low terminal is told by the text that
   assert.deepEqual(known.map((written) => textInBox(inNineRows, { typed: [], written })), [inView, `${inView}\nand the peas`, undefined, undefined, undefined]);
 });
 
-// A question may end there as well, the cursor on its last answer; and so does the view of a pane that is scrolled up in herdr
+// A question may end there as well, the cursor on its last answer, which a rule parts from the first ones; and so does the view of a pane
+// that is scrolled up in herdr
 test('What ends at the edge of a terminal is no draft for the rule over it', () => {
   const answer = ['  2. Green', '  3. Type something.', rule, '❯ 4. Chat about this'];
   const scrolledUp = [...Array.from({ length: 10 }, (_, at) => `Line ${at + 1}`), rule, '❯ first open the tap,'];

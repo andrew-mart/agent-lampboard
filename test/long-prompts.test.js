@@ -104,7 +104,7 @@ for (const [place, screen] of screens) {
 // On the alternate screen of a low terminal the rule under the box is out of view, and so may be the last lines of the draft
 const threeLines = 'Water the beds\nand the pots\nby the wall';
 for (const [rows, rowsOfBox] of /** @type {const} */ ([['11 rows', 3], ['9 rows', 2], ['7 rows', 1]])) {
-  for (const [what, prompt] of /** @type {const} */ ([['three lines', threeLines], ['many lines', tall]])) {
+  for (const [what, prompt] of /** @type {const} */ ([['three lines', threeLines], ['many lines', tall], ['a numbered list', '1. Water the beds\n2. Rake the paths\n3. Rest']])) {
     test(`Claude Code: in a terminal of ${rows} a prompt of ${what} is sent, taken back out of the queue, and out of the box once it is stopped`, async () => {
       const [terminal, stopped] = [simulatedClaude({ rowsOfBox }), simulatedClaude({ rowsOfBox, stopped: prompt })];
 

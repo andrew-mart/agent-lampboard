@@ -186,8 +186,8 @@ function boxTallerThanScreen(lines, bottom) {
 const lowRows = 11;
 /** The lines of a draft that the box has in view at most in such a one, or would have, were it not for the edge. */
 const linesInLow = 3;
-/** An answer of a question that is asked in the box's place, under a rule of its own. */
-const answerRow = /^❯\s+\d+\.\s/;
+/** One of the last answers of a question asked in the box's place, which a rule parts from the first ones. A draft may be a list: that opens with 1. */
+const answerRow = /^❯\s+(?!1\.)\d+\.\s/;
 
 /**
  * That box in a low terminal, on the alternate screen: there is room for the rule over it, and for some lines of the draft down to the
