@@ -119,11 +119,12 @@ export async function settleWhileChanging(terminal, ready, watched, { still, mos
 }
 
 /**
- * Text without whitespace, frame bars and ellipses: the terminal wraps and frames lines at its own width.
+ * Text without whitespace, frame bars and ellipses: the terminal wraps and frames lines at its own width. A letter and its
+ * accent, two characters in the name of a file on a Mac, are the one letter they make: an agent may show them so.
  * @param {string} text
  */
 export function squash(text) {
-  return text.replace(/[\s│…]/g, '');
+  return text.normalize('NFC').replace(/[\s│…]/g, '');
 }
 
 /**

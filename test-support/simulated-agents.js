@@ -218,13 +218,13 @@ const keysIn = (text) => (/^\S*(?:\n|$)/.test(text) ? text.split('\n').filter((l
 
 /**
  * Claude Code's box between its rules, over its footer: of a draft with more lines the last ones, the rule over them telling
- * how many are out of view, none of them marked; a shell command with its ! in the mark's place. The rule over it ends in the
- * session's name, if it was given one.
+ * how many are out of view, none of them marked; a shell command with its ! in the mark's place. A letter and an accent of its
+ * own show as the one letter they make. The rule over it ends in the session's name, if it was given one.
  * @param {string} text
  * @param {string | undefined} name
  */
 function claudeBox(text, name) {
-  const lines = text.split('\n');
+  const lines = text.normalize('NFC').split('\n');
   const out = Math.max(0, lines.length - linesInView);
   const shell = text.startsWith('!');
   const [first = '', ...rest] = lines.slice(out);
