@@ -522,6 +522,11 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     // the hint about shortcuts stands under an empty box alone
     return boxes.thread !== '' && footers[backtrack] === footers.none ? '  tab to queue message' : footers[backtrack];
   };
+  /** How its queue shows a message: three lines of it at most. @param {string} text */
+  const followUp = (text) => {
+    const lines = text.split('\n');
+    return boxLines('  ↳', [...lines.slice(0, 3), ...(lines.length > 3 ? ['…'] : [])].join('\n  '));
+  };
   /** What it says of its turn over the box. */
   const turn = () => {
     if (!isAtWork) return [];
@@ -545,7 +550,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     backtrack === 'reverted' ? '• Conversation reverted to this point. File changes are unchanged.' : '• Tomatoes',
     '',
     ...turn(),
-    ...(queue.length === 0 ? [] : ['• Queued follow-up inputs', ...queue.map((text) => `  ↳ ${text}`), '    shift+← edit last queued message']),
+    ...(queue.length === 0 ? [] : ['• Queued follow-up inputs', ...queue.flatMap(followUp), '    shift+← edit last queued message']),
     ...(question !== undefined ? asking(question) : asks && own.isOpen() ? asking(own) : [...boxOf('thread'), '', '  ~/garden · GPT-6-Luna low', footer()]),
   ];
   /** @param {Question | undefined} question */
@@ -564,7 +569,8 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     else if (key === 'esc' && isAtWork && !isStopped) isStopped = true;
     else if (backtrack !== 'none' && key === 'enter') [backtrack, boxes.thread] = ['reverted', prompt];
     else if (key === 'esc') backtrack = backtrack === 'none' ? 'primed' : backtrack === 'primed' ? 'browsing' : 'none';
-    else if (key === 'shift+left' && boxes.thread === '') boxes.thread = queue.pop() ?? '';
+    // in the place of whatever the box holds
+    else if (key === 'shift+left' && queue.length > 0) boxes.thread = queue.pop() ?? '';
     else pressInBox(key, 'thread');
   };
   /** @param {string} key @param {'thread' | 'side'} which */

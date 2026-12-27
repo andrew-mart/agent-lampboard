@@ -645,6 +645,27 @@ test('Another draft in the place of a prompt for Codex is not sent', async () =>
   assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: false, error: 'box-not-empty' }, ['fix the flaky test']]);
 });
 
+// Codex takes the message queued last into its box in the place of what stands there: a draft written in the terminal would be
+// gone, and a command for the shell that ends in the same words is no such message
+test('The last of the queue of Codex is not sent in the place of a draft', async () => {
+  const outcomes = await Promise.all(['half a thought', '!echo later'].map(async (box) => {
+    const terminal = simulatedCodex({ box, queue: ['first', 'later'] });
+    return { outcome: await codexIs('busy')(terminal).sendNow(session, ''), sent: terminal.sent, left: terminal.box(), queued: terminal.queued() };
+  }));
+
+  const refused = { outcome: { ok: false, error: 'box-not-empty' }, sent: [], queued: ['first', 'later'] };
+  assert.deepEqual(outcomes, [{ ...refused, left: 'half a thought' }, { ...refused, left: '!echo later' }]);
+});
+
+// Of a message with many lines its queue shows the first ones, and its box the last
+test('The last of the queue of Codex is sent though it is taller than the box', async () => {
+  const terminal = simulatedCodex({ queue: ['first', shortLines] });
+
+  const outcome = await codexIs('busy')(terminal).sendNow(session, '');
+
+  assert.deepEqual({ outcome, sent: terminal.sent, left: terminal.box(), queued: terminal.queued() }, { outcome: { ok: true, pane: 'w1:p1' }, sent: ['shift+left', 'enter'], left: '', queued: ['first'] });
+});
+
 // Codex may ask nothing any more and have the side conversation open all the same
 test('A side conversation is told archived only once it is gone', async () => {
   const open = await simulatedCodex({ keys: 'side' }).run(['pane', 'read', 'w1:p1', '--source', 'visible', '--format', 'ansi']);
