@@ -9,7 +9,7 @@ import { driveCodexBtw } from './codex-btw.js';
 import { createCodexPrompts } from './codex-prompt.js';
 import { sendLastNow, takeBackLast } from './codex-queue.js';
 import { driveCodexRewind } from './codex-rewind.js';
-import { codexColumns, codexDialog, codexDraft, codexQueued, codexSwitchKey, interruptedTurns, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
+import { asksForSubagent, codexColumns, codexDialog, codexDraft, codexQueued, codexSwitchKey, interruptedTurns, showsQueuedQuestion, showsSideConversation, showsSubagent, showsWorking } from './codex-screen.js';
 import { answerDialog } from './dialog-answer.js';
 import { stopByEsc } from './stop.js';
 
@@ -27,10 +27,12 @@ const win32CtrlSlash = '\u001b[191;53;47;1;8;1_\u001b[191;53;47;0;8;1_';
 const stopTries = 3;
 
 /**
- * @param {SideToggle} [sideToggle] - this computer's own, unless told
+ * @param {object} codex
+ * @param {(session: string) => Promise<number | undefined>} codex.lengthOf — of a session's file, in bytes, with all that it has written by now
+ * @param {SideToggle | undefined} [codex.sideToggle] - this computer's own, unless told
  * @returns {import('./composer.js').ComposedAgent}
  */
-export function codexSessions(sideToggle = process.platform === 'win32' ? 'win32' : 'keys') {
+export function codexSessions({ lengthOf, sideToggle = process.platform === 'win32' ? 'win32' : 'keys' }) {
   const prompts = createCodexPrompts();
 
   return (pane, { session, status, column: ofSide }, find) => {
@@ -41,7 +43,7 @@ export function codexSessions(sideToggle = process.platform === 'win32' ? 'win32
     };
     const column = ofSide ?? 'main';
     const working = status === 'busy';
-    const terminal = columnTerminal(pane, column, sideToggle);
+    const terminal = columnTerminal(pane, { column, toggle: sideToggle, lengthNow: () => lengthOf(session) });
     return {
       pane: pane.pane,
       look: async () => seenOn(terminal, await terminal.read(), working),
@@ -82,12 +84,16 @@ export function codexSessions(sideToggle = process.platform === 'win32' ? 'win32
  * for this column goes in only if it had the keys as the terminal was looked at last. A text is pasted: of one typed Codex takes
  * each letter for a key — should it ask about a command by then, any y allows it, any p for good.
  * @param {import('./agent-terminal.js').PaneTerminal} pane
- * @param {'main' | 'side'} column — the thread's, or the side conversation's beside it
- * @param {SideToggle} toggle
+ * @param {object} session
+ * @param {'main' | 'side'} session.column — the thread's, or the side conversation's beside it
+ * @param {SideToggle} session.toggle
+ * @param {() => Promise<number | undefined>} session.lengthNow — of its file
  */
-function columnTerminal(pane, column, toggle) {
+function columnTerminal(pane, { column, toggle, lengthNow }) {
   /** As the terminal was looked at last. */
   let hasKeys = false;
+  /** How long the file was then, where Codex asks something it shows a part of; none: it grew meanwhile. @type {number | undefined} */
+  let length;
   const look = async () => {
     const styled = await pane.styled();
     const columns = styled === undefined ? undefined : codexColumns(withoutStyles(styled));
@@ -107,12 +113,33 @@ function columnTerminal(pane, column, toggle) {
       return styled === undefined ? undefined : withoutStyles(styled);
     },
     styled: async () => (await look()).styled,
-    read: async () => (await columns())?.[column],
+    /**
+     * Its column of the screen. Of a long command Codex shows the beginning, and the next one may look the same. How long the file is tells
+     * the two apart, where it is the same before the screen is read and after: Codex writes nothing there while it waits for an answer, and
+     * what came of a command before it asks about the next. Nothing is written between two it asks about at once: they are not told apart.
+     */
+    async read() {
+      const screen = (await columns())?.[column];
+      if (screen === undefined || codexDialog(screen)?.isPart !== true) return screen;
+      const before = await lengthNow();
+      const now = (await columns())?.[column];
+      length = (await lengthNow()) === before ? before : undefined;
+      return now;
+    },
     /** @param {string[]} keys */
     keys: async (...keys) => hasKeys && pane.keys(...keys),
     /** @param {string} text */
     text: async (text) => hasKeys && pane.paste(text),
-    box: codexBox,
+    box: {
+      ...codexBox,
+      /** @param {string} screen — as it was read last */
+      dialogOf(screen) {
+        const asked = codexDialog(screen);
+        if (asked?.isPart !== true) return asked;
+        // what comes of a sub-agent's command is written into a file of its own
+        return length === undefined || asksForSubagent(asked) ? undefined : { ...asked, since: length };
+      },
+    },
     /**
      * The keys moved to the column's box where they go to the other: Ctrl+/ — or the key Codex names for it — and a wait
      * for Codex to draw its rules about that box. With no side conversation the thread has the keys as it is.
@@ -154,7 +181,7 @@ async function focused(terminal, refusal, command) {
  */
 function seenOn(terminal, screen, working) {
   if (screen === undefined) return { status: working ? 'busy' : 'idle', dialog: undefined, queued: [] };
-  const seen = { status: statusOn(screen, terminal.column, working), dialog: codexDialog(screen), queued: codexQueued(screen) };
+  const seen = { status: statusOn(screen, terminal.column, working), dialog: terminal.box.dialogOf(screen), queued: codexQueued(screen) };
   if (!showsQueuedQuestion(screen)) return seen;
   return {
     ...seen,

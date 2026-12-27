@@ -261,6 +261,9 @@ export function codexDialog(screen) {
   };
 }
 
+/** Whether a sub-agent asks: Codex names its thread over what it wants to do. @param {import('./dialog-steps.js').TerminalDialog} asked */
+export const asksForSubagent = ({ lines }) => lines.some((line) => line.startsWith('Thread: '));
+
 /**
  * What a question can be answered with, and the lines it stands on.
  * @typedef {{ options: ScreenOption[], first: number, last: number, goesOn?: boolean }} OptionList — goesOn: there are more under them
