@@ -233,8 +233,25 @@ export function showsTranscript(screen) {
 /** Dim text — SGR 2 — up to the next escape: where its style is reset, or the line ends. */
 const dimText = /\u001b\[2m[^\u001b]*/g;
 
-/** What Claude Code's empty prompt box tells — dim, but for the letter under the cursor — while messages wait in its queue. */
+/** What Claude Code's empty prompt box tells while messages wait in its queue. */
 const queuedHint = /^\s*❯\s+Press up to edit queued messages\s*$/;
+/**
+ * That in a style of its own, dim or grey, but for the letter under the cursor. A draft of those words has none. The mark before it is
+ * grey, too, while Claude works.
+ */
+const styledHint = /\u001b\[(?!0?m)[\d;]*m(?:❯\s+)?P?ress up to edit queued messages/;
+/** A style, other than that of the cursor. */
+const anyStyle = /\u001b\[(?!(?:0|7|27)?m)[\d;]*m/;
+
+/**
+ * Whether the box's first line is that hint. A terminal without colours shows no difference to a draft of those words.
+ * @param {string} styled — the screen with its escape sequences
+ * @param {number} at — that line's place
+ */
+function isHintAt(styled, at) {
+  const line = styled.split('\n')[at] ?? '';
+  return queuedHint.test(withoutStyles(line)) && (styledHint.test(line) || !anyStyle.test(styled));
+}
 
 /**
  * The screen as text, from what the terminal shows with its styles: what Claude Code draws dim in its prompt box — a
@@ -247,7 +264,7 @@ export function plainScreen(styled) {
   const plainLines = plain.split('\n');
   const at = promptLine(plainLines);
   if (at === undefined) return plain;
-  if (queuedHint.test(plainLines[at] ?? '')) return plainLines.with(at, '❯').join('\n');
+  if (isHintAt(styled, at)) return plainLines.with(at, '❯').join('\n');
   const lines = styled.split('\n');
   return withoutStyles(lines.with(at, (lines[at] ?? '').replace(dimText, '')).join('\n'));
 }
@@ -259,9 +276,8 @@ export function plainScreen(styled) {
  * @returns {boolean}
  */
 export function holdsQueued(styled) {
-  const lines = withoutStyles(styled).split('\n');
-  const at = promptLine(lines);
-  return at !== undefined && queuedHint.test(lines[at] ?? '');
+  const at = promptLine(withoutStyles(styled).split('\n'));
+  return at !== undefined && isHintAt(styled, at);
 }
 
 /**

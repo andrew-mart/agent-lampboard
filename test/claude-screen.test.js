@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inputBox, isBoxCutAbove, isBoxForShell, plainScreen, shownInBox, showsTranscript, textInBox } from '../server/claude-screen.js';
+import { holdsQueued, inputBox, isBoxCutAbove, isBoxForShell, plainScreen, shownInBox, showsTranscript, textInBox } from '../server/claude-screen.js';
 
 // Claude Code's prompt box is between two rules; browsing its prompt history it titles the top one — still its box,
 // not a menu over it
@@ -181,6 +181,34 @@ test('plainScreen_Should_LeaveSuggestedPromptOutOfBox_ButKeepWordsTyped', () => 
   const typed = screenWith('❯\u00a0\u001b[0mда, запускай тесты\r');
 
   assert.deepEqual([inputBox(plainScreen(suggested)), plainScreen(typed)], ['', ['● Тесты запускать?', '────────────────', '❯\u00a0да, запускай тесты', '────────────────', '  ⏵⏵ bypass permissions on', ''].join('\n')]);
+});
+
+// The hint is dim or, in a light theme, grey, but for the letter under the cursor. The box's mark before it is grey while Claude works.
+// Without colours the hint's words alone tell it
+test('A draft that opens with the words of the hint about the queue is a draft, and the hint is none', () => {
+  const words = 'Press up to edit queued messages';
+  const [plainRule, rule] = ['────────────────', '\u001b[38;2;136;136;136m────────────────\u001b[0m'];
+  const cursor = '\u001b[0m\u001b[7mP\u001b[0m';
+  const box = (/** @type {readonly string[]} */ ...lines) => ['● Water it.', ...lines, '  ⏸ manual mode on'].join('\n');
+  const hints = [
+    box(rule, `❯ ${cursor}\u001b[2m${words.slice(1)}\u001b[0m`, rule),
+    box(rule, `❯ ${cursor}\u001b[38;2;95;95;95m${words.slice(1)}\u001b[0m`, rule),
+    box(rule, `❯ \u001b[2m${words}\u001b[0m`, rule),
+    box(rule, `\u001b[0m\u001b[38;2;95;95;95m❯ ${words}\u001b[0m`, rule),
+    box(rule, `\u001b[0m\u001b[38;5;240m❯ ${words}\u001b[0m`, rule),
+    box(plainRule, `❯ ${cursor}${words.slice(1)}`, plainRule),
+    box(plainRule, `❯ ${words}`, plainRule),
+  ];
+  const drafts = [
+    box(rule, `❯ ${words}\u001b[0m\u001b[7m \u001b[0m`, rule),
+    box(rule, `❯ ${cursor}${words.slice(1)}`, rule),
+    box(rule, `\u001b[0m\u001b[38;2;95;95;95m❯ \u001b[0m${words}`, rule),
+    box(rule, `❯ ${words}`, '  what does that mean?', rule),
+  ];
+
+  const seen = [...hints, ...drafts].map((styled) => [holdsQueued(styled), inputBox(plainScreen(styled))]);
+
+  assert.deepEqual(seen, [...hints.map(() => [true, '']), [false, words], [false, words], [false, words], [false, `${words} what does that mean?`]]);
 });
 
 // A blank screen — a shell cleared — is read as herdr's text of it is: nothing
