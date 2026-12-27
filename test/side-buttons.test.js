@@ -20,7 +20,12 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 test('sideButtons_Should_GoBetweenThreadAndSideConversation_ByNamedChips_AndArchiveOnSecondPress', async () => {
   /** @type {string[]} */
   const done = [];
-  const actions = { go: (/** @type {string} */ id) => void done.push(`go ${id}`), archive: async () => { done.push('archive'); return /** @type {const} */ ({ ok: true }); }, titleOf };
+  const go = (/** @type {string} */ hash) => void done.push(`go ${hash}`);
+  const actions = {
+    address: { go, willLead: () => (/** @type {string} */ hash) => (go(hash), true) },
+    archive: async () => { done.push('archive'); return /** @type {const} */ ({ ok: true }); },
+    titleOf,
+  };
   const overThread = sideButtons('garden', actions);
   const overSide = sideButtons('tomato', actions);
   /** @param {ReturnType<typeof sideButtons>} buttons */
@@ -42,8 +47,8 @@ test('sideButtons_Should_GoBetweenThreadAndSideConversation_ByNamedChips_AndArch
     { visible, afterOnePress, done, closed },
     {
       visible: { thread: ['Side · What colour is a ripe tomato?'], side: ['Thread · Name the vegetable', 'head-side-archive'] },
-      afterOnePress: ['go tomato', 'go garden'],
-      done: ['go tomato', 'go garden', 'archive', 'go garden'],
+      afterOnePress: ['go #/tomato', 'go #/garden'],
+      done: ['go #/tomato', 'go #/garden', 'archive', 'go #/garden'],
       closed: ['Thread · Name the vegetable'],
     },
   );

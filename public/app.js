@@ -132,7 +132,7 @@ const pages = isFromHomeScreen ? 'replaced' : 'kept';
 const drawers = createDrawers({ root: document.documentElement, backdrop: byId('drawer-backdrop', HTMLElement), history, pages });
 // a session or a herdr row chosen in the list makes way for it, the one shown too
 drawers.closeOnLinksIn(byId('sidebar', HTMLElement));
-const address = createPageAddress({ location, history: pages });
+const address = createPageAddress({ page: window, history: pages, drawers });
 address.followLinksIn(document);
 /** Whether a phone shows a session, nothing slid in over it: a swipe from an edge slides in what is there. */
 const swipeOpens = () => isNarrow() && document.documentElement.dataset.view === 'session' && !drawers.isOpen();
@@ -210,13 +210,21 @@ const dock = createDocDock({
 /** The conversations of the open session's tab and the tabs closed, for the panel. */
 const historyView = createHistoryView({
   open: (id) => {
-    // on a narrow screen the panel covers the feed
-    if (isNarrow()) filePanel.close();
     address.go(`#/${id}`);
+    makeWay();
   },
-  reopen: (id) => herdr.carryOut('reopenSession', { session: id }),
+  reopen: async (id) => {
+    const lead = address.willLead();
+    const opened = await herdr.carryOut('reopenSession', { session: id });
+    if (opened.ok && lead(`#/${id}`)) makeWay();
+    return opened;
+  },
   now: () => Date.now(),
 });
+/** What is gone to from the panel shows: on a narrow screen the panel covers it. */
+function makeWay() {
+  if (isNarrow()) filePanel.close();
+}
 
 // ---------- What a session is shown by
 
@@ -229,7 +237,7 @@ const heads = createHeads({
   panel: filePanel,
   history: historyView,
   toggleDrawer: drawers.toggle,
-  go: address.go,
+  address,
 }, overlays);
 const outlines = createOutlines({ layout, onJump: drawers.close });
 /** What the prompt boxes of the sessions hold, whichever of them is shown. */
@@ -321,11 +329,11 @@ const pathOpener = createPathOpener({
   openFolder: (path) => filePanel.showProject(browsedProjectAt(path)),
   iconOf,
 }, overlays);
-const sidebar = createSidebar({ layout, state, herdr, folders, go: address.go, pathButton: pathOpener.button }, overlays);
+const sidebar = createSidebar({ layout, state, herdr, folders, address, pathButton: pathOpener.button }, overlays);
 document.body.append(pathOpener.element);
 const tabBar = createTabBar({
   carryOut: herdr.carryOut,
-  open: address.go,
+  address,
   folders,
   toggleKept: herdr.toggleKept,
   corner: systemMeters.element,
@@ -355,18 +363,13 @@ const column = createFeedColumn({
  *   step: (direction: 'previous' | 'next') => void,
  *   answerPoint: (point: string) => void,
  *   putCommand: (command: string) => void,
+ *   isBegun: () => boolean,
  *   close: () => void,
  * } | undefined}
  */
 let session;
-/** The herdr pane whose terminal is open instead. @type {{ id: string, close: () => void } | undefined} */
+/** The herdr pane whose terminal is open instead. @type {{ id: string, isBegun: () => boolean, close: () => void } | undefined} */
 let terminal;
-/**
- * The session following the active one goes to: its box does not take the focus, as what the user is typing is meant for the
- * session before it.
- * @type {string | undefined}
- */
-let followedTo;
 
 /** All that stands around the feed shown is let go of, or the terminal itself: something else is to be shown. */
 function leave() {
@@ -390,7 +393,7 @@ function openSession(id) {
   const composer = createComposer(box, {
     agent,
     voices,
-    takesFocus: followedTo !== id,
+    mayTakeCursor: address.mayTakeCursor,
     phrases,
     // a dialog in the terminal — /mcp sent opened it: the slash commands sent may never be written down
     onDialog: view.forgetSentCommands,
@@ -401,7 +404,6 @@ function openSession(id) {
     },
     placeOf: () => whereItRan(id, state.now()),
   });
-  followedTo = undefined;
   const head = heads.overSession(id, {
     feed,
     typeCommand: box.typeCommand,
@@ -454,6 +456,7 @@ function openSession(id) {
     step: outline.step,
     answerPoint: composer.answerPoint,
     putCommand: composer.putCommand,
+    isBegun: composer.isBegun,
     close() {
       letGo();
       stopHearing();
@@ -483,6 +486,7 @@ function openTerminal(id) {
   });
   terminal = {
     id,
+    isBegun: view.isBegun,
     close() {
       letGo();
       view.dispose();
@@ -516,8 +520,8 @@ window.addEventListener('hashchange', () => {
 function followLatest() {
   const { isFollowing, latest } = state.now();
   if (!isFollowing || latest === undefined || latest.id === session?.id) return;
-  followedTo = latest.id;
-  address.go(`#/${latest.id}`);
+  // what its reader is typing is meant for the session before
+  address.goByItself(`#/${latest.id}`, { withCursor: false });
 }
 
 // ---------- Who is told what
@@ -553,7 +557,9 @@ state.watch(['layout', 'sessions', 'shown'], (now, before) => {
     column.feedOf(session.id)?.view.forgetSent();
     void herdr.readHistory();
   }
-  address.go(`#/${goTo}`);
+  // what is half written, in its box or on a terminal's line, stays with the one before: its other half would be a prompt of
+  // its own in the next one's
+  address.goByItself(`#/${goTo}`, { withCursor: (session ?? terminal)?.isBegun() !== true });
 });
 
 /**

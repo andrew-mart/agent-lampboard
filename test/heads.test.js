@@ -78,7 +78,7 @@ function headsOf(t) {
     panel: { showProject: notHere, showChanges: notHere, showHistory: notHere },
     history: { element: window.document.createElement('div'), reload: async () => undefined, summary: () => undefined },
     toggleDrawer: () => undefined,
-    go: () => undefined,
+    address: { go: () => undefined, willLead: () => () => true },
   }, createOverlays());
   const scroller = window.document.createElement('div');
   let kept = 0;

@@ -17,7 +17,8 @@ import { tintByWorkspace } from './workspace-tint.js';
  * @typedef {import('../model/history.js').History} History
  * @typedef {import('../model/history.js').Conversation} Conversation
  * @typedef {{ open: (id: string) => void, reopen: (id: string) => Promise<import('../model/herdr-commands.js').NewTab>, now: () => number }} HistorySource
- *   — open: a conversation shown on the page; reopen: a closed tab opened again in herdr, this conversation resumed in it
+ *   — open: a conversation shown on the page; reopen: a closed tab opened again in herdr, this conversation resumed in it and
+ *   shown on the page
  * @typedef {{ id: string, title: string, workspace: string, where: string, icon: string | undefined, ago: string, running: boolean, shown: boolean }} Row
  *   — a conversation as the panel lists it: where — its workspace, named without its icon, and its tab; running in its
  *   tab now, shown on the page
@@ -133,8 +134,7 @@ export function createHistoryView(source) {
       section.querySelector('.history-error')?.remove();
       void source.reopen(restores).then((opened) => {
         restore.disabled = false;
-        if (opened.ok) source.open(restores);
-        else section.append(h('div', { className: 'history-error', text: 'herdr did not open the tab.' }));
+        if (!opened.ok) section.append(h('div', { className: 'history-error', text: 'herdr did not open the tab.' }));
       });
     });
     return section;

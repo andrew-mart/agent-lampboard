@@ -25,11 +25,11 @@ const refusals = {
  * @param {Parameters<typeof startButtons>[0]} parts.installed
  * @param {import('../model/herdr-commands.js').CarryOut} parts.carryOut
  * @param {import('./folder-offers.js').Folders} parts.folders
- * @param {(target: string) => void} parts.open - goes to a page address: the workspace's first pane
+ * @param {import('./page-address.js').PageAddress['willLead']} parts.willLead - to the workspace's first pane
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, focus: () => void }}
  */
-export function createNewWorkspaceForm({ within, installed, carryOut, folders, open }, overlays) {
+export function createNewWorkspaceForm({ within, installed, carryOut, folders, willLead }, overlays) {
   const name = h('input', { className: 'herdr-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Name', 'aria-label': 'Name of the new workspace' } });
   const folder = h('input', { className: 'herdr-new-folder', attrs: { type: 'text', placeholder: folderExample(folders.separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new workspace' } });
   // no name given — or only the one the folder gave — follows the folder chosen
@@ -59,13 +59,16 @@ export function createNewWorkspaceForm({ within, installed, carryOut, folders, o
     error.textContent = '';
     create.hidden = true;
     const written = systemFolder(folder.value, folders.separator());
+    const lead = willLead(element);
     const outcome = await carryOut('createWorkspace', { label: name.value, folder: written, start, create: createsFolder });
     isSending = false;
     element.classList.remove('sending');
+    if (outcome.ok) folders.remember(written);
+    // left meanwhile, there is no one to tell, nor to lead there
+    if (!element.isConnected) return;
     if (outcome.ok) {
-      folders.remember(written);
+      lead(outcome.target);
       overlays.close(within);
-      open(outcome.target);
       return;
     }
     error.textContent = refusals[outcome.error];

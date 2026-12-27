@@ -88,8 +88,8 @@ test('historyView_Should_ListConversationsOfShownSessionsTab_AndOpenOneClicked',
 });
 
 // The tabs closed, the latest first, each with its conversations, under a head of their own: Restore — an icon in the
-// row of the tab's latest conversation — opens the tab again in herdr, that conversation resumed, and shows it; herdr not
-// opening it is told on the tab. A row has its workspace's icon, the workspace named without it
+// row of the tab's latest conversation — opens the tab again in herdr, that conversation resumed; herdr not opening it is told
+// on the tab. A row has its workspace's icon, the workspace named without it
 test('historyView_Should_ListClosedTabs_AndRestoreOneWithItsLatestConversation', async () => {
   const history = {
     current: ranIn('term_x', 'open'),
@@ -117,7 +117,6 @@ test('historyView_Should_ListClosedTabs_AndRestoreOneWithItsLatestConversation',
         return [restores?.textContent === '' && restores.querySelector('svg') !== null ? restores.getAttribute('title') : 'no icon', ...rowsOf(tab)];
       }),
       reopened: [restoring.reopened, failing.reopened],
-      opened: [restoring.opened, failing.opened],
       told: failing.view.element.querySelector('.history-closed-tab .history-error')?.textContent,
     },
     {
@@ -127,7 +126,6 @@ test('historyView_Should_ListClosedTabs_AndRestoreOneWithItsLatestConversation',
         ['Restore: open the tab again in herdr, its latest conversation resumed — the others along', 'API reference — web · docs tinted', 'API outline — web · docs tinted'],
       ],
       reopened: [['docs'], ['deploy']],
-      opened: [['docs'], []],
       told: 'herdr did not open the tab.',
     },
   );

@@ -45,6 +45,11 @@ export function byId(id, type) {
   return element;
 }
 
+/** Whether it is a field that the page's reader writes in, or a part of one: of a note's editor, say. @param {Element} element */
+export function isField(element) {
+  return element.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
+}
+
 /** Whether the page is as narrow as a phone: what stands beside the feed on a wider one slides over it there (style.css). */
 export function isNarrow() {
   return matchMedia('(max-width: 820px)').matches;

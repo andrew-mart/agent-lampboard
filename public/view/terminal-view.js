@@ -24,7 +24,8 @@ const charWidth = 0.6;
 /**
  * @param {{ pane: string, size: import('../model/herdr.js').PaneSize | undefined }} options — size: unknown until the
  *   page has heard from herdr; the terminal takes it later through resize
- * @returns {{ element: HTMLElement, resize: (size: import('../model/herdr.js').PaneSize) => void, dispose: () => void }}
+ * @returns {{ element: HTMLElement, isBegun: () => boolean, resize: (size: import('../model/herdr.js').PaneSize) => void, dispose: () => void }}
+ *   — isBegun: whether a line is half typed in it
  */
 export function mountTerminal({ pane, size }) {
   const host = h('div', { className: 'terminal-host' });
@@ -52,6 +53,7 @@ export function mountTerminal({ pane, size }) {
   const element = h('div', { className: 'terminal-pane' }, [view, createKeyBar({ send: keys.send, paste: (text) => running?.paste(text), readClipboard: () => navigator.clipboard.readText() })]);
   return {
     element,
+    isBegun: keys.isBegun,
     resize(next) {
       sized = next;
       running?.resize(next);
@@ -201,8 +203,9 @@ function followPane(pane, { draw, say }) {
  * one that comes after a later one, and types none of it (server/terminal.js).
  * @param {string} pane
  * @param {{ onLost: () => void }} parts — onLost: some may be lost, and their reader is told to look at the terminal
- * @returns {{ notice: HTMLElement, send: (keys: string) => void }} — notice: says so, with a button to type on; send: what the
- *   terminal produced: text, Enter as \r, arrows as escape sequences
+ * @returns {{ notice: HTMLElement, send: (keys: string) => void, isBegun: () => boolean }} — notice: says so, with a button to type
+ *   on; send: what the terminal produced: text, Enter as \r, arrows as escape sequences; isBegun: whether there were keys since
+ *   the last Enter
  */
 function createKeySender(pane, { onLost }) {
   const typist = newId();
@@ -211,6 +214,7 @@ function createKeySender(pane, { onLost }) {
   let waiting = '';
   let isTelling = false;
   let areLost = false;
+  let isBegun = false;
   /** @param {string} keys — none: the viewer is to know that whatever has not come by now comes too late */
   const tell = async (keys) => {
     isTelling = true;
@@ -240,7 +244,9 @@ function createKeySender(pane, { onLost }) {
   const notice = h('div', { attrs: { hidden: '' } }, [words, typeOn]);
   return {
     notice,
+    isBegun: () => isBegun,
     send(keys) {
+      isBegun = !keys.endsWith('\r');
       if (areLost) return;
       if (isTelling) waiting += keys;
       else void tell(keys);

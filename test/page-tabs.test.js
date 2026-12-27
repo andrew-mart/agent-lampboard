@@ -308,6 +308,25 @@ test('A tab closed opens again from the history, its conversation going on in it
   assert.deepEqual([closed, page.tabs(), page.address()], [['server', 'logs'], ['server', 'logs', 'tests'], `#/${checkout.id}`]);
 });
 
+test('A tab herdr does not open again leaves the page where it is, on a phone the history too; one opened again shows, the history gone', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+  const restore = () => page.press('Restore: open the tab again in herdr, its latest conversation resumed — the others along');
+  await page.press('tests');
+  await page.press('Close this tab');
+  await page.press('Close');
+  await page.passes(1000);
+  await page.press("The tab's conversations, and the tabs closed");
+  page.viewer.answers('POST /api/herdr/reopenSession', { ok: false, error: 'failed' }, { times: 1 });
+  const seen = () => [page.address(), page.texts('.history-error').join(), page.texts('.history-restore').length];
+
+  await restore();
+  const refused = seen();
+  await restore();
+
+  assert.deepEqual(refused, ['#/pane/w1:p2', 'herdr did not open the tab.', 1]);
+  assert.deepEqual(seen(), [`#/${checkout.id}`, '', 0]);
+});
+
 test('The open tabs are summed up in a table, what each ended with and the memory it takes, and one pressed there opens', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   page.viewer.answers('GET /api/tabs/memory', { 'w1:t1': 512 * 2 ** 20, 'w2:t1': 256 * 2 ** 20 });
