@@ -804,6 +804,7 @@ for (const [what, draft, left] of [
   ['that quotes a mark of a picture', 'Mind the frost. ', 'What is [Image #1]'],
   ['with letters of several characters', 'Mind the frost. ', 'Ask the \u{1f469}\u200d\u{1f33e} in the cafe\u0301 \u{1f1eb}\u{1f1ee}'],
   ['that has the words before it, too,', 'Water ', 'Water the pots'],
+  ['taller than its box, which has them in its middle,', 'Water bed 5 ', tall],
 ]) {
   test(`Claude Code: somebody's words stay whole as a prompt ${what} is taken out from behind them`, async () => {
     const terminal = simulatedClaude({ box: draft, trouble: { at: 1, what: 'asked' } });
@@ -840,6 +841,23 @@ for (const [agent, where, before, behind] of amongWords) {
   });
 }
 
+// What a box has out of view nobody knows: the prompt may be there, though what shows is not its end
+for (const [place, screen] of screensOfClaude) {
+  for (const [what, next] of /** @type {const} */ ([['a changed prompt', 'Rake the paths'], ['the same prompt', tall]])) {
+    test(`Claude Code: ${what} does not go with the one that stands before somebody's words, taller than ${place}`, async () => {
+      const terminal = simulatedClaude({ ...screen, trouble: { at: 1, what: 'asked' } });
+      const composer = claudeIs('busy')(terminal);
+      await composer.send(session, tall);
+      await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+      await terminal.run(['pane', 'send-text', 'w1:p1', ' and the beans']);
+
+      const second = await composer.send(session, next);
+
+      assert.deepEqual({ second, queued: terminal.queued(), left: terminal.box() }, { second: { ok: false, error: 'box-not-empty' }, queued: [], left: `${tall} and the beans` });
+    });
+  }
+}
+
 // Both would go as one
 test('Claude Code: a changed prompt is not typed behind the one that does not leave the box', async () => {
   const terminal = simulatedClaude({ trouble: { at: 1, what: 'asked' } });
@@ -850,6 +868,18 @@ test('Claude Code: a changed prompt is not typed behind the one that does not le
   const second = await composer.send(session, 'Water the pots');
 
   assert.deepEqual({ second, queued: terminal.queued(), left: terminal.box() }, { second: { ok: false, error: 'box-not-empty' }, queued: [], left: tall });
+});
+
+test('Claude Code: a changed prompt is not typed behind what is left of the one before it, behind somebody\'s words', async () => {
+  const terminal = simulatedClaude({ box: 'Mind the frost. ', trouble: { at: 1, what: 'asked' } });
+  // it takes three of the keys alone
+  const composer = claudeIs('busy')({ ...terminal, run: (args) => terminal.run(args.includes('backspace') ? args.slice(0, 6) : args) });
+  await composer.send(session, 'Water the beds');
+  await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+
+  const second = await composer.send(session, 'Water the pots');
+
+  assert.deepEqual({ second, queued: terminal.queued(), left: terminal.box() }, { second: { ok: false, error: 'box-not-empty' }, queued: [], left: 'Mind the frost. Water the b' });
 });
 
 // A paste shows by a mark alone, and words by what they are but for the breaks a narrow box puts in: neither is the page's own for that

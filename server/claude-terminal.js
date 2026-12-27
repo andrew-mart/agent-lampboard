@@ -1,10 +1,10 @@
 // @ts-check
 // Claude Code in a herdr pane, as the page drives it.
-import { briefLooks, hasDrawn, isSameDrawn, settleOn, settleWhileChanging } from './agent-terminal.js';
+import { briefLooks, hasDrawn, isSameDrawn, settleOn, settleWhileChanging, startsDrawn } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, hasPanelUnderEdge, isBoxCovered, readBtw, withBoxUncovered, withoutBoxUnderPanel } from './btw.js';
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
-import { holdsQueued, inputBox, isBoxAtTheEdge, isBoxForShell, plainScreen, shownInBox, textInBox } from './claude-screen.js';
+import { holdsQueued, inputBox, isBoxAtTheEdge, isBoxForShell, isBoxInPart, plainScreen, shownInBox, textInBox } from './claude-screen.js';
 import { asTyped, backspacesFor, wordsOf } from './claude-typing.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
 import { byLetters, clearDraft, emptyBox, erase, erasedLooks, isAtItsEnd, isEmpty, isInBox, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
@@ -135,8 +135,10 @@ async function typePrompt(terminal, prompt, how) {
   const free = await freeBox(terminal);
   if (!free.ok) return free;
   if (isInBox(terminal.box, free.screen, prompt, how)) return { ok: true };
+  // one left there may be out of view, before somebody's words: it would go twice
+  const mayBeThere = how.wasLeft && isBoxInPart(free.screen);
   // behind the ! of a shell command, alone in the box even, the prompt would run
-  if (terminal.box.isForShell(free.screen)) return { ok: false, error: 'box-not-empty' };
+  if (mayBeThere || terminal.box.isForShell(free.screen)) return { ok: false, error: 'box-not-empty' };
   return typeIntoBox(terminal, prompt);
 }
 
@@ -144,19 +146,24 @@ async function typePrompt(terminal, prompt, how) {
  * Takes a prompt of the page's out of the box, where it was left. Somebody's words may stand before it, out of view even: they stay.
  * @param {ClaudeTerminal} terminal
  * @param {string} prompt
- * @returns {Promise<boolean>} — whether it is out; false: it stands there still, or a part of it, or other words are behind it
+ * @returns {Promise<boolean>} — whether it is out; false: it stands there still, or a part of it, or may stand there out of view, or other
+ *   words are behind it
  */
 async function takeOut(terminal, prompt) {
   const screen = (await terminal.read()) ?? '';
   const shown = shownInBox(screen) ?? '';
-  if (!isAtItsEnd(terminal.box, screen, prompt)) return !hasDrawn(shown, prompt);
+  if (!isAtItsEnd(terminal.box, screen, prompt)) return !isBoxInPart(screen) && !hasDrawn(shown, prompt);
   // the words before it may stand in the prompt, too
   const isOut = (/** @type {string} */ now) => inputBox(now) === '' || isSameDrawn(`${shownInBox(now) ?? ''}${prompt}`, shown);
   const count = backspacesFor(prompt);
   await erase(terminal, count);
   if ((await settleWhileChanging(terminal, isOut, shownInBox, erasedLooks(count, briefLooks))) !== undefined) return true;
-  // of a draft taller than the box more shows then
-  return !hasDrawn(prompt, shownInBox((await terminal.read()) ?? '') ?? '');
+  // what stood before the prompt in a box that shows a part alone is in view now: it may be found in the prompt, but is not its beginning,
+  // which would be left of it
+  if (!isBoxInPart(screen)) return false;
+  const now = (await terminal.read()) ?? '';
+  const left = shownInBox(now) ?? '';
+  return isBoxInPart(now) ? !hasDrawn(prompt, left) : !startsDrawn(prompt, left);
 }
 
 /**

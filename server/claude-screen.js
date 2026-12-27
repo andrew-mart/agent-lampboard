@@ -45,6 +45,12 @@ export function isBoxCutAbove(screen) {
   return boxOn(screen)?.isCutAbove === true;
 }
 
+/** Whether a part of that draft may be out of view, over what shows or under it. @param {string} screen */
+export function isBoxInPart(screen) {
+  const box = boxOn(screen);
+  return box !== undefined && !isWhole(box);
+}
+
 /** Whether that draft is a command for the shell. @param {string} screen */
 export function isBoxForShell(screen) {
   return boxOn(screen)?.isForShell === true;
