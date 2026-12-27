@@ -14,6 +14,20 @@ async function uploaded({ viewer }) {
   return viewer.next('POST /api/send');
 }
 
+/**
+ * The request that carries a prompt with a picture breaks off, and the viewer is out of reach for longer than it is looked for.
+ * @param {Page} page
+ * @param {ReturnType<Page['viewer']['next']>} request
+ */
+async function isCutOff({ viewer, passes, isLookedAt }, request) {
+  await request.fail();
+  for (let looks = 0; looks < 4; looks += 1) {
+    while (viewer.waiting().includes('GET /api/live')) await viewer.next('GET /api/live').answer(outOfReach);
+    await passes(3000);
+  }
+  await isLookedAt(idle);
+}
+
 eachInItsOwnBrowser();
 
 // ---------- A prompt goes to the terminal
@@ -357,13 +371,13 @@ test('A prompt with a picture that was not answered goes under the id it had whe
   await page.box.attach([picture('shot.png')]);
   await page.write('Look at this');
   const first = await uploaded(page);
-  await first.fail();
+  await isCutOff(page, first);
   const back = [page.shown().text, page.shown().images.length];
   /** Sent once more, and not answered again. */
   const unanswered = async () => {
     await page.send();
     const request = page.viewer.next('POST /api/send');
-    await request.fail();
+    await isCutOff(page, request);
     return request.body.id;
   };
 
@@ -372,7 +386,7 @@ test('A prompt with a picture that was not answered goes under the id it had whe
     await page.box.attach([picture('another.png')]);
     await page.send();
     const request = await uploaded(page);
-    await request.fail();
+    await isCutOff(page, request);
     return request.body.id;
   };
 
@@ -397,7 +411,7 @@ test('A prompt with a picture sent anew after it was taken is another prompt', a
   await page.box.attach([shot]);
   await page.write('Look at this');
   const first = await uploaded(page);
-  await first.fail();
+  await isCutOff(page, first);
   await page.send();
   await page.viewer.next('POST /api/send').answer(taken);
 
@@ -423,7 +437,7 @@ test('What did not go is told with what of it is in the box: the words, or the p
   page.box.type('');
   await page.box.attach([picture('shot.png')]);
   await page.send();
-  await (await uploaded(page)).fail();
+  await isCutOff(page, await uploaded(page));
   said.push(page.shown().notice?.text);
 
   assert.deepEqual(said, [

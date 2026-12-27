@@ -37,11 +37,17 @@ import { sendUploadChunk } from './upload-chunk.js';
 const answerMs = 30_000;
 const triesAtMost = 2;
 /**
- * One with pictures, which the browser cannot keep to ask about later, is sent on while the viewer is in reach, so often at
+ * One with pictures, which the browser cannot keep to ask about later, is asked about while the viewer is in reach, so often at
  * most: its terminal may be busy for minutes with a side question of another device, and is given the prompt after it.
  */
-const triesWithPictures = 10;
-const inReachMs = 10_000;
+const asksWithPictures = 5;
+/**
+ * The viewer is in reach if it answers one of so many looks, so far apart: a phone has lost the link as its browser is looked
+ * at again, and has it back in a moment.
+ */
+const looksAtMost = 4;
+const lookAgainMs = 3000;
+const lookMs = 5000;
 
 /** The pictures the viewer has cleaned up since they were uploaded go up once more, and then the reader is asked. */
 const uploadsAtMost = 2;
@@ -68,7 +74,7 @@ export async function sendWithPictures(session, { images, ...words }, { signal, 
   for (let uploads = 1; uploads <= uploadsAtMost; uploads += 1) {
     const { outcome, images: now } = await upload(going, { signal, onUpload });
     if (!outcome.ok) return { sent: { kind: 'refused', why: uploadFailureMessage(outcome) }, images: now };
-    const answer = await post(session, { ...words, uploads: outcome.names });
+    const answer = await postPictured(session, { ...words, uploads: outcome.names });
     const missing = missingUploadsIn(answer);
     if (missing.size === 0) return { sent: sentBy(answer), images: now };
     going = now.map((image) => (image.uploaded !== undefined && missing.has(image.uploaded) ? { ...image, uploaded: undefined } : image));
@@ -105,22 +111,43 @@ async function upload(images, { signal, onUpload }) {
  * @property {boolean} isViewers — its own, not of a login or a proxy in front of it
  */
 
+/** @typedef {Words & { uploads?: readonly string[] }} Payload */
+
+/**
+ * @param {string} session
+ * @param {Payload} payload
+ * @returns {Promise<Answer | undefined>} — none: the viewer is out of reach
+ */
+async function postPictured(session, payload) {
+  for (let asks = 1; ; asks += 1) {
+    const answer = await post(session, payload);
+    if (sentBy(answer).kind !== 'unanswered' || asks === asksWithPictures || !(await isInReach(session))) return answer;
+  }
+}
+
+/** @param {string} session */
+async function isInReach(session) {
+  for (let looks = 1; ; looks += 1) {
+    if (isRecord(await askViewer('/api/live', { session }, { withinMs: lookMs }))) return true;
+    if (looks === looksAtMost) return false;
+    await new Promise((done) => setTimeout(done, lookAgainMs));
+  }
+}
+
 /**
  * Asked by a fetch of its own: a refusal in plain words is told from no answer by its status. Taken for none, the prompt
  * would wait and be sent again and again.
  * @param {string} session
- * @param {Words & { uploads?: readonly string[] }} payload
+ * @param {Payload} payload
  * @returns {Promise<Answer | undefined>} — none: the viewer is out of reach
  */
 async function post(session, payload) {
   const body = JSON.stringify({ session, ...payload });
-  const mayGoOn = async (/** @type {number} */ tries) =>
-    payload.uploads !== undefined && tries < triesWithPictures && isRecord(await askViewer('/api/live', { session }, { withinMs: inReachMs }));
-  for (let tries = 1; ; tries += 1) {
+  for (let tries = 1; tries <= triesAtMost; tries += 1) {
     const answer = await postOnce(body);
     if (answer !== 'lost') return answer;
-    if (tries >= triesAtMost && !(await mayGoOn(tries))) return undefined;
   }
+  return undefined;
 }
 
 /** @param {string} body @returns {Promise<Answer | undefined | 'lost'>} */
