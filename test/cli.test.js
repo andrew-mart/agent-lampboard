@@ -41,23 +41,42 @@ test('viewerPidFromHealth_Should_AcceptAgentLampboardAndLegacyName_AndRejectOthe
   assert.equal(viewerPidFromHealth(undefined), undefined);
 });
 
+/** What a command line says, one that is taken. @param {readonly string[]} argv */
+function commandOf(argv) {
+  const parsed = parseCommand(argv);
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.command;
+}
+
 test('parseCommand_Should_ServeAndOpenBrowserByDefault', () => {
-  assert.deepEqual(parseCommand([]), { ok: true, command: { action: 'serve', port: 7788, open: true, startMenu: false, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined, browse: [] } });
+  assert.deepEqual(commandOf([]), {
+    action: 'serve',
+    port: 7788,
+    open: true,
+    startMenu: false,
+    palette: 'clay',
+    publicAddresses: [],
+    herdr: 'on',
+    claudeCommand: 'claude',
+    chatgptUsageFile: undefined,
+    claudeGptCommand: undefined,
+    codexCommand: 'codex',
+    agyCommand: 'agy',
+    restartEnv: [],
+    editor: undefined,
+    vscode: undefined,
+    csharpServer: undefined,
+    browse: [],
+    computers: undefined,
+  });
 });
 
 test('parseCommand_Should_ReadActionPortAndBrowserFlag', () => {
-  assert.deepEqual(parseCommand(['--background', '--port', '7800', '--no-open']), {
-    ok: true,
-    command: { action: 'background', port: 7800, open: false, startMenu: false, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined, browse: [] },
-  });
-  assert.deepEqual(parseCommand(['--install-shortcut', '--start-menu']), {
-    ok: true,
-    command: { action: 'install-shortcut', port: 7788, open: true, startMenu: true, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined, browse: [] },
-  });
-  assert.deepEqual(
-    [parseCommand(['-v']), parseCommand(['--help'])].map((parsed) => parsed.ok && parsed.command.action),
-    ['version', 'help'],
-  );
+  const plain = commandOf([]);
+
+  assert.deepEqual(commandOf(['--background', '--port', '7800', '--no-open']), { ...plain, action: 'background', port: 7800, open: false });
+  assert.deepEqual(commandOf(['--install-shortcut', '--start-menu']), { ...plain, action: 'install-shortcut', startMenu: true });
+  assert.deepEqual([commandOf(['-v']).action, commandOf(['--help']).action], ['version', 'help']);
 });
 
 test('parseCommand_Should_RejectInvalidPortConflictingActionsAndUnknownOptions', () => {
@@ -111,7 +130,7 @@ test('parseCommand_Should_ReadEditorCommand', () => {
   assert.deepEqual(
     [given.ok && given.command.editor, none.ok && none.command.editor, blind],
     [
-      { text: 'rider64.exe {project} --line {line} {path}', command: { program: 'rider64.exe', args: ['{project}', '--line', '{line}', '{path}'] } },
+      { program: 'rider64.exe', args: ['{project}', '--line', '{line}', '{path}'] },
       undefined,
       { ok: false, error: 'Invalid --editor-command value "rider64.exe --line {line}": expected the command of an editor with {path} for the file — and {line}, {project} if it takes them — such as "code --goto {path}:{line}".' },
     ],
@@ -222,12 +241,6 @@ test('parseCommand_Should_ReadFileOfOtherComputers_AndRejectOneNotWhole', () => 
 // However it was given: by its short name, together with another, in one word with its value — the only way for a value that
 // begins with a dash — or more than once
 test('The viewer in the background is given every option that the command was', () => {
-  /** @param {readonly string[]} argv */
-  const commandOf = (argv) => {
-    const parsed = parseCommand(argv);
-    if (!parsed.ok) throw new Error(parsed.error);
-    return parsed.command;
-  };
   const options = [
     ...['--palette', 'moss', '--no-herdr', '--start-menu', '--public-url', 'https://garden.example.com', '--public-url=https://shed.example.com:8443/'],
     ...['--claude-command', 'my-claude', '--claude-gpt-command', 'my-claude-gpt', '--codex-command', 'codex --yolo', '--agy-command=agy --model "Gemini 4"'],

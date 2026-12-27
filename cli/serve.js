@@ -58,7 +58,7 @@ export async function serve(command, { about, computers, power }) {
     herdr,
     restartEnv: command.restartEnv,
     computer: thisComputer(),
-    openInEditor: editor === undefined ? createLocalSystemEditor() : (path, line) => openInEditor(editor.command, path, line),
+    openInEditor: editor === undefined ? createLocalSystemEditor() : (path, line) => openInEditor(editor, path, line),
     vscodeCli: vscode,
     csharpServer,
     power,

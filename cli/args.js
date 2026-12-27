@@ -7,76 +7,188 @@ import { parseEditorCommand } from '../server/editor.js';
 
 /**
  * @typedef {'serve' | 'background' | 'stop' | 'restart' | 'install-shortcut' | 'help' | 'version'} Action
- * @typedef {{ action: Action, port: number, open: boolean, startMenu: boolean, palette: import('../public/model/palettes.js').Palette, publicAddresses: readonly import('../server/app.js').PublicAddress[], herdr: 'on' | 'off', claudeCommand: string, claudeGptCommand?: string | undefined, chatgptUsageFile?: string | undefined, codexCommand: string, agyCommand: string, restartEnv: readonly import('../server/herdr-view.js').ShellVariable[], editor: Editor | undefined, vscode: string | undefined, csharpServer: string | undefined, browse: readonly string[], computers?: string }} Command — herdr: off —
- *   not used even when found, the page only reads sessions; claudeCommand: what starts Claude Code in a tab opened from
- *   the page; editor: what opens a file of the file panel in an editor, none if not given; vscode: the VS Code CLI
- *   that runs VS Code in the browser at /vscode/, none if not given; csharpServer: the C# language server that looks
- *   names up in the file panel, none if not given; browse: the folders whose files the page opens by their path;
- *   computers: the settings file of the other computers whose files open here (computers.js), if not the one looked for
- * @typedef {{ text: string, command: import('../server/editor.js').EditorCommand }} Editor — text: as it was given
+ *
+ * @typedef {object} Command
+ * @property {Action} action
+ * @property {number} port
+ * @property {boolean} open A browser is opened at the page.
+ * @property {boolean} startMenu The shortcut goes to the Start menu, not to the desktop.
+ * @property {import('../public/model/palettes.js').Palette} palette
+ * @property {readonly import('../server/app.js').PublicAddress[]} publicAddresses
+ * @property {'on' | 'off'} herdr Off: it is not used even when found, the page only reads sessions.
+ * @property {string} claudeCommand What starts Claude Code in a tab opened from the page.
+ * @property {string | undefined} chatgptUsageFile The usage of the ChatGPT account, as a program of the user's reads it.
+ * @property {string | undefined} claudeGptCommand What starts Claude Code through a GPT gateway.
+ * @property {string} codexCommand
+ * @property {string} agyCommand
+ * @property {readonly import('../server/herdr-view.js').ShellVariable[]} restartEnv What a session restarted from the page
+ *   starts with.
+ * @property {import('../server/editor.js').EditorCommand | undefined} editor What opens a file of the file panel in an editor.
+ * @property {string | undefined} vscode The VS Code CLI that runs VS Code in the browser at /vscode/.
+ * @property {string | undefined} csharpServer The C# language server that looks names up in the file panel.
+ * @property {readonly string[]} browse The folders whose files the page opens by their path.
+ * @property {string | undefined} computers The settings file of the other computers whose files open here (computers.js), if not
+ *   the one looked for.
  */
 
 /** Flags that each select the action of the same name; with none of them — serve. */
 const actionFlags = /** @type {const} */ (['background', 'stop', 'restart', 'install-shortcut', 'help', 'version']);
+
+/** @satisfies {import('node:util').ParseArgsOptionsConfig} */
+const options = {
+  port: { type: 'string', short: 'p', default: '7788' },
+  palette: { type: 'string', default: 'clay' },
+  'public-url': { type: 'string', multiple: true, default: [] },
+  'no-open': { type: 'boolean', default: false },
+  'no-herdr': { type: 'boolean', default: false },
+  'claude-command': { type: 'string', default: 'claude' },
+  'claude-gpt-command': { type: 'string' },
+  'chatgpt-usage-file': { type: 'string' },
+  'codex-command': { type: 'string', default: 'codex' },
+  'agy-command': { type: 'string', default: 'agy' },
+  'restart-env': { type: 'string', multiple: true, default: [] },
+  'editor-command': { type: 'string' },
+  vscode: { type: 'string' },
+  'csharp-server': { type: 'string' },
+  browse: { type: 'string', multiple: true, default: [] },
+  computers: { type: 'string' },
+  background: { type: 'boolean', short: 'b', default: false },
+  stop: { type: 'boolean', default: false },
+  restart: { type: 'boolean', default: false },
+  'install-shortcut': { type: 'boolean', default: false },
+  'start-menu': { type: 'boolean', default: false },
+  help: { type: 'boolean', short: 'h', default: false },
+  version: { type: 'boolean', short: 'v', default: false },
+};
+
+/** What an option expects, for who gave it something else. */
+const expected = {
+  port: 'a number from 1 to 65535',
+  palette: `one of ${palettes.join(', ')}`,
+  'public-url': 'the address the page is opened at from outside, such as https://viewer.example.com',
+  'claude-command': 'the command that starts Claude Code in a terminal, such as claude',
+  'chatgpt-usage-file': 'a file path',
+  'claude-gpt-command': 'a command on one line',
+  'codex-command': 'the command that starts Codex in a terminal, such as codex',
+  'agy-command': 'the command that starts Antigravity CLI in a terminal, such as agy',
+  'restart-env': 'NAME=VALUE, the value with no space, quote or $ in it',
+  'editor-command': 'the command of an editor with {path} for the file — and {line}, {project} if it takes them — such as "code --goto {path}:{line}"',
+  vscode: 'the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere',
+  'csharp-server': "the C# language server's program — roslyn-language-server",
+  browse: 'the whole path of a folder, such as /srv/projects or ~/projects',
+  computers: 'the whole path of a settings file, such as ~/computers.json',
+};
+
+/** A command line that is not carried out; its message says why. */
+class Refusal extends Error {}
 
 /**
  * @param {readonly string[]} argv — arguments after the command name
  * @returns {{ ok: true, command: Command } | { ok: false, error: string }}
  */
 export function parseCommand(argv) {
-  /** @type {ReturnType<typeof parseOptions>['values']} */
-  let values;
   try {
-    ({ values } = parseOptions(argv));
+    return { ok: true, command: commandOf(optionsIn(argv).values) };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    if (error instanceof Refusal) return { ok: false, error: error.message };
+    throw error;
   }
+}
+
+/** @param {readonly string[]} argv */
+function optionsIn(argv) {
+  try {
+    return parseArgs({ args: [...argv], strict: true, tokens: true, options });
+  } catch (error) {
+    // an option there is none of, one without its value, and the like
+    throw new Refusal(error instanceof Error ? error.message : String(error), { cause: error });
+  }
+}
+
+/**
+ * @param {ReturnType<typeof optionsIn>['values']} values
+ * @returns {Command}
+ */
+function commandOf(values) {
+  return {
+    action: actionOf(values),
+    port: portOf(values.port) ?? refuse('port', values.port),
+    open: !values['no-open'],
+    startMenu: values['start-menu'],
+    palette: paletteNamed(values.palette) ?? refuse('palette', values.palette),
+    publicAddresses: values['public-url'].map((url) => pageAddressOf(url) ?? refuse('public-url', url)),
+    herdr: values['no-herdr'] ? 'off' : 'on',
+    claudeCommand: oneLine(values['claude-command']) ?? refuse('claude-command', values['claude-command']),
+    chatgptUsageFile: ifGiven(values['chatgpt-usage-file'], (path) => notBlank(path) ?? refuse('chatgpt-usage-file')),
+    claudeGptCommand: ifGiven(values['claude-gpt-command'], (command) => oneLine(command) ?? refuse('claude-gpt-command')),
+    codexCommand: oneLine(values['codex-command']) ?? refuse('codex-command', values['codex-command']),
+    agyCommand: oneLine(values['agy-command']) ?? refuse('agy-command', values['agy-command']),
+    restartEnv: values['restart-env'].map((variable) => shellVariableOf(variable) ?? refuse('restart-env', variable)),
+    editor: ifGiven(values['editor-command'], (command) => parseEditorCommand(command.trim()) ?? refuse('editor-command', command)),
+    vscode: ifGiven(values.vscode, (program) => notBlank(program) ?? refuse('vscode', program)),
+    csharpServer: ifGiven(values['csharp-server'], (program) => notBlank(program) ?? refuse('csharp-server', program)),
+    browse: values.browse.map((folder) => wholePathIn(folder) ?? refuse('browse', folder.trim())),
+    computers: ifGiven(values.computers, (file) => wholePathIn(file) ?? refuse('computers', file.trim())),
+  };
+}
+
+/**
+ * @param {keyof typeof expected} option
+ * @param {string} [value] - if it is to be told
+ * @returns {never}
+ */
+function refuse(option, value) {
+  throw new Refusal(`Invalid --${option}${value === undefined ? '' : ` value "${value}"`}: expected ${expected[option]}.`);
+}
+
+/**
+ * @template Value
+ * @param {string | undefined} given
+ * @param {(given: string) => Value} read
+ * @returns {Value | undefined}
+ */
+function ifGiven(given, read) {
+  return given === undefined ? undefined : read(given);
+}
+
+/**
+ * @param {ReturnType<typeof optionsIn>['values']} values
+ * @returns {Action}
+ */
+function actionOf(values) {
   const chosen = actionFlags.filter((flag) => values[flag]);
-  if (chosen.length > 1) return { ok: false, error: `Choose one action: ${chosen.map((flag) => `--${flag}`).join(' and ')} cannot be used together.` };
-  const port = Number(values.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return { ok: false, error: `Invalid --port value "${values.port}": expected a number from 1 to 65535.` };
-  const palette = paletteNamed(values.palette);
-  if (palette === undefined) return { ok: false, error: `Invalid --palette value "${values.palette}": expected one of ${palettes.join(', ')}.` };
-  /** @type {import('../server/app.js').PublicAddress[]} */
-  const publicAddresses = [];
-  for (const value of values['public-url']) {
-    const address = pageAddressOf(value);
-    if (address === undefined) return { ok: false, error: `Invalid --public-url value "${value}": expected the address the page is opened at from outside, such as https://viewer.example.com.` };
-    publicAddresses.push(address);
-  }
-  const claudeCommand = values['claude-command'].trim();
-  // typed into a terminal and run with Enter: one line
-  if (claudeCommand === '' || /[\r\n]/.test(claudeCommand)) return { ok: false, error: `Invalid --claude-command value "${values['claude-command']}": expected the command that starts Claude Code in a terminal, such as claude.` };
-  const codexCommand = values['codex-command'].trim();
-  const claudeGptCommand = values['claude-gpt-command']?.trim();
-  const chatgptUsageFile = values['chatgpt-usage-file']?.trim();
-  if (chatgptUsageFile === '') return { ok: false, error: 'Invalid --chatgpt-usage-file: expected a file path.' };
-  if (claudeGptCommand !== undefined && (claudeGptCommand === '' || /[\r\n]/.test(claudeGptCommand))) return { ok: false, error: 'Invalid --claude-gpt-command: expected a command on one line.' };
-  if (codexCommand === '' || /[\r\n]/.test(codexCommand)) return { ok: false, error: `Invalid --codex-command value "${values['codex-command']}": expected the command that starts Codex in a terminal, such as codex.` };
-  const agyCommand = values['agy-command'].trim();
-  if (agyCommand === '' || /[\r\n]/.test(agyCommand)) return { ok: false, error: `Invalid --agy-command value "${values['agy-command']}": expected the command that starts Antigravity CLI in a terminal, such as agy.` };
-  /** @type {import('../server/herdr-view.js').ShellVariable[]} */
-  const restartEnv = [];
-  for (const value of values['restart-env']) {
-    const variable = shellVariableOf(value);
-    if (variable === undefined) return { ok: false, error: `Invalid --restart-env value "${value}": expected NAME=VALUE, the value with no space, quote or $ in it.` };
-    restartEnv.push(variable);
-  }
-  const editorText = values['editor-command']?.trim();
-  const editorCommand = editorText === undefined ? undefined : parseEditorCommand(editorText);
-  if (editorText !== undefined && editorCommand === undefined) return { ok: false, error: `Invalid --editor-command value "${values['editor-command']}": expected the command of an editor with {path} for the file — and {line}, {project} if it takes them — such as "code --goto {path}:{line}".` };
-  const editor = editorText === undefined || editorCommand === undefined ? undefined : { text: editorText, command: editorCommand };
-  const vscode = values.vscode?.trim();
-  if (vscode === '') return { ok: false, error: `Invalid --vscode value "${values.vscode}": expected the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere.` };
-  const csharpServer = values['csharp-server']?.trim();
-  if (csharpServer === '') return { ok: false, error: `Invalid --csharp-server value "${values['csharp-server']}": expected the C# language server's program — roslyn-language-server.` };
-  const browse = values.browse.map((folder) => folder.trim());
-  // whole: in the background the viewer works in the home folder, where a path from another one leads elsewhere
-  const partial = browse.find((folder) => !isWhole(folder));
-  if (partial !== undefined) return { ok: false, error: `Invalid --browse value "${partial}": expected the whole path of a folder, such as /srv/projects or ~/projects.` };
-  const computers = values.computers?.trim();
-  if (computers !== undefined && !isWhole(computers)) return { ok: false, error: `Invalid --computers value "${computers}": expected the whole path of a settings file, such as ~/computers.json.` };
-  return { ok: true, command: { action: chosen[0] ?? 'serve', port, open: !values['no-open'], startMenu: values['start-menu'], palette, publicAddresses, herdr: values['no-herdr'] ? 'off' : 'on', claudeCommand, ...(claudeGptCommand === undefined ? {} : { claudeGptCommand }), ...(chatgptUsageFile === undefined ? {} : { chatgptUsageFile }), codexCommand, agyCommand, restartEnv, editor, vscode, csharpServer, browse, ...(computers === undefined ? {} : { computers }) } };
+  if (chosen.length > 1) throw new Refusal(`Choose one action: ${chosen.map((flag) => `--${flag}`).join(' and ')} cannot be used together.`);
+  return chosen[0] ?? 'serve';
+}
+
+/** @param {string} text */
+function portOf(text) {
+  const port = Number(text);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : undefined;
+}
+
+/** @param {string} text */
+function notBlank(text) {
+  return text.trim() || undefined;
+}
+
+/**
+ * A command typed into a terminal and run with Enter: one line.
+ * @param {string} text
+ */
+function oneLine(text) {
+  const command = notBlank(text);
+  return command === undefined || /[\r\n]/.test(command) ? undefined : command;
+}
+
+/**
+ * A path that leads to the same place from any folder: absolute, or from the home folder (~/…). In the background the viewer
+ * works in the home folder, where another one leads elsewhere.
+ * @param {string} text
+ */
+function wholePathIn(text) {
+  const path = text.trim();
+  return isAbsolute(path) || /^~[\\/]/.test(path) ? path : undefined;
 }
 
 /**
@@ -86,18 +198,10 @@ export function parseCommand(argv) {
  * @returns {string[]}
  */
 export function backgroundArguments(argv) {
-  const given = parseOptions(argv).tokens.filter((token) => token.kind === 'option');
+  const given = optionsIn(argv).tokens.filter((token) => token.kind === 'option');
   const passedOn = given.filter(({ name }) => !actionFlags.some((flag) => flag === name));
   // a value in one word with its option: it may begin with a dash
   return ['--no-open', ...passedOn.map(({ name, value }) => (value === undefined ? `--${name}` : `--${name}=${value}`))];
-}
-
-/**
- * @param {string} path
- * @returns {boolean} — whether it leads to the same place from any folder: absolute, or from the home folder (~/…)
- */
-function isWhole(path) {
-  return isAbsolute(path) || /^~[\\/]/.test(path);
 }
 
 /**
@@ -122,38 +226,4 @@ export function pageAddressOf(text) {
   const url = new URL(text);
   const bare = url.pathname === '/' && url.search === '' && url.hash === '' && url.username === '' && url.password === '';
   return bare && (url.protocol === 'https:' || url.protocol === 'http:') ? { origin: url.origin, host: url.host } : undefined;
-}
-
-/** @param {readonly string[]} argv */
-function parseOptions(argv) {
-  return parseArgs({
-    args: [...argv],
-    strict: true,
-    tokens: true,
-    options: {
-      port: { type: 'string', short: 'p', default: '7788' },
-      palette: { type: 'string', default: 'clay' },
-      'public-url': { type: 'string', multiple: true, default: [] },
-      'no-open': { type: 'boolean', default: false },
-      'no-herdr': { type: 'boolean', default: false },
-      'claude-command': { type: 'string', default: 'claude' },
-      'claude-gpt-command': { type: 'string' },
-      'chatgpt-usage-file': { type: 'string' },
-      'codex-command': { type: 'string', default: 'codex' },
-      'agy-command': { type: 'string', default: 'agy' },
-      'restart-env': { type: 'string', multiple: true, default: [] },
-      'editor-command': { type: 'string' },
-      vscode: { type: 'string' },
-      'csharp-server': { type: 'string' },
-      browse: { type: 'string', multiple: true, default: [] },
-      computers: { type: 'string' },
-      background: { type: 'boolean', short: 'b', default: false },
-      stop: { type: 'boolean', default: false },
-      restart: { type: 'boolean', default: false },
-      'install-shortcut': { type: 'boolean', default: false },
-      'start-menu': { type: 'boolean', default: false },
-      help: { type: 'boolean', short: 'h', default: false },
-      version: { type: 'boolean', short: 'v', default: false },
-    },
-  });
 }
