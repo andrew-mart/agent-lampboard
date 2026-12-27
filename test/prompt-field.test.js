@@ -295,6 +295,21 @@ test('A prompt sent before the keyboard is done with its last word is gone from 
   assert.equal(input.value, '');
 });
 
+test('A command picked for the word that the keyboard composes ends it: once sent and taken, it is gone from the field, what was typed since left', () => {
+  const { input, holds, type, put } = fieldOver();
+  input.focus();
+  input.dispatchEvent(new window.Event('compositionstart'));
+  type('/com');
+
+  // a browser need not say that the word is over then: Chrome does not
+  put({ text: '/compact ', at: 9 });
+  holds({ text: '', sending: { text: '/compact ' } });
+  type('Then commit');
+  holds({ sending: undefined });
+
+  assert.equal(input.value, 'Then commit');
+});
+
 test('Words typed into a field made while a prompt is on its way are the reader\'s own, though they are the same words', () => {
   const { input, holds, type, box } = fieldOver({ sending: { text: 'Go on' } });
   const atFirst = input.value;

@@ -150,6 +150,8 @@ export function createPromptField({ placeholder, isTouch, onType }) {
      */
     put({ text, at }) {
       input.value = text;
+      // no word is composed any further in a field that was changed, though Chrome does not say so
+      isComposing = false;
       input.focus();
       input.setSelectionRange(at, at);
       typed();
