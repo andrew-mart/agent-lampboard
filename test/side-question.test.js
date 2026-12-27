@@ -171,3 +171,27 @@ test('A question refused stays so over a reload, not asked for again, and is kep
   assert.deepEqual(seen, [{ question: 'Which clock?', answer: undefined, refused: 'Clear the box there first.' }, undefined, []]);
   assert.deepEqual(reloaded.answered(), [{ question: 'Which clock?', answer: 'Clear the box there first.' }, { question: 'And the port?', answer: '8080.' }]);
 });
+
+test('A question refused and asked again is kept once, as it was answered then', async () => {
+  const side = sideOf('s1');
+  side.leaveRefused('Which clock?', 'Clear the box there first.');
+
+  await answered(side, 'Which clock?', 'The one in UTC.');
+
+  assert.deepEqual(side.answered(), [{ question: 'Which clock?', answer: 'The one in UTC.' }]);
+});
+
+test('A question refused after the next one was asked leaves that over the box, and is kept with its reason', () => {
+  createViewerByHand();
+  let changes = 0;
+  const side = createSideQuestion('s1', { onChange: () => void (changes += 1) });
+  void side.ask('Which clock?');
+  side.close();
+  void side.ask('And the port?');
+  const before = changes;
+
+  side.leaveRefused('Which clock?', 'Clear the box there first.');
+
+  assert.deepEqual([side.now(), side.answered()], [{ question: 'And the port?', answer: undefined }, [{ question: 'Which clock?', answer: 'Clear the box there first.' }]]);
+  assert.equal(changes - before, 1, 'it can be leafed back to at once');
+});
