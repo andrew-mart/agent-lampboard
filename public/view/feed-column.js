@@ -153,6 +153,8 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
   let swipedTo;
   /** Ends the wait of the feeds, held while one is drawn aside. @type {(() => void) | undefined} */
   let endHold;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let holdTimer;
   const letFeedsGoOn = () => {
     endHold?.();
     endHold = undefined;
@@ -218,12 +220,14 @@ export function createFeedColumn({ main, tabs, calls, state, mount, go, hold, ca
   watchFeedSwipe(window, column, {
     holds: (target) => canSwipe() && target instanceof Node && shown?.contains(target) === true,
     follow(across) {
+      // that of a swipe just before is not to end this one's
+      clearTimeout(holdTimer);
       endHold ??= hold();
       pager.follow(across);
     },
     settle(direction) {
       pager.settle(direction);
-      setTimeout(letFeedsGoOn, heldMostMs);
+      holdTimer = setTimeout(letFeedsGoOn, heldMostMs);
     },
   });
 

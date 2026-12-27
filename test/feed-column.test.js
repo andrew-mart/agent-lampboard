@@ -508,6 +508,19 @@ test('The page not coming to the tab swiped to, the feeds wait no longer than tw
   assert.deepEqual([waiting, done()], [['feeds held', `went to #/${idOf('two')}`], ['feeds go on']]);
 });
 
+test('Swiped again soon after, the feeds wait as long as the finger moves', (t) => {
+  const { open, passes, done, drawAside } = columnOf(t, { device: 'phone' });
+  open('one');
+  drawAside(-100)();
+  passes(300);
+  done();
+
+  drawAside(-100);
+  passes(10_000);
+
+  assert.deepEqual(done(), ['feeds held']);
+});
+
 // ---------- An app, whose page a phone may discard while it is away
 
 const left = { kind: /** @type {const} */ ('message'), id: 'm7', offset: 12 };
