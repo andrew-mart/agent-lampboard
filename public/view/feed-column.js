@@ -5,7 +5,8 @@
 // On a phone a finger draws what is shown aside, and the tab beside comes along (feed-pager.js). Nothing is to hold the page
 // up under the finger. So the feeds of the tabs beside are put together ahead, and laid out unseen, and what the feeds are
 // told meanwhile waits.
-import { addressOf, openedAt, placeOf, tabBeside } from '../model/herdr.js';
+import { placeOf, tabBeside } from '../model/herdr.js';
+import { addressOf, openedAt } from '../model/page-address.js';
 import { isRecord } from '../model/narrow.js';
 import { agentOf, nameOf } from '../model/opened.js';
 import { h, isByTouch, isNarrow } from './dom.js';

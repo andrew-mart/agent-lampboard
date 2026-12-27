@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addressAfterMove, agentOfSession, openedAt, parseHerdrLayout, placeOf, searchLayout, sessionsByActivity, sideLinks, tabBeside, tabTarget, workspacesShown } from '../public/model/herdr.js';
+import { addressAfterMove, agentOfSession, paneTarget, parseHerdrLayout, placeOf, searchLayout, sessionsByActivity, sideLinks, tabBeside, tabTarget, workspacesShown } from '../public/model/herdr.js';
 import { folderOf } from '../public/model/opened.js';
+import { openedAt } from '../public/model/page-address.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 
@@ -82,6 +83,7 @@ test('tabTarget_Should_PreferPaneWithSession_InSplitTab', () => {
 
   assert.equal(tabTarget(split), `#/${session}`);
   assert.equal(tabTarget({ ...split, panes: [] }), undefined);
+  assert.deepEqual(split.panes.map(paneTarget), ['#/pane/w2:p8', `#/${session}`]);
 });
 
 test('placeOf_Should_FindWorkspaceTabAndPaneOfOpenSessionOrPane', () => {
@@ -141,21 +143,6 @@ test('searchLayout_Should_FindTabBySessionIdStart_IgnoringCase', () => {
   const found = (/** @type {string} */ text) => searchLayout(layout.workspaces, text).map((workspace) => `${workspace.label}: ${workspace.tabs.map((tab) => tab.label).join(', ')}`);
 
   assert.deepEqual([found(' 7D4E1B20 '), found('1b20')], [['trip_plans: hotels'], []]);
-});
-
-// The address says what the page shows: a session's feed, or a herdr pane's terminal
-test('openedAt_Should_ReadSessionOrPaneFromAddress', () => {
-  assert.deepEqual(
-    [`#/${session}`, '#/pane/w2:pK', '', '#/', '#/pane/', '#/something'].map(openedAt),
-    [{ kind: 'session', id: session }, { kind: 'pane', id: 'w2:pK' }, undefined, undefined, undefined, undefined],
-  );
-});
-
-// The viewer answers nothing about them
-test('An address that names what is no id, of a session or of a pane, opens neither', () => {
-  const misspelt = [`#/${'-'.repeat(36)}`, `#/${session.replace('-', '0')}`, `#/pane/${'w'.repeat(41)}`, '#/pane/w2:p1/x'];
-
-  assert.deepEqual(misspelt.map(openedAt), [undefined, undefined, undefined, undefined]);
 });
 
 /**

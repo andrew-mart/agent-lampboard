@@ -218,7 +218,9 @@ test('Voice waits for Codex readiness before enabling the microphone, supports m
   assert.equal(meter.getAttribute('aria-valuenow'), '0');
   press('Unmute microphone');
   assert.equal(track.enabled, true);
+  const leadsBackTo = view.element.querySelector('.voice-origin')?.getAttribute('href');
   press('End voice mode');
   assert.doesNotMatch(view.element.textContent, /Blue lantern/);
   assert.deepEqual(log, { socket: `ws://localhost/api/voice?session=${sessionId}`, sent: 'offer', answer: 'reply', stopped: true, closed: true, disconnected: true });
+  assert.equal(leadsBackTo, `#/${sessionId}`);
 });

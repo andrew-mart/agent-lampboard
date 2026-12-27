@@ -2,9 +2,9 @@
 // What herdr shows, as the page gets it from /api/herdr (server/herdr-view.js): workspaces, their tabs, the panes in
 // them — and in a pane with Claude Code, its session.
 import { parseIcon } from './icon-choice.js';
-import { isPaneId, isSessionId } from './ids.js';
 import { groupLamp, paneLamp } from './lamps.js';
 import { isRecord, text } from './narrow.js';
+import { paneAddress, sessionAddress } from './page-address.js';
 import { splitTabIcon } from './tab-icon.js';
 
 /**
@@ -52,17 +52,19 @@ export function workspaceName(workspace) {
   return splitTabIcon(workspace.label).name;
 }
 
+/** The page address a pane opens: the feed of the session in it, or else its terminal — a shell, nvim. @param {HerdrPane} pane */
+export function paneTarget({ id, session }) {
+  return session === undefined ? paneAddress(id) : sessionAddress(session);
+}
+
 /**
- * The page address a tab opens: the feed of its Claude Code session, or else the terminal of its pane — a shell, nvim,
- * another agent. A tab split into panes opens the one with a session, else its first pane.
+ * The page address a tab opens: that of the pane with a session, where it is split, else of its first one.
  * @param {HerdrTab} tab
  * @returns {string | undefined} — none for a tab without panes
  */
 export function tabTarget(tab) {
-  const session = tab.panes.find((pane) => pane.session !== undefined)?.session;
-  if (session !== undefined) return `#/${session}`;
-  const [first] = tab.panes;
-  return first === undefined ? undefined : `#/pane/${first.id}`;
+  const opened = tab.panes.find((pane) => pane.session !== undefined) ?? tab.panes[0];
+  return opened && paneTarget(opened);
 }
 
 /**
@@ -138,23 +140,6 @@ export function searchLayout(workspaces, search) {
  */
 function sessionIdStarts(pane, wanted) {
   return pane.session !== undefined && pane.session.toLowerCase().startsWith(wanted);
-}
-
-/**
- * What the address opens: #/<session id> — the session's feed, #/pane/<herdr pane id> — the pane's terminal.
- * @param {string} hash — location.hash
- * @returns {Opened | undefined} — none: the session list
- */
-export function openedAt(hash) {
-  const pane = /^#\/pane\/(.+)$/.exec(hash)?.[1];
-  if (isPaneId(pane)) return { kind: 'pane', id: pane };
-  const session = /^#\/(.+)$/.exec(hash)?.[1];
-  return isSessionId(session) ? { kind: 'session', id: session } : undefined;
-}
-
-/** The address that opens it, as openedAt reads it. @param {Opened} opened */
-export function addressOf({ kind, id }) {
-  return kind === 'session' ? `#/${id}` : `#/pane/${id}`;
 }
 
 /**
@@ -305,7 +290,7 @@ export function sessionsByActivity(workspaces, search, seen, order) {
  */
 export function addressAfterMove(opened, panes) {
   const moved = opened?.kind === 'pane' ? panes.find(({ from }) => from === opened.id) : undefined;
-  return moved === undefined ? undefined : `#/pane/${moved.to}`;
+  return moved && paneAddress(moved.to);
 }
 
 /**

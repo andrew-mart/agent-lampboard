@@ -181,6 +181,14 @@ test('historyView_Should_ShowTabsSearchFinds_OpenAndClosed_InPlaceOfShownTab', a
   );
 });
 
+// Pressed with Ctrl it opens in a tab of the browser's own, as any link
+test('A row of the history is a link to its conversation', () => {
+  const history = { first: ranIn('term_x', ago(300)), current: ranIn('term_x', 'open') };
+  const { view } = viewOf({ shown: 'current', history, titles: { first: 'Add the cart', current: 'Coupon codes' } });
+
+  assert.deepEqual([...view.element.querySelectorAll('.history-conversation')].map((row) => row.getAttribute('href')), ['#/current', '#/first']);
+});
+
 // Nothing seen in herdr yet — no herdr, or no tab with a conversation the viewer can show: the panel says so
 test('historyView_Should_SayNoTabHadConversation_When_HistoryHasNoneToShow', async () => {
   const { view } = viewOf({ shown: 'outside', history: { gone: ranIn('term_y', ago(10)) }, titles: { outside: 'Run outside herdr' } });

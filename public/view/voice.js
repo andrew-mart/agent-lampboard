@@ -2,6 +2,7 @@
 // The microphone and playback device belong to the page, including when the terminal runs on another computer.
 import { agentOfSession } from '../model/herdr.js';
 import { isRecord } from '../model/narrow.js';
+import { sessionAddress } from '../model/page-address.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { pollWhileShown } from './polling.js';
@@ -181,7 +182,7 @@ function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
   const end = control('End voice mode', 'stop', 'voice-end');
   end.append('End');
   const play = h('button', { className: 'voice-play', text: 'Play audio', attrs: { type: 'button', hidden: '' } });
-  const origin = h('a', { className: 'voice-origin', title: 'Return to the voice session', attrs: { href: '#/' + session } });
+  const origin = h('a', { className: 'voice-origin', title: 'Return to the voice session', attrs: { href: sessionAddress(session) } });
   const status = h('span', { className: 'voice-status', attrs: { role: 'status' } });
   const deviceNames = h('span', { className: 'voice-devices', attrs: { hidden: '' } });
   const time = h('span', { className: 'voice-time' });

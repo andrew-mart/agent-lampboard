@@ -5,9 +5,10 @@ import { afterLook } from './model/after-look.js';
 import { parseSkills } from './model/command-suggest.js';
 import { askerNames } from './model/composer.js';
 import { parseComputersNow } from './model/computers.js';
-import { openedAt, placeOf, sideLinks } from './model/herdr.js';
+import { placeOf, sideLinks } from './model/herdr.js';
 import { whereItRan } from './model/history.js';
 import { folderOf, whereItRuns } from './model/opened.js';
+import { addressOf, openedAt, sessionAddress } from './model/page-address.js';
 import { projectOfFile } from './model/project.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
 import { afterDrawing } from './view/after-drawing.js';
@@ -182,7 +183,7 @@ const desks = createDesks({
   editing: notesEditing,
   iconOf,
   separator: folders.separator,
-  goTo: (id) => address.go(`#/${id}`),
+  goTo: (id) => address.go(sessionAddress(id)),
 }, overlays);
 const filePanel = createFilePanel({
   panel: byId('file-panel', HTMLElement),
@@ -210,13 +211,13 @@ const dock = createDocDock({
 /** The conversations of the open session's tab and the tabs closed, for the panel. */
 const historyView = createHistoryView({
   open: (id) => {
-    address.go(`#/${id}`);
+    address.go(sessionAddress(id));
     makeWay();
   },
   reopen: async (id) => {
     const lead = address.willLead();
     const opened = await herdr.carryOut('reopenSession', { session: id });
-    if (opened.ok && lead(`#/${id}`)) makeWay();
+    if (opened.ok && lead(sessionAddress(id))) makeWay();
     return opened;
   },
   now: () => Date.now(),
@@ -248,7 +249,7 @@ const boxes = createPromptBoxes({
     phrases.onSent();
   },
   // /btw in Codex opens a side conversation: the page goes to it
-  onSideOpened: (side) => address.go(`#/${side}`),
+  onSideOpened: (side) => address.go(sessionAddress(side)),
 });
 /** Those sent most, over whichever box is shown. */
 const phrases = createPhrases(settings);
@@ -314,7 +315,7 @@ function mountFeed(id, agent, startAt) {
 
 const tabSwitcher = createTabSwitcher({
   entries: () => switcherEntries(state.now().recentTabs, state.now().lit),
-  open: ({ kind, id }) => address.go(kind === 'session' ? `#/${id}` : `#/pane/${id}`),
+  open: (opened) => address.go(addressOf(opened)),
   rowOf: (entry) => sidebar.rowOf(paneFacts(entry, state.now().seen)),
 }, overlays);
 document.body.append(tabSwitcher.element);
@@ -520,7 +521,7 @@ function followLatest() {
   const { isFollowing, latest } = state.now();
   if (!isFollowing || latest === undefined || latest.id === session?.id) return;
   // what its reader is typing is meant for the session before
-  address.goByItself(`#/${latest.id}`, { withCursor: false });
+  address.goByItself(sessionAddress(latest.id), { withCursor: false });
 }
 
 // ---------- Who is told what
@@ -558,7 +559,7 @@ state.watch(['layout', 'sessions', 'shown'], (now, before) => {
   }
   // what is half written, in its box or on a terminal's line, stays with the one before: its other half would be a prompt of
   // its own in the next one's
-  address.goByItself(`#/${goTo}`, { withCursor: (session ?? terminal)?.isBegun() !== true });
+  address.goByItself(sessionAddress(goTo), { withCursor: (session ?? terminal)?.isBegun() !== true });
 });
 
 // The prompts that wait go — those of the sessions not shown too, and those that a page closed out of the viewer's reach left in the

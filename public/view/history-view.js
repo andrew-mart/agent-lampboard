@@ -7,6 +7,7 @@
 // (session-row.js), its workspace's colour on its edge; the heads as the list's.
 import { formatAgo } from '../model/format.js';
 import { closedTabs, conversationBefore, foundTabs, tabConversations } from '../model/history.js';
+import { sessionAddress } from '../model/page-address.js';
 import { splitTabIcon } from '../model/tab-icon.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -102,7 +103,7 @@ export function createHistoryView(source) {
 
   /** @param {Row} row */
   const rowElement = ({ id, title, workspace, where, icon, ago, running, shown }) => {
-    const link = h('a', { className: 'herdr-tab history-conversation', attrs: { href: `#/${id}` } }, sessionRowParts({ icon, title, where }, [h('span', { className: 'history-ago', text: ago })]));
+    const link = h('a', { className: 'herdr-tab history-conversation', attrs: { href: sessionAddress(id) } }, sessionRowParts({ icon, title, where }, [h('span', { className: 'history-ago', text: ago })]));
     tintByWorkspace(link, workspace);
     link.classList.toggle('running', running);
     link.classList.toggle('selected', shown);
@@ -163,7 +164,7 @@ export function linkToEarlier(sessionId, known) {
   const earlier = conversationBefore(sessionId, known);
   if (earlier === undefined) return undefined;
   const { id, title = 'Untitled', activeAt } = earlier;
-  return h('a', { className: 'tab-earlier', title: 'Read the conversation this tab had before this one', attrs: { href: `#/${id}` } }, [
+  return h('a', { className: 'tab-earlier', title: 'Read the conversation this tab had before this one', attrs: { href: sessionAddress(id) } }, [
     icon('history'),
     h('span', { className: 'tab-earlier-label', text: 'Earlier in this tab' }),
     h('span', { className: 'tab-earlier-title', text: title }),
