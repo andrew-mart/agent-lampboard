@@ -309,8 +309,8 @@ function optionsIn(lines) {
   while (isPart(lines[last + 1])) last += 1;
   const options = chosen === -1 ? [] : optionsOf(lines.slice(first, last + 1));
   if (!options.some((option) => option.current)) return undefined;
-  const goesOn = lines[last + 1] === moreUnder;
-  return { options, first: lines[first - 1] === moreOver ? first - 1 : first, last: goesOn ? last + 1 : last, goesOn };
+  // the arrow over them is no part of what is asked
+  return { options, first: lines[first - 1] === moreOver ? first - 1 : first, last, goesOn: lines[last + 1] === moreUnder };
 }
 
 /**
