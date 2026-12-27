@@ -222,7 +222,7 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
   const goesElsewhere = (left) => {
     stands(undefined, { images: [...left, ...held().images] });
     signal('arrow');
-    say('Another tab has the prompt now: in its box, or among those that wait here.', 'busy');
+    say('Another tab has the prompt now: it is in the box there, waits here, or was sent from there.', 'busy');
   };
   /**
    * The one in the field is in the box again, before what was typed there since. Where another tab wrote in the box meanwhile it stays

@@ -585,7 +585,7 @@ test('A prompt that another tab was refused for this one waits with its reason, 
   await beside.viewer.next('POST /api/send').answer(refused);
   await fromHere.answer(isBack);
 
-  assert.deepEqual([page.shown().text, page.shown().sending, page.shown().notice?.text], ['', undefined, 'Another tab has the prompt now: in its box, or among those that wait here.']);
+  assert.deepEqual([page.shown().text, page.shown().sending, page.shown().notice?.text], ['', undefined, 'Another tab has the prompt now: it is in the box there, waits here, or was sent from there.']);
   assert.deepEqual(page.shown().waiting.map(({ text, refused: why }) => [text, why]), [['Run the tests', 'The session is no longer running.']]);
 });
 
@@ -603,7 +603,7 @@ test('A prompt taken back in another tab while it is on its way from here is the
   await request.answer(isBack);
 
   assert.deepEqual([here.shown().text, here.shown().sending, here.shown().waiting, here.inFeed], ['', undefined, [], []]);
-  assert.equal(here.shown().notice?.text, 'Another tab has the prompt now: in its box, or among those that wait here.');
+  assert.equal(here.shown().notice?.text, 'Another tab has the prompt now: it is in the box there, waits here, or was sent from there.');
   assert.equal(elsewhere.shown().text, 'Run the tests');
 });
 
@@ -796,6 +796,37 @@ test('The words of a prompt whose pictures go up are not in the box of another t
   assert.deepEqual(there, ['', [['Look at this', true]], ['POST /api/upload']]);
   assert.deepEqual([other.shown().text, sending, sign, page.told()], ['Look at this', undefined, 'arrow', []]);
   assert.deepEqual(images.map(({ blob }) => blob instanceof File && blob.name), ['shot.png', 'since.png']);
+});
+
+test('A prompt sent on from another tab without its pictures goes so, once; they are in the box again here, whether they came up or not', async (t) => {
+  const seen = [];
+  for (const how of /** @type {const} */ (['up', 'cancelled'])) {
+    const page = openPage(t);
+    await page.open();
+    await page.box.attach([picture('shot.png')]);
+    await page.write('Look at this');
+    const upload = page.viewer.next('POST /api/upload');
+    const other = openPage(t, { after: page });
+    await other.open();
+    other.box.sendWaitingAgain(other.shown().waiting[0]?.id ?? '');
+
+    if (how === 'up') await upload.answer({ ok: true, name: 'shot.png' });
+    else page.box.cancelUpload();
+    await settled();
+    // each tab may tell of it: it is typed once under its id
+    const requests = page.told().map(() => page.viewer.next('POST /api/send'));
+    for (const request of requests) await request.answer(taken);
+
+    const { images, sending, text } = page.shown();
+    seen.push([new Set(requests.map(({ body }) => body.id)).size, requests.flatMap(({ body }) => body.uploads ?? []), other.shown().waiting]);
+    seen.push([sending?.text, text, images.map(({ blob }) => blob instanceof File && blob.name)]);
+    page.leave();
+    other.leave();
+  }
+
+  const goesOnce = [1, [], []];
+  const isEmptyHere = [undefined, '', ['shot.png']];
+  assert.deepEqual(seen, [goesOnce, isEmptyHere, goesOnce, isEmptyHere]);
 });
 
 test('A prompt whose pictures go up waits for the reader once they are, if the one before it was taken back meanwhile', async (t) => {

@@ -31,6 +31,18 @@ export function createOutbox(session, { onChange = () => undefined } = {}) {
   const changeOne = (id, next) => change((all) => all.map((one) => (one.id === id ? next(one) : one)));
   /** @param {string} id */
   const find = (id) => line.all().find((one) => one.id === id);
+  /**
+   * Nothing is typed any more under the id that one went by: it goes by another, and what was sent behind it goes after that.
+   * @param {string} id
+   * @param {string} [why] - it waits for the reader first
+   * @returns {string} — its id from now on
+   */
+  const goesByAnotherId = (id, why) => {
+    const another = newId();
+    const behind = (/** @type {Waiting} */ one) => (one.after === id ? { ...one, after: another } : one);
+    change((all) => all.map((one) => (one.id === id ? { ...one, id: another, told: undefined, refused: why } : behind(one))));
+    return another;
+  };
 
   return {
     all: line.all,
@@ -51,18 +63,16 @@ export function createOutbox(session, { onChange = () => undefined } = {}) {
     leave: (id) => change((all) => all.filter((one) => one.id !== id)),
     /** It does not go, and is out of the line: what was sent behind it waits for the reader. @param {string} id */
     giveUp: (id) => change((all) => all.flatMap((one) => (one.id === id ? [] : [one.after === id ? { ...one, refused: notGoneBefore } : one]))),
-    /** The reader has one go that waited for them, without the pictures that did not come. @param {string} id */
-    sendAgain: (id) => changeOne(id, (one) => ({ ...one, refused: undefined, picturesToCome: undefined, at: new Date().toISOString() })),
     /**
-     * Nothing is typed any more under the id that one went by: it goes by another.
+     * The reader has one go that waited for them. Without the pictures that did not come it goes by another id: the page that they
+     * go up from, if it is there still, is not to take it for its own.
      * @param {string} id
-     * @param {string} [why] - it waits for the reader first
      */
-    goesByAnotherId(id, why) {
-      const another = newId();
-      const behind = (/** @type {Waiting} */ one) => (one.after === id ? { ...one, after: another } : one);
-      change((all) => all.map((one) => (one.id === id ? { ...one, id: another, told: undefined, refused: why } : behind(one))));
+    sendAgain(id) {
+      const again = find(id)?.picturesToCome === true ? goesByAnotherId(id) : id;
+      changeOne(again, (one) => ({ ...one, refused: undefined, picturesToCome: undefined, at: new Date().toISOString() }));
     },
+    goesByAnotherId,
   };
 }
 
