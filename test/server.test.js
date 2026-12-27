@@ -1436,6 +1436,22 @@ test('A page of an older version, which does not say which prompt cut short it t
   assert.equal(await cutHeld(base, sessionId), undefined);
 });
 
+for (const [how, address] of /** @type {const} */ ([['taken back out of the queue', '/api/queue/back'], ['given back as the agent was stopped', '/api/interrupt']])) {
+  test(`A long prompt ${how} is looked for no more: the next one, made of its words, is not taken for it cut short`, async (t) => {
+    const [first, second, third] = longLines;
+    const sent = [first, second, third].join('\n');
+    const terminal = { takeBackQueue: async () => ({ ok: /** @type {const} */ (true), text: sent }), interrupt: async () => ({ ok: /** @type {const} */ (true), pane: 'w1:p1', prompt: sent }) };
+    const { base, port, file } = await withServer(t, { terminal });
+    await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: sent }));
+
+    await post(port, address, pageHeaders(port), JSON.stringify({ session: sessionId }));
+    await appendFile(file, promptLine('u2', [first, third].join('\n')));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+
+    assert.equal(await cutHeld(base, sessionId), undefined);
+  });
+}
+
 /** Makes the line of a prompt that Claude Code writes down now. @param {string} uuid @param {string} text */
 const promptWrittenNow = (uuid, text) => promptLine(uuid, text).replace(at, new Date().toISOString());
 

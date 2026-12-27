@@ -57,3 +57,59 @@ test('Of prompts cut short one after another each is held until a page has taken
   assert.deepEqual([first?.text, second?.text, watch.held('s1')], [sent, sent, undefined]);
   assert.notEqual(second?.id, first?.id);
 });
+
+/**
+ * A session under watch, in which the agent writes down what a test has it write, a look at a time.
+ * @param {readonly (readonly string[])[]} looks — what is written down by each of them
+ */
+function watched(looks) {
+  /** @type {string[]} */
+  const stops = [];
+  let clock = 0;
+  const watch = createCutWatch({
+    written: async (_session, mark) => ({ prompts: looks[mark] ?? [], mark: mark + 1 }),
+    stop: async (session) => void stops.push(session),
+    wait: async (ms) => void (clock += ms),
+    now: () => clock,
+    pollMs: 100,
+    giveUpMs: 1000,
+  });
+  return { watch, stops };
+}
+
+// what is sent next may be made of its words: the reader took two sentences out of it
+test('A prompt that the agent gave back is looked for no more, and the next one is not taken for it cut short', async () => {
+  const other = `${third} And archive it.`.repeat(3);
+  for (const givenBack of [sent, `Fix the build first\n\n${sent.replaceAll('\n', '\n  ')}`]) {
+    const { watch, stops } = watched([[], [cut]]);
+    const watching = watch.watch('s1', sent, 0);
+    const alongside = watch.watch('s1', other, 0);
+
+    watch.givenBack('s1', givenBack);
+    await Promise.all([watching, alongside]);
+
+    assert.deepEqual([stops, watch.held('s1')], [[], undefined]);
+  }
+});
+
+test('A prompt given back and sent again, which then comes cut short, is held once', async () => {
+  const { watch, stops } = watched([[], [], [cut]]);
+  const first = watch.watch('s1', sent, 0);
+  watch.givenBack('s1', sent);
+
+  await Promise.all([first, watch.watch('s1', sent, 0)]);
+  const held = watch.held('s1');
+  watch.take('s1', held?.id);
+
+  assert.deepEqual([held?.text, stops, watch.held('s1')], [sent, ['s1'], undefined]);
+});
+
+// both wait in the queue of the agent; the one it comes to first has the words of the other but the last sentence
+test('A prompt that came whole is not taken for a longer one, sent after it, cut short', async () => {
+  const longer = `${sent}\n4. Archive it.`;
+  const { watch, stops } = watched([[], [sent], [], [longer]]);
+
+  await Promise.all([watch.watch('s1', sent, 0), watch.watch('s1', longer, 0)]);
+
+  assert.deepEqual([watch.held('s1'), stops], [undefined, []]);
+});

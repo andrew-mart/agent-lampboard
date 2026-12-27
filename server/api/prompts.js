@@ -82,7 +82,9 @@ export function promptAddresses({ composer, transcripts, state }) {
         '/api/side/archive': async ({ session, response }) => sendJson(response, await composer.archiveSide(session)),
         // what waits in the session's queue, taken out of its terminal for the page's box (composer.js: takeBackQueue)
         '/api/queue/back': async ({ session, body, response }) => {
-          return sendJson(response, await composer.takeBackQueue(session, text(fieldsOf(body).shown)));
+          const outcome = await composer.takeBackQueue(session, text(fieldsOf(body).shown));
+          if (outcome.ok) cuts.givenBack(session, outcome.text);
+          return sendJson(response, outcome);
         },
         // a page put the prompt cut short back into its box: no other page puts it there again. One of an older version names none
         '/api/cut-taken': ({ session, body, response }) => {
@@ -194,7 +196,10 @@ export function promptAddresses({ composer, transcripts, state }) {
    */
   async function interrupt({ session, response }) {
     const reply = await composer.interrupt(session, async () => unansweredPrompt((await conversationOf(session)).entries));
-    if (reply.ok && reply.prompt !== undefined) await transcripts.of(session).noteStopped(reply.prompt);
+    if (reply.ok && reply.prompt !== undefined) {
+      cuts.givenBack(session, reply.prompt);
+      await transcripts.of(session).noteStopped(reply.prompt);
+    }
     return sendJson(response, reply);
   }
 

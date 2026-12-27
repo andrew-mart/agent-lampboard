@@ -10,11 +10,15 @@ import { promptCut } from '../public/model/composer.js';
 
 /** How much of its terminal Claude Code reads at a time: a prompt no longer comes in one read — whole, or not at all. */
 const readBytes = 1024;
+/** @param {string} text */
+const comesInPieces = (text) => Buffer.byteLength(text) > readBytes;
 
 /**
  * @typedef {import('../public/model/composer.js').PromptCut} PromptCut
  * @typedef {{ id: string, text: string, cut: PromptCut }} HeldCut — the prompt as the page sent it, and what the agent lost of it.
  *   id: its own, for the same words may come cut short once more
+ * @typedef {{ text: string, until: number }} Awaited — a prompt as it went into the terminal, not written down yet; until: it is
+ *   looked for no longer
  */
 
 /**
@@ -29,31 +33,67 @@ export function createCutWatch({ written, stop, wait, now, pollMs, giveUpMs }) {
   const held = new Map();
   /** @param {string} session */
   const heldOf = (session) => held.get(session) ?? [];
+  /** The prompts looked for, of each session that is read now, in the order they were sent. @type {Map<string, readonly Awaited[]>} */
+  const awaited = new Map();
+  /** @param {string} session */
+  const isToRead = (session) => awaited.get(session)?.some(({ text, until }) => comesInPieces(text) && now() < until) === true;
+
+  /**
+   * What the session has written down: one of the prompts looked for, whole or with a piece gone, or another one, typed in its terminal.
+   * @param {string} session
+   * @param {string} prompt
+   */
+  const hear = async (session, prompt) => {
+    const all = awaited.get(session) ?? [];
+    /** @param {Awaited} found */
+    const lookForOthers = (found) => awaited.set(session, all.filter((one) => one !== found));
+    const whole = all.find(({ text }) => oneSpaced(text) === oneSpaced(prompt));
+    if (whole !== undefined) return void lookForOthers(whole);
+    for (const one of all) {
+      const cut = comesInPieces(one.text) ? promptCut(one.text, prompt) : undefined;
+      if (cut === undefined) continue;
+      lookForOthers(one);
+      held.set(session, [...heldOf(session), { id: randomUUID(), text: one.text, cut }]);
+      await stop(session);
+      return;
+    }
+  };
+
   return {
     /**
-     * Reads what the session writes down till the prompt sent comes, or the watch gives up. A prompt that comes in one
-     * read is not watched.
+     * Looks for a prompt in what the session writes down, until it is there, the agent has given it back, or it is given up. One that comes
+     * in a single read is looked for along with others alone: it comes whole, and is not to be taken for one of them with a piece gone.
      * @param {string} session
-     * @param {string} sent — the prompt as it went into the terminal
+     * @param {string} text — the prompt as it went into the terminal
      * @param {Mark} mark — where the transcript stood before it went
      */
-    async watch(session, sent, mark) {
-      if (Buffer.byteLength(sent) <= readBytes) return;
-      const until = now() + giveUpMs;
+    async watch(session, text, mark) {
+      const others = awaited.get(session);
+      if (others === undefined && !comesInPieces(text)) return;
+      awaited.set(session, [...(others ?? []), { text, until: now() + giveUpMs }]);
+      // the session is read already
+      if (others !== undefined) return;
       let at = mark;
-      while (now() < until) {
-        const read = await written(session, at);
-        at = read.mark;
-        for (const prompt of read.prompts) {
-          if (oneSpaced(prompt) === oneSpaced(sent)) return;
-          const cut = promptCut(sent, prompt);
-          if (cut === undefined) continue;
-          held.set(session, [...heldOf(session), { id: randomUUID(), text: sent, cut }]);
-          await stop(session);
-          return;
+      try {
+        while (isToRead(session)) {
+          const read = await written(session, at);
+          at = read.mark;
+          for (const prompt of read.prompts) await hear(session, prompt);
+          await wait(pollMs);
         }
-        await wait(pollMs);
+      } finally {
+        awaited.delete(session);
       }
+    },
+    /**
+     * The agent gave these words back before it wrote them down, one prompt or several together: they are looked for no more. What is sent
+     * next may be made of them, and is another prompt.
+     * @param {string} session
+     * @param {string} words
+     */
+    givenBack(session, words) {
+      const others = awaited.get(session)?.filter(({ text }) => !oneSpaced(words).includes(oneSpaced(text)));
+      if (others !== undefined) awaited.set(session, others);
     },
     /**
      * The prompt the session got cut short, held whole till a page takes it; of several, the earliest.
