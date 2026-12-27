@@ -87,6 +87,19 @@ test('Escape in a field leaves the field alone: the cursor is back in the prompt
   assert.deepEqual([naming, page.cursor(), page.texts('.panel-name'), stops(page)], ['Name of tab tests', 'Prompt for Claude', ['History'], 0]);
 });
 
+test('Escape in a field with nothing to close leaves the agent at work', async (t) => {
+  const photos = session({ title: 'Sort the photos', cwd: '/home/ann/photos', minutesAgo: 1, agent: 'agy' });
+  const herdr = { photos: { sort: { session: photos, status: /** @type {const} */ ('working') } } };
+  const page = await openPage(t, { sessions: [photos], herdr }, { at: `#/${photos.id}` });
+  await page.press('Show session details');
+  await page.press('Where agy compacts the session');
+  const field = page.cursor();
+
+  await page.key('Escape');
+
+  assert.deepEqual([field, page.cursor(), stops(page)], ['Where agy compacts the session', 'Where agy compacts the session', 0]);
+});
+
 // A note in full beside the feed is written in at any time: a field of the page's, with nothing open over it
 test('Escape in a note beside the feed leaves the agent at work, and stops it once the note is left', async (t) => {
   const desks = [{ name: 'Release', folder: checkout.cwd, sessions: [checkout], notes: ['Ask Ben about the clock'] }];

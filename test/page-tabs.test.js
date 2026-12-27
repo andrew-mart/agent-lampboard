@@ -175,6 +175,16 @@ test('A tab opened by Alt+T stands beside the open one, Claude Code in it, and t
   assert.deepEqual([page.tabs(), page.title(), screen(page)], [['tests', 'review', 'server', 'logs'], 'shop · review', '$ claude']);
 });
 
+test('Alt+T with another key held is left to the browser', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.key('Alt+Shift+T');
+  const left = page.cursor();
+  await page.key('Alt+T');
+
+  assert.deepEqual([left, page.cursor()], ['Prompt for Claude', 'Name of the new tab']);
+});
+
 test('A tab opens in the folder chosen for it, and not in one that is not there', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.key('Alt+T');
