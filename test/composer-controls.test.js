@@ -387,18 +387,18 @@ test('One that waits says how it stands: refused, it can be sent again; on its w
   });
 
   const rows = [...window.document.querySelectorAll('.composer-waiting-row')].map((row) => {
-    const [again, back] = [row.querySelector('.composer-waiting-again'), row.querySelector('.composer-waiting-back')];
-    assert.ok(again instanceof window.HTMLButtonElement && back instanceof window.HTMLButtonElement);
-    return [row.querySelector('.composer-waiting-state')?.textContent, !again.hidden, !back.disabled, row.classList.contains('refused')];
+    const canPress = [...row.querySelectorAll('button')].filter(({ hidden, disabled }) => !hidden && !disabled);
+    return [row.querySelector('.composer-waiting-state')?.textContent, canPress.map(({ textContent }) => textContent), row.classList.contains('refused')];
   });
 
   assert.deepEqual(rows, [
-    ['Goes now…', false, false, false],
-    ['Goes after the one before it', false, true, false],
-    ['The session is no longer running.', true, true, true],
-    ['Waits to be sent', false, true, false],
-    ['Sent, and not answered yet', false, true, false],
+    ['Goes now…', [], false],
+    ['Goes after the one before it', ['Back to the box'], false],
+    ['The session is no longer running.', ['Send again', 'Back to the box'], true],
+    ['Waits to be sent', ['Back to the box'], false],
+    ['Sent, and not answered yet', ['Back to the box'], false],
   ]);
+  assert.equal(view.find('.composer-waiting').hidden, false);
 });
 
 test('A prompt that waits is told with its images; one whose images did not all come can be sent without them, if it has words', (t) => {
