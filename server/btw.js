@@ -37,10 +37,9 @@ const maxScrolls = 1000;
  */
 export async function driveBtw(terminal, asked) {
   const screen = await withBoxUncovered(terminal);
-  const box = screen === undefined ? undefined : inputBox(screen);
-  if (box === undefined) return { ok: false, error: 'screen-unreadable' };
+  if (screen === undefined || shownInBox(screen) === undefined) return { ok: false, error: 'screen-unreadable' };
   // a draft typed in the terminal would run into the question
-  if (box !== '') return { ok: false, error: 'box-not-empty' };
+  if (inputBox(screen) !== '') return { ok: false, error: 'box-not-empty' };
   if (!(await enterCommand(terminal, `/btw ${asked}`))) return { ok: false, error: 'not-asked' };
   if ((await settleOn(terminal, (next) => sidePanel(next, asked) !== undefined)) === undefined) return { ok: false, error: 'not-asked' };
   return answerOf(terminal, asked);
@@ -196,7 +195,7 @@ async function closePanel(terminal, question) {
   const screen = await terminal.read();
   if (screen === undefined || sidePanel(screen, question) === undefined) return;
   await terminal.keys('esc');
-  await settleOn(terminal, (next) => inputBox(next) !== undefined);
+  await settleOn(terminal, (next) => shownInBox(next) !== undefined);
 }
 
 /**

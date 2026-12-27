@@ -33,6 +33,52 @@ test('shownInBox_Should_TellThePartInView_OfADraftTallerThanTheBox', () => {
   assert.deepEqual([end, start, dialog].map((screen) => [shownInBox(screen), inputBox(screen)]), [['water the beans and the tomatoes', undefined], ['first open the tap, then', undefined], [undefined, undefined]]);
 });
 
+const rule = '────────────────';
+const footer = '  ⏸ manual mode on                    ctrl+g to edit in VS Code';
+const draft = ['  water the beans', '', '    and the peas'];
+
+// Not on the alternate screen, Claude Code draws a draft whole: of one taller than the terminal the rule over it is scrolled away, and
+// the draft fills the screen from its first line on
+test('A draft taller than the terminal is known by the rule under it alone', () => {
+  const taller = [...draft, rule, footer];
+  const asTall = ['❯ first open the tap,', ...draft, rule, footer];
+  const forTheShell = [...draft, rule, '  ! for shell mode'];
+  const fromMark = ['  ! mind the frost', ...draft, rule, footer];
+
+  assert.deepEqual(
+    [taller, asTall, forTheShell, fromMark].map((lines) => lines.join('\n')).map((screen) => [shownInBox(screen), inputBox(screen)]),
+    [
+      ['water the beans  and the peas', undefined],
+      ['first open the tap, water the beans  and the peas', 'first open the tap, water the beans  and the peas'],
+      // its ! is out of view as well, and the line under the box tells
+      ['! water the beans  and the peas', undefined],
+      ['! mind the frost water the beans  and the peas', undefined],
+    ],
+  );
+});
+
+// An answer of Claude's is two blanks in as well, and may fill the screen over something else that has one rule
+/** @type {readonly [what: string, under: readonly string[]][]} */
+const underOneRule = [
+  ['a question', [' Bash command', '', '   npm test', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend']],
+  ['the view of the conversation', ['  working · Showing detailed transcript · ctrl+o to toggle · ? for shortcuts']],
+  ['a box that goes on out of view', ['❯ first open the tap,', '  then water the beans']],
+  ['nothing', ['']],
+];
+for (const [what, under] of underOneRule) {
+  test(`An answer that fills the screen over ${what} is no draft`, () => {
+    assert.equal(shownInBox([...draft, rule, ...under].join('\n')), undefined);
+  });
+}
+
+// A pane may be scrolled up in herdr, with no box in view
+test('A conversation is no draft for one rule in it', () => {
+  const overIt = ['❯ water the beans', '', '● Done.', rule, footer];
+  const itsOwn = [...draft, `  ${rule}`, '  then rake the paths'];
+
+  assert.deepEqual([overIt, itsOwn].map((lines) => shownInBox(lines.join('\n'))), [undefined, undefined]);
+});
+
 // The view of the whole conversation is told by its last line, which opens with what Claude is at while it works; the same words
 // may stand in the conversation over the box
 test('showsTranscript_Should_KnowItsLastLine_AtRestAndAtWork', () => {

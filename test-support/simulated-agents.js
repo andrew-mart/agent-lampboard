@@ -265,6 +265,8 @@ const boxLines = (mark, text) => text.split('\n').map((line, at) => `${at === 0 
 
 /** How many lines of a draft a box of Claude Code's, or Codex's, has in view on a small screen: the last ones. */
 const linesInView = 7;
+/** The rows of a terminal that Claude Code draws on without the alternate screen. */
+const terminalRows = 20;
 /** What Claude Code takes for words of its user's: so many characters with no key among them, and of a paste so many lines. */
 const wordsAtMost = { characters: 800, pastedLines: 3 };
 
@@ -290,11 +292,12 @@ const isForItsBox = /^[^\S\n]*\S+[^\S\n]+\S/;
  * was given one.
  * @param {string} text
  * @param {string | undefined} name
+ * @param {number} most - the lines it has room for
  */
-function claudeBox(text, name) {
+function claudeBox(text, name, most) {
   const forTheShell = text.startsWith('!');
   const lines = (forTheShell ? text.slice(1) : text).normalize('NFC').split('\n');
-  const out = Math.max(0, lines.length - linesInView);
+  const out = Math.max(0, lines.length - most);
   const [first = '', ...rest] = lines.slice(out);
   const mark = out > 0 ? ' ' : '❯';
   const top = name === undefined ? rule : `${'─'.repeat(37)} ${name} ─`;
@@ -320,6 +323,8 @@ function beginning(message) {
  * @param {string} [start.behind] - the rest of what is in the box, behind the cursor: nothing, unless told
  * @param {readonly string[]} [start.queue]
  * @param {string} [start.name] - the session's, as /rename gives it one
+ * @param {boolean} [start.isOnOwnScreen] - it draws on the terminal's own screen, not on the alternate one: a draft whole, and all but
+ *   the last lines of a tall one are scrolled away
  * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript' | 'help'} [start.shows] - question: of its
  *   own, answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
  *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in; help: /help's
@@ -330,7 +335,7 @@ function beginning(message) {
  * @param {number} [start.action] - where the cursor is among the actions of the confirmation; the second takes what is typed
  * @param {Trouble} [start.trouble]
  */
-export function simulatedClaude({ box: draft = '', behind = '', queue: waiting = [], name, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', pasted = '', action = 0, trouble } = {}) {
+export function simulatedClaude({ box: draft = '', behind = '', queue: waiting = [], name, isOnOwnScreen = false, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', pasted = '', action = 0, trouble } = {}) {
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
   let box = draft;
@@ -369,10 +374,14 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
 
   /** @param {Question} question */
   const asking = (question) => ['● Working on it', rule, ...question.lines, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
+  /** @param {string} text */
+  const boxWith = (text) => claudeBox(text, name, isOnOwnScreen ? Infinity : linesInView);
+  /** What of its lines the terminal shows. @param {readonly string[]} lines */
+  const inView = (lines) => lines.slice(isOnOwnScreen ? -terminalRows : 0).join('\n');
   const listed = ['  ! for shell mode        esc twice to clear input', '  / for commands          shift+tab to cycle modes'];
   const boxShown = () => {
     if (whole() === '' && queue.length > 0) return [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'];
-    const drawn = [...(listsFiles ? ['  + garden.md'] : []), ...(isToBeCleared() ? ['  esc again to clear'] : []), ...claudeBox(whole(), name)];
+    const drawn = [...(listsFiles ? ['  + garden.md'] : []), ...(isToBeCleared() ? ['  esc again to clear'] : []), ...boxWith(whole())];
     return shortcuts ? [...drawn.slice(0, -1), ...listed] : drawn;
   };
   const screens = {
@@ -479,8 +488,8 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   return paneWith(
     {
       screen(question) {
-        if (question === undefined) return screens[view]().join('\n');
-        return [...asking(question), ...(underQuestion ? claudeBox(box, name) : [])].join('\n');
+        if (question === undefined) return inView(screens[view]());
+        return inView([...asking(question), ...(underQuestion ? boxWith(box) : [])]);
       },
       press(key, question) {
         if (question === undefined || underQuestion) presses[view](key);

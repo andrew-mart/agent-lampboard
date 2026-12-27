@@ -5,7 +5,7 @@
 import { withoutPasteTags } from '../public/model/pasted.js';
 import { isSameDrawn, lettersDrawn, settleOn, startsDrawn, stepMs } from './agent-terminal.js';
 import { countedEntries, latestPrompt, writtenPrompt } from './branch.js';
-import { inputBox, rowsInView } from './claude-screen.js';
+import { inputBox, rowsInView, shownInBox } from './claude-screen.js';
 import { byArrows, byDigits, cancelling, goingBack, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { boxHolds, enterCommand } from './prompt-box.js';
 
@@ -332,10 +332,9 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
   // a /rewind menu left open — typed in the page's box, where the page cannot go on with it — is closed first
   await closeMenu(terminal);
   const screen = await terminal.read();
-  const box = screen === undefined ? undefined : inputBox(screen);
-  if (box === undefined) return { ok: false, error: 'screen-unreadable' };
+  if (screen === undefined || shownInBox(screen) === undefined) return { ok: false, error: 'screen-unreadable' };
   // /rewind is typed into the box, so it has to be empty; what was there stays in the terminal's history (Up).
-  if (box !== '' && !(await clearBox(terminal))) return { ok: false, error: 'box-not-cleared' };
+  if (inputBox(screen) !== '' && !(await clearBox(terminal))) return { ok: false, error: 'box-not-cleared' };
   if (!(await enterCommand(terminal, '/rewind'))) return refuse('menu-not-shown');
   if ((await settleOn(terminal, showsList)) === undefined) return refuse('menu-not-shown');
 
@@ -439,7 +438,7 @@ async function closeMenu(terminal) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const screen = await terminal.read();
     // the box shown, the menu is not: the same words may stand in the conversation, and Esc twice there rewinds
-    if (screen === undefined || inputBox(screen) !== undefined || (!screen.includes(listMarker) && !showsConfirm(screen))) return;
+    if (screen === undefined || shownInBox(screen) !== undefined || (!screen.includes(listMarker) && !showsConfirm(screen))) return;
     await terminal.keys('esc');
     await terminal.wait(stepMs);
   }

@@ -45,23 +45,60 @@ export function isBoxCutAbove(screen) {
 }
 
 /**
+ * @typedef {{ text: string, isCutAbove: boolean, isCutBelow: boolean }} BoxInView
+ */
+
+/**
  * Claude Code's prompt box, between its two rules: opened by ❯, or by the ! of a shell command, which stands in the mark's place,
  * or — its first lines out of view — by neither.
  * @param {string} screen
- * @returns {{ text: string, isCutAbove: boolean, isCutBelow: boolean } | undefined}
+ * @returns {BoxInView | undefined}
  */
 function boxOn(screen) {
   const lines = screen.split('\n');
   const [top, bottom] = lastRules(lines);
-  if (top === undefined || bottom === undefined) return undefined;
-  const [first = '', ...rest] = lines.slice(top + 1, bottom).map((line) => line.trim());
+  if (top === undefined) return undefined;
+  if (bottom === undefined) return boxTallerThanScreen(lines, top);
+  const [first = '', ...rest] = lines.slice(top + 1, bottom);
   const isCutAbove = linesOutOfView.test(lines[top] ?? '');
   const isDialog = dialogKeys.test(joined(lines.slice(bottom + 1)));
-  const isBox = first.startsWith('❯') || (!isDialog && (isCutAbove || /^!(?:\s|$)/.test(first)));
-  if (!isBox) return undefined;
-  const text = [first.replace(/^❯/, ''), ...rest].join(' ').trim();
-  return { text, isCutAbove, isCutBelow: linesOutOfView.test(lines[bottom] ?? '') };
+  const isBox = first.trimStart().startsWith('❯') || (!isDialog && (isCutAbove || opening.test(first.trimStart())));
+  return isBox ? { text: textOf([first, ...rest]), isCutAbove, isCutBelow: linesOutOfView.test(lines[bottom] ?? '') } : undefined;
 }
+
+/**
+ * That box where Claude Code does not draw on the alternate screen: it draws a draft whole there, and of one taller than the terminal
+ * the rule over it is scrolled away. All down to the other rule is the draft then, each line but its first two blanks in.
+ * @param {readonly string[]} lines — the screen's
+ * @param {number} bottom — the only rule among them
+ * @returns {BoxInView | undefined}
+ */
+function boxTallerThanScreen(lines, bottom) {
+  const [first = '', ...rest] = lines.slice(0, bottom);
+  const footer = lines.slice(bottom + 1);
+  const isCutAbove = !opening.test(first);
+  // the lines of an answer are as far in, and so is a rule of its own
+  const isRuleOfBox = lines[bottom]?.startsWith('─') === true;
+  const isDraft = isRuleOfBox && bottom > 0 && (isCutAbove ? [first, ...rest] : rest).every(isTwoBlanksIn);
+  // over a question, or in the conversation's own view, an answer may fill the screen, too
+  const isOfAnother = dialogKeys.test(joined(footer)) || footer.some((line) => transcriptFooter.test(line));
+  const isFooter = joined(footer) !== '' && footer.every(isTwoBlanksIn) && !isOfAnother;
+  if (!isDraft || !isFooter) return undefined;
+  // the ! of a shell command stands on its first line, or, that being out of view, on the first one in view
+  const mark = isCutAbove && footer.some((line) => shellFooter.test(line)) ? '! ' : '';
+  return { text: mark + textOf([first, ...rest]), isCutAbove, isCutBelow: false };
+}
+
+/** How the draft's first line opens: with the box's mark, or the ! of a shell command in its place. */
+const opening = /^(?:❯|!(?:\s|$))/;
+/** What stands under the box of such a command. */
+const shellFooter = /^\s*! for shell mode\b/;
+
+/** Whether a line is as far in as those of a draft, or blank. @param {string} line */
+const isTwoBlanksIn = (line) => /^(?: {2}|\s*$)/.test(line);
+
+/** The lines of the box run together, without its mark. @param {readonly string[]} lines */
+const textOf = (lines) => lines.map((line) => line.trim()).join(' ').replace(/^❯/, '').trim();
 
 /**
  * Whether the screen ends with the keys of a dialog. Of one taller than the screen it shows nothing else that tells it.

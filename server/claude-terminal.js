@@ -180,10 +180,9 @@ function draftOf(styled) {
  */
 async function takeBackQueue(terminal, sent) {
   const screen = await terminal.read();
-  const box = screen === undefined ? undefined : inputBox(screen);
-  if (box === undefined) return { ok: false, error: 'asking' };
+  if (screen === undefined || shownInBox(screen) === undefined) return { ok: false, error: 'asking' };
   // the hint shows in the empty box alone, though its first letter may read as one typed
-  if (!holdsQueued((await terminal.styled()) ?? '')) return { ok: false, error: box === '' ? 'empty' : 'box-not-empty' };
+  if (!holdsQueued((await terminal.styled()) ?? '')) return { ok: false, error: inputBox(screen) === '' ? 'empty' : 'box-not-empty' };
   if (!(await terminal.keys('up'))) return { ok: false, error: 'send-failed' };
   const back = await settleOn({ ...terminal, read: terminal.styled }, (styled) => !holdsQueued(styled) && (inputBox(plainScreen(styled)) ?? '') !== '');
   return takeQueueOut(terminal, { shown: back === undefined ? undefined : inputBox(plainScreen(back)), sent });
