@@ -136,6 +136,20 @@ test('A prompt changed in its middle while it is on its way is the words of the 
   assert.equal(input.selectionStart, 'Run them too, '.length);
 });
 
+test('The cursor of a reader who changed a prompt on its way stays at the end of the words, if it is there', () => {
+  const { input, holds, type } = fieldOver();
+  type('Run the tests');
+  input.setSelectionRange(3, 7);
+  holds({ text: '', sending: { text: 'Run the tests' } });
+
+  input.setSelectionRange(4, 4);
+  type('them too, ');
+  input.setSelectionRange(input.value.length, input.value.length);
+  holds({ sending: undefined });
+
+  assert.deepEqual([input.selectionStart, input.selectionEnd], [input.value.length, input.value.length]);
+});
+
 test('A prompt that comes back refused is in the field once, before what was typed meanwhile', () => {
   const { input, holds, type } = fieldOver();
   type('Run the tests');
@@ -145,6 +159,55 @@ test('A prompt that comes back refused is in the field once, before what was typ
   holds({ text: 'Run the tests\n\nThen commit', sending: undefined });
 
   assert.equal(input.value, 'Run the tests\n\nThen commit');
+});
+
+test('A prompt that comes back as it was sent has the cursor where it stood, unless something was typed or it was moved meanwhile', () => {
+  const seen = [];
+  for (const meanwhile of ['', ' too', 'moved']) {
+    const { input, holds, type, box } = fieldOver();
+    type('Run the tests');
+    input.setSelectionRange(3, 7);
+    holds({ text: '', sending: { text: 'Run the tests' } });
+    if (meanwhile === 'moved') input.setSelectionRange(1, 1);
+    else if (meanwhile !== '') type(meanwhile);
+
+    holds({ sending: undefined, text: `Run the tests${box().text === '' ? '' : `\n\n${box().text}`}` });
+    seen.push([input.value, input.selectionStart, input.selectionEnd]);
+  }
+
+  assert.deepEqual(seen, [['Run the tests', 3, 7], ['Run the tests\n\ntoo', 18, 18], ['Run the tests', 1, 1]]);
+});
+
+test('The field does not change under a word that the keyboard composes: what came of the prompt before it shows once the word is written', () => {
+  const { input, holds, type, box } = fieldOver();
+  const composition = (/** @type {'start' | 'end'} */ when) => input.dispatchEvent(new window.Event(`composition${when}`));
+  type('Run the tests');
+  holds({ text: '', sending: { text: 'Run the tests' } });
+
+  composition('start');
+  type(' th');
+  holds({ sending: undefined });
+  type('en');
+  const meanwhile = [input.value, box().text];
+  composition('end');
+
+  assert.deepEqual([meanwhile, input.value, box().text], [['Run the tests then', 'then'], 'then', 'then']);
+  assert.equal(input.selectionStart, 'then'.length);
+});
+
+test('A prompt sent while the keyboard composes its last word is not the reader\'s own words any more', () => {
+  const { input, holds, type, box } = fieldOver();
+  input.focus();
+  input.dispatchEvent(new window.Event('compositionstart'));
+  type('Run the tests');
+
+  holds({ text: '', sending: { text: 'Run the tests' } });
+  type('\nThen commit');
+  const meanwhile = box().text;
+  input.dispatchEvent(new window.Event('compositionend'));
+  holds({ sending: undefined });
+
+  assert.deepEqual([meanwhile, input.value], ['Then commit', 'Then commit']);
 });
 
 test('Words typed into a field made while a prompt is on its way are the reader\'s own, though they are the same words', () => {

@@ -44,16 +44,43 @@ export function createPromptField({ placeholder, isTouch, onType }) {
   let isCursorDue = false;
   /** The prompt sent from here that stands here still. @type {Standing | undefined} */
   let standing;
+  /** What was selected in it as it was sent, until something is typed. @type {readonly [from: number, to: number] | undefined} */
+  let selected;
+  /** The keyboard composes a word, as a phone's does each: a field that changes under it would have the word twice. */
+  let isComposing = false;
   /** The words of the reader in the field: all but that prompt. */
   const ownWords = () => (standing === undefined ? input.value : wordsAround(standing, input.value));
 
   const typed = () => {
+    selected = undefined;
     standing &&= afterTyping(standing, { words: input.value, caret: input.selectionStart });
     known = ownWords();
     fit();
     onType(known);
   };
   input.addEventListener('input', typed);
+  input.addEventListener('compositionstart', () => {
+    isComposing = true;
+  });
+  input.addEventListener('compositionend', () => {
+    isComposing = false;
+    // what changed in the box meanwhile is shown now, with the word as it is
+    typed();
+  });
+
+  /** A prompt goes from here: what is typed next is another one's, and comes after it, not among its words. */
+  const stand = () => {
+    standing = standingIn(input.value);
+    selected = undefined;
+    if (document.activeElement !== input || isComposing) return;
+    selected = [input.selectionStart, input.selectionEnd];
+    input.setSelectionRange(input.value.length, input.value.length);
+  };
+  /** The prompt is in the box again as it was sent: the cursor, not moved since, is where it was. */
+  const selectAgain = () => {
+    const isAtEnd = input.selectionStart === input.value.length;
+    if (selected !== undefined && isAtEnd && document.activeElement === input) input.setSelectionRange(...selected);
+  };
 
   /** @param {string} text @param {string} before — the words the box held till now */
   const write = (text, before) => {
@@ -76,6 +103,7 @@ export function createPromptField({ placeholder, isTouch, onType }) {
     show({ text, sending }) {
       const before = known;
       const isBegun = sending !== undefined && !wasSending;
+      if (isComposing && !isBegun) return;
       known = text;
       wasSending = sending !== undefined;
       if (before === undefined) {
@@ -84,15 +112,13 @@ export function createPromptField({ placeholder, isTouch, onType }) {
         if (text !== '') requestAnimationFrame(fit);
         return;
       }
-      if (isBegun) {
-        standing = standingIn(input.value);
-        // what is typed next is another prompt's: it comes after this one, not among its words
-        if (document.activeElement === input) input.setSelectionRange(input.value.length, input.value.length);
-      }
+      if (isBegun) stand();
       const wasStanding = standing !== undefined;
       if (sending !== undefined && ownWords() === text) return;
+      const isBack = wasStanding && text === input.value;
       standing = undefined;
-      if ((!wasStanding && text === before) || text === input.value) return;
+      if (isBack) return selectAgain();
+      if (text === input.value || (!wasStanding && text === before)) return;
       write(text, before);
       // the reader goes on with words that came — unless they are writing somewhere else
       if (text !== '' && !isTouch && !isOtherField(document.activeElement, input)) input.focus();
