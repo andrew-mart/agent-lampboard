@@ -31,6 +31,21 @@ test('A page has the look, the widths and the lists its user left the one before
   assert.deepEqual(page.texts('.lists-narrowed'), ['Work 1 hidden · 1 waiting', 'shop 1 hidden · 1 waiting']);
 });
 
+test('The list of every session is the one shown, with the options its user left the page before with', async (t) => {
+  const localStorage = { 'viewer.sidebar': 'sessions', 'viewer.follow': 'on', 'viewer.sdk': 'shown', 'viewer.workspaces': 'grouped', 'viewer.closed': 'only' };
+  const page = await openPage(t, knows, { kept: { localStorage } });
+
+  await page.press('Options of the list');
+
+  assert.deepEqual(page.texts('.sidebar-option input:checked + span'), ['Follow the active session', 'Show SDK sessions', 'Group by herdr workspace', 'Closed in herdr']);
+});
+
+test('A search the browser gives back as the page is loaded anew goes on', async (t) => {
+  const page = await openPage(t, knows, { kept: { fields: { search: checkout.title } } });
+
+  assert.deepEqual(page.list(), [checkout.title]);
+});
+
 test('What was begun on the page before goes on: the words in a box, what waits to be sent, the documents put away', async (t) => {
   const localStorage = {
     [`viewer.draft.${checkout.id}`]: 'half a prompt',

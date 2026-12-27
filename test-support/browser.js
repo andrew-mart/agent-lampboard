@@ -28,7 +28,9 @@ const holding = { computer: [], phone: phoneScreen, 'home-screen app': [...phone
  *   localStorage?: Readonly<Record<string, string>>,
  *   sessionStorage?: Readonly<Record<string, string>>,
  *   databases?: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>>,
- * }} Kept — what pages before left in a browser; databases: by its name, the values in each of its stores by their keys
+ *   fields?: Readonly<Record<string, string>>,
+ * }} Kept — what pages before left in a browser; databases: by its name, the values in each of its stores by their keys;
+ *   fields: what was typed in the fields the page comes with, by their ids, as Firefox gives it back over a reload
  */
 
 /** @param {Device} device @param {Kept} [kept] */
@@ -134,6 +136,10 @@ export function createBrowser(device, kept = {}) {
       });
       // a canvas that draws nothing: a terminal measures its letters some other way
       window.HTMLCanvasElement.prototype.getContext = () => null;
+      for (const [id, typed] of Object.entries(kept.fields ?? {})) {
+        const field = window.document.getElementById(id);
+        if (field instanceof window.HTMLInputElement) field.value = typed;
+      }
     },
     /** What a page stored kept for the next one. @param {import('jsdom').DOMWindow} window */
     keep(window) {

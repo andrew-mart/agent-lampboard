@@ -281,6 +281,23 @@ test('The branch is asked for as the session is opened, and again as its turn be
   assert.deepEqual(times, [1, 1, 2, 3]);
 });
 
+test('The branch is asked for at once in the folder a session has moved to, and not for a title alone', async (t) => {
+  let asked = 0;
+  const header = headerOf(t, { place: { title: 'Fix checkout', cwd: 'D:/dev/shop' }, currentBranch: async () => ((asked += 1), 'main') });
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 10));
+  await settled();
+  /** @type {number[]} */
+  const times = [asked];
+
+  for (const place of [{ title: 'Fix the checkout', cwd: 'D:/dev/shop' }, { title: 'Fix the checkout', cwd: 'D:/dev/api' }]) {
+    header.showPlace(place);
+    await settled();
+    times.push(asked);
+  }
+
+  assert.deepEqual([times, header.element.querySelector('.title')?.textContent], [[1, 1, 2], 'Fix the checkout']);
+});
+
 // Over a pane's terminal the header shows its name, folder, git branch and agent status — hiding status for a plain
 // shell, poking for the branch once the folder becomes known or changes — keeps custom detail rows at the end, and
 // folds navigation buttons into the view menu on a narrow screen just as a session's header does
@@ -405,7 +422,23 @@ test('While its agent runs in herdr the model among the facts of a session can b
   press('.fact-session');
   const opened = !details.hidden;
   press('.fact-model');
+  const open = header.element.querySelector(':scope > .agy-model-popover:not([hidden])') !== null;
+  header.dispose();
 
   assert.deepEqual([named, chosen], [['SPAN Gemini 4 Neonhigh'], ['BUTTON Gemini 4 Neonhigh']]);
-  assert.deepEqual([opened, details.hidden, header.element.querySelector(':scope > .agy-model-popover:not([hidden])') !== null], [true, true, true]);
+  assert.deepEqual([opened, details.hidden, open], [true, true, true]);
+  assert.equal(header.element.querySelector('.agy-model-popover:not([hidden])'), null, 'let go of, it is open still');
+});
+
+test('The view menu goes as the models are opened, for them to be seen', (t) => {
+  const header = headerOf(t, { agent: 'agy' });
+  header.showRunning(runBy('agy'));
+  const isMenuOpen = () => header.element.querySelector('.head-tools.open') !== null;
+  header.element.querySelector('.head-more')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const before = isMenuOpen();
+
+  // by the keyboard: a press outside the menu closes it by itself
+  header.element.querySelector('.fact-model')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+
+  assert.deepEqual([before, isMenuOpen()], [true, false]);
 });

@@ -72,20 +72,30 @@ function headsOf(t) {
       archiveSide: async () => ({ ok: true }),
     },
     settings: { controls: () => [], rareControls: () => [] },
-    computer: createComputer(Promise.resolve(undefined)),
+    computer: createComputer(Promise.resolve({ instance: 'current', port: 7788, editor: false, vscode: true, separator: '/', browse: [], computers: [], sleep: 'Desk' })),
     panel: () => assert.fail('nothing here opens the side panel'),
     history: { element: window.document.createElement('div'), reload: async () => undefined, summary: () => undefined },
     toggleDrawer: () => undefined,
     go: () => undefined,
   }, createOverlays());
   const scroller = window.document.createElement('div');
+  let kept = 0;
+  /** The reader stays where they are in the feed as it changes. @param {() => void} change */
+  const keepPlace = (change) => {
+    kept += 1;
+    change();
+  };
   const over = {
-    'a session': () => heads.overSession(id, { feed: { scroller, agent: 'claude', view: { keepPlace: (change) => change() } }, openModels: async () => true, openers: [Object.assign(window.document.createElement('button'), { title: 'Clear the terminal' })] }),
+    'a session': () => heads.overSession(id, { feed: { scroller, agent: 'claude', view: { keepPlace } }, openModels: async () => true, openers: [Object.assign(window.document.createElement('button'), { title: 'Clear the terminal' })] }),
+    'another session': () => heads.overSession('7a0e', { feed: { scroller, agent: 'claude', view: { keepPlace } }, openModels: async () => true, openers: [] }),
     'a terminal': () => heads.overTerminal('w2:p2'),
   };
   return {
     state,
     done,
+    scroller,
+    /** How often the reader was kept in their place. */
+    keptPlace: () => kept,
     /** @param {keyof typeof over} what */
     head(what) {
       const { element, dispose } = over[what]();
@@ -151,7 +161,7 @@ for (const what of /** @type {const} */ (['a session', 'a terminal'])) {
   test(`A head let go of asks for nothing over ${what}, and follows nothing`, async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { state, head } = headsOf(t);
-    const { element, dispose } = head(what);
+    const { element, dispose, button } = head(what);
     for (const seen of watchers) seen([{ isIntersecting: true }]);
     await settled();
     const now = () => [element.querySelector('.title')?.textContent, ...asked];
@@ -163,22 +173,59 @@ for (const what of /** @type {const} */ (['a session', 'a terminal'])) {
     await settled();
 
     assert.deepEqual([now(), watchers.size], [before, 0]);
+    assert.equal(button(what === 'a session' ? "Open the session's tab in herdr" : 'Open the tab in herdr').hidden, true, 'its buttons follow herdr');
     assert.ok(['/api/system', '/api/branch'].every((address) => asked.some((one) => one.startsWith(address))), asked.join());
   });
 }
 
-test('What is used rarely over a session stands in the view menu with its words: VS Code, then what the box of the session gives', (t) => {
+test('What is used rarely stands in the view menu with its words: VS Code, what the box of a session gives, and what puts the computer to sleep', async (t) => {
   const { names, element } = headsOf(t).head('a session');
+  const { names: overTerminal } = headsOf(t).head('a terminal');
+  await settled();
 
-  assert.deepEqual(names('.head-rare button'), ["Open the session's folder in VS Code", 'Clear the terminal']);
+  assert.deepEqual(names('.head-rare button'), ["Open the session's folder in VS Code", 'Clear the terminal', 'Put Desk to sleep…']);
   assert.deepEqual([...element.querySelectorAll('.head-rare .head-tool-label')].map((words) => words.textContent), names('.head-rare button'));
+  assert.deepEqual(overTerminal('.head-rare button'), ["Open the session's folder in VS Code", 'Put Desk to sleep…']);
 });
 
-test('The terminal of a plain shell has no lamp to keep lit', (t) => {
+test('The details of a session end with its tables, its restart and the computer, those of a terminal with the computer', (t) => {
+  /** @param {'a session' | 'a terminal'} what */
+  const rows = (what) => [...headsOf(t).head(what).element.querySelectorAll('.head-details dt')].map((name) => name.textContent);
+
+  assert.deepEqual([rows('a session').slice(-3), rows('a terminal').slice(-1)], [['Tables', 'Exit', 'Computer'], ['Computer']]);
+});
+
+test('The tables of a session are chosen in its details, the reader kept in their place, and another session has its own', (t) => {
+  const { root, styled } = { root: window.document.documentElement, styled: globalThis.getComputedStyle };
+  // the width of the tables as the styles give it, by the root of the page (style.css)
+  Object.assign(globalThis, { getComputedStyle: () => ({ getPropertyValue: () => (root.dataset.sessionTables === 'wide' ? 'max-content' : '100%') }) });
+  t.after(() => void Object.assign(globalThis, { getComputedStyle: styled }));
+  const { head, scroller, keptPlace } = headsOf(t);
+  scroller.innerHTML = '<div class="table-frame"><button class="table-width"></button></div>';
+  window.document.body.append(scroller);
+  t.after(() => scroller.remove());
+  const { element } = head('a session');
+  const button = scroller.querySelector('button');
+  /** What is chosen, what a press on the button of a table does, and what the styles go by. */
+  const now = () => [element.querySelector('[aria-label="Tables in this session"] [aria-pressed="true"]')?.textContent, button?.title, root.dataset.sessionTables];
+  const asEverywhere = now();
+
+  [...element.querySelectorAll('.segment')].find((one) => one.textContent === 'Wide')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  const wide = now();
+  head('another session');
+
+  assert.deepEqual([asEverywhere, wide, keptPlace()], [['As everywhere', 'Widen this table, scrolling sideways', undefined], ['Wide', 'Fit this table to the width', 'wide'], 1]);
+  assert.equal(root.dataset.sessionTables, undefined);
+});
+
+test('Over the terminal of a plain shell stands no status, and no lamp to keep lit', (t) => {
   const { state, head } = headsOf(t);
-  const keepLit = head('a terminal').button('Keep its lamp lit');
+  const { element, button } = head('a terminal');
+  const now = () => ({ status: element.querySelector('.status')?.hasAttribute('hidden') === false, lamp: !button('Keep its lamp lit').hidden });
 
   state.change(herdrWith({}));
+  const ofShell = now();
+  state.change(herdrWith());
 
-  assert.equal(keepLit.hidden, true);
+  assert.deepEqual([ofShell, now()], [{ status: false, lamp: false }, { status: true, lamp: true }]);
 });

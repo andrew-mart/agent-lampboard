@@ -68,6 +68,14 @@ test('A side conversation of Codex is gone to from its thread and back, and put 
   assert.deepEqual([page.title(), page.texts('.fact-going')], [thread.title, []]);
 });
 
+test('A side conversation closed in the terminal leads to its thread, as the list tells it', async (t) => {
+  const page = await openPage(t, { sessions: [thread, { ...aside, side: thread.id }], herdr }, { at: `#/${aside.id}` });
+
+  await page.press('Thread · Asked in Codex');
+
+  assert.equal(page.title(), thread.title);
+});
+
 test('The chip that leads to a side conversation has the name the list gives it now', async (t) => {
   const beside = { shop: { codex: { session: thread, side: aside.id } } };
   const page = await openPage(t, { sessions: [thread, aside], herdr: beside }, { at: `#/${thread.id}` });
