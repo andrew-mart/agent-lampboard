@@ -237,7 +237,7 @@ function messagesIn(block) {
   const messages = [];
   for (const line of block) {
     const last = messages.at(-1);
-    if (last?.length === 1 && codeChanges.test(line.trim())) last.push(line);
+    if (last !== undefined && codeChanges.test(line.trim())) last.push(line);
     else messages.push([line]);
   }
   return messages;
