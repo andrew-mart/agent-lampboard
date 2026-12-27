@@ -15,6 +15,17 @@ test('A session opens with its desk beside it: its name, the notes, the files pi
   assert.deepEqual(desk(page), { name: 'Release', notes: ['Ask Ben about the clock', 'Freeze on Friday'], pins: ['CHANGELOG.md'] });
 });
 
+test('A session opened asks for its desk once, though the notes of that are there before its name', async (t) => {
+  const page = await openPage(t, knows, {});
+  page.viewer.hold('GET /api/desk');
+  await page.open(checkout);
+  const before = desk(page);
+
+  await page.viewer.release('GET /api/desk');
+
+  assert.deepEqual([before.notes, desk(page).name, page.viewer.asked('GET /api/desk').length], [['Ask Ben about the clock', 'Freeze on Friday'], 'Release', 1]);
+});
+
 test('Beside a session stand its notes, the files pinned, what is flagged in it and its prompts, in that order', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
 
@@ -30,13 +41,50 @@ test('Another desk taken up brings its notes and files in place of the others', 
   assert.deepEqual(desk(page), { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] });
 });
 
-test('Another desk taken up elsewhere is there whole as soon as a file is unpinned, its notes too', async (t) => {
-  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+// Whatever the viewer answers of the notes or of the pins names the desk
+for (const { how, hears } of [
+  { how: 'a file is unpinned', hears: (/** @type {Page} */ page) => page.press('Unpin CHANGELOG.md') },
+  {
+    how: 'a note cannot be written at the one before',
+    hears: async (/** @type {Page} */ page) => {
+      await page.viewer.breaksDesk('Release');
+      await page.press('Write a note');
+    },
+  },
+  {
+    how: 'its notes come that were lost on their way',
+    hears: async (/** @type {Page} */ page) => {
+      await page.passes(22_000);
+    },
+  },
+]) {
+  test(`Another desk taken up elsewhere is there whole as soon as ${how}: its name, its notes and its files`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+    page.viewer.hold('GET /api/notes', { times: 1 });
+    await page.isComeBackTo();
+    await page.viewer.deskIsTakenUpElsewhere(checkout, atIdeas);
+
+    await hears(page);
+
+    assert.deepEqual(desk(page), { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] });
+  });
+}
+
+test('Of another desk taken up elsewhere the notes are read once as its files say so, and those not again, though its name comes late', async (t) => {
+  const pins = ['/home/ann/shop/CHANGELOG.md', '/home/ann/shop/todo.md'];
+  const page = await openPage(t, { ...knows, desks: [{ ...release, pins }, ideas] }, { at: `#/${checkout.id}` });
+  const asked = () => ['GET /api/notes', 'GET /api/pins'].map((request) => page.viewer.asked(request).length);
   await page.viewer.deskIsTakenUpElsewhere(checkout, atIdeas);
+  page.viewer.hold('GET /api/desk');
+  page.viewer.hold('GET /api/notes');
+  const [notesBefore = 0, pinsBefore = 0] = asked();
 
   await page.press('Unpin CHANGELOG.md');
+  await page.viewer.release('GET /api/notes');
+  await page.press('Unpin ideas.txt');
+  await page.viewer.release('GET /api/desk');
 
-  assert.deepEqual(desk(page), { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] });
+  assert.deepEqual([asked(), desk(page)], [[notesBefore + 1, pinsBefore], { name: 'Ideas', notes: ['A dark theme'], pins: [] }]);
 });
 
 test('A desk read before another was taken up, told late, does not come back', async (t) => {
@@ -500,6 +548,33 @@ for (const { where, takesUpIdeas } of [
     assert.deepEqual(desk(page), { name: 'Release', notes: ['Count the icons', 'Ask Ben about the clock', 'Freeze on Friday'], pins: ['README.md', 'CHANGELOG.md'] });
   });
 }
+
+test('Another desk taken up elsewhere that cannot be read is said to be that as soon as the page hears of it', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.viewer.deskIsTakenUpElsewhere(checkout, atIdeas);
+  await page.viewer.breaksDesk('Ideas');
+
+  await page.press('Unpin CHANGELOG.md');
+
+  assert.deepEqual([desk(page), page.texts('.desk-trouble > *')[1]], [{ name: 'Ideas', notes: [], pins: [] }, whyNot(atIdeas)]);
+});
+
+test('A note being written stays open as its session turns out to be at another desk that cannot be read, and has all that is typed', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.viewer.deskIsTakenUpElsewhere(checkout, atIdeas);
+  await page.viewer.breaksDesk('Ideas');
+
+  await page.press('Write a note');
+  await page.type('Tell Ann. ');
+  await page.passes(2000);
+  const heard = desk(page).name;
+  await page.type('And Ben. ');
+  await page.passes(2000);
+  await page.viewer.deskIsTakenUpElsewhere(checkout, atRelease);
+  await page.isComeBackTo();
+
+  assert.deepEqual([heard, desk(page).notes], ['Ideas', ['Tell Ann. And Ben.', 'Ask Ben about the clock', 'Freeze on Friday']]);
+});
 
 // On another device its session is taken to another desk, and a merge leaves its marks in the file of that
 test('What was changed at a desk is made there once, though the one that its session is at by then cannot be read: it undoes nothing changed there since', async (t) => {

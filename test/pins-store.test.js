@@ -7,17 +7,6 @@ import { createViewerByHand, openBarePage } from '../test-support/viewer-by-hand
 
 const spec = 'D:\\dev\\shop\\docs\\spec.md';
 
-test('only a confirmed folder pin calls for a desk refresh', async (t) => {
-  openBarePage(t);
-  let writes = 0;
-  globalThis.fetch = async () => new Response(JSON.stringify({ folder: [], session: [] }));
-  const store = createPinsStore(t.name, () => {}, () => { writes++; });
-  await store.pin('session', spec);
-  assert.equal(writes, 0);
-  await store.pin('folder', spec);
-  assert.equal(writes, 1);
-});
-
 const nothing = () => undefined;
 
 // A file pinned shows at once where it was pinned to — the server told so — and unpinned it goes from everywhere it is
@@ -131,7 +120,7 @@ test('What is pinned to the desk and unpinned is told with the desk that is show
   }
 
   assert.deepEqual(told.map(({ body }) => [body.scope, body.desk]), [['folder', release], ['session', undefined], ['folder', release]]);
-  assert.deepEqual([shown, store.now(), at], [{ folder: [pin], session: [] }, { folder: [pin], session: [] }, [ideas, ideas]]);
+  assert.deepEqual([shown, store.now(), at], [{ folder: [pin], session: [] }, { folder: [pin], session: [] }, [release, ideas, ideas, ideas]]);
 });
 
 test('A file pinned before the page was told any desk is told for the one that shows it, as soon as that is known; one of the session for none', async (t) => {

@@ -54,11 +54,12 @@ const notesKept = {
 /**
  * @param {string} sessionId — one at the desk
  * @param {(notes: readonly Note[]) => void} onChange — the notes as they stand, each time they change
- * @param {(desk: string | undefined) => void} onDeskWrite — a change was written to a desk; desk: the file of the session's own
- *   by then: the first change makes it, and it may be another one since
+ * @param {(desk: string | undefined) => void} onDesk — told at which desk the session is, by its file, as each answer names it: the
+ *   first change makes one, and another may have been taken up since
  */
-export function createNotesStore(sessionId, onChange, onDeskWrite) {
+export function createNotesStore(sessionId, onChange, onDesk) {
   const notes = createViewerStore({ ...notesKept, session: sessionId });
+  notes.onName(onDesk);
   /** The desk of each note as it was among them last: the last words typed in one may come once it is gone from there. */
   /** @type {Map<string, string | undefined>} */
   const lastDesks = new Map();
@@ -68,16 +69,13 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
   });
   /** The desk a note is on, or was on last. @param {string} id */
   const deskOf = (id) => (notes.now().some((note) => note.id === id) ? notes.name() : (lastDesks.get(id) ?? notes.name()));
-  /** @param {NoteChange} made @param {string} [desk] - the one it is made at, if that is not the session's any more */
-  const make = async (made, desk) => {
-    const { ok } = await notes.change(made, { name: desk });
-    if (ok) onDeskWrite(notes.name());
-  };
   /** @param {Exclude<NoteChange, { note: Note }>} made */
-  const change = (made) => make(made, deskOf(made.id));
+  const change = (made) => notes.change(made, { name: deskOf(made.id) });
   return {
     /** The notes as they stand now, as far as the page knows. */
     now: notes.now,
+    /** The desk that the session is at, by its file, as far as the notes know. */
+    desk: notes.name,
     /** Told each time they change, though the store is let go of. */
     hearForGood: notes.hearForGood,
     /** What was changed told at once: whether the viewer has all of it. */
@@ -91,7 +89,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
      */
     add(text, shown, name) {
       const id = newId();
-      void make({ action: 'add', note: withName({ id, text, at: new Date().toISOString(), shown }, name) });
+      void notes.change({ action: 'add', note: withName({ id, text, at: new Date().toISOString(), shown }, name) });
       return id;
     },
     /**
@@ -139,7 +137,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     },
     /** A step of the history undone: its note as it was before it. @param {NoteStep} step */
     undo(step) {
-      void make(undoStep(step));
+      void notes.change(undoStep(step));
     },
     /** @returns {Promise<readonly NoteStep[] | undefined>} — the desk's changes, the latest first; none if the server did not answer */
     async history() {

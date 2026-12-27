@@ -63,12 +63,18 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
       parse: parseDeskState,
       body: asItIs,
     });
-    /** The first note, or file pinned, makes the desk, and another session may have taken up another. @param {string | undefined} at */
-    const onWrite = (at) => {
-      if (desk.now().current?.path === at) return;
+    /** Whether the desk was told: until then it is on its way. */
+    let isDeskTold = false;
+    /**
+     * An answer of the notes, or of the pins, may be the first to say that the session is at another desk: the first note or file
+     * pinned makes one, and another may have been taken up elsewhere. Then the desk is read anew, and so are the others of the two.
+     * @param {string | undefined} at
+     * @param {() => Pick<typeof notes | typeof pins, 'desk' | 'reload'>} others
+     */
+    const hearDesk = (at, others) => {
+      if (!isDeskTold || desk.now().current?.path === at) return;
       desk.reload();
-      notes.reload(at);
-      pins.reload();
+      if (others().desk() !== at) others().reload();
     };
     let areNotesRead = false;
     const notes = createNotesStore(sessionId, (list) => {
@@ -77,7 +83,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
       notesView.show(list);
       // the notes of a desk that could not be read have come, if they are not those written here: it is told anew
       if (desk.now().current?.trouble !== undefined) desk.reload();
-    }, onWrite);
+    }, (at) => hearDesk(at, () => pins));
     if (!told.has(sessionId)) {
       told.add(sessionId);
       notes.hearForGood(tellPanel(sessionId));
@@ -85,7 +91,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
     const pins = createPinsStore(sessionId, (now) => {
       pinsView.show(now);
       panel().pinsChanged();
-    }, onWrite);
+    }, (at) => hearDesk(at, () => notes));
 
     /** A note opened in the side panel, to be read and written there. @param {string} id */
     const openNote = (id) => {
@@ -145,6 +151,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
       foldersOnDisk: pathsOnDisk,
     }, overlays);
     desk.onChange((now) => {
+      isDeskTold = true;
       deskView.show(now);
       notesView.show(notes.now());
     });

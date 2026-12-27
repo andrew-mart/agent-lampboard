@@ -1169,6 +1169,41 @@ test('A list that is not told yet shows nothing in place of the one before, unti
   assert.deepEqual([untold, shown], [[[], [['A']]], [['A'], ['Z']]]);
 });
 
+test('What is in the list before stands until the one taken up is told, though the viewer fails meanwhile at what was changed before', async (t) => {
+  const { ben, openAt, reading, change, desk, another } = storesOfTwo(t);
+  const store = await openAt(ben, wordsOf(desk, 'A'));
+  /** @type {(readonly string[])[]} */
+  const shown = [];
+  store.onChange((list) => void shown.push(list));
+  await settled();
+  void store.change({ add: 'B' });
+  await change().fail();
+  store.reload(another);
+
+  t.mock.timers.tick(2000);
+  await change().answer(...failsAt(another));
+  const meanwhile = shown.at(-1);
+  await reading().answer(wordsOf(another, 'Z'));
+
+  assert.deepEqual([meanwhile, shown.at(-1)], [['A', 'B'], ['Z']]);
+});
+
+test('A session goes over to another list once it is known what is in that, or that it cannot be read: what is changed until then is in the one before', async (t) => {
+  const { ben, openAt, reading, change, desk, another } = storesOfTwo(t);
+  const store = await openAt(ben, wordsOf(desk, 'A'));
+  /** @type {(readonly string[])[]} */
+  const shown = [];
+  store.onChange((list) => void shown.push(list));
+  void store.change({ add: 'B' });
+
+  await change().answer(...failsAt(another));
+  void store.change({ add: 'C' });
+  const onItsWay = [store.name(), shown.at(-1)];
+  await reading().answer({ of: another });
+
+  assert.deepEqual([onItsWay, [store.name(), shown.at(-1)]], [[desk, ['A', 'B', 'C']], [another, []]]);
+});
+
 // A desk whose file is broken by a merge: the viewer can say which it is, and no more
 test('A list the viewer cannot read has what is changed meanwhile, and keeps it though its session has another one by the time it can', async (t) => {
   const { viewer, ben, open, reading, change, desk, another } = storesOfTwo(t);
@@ -1181,13 +1216,13 @@ test('A list the viewer cannot read has what is changed meanwhile, and keeps it 
 
   t.mock.timers.tick(2000);
   await change().answer(...failsAt(another));
-  const left = [store.name(), store.now()];
   await reading().answer(wordsOf(another, 'Z'));
+  const left = [store.name(), store.now()];
   t.mock.timers.tick(4000);
   const told = change();
   await told.answer(wordsOf(another, 'Z'));
 
-  assert.deepEqual([name, waiting, left], [desk, ['A'], [another, []]]);
+  assert.deepEqual([name, waiting, left], [desk, ['A'], [another, ['Z']]]);
   assert.deepEqual([told.body, store.now(), viewer.waiting()], [{ session: ben, of: desk, change: { add: 'A' } }, ['Z'], []]);
 });
 
@@ -1219,6 +1254,17 @@ test('The list a session has by now is asked for until it is told, whatever fail
   t.mock.timers.tick(1000);
 
   assert.deepEqual(viewer.waiting(), ['GET /api/words']);
+});
+
+test('What fails beside a session that nobody is shown has nothing read for it', async (t) => {
+  const { viewer, ben, openAt, change, desk, another } = storesOfTwo(t);
+  const store = await openAt(ben, wordsOf(desk, 'A'));
+  void store.change({ add: 'B' });
+  store.dispose();
+
+  await change().answer(...failsAt(another));
+
+  assert.deepEqual(viewer.waiting(), []);
 });
 
 test('A list the viewer cannot read is read again soon', async (t) => {
