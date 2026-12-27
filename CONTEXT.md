@@ -140,8 +140,8 @@ The rest is in `public/view/`:
 - **Where a session runs is asked anew before anything is typed there** (`find` in `server/session-panes.js`). A pane's id from before may be another session's by then.
 - **Only the viewer says what became of a prompt.** The page tells it a prompt under an id, as often as it takes, and the viewer types it once (`server/told-once.js`).
   Until the viewer has answered, the prompt stays in the line (`public/view/outbox.js`). Otherwise a lost answer means a prompt typed twice, or not at all.
-- **A prompt is read without the tags that Claude Code writes about what was pasted** (`withoutPasteTags` in `public/model/pasted.js`), **and compared by `oneSpaced`** (`public/model/composer.js`)
-  with one that was sent. Otherwise one that quotes such a tag is taken for one that came cut short, and its agent is stopped each time.
+- **A prompt is read without the tags that Claude Code writes about what was pasted** (`withoutPasteTags` in `public/model/pasted.js`), and where it quotes such a tag it is compared
+  with the one that was sent without the `\` in that (`asCompared`). Otherwise it is taken for one that came cut short, and its agent is stopped each time.
 - **A change of what is kept of a session names the state to reach, such as `check` or `uncheck`** (`public/model/checks.js`), and has an id as well (`public/view/viewer-store.js`).
   So it may be told again when its answer was lost, and be made on two devices at once.
 - **A change belongs to the desk that the page showed when it was made** (`public/view/viewer-store.js`, `server/desks.js`), though the session may be at another when the viewer hears of it.
