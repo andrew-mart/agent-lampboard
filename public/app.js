@@ -52,7 +52,6 @@ import { createOutlines } from './view/outline-view.js';
 import { createOverlays } from './view/overlays.js';
 import { createUnsavedNotice } from './view/unsaved-notice.js';
 import { showPicturesPressed } from './view/picture.js';
-import { parseOutcome } from './model/composer.js';
 import { sideButtons } from './view/side-buttons.js';
 import { createTabBar } from './view/tab-bar.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
@@ -84,7 +83,6 @@ import { createHistoryView, linkToEarlier } from './view/history-view.js';
 import { herdrTabButton } from './view/herdr-tab-button.js';
 import { createRestartRow } from './view/restart-row.js';
 import { createSessionModelPicker } from './view/session-model-picker.js';
-import { parseAgyModelsReply } from './model/agy-models.js';
 import { createSystemRow } from './view/system-row.js';
 import { keepLitButton } from './view/keep-lit-button.js';
 import { lockPageZoom } from './view/zoom-lock.js';
@@ -815,13 +813,11 @@ function createPage() {
     const opened = { kind: 'session', id };
     const herdrTab = herdrTabButtonFor(opened);
     const restart = createRestartRow(id, { carryOut: herdr.carryOut, onExited: (pane) => address.go(`#/pane/${pane}`) });
-    // The header sends /model directly, keeping drafts and attachments in the composer.
     /** @type {ReturnType<typeof createSessionHeader> | undefined} */
     let headerRef;
     const modelPicker = createSessionModelPicker(id, {
-      agent, loadAgy: fetchAgyModels,
-      loadCodex: () => askViewer('/api/codex/models'),
-      send: (command) => agent === 'claude' ? box.openModels() : typeIntoSession(id, command),
+      agent,
+      openModels: box.openModels,
       onActiveChange: () => headerRef?.refresh(),
       onOpen: () => headerRef?.closeDetails(),
     }, overlays);
@@ -1148,26 +1144,6 @@ function drawerButton(name, iconName, label) {
   button.setAttribute('aria-label', label);
   button.addEventListener('click', () => drawers.toggle(name));
   return button;
-}
-
-/**
- * A line typed into a session's terminal from the page, as the box sends a prompt — a slash command the page offers.
- * Not counted as a phrase for the quick-phrases bar.
- * @param {string} sessionId
- * @param {string} text
- * @returns {Promise<boolean>} — whether the terminal took it
- */
-async function typeIntoSession(sessionId, text) {
-  const outcome = parseOutcome(await tellViewer('/api/send', { session: sessionId, text, images: [], phrase: false }));
-  return outcome?.ok === true;
-}
-
-/**
- * Antigravity CLI's available models and their effort levels, as cached by the viewer server.
- * @returns {Promise<readonly import('./model/agy-models.js').AgyModel[]>}
- */
-async function fetchAgyModels() {
-  return parseAgyModelsReply(await askViewer('/api/agy/models'));
 }
 
 /**

@@ -1,0 +1,275 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+
+const { window } = new JSDOM('<!doctype html><html><body></body></html>');
+Object.assign(globalThis, { window, document: window.document, Node: window.Node });
+const { createSessionModelPicker } = await import('../public/view/session-model-picker.js');
+const { pageAround } = await import('../test-support/around-view.js');
+const page = pageAround(window);
+
+const session = '6f1c2a3b-5d4e-4f60-8a7b-9c0d1e2f3a4b';
+
+/** What the viewer tells of the models of each agent. */
+const catalogs = {
+  agy: [
+    {
+      name: 'Gemini 4 Hydrogen',
+      defaultId: 'gemini-4-hydrogen-high',
+      defaultEffort: 'high',
+      efforts: ['low', 'medium', 'high', 'xhigh'].map((level) => ({ level, id: `gemini-4-hydrogen-${level}` })),
+    },
+    {
+      name: 'Claude Opus 5.5',
+      defaultId: 'claude-opus-5-5-low',
+      defaultEffort: 'low',
+      efforts: ['low', 'medium', 'high'].map((level) => ({ level, id: `claude-opus-5-5-${level}` })),
+    },
+    { name: 'Orchestrator (Neon)', defaultId: 'gemini-pro-orchestrator-neon', efforts: [] },
+  ],
+  codex: [
+    { slug: 'gpt-test', levels: ['low', 'high', 'persistent'], defaultLevel: 'high' },
+    { slug: 'gpt-other', levels: ['low', 'medium'], defaultLevel: 'medium' },
+  ],
+  claude: [],
+};
+
+/** @param {'claude' | 'codex' | 'agy'} agent @returns {import('../public/model/herdr.js').HerdrLayout} */
+const runningIn = (agent) => ({
+  herdr: true,
+  workspaces: [
+    {
+      id: 'w2',
+      number: 1,
+      label: 'web',
+      status: 'idle',
+      activeTab: 'w2:t1',
+      tabs: [{ id: 'w2:t1', number: 1, label: 'shop', status: 'idle', panes: [{ id: 'w2:p1', agent, status: 'idle', title: undefined, session, size: undefined, activity: undefined }] }],
+    },
+  ],
+});
+
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+/**
+ * The picker in the head over a session of an agent, which runs in herdr.
+ * @param {import('node:test').TestContext} t
+ * @param {'claude' | 'codex' | 'agy'} agent
+ * @param {{ takes?: (command: string) => Promise<boolean>, openModels?: () => Promise<boolean> }} [terminal] - whether it takes
+ *   what is typed into it, and whether Claude Code opens its menu there: they do, unless told
+ */
+function pickerOver(t, agent, { takes = async () => true, openModels = async () => true } = {}) {
+  /** What was typed into the terminal. @type {string[]} */
+  const typed = [];
+  /** What the viewer was asked for. @type {string[]} */
+  const loaded = [];
+  /** What the head was told of the picker. @type {string[]} */
+  const told = [];
+  const { fetch } = globalThis;
+  globalThis.fetch = async (address, init) => {
+    if (init?.method !== 'POST') {
+      loaded.push(String(address));
+      return Response.json({ models: catalogs[agent] });
+    }
+    const { text } = JSON.parse(String(init.body));
+    typed.push(text);
+    return Response.json((await takes(text)) ? { ok: true, pane: 'w2:p1' } : { ok: false, error: 'not-taken' });
+  };
+  const picker = createSessionModelPicker(session, { agent, openModels, onActiveChange: () => void told.push('active changed'), onOpen: () => void told.push('opened') }, page.overlays);
+  const host = window.document.createElement('header');
+  host.append(picker.trigger, picker.panel);
+  window.document.body.append(host);
+  t.after(() => {
+    globalThis.fetch = fetch;
+    picker.dispose();
+    host.remove();
+  });
+  picker.show(runningIn(agent));
+  /** @param {string} selector */
+  const texts = (selector) => [...picker.panel.querySelectorAll(selector)].map((one) => one.textContent);
+  return {
+    picker,
+    host,
+    typed,
+    loaded,
+    told,
+    trigger: () => picker.trigger.textContent,
+    said: () => texts('[role="status"]').join(),
+    efforts: () => texts('.agy-effort-section:not([hidden]) button.segment'),
+    /** What the panel shows as chosen: the model, and its effort. */
+    chosen: () => [...texts('button.agy-model-option[aria-pressed="true"] .agy-model-name'), ...texts('.agy-effort-section:not([hidden]) button.segment[aria-pressed="true"]')],
+    async open() {
+      page.press(picker.trigger);
+      await settled();
+    },
+    /** A model or an effort chosen by its name. @param {string} name */
+    choose(name) {
+      const named = [...picker.panel.querySelectorAll('button')].find((button) => (button.querySelector('.agy-model-name') ?? button).textContent === name);
+      assert.ok(named, `no ${name} to choose`);
+      named.click();
+    },
+  };
+}
+
+test('The picker is there while the agent of the session runs in herdr, and the models are asked for once it is opened', async (t) => {
+  const over = pickerOver(t, 'agy');
+  const inAgy = !over.picker.trigger.hidden;
+  const before = [...over.loaded];
+
+  await over.open();
+  await over.open();
+  await over.open();
+  over.picker.show(runningIn('claude'));
+
+  assert.deepEqual([inAgy, before, over.loaded, over.picker.trigger.hidden], [true, [], ['/api/agy/models'], true]);
+  assert.deepEqual(over.told, ['active changed', 'opened', 'opened', 'active changed']);
+});
+
+test('A model or an effort chosen shows at once, by /model typed into the terminal: the effort goes along as near as the model has it', async (t) => {
+  const over = pickerOver(t, 'agy');
+  over.picker.showCurrent('Gemini 4 Hydrogen', 'high');
+  await over.open();
+  const shown = [[over.trigger(), over.efforts()]];
+
+  // the effort it runs with already is nothing to type
+  for (const name of ['high', 'xhigh', 'Claude Opus 5.5', 'Orchestrator (Neon)']) {
+    over.choose(name);
+    shown.push([over.chosen().join(' '), over.efforts()]);
+    await settled();
+  }
+
+  assert.deepEqual(shown, [
+    ['Gemini 4 Hydrogenhigh', ['low', 'medium', 'high', 'xhigh']],
+    ['Gemini 4 Hydrogen high', ['low', 'medium', 'high', 'xhigh']],
+    ['Gemini 4 Hydrogen xhigh', ['low', 'medium', 'high', 'xhigh']],
+    ['Claude Opus 5.5 high', ['low', 'medium', 'high']],
+    ['Orchestrator (Neon)', []],
+  ]);
+  assert.deepEqual(over.typed, ['/model gemini-4-hydrogen-xhigh', '/model claude-opus-5-5-high', '/model gemini-pro-orchestrator-neon']);
+});
+
+test('A choice the terminal does not take is taken back, and told', async (t) => {
+  const over = pickerOver(t, 'agy', { takes: async () => false });
+  over.picker.showCurrent('Gemini 4 Hydrogen', 'high');
+  await over.open();
+
+  over.choose('xhigh');
+  await settled();
+
+  assert.deepEqual([over.trigger(), over.chosen(), over.said()], ['Gemini 4 Hydrogenhigh', ['Gemini 4 Hydrogen', 'high'], 'Not set — the terminal did not take /model gemini-4-hydrogen-xhigh']);
+});
+
+test('A choice refused late takes back nothing chosen since', async (t) => {
+  /** @type {((taken: boolean) => void)[]} */
+  const answers = [];
+  const over = pickerOver(t, 'agy', { takes: () => new Promise((resolve) => void answers.push(resolve)) });
+  over.picker.showCurrent('Gemini 4 Hydrogen', 'high');
+  await over.open();
+
+  over.choose('Claude Opus 5.5');
+  over.choose('Orchestrator (Neon)');
+  await settled();
+  answers[1]?.(true);
+  answers[0]?.(false);
+  await settled();
+
+  assert.deepEqual([over.trigger(), over.said()], ['Orchestrator (Neon)', '']);
+});
+
+// A press in the popover keeps it open so the user can change both model and effort in one go; a press outside or Escape
+// closes it — Escape alone, the agent going on, the focus back on the trigger — and so does the session's agent changing
+test('The models stay open at a press among them, and close at a press elsewhere, on Escape or with the agent gone', async (t) => {
+  const over = pickerOver(t, 'agy');
+  over.picker.showCurrent('Gemini 4 Hydrogen', 'high');
+  const now = () => ({ open: !over.picker.panel.hidden, told: over.picker.trigger.getAttribute('aria-expanded') });
+  const before = page.agentStopped();
+
+  await over.open();
+  const opened = now();
+  page.press(over.picker.panel.querySelector('button.agy-model-option'));
+  const pressedInside = now();
+  page.press(window.document.body);
+  const pressedOutside = now();
+  await over.open();
+  page.press(over.picker.panel.querySelector('button.segment'));
+  page.escape();
+  const escaped = { ...now(), agentStopped: page.agentStopped() - before, focus: window.document.activeElement === over.picker.trigger };
+  await over.open();
+  over.picker.show(runningIn('claude'));
+
+  const closed = { open: false, told: 'false' };
+  assert.deepEqual(
+    { opened, pressedInside, pressedOutside, escaped, leftAgy: now() },
+    { opened: { open: true, told: 'true' }, pressedInside: { open: true, told: 'true' }, pressedOutside: closed, escaped: { ...closed, agentStopped: 0, focus: true }, leftAgy: closed },
+  );
+});
+
+test('The model of a session of Claude Code is chosen in the menu it opens in its terminal: nothing is typed by the page, and no list is asked for', async (t) => {
+  let opened = 0;
+  const over = pickerOver(t, 'claude', { openModels: async () => ((opened += 1), true) });
+  const named = [over.trigger()];
+  over.picker.showCurrent('claude-sonnet-5-6', 'high');
+  named.push(over.trigger());
+
+  over.picker.trigger.click();
+  over.picker.trigger.click();
+  await settled();
+  over.picker.show({ herdr: false, workspaces: [] });
+
+  assert.deepEqual([named, opened, over.typed, over.loaded], [['Model', 'Sonnet 5.6high'], 1, [], []]);
+  assert.equal(over.picker.trigger.hidden, true);
+});
+
+// While Claude Code opens its models in the terminal the header says so: a press elsewhere leaves the word there, Escape
+// closes it alone, and it goes by itself once they are open
+test('The word that Claude Code opens its models closes on Escape, the agent going on', async (t) => {
+  /** @type {((sent: boolean) => void)[]} */
+  const answers = [];
+  const { picker } = pickerOver(t, 'claude', { openModels: () => new Promise((resolve) => void answers.push(resolve)) });
+  const said = () => (picker.panel.hidden ? '' : picker.panel.textContent);
+  const before = page.agentStopped();
+
+  page.press(picker.trigger);
+  page.press(window.document.body);
+  const pressedElsewhere = said();
+  page.escape(window.document.body);
+  const escaped = said();
+  answers.shift()?.(true);
+  await settled();
+  page.press(picker.trigger);
+  answers.shift()?.(true);
+  await settled();
+
+  assert.deepEqual(
+    { pressedElsewhere, escaped, opened: said(), agentStopped: page.agentStopped() - before },
+    { pressedElsewhere: 'Opening Claude Code models…', escaped: '', opened: '', agentStopped: 0 },
+  );
+});
+
+test('A session of Codex changes its effort without another model, and keeps the effort with another model that has it', async (t) => {
+  const over = pickerOver(t, 'codex');
+  over.picker.showCurrent('gpt-test', 'high');
+  await over.open();
+
+  for (const name of ['high', 'persistent', 'gpt-other', 'low', 'gpt-test']) {
+    over.choose(name);
+    await settled();
+  }
+
+  assert.deepEqual(over.typed, ['/model gpt-test --reasoning=persistent', '/model gpt-other --reasoning=medium', '/model gpt-other --reasoning=low', '/model gpt-test --reasoning=low']);
+  assert.equal(over.trigger(), 'gpt-testlow');
+});
+
+test('The open Codex menu stays inside the header when the window narrows', async (t) => {
+  const { picker, host, open } = pickerOver(t, 'codex');
+  let width = 1100;
+  host.getBoundingClientRect = () => new window.DOMRect(0, 0, width, 80);
+  picker.trigger.getBoundingClientRect = () => new window.DOMRect(180, 10, 100, 20);
+  picker.panel.getBoundingClientRect = () => new window.DOMRect(0, 80, 340, 300);
+  await open();
+  const wide = picker.panel.style.left;
+  width = 390;
+  window.dispatchEvent(new window.Event('resize'));
+
+  assert.deepEqual([wide, picker.panel.style.left], ['180px', '42px']);
+});

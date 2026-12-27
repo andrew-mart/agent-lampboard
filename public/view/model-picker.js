@@ -26,7 +26,7 @@ function effortHint(model) {
  * @template {Model} M
  * @param {string} sessionId
  * @param {{ agent: 'agy' | 'codex', load: () => Promise<readonly M[]>, set: (args: string) => Promise<boolean>,
- *   onActiveChange: (() => void) | undefined, onOpen: (() => void) | undefined,
+ *   onActiveChange: () => void, onOpen: () => void,
  *   find: (models: readonly M[], name: string | undefined) => M | undefined,
  *   parseEffort: (value: string | undefined) => string | undefined,
  *   choose: (model: M, preferred: string | undefined) => Selection,
@@ -172,7 +172,7 @@ export function createModelPicker(sessionId, { agent, find, parseEffort, choose,
   trigger.addEventListener('click', (event) => {
     event.stopPropagation();
     if (!panel.hidden) return close();
-    onOpen?.();
+    onOpen();
     overlays.open(panel, alongBar(trigger));
     ensureLoaded();
   });
@@ -189,7 +189,7 @@ export function createModelPicker(sessionId, { agent, find, parseEffort, choose,
       if (!nextActive) close();
       if (nextActive !== active) {
         active = nextActive;
-        onActiveChange?.();
+        onActiveChange();
       }
     },
     showCurrent(model, effort) {
