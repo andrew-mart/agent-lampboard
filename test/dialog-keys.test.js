@@ -411,6 +411,19 @@ const lowBeds = (start) => (sent) => {
   ];
 };
 
+/**
+ * Rows of a list of Codex's in a low terminal, between arrows that tell that there are more, but not how many. Those after the ninth have
+ * no number.
+ * @param {readonly string[]} names
+ * @param {{ room: number, cursor: number }} list
+ * @param {readonly string[]} sent
+ */
+const lowCodexList = (names, { room, cursor }, sent) => {
+  const { first, at, below } = inView({ count: names.length, room, cursor }, sent);
+  const rows = names.slice(first, first + room).map((name, place) => `${first + place === at ? '›' : ' '} ${first + place < 9 ? `${first + place + 1}. ` : '    '}${name}`);
+  return [first > 0 ? '↑' : '', ...rows, below > 0 ? '↓' : ''];
+};
+
 const agyRule = ['      Antigravity CLI 1.5.8', '', rule];
 /** agy's prompt box, and a panel under it. @param {readonly string[]} panel */
 const underBox = (panel) => [...agyRule, '>', rule, ...panel, `${' '.repeat(30)}Gemini 4 Argon · high`];
@@ -1341,6 +1354,38 @@ const questions = [
       'Yes, proceed (y)': 'up enter',
       'Yes, and don’t ask again (p)': 'enter',
       'No, and tell Codex what to do differently (esc)': 'down enter',
+      'Cancel (Esc)': 'esc',
+    },
+  },
+  // in a low terminal an arrow stands where there are more answers, and is no part of what is asked, nor an answer
+  {
+    what: 'Codex: whether to run a command in a low terminal, the cursor on the first answer',
+    agent: 'codex',
+    screen: (sent) => [
+      '  Would you like to run the following command?',
+      '',
+      '  $ npm test',
+      ...lowCodexList(['Yes, proceed (y)', 'Yes, and don’t ask again (p)', 'No, and tell Codex what to do differently (esc)'], { room: 2, cursor: 0 }, sent),
+      '  Press enter to confirm or esc to cancel',
+    ],
+    keys: { 'Yes, proceed (y)': 'enter', 'Yes, and don’t ask again (p)': 'down enter', '↓ more': 'down down', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Codex: /model in a low terminal, the cursor on a model without a number',
+    agent: 'codex',
+    screen: (sent) => [
+      '  Select Model and Effort',
+      '',
+      ...lowCodexList(['GPT-6.3-Astra (current)', ...beds.slice(0, 7), 'GPT-5.6-Sol   Legacy model', 'GPT-5.6-Terra   Legacy balanced model', 'GPT-5.6-Luna   Legacy fast model', 'GPT-5.5'], { room: 4, cursor: 10 }, sent),
+      '  enter select · esc back',
+    ],
+    keys: {
+      Leeks: 'up up up enter',
+      'GPT-5.6-Sol': 'up up enter',
+      'GPT-5.6-Terra': 'up enter',
+      'GPT-5.6-Luna': 'enter',
+      '↑ 7 more': 'up up up up up up up',
+      '↓ more': 'down',
       'Cancel (Esc)': 'esc',
     },
   },

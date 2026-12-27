@@ -313,6 +313,17 @@ test('What stands set in over the first option belongs to the question', () => {
   });
 });
 
+// In a low terminal an arrow over the options, or under them, tells that there are more. It is no part of what is asked
+test('An arrow at a list that goes on is no part of the question over it', () => {
+  const asked = (/** @type {readonly string[]} */ list) => codexDialog(['  Select Model and Effort', '', ...list, '  enter select · esc back'].join('\n'));
+  const [from, to] = [asked(['', '› 1. Sol    Fast', '  2. Terra  Balanced', '↓']), asked(['↑', '  2. Terra  Balanced', '› 3. Luna   Easy tasks', ''])];
+
+  assert.deepEqual([from, to].map((one) => [one?.lines, one?.question?.trim(), one?.ways.map(({ label }) => label)]), [
+    [['Select Model and Effort'], 'Select Model and Effort', ['↓ more', 'Cancel (Esc)']],
+    [['Select Model and Effort'], 'Select Model and Effort', ['↑ 1 more', 'Cancel (Esc)']],
+  ]);
+});
+
 // The explicit question shortcut can open the queue even with a draft. A queued message can own that key instead.
 test('showsQueuedQuestion_Should_FollowTheQuestionHintWithOrWithoutADraft', () => {
   const ready = ['• Working (12s • esc to interrupt)', '', '• Queued follow-up inputs', '  ? 1 question', '  shift+← to answer', '', '› Ask Codex to do anything', ...footer].join('\n');

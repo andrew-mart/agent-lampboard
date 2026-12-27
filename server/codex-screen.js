@@ -4,7 +4,7 @@
 // the blank line over the footer. A
 // picker — an update offer, a choice of model — marks its chosen option with › as well, numbered: no box then, unless
 // Codex's footer is under it — a numbered list typed into the box.
-import { besideQuestions, byArrows, cancelling, labelAndDetail, rowsOver, toNext, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
+import { besideQuestions, byArrows, cancelling, labelAndDetail, onRow, rowsOver, toNext, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
 
 /**
  * @typedef {import('./dialog-steps.js').ScreenOption} ScreenOption
@@ -201,8 +201,12 @@ function askedOver(lines) {
 
 /** An option of a picker: the chosen one marked ›, the others indented as far. */
 const optionLine = /^(›| ) (\d+)\. (.+)$/;
+/** One after the ninth of a list of commands, where digits are keys: it has no number. */
+const optionWithoutNumber = /^(›| ) {5}(\S.*)$/;
 /** A line under an option, set in past its number, or as far as what stands beside it: its description, or what a long option goes on with. */
 const detailLine = /^ {5,}(\S.*)$/;
+/** What stands over the options in view where the first ones are out of it, and under them where the last ones are. */
+const [moreOver, moreUnder] = ['↑', '↓'];
 /** The rules about Codex's box, and about a note to an answer. */
 const ruleLine = /^─{3,}\s*$/;
 /** The line for one's own words: the last choice of a question, or all there is under one without choices. */
@@ -243,17 +247,22 @@ export function codexDialog(screen) {
   const above = rowsOver(list.options);
   const count = Number(optionCount.exec(under)?.[1] ?? 0);
   const rows = wholeList(list.options, { above, below: Math.max(0, count - above - list.options.length) });
+  // how many there are is not told of every list: the one after those in view is as far as one can go then
+  const further = list.goesOn ? [{ label: '↓ more', leaves: false, steps: onRow(rows, rows.length, []) }] : [];
   return {
     lines: said,
     // how many are not answered yet stands over one of several
     question: isOneOfSeveral ? said.at(-1) : whole,
     options: byArrows(list.options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) }),
     rows,
-    ways: [...toRowsOutOfView(rows), ...(beside === undefined ? [...(isOneOfSeveral ? besideQuestions : []), cancelling] : waysFromAsync(beside))],
+    ways: [...toRowsOutOfView(rows), ...further, ...(beside === undefined ? [...(isOneOfSeveral ? besideQuestions : []), cancelling] : waysFromAsync(beside))],
   };
 }
 
-/** What a question can be answered with, and the lines it stands on. @typedef {{ options: ScreenOption[], first: number, last: number }} OptionList */
+/**
+ * What a question can be answered with, and the lines it stands on.
+ * @typedef {{ options: ScreenOption[], first: number, last: number, goesOn?: boolean }} OptionList — goesOn: there are more under them
+ */
 
 /**
  * The line for one's own words under a question without options: all there is to answer it with. It is marked as the prompt box is,
@@ -282,22 +291,25 @@ function typedOver(lines) {
 }
 
 /**
- * The numbered options around the chosen one, with the lines set in under each.
+ * The numbered options around the chosen one, with the lines set in under each, and with the arrows that tell of more.
  * @param {readonly string[]} lines
  * @returns {OptionList | undefined}
  */
 function optionsIn(lines) {
+  const isOption = (line = '') => optionLine.test(line) || optionWithoutNumber.test(line);
   // a note is marked as the chosen option is, between rules
-  const chosen = lines.findLastIndex((line, at) => line.startsWith(promptMark) && optionLine.test(line) && !ruleLine.test(lines[at - 1] ?? ''));
-  if (chosen === -1) return undefined;
-  const isPart = (line = '') => optionLine.test(line) || detailLine.test(line);
+  const chosen = lines.findLastIndex((line, at) => line.startsWith(promptMark) && isOption(line) && !ruleLine.test(lines[at - 1] ?? ''));
+  const isPart = (line = '') => isOption(line) || detailLine.test(line);
   let first = chosen;
   while (isPart(lines[first - 1])) first -= 1;
   // a line set in over the first option is the question's
-  while (!optionLine.test(lines[first] ?? '')) first += 1;
+  while (first < chosen && !optionLine.test(lines[first] ?? '')) first += 1;
   let last = chosen;
   while (isPart(lines[last + 1])) last += 1;
-  return { options: optionsOf(lines.slice(first, last + 1)), first, last };
+  const options = chosen === -1 ? [] : optionsOf(lines.slice(first, last + 1));
+  if (!options.some((option) => option.current)) return undefined;
+  const goesOn = lines[last + 1] === moreUnder;
+  return { options, first: lines[first - 1] === moreOver ? first - 1 : first, last: goesOn ? last + 1 : last, goesOn };
 }
 
 /**
@@ -336,17 +348,24 @@ function waysFromAsync({ previous, next }) {
 }
 
 /**
+ * The options on these lines. Those without a number come after the ninth, and are counted on.
  * @param {readonly string[]} lines
  * @returns {ScreenOption[]}
  */
 function optionsOf(lines) {
   /** @type {ScreenOption[]} */
   const options = [];
+  /** Whether the next option may have no number: what a tenth with one goes on with is set in as far. */
+  let isPastNumbers = false;
   for (const line of lines) {
-    const [, mark, number, label] = optionLine.exec(line) ?? [];
-    const [, detail] = detailLine.exec(line) ?? [];
     const previous = options.at(-1);
-    if (number !== undefined && label !== undefined) options.push({ number, ...labelAndDetail(label.trim()), current: mark === '›' });
+    const [, mark, number, label] = optionLine.exec(line) ?? [];
+    const [, markAlone, name] = (isPastNumbers ? optionWithoutNumber.exec(line) : null) ?? [];
+    const [, detail] = detailLine.exec(line) ?? [];
+    if (number !== undefined && label !== undefined) {
+      options.push({ number, ...labelAndDetail(label.trim()), current: mark === '›' });
+      isPastNumbers = number === '9';
+    } else if (name !== undefined) options.push({ number: String(Number(previous?.number) + 1), ...labelAndDetail(name.trim()), current: markAlone === '›' });
     else if (detail !== undefined && previous !== undefined) options[options.length - 1] = { ...previous, detail: [previous.detail, detail.trim()].filter(Boolean).join(' ') };
   }
   return options;
@@ -369,10 +388,11 @@ export function codexInputBox(screen) {
   const under = end === -1 ? [] : lines.slice(end);
   // an open-ended question's line is marked as the box is, its own footer under it
   if (under.some((line) => noOptionsFooter.test(line))) return undefined;
-  // so is a picker's chosen option — "› 1. Update now": the box, a numbered list typed into it, has its rules around it, or —
+  // so is a picker's chosen option — "› 1. Update now", or one with no number: the box, a list typed into it, has its rules around it, or —
   // the keys at the other column, or an earlier Codex — its footer under it
   const isRuled = bottom !== -1 && ruleLine.test(lines[top - 1] ?? '');
-  if (/^\d+\. /.test(lines[top]?.slice(promptMark.length) ?? '') && !isRuled && !under.some((line) => boxFooter.test(line))) return undefined;
+  const isOption = optionLine.test(lines[top] ?? '') || optionWithoutNumber.test(lines[top] ?? '');
+  if (isOption && !isRuled && !under.some((line) => boxFooter.test(line))) return undefined;
   const [first = '', ...further] = lines.slice(top, end === -1 ? undefined : end);
   const typed = (first.startsWith('!') ? '!' : '') + first.slice(promptMark.length);
   return [typed, ...further.map((line) => line.replace(/^ {2}/, ''))].map((line) => line.trimEnd()).join('\n');
