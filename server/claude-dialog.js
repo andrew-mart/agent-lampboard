@@ -462,9 +462,7 @@ const underWords = /^\s*(?:↑ \d+ more lines?\b|(?:Next|Submit)\s*$|[─▔]{4,
  */
 function ownWordsIn(screen) {
   const lines = screen.split('\n');
-  const { end } = endOf(lines);
-  const from = Math.max(0, lines.findLastIndex((line) => cursorRow.test(line)));
-  const [first = '', ...rest] = lines.slice(from, end === -1 ? undefined : end);
+  const [first = '', ...rest] = lines.slice(Math.max(0, lines.findLastIndex((line) => cursorRow.test(line))));
   const under = rest.findIndex((line) => underWords.test(line));
   return [first.replace(beforeWords, ''), ...rest.slice(0, under === -1 ? undefined : under)].join('\n');
 }
