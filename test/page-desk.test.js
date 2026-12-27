@@ -248,6 +248,20 @@ for (const { where, open } of [
   });
 }
 
+test('A note put away opens once the notes of its session are read, its card pressed before that', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.key('Escape');
+  page.viewer.hold('GET /api/notes');
+  await page.reload();
+
+  await page.press('Open Freeze on Friday');
+  const waiting = [page.texts('.panel-name'), page.texts('.doc-card')];
+  await page.viewer.release('GET /api/notes');
+
+  assert.deepEqual([waiting, page.texts('.panel-name')], [[[], ['Freeze on Friday']], ['Freeze on Friday']]);
+});
+
 test('With a desk there, what is written at it does not have the desk read anew', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   const reads = page.viewer.asked('GET /api/desk').length;
@@ -501,6 +515,7 @@ for (const { how, shows, note, act, here, there, comesBack = false } of [
   { how: 'moved to another desk', shows: 'Freeze on Friday', note: '.note-panel', act: ['Move the note to another desk', '/home/ann/.desks/Ideas.json'], here: [], there: ['Tell Ann.', 'A dark theme'] },
   { how: 'left at its desk', shows: 'Freeze on Friday', note: '.note-panel', act: ['Release', '/home/ann/.desks/Ideas.json'], here: ['Tell Ann.'], there: ['A dark theme'] },
   { how: 'left at its desk, its session come back to since it was opened,', shows: 'Freeze on Friday', note: '.note-panel', comesBack: true, act: ['Release', '/home/ann/.desks/Ideas.json'], here: ['Tell Ann.'], there: ['A dark theme'] },
+  { how: 'left at its desk, shown in full there,', shows: 'Show the note in full here', note: '.note', act: ['Release', '/home/ann/.desks/Ideas.json'], here: ['Tell Ann.'], there: ['A dark theme'] },
 ]) {
   test(`A note ${how} right after its last change has that change, and nothing of it is left behind`, async (t) => {
     const page = await openPage(t, { sessions: [checkout, icons], desks: [{ ...release, notes: ['Freeze on Friday'] }, ideas] }, { at: `#/${checkout.id}` });
@@ -659,6 +674,23 @@ test('A change undone from the history of the notes is listed there, though thei
   await page.press('Undo it');
 
   assert.deepEqual(page.texts('.notes-step-what'), ['Put back', 'Removed']);
+});
+
+test('The history of the notes is read once as a change of them shows and once as the viewer has it, however often its session was opened, and not for another session', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press("The notes' changes");
+  for (const session of [icons, checkout, icons, checkout, icons]) await page.open(session);
+  /** How often it is read for a note shown another way. @param {string} note */
+  const readingsFor = async (note) => {
+    const before = page.viewer.asked('GET /api/notes/history').length;
+    await page.press('Show the note in full here', { in: `[data-id="${note}"]` });
+    return page.viewer.asked('GET /api/notes/history').length - before;
+  };
+
+  const elsewhere = await readingsFor('Ideas-0');
+  await page.open(checkout);
+
+  assert.deepEqual([elsewhere, await readingsFor('Release-0')], [0, 2]);
 });
 
 const toBlocks = 'Edit notes as blocks, as Notion does (Milkdown)';
