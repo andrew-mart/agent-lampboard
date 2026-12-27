@@ -37,7 +37,7 @@ export function createPromptField({ placeholder, isTouch, onType }) {
     showFold();
   };
 
-  /** The words as the box holds them; none before it was shown. @type {string | undefined} */
+  /** The words of the box as the field shows them; none before it was shown. @type {string | undefined} */
   let known;
   let wasSending = false;
   /** Whether the cursor was in the field as it was shut. */
@@ -48,6 +48,8 @@ export function createPromptField({ placeholder, isTouch, onType }) {
   let selected;
   /** The keyboard composes a word, as a phone's does each: a field that changes under it would have the word twice. */
   let isComposing = false;
+  /** What came into the box under such a word, not shown yet. */
+  let unshown = nothingAround;
   /** The words of the reader in the field: all but that prompt. */
   const ownWords = () => (standing === undefined ? input.value : wordsAround(standing, input.value));
 
@@ -56,7 +58,7 @@ export function createPromptField({ placeholder, isTouch, onType }) {
     standing &&= afterTyping(standing, { words: input.value, caret: input.selectionStart });
     known = ownWords();
     fit();
-    onType(known);
+    onType(within(unshown, known));
   };
   input.addEventListener('input', typed);
   input.addEventListener('compositionstart', () => {
@@ -82,6 +84,13 @@ export function createPromptField({ placeholder, isTouch, onType }) {
     if (selected !== undefined && isAtEnd && document.activeElement === input) input.setSelectionRange(...selected);
   };
 
+  /** What the box holds now is shown once the word being composed is written. @param {string} text */
+  const putOff = (text) => {
+    unshown = text === '' ? nothingAround : aroundIn(text, unshown, ownWords());
+    // the words left the box: they stand here a while, as a prompt sent does, and what is typed after them is all it holds
+    if (text === '') stand();
+  };
+
   /** @param {string} text @param {string} before — the words the box held till now */
   const write = (text, before) => {
     // the cursor stays in the words it is in: others come before them — or after them, asked for, to go on with
@@ -103,9 +112,10 @@ export function createPromptField({ placeholder, isTouch, onType }) {
     show({ text, sending }) {
       const before = known;
       const isBegun = sending !== undefined && !wasSending;
-      if (isComposing && !isBegun) return;
-      known = text;
       wasSending = sending !== undefined;
+      if (isComposing && ownWords().trim() !== '') return putOff(text);
+      unshown = nothingAround;
+      known = text;
       if (before === undefined) {
         input.value = text;
         // an empty field has the height of its lines already: measuring it would make the browser lay out the whole page
@@ -179,6 +189,31 @@ function afterTyping({ text, at, fieldLength }, { words, caret }) {
 /** The words before the prompt and after it, one after another. @param {Standing} standing @param {string} words — of the field */
 function wordsAround({ text, at }, words) {
   return at === undefined ? words : oneAfterAnother(words.slice(0, at), words.slice(at + text.length).trimStart());
+}
+
+/** @typedef {{ before: string, after: string }} Around — the words in the box around those that the reader wrote in the field */
+
+const nothingAround = { before: '', after: '' };
+
+/** What the box holds. @param {Around} around @param {string} own — the reader's words */
+const within = ({ before, after }, own) => `${before}${after === '' ? own : own.trimEnd()}${after}`;
+
+/**
+ * What is around the reader's words once others came into the box: before all that it held, or after it.
+ * @param {string} text — what it holds now
+ * @param {Around} around — until now
+ * @param {string} own
+ * @returns {Around}
+ */
+function aroundIn(text, around, own) {
+  const held = within(around, own);
+  if (text === held) return around;
+  // as oneAfterAnother puts them together
+  if (text.endsWith(`\n\n${held}`)) return { ...around, before: text.slice(0, -held.length) + around.before };
+  const start = held.trimEnd();
+  if (text.startsWith(`${start}\n\n`)) return { ...around, after: around.after.trimEnd() + text.slice(start.length) };
+  // it holds others altogether: the reader's go on after them
+  return { before: `${text.trimEnd()}\n\n`, after: '' };
 }
 
 /**

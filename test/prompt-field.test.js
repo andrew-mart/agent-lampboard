@@ -195,6 +195,78 @@ test('The field does not change under a word that the keyboard composes: what ca
   assert.equal(input.selectionStart, 'then'.length);
 });
 
+test('Words that come while the keyboard composes one are in the box all the while, and in the field with it once it is written', () => {
+  /** What a prompt was sent as, and what the box holds, one after another, as the word is half written. */
+  const cases = [
+    { sent: 'Run the tests', typed: ' th', come: ['Run the tests\n\nth'] },
+    { sent: undefined, typed: 'th', come: ['Run the tests\n\nth'] },
+    // the box is drawn once more, something else having changed in it
+    { sent: undefined, typed: 'th ', come: ['th\n\nAnd push', 'th\n\nAnd push'] },
+    // they end with the same letters
+    { sent: undefined, typed: 'th', come: ['th\n\nDo the math'] },
+    { sent: undefined, typed: 'th', come: ['Run the tests\n\nth', 'Run the tests\n\nth\n\nAnd push', 'First of all\n\nRun the tests\n\nth\n\nAnd push', 'First of all\n\nRun the tests\n\nth\n\nAnd push\n\nAll of it'] },
+    // put in place of what was typed: that is not lost for it
+    { sent: undefined, typed: 'th', come: ['And push'] },
+  ];
+  const seen = cases.map(({ sent, typed, come }) => {
+    const { input, holds, type, box } = fieldOver();
+    if (sent !== undefined) {
+      type(sent);
+      holds({ text: '', sending: { text: sent } });
+    }
+    input.focus();
+    input.dispatchEvent(new window.Event('compositionstart'));
+    type(typed);
+    const before = input.value;
+
+    for (const text of come) holds({ text, sending: undefined });
+    const isLeftAlone = input.value === before;
+    type('en');
+    const meanwhile = box().text;
+    input.dispatchEvent(new window.Event('compositionend'));
+    const isInField = input.value === meanwhile;
+    type('!');
+
+    return [isLeftAlone, meanwhile, isInField, box().text === `${meanwhile}!`];
+  });
+
+  assert.deepEqual(seen, [
+    [true, 'Run the tests\n\nthen', true, true],
+    [true, 'Run the tests\n\nthen', true, true],
+    [true, 'th en\n\nAnd push', true, true],
+    [true, 'then\n\nDo the math', true, true],
+    [true, 'First of all\n\nRun the tests\n\nthen\n\nAnd push\n\nAll of it', true, true],
+    [true, 'And push\n\nthen', true, true],
+  ]);
+});
+
+test('Words set aside, or sent to follow the prompt on its way, before the keyboard is done with the last of them are not in the box again', () => {
+  const seen = [];
+  for (const sending of [undefined, { text: 'Run the tests' }]) {
+    for (const { come, next } of [{ come: '', next: '' }, { come: '', next: ' And push' }, { come: 'First of all\n\nThen commit', next: ' And push' }]) {
+      const { input, holds, type, box } = fieldOver();
+      if (sending !== undefined) {
+        type(sending.text);
+        holds({ text: '', sending });
+      }
+      input.focus();
+      input.dispatchEvent(new window.Event('compositionstart'));
+      type('Then commit');
+
+      if (come !== '') holds({ text: come });
+      holds({ text: '' });
+      if (next !== '') type(next);
+      input.dispatchEvent(new window.Event('compositionend'));
+      const meanwhile = box().text;
+      holds({ sending: undefined });
+      seen.push([meanwhile, input.value]);
+    }
+  }
+
+  const each = [['', ''], ['And push', 'And push'], ['And push', 'And push']];
+  assert.deepEqual(seen, [...each, ...each]);
+});
+
 test('A prompt sent while the keyboard composes its last word is not the reader\'s own words any more', () => {
   const { input, holds, type, box } = fieldOver();
   input.focus();
@@ -208,6 +280,19 @@ test('A prompt sent while the keyboard composes its last word is not the reader\
   holds({ sending: undefined });
 
   assert.deepEqual([meanwhile, input.value], ['Then commit', 'Then commit']);
+});
+
+test('A prompt sent before the keyboard is done with its last word is gone from the field once it is taken', () => {
+  const { input, holds, type } = fieldOver();
+  input.focus();
+  input.dispatchEvent(new window.Event('compositionstart'));
+  type('Run the tests');
+
+  // a phone that leaves the cursor in the field as a button is pressed does not end the word
+  holds({ text: '', sending: { text: 'Run the tests' } });
+  holds({ sending: undefined });
+
+  assert.equal(input.value, '');
 });
 
 test('Words typed into a field made while a prompt is on its way are the reader\'s own, though they are the same words', () => {
@@ -269,11 +354,11 @@ test('The cursor of a reader whose field was shut under their hands is where it 
     if (from !== 'field') focus(from);
 
     allow(false);
-    allow(false);
     // a browser takes the cursor out of a field that is shut
     focus('edit');
-    if (to === undefined) window.document.getElementById('edit')?.blur();
-    else focus(to);
+    window.document.getElementById('edit')?.blur();
+    allow(false);
+    if (to !== undefined) focus(to);
     allow(true);
     seen.push([focused(), input.selectionStart, input.disabled]);
   }
