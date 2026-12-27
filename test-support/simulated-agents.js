@@ -495,6 +495,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   const footers = { none: '  ? for shortcuts', primed: '  esc again to edit previous message', browsing: '  Browsing · ↑↓/jk ←→/hl · ↵ rewind · esc back', reverted: '  ? for shortcuts' };
   const footer = () => {
     if (helpOpen) return '  ? / esc close';
+    if (boxes.thread.startsWith('!')) return '  Shell mode';
     // the hint about shortcuts stands under an empty box alone
     return boxes.thread !== '' && footers[backtrack] === footers.none ? '  tab to queue message' : footers[backtrack];
   };
@@ -505,13 +506,13 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   };
   /** @param {Question} question */
   const asking = (question) => ['', ...question.lines, '', ...question.rows('›').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', '  enter to submit · esc to cancel'];
-  /** @param {'thread' | 'side'} which */
+  /** A command for the shell has its ! in the mark's place. @param {'thread' | 'side'} which */
   const boxOf = (which) => {
     const hint = which === 'thread' ? 'Ask Codex to do anything' : 'Ask a follow-up question';
-    const text = (boxes[which] === '' ? hint : boxes[which]).split('\n');
+    const text = (boxes[which] === '' ? hint : boxes[which].replace(/^!/, '')).split('\n');
     // of a draft with more lines the first one in view has an ↑ at its edge
     const [first = '', ...rest] = text.slice(-linesInView);
-    const lines = boxLines('›', [text.length > linesInView ? `${first.padEnd(26)}  ↑` : first, ...rest].join('\n'));
+    const lines = boxLines(boxes[which].startsWith('!') ? '!' : '›', [text.length > linesInView ? `${first.padEnd(26)}  ↑` : first, ...rest].join('\n'));
     return focus === which ? ['─'.repeat(30), ...lines, '─'.repeat(30)] : lines;
   };
   /** @param {Question | undefined} question */
@@ -552,7 +553,9 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     }
     if (key === 'enter' && boxes[which].startsWith('/btw ')) [sideOpen, focus] = [true, 'side'];
     if (key === 'tab' && boxes[which] !== '') queue.push(boxes[which]);
-    if (key === 'enter' || key === 'tab' || key === 'ctrl+u') boxes[which] = '';
+    if (key === 'enter' || key === 'tab') boxes[which] = '';
+    // the ! is no letter of the command
+    if (key === 'ctrl+u') boxes[which] = boxes[which].startsWith('!') ? '!' : '';
     if (key === 'backspace') boxes[which] = boxes[which].slice(0, -1);
     if (key === 'ctrl+c' && which === 'side') archiving = 'cancel';
   };

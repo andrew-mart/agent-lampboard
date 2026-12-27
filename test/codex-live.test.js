@@ -236,6 +236,7 @@ test('threadInFront_Should_TellTheThreadWhoseConversationTheTerminalShows', asyn
       anotherPrompt: await inFront(terminal(...beans, ...bed), [beansSaid], [beansSaid, 'Prune the roses']),
       noPrompt: await inFront(terminal('• A long answer'), [beansSaid], [beansSaid, 'Prune the roses']),
       forkNotKnown: await inFront(terminal(...beans), [beansSaid], []),
+      commandForTheShellInTheBox: await inFront(terminal(...beans, forked, ...roses).replace('› Ask Codex to do anything', '! ls beds'), [beansSaid], [beansSaid, 'Prune the roses']),
       asksSomething: await inFront(['› Prune the roses', '', '• Working', '', '  Would you like to run it?', '', '› 1. Yes', '  2. No'].join('\n'), [beansSaid], [beansSaid, 'Prune the roses']),
     },
     {
@@ -249,6 +250,7 @@ test('threadInFront_Should_TellTheThreadWhoseConversationTheTerminalShows', asyn
       anotherPrompt: 'not told',
       noPrompt: 'not told',
       forkNotKnown: 'not told',
+      commandForTheShellInTheBox: 'the fork',
       asksSomething: 'the fork',
     },
   );

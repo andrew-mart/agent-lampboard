@@ -151,6 +151,8 @@ const commands = [
   codex('the last of its queue now', { start: { queue: ['Check the limits'] }, command: (c) => c.sendNow(session, ''), sent: ['shift+left', 'enter'] }),
   codex('the last of its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['shift+left', 'backspace×16'], refused: ['send-failed', 'box-not-cleared'] }),
   codex('a draft cleared', { start: { box: 'half a thought' }, status: 'idle', command: (c) => c.clearInput(session), sent: ['ctrl+u ctrl+k'] }),
+  codex('a command for the shell', { status: 'idle', command: (c) => c.send(session, '!echo hi'), sent: ['!echo hi', 'enter'] }),
+  codex('a command for the shell cleared', { start: { box: '!echo hi' }, status: 'idle', command: (c) => c.clearInput(session), sent: ['ctrl+u ctrl+k backspace'] }),
   codex('a side question', { status: 'idle', command: (c) => c.btw(session, 'which word?'), sent: ['/btw which word?', 'enter'], refused: ['not-asked', 'not-asked, backspace×16'] }),
   codex('an answer', { start: { asks: true }, command: answering([{ key: 'down' }, { key: 'enter' }]), sent: ['down', 'enter'] }),
   codex('a side conversation archived', {
@@ -330,13 +332,21 @@ for (const { name, starts, over, command } of commands.filter((one) => one.name 
 }
 
 // Changed in the page before it is sent again, the prompt takes the place of the one in the terminal's box; typed behind it,
-// both would go as one. A draft of someone's own there it joins, as ever
-for (const agent of agents) {
-  test(`${agent}: a prompt changed since something was asked over it goes in its place`, async () => {
+// both would go as one. A draft of someone's own there it joins, as ever. Codex has a long text erased by its lines, and the ! of a
+// command for the shell is on none of them
+/** @type {readonly [Agent, what: string, left: string][]} */
+const leftInTheBox = [
+  ['Claude Code', 'a prompt', 'fix the flaky test'],
+  ['Codex', 'a prompt', 'fix the flaky test'],
+  ['Codex', 'a long command for the shell', `!npm test ${Array.from({ length: 12 }, (_, at) => `test/bed-${at + 1}.js`).join(' ')}`],
+  ['agy', 'a prompt', 'fix the flaky test'],
+];
+for (const [agent, what, left] of leftInTheBox) {
+  test(`${agent}: ${what} changed since something was asked over it goes in its place`, async () => {
     const terminal = atWork[agent].starts({ trouble: { at: 1, what: 'asked' } });
     const composer = atWork[agent].over(terminal);
 
-    const first = await composer.send(session, 'fix the flaky test');
+    const first = await composer.send(session, left);
     const whileAsked = await composer.send(session, 'fix the slow test');
     await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
     const second = await composer.send(session, 'fix the slow test first');

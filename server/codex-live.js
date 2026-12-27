@@ -6,6 +6,7 @@ import { access, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
 import { squash } from './agent-terminal.js';
+import { isBoxLine } from './codex-screen.js';
 import { folderKey } from './folders.js';
 
 /**
@@ -192,7 +193,7 @@ export async function threadInFront(text, threads, prompts) {
 function conversationEnd(text) {
   const lines = text.split('\n');
   // the last line marked so is its prompt box, or the answer chosen in the box's place
-  const at = lines.flatMap((line, index) => (line.startsWith('› ') ? [index] : [])).at(-2);
+  const at = lines.flatMap((line, index) => (isBoxLine(line) ? [index] : [])).at(-2);
   if (at === undefined) return undefined;
   const under = lines.slice(at + 1);
   const further = under.slice(0, under.findIndex((line) => /^\S/.test(line)));
