@@ -1100,13 +1100,14 @@ function createPage() {
   /** @param {string} id */
   const open = (id) => {
     if (current?.id === id) return;
+    const agent = agentOf(id);
+    // kept as it was shown, unless it was taken for another's then; taken out before the one left is kept, for which others
+    // may be let go of
+    const kept = warm.takeOut(id);
     currentPane?.dispose();
     currentPane = undefined;
     current?.putAway();
     current = undefined;
-    const agent = agentOf(id);
-    // kept as it was shown, unless it was taken for another's then
-    const kept = warm.takeOut(id);
     if (kept !== undefined && kept.agent !== agent) kept.dispose();
     const part = kept !== undefined && kept.agent === agent ? kept : mountFeed(id, agent);
     const { scroller, view, bookmarks } = part;
