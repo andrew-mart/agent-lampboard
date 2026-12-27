@@ -35,7 +35,7 @@ function goingChip(className, iconName) {
  * @param {string} sessionId
  * @param {{
  *   address: Pick<import('./page-address.js').PageAddress, 'go' | 'willLead'>,
- *   archive: () => Promise<import('../model/composer.js').ArchiveReply>,
+ *   archive: () => Promise<{ ok: boolean }>,
  *   titleOf: (sessionId: string) => string | undefined,
  * }} actions — archive: the side conversation archived in its terminal (/api/side/archive); titleOf: a session's title, as the
  *   session list tells it
@@ -74,9 +74,9 @@ export function sideButtons(sessionId, { address, archive, titleOf }) {
     archiving.disabled = true;
     const thread = links.thread;
     const lead = address.willLead();
-    void archive().then((reply) => {
+    void archive().then(({ ok }) => {
       archiving.disabled = false;
-      if (reply.ok && thread !== undefined) lead(sessionAddress(thread));
+      if (ok && thread !== undefined) lead(sessionAddress(thread));
     });
   });
   return {

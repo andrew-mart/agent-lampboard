@@ -410,7 +410,7 @@ function openSession(id) {
   const tasks = createTasksView({
     // the same list again comes back with nothing in it
     askForTasks: revalidatedPoll(`/api/tasks?session=${id}`, (tasks) => tasks),
-    askForOutput: (task, from) => askViewer('/api/tasks/output', { session: id, task, from }),
+    askForOutput: (task, from, patience) => askViewer('/api/tasks/output', { session: id, task, from }, patience),
     openSubagent: (toolUseId, holder, signal) => {
       void openSubagentTranscript({ sessionId: id, program: askerNames[agent], toolUseId, holder, openFeed: feedHub.open, signal });
     },

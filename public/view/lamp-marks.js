@@ -4,7 +4,7 @@
 // mark made here, and tells all it has with each look at herdr. The browser keeps the answers seen too: the lamps stay out as
 // the page opens anew.
 import { mergeSeen, parseMarks, sameMarks, withMark } from '../model/lamps.js';
-import { answerMs, isToCome, refusalIn, tellViewer } from './ask-viewer.js';
+import { isToCome, refusalIn, tellViewer } from './ask-viewer.js';
 import { revalidatedPoll } from './revalidated-polls.js';
 
 /**
@@ -75,7 +75,7 @@ function createMarks(address, { initial, take }) {
     if (isTelling || next === undefined) return;
     isTelling = true;
     const { pane, count } = next.mark;
-    const refusal = refusalIn(await tellViewer(address, { pane, count: count ?? null }, { withinMs: answerMs }));
+    const refusal = refusalIn(await tellViewer(address, { pane, count: count ?? null }));
     isTelling = false;
     // out of reach, or failing at it: told again with the next look
     if (isToCome(refusal)) return;

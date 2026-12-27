@@ -283,9 +283,9 @@ export function noteFilePath(folder, note) {
 }
 
 /**
- * @typedef {'not-absolute' | 'no-folder' | 'exists' | 'not-a-file' | 'too-large' | 'read-only' | 'failed'} FileRefusal
- *   — why a note was not saved to a file: the server's refusals (server/files.js: CreateRefusal), or failed — the viewer
- *   not answering
+ * @typedef {'not-absolute' | 'no-folder' | 'exists' | 'not-a-file' | 'too-large' | 'read-only' | 'failed' | 'no-answer'} FileRefusal
+ *   — why a note is not known to be saved to a file: the server's refusals (server/files.js: CreateRefusal); failed: the viewer
+ *   could not do it; no-answer: nothing was heard of it, and the file may be there
  * @typedef {{ ok: true, path: string } | { ok: false, error: FileRefusal }} FileCreated — path: the file written
  */
 
@@ -293,19 +293,19 @@ export function noteFilePath(folder, note) {
 const fileRefusals = new Set(['not-absolute', 'no-folder', 'exists', 'not-a-file', 'too-large', 'read-only']);
 
 /**
- * The viewer's reply to a note saved to a file; any other — or none — a save that failed.
+ * The viewer's reply to a note saved to a file.
  * @param {unknown} json
  * @returns {FileCreated}
  */
 export function parseFileCreated(json) {
   if (isRecord(json) && json.ok === true && typeof json.path === 'string') return { ok: true, path: json.path };
-  const error = isRecord(json) ? json.error : undefined;
-  return { ok: false, error: isFileRefusal(error) ? error : 'failed' };
+  if (!isRecord(json) || json.ok !== false) return { ok: false, error: 'no-answer' };
+  return { ok: false, error: isFileRefusal(json.error) ? json.error : 'failed' };
 }
 
 /**
  * @param {unknown} value
- * @returns {value is Exclude<FileRefusal, 'failed'>}
+ * @returns {value is Exclude<FileRefusal, 'failed' | 'no-answer'>}
  */
 function isFileRefusal(value) {
   return typeof value === 'string' && fileRefusals.has(value);

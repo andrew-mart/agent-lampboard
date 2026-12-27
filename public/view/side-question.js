@@ -17,8 +17,8 @@ import { tellViewer, viewerBackEvent } from './ask-viewer.js';
 const askAgainMs = 3000;
 const failuresAtMost = 40;
 /**
- * The viewer says every fifteen seconds that the question is being answered (server/api/prompts.js: askAside): a request that
- * nothing comes of for so long was lost.
+ * The viewer says every few seconds that the question is being answered (server/http.js: sendOnceDone): a request that nothing comes
+ * of for so long was lost.
  */
 const lostMs = 45_000;
 /** The questions answered kept for a session: the latest. */

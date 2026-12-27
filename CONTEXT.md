@@ -134,9 +134,9 @@ The rest is in `public/view/`:
 
 ## Rules that hold across modules
 
-- **The viewer presses a key in an agent's terminal only right after a look that shows what the key is for** (`server/prompt-box.js`, `server/dialog-answer.js`),
-  and while the agent has the pane's keys (`isHeld` in `server/pane-turns.js`; `server/trust.js` does not ask that). Otherwise Enter allows a command just asked about, or a shell runs the prompt.
-- **In the pane of a session the viewer does one thing at a time** (`server/pane-turns.js`). Otherwise the keys of a prompt pick something in the menu that a rewind has open.
+- **The viewer presses a key in an agent's terminal only right after a look that shows what the key is for** (`server/prompt-box.js`, `server/dialog-answer.js`, `server/trust.js`),
+  and while the agent has the pane's keys (`isHeld` in `server/pane-turns.js`). Otherwise Enter allows a command just asked about, or a shell runs the prompt.
+- **In an agent's pane the viewer does one thing at a time** (`server/pane-turns.js`). Otherwise the keys of a prompt pick something in the menu that a rewind has open.
 - **Where a session runs is asked anew before anything is typed there** (`find` in `server/session-panes.js`). A pane's id from before may be another session's by then.
 - **Only the viewer says what became of a prompt.** The page tells it a prompt under an id, as often as it takes, and the viewer types it once (`server/told-once.js`).
   Until the viewer has answered, the prompt stays in the line (`public/view/outbox.js`). Otherwise a lost answer means a prompt typed twice, or not at all.
@@ -158,8 +158,9 @@ The rest is in `public/view/`:
 - **A key that opened or closed something does nothing more while held down** (`public/view/overlays.js`): the Escape that closed a menu would stop the agent.
   An Enter that ends a composed word sends nothing (`isEnterMeant` in `public/view/dom.js`).
 - **The page asks for no news by a timer while it is out of sight** (`public/view/polling.js`). The viewer tells it over its stream what changed (`topics` in `server/http.js`), and it asks then.
-  Exception: `public/view/tasks-view.js` has a timer of its own.
-- **Polls, prompts and changes have a time limit** (`withinMs` in `public/view/ask-viewer.js`). A phone loses requests without an error, and what comes after one would wait for good.
+- **Polls, and whatever the page tells the viewer, have a time limit** (`answerMs` in `public/view/ask-viewer.js`). A phone loses requests without an error, and what comes after one would wait for good.
+  What may take the viewer longer has a longer limit of its own, or says every few seconds that it is under way (`sendOnceDone` in `server/http.js`).
+  A command to herdr that was given up may be done all the same: the page says so, and looks at herdr (`carryOut` in `public/view/herdr-catch-up.js`).
 - **A text of an agent becomes markup only by `renderMarkdown`** (`public/view/markdown.js`), which sanitizes it. Otherwise a script in an answer runs in the page, which can type into terminals.
 - **No test uses the home folder, an agent or the herdr of whoever runs it** (`test-support/home-folder.js`, `test-support/own-agents.js`). Otherwise it works on their files and their account.
 - **The viewer in memory answers as the real one does** (`test/memory-viewer.test.js`). Otherwise the page is tested against answers that it never gets. A new address is added to both.

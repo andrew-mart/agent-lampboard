@@ -365,16 +365,16 @@ test('The models to choose from in agy are those it lists itself, by the command
   assert.deepEqual((await ask('/api/agy/models')).models.map((/** @type {{ name: string }} */ { name }) => name), ['Gemini 4 Neon']);
 });
 
-/** Claude Code as it starts in a folder it was not in before. @returns {import('../test-support/simulated-agents.js').SimulatedAgent} */
+/** Claude Code as it starts in a folder it was not in before: it has its box once it was answered. @returns {import('../test-support/simulated-agents.js').SimulatedAgent} */
 function askingToTrust() {
-  /** @type {string[]} */
-  const sent = [];
+  const own = simulatedClaude();
   return {
-    ...simulatedClaude(),
-    sent,
-    async run([, command, , ...told]) {
+    ...own,
+    async run(args) {
+      const [, command, , ...told] = args;
+      if (own.sent.length > 0) return own.run(args);
       if (command === 'read') return { ok: true, json: undefined, text: 'Do you trust the files in this folder?\n ❯ 1. Yes, proceed\n   2. No, exit' };
-      sent.push(told.join(' '));
+      own.sent.push(told.join(' '));
       return { ok: true, json: { result: {} }, text: '' };
     },
   };
@@ -404,14 +404,14 @@ test('A session restarted from the page goes on in its tab, its agent ended firs
     await tell('/api/herdr/restartSession', { session: beans.id, variables: 'given', launcher: 'as-it-ran' }),
     await tell('/api/herdr/restartSession', { session: silent.id, variables: 'none', launcher: 'as-it-ran' }),
   ];
-  const asking = askingToTrust();
-  for (const one of [tab, other]) herdr.start(one, { ...beans, starts: () => asking });
-  await until(async () => asking.sent.length > 1);
+  const asking = [askingToTrust(), askingToTrust()];
+  for (const [at, one] of asking.entries()) herdr.start([tab, other][at] ?? tab, { ...beans, starts: () => one });
+  await until(async () => asking.every(({ sent }) => sent.length > 0));
 
   const setAhead = process.platform === 'win32' ? "$env:GARDEN='north'; " : 'GARDEN=north ';
   assert.deepEqual(
-    { replies, ended, typed: [tab.typed, other.typed], answered: asking.sent },
-    { replies: [{ ok: true }, { ok: true }], ended: pids, typed: [[`${setAhead}my-claude --resume ${beans.id}`, 'enter'], ['my-claude', 'enter']], answered: ['enter', 'enter'] },
+    { replies, ended, typed: [tab.typed, other.typed], answered: asking.map(({ sent }) => sent) },
+    { replies: [{ ok: true }, { ok: true }], ended: pids, typed: [[`${setAhead}my-claude --resume ${beans.id}`, 'enter'], ['my-claude', 'enter']], answered: [['enter'], ['enter']] },
   );
 });
 

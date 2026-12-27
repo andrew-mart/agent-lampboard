@@ -1,5 +1,6 @@
 // @ts-check
 // The buttons of the open row in the sidebar, a workspace's or a session's: what they do to it is done in herdr.
+import { whyNotDone } from '../model/herdr-commands.js';
 import { askToClose } from './ask-to-close.js';
 import { h, isEnterMeant } from './dom.js';
 import { keepTitle } from './herdr-lamps.js';
@@ -7,13 +8,15 @@ import { askName } from './herdr-naming.js';
 import { iconButton } from './icon-button.js';
 
 /**
+ * @typedef {import('../model/herdr-commands.js').Done} Done
+ *
  * What a row stands for, to be changed from its buttons.
  * @typedef {object} RowSubject
  * @property {string} names — the title of the button that names it
  * @property {string} closes — and of the one that closes it: what that stops
  * @property {(box: HTMLInputElement) => { beside: readonly HTMLElement[], send: import('./herdr-naming.js').NameAsked['send'] }} naming —
  *   puts its name into a box, to be typed over: what stands beside the box, and what sends the name
- * @property {() => Promise<{ ok: boolean }>} close
+ * @property {() => Promise<Done>} close
  * @property {Hiding} [hiding] - none: it is not hidden from the list
  * @property {{ isLit: boolean, toggle: () => void }} [keep] - its agent's lamp is kept lit; none: a row of no one agent
  * @property {Grouping} [grouping] - none: it is in no groups, a session
@@ -25,13 +28,13 @@ import { iconButton } from './icon-button.js';
  * @typedef {object} Hiding
  * @property {boolean} isHidden
  * @property {string} title
- * @property {() => Promise<{ ok: boolean }>} change
+ * @property {() => Promise<Done>} change
  */
 
 /**
  * @typedef {object} Grouping
  * @property {string | undefined} now — the group it is in; none: in none
- * @property {(group: string | undefined) => Promise<{ ok: boolean }>} put
+ * @property {(group: string | undefined) => Promise<Done>} put
  */
 
 /**
@@ -84,9 +87,9 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups, openTab }, ov
       yes,
       no,
       close: subject.close,
-      onRefused: () => {
+      onRefused: (outcome) => {
         failed.hidden = false;
-        failed.textContent = 'herdr did not close it.';
+        failed.textContent = whyNotDone(outcome, 'herdr did not close it.');
       },
     });
     dressed.querySelector('.herdr-row-actions')?.replaceChildren(yes, no, failed);
@@ -100,13 +103,14 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups, openTab }, ov
    */
   const startGrouping = (dressed, { now, put }) => {
     hold();
-    const failed = h('div', { className: 'herdr-row-failed', text: 'The group stayed as it was.', attrs: { hidden: '' } });
+    const failed = h('div', { className: 'herdr-row-failed', attrs: { hidden: '' } });
     /** @param {string | undefined} group */
     const choose = (group) => {
       failed.hidden = true;
       void put(group).then((outcome) => {
-        if (outcome.ok) overlays.close(pick);
-        else failed.hidden = false;
+        if (outcome.ok) return overlays.close(pick);
+        failed.hidden = false;
+        failed.textContent = whyNotDone(outcome, 'The group stayed as it was.');
       });
     };
     /** @param {string} text @param {string | undefined} group */

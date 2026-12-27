@@ -11,7 +11,7 @@
 // which may be well: a phone loses one under way. The feed is asked for again over the same stream.
 // Over it too the viewer tells what changed of what the page shows (server/changes.js), where the page asked every few
 // seconds whether anything had.
-import { answerMs, isToCome, refusalIn, tellViewer } from './ask-viewer.js';
+import { isToCome, refusalIn, tellViewer } from './ask-viewer.js';
 import { createRetry } from './retry.js';
 
 /**
@@ -64,7 +64,7 @@ export function createBrowserFeedHub({ isApp, openSession }) {
   return createFeedHub({
     page: [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => byte.toString(16).padStart(2, '0')).join(''),
     connect: (url) => new EventSource(url),
-    post: async (path, body) => refusalIn(await tellViewer(path, body, { withinMs: answerMs })),
+    post: async (path, body) => refusalIn(await tellViewer(path, body)),
     ...(isApp ? { foreground: { session: openSession, timeoutMs: 1500 } } : {}),
     onBackInSight(resume, hide) {
       const look = () => (document.visibilityState === 'visible' ? resume() : hide());
@@ -158,6 +158,16 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
     }, isWanted);
     if (refusal !== undefined && isWanted()) retry.later();
   };
+  /** The feeds that the viewer is being told to let go of, by their names, and over which stream. @type {Map<string, number>} */
+  const leaving = new Map();
+  /** The viewer is to follow a feed no more: it is told so until it has heard, or until another stream lets go of all. @param {string} name */
+  const letGoOf = async (name) => {
+    const toldOn = generation;
+    if (leaving.get(name) === toldOn) return;
+    leaving.set(name, toldOn);
+    await untilHeard(() => post('/api/feeds/unwatch', { page, feed: name }), () => toldOn === generation);
+    if (leaving.get(name) === toldOn) leaving.delete(name);
+  };
   /** The page's stream, opened if it is not: one refused is opened anew at once, now that it is wanted for something more. */
   const stream = () => {
     if (source !== undefined && source.readyState !== closed) return source;
@@ -207,7 +217,10 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
         heardAt = now();
         /** @type {unknown} */
         const told = JSON.parse(message.data);
-        if (told !== null && typeof told === 'object' && 'feed' in told && typeof told.feed === 'string' && 'data' in told) tell(told.feed, event, told.data);
+        if (told === null || typeof told !== 'object' || !('feed' in told) || typeof told.feed !== 'string' || !('data' in told)) return;
+        if (feeds.has(told.feed)) tell(told.feed, event, told.data);
+        // a request for it that was given up came later than the word that lets go of it: the viewer follows it for nobody
+        else void letGoOf(told.feed);
       });
     }
     return opened;
@@ -304,10 +317,9 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
           if (feed === undefined) return;
           feeds.delete(name);
           if (pending?.feed === name) cancelCheck();
-          const closedOn = generation;
           // only then: the two requests go each by a way of its own, and with this one there first the viewer would follow the feed
-          // for nobody, as long as the page is open
-          void feed.asked.then(() => untilHeard(() => post('/api/feeds/unwatch', { page, feed: name }), () => closedOn === generation));
+          // until it had something to tell of it
+          void feed.asked.then(() => letGoOf(name));
         },
       };
     },

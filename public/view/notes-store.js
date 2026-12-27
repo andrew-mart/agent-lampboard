@@ -132,7 +132,7 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
       // with the last words written in it
       if (!(await notes.flush(deskOf(id)))) return 'unsaved';
       // moved, it is answered with the notes that are left
-      const error = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, desk: deskOf(id), to }, { withinMs: answerMs }), Array.isArray);
+      const error = refusalIn(await tellViewer('/api/notes/move', { session: sessionId, id, desk: deskOf(id), to }), Array.isArray);
       notes.reload();
       if (error === undefined) return 'moved';
       return error === 'no-answer' || error === 'viewer-failed' ? error : 'refused';

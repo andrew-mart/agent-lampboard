@@ -14,9 +14,9 @@ import { holdsPath } from './paths.js';
  *   sorts them, or by date modified, the latest first
  * @typedef {{ ok: true, path: string, entries: FolderEntry[], more: boolean } | { ok: false, error: FolderRefusal | import('./browse.js').BrowseRefusal }} FolderListing
  *   — more: the folder holds more than came; the last refusals are of a folder opened by its path
- * @typedef {{ ok: true } | { ok: false, error: 'exists', name: string } | { ok: false, error: 'too-large' | 'bad-name' | 'failed' }} UploadOutcome
+ * @typedef {{ ok: true } | { ok: false, error: 'exists', name: string } | { ok: false, error: 'too-large' | 'bad-name' | 'failed' | 'no-answer' }} UploadOutcome
  *   — a file uploaded into a folder: exists — one by its name is there, kept, name: the one it is there by, which may
- *   differ in case; failed — anything else the viewer did not do
+ *   differ in case; failed — anything else the viewer did not do; no-answer — nothing was heard of it, and it may be there
  * @typedef {{ ok: true, root: string, matches: Match[], more: boolean } | { ok: false, error: FolderRefusal | 'bad-pattern' | 'no-git' }} SearchFound
  *   — more: the search stopped at its limit
  */

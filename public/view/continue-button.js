@@ -5,6 +5,7 @@
 // agent in it, or with nothing to go on with, offers nothing.
 import { askerNames } from '../model/composer.js';
 import { agentPaneOf, placeOf } from '../model/herdr.js';
+import { whyNotDone } from '../model/herdr-commands.js';
 import { tabToContinue } from '../model/history.js';
 import { h } from './dom.js';
 
@@ -20,7 +21,7 @@ import { h } from './dom.js';
  */
 export function createContinueButton(opened, continueTab) {
   const button = h('button', { className: 'continue-tab', text: 'Continue', attrs: { type: 'button' } });
-  const told = h('span', { className: 'continue-tab-failed', text: 'Not continued: something runs in this tab, or its conversation runs already.', attrs: { hidden: '' } });
+  const told = h('span', { className: 'continue-tab-failed', attrs: { hidden: '' } });
   const element = h('span', { className: 'continue-slot', attrs: { hidden: '' } }, [button, told]);
   /** @type {Offer | undefined} */
   let offered;
@@ -34,6 +35,7 @@ export function createContinueButton(opened, continueTab) {
       if (outcome.ok) return;
       button.disabled = false;
       told.hidden = false;
+      told.textContent = whyNotDone(outcome, 'Not continued: something runs in this tab, or its conversation runs already.');
     });
   });
   return {
