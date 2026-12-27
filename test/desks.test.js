@@ -408,6 +408,15 @@ for (const { what, act, become } of /** @type {Meanwhile[]} */ ([
   });
 }
 
+// Its answer was lost on the way, and the reader asks for it again. It is not to be told that the note was not moved
+test('A note moved once more to the desk that it was moved to is told to be moved', async () => {
+  const { move, shown } = await noteToMove();
+
+  const answers = [await move(), await move()];
+
+  assert.deepEqual([answers.map((left) => left?.map(({ text }) => text)), await shown()], [[['Keep'], ['Keep']], 'Keep / Rent, Food']);
+});
+
 // Each move holds the desk that the note leaves, and waits for the one it goes to: at once, the two would wait for each other.
 test("Two notes that go to each other's desks at once both get there", { timeout: 20_000 }, async () => {
   const { desks, folder, move, shown } = await noteToMove();
@@ -470,10 +479,11 @@ test('A desk that cannot be read is told of by the name of its file, and keeps n
 
   const told = await Promise.all(['task', 'plain', 'other'].map(async (id) => {
     const { current, offered } = await desks.state(id);
-    return [current?.name, offered.map(({ name }) => name)];
+    return [current?.name, offered.map(({ name, trouble }) => [name, trouble !== undefined])];
   }));
 
-  assert.deepEqual(told, [['release', ['release', 'shop']], ['release', ['release', 'shop']], ['shop', ['shop', 'release']]]);
+  const [release, shop] = [['release', true], ['shop', false]];
+  assert.deepEqual(told, [['release', [release, shop]], ['release', [release, shop]], ['shop', [shop, release]]]);
   await assert.rejects(desks.notes('task'), /release\.json/);
   await assert.rejects(desks.changeNotes('plain', { action: 'add', note: note('n1', 'Rent') }), /release\.json/);
   await assert.rejects(desks.choose('other', deskPathIn(folder('acme'), 'release')), /release\.json/);

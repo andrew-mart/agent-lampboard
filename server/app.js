@@ -97,8 +97,9 @@ export async function startServer({ host, port, publicAddresses, palette, comput
   const server = http.createServer((request, response) => {
     answer(request, response).catch((error) => {
       if (!isTrouble(error)) console.error(`${request.method} ${request.url} failed`, error);
-      if (!response.headersSent) response.writeHead(500).end();
-      else response.end();
+      if (response.headersSent) response.end();
+      // which file cannot be read or written, and why, as the log has it: the reader of the page may mend it
+      else refuse(response, 500, isTrouble(error) ? error.message : '');
     });
   });
   server.on('upgrade', (request, socket, head) => {

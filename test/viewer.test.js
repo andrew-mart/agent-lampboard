@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { appendFile, cp, mkdir, readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import http from 'node:http';
@@ -424,6 +425,7 @@ test('A voice call reaches the Codex whose folder the viewer was given', { skip:
 // One that an earlier run of the viewer left is taken down before another is started: it is told by the file its token is in. On
 // Windows VS Code's command line is no script
 test('Two viewers of one user have each a VS Code of its own', { skip: process.platform === 'win32' }, async (t) => {
+  if (spawnSync('ps').error !== undefined) return t.skip('no ps here to tell the processes by: what the test starts would stay');
   const home = await newHome();
   const vscodeCli = await programOf(fileURLToPath(new URL('../test-support/fake-serve-web.mjs', import.meta.url)));
   const start = async () => startViewerIn(t, home, { herdr: { run: simulatedHerdr().run, isQuick: true }, vscodeCli, port: await freePort() });

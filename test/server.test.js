@@ -1683,21 +1683,38 @@ test('one desk response resolves a session only once for both the current and of
   assert.deepEqual(deskLookups, [sessionId]);
 });
 
-// A desk lies in its project, and a merge may leave its marks in the file: a page asks for it again and again meanwhile. That
-// there is a desk is told all the same, by the name of its file
-test('A desk whose file is broken is told to the log once, however often it is asked for or changed', async (t) => {
+// A desk lies in its project, and a merge may leave its marks in the file. The page is told of the desk by the name of its file,
+// and what is wrong with it, not that there is nothing on it. It asks again and again meanwhile: the log is told once
+test('A desk whose file is broken is told to be there, and why nothing on it can be read or changed', async (t) => {
   const { port, work } = await withServer(t);
   const change = JSON.stringify({ session: sessionId, change: { action: 'add', note } });
   await post(port, '/api/notes', pageHeaders(port), change);
-  await writeFile(join(work, 'x', '.desks', 'x.json'), '<<<<<<< HEAD');
+  const file = join(work, 'x', '.desks', 'x.json');
+  await writeFile(file, '<<<<<<< HEAD');
   const log = t.mock.method(console, 'error', () => undefined);
+  /** @param {string} address */
+  const ask = async (address) => {
+    const { status, body } = await rawGet(port, `${address}?session=${sessionId}`, {});
+    return { status, body: String(body) };
+  };
 
-  const statuses = [];
-  for (const path of ['/api/notes', '/api/pins', '/api/desk', '/api/notes']) statuses.push((await rawGet(port, `${path}?session=${sessionId}`, {})).status);
-  statuses.push((await post(port, '/api/notes', pageHeaders(port), change)).status);
+  const [notes, history, pins, desk, changed] = [await ask('/api/notes'), await ask('/api/notes/history'), await ask('/api/pins'), await ask('/api/desk'), await post(port, '/api/notes', pageHeaders(port), change)];
 
-  assert.deepEqual(statuses, [500, 500, 200, 500, 500]);
-  assert.deepEqual(log.mock.calls.map(({ arguments: [told] }) => told instanceof Error && told.message.includes('x.json')), [true]);
+  const why = `Cannot read the desk in ${file}: it is not valid JSON; fix or remove the file`;
+  const broken = { path: file, name: 'x', folder: join(work, 'x'), trouble: why };
+  assert.deepEqual([notes, history, pins, changed], Array(4).fill({ status: 500, body: why }));
+  assert.deepEqual([desk.status, JSON.parse(desk.body)], [200, { current: broken, offered: [broken] }]);
+  assert.deepEqual(log.mock.calls.map(({ arguments: [told] }) => told instanceof Error && told.message), [why]);
+});
+
+test('What goes wrong in the viewer itself is told to its log, and the page is told that it failed', async (t) => {
+  const log = t.mock.method(console, 'error', () => undefined);
+  const { port } = await withServer(t, { terminal: { liveState: () => Promise.reject(new Error('a mistake')) } });
+
+  const { status, body } = await rawGet(port, `/api/live?session=${sessionId}`, {});
+
+  assert.deepEqual([status, String(body)], [500, '']);
+  assert.deepEqual(log.mock.calls.map((call) => call.arguments[0]), [`GET /api/live?session=${sessionId} failed`]);
 });
 
 test('desk_Should_TellSessionsDesk_TakeUpOneMadeOrChosen_AndMoveItOrANote', async (t) => {

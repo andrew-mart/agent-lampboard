@@ -140,11 +140,12 @@ export function createMemoryDesks(known, { placeOf, disk }) {
     'POST /api/notes/move': ofSession((session, { body }) => {
       const from = at(session);
       const to = desks.find((desk) => desk.path === body.to);
-      const note = from?.notes.find(({ id }) => id === body.id);
-      if (from === undefined || to === undefined || to === from || note === undefined) return notFound;
-      for (const change of changesFrom(to.notes, { before: [], now: [note] })) changeNotesOf(to, change);
-      changeNotesOf(from, { action: 'remove', id: note.id });
-      return from.notes;
+      const now = from?.notes.filter(({ id }) => id === body.id) ?? [];
+      if (from === undefined || to === undefined || to === from) return notFound;
+      for (const change of changesFrom(to.notes, { before: [], now })) changeNotesOf(to, change);
+      for (const { id } of now) changeNotesOf(from, { action: 'remove', id });
+      // it may have been moved before
+      return to.notes.some(({ id }) => id === body.id) ? from.notes : notFound;
     }),
     'GET /api/notes/history': ofSession((session) => at(session)?.steps ?? []),
     'GET /api/pins': ofSession(pinsOf),

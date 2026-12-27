@@ -65,11 +65,17 @@ const inTrouble = (tell) => (error) => {
  * @param {(json: unknown) => T | undefined} kind.parse - finds the value in the file's JSON; it tells undefined for JSON of
  *   something else, or with something in it that is not to be lost and cannot be read
  * @param {boolean} kind.startsOver - tells what a change does to a broken file: true puts it aside, false refuses the change
+ * @param {boolean} [kind.staysInMemory] - is false for what is too much to keep there: in trouble tryRead tells the empty value
  * @returns {StateFile<T>}
  */
-export function createStateFile(file, { what, empty, parse, startsOver }) {
+export function createStateFile(file, { what, empty, parse, startsOver, staysInMemory = true }) {
   /** What the file held when it was read or written last. */
   let last = empty;
+  /** Notes what the file holds now. @param {T} value */
+  const noted = (value) => {
+    if (staysInMemory) last = value;
+    return value;
+  };
   /** What the log was told last, of reading the file and of writing it. Every look at the file meets a lasting trouble again. */
   const told = { reading: '', writing: '' };
   /**
@@ -128,9 +134,9 @@ export function createStateFile(file, { what, empty, parse, startsOver }) {
 
   /** @param {string | undefined} text — is what the file holds; undefined when there is none */
   const valueIn = (text) => {
-    last = text === undefined ? empty : parsed(text);
+    const value = noted(text === undefined ? empty : parsed(text));
     told.reading = '';
-    return last;
+    return value;
   };
 
   /**
@@ -208,10 +214,7 @@ export function createStateFile(file, { what, empty, parse, startsOver }) {
         for (;;) {
           const held = await readForChange();
           const next = await change(held.value);
-          if (await replace(held, next)) {
-            last = next;
-            return next;
-          }
+          if (await replace(held, next)) return noted(next);
         }
       }),
     tryChange: (change) => stateFile.change(change).catch(inTrouble(() => undefined)),
