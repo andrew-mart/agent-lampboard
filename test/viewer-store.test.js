@@ -444,6 +444,31 @@ test('A refusal its caller has words for is the caller\'s to say, unless it come
   assert.deepEqual([atOnce, told], [[], [{ of, state: 'waits' }, { of, state: 'refused', why: 'It is there already.' }]]);
 });
 
+test('Whatever a change is refused for is said where it was made, if that is so for such a change, unless it was told in vain before', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const store = createViewerStore({ ...words, session: t.name, isSaidThere: ({ add }) => add.startsWith('A') });
+  await viewer.next('GET /api/words').answer([]);
+  const told = toldUnsaved();
+  const tooLong = () => viewer.next('POST /api/words').answer({ ok: false, error: 'Too long' }, 413);
+  const seen = [];
+
+  void store.change({ add: 'A' });
+  await tooLong();
+  seen.push(told.splice(0));
+  void store.change({ add: 'B' });
+  await tooLong();
+  seen.push(told.splice(0));
+  void store.change({ add: 'A again' });
+  await viewer.next('POST /api/words').fail();
+  t.mock.timers.tick(2000);
+  await tooLong();
+  seen.push(told.splice(0));
+
+  const refused = { of: `/api/words ${t.name}`, state: 'refused', why: 'Too long' };
+  assert.deepEqual(seen, [[], [refused], [{ of: refused.of, state: 'waits' }, refused]]);
+});
+
 // Another desk is not taken up, nor a note moved there, before the viewer has what was changed at this one
 test('Whether the viewer has all that was changed is told once it has, or as soon as it leaves a change unanswered', async (t) => {
   const { store, reading, change } = storeOpened(t);
