@@ -51,7 +51,7 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   const actions = h('span', { className: 'note-panel-actions' });
   if (first === undefined) {
     element.replaceChildren(gone());
-    return { element, actions, name: () => 'Note', reload: async () => undefined, summary: () => undefined, save: () => undefined, remakeEditor: () => undefined, focus: () => undefined };
+    return { element, actions, name: () => 'Note', reload: async () => undefined, summary: () => undefined, save: () => undefined, remakeEditor: () => undefined, focus: () => undefined, dispose: () => undefined };
   }
   const id = first.id;
   const field = h('input', { className: 'note-panel-name', attrs: { type: 'text', 'aria-label': 'Name — its first line names the note if none', autocomplete: 'off', spellcheck: 'false' } });
@@ -211,7 +211,6 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
       if (removed) return;
       if (now === undefined) {
         removed = true;
-        editor.dispose();
         actions.replaceChildren();
         element.replaceChildren();
         leave();
@@ -232,6 +231,10 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
     save: editor.save,
     remakeEditor: editor.remake,
     focus: () => editor.focus(),
+    dispose() {
+      ownName.saveNow();
+      editor.dispose();
+    },
   };
 }
 

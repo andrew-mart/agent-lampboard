@@ -200,10 +200,9 @@ test('notePanel_Should_FillNameWithFirstLine_FollowingItUntilNamedByHand', async
 });
 
 // The note coming again — changed on another device — is shown to its editor, its name in the field; a note removed —
-// here or elsewhere — is left at once, once: its editor let go of, its buttons gone
+// here or elsewhere — is left at once, once, its buttons gone
 test('notePanel_Should_ShowNoteAsItCameAgain_AndLeaveItOnceItIsGone', async () => {
   const { panel, kept, editor, field, asked } = noteOpen();
-
   kept.now = { ...plan, text: '# Plan from the phone', name: 'Phone plan' };
   await panel.reload();
   const named = field().value;
@@ -212,9 +211,19 @@ test('notePanel_Should_ShowNoteAsItCameAgain_AndLeaveItOnceItIsGone', async () =
   await panel.reload();
 
   assert.deepEqual(
-    { shown: editor.shownTexts, named, title: panel.name(), left: asked.filter(([what]) => what === 'leave').length, letGo: editor.disposed, buttons: panel.actions.children.length },
-    { shown: ['# Plan from the phone'], named: 'Phone plan', title: 'Note', left: 1, letGo: true, buttons: 0 },
+    { shown: editor.shownTexts, named, title: panel.name(), left: asked.filter(([what]) => what === 'leave').length, buttons: panel.actions.children.length },
+    { shown: ['# Plan from the phone'], named: 'Phone plan', title: 'Note', left: 1, buttons: 0 },
   );
+});
+
+test('A note let go of right after its name was typed has that name, and its editor goes with it', () => {
+  const { panel, editor, field, asked } = noteOpen();
+  field().value = 'Week plan';
+  field().dispatchEvent(new window.Event('input', { bubbles: true }));
+
+  panel.dispose();
+
+  assert.deepEqual([asked, editor.disposed], [[['rename', 'n3', 'Week plan']], true]);
 });
 
 test('A name being typed stays as the note comes again under another, and is saved', async (t) => {

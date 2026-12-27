@@ -154,6 +154,29 @@ export function createBrowser(device, kept = {}) {
   };
 }
 
+/**
+ * How many listen to a document for an event: what is let go of does no more.
+ * @param {Document} document
+ * @param {string} event
+ * @returns {() => number}
+ */
+export function listenersOf(document, event) {
+  /** @type {Set<unknown>} */
+  const listening = new Set();
+  const { addEventListener, removeEventListener } = document;
+  Object.assign(document, {
+    addEventListener(/** @type {string} */ type, /** @type {EventListener} */ listener, /** @type {AddEventListenerOptions} */ how) {
+      if (type === event) listening.add(listener);
+      addEventListener.call(document, type, listener, how);
+    },
+    removeEventListener(/** @type {string} */ type, /** @type {EventListener} */ listener, /** @type {EventListenerOptions} */ how) {
+      if (type === event) listening.delete(listener);
+      removeEventListener.call(document, type, listener, how);
+    },
+  });
+  return () => listening.size;
+}
+
 /** Audio's parts go one into another. @param {unknown} next */
 const passOn = (next) => next;
 

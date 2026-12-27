@@ -88,6 +88,8 @@ import { count, isRecord, text } from '../model/narrow.js';
  * @property {() => PanelNow<List>} now
  * @property {() => readonly (Doc<List> & { key: string, name: string })[]} docs — The documents, the latest first. A key is
  *   "file:" and a path, or "note:" and an id.
+ * @property {() => readonly List[]} lists — The lists and notes that the reader can come to: on the screen, a step back, or
+ *   put away among the documents. Each is told once.
  */
 
 /** No more documents are kept than these: the earliest go. */
@@ -102,9 +104,10 @@ const mostBehind = 50;
  * @param {() => { place: ReadingPlace | undefined, isEdited: boolean }} panel.reader — how what is shown is read now. There
  *   is no place while it is not drawn, and while its text is edited.
  * @param {() => void} panel.changed — called when something else is to be shown, or the way back or the documents changed
+ * @param {(list: List) => void} panel.gone — called with a list or a note once its reader can come to it no more
  * @returns {PanelTrail<List>}
  */
-export function createPanelTrail({ kept, reader, changed }) {
+export function createPanelTrail({ kept, reader, changed, gone }) {
   /** @type {readonly Step<List>[]} */
   let steps = [];
   /** @type {readonly Doc<List>[]} */
@@ -121,6 +124,21 @@ export function createPanelTrail({ kept, reader, changed }) {
   };
   /** @param {string} key */
   const placeKept = (key) => docs.find((doc) => keyOf(doc) === key)?.place;
+
+  const lists = () => {
+    const found = [...steps, ...docs].map((one) => (one.kind === 'file' ? undefined : one.list));
+    return [...new Set(found)].filter((list) => list !== undefined);
+  };
+  /** The lists and notes the reader could come to so far. @type {readonly List[]} */
+  let had = [];
+  /** Tells the panel of a step, and of what it left behind for good. */
+  const tell = () => {
+    const has = lists();
+    const left = had.filter((list) => !has.includes(list));
+    had = has;
+    changed();
+    for (const list of left) gone(list);
+  };
 
   /** Notes how what is shown was read, on its step and with its document. */
   const leave = () => {
@@ -142,7 +160,7 @@ export function createPanelTrail({ kept, reader, changed }) {
       docs = [asRead(shown), ...docs.filter((doc) => keyOf(doc) !== key)].slice(0, mostDocs);
     }
     if (docs !== before) kept.write(docs.map(toKeep));
-    changed();
+    tell();
   };
   /**
    * Forgets a document, whose step is on the trail no more.
@@ -153,7 +171,7 @@ export function createPanelTrail({ kept, reader, changed }) {
     steps = trail;
     docs = docs.filter((doc) => keyOf(doc) !== key);
     kept.write(docs.map(toKeep));
-    changed();
+    tell();
   };
   const putAway = () => go(() => []);
 
@@ -193,6 +211,7 @@ export function createPanelTrail({ kept, reader, changed }) {
     },
     now: () => ({ shown: steps.at(-1), doc: keyShown(), beside: listBeside(steps)?.list, behind: steps.slice(0, -1) }),
     docs: () => docs.map((doc) => ({ ...doc, key: keyOf(doc), name: docName(doc) })),
+    lists,
   };
 }
 
