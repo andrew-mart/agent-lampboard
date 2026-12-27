@@ -55,7 +55,12 @@ const screen = (dialog) => [...above, rule, ...dialog, '', footer, ''].join('\n'
 
 // In a narrow terminal the keys told under a question break between two of their words: it is asked all the same, and its card
 // shows what is asked, not the keys
-for (const keys of [['ctrl+g to edit in VS Code · …y-alpaca.md · esc to cancel'], ['ctrl+g to edit in VS Code · …y-alpaca.md · esc', 'to cancel'], ['enter to submit · ctrl+g to edit in VS Code · esc to', 'cancel']]) {
+for (const keys of [
+  ['ctrl+g to edit in VS Code · …y-alpaca.md · esc to cancel'],
+  ['ctrl+g to edit in VS Code · …y-alpaca.md · esc', 'to cancel'],
+  ['enter to submit · ctrl+g to edit in VS Code · esc to', 'cancel'],
+  ['↑/↓ to navigate · ctrl+g to edit in VS', 'Code · …y-alpaca.md ·', 'esc to cancel'],
+]) {
   test(`A question is made out over the keys "${keys.join(' ⏎ ')}"`, () => {
     const plan = [
       '● Here is my plan.',
@@ -70,7 +75,6 @@ for (const keys of [['ctrl+g to edit in VS Code · …y-alpaca.md · esc to canc
       '   ❯ 1. Yes, and use auto mode',
       '     2. Yes, manually approve edits',
       '     3. Tell Claude what to change',
-      '',
       ...keys.map((line) => `   ${line}`),
     ].join('\n');
     const dialog = claudeBox.dialogOf(plan);

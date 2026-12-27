@@ -171,6 +171,8 @@ const listKeys = /Enter to continue · Esc to cancel/i;
 const confirmKeys = /^enter to confirm · esc to go back$/;
 /** An action of the confirmation: its digit — the cursor ❯ on the one chosen, ↓ on the last shown of more. */
 const actionLine = /^\s*([❯↓])?\s*(\d)\.\s+(.*\S)\s*$/;
+/** What stands behind a summary under the cursor, where one's own words can be typed. */
+const contextHint = /: add context \(optional\)$/;
 
 /**
  * Claude Code's /rewind — typed in the page's box, it opens in the terminal — as the page shows it and answers it: the
@@ -223,7 +225,8 @@ function messagesDialog(panel) {
 
 /**
  * The confirmation of a message: what it says — the message and how long ago it was sent, each in its frame │, what
- * rewinding does — the actions, numbered, and what it warns of under them.
+ * rewinding does — the actions, numbered, and what it warns of under them. A digit picks its action, but with the cursor on a
+ * summary, which takes words of one's own: it would be one of them.
  * @param {readonly string[]} panel — the menu's lines under its title
  * @returns {TerminalDialog | undefined}
  */
@@ -235,15 +238,16 @@ function confirmationDialog(panel) {
   while (actionLine.test(panel[last + 1] ?? '')) last++;
   const options = panel.slice(first, last + 1).flatMap((line) => {
     const action = actionLine.exec(line);
-    return action === null ? [] : [{ number: action[2], label: action[3] ?? '', current: action[1] === '❯' }];
+    return action === null ? [] : [{ number: action[2], label: (action[3] ?? '').replace(contextHint, ''), current: action[1] === '❯' }];
   });
+  const isOnSummary = options.some(({ label, current }) => current && label.startsWith('Summarize'));
   const warned = panel.slice(last + 1).map((line) => line.trim()).filter((line) => line !== '' && !confirmKeys.test(line));
   const over = panel.slice(opening, first);
   return {
     lines: ['Rewind', ...framedJoined(over), ...warned],
     // what the action under the cursor does is told under the message
     question: over.slice(0, over.findLastIndex((line) => line.trim().startsWith('│')) + 1).join('\n'),
-    options: byDigits(options),
+    options: isOnSummary ? byArrows(options) : byDigits(options),
     ways: [goingBack],
   };
 }
@@ -331,14 +335,14 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
 }
 
 /**
- * The action these keys pick, answering the rewind's confirmation on this screen — from the page's card — if it puts
- * the message back into Claude Code's box: its conversation restored, or summarized from it; none for any other.
+ * The action with this number in the rewind's confirmation on this screen — picked on the page's card — if it puts the message
+ * back into Claude Code's box: its conversation restored, or summarized from it; none for any other.
  * @param {string} screen
- * @param {import('./dialog-steps.js').Steps} steps
+ * @param {string | undefined} number
  * @returns {RewindAction | undefined}
  */
-export function messagePutBackBy(screen, [key]) {
-  return key === undefined ? undefined : [...restoresPrompt].find((action) => optionKey(screen, action) === key);
+export function messagePutBackBy(screen, number) {
+  return number === undefined ? undefined : [...restoresPrompt].find((action) => optionKey(screen, action) === number);
 }
 
 /**

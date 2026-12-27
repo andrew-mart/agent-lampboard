@@ -110,6 +110,7 @@ const inClaude = [
     refused: ['box-not-cleared', 'menu-not-shown', 'menu-not-shown', 'message-not-found, esc', 'message-not-found, esc', 'not-finished, esc, esc', 'ok'],
   }),
   claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering('Restore conversation'), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
+  claude('its rewind answered, the cursor on a summary', { start: { shows: 'confirmation', action: 1 }, status: 'idle', command: answering('Restore conversation'), sent: ['up', 'enter', 'esc×2'], refused: ['send-failed', 'send-failed', 'ok'] }),
   claude('stopped', { start: { stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2'], refused: ['send-failed', 'box-not-cleared'] }),
   claude('stopped, a side question open', { start: { shows: 'panel', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
   // the view of the whole conversation, Ctrl+O's, in the box's place, closes with Esc, as a side question's panel does

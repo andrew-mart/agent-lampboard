@@ -12,10 +12,15 @@ import { isWhereMeant } from './dialog-steps.js';
  * @typedef {import('./agent-terminal.js').AgentTerminal} AgentTerminal
  * @typedef {import('./dialog-steps.js').Steps} Steps
  * @typedef {import('./dialog-steps.js').TerminalDialog} TerminalDialog
+ * @typedef {import('./dialog-steps.js').TerminalOption} TerminalOption
  * @typedef {import('../public/model/dialog.js').DialogAnswer} DialogAnswer
  * @typedef {import('../public/model/dialog.js').DialogReply} DialogReply
- * @typedef {{ asked: TerminalDialog, screen: string, steps: Steps, words: string }} Typing — what an answer comes to: what the
- *   terminal asks, the screen it was read off, the steps of what was pressed, one's own words among them
+ * @typedef {object} Typing — what an answer comes to
+ * @property {TerminalDialog} asked — what the terminal asks
+ * @property {string} screen — it was read off
+ * @property {TerminalOption | undefined} option - pressed: none, if it was a level of effort or a way on
+ * @property {Steps} steps — of what was pressed
+ * @property {string} words — one's own, for their place among the steps
  */
 
 /** A pause between the keys of an answer: a digit opens "Type something" for the words that follow, the dialog redrawn first. */
@@ -72,7 +77,7 @@ export async function answerWhileShown(terminal, { dialog, pressed, words }, giv
   const steps = stepsOf(asked, pressed) ?? [];
   // nothing to press there; or words where none are taken, or none where they are
   if (steps.length === 0 || steps.includes('words') !== (words !== '')) return { ok: false, error: 'no-dialog' };
-  return give({ asked, screen, steps, words });
+  return give({ asked, screen, option: 'option' in pressed ? asked.options[pressed.option] : undefined, steps, words });
 }
 
 /**

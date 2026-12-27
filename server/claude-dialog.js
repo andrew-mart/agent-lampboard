@@ -51,6 +51,10 @@ const beforeName = /^\s*(?:❯\s+)?(?:([^\p{L}\p{N}\s])\s+)?/u;
 const inUse = '✔';
 /** The keys told while the cursor is on a switch. */
 const switchKeys = /space to toggle/i;
+/** A key told under a dialog, with what it does there. */
+const keyTold = /(?:\b(?:enter|esc|tab|space|(?:ctrl|shift)\+\w+)|[↑←]\/[↓→]) to\b/i;
+/** All that is told while the cursor is on a row of a permission with words to change, or on one beside it: elsewhere there is a key for a note. */
+const escAlone = /^esc to cancel$/i;
 /** A screen with nothing to choose — a tool opened in /mcp — has this alone under it. */
 const backOnly = /^\s*Esc to go back\s*$/i;
 /** How far from the terminal's edge a line may end and still have been broken there: a word that did not fit. */
@@ -80,27 +84,29 @@ export function choiceDialog(screen) {
  */
 function numberedDialog(screen) {
   const lines = screen.split('\n');
-  const footer = endOf(lines);
-  const top = footer < 0 ? -1 : topOf(lines, footer);
+  const { end, keys } = endOf(lines);
+  const top = end < 0 ? -1 : topOf(lines, end);
   if (top < 0) return undefined;
-  const body = lines.slice(top + 1, footer);
+  const body = lines.slice(top + 1, end);
   const { said, answers, outOfView, under, isBesidePreviews } = rowsIn(body);
   if (answers.length === 0) return undefined;
   const isOneOfSeveral = said.some((line) => questionTabs.test(line));
   const above = rowsOver(answers);
   const list = wholeList(answers, { above, below: Math.max(0, outOfView - above) });
-  const line = !isBesidePreviews && hasLineForWords(said, answers) ? list.length - 1 : Number.POSITIVE_INFINITY;
+  const hasLine = !isBesidePreviews && hasLineForWords(said, answers);
+  const line = hasLine ? list.length - 1 : Number.POSITIVE_INFINITY;
   const rows = [...list, ...under];
+  const takesDigits = !isBesidePreviews && said[0] !== 'Switch model?' && (hasLine || !escAlone.test(keys));
   const { options, ways } = answers.some((answer) => answer.checked !== undefined)
     ? tickedAnswers(rows, { line, isOneOfSeveral })
-    : pickedAnswers(rows, { line, isOneOfSeveral, takesDigits: !isBesidePreviews && said[0] !== 'Switch model?' });
+    : pickedAnswers(rows, { line, isOneOfSeveral, takesDigits });
   const firstAnswer = top + 1 + body.findIndex((line) => optionLine.test(line));
   return {
     lines: said,
     question: isOneOfSeveral ? said.at(-1) : lines.slice(beginningOf(lines, top), firstAnswer).join('\n'),
     options,
     rows,
-    ways: [...toRowsOutOfView(rows, list.length), ...ways, wayOut(withNext(lines, footer))],
+    ways: [...toRowsOutOfView(rows, list.length), ...ways, wayOut(keys)],
   };
 }
 
@@ -155,8 +161,9 @@ function hasLineForWords(said, answers) {
 
 /**
  * The answers of a question that takes one of them, and the ways to the questions beside it. A digit picks its answer, but not
- * beside previews, nor as it is asked whether to switch the model; that of a line for words opens it, and Enter sends them. A plan's
- * line takes them once it is open: Enter with none there turns the plan down.
+ * beside previews, nor as it is asked whether to switch the model, nor where the cursor may be on words to change, which it would be
+ * typed into; that of a line for one's own words opens it, and Enter sends them. A plan's line takes them once it is open: Enter with
+ * none there turns the plan down.
  * @param {readonly ScreenOption[]} rows
  * @param {{ line: number, isOneOfSeveral: boolean, takesDigits: boolean }} question — line: the place of that for one's own words
  * @returns {OptionsAndWays}
@@ -364,15 +371,21 @@ function wayOut(footer) {
 }
 
 /**
- * Where the dialog ends: its footer, or — the review of the answers has none — its last choice, ending the screen.
+ * Where the dialog ends: at the keys told under it, or — the review of the answers has none — with its last choice, ending the screen.
+ * In a narrow terminal the keys take several lines, set in alike.
  * @param {readonly string[]} lines
- * @returns {number} — the line after the dialog; -1 when the screen ends in no dialog
+ * @returns {{ end: number, keys: string }} — end: the line after the dialog; -1 when the screen ends in no dialog
  */
 function endOf(lines) {
   const footer = lines.findLastIndex((_, at) => footerLine.test(withNext(lines, at)));
-  if (footer >= 0) return footer;
-  const last = lines.findLastIndex((line) => line.trim() !== '');
-  return last >= 0 && optionLine.test(lines[last] ?? '') ? last + 1 : -1;
+  if (footer < 0) {
+    const last = lines.findLastIndex((line) => line.trim() !== '');
+    return { end: last >= 0 && optionLine.test(lines[last] ?? '') ? last + 1 : -1, keys: '' };
+  }
+  const isBroken = (line = '') => line.trim() !== '' && !optionLine.test(line) && indentOf(line) === indentOf(lines[footer] ?? '');
+  let end = footer;
+  for (let at = footer - 1; isBroken(lines[at]); at--) if (keyTold.test(lines[at] ?? '')) end = at;
+  return { end, keys: lines.slice(end, footer + 2).map((line) => line.trim()).join(' ').trim() };
 }
 
 /**

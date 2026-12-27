@@ -248,9 +248,10 @@ function beginning(message) {
  *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in
  * @param {string} [start.stopped] - the prompt it puts back into its box when it is stopped
  * @param {string} [start.message] - the one waiting to be rewound to
+ * @param {number} [start.action] - where the cursor is among the actions of the confirmation; the second takes what is typed
  * @param {Trouble} [start.trouble]
  */
-export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', stopped, message = 'Add a price filter', trouble } = {}) {
+export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', stopped, message = 'Add a price filter', action = 0, trouble } = {}) {
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
   let box = draft;
@@ -261,6 +262,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   let view = shows;
   /** Where the cursor is in a list: the models, or the messages from "(current)" up. */
   let cursor = 0;
+  let chosen = action;
   let aside = '';
   let escaped = false;
   /** Its box under a question, a text having come in as a paste: it has the keys till it is empty. */
@@ -275,7 +277,17 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
     panel: () => ['● Working on it', '▔'.repeat(20), `    /btw ${aside}`, '      It is in src/config.ts.', '    ↑/↓ to scroll · c to copy · f to fork · Esc to close'],
     messages: () => ['▔'.repeat(40), '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', `  ${cursor === 1 ? '❯' : ' '} ${message.split('\n')[0]}`, '', `  ${cursor === 0 ? '❯' : ' '} (current)`, '', '  Enter to continue · Esc to cancel'],
-    confirmation: () => ['▔'.repeat(40), '  Rewind', '', '  Restore to the point before you sent this message:', '', ...beginning(message).map((row) => `  │ ${row}`), '  │ (3m ago)', '', '  ❯ 1. Restore conversation', '    2. Summarize from here', '    3. Never mind'],
+    confirmation: () => [
+      '▔'.repeat(40),
+      '  Rewind',
+      '',
+      '  Restore to the point before you sent this message:',
+      '',
+      ...beginning(message).map((row) => `  │ ${row}`),
+      '  │ (3m ago)',
+      '',
+      ...['Restore conversation', `Summarize from here${chosen === 1 ? ': add context (optional)' : ''}`, 'Never mind'].map((one, at) => `  ${at === chosen ? '❯' : ' '} ${at + 1}. ${one}`),
+    ],
   };
   const presses = {
     /** @param {string} key */
@@ -327,7 +339,9 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
     },
     /** @param {string} key */
     confirmation(key) {
-      if (key === '1') [box, pasted, view] = [message, message.length > typedAtMost, 'box'];
+      if ((key === '1' && chosen !== 1) || (key === 'enter' && chosen === 0)) [box, pasted, view] = [message, message.length > typedAtMost, 'box'];
+      if (key === 'up') chosen -= 1;
+      if (key === 'down') chosen += 1;
       if (key === 'esc') view = 'messages';
     },
   };

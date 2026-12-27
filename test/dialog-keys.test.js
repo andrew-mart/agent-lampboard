@@ -122,6 +122,25 @@ const edge = '▔'.repeat(60);
  */
 const colourOnLine = (header, line, keys) => [rule, `  ${header}`, '', '  Which colour do you prefer?', '    1. Red', '       Warm', '    2. Green', `  ❯ 3. ${line}`, '', ...keys];
 
+/**
+ * Claude Code's question whether to run a command, as 2.1.358 draws it with the cursor on a row that has words to change.
+ * @param {{ rows: readonly string[], cursor: number }} answers
+ */
+const permission = ({ rows, cursor }) => [
+  rule,
+  ' Bash command',
+  ' Run the tests',
+  '',
+  '╌'.repeat(60),
+  ' npm test -- --watch=false',
+  '╌'.repeat(60),
+  '',
+  ' Do you want to proceed?',
+  ...rows.map((row, at) => ` ${at === cursor ? '❯' : ' '} ${row}`),
+  '',
+  ' esc to cancel',
+];
+
 /** Claude Code's plan, and what to do with it, as 2.1.358 draws them. @param {{ cursor: string }} at — the row it is on */
 const plan = ({ cursor }) => [
   edge,
@@ -365,6 +384,30 @@ const questions = [
       ' Esc to cancel · Tab to amend',
     ],
     keys: { Yes: '1', 'Yes, and don’t ask again': '2', No: '3', 'Cancel (Esc)': 'esc' },
+  },
+  // on a row with words of its own to change, digits are typed into them: what is not to be asked about again, a note to the answer
+  {
+    what: 'Claude Code: whether to run a command, the cursor on what not to ask about again',
+    agent: 'claude',
+    screen: permission({ rows: ['1. Yes', '2. Yes, and don’t ask again for: npm test *', '3. Yes, and switch to auto mode', '4. No'], cursor: 1 }),
+    keys: {
+      Yes: 'up enter',
+      'Yes, and don’t ask again for: npm test *': 'enter',
+      'Yes, and switch to auto mode': 'down enter',
+      No: 'down down enter',
+      'Cancel (Esc)': 'esc',
+    },
+  },
+  {
+    what: 'Claude Code: whether to run a command, a note to the answer open',
+    agent: 'claude',
+    screen: permission({ rows: ['1. Yes, and tell Claude what to do next', '2. Yes, and don’t ask again for: npm test *', '3. No'], cursor: 0 }),
+    keys: {
+      'Yes, and tell Claude what to do next': 'enter',
+      'Yes, and don’t ask again for: npm test *': 'down enter',
+      No: 'down down enter',
+      'Cancel (Esc)': 'esc',
+    },
   },
   {
     what: 'Claude Code: one of several questions',
@@ -988,6 +1031,32 @@ const questions = [
       '  enter to confirm · esc to go back',
     ],
     keys: { 'Restore conversation': '1', 'Summarize from here': '2', 'Never mind': '3', 'Back (Esc)': 'esc' },
+  },
+  // under the cursor a summary takes words of one's own, and digits are some
+  {
+    what: 'Claude Code: a message of /rewind, the cursor on a summary',
+    agent: 'claude',
+    screen: (sent) => {
+      const cursor = 1 + moved(sent, 'down', 'up');
+      const actions = ['Restore conversation', 'Summarize from here', 'Summarize up to here', 'Never mind'];
+      const about = ['The conversation goes back to before this message.', 'Messages after this point will be summarized.', 'Earlier messages will be summarized.', ''];
+      return [
+        edge,
+        '  Rewind',
+        '',
+        '  Restore to the point before you sent this message:',
+        '',
+        '  │ Run the tests',
+        '  │ (3m ago)',
+        '',
+        `  ${about[cursor]}`,
+        '',
+        ...actions.map((action, at) => `  ${at === cursor ? '❯' : ' '} ${at + 1}. ${action}${at === cursor && action.startsWith('Summarize') ? ': add context (optional)' : ''}`),
+        '',
+        '  enter to confirm · esc to go back',
+      ];
+    },
+    keys: { 'Restore conversation': 'up enter', 'Summarize from here': 'enter', 'Summarize up to here': 'down enter', 'Never mind': 'down down enter', 'Back (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: /rewind with nothing to rewind to',

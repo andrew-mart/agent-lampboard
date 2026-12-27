@@ -197,8 +197,8 @@ async function takeBackQueue(terminal, sent) {
  */
 function answerClaude(terminal, answer, menu) {
   return answerWhileShown(terminal, answer, async (typing) => {
-    const { screen, steps } = typing;
-    const putBackBy = messagePutBackBy(screen, steps);
+    const { screen, option } = typing;
+    const putBackBy = messagePutBackBy(screen, option?.number);
     if (putBackBy === undefined) return typeAnswer(terminal, typing);
     // the message is looked up before the key goes: a fork that is rewound gets a transcript of its own without it
     const message = confirmedMessage(screen, await menu(), Date.now());
