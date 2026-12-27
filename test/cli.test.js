@@ -164,10 +164,10 @@ test('parseCommand_Should_ReadCommandThatStartsClaudeCode', () => {
 });
 
 test('parseCommand_Should_KeepSeparateGptLauncher_AndRejectMultilineCommands', () => {
-  const given = parseCommand(['--claude-gpt-command', 'claude-via-gpt', '--chatgpt-usage-file', 'C:/agent/quota.json']);
+  const given = parseCommand(['--claude-gpt-command', 'claude-via-gpt', '--chatgpt-usage-file', '/agent/quota.json']);
   const multiline = parseCommand(['--claude-gpt-command', 'claude\nother']);
 
-  assert.deepEqual([given.ok && given.command.claudeGptCommand, given.ok && given.command.chatgptUsageFile, multiline.ok], ['claude-via-gpt', 'C:/agent/quota.json', false]);
+  assert.deepEqual([given.ok && given.command.claudeGptCommand, given.ok && given.command.chatgptUsageFile, multiline.ok], ['claude-via-gpt', '/agent/quota.json', false]);
 });
 
 // A session restarted from the page starts again with the variables given, each NAME=VALUE: a name a shell takes, a
@@ -226,6 +226,22 @@ test('parseCommand_Should_ReadFoldersToBrowse_AndRejectOneNotWhole', () => {
   );
 });
 
+test('parseCommand_Should_ReadFileOfChatGptUsage_AndRejectOneNotWhole', () => {
+  /** @param {string} path */
+  const file = (path) => {
+    const parsed = parseCommand(['--chatgpt-usage-file', path]);
+    return parsed.ok ? parsed.command.chatgptUsageFile : parsed.error;
+  };
+  const absolute = join(tempDir('cli-'), 'quota.json');
+
+  assert.deepEqual([file(absolute), file(' ~/quota.json ')], [absolute, '~/quota.json']);
+  assert.deepEqual(['quota.json', '../quota.json', ' '].map((path) => file(path)), [
+    'Invalid --chatgpt-usage-file value "quota.json": expected the whole path of a file, such as ~/quota.json.',
+    'Invalid --chatgpt-usage-file value "../quota.json": expected the whole path of a file, such as ~/quota.json.',
+    'Invalid --chatgpt-usage-file value "": expected the whole path of a file, such as ~/quota.json.',
+  ]);
+});
+
 test('parseCommand_Should_ReadFileOfOtherComputers_AndRejectOneNotWhole', () => {
   /** @param {readonly string[]} argv */
   const file = (argv) => {
@@ -244,7 +260,7 @@ test('The viewer in the background is given every option that the command was', 
   const options = [
     ...['--palette', 'moss', '--no-herdr', '--start-menu', '--public-url', 'https://garden.example.com', '--public-url=https://shed.example.com:8443/'],
     ...['--claude-command', 'my-claude', '--claude-gpt-command', 'my-claude-gpt', '--codex-command', 'codex --yolo', '--agy-command=agy --model "Gemini 4"'],
-    ...['--restart-env', 'GARDEN=beans', '--restart-env=SHED=', '--chatgpt-usage-file=-quota.json', '--vscode', 'code', '--csharp-server', 'roslyn-language-server'],
+    ...['--restart-env', 'GARDEN=beans', '--restart-env=SHED=', '--chatgpt-usage-file', '~/quota.json', '--vscode=-code', '--csharp-server', 'roslyn-language-server'],
     ...['--editor-command', '"C:/Some Editor/editor.exe" {path} {line}', '--browse', '/srv/garden', '--browse', '~/a shed', '--computers', '~/computers.json'],
   ];
 
@@ -336,7 +352,7 @@ test('The viewer started by its command finds what each agent keeps, where that 
   await put('.agent-lampboard/agy-models.txt', 'gemini-4\tGemini 4\n');
   await put('quota.json', { at: 1, status: 200, limits: { five_hour: { used_percentage: 28, resets_at: 4_070_908_800 } } });
 
-  const origin = await startedFor(t, home, ['--no-herdr', '--agy-command', 'no-such-program', '--chatgpt-usage-file', join(home, 'quota.json')]);
+  const origin = await startedFor(t, home, ['--no-herdr', '--agy-command', 'no-such-program', '--chatgpt-usage-file', '~/quota.json']);
   /** @param {string} address */
   const ask = async (address) => (await fetch(origin + address)).json();
 
