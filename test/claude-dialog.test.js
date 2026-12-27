@@ -167,12 +167,20 @@ test('choiceDialog_Should_ReadQuestionsInTabs_And_TheRowUnderAnswersThatGoesOn',
   const dialogs = [
     several('Ask  Sizes ✔   Finish   Submit', ['  ❯ 1. [✔] Small', '           Fits a pocket', '    2. [ ] Type something else'], '       Next'),
     several('Ask · Sizes', ['    1. [✔] Small', '           Fits a pocket', '    2. [ ] Type something else'], '  ❯    Submit'),
+    // in a low terminal
+    several('Ask · Sizes', ['    1. [✔] Small', '           2. in the list', '    ↓ 1 more'], '  ❯    Submit'),
   ];
 
   assert.deepEqual(dialogs, [
     { lines: ['Ask  Sizes ✔   Finish   Submit', 'Which sizes?'], options: [small, own], ways: ['← Previous', 'Next →', 'Cancel (Esc)'] },
     { lines: ['Ask · Sizes', 'Which sizes?'], options: [{ ...small, current: false }, own], ways: ['Submit', 'Cancel (Esc)'] },
+    { lines: ['Ask · Sizes', 'Which sizes?'], options: [{ ...small, detail: '2. in the list', current: false }], ways: ['↓ 1 more', 'Submit', 'Cancel (Esc)'] },
   ]);
+});
+
+// Where no cursor shows nobody knows what a digit would come to: it may be typed into one's own words
+test('Numbered answers with the cursor on none are not told of', () => {
+  assert.equal(choiceDialog([rule, '  Ask · Beds', '', '  Which bed?', '    1. Sunny', '    2. Type something else', '', '  ↑/↓ to navigate · esc to cancel'].join('\n')), undefined);
 });
 
 // What is asked may begin with a number as its answers do, and so may what is told of one: neither stands in the column of theirs

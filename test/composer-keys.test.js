@@ -381,6 +381,22 @@ for (const agent of goneAlong) {
   });
 }
 
+// Of Claude Code's the cursor may be in words that a digit would go into: the arrows go off it first, and Enter picks. The next command,
+// or the next plan, has its cursor where they were going
+test('Claude Code: the rest of an answer is not given to what is asked since', async () => {
+  const rows = (/** @type {readonly string[]} */ answers, /** @type {number} */ cursor) => answers.map((answer, at) => `   ${at === cursor ? '❯' : ' '} ${at + 1}. ${answer}`);
+  const command = (/** @type {string} */ line, /** @type {number} */ cursor) => ['────────', ' Bash command', ` ${line}`, '', ' Do you want to proceed?', ...rows(['Yes', 'Yes, and don’t ask again for: npm test *'], cursor), '', ' esc to cancel'];
+  const plan = (/** @type {string} */ line, /** @type {number} */ cursor) => ['▔▔▔▔▔▔▔▔', '   Ready to code?', `   ${line}`, '  ────────', '   Would you like to proceed?', '', ...rows(['Yes, manually approve edits', 'Water the beans first'], cursor), '        shift+tab to approve with this feedback', '', '   esc to cancel'];
+  const asked = [[command('npm test', 1), command('rm -rf garden', 0)], [plan('Water the beds', 1), plan('Dig up the beds', 0)]];
+  const outcomes = await Promise.all(asked.map(async ([first = [], next = []]) => {
+    const terminal = simulatedClaude({ shows: 'question' });
+    const composer = claudeIs('busy')(showing(terminal, ({ sent }) => (sent === 0 ? first : next)));
+    return [await answering('Yes')(composer), terminal.sent];
+  }));
+
+  assert.deepEqual(outcomes, asked.map(() => [{ ok: false, error: 'no-dialog' }, ['up']]));
+});
+
 // Over a question its agent goes on: a mark goes on and off, the seconds are counted. That is no part of what is asked
 test('An answer is taken though the conversation over its question goes on', async () => {
   const rows = (/** @type {string} */ mark, /** @type {number} */ sent) => ['1. Yes', '2. No'].map((row, at) => `${at === Math.min(sent, 1) ? mark : ' '} ${row}`);

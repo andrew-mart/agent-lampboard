@@ -98,7 +98,7 @@ function numberedDialog(screen) {
     ? tickedAnswers(rows, { line, isOneOfSeveral })
     : pickedAnswers(rows, { line, isOneOfSeveral, takesDigits });
   // of what to do with a plan a very low terminal shows the row under the cursor alone, with no word of the others
-  const goesOn = !hasLine && rows.at(-1)?.current === true && options.length === 1;
+  const goesOn = !hasLine && options.length === 1;
   return {
     lines: said,
     question: isOneOfSeveral ? said.at(-1) : [...lines.slice(beginningOf(lines, top), top + 1), ...over].join('\n'),
@@ -160,12 +160,13 @@ function rowsIn(body) {
 /**
  * Which numbered lines are answers: those with their number in the column of the one under the cursor or, the cursor being on a row without
  * a number, of one with a box. What is asked may begin with a number, too, but is set in less, and what is told of an answer further.
+ * With no cursor in view none is one: nobody knows what a key would come to.
  * @param {readonly string[]} body
  * @returns {(line: string) => boolean}
  */
 function answersAmong(body) {
   const numbered = body.filter((line) => optionLine.test(line));
-  const known = numbered.findLast((line) => optionLine.exec(line)?.[1] !== undefined) ?? numbered.findLast(hasBox) ?? numbered.at(-1);
+  const known = numbered.findLast((line) => optionLine.exec(line)?.[1] !== undefined) ?? numbered.findLast(hasBox);
   const columnOf = (/** @type {string} */ line) => line.search(/\d/);
   return (line) => known !== undefined && optionLine.test(line) && columnOf(line) === columnOf(known);
 }
