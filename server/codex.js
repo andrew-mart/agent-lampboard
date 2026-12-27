@@ -4,7 +4,7 @@
 // Claude Code's, and nothing past this file knows Codex's own format. A record of Codex becomes none, or one record:
 // prompts and answers, reasoning summaries as thinking, its exec scripts as the commands they run, other calls by name,
 // their outputs as results, a turn's end with its duration, a turn stopped; the memory an answer cites at its end left
-// out. Codex's instructions and context come as
+// out; two of a command the user ran in the shell: it, and what it printed. Codex's instructions and context come as
 // a user's message: kept, marked as not the user's. What a record of the session or the turn says — the folder, the
 // branch, the model — goes onto the records after it.
 import { interpretEntry } from '../public/model/entry.js';
@@ -26,6 +26,8 @@ const contextMarks = ['# AGENTS.md instructions', '<environment_context>', '<use
 /** Codex tells its usage over two windows. Their length is in minutes. */
 const fiveHourMinutes = 300;
 const weekMinutes = 10080;
+/** A command typed in Codex's box with a ! ahead, as Codex writes it down once it ran: how it ended, and what it printed. */
+const ranByUser = /^<user_shell_command>\s*<command>\n([\s\S]*?)\n<\/command>\s*<result>\s*Exit code: (-?\d+)\n[\s\S]*?\bOutput:\n([\s\S]*)<\/result>\s*<\/user_shell_command>$/;
 /** What Codex ends an answer drawn from its memory with, for programs to read: the memory it cited. */
 const memoryCitations = /\s*<oai-mem-citation>(?:(?!<oai-mem-citation>)[\s\S])*<\/oai-mem-citation>\s*$/;
 
@@ -176,7 +178,7 @@ function windowOf(json) {
 }
 
 /**
- * What a record of Codex is as Claude Code's records: none, or one.
+ * What a record of Codex is as Claude Code's records: none, one, or two.
  * @param {Record<string, unknown>} raw
  * @param {Record<string, unknown>} payload
  * @param {string | undefined} model — the turn's
@@ -265,6 +267,8 @@ function messageOf(payload, uuid, model) {
   if (payload.role === 'user') {
     const said = questionReply(partsOf(payload.content, 'input_text').join('\n'));
     if (said === '') return [];
+    const [, command, code, output = ''] = ranByUser.exec(said.trim()) ?? [];
+    if (command !== undefined) return ranInShell(uuid, command, { output: output.trim(), failed: code !== '0' });
     const handoff = said.startsWith('<realtime_delegation>') && said.includes('<transcript_delta>') && said.trimEnd().endsWith('</realtime_delegation>');
     const context = handoff || contextMarks.some((mark) => said.startsWith(mark));
     return [{ type: 'user', uuid, ...(context ? { isMeta: /** @type {const} */ (true) } : {}), message: { role: 'user', content: said } }];
@@ -274,6 +278,21 @@ function messageOf(payload, uuid, model) {
     return said === '' ? [] : [{ type: 'assistant', uuid, message: { ...idOf(payload), role: 'assistant', ...modelOf(model), content: [{ type: 'text', text: said }] } }];
   }
   return [];
+}
+
+/**
+ * A command the user ran in the shell, and what it printed, as Claude Code writes the two down.
+ * @param {string} uuid
+ * @param {string} command
+ * @param {{ output: string, failed: boolean }} result
+ * @returns {Made[]}
+ */
+function ranInShell(uuid, command, { output, failed }) {
+  const stream = failed ? 'bash-stderr' : 'bash-stdout';
+  /** @type {Made} */
+  const ran = { type: 'user', uuid, message: { role: 'user', content: `<bash-input>${command}</bash-input>` } };
+  if (output === '') return [ran];
+  return [ran, { type: 'user', uuid: `${uuid}-printed`, message: { role: 'user', content: `<${stream}>${output}</${stream}>` } }];
 }
 
 /**

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { interpretEntry } from '../public/model/entry.js';
 import { codexPromptsIn, codexUsageIn, createCodexReading } from '../server/codex.js';
 
 const at = (/** @type {number} */ second) => `2026-10-13T17:01:${String(second).padStart(2, '0')}.000Z`;
@@ -78,6 +79,28 @@ test('codexReading_Should_MarkTurnEndWithItsDuration_And_TurnStopped', () => {
       { type: 'user', subtype: undefined, durationMs: undefined, message: { role: 'user', content: '[Request interrupted by user]' } },
     ],
   );
+});
+
+// What is typed in Codex's box with a ! ahead runs in the shell, and is no prompt: the feed shows the command, and what it printed,
+// as Claude Code's
+test('codexReading_Should_TellCommandTypedForTheShell_AndWhatItPrinted', () => {
+  const ran = (/** @type {number} */ ordinal, /** @type {string} */ command, /** @type {number} */ code, /** @type {string} */ output) =>
+    message(ordinal, 'user', `<user_shell_command>\n<command>\n${command}\n</command>\n<result>\nExit code: ${code}\nDuration: 0.0205 seconds\nOutput:\n${output}\n</result>\n</user_shell_command>`);
+  const records = read([meta, ran(2, 'echo one\necho two', 0, 'one\ntwo\n'), ran(3, 'ls nowhere', 2, "ls: cannot access 'nowhere'\n"), ran(4, 'true', 0, '')]);
+  /** @param {import('../public/model/entry.js').DisplayEvent} event */
+  const shown = (event) => {
+    if (event.kind === 'command') return event.text;
+    return event.kind === 'command-output' ? { printed: event.text, isError: event.isError } : event.kind;
+  };
+
+  assert.deepEqual(records.flatMap((record) => interpretEntry(record)).map(shown), [
+    '! echo one\necho two',
+    { printed: 'one\ntwo', isError: false },
+    '! ls nowhere',
+    { printed: "ls: cannot access 'nowhere'", isError: true },
+    '! true',
+  ]);
+  assert.equal(new Set(records.map(({ uuid }) => uuid)).size, records.length);
 });
 
 // A record read alone — a command's whole output, asked for when its row opens — is the same record as read in turn
