@@ -493,7 +493,8 @@ test('choiceDialog_Should_ReadRewindMenusMessages', () => {
   });
 });
 
-// In a low terminal no blank line may set the messages apart. What stands under one is told from the next message by its words
+// Set apart by blank lines a message has all under it for its own. In a low terminal nothing may set them apart: what stands under one is
+// told from the next message by its words
 test('What rewinding does to the code stands under its message, in a low terminal too', () => {
   const menu = (/** @type {readonly string[]} */ list) => read(['▔'.repeat(60), '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', ...list, '', '  ↑/↓ to navigate · enter to continue · esc to cancel'].join('\n'));
 
@@ -502,11 +503,13 @@ test('What rewinding does to the code stands under its message, in a low termina
       menu(['    ↑ 3 more', '  ❯ Water the beans', '    No code changes', '    ↓ 2 more']),
       menu(['  ❯ Water the beans', '    beds.md +1']),
       menu(['  ❯ Water the beans', '    Water the peas', '    ↓ 2 more']),
+      menu(['  ❯ Water the beans', "    beds.md won't be changed: no backup from then", '', '    (current)']),
     ].map((menu) => [menu?.options.map(({ label, detail }) => [label, detail]), menu?.ways]),
     [
       [[['Water the beans', 'No code changes']], ['↑ 3 more', '↓ 2 more', 'Cancel (Esc)']],
       [[['Water the beans', 'beds.md +1']], ['Cancel (Esc)']],
       [[['Water the beans', undefined], ['Water the peas', undefined]], ['↓ 2 more', 'Cancel (Esc)']],
+      [[['Water the beans', "beds.md won't be changed: no backup from then"], ['(current)', undefined]], ['Cancel (Esc)']],
     ],
   );
 });
