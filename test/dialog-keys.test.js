@@ -167,9 +167,10 @@ const narrowPermission = (start) => (sent) => {
 
 /**
  * Claude Code's plan, and what to do with it, as 2.1.358 draws them.
- * @param {{ cursor: string, keys?: string }} at — cursor: the row it is on; keys: told under it
+ * @param {{ cursor: string, last?: readonly string[], keys?: string }} at — cursor: the row it is on; last: the line for what to change,
+ *   while the cursor is on another; keys: told under it
  */
-const plan = ({ cursor, keys = 'ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel' }) => [
+const plan = ({ cursor, last = ['3. Tell Claude what to change', '   shift+tab to approve with this feedback'], keys = 'ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel' }) => [
   edge,
   '   Ready to code?',
   "   Here is Claude's plan:",
@@ -185,8 +186,7 @@ const plan = ({ cursor, keys = 'ctrl+g to edit in VS Code · ~/.claude/plans/wat
   '   Would you like to proceed?',
   '',
   ...['1. Yes, and use auto mode', '2. Yes, manually approve edits'].map((row) => `   ${row === cursor ? '❯' : ' '} ${row}`),
-  `   ${cursor.startsWith('3.') ? `❯ ${cursor}` : '  3. Tell Claude what to change'}`,
-  '        shift+tab to approve with this feedback',
+  ...(cursor.startsWith('3.') ? [`   ❯ ${cursor}`, '        shift+tab to approve with this feedback'] : last.map((line) => `     ${line}`)),
   '',
   `   ${keys}`,
 ];
@@ -652,6 +652,19 @@ const questions = [
     agent: 'claude',
     screen: plan({ cursor: '3. Tell Claude what to change' }),
     keys: { 'Yes, and use auto mode': 'up up enter', 'Yes, manually approve edits': 'up enter', Answer: '"Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  // in a narrow terminal what stands there is cut
+  {
+    what: 'Claude Code: a plan to approve in a narrow terminal, the cursor on the line for what to change',
+    agent: 'claude',
+    screen: plan({ cursor: '3. Tell Claude what to cha…' }),
+    keys: { 'Yes, and use auto mode': 'up up enter', 'Yes, manually approve edits': 'up enter', Answer: '"Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a plan to approve in a narrow terminal, with no key for what is typed',
+    agent: 'claude',
+    screen: plan({ cursor: '1. Yes, and use auto mode', last: ['3. Tell Claude what to', '   change'] }),
+    keys: { 'Yes, and use auto mode': '1', 'Yes, manually approve edits': '2', 'Tell Claude what to': '3', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: a plan to approve, what to change typed',

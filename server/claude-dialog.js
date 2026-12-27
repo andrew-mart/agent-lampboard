@@ -38,7 +38,7 @@ const questionHead = /^(?:Ask|←|[☐☒✔])\s/;
 const questionTabs = /^(?:←|Ask\s{2,}\S)/;
 /** What stands on a question's line for one's own words with none on it yet; and on a plan's, for what to change in it. */
 const emptyLine = /^Type something/;
-const emptyPlanLine = /^Tell Claude what to change/;
+const onPlanLine = 'Tell Claude what to change';
 /** The key told under a plan's line: what is typed there turns the plan down, or goes along with it. */
 const feedbackKey = /shift\+tab to approve with this feedback/i;
 /** A list with no digits — /mcp's, /cd's yes or no — goes along with the arrows; its footer tells them, or Enter alone. */
@@ -175,7 +175,16 @@ function answersAmong(body) {
  */
 function hasLineForWords(said, answers) {
   const { label = '', detail = '' } = answers.at(-1) ?? {};
-  return questionHead.test(said[0] ?? '') || emptyLine.test(label) || feedbackKey.test(detail);
+  return questionHead.test(said[0] ?? '') || emptyLine.test(label) || isEmptyPlanLine({ label, detail }) || feedbackKey.test(detail);
+}
+
+/**
+ * Whether an answer is a plan's line for what to change, with nothing typed there. In a narrow terminal it goes on in the line under it or,
+ * under the cursor, is cut.
+ * @param {Pick<ScreenOption, 'label' | 'detail'>} answer
+ */
+function isEmptyPlanLine({ label, detail = '' }) {
+  return `${label} ${detail}`.startsWith(onPlanLine) || (label.endsWith('…') && onPlanLine.startsWith(label.slice(0, -1)));
 }
 
 /**
@@ -190,7 +199,7 @@ function hasLineForWords(said, answers) {
 function pickedAnswers(rows, { line, isOneOfSeveral, takesDigits }) {
   const isOnLine = rows.findIndex((row) => row.current) >= line;
   /** @param {ScreenOption} row @param {number} at */
-  const takesWords = ({ label, current }, at) => at === line && (emptyLine.test(label) || (current && emptyPlanLine.test(label)));
+  const takesWords = (row, at) => at === line && (emptyLine.test(row.label) || (row.current && isEmptyPlanLine(row)));
   const given = takesDigits && !isOnLine ? byDigits(rows, takesWords) : byArrows(rows, { pick: (row, at) => (takesWords(row, at) ? ['words', 'enter'] : ['enter']) });
   const options = given.filter((row) => row.number !== undefined);
   if (!isOneOfSeveral) return { options, ways: [] };
