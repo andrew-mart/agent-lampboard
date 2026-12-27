@@ -3,7 +3,7 @@
 // workspace with its agent's lamp. What is open there is named, closed, hidden and moved from its row.
 import { withoutOutside } from '../model/folder-filter.js';
 import { everyGroup, withGroupHidden } from '../model/group-filter.js';
-import { onOneLine, placeOf, searchLayout, sessionsByActivity, tabTarget, workspaceName, workspacesShown } from '../model/herdr.js';
+import { onOneLine, paneTarget, placeOf, searchLayout, sessionsByActivity, tabTarget, workspaceName, workspacesShown } from '../model/herdr.js';
 import { groupLamp, paneLamp } from '../model/lamps.js';
 import { workspaceTab } from '../model/recent-tabs.js';
 import { labelWithIcon } from '../model/tab-icon.js';
@@ -391,7 +391,7 @@ export function createHerdrSidebar(element, { carryOut, address, folders, toggle
 
   /** @param {Parameters<typeof paneFacts>[0]} found @param {SidebarNow} now */
   const sessionRow = ({ workspace, tab, pane }, { seen }) => {
-    const row = link(pane.session === undefined ? `#/pane/${pane.id}` : `#/${pane.session}`, 'herdr-tab', paneRowParts(paneFacts({ workspace, tab, pane }, seen)));
+    const row = link(paneTarget(pane), 'herdr-tab', paneRowParts(paneFacts({ workspace, tab, pane }, seen)));
     row.dataset.tab = tab.id;
     tintByWorkspace(row, workspace.label);
     // a lamp out may be one turned off, its agent at work: only an agent at rest is hidden

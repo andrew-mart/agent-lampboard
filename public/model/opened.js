@@ -2,7 +2,7 @@
 // What is known of a session or a terminal the page opens. Either the list of the sessions or herdr may be the first to tell:
 // a session that Codex or Antigravity CLI has just begun is not listed before its first message, and one that has ended runs
 // in no pane.
-import { agentOfSession, placeOf, runningSessionFolder } from './herdr.js';
+import { agentOfSession, placeOf, terminalFolder } from './herdr.js';
 import { tabName } from './tab-name.js';
 
 /**
@@ -50,8 +50,8 @@ export function whereItRuns(opened, layout) {
  * @returns {string | undefined} — none while nobody has told
  */
 export function folderOf(opened, { sessions, layout }) {
-  if (opened.kind === 'pane') return placeOf(layout, opened)?.tab.folder;
-  return sessions.find(({ id }) => id === opened.id)?.cwd ?? runningSessionFolder(layout, opened.id);
+  const listed = opened.kind === 'session' ? sessions.find(({ id }) => id === opened.id)?.cwd : undefined;
+  return listed ?? terminalFolder(layout, opened);
 }
 
 /**

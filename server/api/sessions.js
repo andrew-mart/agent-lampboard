@@ -1,7 +1,7 @@
 // @ts-check
 // The sessions there are, and what stands beside one: what git says of the folder it works in, the "/" commands that its agent
 // has for it, the agents' models to choose from and how much of their accounts is used.
-import { placeOf } from '../../public/model/herdr.js';
+import { terminalFolder } from '../../public/model/herdr.js';
 import { isPaneId, isSessionId } from '../../public/model/ids.js';
 import { holderOf } from '../agents.js';
 import { branchChanges, branchFileDiff } from '../branch-changes.js';
@@ -99,7 +99,7 @@ export function sessionAddresses({ sessions, agents, herdrView }) {
       const pane = url.searchParams.get('pane');
       if (pane !== null) {
         if (!isPaneId(pane)) return refuse(response, 400, 'Bad pane id');
-        return answer(asked, placeOf(await herdrView.layout(), { kind: 'pane', id: pane })?.tab.folder);
+        return answer(asked, terminalFolder(await herdrView.layout(), { kind: 'pane', id: pane }));
       }
       const session = url.searchParams.get('session');
       if (!isSessionId(session)) return refuse(response, 400, 'Bad session id');

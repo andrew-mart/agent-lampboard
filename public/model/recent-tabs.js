@@ -80,9 +80,8 @@ export function switcherEntries(recent, layout) {
   const listed = new Set();
   return recent.flatMap((place, at) => {
     const found = placeOf(layout, place);
-    const pane = found?.tab.panes.find((one) => (place.kind === 'session' ? one.session === place.id : one.id === place.id));
-    if (found === undefined || pane === undefined || listed.has(found.tab.id) || (isLeftOut(found.workspace, found.tab) && at > 0)) return [];
+    if (found === undefined || listed.has(found.tab.id) || (isLeftOut(found.workspace, found.tab) && at > 0)) return [];
     listed.add(found.tab.id);
-    return [{ place, workspace: found.workspace, tab: found.tab, pane }];
+    return [{ place, ...found }];
   });
 }

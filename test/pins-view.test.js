@@ -218,6 +218,23 @@ test('A press elsewhere keeps the name typed for a pin', () => {
   assert.deepEqual({ asked, naming: view.element.querySelector('input.pin-name-field') }, { asked: [['rename', spec.path, 'Spec v2']], naming: null });
 });
 
+// Pressed, the two would take the focus from the field, and what loses the focus is kept
+test('The name typed for a pin is left by ✕ and kept by ✓', () => {
+  const { view, asked, element } = pinsShown();
+  view.show({ folder: [spec], session: [] });
+  /** @param {string} name @param {string} button @returns {Element | null} — the field, if it is there still */
+  const typedThenPressed = (name, button) => {
+    element('.pin-rename').click();
+    Object.assign(element('input.pin-name-field'), { value: name });
+    page.press(element(button));
+    return view.element.querySelector('input.pin-name-field');
+  };
+
+  const fields = [typedThenPressed('Leave it', '.note-leave-edit'), typedThenPressed('Spec v2', '.note-keep-edit')];
+
+  assert.deepEqual({ asked, fields }, { asked: [['rename', spec.path, 'Spec v2']], fields: [null, null] });
+});
+
 // The list is drawn anew as the name's field closes, and the pencil pressed for it is gone
 test('The focus goes back to the pencil of the pin whose name was asked for, by Escape and by Enter', () => {
   const { view, element } = pinsShown();

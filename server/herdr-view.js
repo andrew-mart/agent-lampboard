@@ -10,6 +10,7 @@ import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { onOneLine } from '../public/model/herdr.js';
 import { isSessionId } from '../public/model/ids.js';
+import { paneAddress, sessionAddress } from '../public/model/page-address.js';
 import { folderKey } from './folders.js';
 import { movedTo, openedWith, succeeded } from './herdr.js';
 import { paneShell } from './pane-shell.js';
@@ -433,7 +434,7 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
         await herdr(['tab', 'rename', tab, name]);
         await iconUsed(undefined, name);
       }
-      return (await startIn(pane, session)) ? { ok: true, target: `#/pane/${pane}` } : { ok: false, error: 'failed' };
+      return (await startIn(pane, session)) ? { ok: true, target: paneAddress(pane) } : { ok: false, error: 'failed' };
     },
     /**
      * A copy of a tab: a new tab right after it, in its workspace and folder, named "<its name>::<the first number not taken>" — a copy
@@ -460,7 +461,7 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
         const names = view.snapshot.tabs.filter((known) => known.workspaceId === source.workspaceId).map((known) => known.label);
         await herdr(['tab', 'rename', created, copyName(tab.label, names)]);
       }
-      return (await startIn(pane, fork)) ? { ok: true, target: `#/pane/${pane}` } : { ok: false, error: 'failed' };
+      return (await startIn(pane, fork)) ? { ok: true, target: paneAddress(pane) } : { ok: false, error: 'failed' };
     },
     /**
      * A tab with nothing running in it — its shell at its prompt, as herdr brings tabs back after a restart of the
@@ -507,7 +508,7 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       if (session === undefined) return { ok: false, error: 'failed' };
       if (!isFolder && !(await mkdir(cwd, { recursive: true }).then(() => true, () => false))) return { ok: false, error: 'not-created' };
       const made = await opened('workspace', 'create', '--label', name, '--cwd', cwd);
-      return made !== undefined && (await startIn(made.pane, session)) ? { ok: true, target: `#/pane/${made.pane}` } : { ok: false, error: 'failed' };
+      return made !== undefined && (await startIn(made.pane, session)) ? { ok: true, target: paneAddress(made.pane) } : { ok: false, error: 'failed' };
     },
     /** Names a workspace, as herdr's own rename does. */
     async renameWorkspace({ workspace, label }) {
@@ -616,7 +617,7 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
      */
     async reopenSession({ session }) {
       const started = await startOnce(session, 'reopened', () => openAgain(session));
-      return started ? { ok: true, target: `#/${session}` } : { ok: false, error: 'failed' };
+      return started ? { ok: true, target: sessionAddress(session) } : { ok: false, error: 'failed' };
     },
   };
 

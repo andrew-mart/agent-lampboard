@@ -6,6 +6,7 @@ import { compactAtOf } from '../model/agy-compact.js';
 import { askerNames } from '../model/composer.js';
 import { placeOf } from '../model/herdr.js';
 import { isRecord } from '../model/narrow.js';
+import { paneAddress } from '../model/page-address.js';
 import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -243,7 +244,7 @@ function exitButton(sessionId, { exit, willLead }) {
       button.disabled = false;
       exited = outcome.ok;
       draw(outcome.ok ? 'exited' : 'failed');
-      if (outcome.ok && from !== undefined) lead(`#/pane/${from}`);
+      if (outcome.ok && from !== undefined) lead(paneAddress(from));
     });
   });
   return {
