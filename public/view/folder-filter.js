@@ -12,22 +12,24 @@ import { createNarrowedBar, narrowedParts } from './narrowed-bar.js';
 const offeredAtMost = 30;
 
 /**
- * @param {{ paths: () => readonly string[], chosen: () => string | undefined, choose: (folder: string | undefined) => void }} parts
- *   — paths: the folder of each tab, or session, listed now; chosen: the folder the lists are narrowed to, none: they are
- *   not; choose: narrowed to another, or no more
+ * @param {{ paths: () => readonly string[], choose: (folder: string | undefined) => void }} parts
+ *   — paths: the folder of each tab, or session, listed now; choose: narrowed to another, or no more
  * @param {import('./overlays.js').Overlays} overlays
- * @returns {{ button: HTMLButtonElement, choices: HTMLElement, now: HTMLElement, show: (left: { count: number, waiting: number }) => void }}
+ * @returns {{ button: HTMLButtonElement, choices: HTMLElement, now: HTMLElement, show: (folder: string | undefined, left: { count: number, waiting: number }) => void }}
  *   — button, and the choices it opens under it: for the sidebar's head; now: the folder picked, for over the lists; show:
- *   drawn for the folder chosen now, with how many tabs are left out and how many of them wait for their user
+ *   drawn for the folder the lists are narrowed to, none when they are not, with how many tabs are left out and how many of
+ *   them wait for their user
  */
-export function createFolderFilter({ paths, chosen, choose }, overlays) {
+export function createFolderFilter({ paths, choose }, overlays) {
+  /** The folder it was drawn for last. @type {string | undefined} */
+  let chosen;
   const button = h('button', { className: 'icon-button folder-filter-open', title: 'Show only what is in one folder', attrs: { type: 'button', 'aria-label': 'Show only what is in one folder', 'aria-expanded': 'false' } }, [icon('filter')]);
   const choices = h('div', { className: 'folder-filter-choices', attrs: { hidden: '' } });
   const now = createNarrowedBar();
 
   /** @param {import('../model/folder-filter.js').FolderChoice} choice */
   const choiceOf = ({ folder, name, depth, count }) => {
-    const picked = folder === chosen();
+    const picked = folder === chosen;
     const made = h('button', { className: 'folder-filter-choice', title: folder, attrs: { type: 'button', 'aria-pressed': String(picked) } }, [h('span', { className: 'folder-filter-name', text: name }), h('span', { className: 'folder-filter-count', text: String(count) })]);
     made.style.setProperty('--depth', String(depth));
     made.addEventListener('click', () => {
@@ -49,8 +51,8 @@ export function createFolderFilter({ paths, chosen, choose }, overlays) {
     button,
     choices,
     now,
-    show(left) {
-      const folder = chosen();
+    show(folder, left) {
+      chosen = folder;
       button.setAttribute('aria-pressed', String(folder !== undefined));
       now.hidden = folder === undefined;
       if (folder === undefined) return;

@@ -565,9 +565,9 @@ function createPage() {
   /**
    * A session as the list tells it: none for one with no transcript, of which there is nothing to show.
    * @param {string} id
-   * @param {Pick<PageNow, 'sessions'>} [now]
+   * @param {Pick<PageNow, 'sessions'>} now
    */
-  const listedSession = (id, { sessions } = state.now()) => sessions.find((session) => session.id === id);
+  const listedSession = (id, { sessions }) => sessions.find((session) => session.id === id);
   /** The conversations of the open session's tab and the tabs closed, in the side panel. */
   const historyView = createHistoryView({
     open: (id) => {
@@ -590,7 +590,6 @@ function createPage() {
       const folders = mode === 'herdr' ? layout.workspaces.flatMap((workspace) => workspace.tabs.map((tab) => tab.folder)) : sessions.map((session) => session.cwd);
       return folders.filter((folder) => folder !== undefined);
     },
-    chosen: () => state.now().folder,
     choose: (folder) => {
       writeStorage(folderFilterKey, folder ?? '');
       state.change({ folder });
@@ -736,10 +735,10 @@ function createPage() {
   /**
    * Codex writes the session only with its first message. Until then the live pane tells the folder.
    * @param {string} id
-   * @param {Pick<PageNow, 'sessions' | 'layout'>} [now]
+   * @param {Pick<PageNow, 'sessions' | 'layout'>} now
    * @returns {import('./view/session-header.js').SessionPlace}
    */
-  const sessionPlace = (id, now = state.now()) => {
+  const sessionPlace = (id, now) => {
     const listed = listedSession(id, now);
     return { title: listed?.title, cwd: listed?.cwd ?? runningSessionFolder(now.layout, id) };
   };
@@ -747,11 +746,11 @@ function createPage() {
    * What herdr tells of a pane: its name, by its workspace and tab — its id until the page has heard from herdr — the folder
    * of its tab, what its agent does, and the size of its terminal.
    * @param {string} paneId
-   * @param {Pick<PageNow, 'layout'>} [now]
+   * @param {Pick<PageNow, 'layout'>} now
    * @returns {{ title: string, folder: string | undefined, status: import('./model/herdr.js').AgentStatus, size: import('./model/herdr.js').PaneSize | undefined }} —
    *   status: 'unknown' for a plain terminal
    */
-  const paneTold = (paneId, { layout } = state.now()) => {
+  const paneTold = (paneId, { layout }) => {
     const place = placeOf(layout, { kind: 'pane', id: paneId });
     const pane = place?.pane;
     return {
@@ -785,11 +784,11 @@ function createPage() {
     current?.putAway();
     current = undefined;
     currentPane?.dispose();
-    const { title, folder: startFolder, status, size } = paneTold(paneId);
+    const { title, folder: startFolder, status, size } = paneTold(paneId, state.now());
     const terminal = mountTerminal({ pane: paneId, size });
     /** @type {import('./model/herdr.js').Opened} */
     const opened = { kind: 'pane', id: paneId };
-    const folder = () => paneTold(paneId).folder;
+    const folder = () => paneTold(paneId, state.now()).folder;
     const herdrTab = herdrTabButtonFor(opened);
     const keepLit = keepLitButtonFor(opened);
     // a tab with nothing running in it offers to go on with its conversation, under the terminal's name
@@ -947,7 +946,7 @@ function createPage() {
     const kept = opened.kind === 'session' ? warm.get(opened.id) : undefined;
     if (kept !== undefined) return kept.scroller;
     for (const old of feedColumn.querySelectorAll(':scope > .tab-card')) old.remove();
-    const [kind, name] = opened.kind === 'pane' ? ['Terminal', paneTold(opened.id).title] : ['Session', listedSession(opened.id)?.title ?? 'Untitled'];
+    const [kind, name] = opened.kind === 'pane' ? ['Terminal', paneTold(opened.id, state.now()).title] : ['Session', listedSession(opened.id, state.now())?.title ?? 'Untitled'];
     const card = h('div', { className: `tab-card ${opened.kind}` }, [h('span', { className: 'tab-card-kind', text: kind }), h('span', { className: 'tab-card-name', text: name })]);
     feedColumn.append(card);
     return card;
@@ -1002,7 +1001,7 @@ function createPage() {
     titleBeside: (direction) => {
       const opened = openedBeside(direction);
       if (opened === undefined) return undefined;
-      return opened.kind === 'pane' ? paneTold(opened.id).title : listedSession(opened.id)?.title;
+      return opened.kind === 'pane' ? paneTold(opened.id, state.now()).title : listedSession(opened.id, state.now())?.title;
     },
   });
   // On a phone showing a session, its feed drawn sideways goes to the tab beside, as a pager's: drawn left, the next
@@ -1158,14 +1157,14 @@ function createPage() {
     // how busy the viewer's computer is, on a phone: the tabs' row there has no room for it
     const system = createSystemRow({ page: window, read: readSystem, readProcesses, everyMs: systemEveryMs }, overlays);
     const keepLit = keepLitButtonFor(opened);
-    const folder = () => sessionPlace(id).cwd;
+    const folder = () => sessionPlace(id, state.now()).cwd;
     // from the conversation outward: the side panels of this conversation, its tab, its branch, its project; then where
     // the session runs and its folder lie, opened outside the page
     // those used less on a phone fold into the view menu there, with the words of what they do, for the title to have room
     const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
     // a Codex thread's side conversation open beside it, a side conversation's thread — and Archive (side-buttons.js)
-    const sides = sideButtons(id, { go: (target) => address.go(`#/${target}`), archive: () => archiveSide(id), titleOf: (session) => listedSession(session)?.title });
+    const sides = sideButtons(id, { go: (target) => address.go(`#/${target}`), archive: () => archiveSide(id), titleOf: (session) => listedSession(session, state.now())?.title });
     const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, sides.archive, fileManager])];
     const outlineElement = h('aside', { className: 'outline', attrs: { 'aria-label': 'Outline' } });
     const outline = createOutline({
@@ -1376,19 +1375,21 @@ function createPage() {
       },
       // a tab numbered by herdr says little: only a named one is told; the conversation it went on with, while it runs
       placeOf: () => {
-        const { history } = state.now();
-        const place = history[id];
+        const now = state.now();
+        const place = now.history[id];
         if (place === undefined) return undefined;
-        const { runningNow } = tabNeighbours(history, id, (one) => listedSession(one) !== undefined);
+        const ran = { workspace: place.workspace, tab: place.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined };
+        const { runningNow } = tabNeighbours(now.history, id, (one) => listedSession(one, now) !== undefined);
+        if (runningNow === undefined) return { ...ran, runningNow: undefined };
         // one the list does not have yet is taken for Claude Code's, as a session opened is
-        const info = runningNow === undefined ? undefined : listedSession(runningNow.id);
-        return { workspace: place.workspace, tab: place.tab !== undefined && !/^\d+$/.test(place.tab) ? place.tab : undefined, runningNow: runningNow === undefined ? undefined : { id: runningNow.id, title: info?.title ?? 'a new conversation', agent: info?.agent ?? 'claude' } };
+        const info = listedSession(runningNow.id, now);
+        return { ...ran, runningNow: { id: runningNow.id, title: info?.title ?? 'a new conversation', agent: info?.agent ?? 'claude' } };
       },
     });
     const header = createSessionHeader({
       sessionId: id,
       agent,
-      place: sessionPlace(id),
+      place: sessionPlace(id, state.now()),
       currentBranch: (patience) => fetchBranch(opened, patience),
       tables,
       leading: drawerButton('sessions', 'menu', 'Sessions'),
@@ -1564,7 +1565,7 @@ function createPage() {
     groupWorkspacesOption.hidden = !workspaces.herdr;
     closedOnlyOption.hidden = !workspaces.herdr;
   });
-  state.watch(['folder', 'lit', 'seen'], ({ lit, seen }) => folderFilter.show(leftOut(lit, seen)));
+  state.watch(['folder', 'lit', 'seen'], ({ folder, lit, seen }) => folderFilter.show(folder, leftOut(lit, seen)));
   state.watch(['groups', 'lit', 'seen'], ({ groups, lit, seen }) => groupFilter.show(groups, leftOutOfGroups(lit, seen)));
   state.watch(['mode', 'lit', 'groups', 'opened', 'recentTabs', 'search', 'sessionOrder', 'seen'], (now) => {
     if (now.mode === 'herdr') herdrSidebar.show(now);
@@ -1600,7 +1601,7 @@ function createPage() {
     /** The open session's id, none while no session is open. */
     openId: () => current?.id,
     /** The open session's folder, none while no session is open or its folder is not known. */
-    folder: () => (current === undefined ? undefined : sessionPlace(current.id).cwd),
+    folder: () => (current === undefined ? undefined : sessionPlace(current.id, state.now()).cwd),
     /**
      * Runs a change that resizes the open session's feed, keeping the reader at the message they were at.
      * @param {() => void} change
