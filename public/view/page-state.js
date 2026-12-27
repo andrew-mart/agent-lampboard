@@ -17,8 +17,8 @@ import { groupedSessions, latestSession, listedSessions, rowsToDraw } from '../m
  */
 
 /**
- * What is told to the page or chosen on it. A value is another once it is another object: one told again as it was is given
- * as the same.
+ * What is told to the page or chosen on it. The values are compared by identity: whoever tells one again unchanged tells the
+ * very same object. A copy that says the same has all that shows it drawn anew.
  * @typedef {object} Told
  * @property {readonly SessionInfo[]} sessions — those the viewer lists, the latest active first
  * @property {import('../model/session-list.js').Workspaces} workspaces — the herdr workspace of each session
@@ -205,8 +205,8 @@ export function createPageState(told = {}) {
     /** What the page knows now, and what follows from it. */
     now: () => now,
     /**
-     * Something was told or chosen: what is drawn from it is drawn anew before this returns — or, called as a part is drawn,
-     * before what that was drawn for does.
+     * Something was told or chosen. All that is drawn from it has been drawn anew when this returns. Called while a part is
+     * drawn it returns at once, and the drawing goes on from what was told.
      * @param {Partial<Told>} told
      */
     change(told) {
@@ -216,8 +216,8 @@ export function createPageState(told = {}) {
       drawWhatChanged();
     },
     /**
-     * A part of the page drawn now — called as another is drawn, right after that — and anew each time something it is drawn
-     * from is another. The parts are drawn in the order they were first.
+     * A part of the page: drawn now, and anew each time something it is drawn from is another. The parts are drawn in the order
+     * they came in. Called while a part is drawn this returns at once, and the new part is drawn after that one.
      * @template {keyof PageNow} Name
      * @param {readonly Name[]} names — what it is drawn from: nothing else is given to it
      * @param {(now: Pick<PageNow, Name>, before: Pick<PageNow, Name> | undefined) => void} draws — before: what it was drawn

@@ -90,21 +90,21 @@ const openedAs = (agent) => ({ kind: 'session', id: 's1', agent });
 /** @type {(agent: import('../public/model/composer.js').Agent) => Panes} */
 const runsIn = (agent) => ({ p1: { agent, session: 's1' } });
 
-/** @type {readonly { what: string, shown: Shown, listed?: import('../public/model/composer.js').Agent, now: Panes, isAnothers: boolean }[]} */
+/** @type {readonly { what: string, shown: Shown, listed?: import('../public/model/composer.js').Agent, now: Panes, isOfAnotherAgent: boolean }[]} */
 const taken = [
-  { what: "A session taken for Claude Code's that runs in Codex", shown: openedAs('claude'), now: runsIn('codex'), isAnothers: true },
-  { what: "A session taken for Claude Code's that runs in agy", shown: openedAs('claude'), now: runsIn('agy'), isAnothers: true },
-  { what: "A session taken for Claude Code's that the list tells is Codex's", shown: openedAs('claude'), listed: 'codex', now: {}, isAnothers: true },
-  { what: "A session of Claude Code's that runs in it", shown: openedAs('claude'), listed: 'claude', now: runsIn('claude'), isAnothers: false },
-  { what: "A session the list tells is Claude Code's, whatever herdr takes its pane for", shown: openedAs('claude'), listed: 'claude', now: runsIn('codex'), isAnothers: false },
-  { what: "A session of Codex's, not listed yet, whose tab is closed", shown: openedAs('codex'), now: {}, isAnothers: false },
-  { what: 'A session nobody has told of', shown: openedAs('claude'), now: { p1: shell }, isAnothers: false },
-  { what: 'A terminal with Codex in it', shown: terminal('s1'), listed: 'codex', now: runsIn('codex'), isAnothers: false },
+  { what: "A session taken for Claude Code's that runs in Codex", shown: openedAs('claude'), now: runsIn('codex'), isOfAnotherAgent: true },
+  { what: "A session taken for Claude Code's that runs in agy", shown: openedAs('claude'), now: runsIn('agy'), isOfAnotherAgent: true },
+  { what: "A session taken for Claude Code's that the list tells is Codex's", shown: openedAs('claude'), listed: 'codex', now: {}, isOfAnotherAgent: true },
+  { what: "A session of Claude Code's that runs in it", shown: openedAs('claude'), listed: 'claude', now: runsIn('claude'), isOfAnotherAgent: false },
+  { what: "A session the list tells is Claude Code's, whatever herdr takes its pane for", shown: openedAs('claude'), listed: 'claude', now: runsIn('codex'), isOfAnotherAgent: false },
+  { what: "A session of Codex's, not listed yet, whose tab is closed", shown: openedAs('codex'), now: {}, isOfAnotherAgent: false },
+  { what: 'A session nobody has told of', shown: openedAs('claude'), now: { p1: shell }, isOfAnotherAgent: false },
+  { what: 'A terminal with Codex in it', shown: terminal('s1'), listed: 'codex', now: runsIn('codex'), isOfAnotherAgent: false },
 ];
-for (const { what, shown, listed, now, isAnothers } of taken) {
-  test(`${what} ${isAnothers ? "is another's than it was opened as" : 'stands as it was opened'}`, () => {
+for (const { what, shown, listed, now, isOfAnotherAgent } of taken) {
+  test(`${what} ${isOfAnotherAgent ? "is another's than it was opened as" : 'stands as it was opened'}`, () => {
     const sessions = listed === undefined ? [] : [{ id: 's0', agent: /** @type {const} */ ('agy') }, { id: 's1', agent: listed }];
 
-    assert.equal(afterLook({ layout: noHerdr }, { layout: herdr(now), sessions, shown }).isAnothers, isAnothers);
+    assert.equal(afterLook({ layout: noHerdr }, { layout: herdr(now), sessions, shown }).isOfAnotherAgent, isOfAnotherAgent);
   });
 }

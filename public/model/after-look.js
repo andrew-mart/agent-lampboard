@@ -20,7 +20,7 @@ import { hasTurnEnded } from './lamps.js';
  * @typedef {object} WhatFollows
  * @property {boolean} hasFinished — an agent's turn is over, of a tab with its lamps on
  * @property {string | undefined} goTo — the session to show in place of what stands on the page
- * @property {boolean} isAnothers — the session there is another agent's than it was opened as
+ * @property {boolean} isOfAnotherAgent — the session on the page belongs to another agent than it was opened for
  */
 
 /**
@@ -29,7 +29,7 @@ import { hasTurnEnded } from './lamps.js';
  * @returns {WhatFollows}
  */
 export function afterLook(before, now) {
-  return { hasFinished: hasTurnEnded(before.layout, now.layout), goTo: goesTo(before.layout, now), isAnothers: isAnothers(now) };
+  return { hasFinished: hasTurnEnded(before.layout, now.layout), goTo: goesTo(before.layout, now), isOfAnotherAgent: isOfAnotherAgent(now) };
 }
 
 /**
@@ -74,7 +74,7 @@ function startedIn(terminal, before, now) {
 }
 
 /** @param {{ layout: HerdrLayout, sessions: Sessions, shown: Shown | undefined }} now */
-function isAnothers(now) {
+function isOfAnotherAgent(now) {
   if (now.shown?.kind !== 'session') return false;
   const agent = agentTold(now, now.shown.id);
   return agent !== undefined && agent !== now.shown.agent;

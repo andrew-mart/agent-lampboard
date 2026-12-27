@@ -1583,9 +1583,9 @@ function createPage() {
   // what follows from what herdr and the list tell now (model/after-look.js)
   state.watch(['layout', 'sessions', 'shown'], (now, before) => {
     if (before === undefined) return;
-    const { hasFinished, goTo, isAnothers } = afterLook(before, now);
+    const { hasFinished, goTo, isOfAnotherAgent } = afterLook(before, now);
     if (hasFinished && settings.get('sound') === 'on') chime.play();
-    if (isAnothers) openAgain();
+    if (isOfAnotherAgent) openAgain();
     if (goTo === undefined) return;
     if (current !== undefined) {
       // what was sent to it and not written down never will be; the history of its tab tells it as the one before
