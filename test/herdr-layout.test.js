@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { addressAfterMove, agentOfSession, openedAt, parseHerdrLayout, placeOf, searchLayout, sessionsByActivity, sideLinks, tabBeside, tabTarget, workspacesShown } from '../public/model/herdr.js';
+import { folderOf } from '../public/model/opened.js';
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 
@@ -101,6 +102,27 @@ test('In a split tab the place of a session, or of a terminal, is its own pane, 
   const split = { herdr: true, workspaces: [{ ...notebook, tabs: [{ ...tab, panes: [pane, beside] }] }] };
 
   assert.deepEqual([placeOf(split, { kind: 'session', id: 'beside' })?.pane, placeOf(split, { kind: 'pane', id: 'w3:p2' })?.pane], [beside, beside]);
+});
+
+// herdr's first pane of a tab has its folder told as the tab's, each other its own (server/herdr-view.js)
+test('In a split tab the folder of a session not listed yet, or of a terminal, is that of its own pane', () => {
+  const [tab] = notebook.tabs;
+  const [first] = tab?.panes ?? [];
+  assert.ok(tab && first);
+  const panes = [{ ...first, session: 'first' }, { ...first, id: 'w3:p2', session: 'beside', folder: 'D:/notes/drafts' }];
+  const split = { herdr: true, workspaces: [{ ...notebook, tabs: [{ ...tab, folder: 'D:/notes', panes }] }] };
+  /** @type {import('../public/model/herdr.js').Opened[]} */
+  const opened = [{ kind: 'session', id: 'first' }, { kind: 'pane', id: 'w3:p1' }, { kind: 'session', id: 'beside' }, { kind: 'pane', id: 'w3:p2' }, { kind: 'pane', id: 'w3:p3' }];
+
+  assert.deepEqual(opened.map((one) => folderOf(one, { sessions: [], layout: split })), ['D:/notes', 'D:/notes', 'D:/notes/drafts', 'D:/notes/drafts', undefined]);
+});
+
+test('The folder of a session is the one it is listed with, wherever its terminal is', () => {
+  const [tab] = tripPlans.tabs;
+  assert.ok(tab);
+  const running = { herdr: true, workspaces: [{ ...tripPlans, tabs: [{ ...tab, folder: 'D:/trips' }] }] };
+
+  assert.equal(folderOf({ kind: 'session', id: session }, { sessions: [{ id: session, cwd: 'D:/trips/hotels' }], layout: running }), 'D:/trips/hotels');
 });
 
 // A workspace whose name matches keeps all its tabs; otherwise only the tabs whose name or terminal title match

@@ -101,14 +101,15 @@ export function placeOf(layout, opened) {
 /**
  * Before its first message a session only has the working folder of its terminal.
  * @param {HerdrLayout} layout
- * @param {string} id
- * @returns {string | undefined}
+ * @param {Opened} opened — a session, or a terminal itself
+ * @returns {string | undefined} — none for what is in no pane
  */
-export function runningSessionFolder(layout, id) {
-  const tab = placeOf(layout, { kind: 'session', id })?.tab;
-  if (tab === undefined) return undefined;
-  if (tab.panes[0]?.session === id) return tab.folder;
-  return tab.panes.find((pane) => pane.session === id)?.folder;
+export function terminalFolder(layout, opened) {
+  const place = placeOf(layout, opened);
+  if (place === undefined) return undefined;
+  const { tab, pane } = place;
+  // the first pane's is told as its tab's
+  return pane === tab.panes[0] ? tab.folder : pane.folder;
 }
 
 /**
