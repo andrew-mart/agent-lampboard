@@ -6,10 +6,11 @@
 // buttons of the file (shown-file.js, file-elsewhere.js) or the list, the pin, ↻, to put it away and to close it. A name in
 // the code leads to where it is defined and used, the way back to the code as it was left.
 import { goalsOf, onlyGoal } from '../model/name-lookup.js';
-import { samePath } from '../model/project.js';
+import { folderOrderOf, samePath } from '../model/project.js';
 import { createChangesView } from './changes-view.js';
 import { copyTicked } from './copy-ticked.js';
-import { h } from './dom.js';
+import { h, isNarrow } from './dom.js';
+import { watchPullDown } from './edge-swipe.js';
 import { createFileElsewhere } from './file-elsewhere.js';
 import { fileLinkTarget } from './file-links.js';
 import { icon } from './icons.js';
@@ -51,7 +52,6 @@ import { createShownFile } from './shown-file.js';
  * @property {(key: string) => void} showDoc — one of them shown again
  * @property {(key: string) => void} forgetDoc — one closed for good, the panel put away if it shows it: a note removed is
  *   left at once
- * @property {HTMLElement} top — its grip and head: on a phone, what the sheet is pulled down by
  */
 
 /**
@@ -95,7 +95,6 @@ import { createShownFile } from './shown-file.js';
  * @typedef {import('./panel-trail.js').Step<Listing>} Step
  * @typedef {import('./panel-trail.js').ListStep<Listing>} ListStep
  * @typedef {import('./panel-trail.js').ReadingPlace} ReadingPlace
- * @typedef {import('./panel-trail.js').KeptDocs} KeptDocs
  * @typedef {{ key: string, kind: 'file' | 'note', name: string }} DocShown — a document the panel holds: a file, by its
  *   path; a note, by its id
  * @typedef {import('./file-links.js').FileTarget} FileTarget
@@ -135,10 +134,34 @@ const lookUpRefusals = {
 /** A look-up that takes longer says that it is on. */
 const slowLookUpMs = 500;
 
+/**
+ * The documents put away, kept by the browser over a reload.
+ * @type {import('./panel-trail.js').KeptDocs}
+ */
+const keptDocs = {
+  read() {
+    try {
+      return JSON.parse(recall(docsKey));
+    } catch {
+      return undefined; // none kept
+    }
+  },
+  write: (docs) => void remember(docsKey, JSON.stringify(docs)),
+};
+/**
+ * How the projects' trees are listed, by name or by date modified: as this browser had it last.
+ * @type {import('./project-view.js').ProjectSource['order']}
+ */
+const folderOrder = {
+  value: () => folderOrderOf(recall(folderOrderKey)),
+  choose: (order) => void remember(folderOrderKey, order),
+};
 /** @type {import('./resizer.js').PanelWidth} */
 const panelWidth = { property: '--panel-width', storageKey: 'viewer.panelWidth' };
 /** Where it is kept whether the project's files are hidden beside a file. */
 const treeKey = 'viewer.panelTree';
+const docsKey = 'viewer.docs';
+const folderOrderKey = 'viewer.folderOrder';
 
 /**
  * What the page gives the panel.
@@ -147,13 +170,10 @@ const treeKey = 'viewer.panelTree';
  * @property {HTMLElement} layout
  * @property {() => void} onOpen — something is opened in it from outside: what covers it on a phone makes way
  * @property {() => void} onDocs — its documents changed, or it was opened or put away: the dock under the feed drawn anew
- * @property {KeptDocs} keptDocs — the documents put away, kept over a reload
  * @property {(id: string, session: string) => void} openKeptNote — a note kept, opened again by the page: it shows it in
  *   the panel
  * @property {(path: string) => Project} project — the project a file is in, its folders and its search
  * @property {(root: string) => Project} folder — a folder linked, as a project of its own
- * @property {import('./project-view.js').ProjectSource['order']} folderOrder — how the projects' trees are listed, by name
- *   or by date modified, as the page keeps it
  * @property {import('./file-editor.js').MakeEditor} markdownEditor — a markdown file edited as a note is, in the notes'
  *   editor (markdown-file-editor.js)
  * @property {import('./file-editor.js').NotesEngine} notesEngine — the notes' editor switched over such a file:
@@ -174,7 +194,7 @@ const treeKey = 'viewer.panelTree';
  * @returns {FilePanel}
  */
 export function createFilePanel(parts, overlays) {
-  const { panel, layout, onOpen, onDocs, keptDocs, openKeptNote, project, folder, folderOrder, pins, iconOf, computers } = parts;
+  const { panel, layout, onOpen, onDocs, openKeptNote, project, folder, pins, iconOf, computers } = parts;
   const name = h('div', { className: 'panel-name' });
   /** What the panel shows, at the head of its title: the file's icon, or the list's */
   const headIcon = h('span', { className: 'panel-icon' }, [icon('read')]);
@@ -259,6 +279,17 @@ export function createFilePanel(parts, overlays) {
     h('header', { className: 'panel-head' }, [back, treeToggle, title, tools, putAway, close]),
   ]);
   panel.replaceChildren(resizer, side, h('div', { className: 'panel-main' }, [top, note, computer.silence, body, ...file.under]));
+
+  // on a phone the panel is a sheet over the session: pulled down by its top it follows the finger, and drawn far enough it is
+  // put away, its document docked under the feed, to come back from there
+  watchPullDown(top, {
+    follow: (down) => {
+      panel.style.transform = down > 0 && isNarrow() ? `translateY(${down}px)` : '';
+    },
+    pulled: () => {
+      if (isNarrow()) api.close();
+    },
+  });
 
   /** What the panel shows and where Back leads: each way in or out of it is a step here, drawn by draw. */
   /** @type {import('./panel-trail.js').PanelTrail<Listing>} */
@@ -544,7 +575,6 @@ export function createFilePanel(parts, overlays) {
       else open(doc);
     },
     forgetDoc: trail.forget,
-    top,
   };
 
   linksButton.addEventListener('click', () => {

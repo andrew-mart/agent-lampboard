@@ -45,19 +45,6 @@ const noTransfer = { address: () => '', upload: async () => ({ ok: false, error:
 /** What the viewer's language servers say of a name: by default there are none. @type {{ says: unknown }} */
 const languageServer = { says: { ok: false, error: 'no-server' } };
 
-/** Where the documents put away are kept, as a browser keeps them: what was written last is read. */
-function keptInMemory() {
-  /** @type {unknown} */
-  let value;
-  return {
-    read: () => value,
-    /** @param {unknown} next */
-    write: (next) => {
-      value = JSON.parse(JSON.stringify(next));
-    },
-  };
-}
-
 /**
  * What a test gives the panel of its page; what it does not give is not there.
  * @typedef {object} PanelPage
@@ -67,8 +54,6 @@ function keptInMemory() {
  * @property {import('../public/view/file-panel.js').FileManager} fileManager - the computer's; the browser is elsewhere
  * @property {() => void} onOpen - something is opened in it from outside
  * @property {() => void} onDocs - its documents changed, or it was opened or put away
- * @property {import('../public/view/file-panel.js').KeptDocs} kept - where the documents put away are kept: by default a
- *   store of this panel's own
  * @property {(id: string, session: string) => void} openKeptNote - a note kept, opened by the page
  * @property {import('../public/view/pin-button.js').PinFiles} pins - the files pinned beside the open session: by default
  *   no session is open to pin a file beside
@@ -88,7 +73,6 @@ function filePanel({
   fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined },
   onOpen = () => undefined,
   onDocs = () => undefined,
-  kept = keptInMemory(),
   openKeptNote = () => undefined,
   pins = { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined },
   markdownEditor = async () => {
@@ -108,7 +92,6 @@ function filePanel({
     onDocs,
     markdownEditor,
     notesEngine: { title: () => 'Edit notes as blocks, as Notion does (Milkdown)', switch: () => undefined },
-    keptDocs: kept,
     openKeptNote,
     panel,
     layout,
@@ -117,7 +100,6 @@ function filePanel({
     pins,
     fileManager,
     computers,
-    folderOrder: { value: () => 'name', choose: () => undefined },
     // a folder linked: a project of its own, with one file in it
     folder: (root) => ({ root, listFolder: async (path) => ({ ok: true, path, entries: [{ name: 'logo.svg', kind: 'file' }], more: false }), search: async () => undefined, lookUp: async () => undefined, links: async () => undefined, transfer: noTransfer }),
     // an icon that tells what it was asked for
@@ -1598,15 +1580,14 @@ test('filePanel_Should_PinFolderChosenInTree', async () => {
 // first, as this browser kept them; a file opens again where it was, a note is opened again by the page, in the session
 // it was opened from; one closed for good is kept no longer
 test('filePanel_Should_KeepDocumentsPutAway_OverReload_FileOpenedAgain_NoteByThePage', async () => {
-  const kept = keptInMemory();
-  const before = filePanel({ kept });
+  const before = filePanel();
   before.files.open({ path: 'D:/dev/shop/src/limits.ts', line: 42, endLine: undefined });
   before.files.showNote({ ...noteShown('n3'), name: () => 'Plan for the week' });
   before.files.close();
   /** @type {string[][]} */
   const notesOpened = [];
 
-  const after = filePanel({ kept, openKeptNote: (id, session) => void notesOpened.push([id, session]) });
+  const after = filePanel({ openKeptNote: (id, session) => void notesOpened.push([id, session]) });
   /** @param {ReturnType<typeof filePanel>} one */
   const docs = (one) => one.files.docs().map((doc) => `${doc.kind} ${doc.name}`);
   const restored = docs(after);
@@ -1616,7 +1597,7 @@ test('filePanel_Should_KeepDocumentsPutAway_OverReload_FileOpenedAgain_NoteByThe
   after.files.forgetDoc(after.files.docs().find((doc) => doc.kind === 'note')?.key ?? '');
 
   assert.deepEqual(
-    { restored, notesOpened, fileShown, keptAfterClosing: docs(filePanel({ kept })) },
+    { restored, notesOpened, fileShown, keptAfterClosing: docs(filePanel()) },
     { restored: ['note Plan for the week', 'file limits.ts'], notesOpened: [['n3', 'a1c2a10b-1111-4222-8333-000000000001']], fileShown: 'D:/dev/shop/src/limits.ts', keptAfterClosing: ['file limits.ts'] },
   );
 });
@@ -2040,8 +2021,7 @@ test('filePanel_Should_RestoreViewModeAndScroll_When_GoingBackToDocument', async
 test('Putting a file away keeps its reading position and source view in the dock across a reload', async () => {
   const path = 'D:/dev/x/notes.md';
   serveTexts({ [path]: '# Notes\n\nA long document\n' });
-  const kept = keptInMemory();
-  const before = filePanel({ kept });
+  const before = filePanel();
   before.open(path);
   await settled();
   before.panel.querySelector('.panel-view-toggle')?.dispatchEvent(new window.MouseEvent('click'));
@@ -2052,7 +2032,7 @@ test('Putting a file away keeps its reading position and source view in the dock
   before.panel.querySelector('.panel-put-away')?.dispatchEvent(new window.MouseEvent('click'));
   assert.equal(before.panel.hidden, true);
 
-  const after = filePanel({ kept });
+  const after = filePanel();
   assert.ok(after.files.reopen());
   await settled();
   const restored = after.panel.querySelector('.panel-body');
@@ -2345,13 +2325,12 @@ test("A file opened from the feed comes beside the project's files in place of t
 // What a file is, file-views tells, which comes a moment after the first file of a page is opened
 test('↻ pressed before a file is drawn draws it as it was opened: at its line, or as it was left', async () => {
   serveTexts({ 'D:/dev/x/page.html': '<p>\nhi\n</p>\n' });
-  const kept = keptInMemory();
-  const linked = filePanel({ kept });
+  const linked = filePanel();
   linked.files.open(at('D:/dev/x/page.html', 2));
   await press(linked.panel, '.panel-reload');
   linked.files.close();
   // the page loaded anew, the file opened from its card
-  const again = filePanel({ kept });
+  const again = filePanel();
   again.files.reopen();
   await press(again.panel, '.panel-reload');
 
@@ -2575,3 +2554,22 @@ test('That a computer does not answer is not said over a file opened meanwhile',
 
   assert.equal(inSight(panel, '.panel-away'), undefined);
 });
+
+for (const { where, isNarrow, goesDown } of [{ where: 'On a phone', isNarrow: true, goesDown: 'translateY(40px)' }, { where: 'On a wide screen', isNarrow: false, goesDown: '' }]) {
+  test(`${where} the panel ${isNarrow ? 'goes down with the finger that pulls its top, and back up' : 'stays in its place'} if it was not pulled far`, (t) => {
+    globalThis.matchMedia = /** @type {typeof matchMedia} */ (/** @type {unknown} */ (() => ({ matches: isNarrow })));
+    t.after(() => void Reflect.deleteProperty(globalThis, 'matchMedia'));
+    const { panel, files } = filePanel();
+    files.showProject(shop);
+    const top = panel.querySelector('.panel-top');
+    /** @param {string} type @param {number} [clientY] */
+    const touch = (type, clientY) => void top?.dispatchEvent(Object.assign(new window.Event(type), { touches: clientY === undefined ? [] : [{ clientX: 0, clientY }] }));
+
+    touch('touchstart', 100);
+    touch('touchmove', 140);
+    const pulled = panel.style.transform;
+    touch('touchend');
+
+    assert.deepEqual([pulled, panel.style.transform, files.isOpen()], [goesDown, '', true]);
+  });
+}

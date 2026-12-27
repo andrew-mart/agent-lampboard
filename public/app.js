@@ -14,7 +14,7 @@ import { revalidatedPoll } from './view/revalidated-polls.js';
 import { createDrawers } from './view/drawers.js';
 import { afterDrawing } from './view/after-drawing.js';
 import { pollWhileShown } from './view/polling.js';
-import { watchCloseSwipe, watchEdgeSwipe, watchPullDown, watchTableScroll } from './view/edge-swipe.js';
+import { watchCloseSwipe, watchEdgeSwipe, watchTableScroll } from './view/edge-swipe.js';
 import { createFeedColumn } from './view/feed-column.js';
 import { createPageAddress, isHomeScreenApp } from './view/page-address.js';
 import { createListCatchUp } from './view/list-catch-up.js';
@@ -150,8 +150,6 @@ watchCloseSwipe(window, {
   },
   close: () => drawers.close(),
 });
-/** Where this browser keeps the documents put away under the feed, over a reload (file-panel.js). */
-const keptDocsKey = 'viewer.docs';
 // A view setting that resizes the feed keeps the reader at the message they were at.
 const settings = createSettings((change) => page.keepPlace(change));
 // a chime when an agent finishes a turn, while the page is open — muted behind ⋯, on this device (view/chime.js)
@@ -224,11 +222,9 @@ const filePanel = createFilePanel({
   layout,
   onOpen: drawers.close,
   onDocs: () => docsChanged(),
-  keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) },
   openKeptNote: desks.openNote,
   project: (path) => projectAt(projectOfFile(path, page.folder())),
   folder: projectAt,
-  folderOrder: { value: () => (readStorage(folderOrderKey) === 'modified' ? 'modified' : 'name'), choose: (order) => writeStorage(folderOrderKey, order) },
   markdownEditor: notesEditing.markdownFile,
   notesEngine: notesEditing.engine,
   ...computer.file,
@@ -243,17 +239,6 @@ docsChanged();
 settings.onChange('notes', () => {
   filePanel.notesEditorChanged();
   desks.remakeEditors();
-});
-// On a phone the side panel is a sheet over the session: pulled down by its top it follows the finger, and drawn far
-// enough it is put away — its document docked under the feed, to come back from there
-const sidePanel = byId('file-panel', HTMLElement);
-watchPullDown(filePanel.top, {
-  follow: (down) => {
-    sidePanel.style.transform = down > 0 && isNarrow() ? `translateY(${down}px)` : '';
-  },
-  pulled: () => {
-    if (isNarrow()) filePanel.close();
-  },
 });
 settings.applyAll();
 // A part of an answer copies as markdown, as the answer was written: on Ctrl+Shift+C, and on Ctrl+C when the reader asks.
@@ -798,19 +783,6 @@ async function readPhrases() {
   return parsePhrases(await askViewer('/api/phrases'));
 }
 
-/**
- * @param {string | undefined} kept — a JSON text this browser kept
- * @returns {unknown} — none for one that cannot be read
- */
-function keptJson(kept) {
-  if (kept === undefined) return undefined;
-  try {
-    return JSON.parse(kept);
-  } catch {
-    return undefined;
-  }
-}
-
 /** @param {string} key */
 function readStorage(key) {
   try {
@@ -828,9 +800,6 @@ function writeStorage(key, value) {
     // storage is unavailable — the setting lasts until the page reloads
   }
 }
-
-/** How the projects' trees in the side panel are listed: by name, or by date modified (project-view.js). */
-const folderOrderKey = 'viewer.folderOrder';
 
 /** @returns {readonly import('./model/herdr.js').Opened[]} */
 function recentOpened() {

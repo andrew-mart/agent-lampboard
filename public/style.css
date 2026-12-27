@@ -15945,7 +15945,7 @@ div.blame-run {
   }
 
   /* The side panel a sheet from the bottom over the session, the session's head in sight above it: pulled down by its
-     top — the grip, the head — it is put away, its document docked under the feed (app.js, doc-dock.js) */
+     top — the grip, the head — it is put away, its document docked under the feed (file-panel.js, doc-dock.js) */
   .file-panel {
     position: fixed;
     inset: calc(env(safe-area-inset-top) + 28px) 0 0;
