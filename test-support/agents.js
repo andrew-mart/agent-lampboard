@@ -10,7 +10,6 @@ import { codexSessions } from '../server/codex-terminal.js';
 import { createComposer } from '../server/composer.js';
 import { createHerdrView } from '../server/herdr-view.js';
 import { createPaneTurns } from '../server/pane-turns.js';
-import { acceptTrust } from '../server/trust.js';
 import { withKeysOfHerdr } from './herdr-keys.js';
 
 /**
@@ -34,7 +33,7 @@ import { withKeysOfHerdr } from './herdr-keys.js';
  * @property {(session: string) => Promise<import('../server/claude-model.js').LastAnswer | undefined>} [claudeModelOf] - a
  *   session's last answer, for the model that it came from
  * @property {(session: string) => Promise<boolean>} [hasTranscript] - whether a Claude Code session has one to go on with
- * @property {{ looks: number, stepMs: number }} [trust] - how long the question whether to trust a folder is waited for
+ * @property {import('../server/trust.js').TrustPace} [trust] - how long the question whether to trust a folder is waited for
  * @property {import('../server/herdr-view.js').Restarting} [restart] - no agent can be ended, unless told
  */
 
@@ -62,14 +61,12 @@ export function herdrViewOver({
   const herdr = withKeysOfHerdr(run);
   /** @type {import('../server/sessions.js').SessionIndex['find']} */
   const find = async (session) => ((await hasTranscript(session)) ? { agent: 'claude', parts: [{ path: `${session}.jsonl`, end: undefined }] } : undefined);
-  /** @param {string} pane */
-  const trustFolder = (pane) => void acceptTrust(herdr, pane, trust).catch(() => undefined);
-  const shared = { herdr, state, sessions: { find, claudeModelOf, codexPrompts }, restart, trustFolder };
+  const shared = { herdr, state, sessions: { find, claudeModelOf, codexPrompts }, restart };
   const claude = claudeInTabs({ command: claudeCommand, gptCommand: claudeGptCommand, readRecords }, shared);
   const agy = agyInTabs({ command: agyCommand, runs: agyRuns, runsNow: agyRunsNow, seen: agySeen }, shared);
   const codex = codexInTabs({ command: codexCommand, threads: codexThreads }, shared);
   const agents = { claude: { inTabs: claude }, agy: { inTabs: agy }, codex: { inTabs: codex } };
-  return { ...createHerdrView({ herdr, agents, state, sessions, refreshMs, restart }), forkedFrom: claude.forkedFrom };
+  return { ...createHerdrView({ herdr, agents, state, sessions, refreshMs, restart, trustPace: trust }), forkedFrom: claude.forkedFrom };
 }
 
 /**
@@ -86,7 +83,7 @@ export function herdrViewOver({
  */
 
 /** @param {ToldOfPanes} told */
-export function composerOver({ herdr, find = async () => ({ kind: 'offline' }), isThere = async () => true, panes = createPaneTurns({ find, isThere }), codexLength = async () => 1, codexSideToggle, agyQueuedMode = async () => 'queue' }) {
+export function composerOver({ herdr, find = async () => ({ kind: 'offline' }), isThere = async () => true, panes = createPaneTurns({ find, startedIn: async () => ({ kind: 'offline' }), isThere }), codexLength = async () => 1, codexSideToggle, agyQueuedMode = async () => 'queue' }) {
   const agents = {
     claude: { inPane: claudeSession },
     agy: { inPane: agySessions(agyQueuedMode) },

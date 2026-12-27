@@ -42,6 +42,16 @@ export function lookFor({ unwritten, written }, feed) {
 }
 
 /**
+ * Those that the agent gave back before it wrote them down are waited for no more.
+ * @param {Sent} sent
+ * @param {string} words — as they came back: of one prompt, or of several together
+ * @returns {Sent}
+ */
+export function withoutGivenBack({ unwritten, written }, words) {
+  return { unwritten: unwritten.filter(({ text }) => !spaced(words).includes(spaced(text))), written };
+}
+
+/**
  * A prompt's text as it is compared: its spaces and line breaks as one space, none at its ends — and one after a shell
  * command's "!", which the terminal writes down whether it was typed or not.
  * @param {string} text

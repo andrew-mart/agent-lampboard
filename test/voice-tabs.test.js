@@ -1,13 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { giveDialogs } from '../test-support/browser-dialogs.js';
 
 const { window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, HTMLElement: window.HTMLElement, localStorage: window.localStorage,
   matchMedia: () => ({ matches: false }),
   fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })),
 });
+giveDialogs(window);
 const { createVoiceDock } = await import('../public/view/voice.js');
+const { pageAround } = await import('../test-support/around-view.js');
 const { openComposer } = await import('../test-support/composer.js');
 
 const settled = () => new Promise((done) => setTimeout(done, 20));
@@ -62,7 +65,9 @@ function browser(t, onChange) {
     close() { closed.push(this.session); }
   }
   Object.assign(window, { WebSocket: Signal, RTCPeerConnection: Peer });
-  const voices = createVoiceDock(undefined, onChange);
+  const page = pageAround(window);
+  t.after(page.leave);
+  const voices = createVoiceDock(onChange === undefined ? {} : { onChange }, page.overlays);
   window.document.body.append(voices.element);
   /** @type {ReturnType<typeof openComposer> | undefined} */
   let view;
@@ -85,7 +90,7 @@ function browser(t, onChange) {
   };
   t.after(() => { view?.dispose(); window.dispatchEvent(new window.Event('pagehide')); window.document.body.replaceChildren(); });
   const serverClosed=()=>activeSocket?.dispatchEvent(new window.CloseEvent('close',{code:1000}));
-  return { view: () => view, voices, opened, closed, visit, press, tracks, devices, serverClosed, captures: () => captures, statsReads: () => statsReads };
+  return { page, view: () => view, voices, opened, closed, visit, press, tracks, devices, serverClosed, captures: () => captures, statsReads: () => statsReads };
 }
 
 test('The voice and meeting options are handed to the page\'s menu, the microphone alone staying by the box', async (t) => {
@@ -94,6 +99,39 @@ test('The voice and meeting options are handed to the page\'s menu, the micropho
   const shown = [...(view()?.element.querySelectorAll('.composer-tools button') ?? [])].map((one) => one.getAttribute('aria-label'));
   assert.ok(shown.includes('Start voice mode') && !shown.includes('Voice and meeting options'), shown.join(', '));
   assert.equal(view()?.voiceOptions?.title, 'Voice and meeting options');
+});
+
+test('The voice and meeting options go at a press beside them, and have what was written in them as they are opened again', async (t) => {
+  const { page, visit, press } = browser(t);
+  const options = () => window.document.querySelector('dialog[open]');
+  const context = () => {
+    const box = options()?.querySelector('textarea');
+    assert.ok(box instanceof window.HTMLTextAreaElement);
+    return box;
+  };
+  await visit('first');
+  await press('Voice and meeting options');
+  context().value = 'Talk of the clock';
+
+  page.press(options());
+  const beside = options();
+  await press('Voice and meeting options');
+
+  assert.deepEqual([beside, context().value], [null, 'Talk of the clock']);
+});
+
+test('The voice and meeting options are put away as they lead on to the notes of a meeting, and by their own button', async (t) => {
+  const { visit, press } = browser(t);
+  const dialogs = () => [...window.document.querySelectorAll('dialog[open]')].map((one) => one.getAttribute('aria-label'));
+  await visit('first');
+
+  const seen = [];
+  for (const button of ['Voice and meeting options', 'Close voice settings', 'Voice and meeting options', 'Follow this call', 'Hide meeting reader']) {
+    await press(button);
+    seen.push(dialogs());
+  }
+
+  assert.deepEqual(seen, [['Voice and meeting options'], [], ['Voice and meeting options'], ['Live meeting'], []]);
 });
 
 test('Meeting setup starts a silent call with both inputs, without changing ordinary voice',async t=>{

@@ -110,20 +110,44 @@ test('feedHub_Should_FollowFeedsOverOneStream_EachHearingItsOwn', async () => {
   );
 });
 
-// A feed closed is let go of: the viewer is told, and what still comes for it is not heard
-test('feedHub_Should_LetGoOfFeedClosed', async () => {
+// The request for it may have been given up, and be longer on its way than the word that lets go of it: the viewer follows it then
+test('A feed closed is let go of, and once more as the viewer tells of it after that; nothing of it is heard', async () => {
   const page = hubOf();
   const a = page.feed('a', { session: 's1' });
   const [source] = page.sources;
   assert.ok(source);
   source.emit('open');
   await page.settle();
+  const asked = () => page.asked.map((one) => `${one.path} ${one.body.feed}`);
 
   a.close();
   await page.settle();
-  source.emit('entries', { feed: 'f1', data: [{ uuid: 'u2' }] });
+  const closed = asked();
+  for (const event of ['entries', 'cursor', 'ready']) source.emit(event, { feed: 'f1', data: null });
+  await page.settle();
 
-  assert.deepEqual({ asked: page.asked.map((one) => `${one.path} ${one.body.feed}`), heard: page.heard }, { asked: ['/api/feeds/watch f1', '/api/feeds/unwatch f1'], heard: ['a open {"resumed":false}'] });
+  assert.deepEqual([closed, asked().slice(closed.length)], [['/api/feeds/watch f1', '/api/feeds/unwatch f1'], ['/api/feeds/unwatch f1']]);
+  assert.deepEqual(page.heard, ['a open {"resumed":false}']);
+});
+
+test('A feed the viewer tells of over a stream opened since is let go of at once, though it was being told so over the one before', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const page = hubOf({ answer: (path) => (path === '/api/feeds/unwatch' ? 'no-answer' : undefined) });
+  const a = page.feed('a', { session: 's1' });
+  const [source] = page.sources;
+  assert.ok(source);
+  source.emit('open');
+  await page.settle();
+  const letGo = () => page.asked.filter(({ path }) => path === '/api/feeds/unwatch').length;
+  a.close();
+  await page.settle();
+  const before = letGo();
+
+  source.emit('open');
+  source.emit('entries', { feed: 'f1', data: [] });
+  await page.settle();
+
+  assert.deepEqual([before, letGo()], [1, 2]);
 });
 
 // The two requests go each by a way of its own. The viewer would go on for good with a feed asked for after it was let go of

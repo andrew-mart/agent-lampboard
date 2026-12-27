@@ -22,7 +22,6 @@ import { agyCommands, claudeCommands, codexCommands } from './commands.js';
 import { latestRecords, readSessionRecords, runningRecords, startedSessions } from './registry.js';
 import { createSessionIndex } from './sessions.js';
 import { createTranscripts } from './transcripts.js';
-import { acceptTrust } from './trust.js';
 import { readAgyUsage, readChatGptUsage, readCodexUsage, readUsage } from './usage.js';
 
 /**
@@ -80,8 +79,6 @@ import { readAgyUsage, readChatGptUsage, readCodexUsage, readUsage } from './usa
  * @typedef {AgentsDeps & import('./herdr-view.js').TabAgentDeps & { sessions: import('./sessions.js').SessionIndex }} Shared
  */
 
-/** An agent started from the page is watched this long for the question whether to trust its folder: 30 s. */
-const trustPace = { looks: 60, stepMs: 500 };
 /** The screen that tells a Codex session's model is read again this often at most: its feed asks many times a second. */
 const codexScreenMs = 2000;
 
@@ -100,7 +97,7 @@ export async function createAgents(settings, deps) {
     agy: createAgyConversations(agyHome),
     started: async () => (await Promise.all(Object.values(agents).map((agent) => agent.started?.() ?? []))).flat(),
   });
-  const shared = { ...deps, sessions, trustFolder: trustingIn(deps.herdr) };
+  const shared = { ...deps, sessions };
   const { agent: claude, forkedFrom } = claudeCode(settings.claude, shared);
   const { agent: agy, rewound } = await antigravity(settings.agy, agyHome, shared);
   /** @type {Agents} */
@@ -227,14 +224,4 @@ function codex({ folder, command, chatgptUsageFile }, shared) {
       }),
     models: models.choices,
   };
-}
-
-/**
- * The question whether to trust the folder, which an agent started there may ask, answered yes: the user chose the folder.
- * @param {import('./composer.js').RunHerdr} herdr
- * @returns {(pane: string) => void}
- */
-function trustingIn(herdr) {
-  // herdr gone meanwhile: nothing to answer
-  return (pane) => void acceptTrust(herdr, pane, trustPace).catch(() => undefined);
 }

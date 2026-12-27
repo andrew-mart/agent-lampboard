@@ -25,6 +25,7 @@ import { readRefusal, refusals } from './refusals.js';
  *
  * @typedef {object} Dialog
  * @property {string} id — tells what is asked, and how it stands, from anything else: an answer names it
+ * @property {string | undefined} [question] - tells what is asked alone: it stays as answers are ticked and the cursor goes along them
  * @property {readonly string[]} lines — what it says over its answers: the tabs of several questions, the question, a review of
  *   the answers
  * @property {readonly DialogOption[]} options — none on a screen only to be read
@@ -47,11 +48,12 @@ import { readRefusal, refusals } from './refusals.js';
 export function parseDialog(json) {
   if (!isRecord(json)) return undefined;
   const id = text(json.id);
+  const question = text(json.question);
   const lines = listOf(json.lines, text);
   const options = listOf(json.options, optionOf);
   const ways = listOf(json.ways, wayOf);
   if (id === undefined || lines === undefined || options === undefined || ways === undefined) return undefined;
-  return { id, lines, options, effort: effortOf(json.effort), ways, sessionOnly: json.sessionOnly === true };
+  return { id, question, lines, options, effort: effortOf(json.effort), ways, sessionOnly: json.sessionOnly === true };
 }
 
 /**

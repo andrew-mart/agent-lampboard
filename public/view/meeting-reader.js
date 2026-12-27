@@ -4,7 +4,7 @@ import { h } from './dom.js';
 import { meetingJournal } from './meeting-journal.js';
 import { meetingLayout } from './meeting-layout.js';
 import { meetingStyle, exportStyle } from './meeting-style.js';
-import { action, openDialog } from './voice-settings.js';
+import { action } from './voice-settings.js';
 import { isRecord } from '../model/narrow.js';
 
 /** @param {string} session */
@@ -16,8 +16,9 @@ export function voiceUrl(session) {
 }
 
 /** One reader renders the owner's events and the follower's reconnect snapshots alike.
- * @param {string} session */
-export function meetingReader(session) {
+ * @param {string} session
+ * @param {import('./overlays.js').Overlays} overlays */
+export function meetingReader(session, overlays) {
   const title = h('h2', { text: 'Meeting notes' });
   const status = h('div', { className: 'meeting-note', attrs: { role: 'status' } });
   const save = action('Save HTML');
@@ -201,18 +202,19 @@ export function meetingReader(session) {
     viewer?.close();
     viewer = undefined;
   }
-  function dismiss() {
-    revision++;
-    disconnect();
-    if (modal.open && typeof modal.close === 'function') modal.close();
-    modal.remove();
-  }
+  const dismiss = () => overlays.close(modal);
   hide.onclick = dismiss;
-  modal.onclose = () => {
-    if (!modal.open) dismiss();
-  };
   function show() {
-    if (!modal.isConnected || !modal.open) openDialog(modal);
+    overlays.open(modal, {
+      of: session,
+      // not by a press beside them: a meeting that has ended leaves its notes here alone, unless they were saved, and whoever
+      // follows one does so no more once they are put away
+      closesOn: 'escape',
+      onClose: () => {
+        revision++;
+        disconnect();
+      },
+    });
   }
   function connect() {
     if (!following) return;

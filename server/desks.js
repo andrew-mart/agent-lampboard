@@ -16,7 +16,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { isRecord, recordOf, text } from '../public/model/narrow.js';
 import { changePins } from '../public/model/pins.js';
 import { deskFolder, deskPathIn, withNoteChange } from './desk-files.js';
-import { folderKey } from './folders.js';
+import { folderKey, withOlderKeysOf } from './folders.js';
+import { formats } from './formats.js';
 import { createStateFile, fileBehind } from './state-file.js';
 
 /**
@@ -44,11 +45,11 @@ const noDesk = { path: undefined, notes: [], pins: [], history: [] };
 const noSuchDesk = { ok: false, error: 'no-desk' };
 
 /**
- * The folder a session's work is in, for its desk: the one it started in; Codex's, the one it runs in.
+ * The folder a session's work is in, for its desk.
  * @param {{ agent: import('../public/model/composer.js').Agent, cwd: string | undefined, startedIn: string | undefined }} session
  */
 export function workFolderOf({ agent, cwd, startedIn }) {
-  return agent === 'codex' ? cwd : startedIn;
+  return formats[agent].worksWhereItRuns ? cwd : startedIn;
 }
 
 /**
@@ -76,8 +77,10 @@ export function createDesks({ registry, files, place }) {
     const forWorkspace = workspace === undefined ? undefined : chosen.workspaces[workspace];
     if (forWorkspace !== undefined && (await isThere(forWorkspace))) return forWorkspace;
     if (startedIn === undefined) return undefined;
-    for (const folder of upward(startedIn)) {
-      const forFolder = chosen.folders[folderKey(folder)];
+    const above = upward(startedIn);
+    const forFolders = await withOlderKeysOf(chosen.folders, above);
+    for (const folder of above) {
+      const forFolder = forFolders[folderKey(folder)];
       if (forFolder !== undefined && (await isThere(forFolder))) return forFolder;
       for (const found of await files.inFolder(folder)) if (await isThere(found)) return found;
     }
@@ -270,7 +273,7 @@ export function createDesks({ registry, files, place }) {
       const moved = where && (await atDesk({ where, named }, async ({ path, isInstead }) => {
         // no other desk goes in the place of one that is gone
         if (path === undefined || isInstead) return noSuchDesk;
-        return files.move(path, folder, (from, to) => choices.change((chosen) => withDeskMoved(withTakenUp(chosen, where, from), from, to)));
+        return files.move(path, folder, (from, to) => choices.change(async (chosen) => withDeskMoved(await withTakenUp(chosen, where, from), from, to)));
       }));
       return moved ?? noSuchDesk;
     },
@@ -296,15 +299,16 @@ export function createDesks({ registry, files, place }) {
  * @param {Chosen} chosen
  * @param {SessionPlace} where
  * @param {string} path
- * @returns {Chosen}
+ * @returns {Promise<Chosen>}
  */
-function withTakenUp(chosen, { workspace, startedIn }, path) {
+async function withTakenUp(chosen, { workspace, startedIn }, path) {
   /** @param {string | undefined} left */
   const lately = (left) => [...new Set([path, left, ...chosen.recent])].filter((one) => one !== undefined).slice(0, keptRecent);
   if (workspace !== undefined) return { ...chosen, workspaces: { ...chosen.workspaces, [workspace]: path }, recent: lately(chosen.workspaces[workspace]) };
   if (startedIn === undefined) return { ...chosen, recent: lately(undefined) };
   const folder = folderKey(startedIn);
-  return { ...chosen, folders: { ...chosen.folders, [folder]: path }, recent: lately(chosen.folders[folder]) };
+  const folders = await withOlderKeysOf(chosen.folders, [startedIn]);
+  return { ...chosen, folders: { ...folders, [folder]: path }, recent: lately(folders[folder]) };
 }
 
 /**

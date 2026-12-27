@@ -2,6 +2,7 @@
 // The form of a new tab beside the open one: its name, with an icon of its own, the folder it opens in, and what it starts
 // with.
 import { systemFolder } from '../model/folders.js';
+import { whyNotDone } from '../model/herdr-commands.js';
 import { labelWithIcon } from '../model/tab-icon.js';
 import { h, isEnterMeant } from './dom.js';
 import { folderExample, offerFolders } from './folder-offers.js';
@@ -65,7 +66,7 @@ export function createNewTabForm({ within, beside, installed, carryOut, folders,
     }
     markSending(false);
     message.hidden = false;
-    message.textContent = outcome.error === 'no-folder' ? `No folder ${typed ?? ''}` : 'herdr did not open a tab.';
+    message.textContent = outcome.error === 'no-folder' ? `No folder ${typed ?? ''}` : whyNotDone(outcome, 'herdr did not open a tab.');
   };
   name.addEventListener('keydown', (event) => {
     if (!isEnterMeant(event)) return;

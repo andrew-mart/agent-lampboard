@@ -83,21 +83,27 @@ export function createHerdrCatchUp({ page, state, everyMs }) {
       const agent = opened && agentToKeepLit(layout, opened);
       if (agent !== undefined) toggleKept(agent);
     },
-    /** @type {import('../model/herdr-commands.js').CarryOut} */
+    /**
+     * What was done shows once this is over. One that nothing was heard of may be done all the same: herdr is looked at then too,
+     * which is not waited for, the viewer being out of reach maybe.
+     * @type {import('../model/herdr-commands.js').CarryOut}
+     */
     async carryOut(name, parts) {
       const outcome = await tellHerdr(name, parts);
       if (outcome.ok) await ofLayout.look();
+      else if (outcome.error === 'no-answer') void ofLayout.look();
       return outcome;
     },
     /**
-     * A side conversation of Codex archived, as Codex does in its terminal.
+     * A side conversation of Codex archived, as Codex does in its terminal. It shows as what a command does (carryOut).
      * @param {string} session
-     * @returns {Promise<import('../model/composer.js').ArchiveReply>}
+     * @returns {Promise<{ ok: boolean }>}
      */
     async archiveSide(session) {
       const reply = parseArchiveReply(await tellViewer('/api/side/archive', { session }));
       if (reply?.ok) await ofLayout.look();
-      return reply ?? { ok: false, error: 'send-failed' };
+      else if (reply === undefined) void ofLayout.look();
+      return { ok: reply?.ok === true };
     },
   };
 }

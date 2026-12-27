@@ -36,7 +36,8 @@ import { alongBar } from './placing.js';
 export function createSessionModelPicker(id, { agent, typeCommand, onActiveChange, onOpen }, overlays) {
   if (agent === 'claude') return claudePicker(id, { openModels: () => typeCommand('/model'), onActiveChange, onOpen }, overlays);
   const hooks = { set: (/** @type {string} */ args) => typeCommand(`/model ${args}`), onActiveChange, onOpen };
-  return agent === 'agy' ? agyPicker(id, hooks, overlays) : codexPicker(id, hooks, overlays);
+  const pickerOf = { codex: codexPicker, agy: agyPicker };
+  return pickerOf[agent](id, hooks, overlays);
 }
 
 /** @typedef {PickerHooks & { set: (args: string) => Promise<boolean> }} CatalogHooks — set: /model typed with these, whether it was taken */

@@ -10,7 +10,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { isRecord, text } from '../public/model/narrow.js';
 import { parseSteps, recordStep, stepOf } from '../public/model/notes-history.js';
 import { changeNotes, changesFrom, parseNotes } from '../public/model/notes.js';
-import { parsePins, pinKey } from '../public/model/pins.js';
+import { samePath } from '../public/model/paths.js';
+import { parsePins } from '../public/model/pins.js';
 import { createStateFile, fileBehind, isTrouble } from './state-file.js';
 import { createTurns } from './turns.js';
 
@@ -257,7 +258,7 @@ function withNotesFrom(desk, other) {
  */
 function withChangesFrom(desk, { before, now }) {
   /** @param {readonly Pin[]} pins @param {Pin} pin */
-  const isAmong = (pins, pin) => pins.some(({ path }) => pinKey(path) === pinKey(pin.path));
+  const isAmong = (pins, pin) => pins.some(({ path }) => samePath(path, pin.path));
   const pinnedThere = now.pins.filter((pin) => !isAmong(before.pins, pin) && !isAmong(desk.pins, pin));
   const left = desk.pins.filter((pin) => isAmong(now.pins, pin) || !isAmong(before.pins, pin));
   return { ...withNotesFrom(desk, { before: before.notes, now: now.notes }), pins: [...pinnedThere, ...left] };

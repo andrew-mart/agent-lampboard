@@ -24,6 +24,7 @@ import { folderAddress } from '../public/model/folder-address.js';
 import { readReply } from '../public/model/herdr-commands.js';
 import { isRecord } from '../public/model/narrow.js';
 import { palettes } from '../public/model/palettes.js';
+import { answerMs } from '../public/view/ask-viewer.js';
 import { startServer } from '../server/app.js';
 import { tagOf } from '../server/http.js';
 import { createSessionIndex } from '../server/sessions.js';
@@ -197,6 +198,7 @@ const splitInTwo = (workspace, beside) => ({ ...workspace, tabs: workspace.tabs.
  * @property {string | ((text: string) => boolean)} [refused] A prompt that the terminal does not take.
  * @property {Partial<ReturnType<typeof fakeComposer>['composer']>} [terminal] What the terminal does in place of the
  *   stand-in's acts.
+ * @property {() => Promise<any>} [carryOut] What comes of a command to herdr: each is done, unless told.
  * @property {import('../public/model/palettes.js').Palette} [palette]
  * @property {readonly import('../server/app.js').PublicAddress[]} [publicAddresses]
  * @property {boolean} [sessionRunning] Claude Code has the session open.
@@ -238,6 +240,7 @@ async function withServer(
     takenBack,
     refused,
     terminal = {},
+    carryOut = async () => ({ ok: true, target: '#/pane/w1:p2' }),
     palette = 'clay',
     publicAddresses = [],
     sessionRunning = true,
@@ -308,7 +311,7 @@ async function withServer(
     history: async () => ({ [sessionId]: { ...closedPlace, workspace } }),
     carryOut: async (name, parts) => {
       carriedOut.push([name, parts]);
-      return readReply(name, { ok: true, target: '#/pane/w1:p2' });
+      return readReply(name, await carryOut());
     },
   };
   // A pane's terminal shows one screen and closes; the keys typed into a pane are recorded
@@ -478,6 +481,23 @@ test('A prompt taken back is not typed any more under its id, whether it was tol
   assert.equal(unnamed.status, 400);
 });
 
+// a menu may stay open in the terminal for a night, and the ids of the prompts typed before are few enough
+test('A prompt that waits is told of again and again while its agent asks something, and goes under its id at last; no other one refused so does', async (t) => {
+  /** @type {import('../server/composer.js').SendOutcome} */
+  let outcome = { ok: false, error: 'asking' };
+  const { port, root } = await withServer(t, { terminal: { send: async () => outcome } });
+  /** @param {object} told */
+  const tell = async (told) => JSON.parse((await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: 'Go on', refusalStands: true, ...told }))).body);
+
+  const whileAsking = [await tell({ id: 'p-1', waits: true }), await tell({ id: 'p-1', waits: true }), await tell({ id: 'p-2' })];
+  outcome = { ok: true, pane: 'w3D:p1' };
+  const answered = [await tell({ id: 'p-1', waits: true }), await tell({ id: 'p-2' })];
+
+  const asking = { ok: false, error: 'asking' };
+  assert.deepEqual([whileAsking, answered], [[asking, asking, asking], [outcome, { ok: true, isBack: true }]]);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(join(root, 'prompts-sent.json'), 'utf8'))), [`${sessionId} p-2`, `${sessionId} p-1`]);
+});
+
 test('A prompt taken back while it is being typed is told as it went; refused just then, it is not typed any more', async (t) => {
   /** @type {readonly import('../server/composer.js').SendOutcome[]} */
   const outcomes = [{ ok: true, pane: 'w3D:p1' }, { ok: false, error: 'not-typed' }];
@@ -529,19 +549,41 @@ test('btw_Should_PassSideQuestionFromViewerPage_And_GiveAnswerBack', async (t) =
   assert.deepEqual(calls, [['btw', sessionId, 'Where is the retry limit?']]);
 });
 
-// Claude may think over it for minutes, and what stands between gives up on a reply of which nothing comes
-test('The reply to a side question shows that it is coming until the answer is there', async (t) => {
-  /** @type {((reply: import('../server/composer.js').BtwReply) => void) | undefined} */
-  let answer;
-  const { port } = await withServer(t, { terminal: { btw: () => new Promise((resolve) => (answer = resolve)) } });
-  t.mock.timers.enable({ apis: ['setInterval'] });
-  const reply = post(port, '/api/btw', pageHeaders(port), JSON.stringify({ session: sessionId, question: 'Which limit?' }));
-  while (answer === undefined) await new Promise((resolve) => setTimeout(resolve, 5));
+/** What is done in herdr or in a terminal, which takes its time: its turn there, an agent that ends, a summary written for minutes. */
+const takesItsTime = [
+  { what: 'A side question', path: '/api/btw', told: { question: 'Which limit?' } },
+  { what: 'A rewind', path: '/api/rewind', told: { prompt: 'u1', action: 'conversation' } },
+  { what: 'The archiving of a side conversation', path: '/api/side/archive', told: {} },
+  { what: 'A command to herdr', path: '/api/herdr/restartSession', told: { variables: 'none', launcher: 'as-it-ran' } },
+];
+for (const { what, path, told } of takesItsTime) {
+  // a page takes a request of which nothing comes for lost, and so does a proxy in front of the viewer
+  test(`${what} under way says so twice in the time a page waits for a sign of it, until it is done`, async (t) => {
+    /** @type {((outcome: { ok: true }) => void) | undefined} */
+    let end;
+    /** @returns {Promise<any>} */
+    const underWay = () => new Promise((resolve) => (end = resolve));
+    const { port } = await withServer(t, { terminal: { btw: underWay, rewind: underWay, archiveSide: underWay }, carryOut: underWay });
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    const reply = post(port, path, pageHeaders(port), JSON.stringify({ session: sessionId, ...told }));
+    while (end === undefined) await new Promise((resolve) => setTimeout(resolve, 5));
 
-  t.mock.timers.tick(30_000);
-  answer({ ok: true, answer: '60 a minute' });
+    t.mock.timers.tick(answerMs);
+    end({ ok: true });
 
-  assert.equal((await reply).body, '  {"ok":true,"answer":"60 a minute"}');
+    assert.match((await reply).body, /^ {2,}\{"ok":true\}$/);
+  });
+}
+
+test('What the viewer fails at while its reply was under way is told as that, and why is in its log', async (t) => {
+  const logged = t.mock.method(console, 'error', () => undefined);
+  const why = new Error('The disk is full');
+  const { port } = await withServer(t, { carryOut: () => Promise.reject(why) });
+
+  const reply = await askFor(port, 'closeTab', { tab: 'w1:t1' });
+
+  assert.deepEqual(JSON.parse(reply.body), { ok: false, error: 'viewer-failed' });
+  assert.deepEqual(logged.mock.calls.map(({ arguments: [, error] }) => error), [why]);
 });
 
 // The page asking again for its side question — its request lost — gets the answer of the one asked, not a question
@@ -1456,6 +1498,22 @@ test('What came of a prompt cut short is told by the transcript as Claude is sto
 
   assert.deepEqual(told, [[first, third].join('\n')]);
 });
+
+for (const [how, address] of /** @type {const} */ ([['taken back out of the queue', '/api/queue/back'], ['given back as the agent was stopped', '/api/interrupt']])) {
+  test(`A long prompt ${how} is looked for no more: the next one, made of its words, is not taken for it cut short`, async (t) => {
+    const [first, second, third] = longLines;
+    const sent = [first, second, third].join('\n');
+    const terminal = { takeBackQueue: async () => ({ ok: /** @type {const} */ (true), text: sent }), interrupt: async () => ({ ok: /** @type {const} */ (true), pane: 'w1:p1', prompt: sent }) };
+    const { base, port, file } = await withServer(t, { terminal });
+    await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: sent }));
+
+    await post(port, address, pageHeaders(port), JSON.stringify({ session: sessionId }));
+    await appendFile(file, promptLine('u2', [first, third].join('\n')));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+
+    assert.equal(await cutHeld(base, sessionId), undefined);
+  });
+}
 
 /** Makes the line of a prompt that Claude Code writes down now. @param {string} uuid @param {string} text */
 const promptWrittenNow = (uuid, text) => promptLine(uuid, text).replace(at, new Date().toISOString());
@@ -2967,13 +3025,15 @@ test('interrupt_Should_GiveAgysPromptBack_When_AgyHadDoneNothingForItYet', { tim
   });
   const thinking = { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-10T06:35:01Z', thinking: 'The list is long' };
   await appendFile(join(home, 'brain', started, '.system_generated', 'logs', 'transcript_full.jsonl'), `${JSON.stringify(thinking)}\n`);
-  const { port } = await withServer(t, { agy: home, terminal: { interrupt: async (_, unanswered = async () => undefined) => ({ ok: true, pane: 'w3D:p1', prompt: (await unanswered())?.text }) } });
+  const { base, port } = await withServer(t, { agy: home, terminal: { interrupt: async (_, unanswered = async () => undefined) => ({ ok: true, pane: 'w3D:p1', prompt: (await unanswered())?.text }) } });
   const stop = async (/** @type {string} */ session) => JSON.parse((await post(port, '/api/interrupt', pageHeaders(port), JSON.stringify({ session }))).body);
 
   assert.deepEqual([await stop(waiting), await stop(started)], [
     { ok: true, pane: 'w3D:p1', prompt: 'Count the shop tests' },
     { ok: true, pane: 'w3D:p1' },
   ]);
+  const { entries } = await (await fetch(`${base}/api/snapshot?session=${waiting}`)).json();
+  assert.deepEqual(uuids({ data: entries }), ['agy-0']);
 });
 
 // What a session's "/" offers is asked for by its agent and the folder it started in — its project's skills and commands
@@ -3109,6 +3169,23 @@ test('sessions_Should_SendOnlySessionsChangedSinceVersionPageHas', async (t) => 
 
   assert.deepEqual([first.sessions.map((/** @type {{ id: string }} */ session) => session.id), quiet.sessions, written.sessions.map((/** @type {{ id: string }} */ session) => session.id)], [[sessionId], [], [sessionId]]);
   assert.equal(written.total, 1);
+});
+
+// It was loaded before the viewer told of its runs, and stays open over an update. The clock may have been set back since the run
+// before: what that one told is ahead of all that this one has
+test('A page that names no run is told what changed since what this run told it, and the whole list for the version of another', async (t) => {
+  const { file, base } = await withServer(t);
+  await writeFile(join(dirname(file), '3f2c9a50-1111-4222-8333-944455557777.jsonl'), promptLine('u1', 'Another one'));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  /** @param {number | ''} version @returns {Promise<{ version: number, sessions: unknown[] }>} */
+  const since = async (version) => (await fetch(`${base}/api/sessions?since=${version}`)).json();
+  const first = await since('');
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await appendFile(file, promptLine('u2', 'Next question'));
+
+  const [ofThisRun, ofOneBefore, ofOneAhead] = [await since(first.version), await since(first.version - 1), await since(first.version + 3_600_000)];
+
+  assert.deepEqual([first, ofThisRun, ofOneBefore, ofOneAhead].map(({ sessions }) => sessions.length), [2, 1, 2, 2]);
 });
 
 test('stream_Should_SendOnlyLatestEntriesOfLongSessionAndCountEarlierOnes', async (t) => {

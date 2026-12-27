@@ -62,13 +62,15 @@ test('A command of herdr’s goes to the viewer by its name, and what came of it
   assert.deepEqual(await got[0]?.json(), { tab: 'w1:t1' });
 });
 
-test('A command the viewer refuses in plain words, or does not answer, is one that failed', async () => {
-  viewerGiving(new Response('Not found', { status: 404 }));
+test('A command the viewer refuses in plain words, or fails at, is not done; one it does not answer may be', async () => {
+  viewerGiving(new Response('Not found', { status: 404, headers }));
   const refused = await tellHerdr('closeTab', { tab: 'w1:t1' });
+  viewerGiving(new Response(null, { status: 500, headers }));
+  const failedAt = await tellHerdr('closeTab', { tab: 'w1:t1' });
   viewerGiving();
   const outOfReach = await tellHerdr('createWorkspace', { label: 'notes', folder: '~/notes', start: 'shell', create: false });
 
-  assert.deepEqual([refused, outOfReach], [{ ok: false, error: 'failed' }, { ok: false, error: 'failed' }]);
+  assert.deepEqual([refused, failedAt, outOfReach].map((outcome) => outcome.ok || outcome.error), ['failed', 'failed', 'no-answer']);
 });
 
 test('What is told as the page may be closed still goes when it is', async () => {
@@ -174,12 +176,13 @@ test('An answer is waited for as long as told, and no longer', async (t) => {
   assert.deepEqual(answers, [{ state: 'live' }, undefined]);
 });
 
-// Over a slow line a long note is minutes on its way: given up before it is there, it would never be
-test('What is long has as much longer to be answered: a second for each thousand characters of it', async (t) => {
+// Whatever is told may be a change, and what comes after it waits. Over a slow line a long note is minutes on its way: given up
+// before it is there, it would never be
+test('What is told is given up after twenty seconds, whoever tells it, and a second more for each thousand characters of it', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const viewer = createViewerByHand();
 
-  void tellViewer('/api/notes', { text: 'x'.repeat(40_000) }, { withinMs: 20_000 });
+  void tellViewer('/api/notes', { text: 'x'.repeat(40_000) });
   t.mock.timers.tick(60_000);
   const meanwhile = viewer.waiting();
   t.mock.timers.tick(1000);

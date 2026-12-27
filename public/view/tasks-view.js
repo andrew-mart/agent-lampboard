@@ -6,11 +6,13 @@ import { parseTasks, tasksSummary, taskState } from '../model/tasks.js';
 import { isRecord, text } from '../model/narrow.js';
 import { arrange, h } from './dom.js';
 import { icon } from './icons.js';
+import { pollWhileShown } from './polling.js';
 
 /**
  * @typedef {import('../model/tasks.js').Task} Task
- * @typedef {{ element: HTMLElement, size: number | undefined, reading: boolean, next: ReturnType<typeof setTimeout> | undefined }} Output
- *   — a command's output shown: size: where it was read to; reading: it is being read on; next: the time it is read again
+ * @typedef {import('./polling.js').PollPatience} PollPatience
+ * @typedef {{ element: HTMLElement, size: number | undefined, poll: { stop: () => void } | undefined }} Output
+ *   — a command's output shown: size: where it was read to; poll: what reads it on, none while nothing does
  */
 
 /**
@@ -28,7 +30,7 @@ import { icon } from './icons.js';
 
 /**
  * The viewer is asked this often while something runs, and this often while nothing does — and at once whenever the
- * session writes something (poke): a task started or ended shows in its transcript.
+ * session writes something (poke): a task started or ended shows in its transcript. Not while the page is out of sight.
  */
 const runningEveryMs = 15_000;
 const idleEveryMs = 60_000;
@@ -40,8 +42,8 @@ const notKept = 'The output is no longer kept: it is cleared after a while.';
 
 /**
  * @param {{
- *   askForTasks: () => Promise<unknown>,
- *   askForOutput: (task: string, from: number | undefined) => Promise<unknown>,
+ *   askForTasks: (patience: PollPatience) => Promise<unknown>,
+ *   askForOutput: (task: string, from: number | undefined, patience: PollPatience) => Promise<unknown>,
  *   openSubagent: (toolUseId: string, holder: HTMLElement, signal: AbortSignal) => void,
  * }} deps — askForTasks, askForOutput: what the viewer replies, none if it did not answer; from: where a task's output was read
  *   to last; openSubagent: a subagent's live transcript into the holder, followed until the signal
@@ -54,9 +56,6 @@ export function createTasksView({ askForTasks, askForOutput, openSubagent }) {
   const element = h('section', { className: 'tasks', attrs: { hidden: '', 'aria-label': 'Background work' } }, [bar, list]);
   /** @type {Map<string, TaskRow>} */
   const rows = new Map();
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let timer;
-  let disposed = false;
 
   bar.addEventListener('click', () => {
     list.hidden = !list.hidden;
@@ -64,10 +63,16 @@ export function createTasksView({ askForTasks, askForOutput, openSubagent }) {
     element.classList.toggle('open', !list.hidden);
   });
 
+  /** A command's output is read no more, until its row is opened again. @param {TaskRow} row */
+  const stopReading = ({ output }) => {
+    if (output === undefined) return;
+    output.poll?.stop();
+    output.poll = undefined;
+  };
   /** A row gone, by itself or with the view. @param {TaskRow} row */
   const letGo = (row) => {
     row.life.abort();
-    clearTimeout(row.output?.next);
+    stopReading(row);
   };
 
   /**
@@ -76,32 +81,34 @@ export function createTasksView({ askForTasks, askForOutput, openSubagent }) {
    * @param {TaskRow} row
    * @param {Output} output
    */
-  const readOutput = async (row, output) => {
-    output.reading = true;
-    const from = output.size;
-    const reply = await askForOutput(row.task.id, from);
-    if (row.life.signal.aborted) return;
-    const chunk = isRecord(reply) && typeof reply.size === 'number' ? { text: text(reply.text) ?? '', size: reply.size } : undefined;
-    if (chunk === undefined) {
-      output.reading = false;
-      if (from === undefined) output.element.replaceWith(h('div', { className: 'task-note', text: notKept }));
-      return;
-    }
-    const atEnd = output.element.scrollTop + output.element.clientHeight >= output.element.scrollHeight - 4;
-    output.element.append(withoutColours(chunk.text));
-    if (atEnd) output.element.scrollTop = output.element.scrollHeight;
-    output.size = chunk.size;
-    if (!row.element.open || (row.task.state !== 'running' && chunk.text === '')) {
-      output.reading = false;
-      return;
-    }
-    output.next = setTimeout(() => void readOutput(row, output), outputEveryMs);
+  const readOn = (row, output) => {
+    output.poll = pollWhileShown(window, {
+      ask: (patience) => askForOutput(row.task.id, output.size, patience),
+      told(reply) {
+        // the viewer did not answer, and is asked again
+        if (reply === undefined) return;
+        const chunk = isRecord(reply) && typeof reply.size === 'number' ? { text: text(reply.text) ?? '', size: reply.size } : undefined;
+        if (chunk === undefined) {
+          stopReading(row);
+          row.output = undefined;
+          if (output.size === undefined) output.element.replaceWith(h('div', { className: 'task-note', text: notKept }));
+          return;
+        }
+        const atEnd = output.element.scrollTop + output.element.clientHeight >= output.element.scrollHeight - 4;
+        output.element.append(withoutColours(chunk.text));
+        if (atEnd) output.element.scrollTop = output.element.scrollHeight;
+        output.size = chunk.size;
+        if (row.task.state !== 'running' && chunk.text === '') stopReading(row);
+      },
+      everyMs: outputEveryMs,
+      first: 'now',
+    });
   };
 
   /** @param {TaskRow} row */
   const openRow = (row) => {
     if (row.opened) {
-      if (row.output !== undefined && !row.output.reading) void readOutput(row, row.output);
+      if (row.output !== undefined && row.output.poll === undefined) readOn(row, row.output);
       return;
     }
     row.opened = true;
@@ -115,9 +122,9 @@ export function createTasksView({ askForTasks, askForOutput, openSubagent }) {
       row.body.append(h('div', { className: 'task-note', text: notKept }));
       return;
     }
-    row.output = { element: h('pre', { className: 'task-output' }), size: undefined, reading: false, next: undefined };
+    row.output = { element: h('pre', { className: 'task-output' }), size: undefined, poll: undefined };
     row.body.append(row.output.element);
-    void readOutput(row, row.output);
+    readOn(row, row.output);
   };
 
   /** @param {Task} task */
@@ -133,6 +140,7 @@ export function createTasksView({ askForTasks, askForOutput, openSubagent }) {
     const row = { element: rowElement, title, detail, state, body, task, opened: false, output: undefined, life: new AbortController() };
     rowElement.addEventListener('toggle', () => {
       if (rowElement.open) openRow(row);
+      else stopReading(row);
     });
     rows.set(task.id, row);
     return row;
@@ -169,37 +177,26 @@ export function createTasksView({ askForTasks, askForOutput, openSubagent }) {
     }
   };
 
-  /** Asking for the list now; told the session wrote something meanwhile, asked again as the answer comes. */
-  let asking = false;
-  let pokedMeanwhile = false;
-  const refresh = async () => {
-    if (asking) {
-      pokedMeanwhile = true;
-      return;
-    }
-    asking = true;
-    clearTimeout(timer);
-    const reply = await askForTasks();
-    asking = false;
-    if (disposed) return;
-    const tasks = parseTasks(reply);
-    if (reply !== undefined) render(tasks);
-    if (pokedMeanwhile) {
-      pokedMeanwhile = false;
-      void refresh();
-      return;
-    }
-    timer = setTimeout(() => void refresh(), tasks.some((task) => task.state === 'running') ? runningEveryMs : idleEveryMs);
-  };
-  void refresh();
+  /** Whether any runs, as the viewer told last. */
+  let doesAnyRun = false;
+  const poll = pollWhileShown(window, {
+    ask: askForTasks,
+    told(reply) {
+      if (reply === undefined) return;
+      const tasks = parseTasks(reply);
+      doesAnyRun = tasks.some((task) => task.state === 'running');
+      render(tasks);
+    },
+    everyMs: () => (doesAnyRun ? runningEveryMs : idleEveryMs),
+    first: 'now',
+  });
 
   return {
     element,
     /** The session wrote something — a task started or ended shows in its transcript: the list asked for at once. */
-    poke: () => void refresh(),
+    poke: () => poll.poke(),
     dispose() {
-      disposed = true;
-      clearTimeout(timer);
+      poll.stop();
       for (const row of rows.values()) letGo(row);
     },
   };

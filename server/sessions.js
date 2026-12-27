@@ -185,12 +185,12 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    * page that polls the list gets a couple of sessions, not all of them. Without a version, or with one of another run of the
    * viewer, all of them.
    * total — how many there are: fewer than the caller has means some were deleted.
-   * @param {ListCursor | undefined} from
+   * @param {{ run: string | undefined, version: number } | undefined} from — run: none told by a page loaded before runs were
    * @param {string} [observed] - the specific poll that told the page something changed
    * @returns {Promise<ListCursor & { total: number, sessions: readonly SessionInfo[] }>}
    */
   async function changes(from, observed) {
-    const since = from?.run === run ? from.version : undefined;
+    const since = from !== undefined && canTellSince(from) ? from.version : undefined;
     const snapshot = published !== undefined && published.observed === observed ? published.listing : undefined;
     const all = snapshot && since !== undefined && since < snapshot.version ? snapshot : await listed();
     const changed = since === undefined ? all.sessions : all.sessions.filter(({ id }) => {
@@ -198,6 +198,15 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
       return row !== undefined && row.changedAt > since;
     });
     return { run, version: all.version, total: all.sessions.length, sessions: changed };
+  }
+
+  /**
+   * Whether this run can tell what changed since a version: since one of its own. A page loaded before runs were told names none,
+   * and what it has of a run before is older than all that this one has, unless the clock was set back since.
+   * @param {{ run: string | undefined, version: number }} from
+   */
+  function canTellSince({ run: named, version }) {
+    return named === undefined ? version <= lastVersion : named === run;
   }
 
   // Requests may share a scan only until it starts. Keep later scans from publishing out of order.

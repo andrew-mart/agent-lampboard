@@ -80,6 +80,27 @@ test('pollWhileShown_Should_AskAgainOnlyAWhileAfterTheAnswerCame_NeverTwiceAtOnc
   assert.deepEqual({ asked, beforeItsTime }, { asked: [0, 9000, 12000], beforeItsTime: 1 });
 });
 
+test('How long after an answer a poll asks again may be for the answer to tell', async () => {
+  const shown = pageAt('visible');
+  /** @type {number[]} */
+  const asked = [];
+  let everyMs = 1000;
+  const poll = pollWhileShown(shown.page, {
+    ask: async () => void asked.push(shown.now()),
+    told: () => void (everyMs *= 2),
+    everyMs: () => everyMs,
+    first: 'now',
+  });
+
+  for (let second = 0; second < 7; second += 1) {
+    await settled();
+    shown.pass(1000);
+  }
+  poll.stop();
+
+  assert.deepEqual(asked, [0, 2000, 6000]);
+});
+
 // A page out of sight asks nothing — a phone's app put away, a tab behind others — and once it is in sight again it
 // asks at once, then on as before; stopped, it asks no more
 test('pollWhileShown_Should_AskNothingWhileHidden_AndAtOnceWhenShownAgain_UntilStopped', async () => {

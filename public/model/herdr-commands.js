@@ -22,16 +22,21 @@ const launchers = /** @type {const} */ (['as-it-ran', 'claude', 'claude-gpt']);
  */
 
 /**
- * What comes of a command. A reply of no known shape, or none — the viewer out of reach — is a command that failed.
- * @typedef {{ ok: true } | { ok: false, error: 'empty' | 'failed' }} Done — empty: a name of nothing but spaces; failed:
- *   herdr did not do it
- * @typedef {{ ok: true, target: string } | { ok: false, error: 'no-folder' | 'failed' }} NewTab — target: its page address;
- *   no-folder: the folder it was to open in is not there
- * @typedef {{ ok: true, target: string } | { ok: false, error: 'empty' | 'no-folder' | 'not-created' | 'failed' }} NewWorkspace
- *   — target: its first pane's page address; not-created: its folder could not be made
+ * What comes of a command that is not known to be done.
+ * @template {string} [Reason=never] - why not, where the command has reasons of its own
+ * @typedef {{ ok: false, error: Reason | 'failed' | 'no-answer' }} NotDone — failed: herdr did not do it; no-answer: the page
+ *   heard nothing of it, and it may be done all the same
+ */
+/**
+ * What comes of a command.
+ * @typedef {{ ok: true } | NotDone<'empty'>} Done — empty: a name of nothing but spaces
+ * @typedef {{ ok: true, target: string } | NotDone<'no-folder'>} NewTab — target: its page address; no-folder: the folder it
+ *   was to open in is not there
+ * @typedef {{ ok: true, target: string } | NotDone<'empty' | 'no-folder' | 'not-created'>} NewWorkspace — target: its first
+ *   pane's page address; not-created: its folder could not be made
  * @typedef {{ from: string, to: string }} PaneMoved — a pane's id before, and the new one herdr gave it
- * @typedef {{ ok: true, panes: readonly PaneMoved[] } | { ok: false, error: 'failed' }} TabMoved — panes: the tab's, but for
- *   those herdr told no new id of
+ * @typedef {{ ok: true, panes: readonly PaneMoved[] } | NotDone} TabMoved — panes: the tab's, but for those herdr told no new
+ *   id of
  */
 
 /** What a reader gives for what it cannot read: the command is refused. */
@@ -192,25 +197,31 @@ export function readReply(name, json) {
   return /** @type {ReplyOf<Name>} */ (commands[name].reply(json));
 }
 
+/** What is said of a command that nothing was heard of. */
+export const unheard = 'The viewer did not answer: it may be done all the same.';
+
+/**
+ * What is said of a command that is not known to be done.
+ * @param {NotDone<string>} outcome
+ * @param {string} words — for one that herdr did not do
+ */
+export const whyNotDone = ({ error }, words) => (error === 'no-answer' ? unheard : words);
+
 /** @param {unknown} json @returns {Done} */
 function done(json) {
-  if (isRecord(json) && json.ok === true) return { ok: true };
-  return { ok: false, error: isRecord(json) && json.error === 'empty' ? 'empty' : 'failed' };
+  return isRecord(json) && json.ok === true ? { ok: true } : notDone(json, ['empty']);
 }
 
 /** @param {unknown} json @returns {NewTab} */
 function newTab(json) {
   const target = targetIn(json);
-  if (target !== undefined) return { ok: true, target };
-  return { ok: false, error: isRecord(json) && json.error === 'no-folder' ? 'no-folder' : 'failed' };
+  return target === undefined ? notDone(json, ['no-folder']) : { ok: true, target };
 }
 
 /** @param {unknown} json @returns {NewWorkspace} */
 function newWorkspace(json) {
   const target = targetIn(json);
-  if (target !== undefined) return { ok: true, target };
-  const error = isRecord(json) ? json.error : undefined;
-  return { ok: false, error: error === 'empty' || error === 'no-folder' || error === 'not-created' ? error : 'failed' };
+  return target === undefined ? notDone(json, ['empty', 'no-folder', 'not-created']) : { ok: true, target };
 }
 
 /** @param {unknown} json @returns {string | undefined} — the page address of what was opened */
@@ -220,9 +231,21 @@ function targetIn(json) {
 
 /** @param {unknown} json @returns {TabMoved} */
 function tabMoved(json) {
-  if (!isRecord(json) || json.ok !== true || !Array.isArray(json.panes)) return { ok: false, error: 'failed' };
+  if (!isRecord(json) || json.ok !== true || !Array.isArray(json.panes)) return notDone(json, []);
   /** @type {PaneMoved[]} */
   const panes = [];
   for (const { from, to } of json.panes.filter(isRecord)) if (typeof from === 'string' && typeof to === 'string') panes.push({ from, to });
   return { ok: true, panes };
+}
+
+/**
+ * @template {string} Reason
+ * @param {unknown} json
+ * @param {readonly Reason[]} reasons — those of the command's own
+ * @returns {NotDone<Reason>}
+ */
+function notDone(json, reasons) {
+  // only the viewer says that something was not done: a login in front of it may have answered in its place
+  if (!isRecord(json) || json.ok !== false) return { ok: false, error: 'no-answer' };
+  return { ok: false, error: reasons.find((reason) => reason === json.error) ?? 'failed' };
 }

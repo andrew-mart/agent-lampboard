@@ -24,7 +24,7 @@ const compactVariable = 'AGY_CLI_AUTO_COMPACT_OVERRIDE';
  * @param {import('./herdr-view.js').TabAgentDeps} deps
  * @returns {import('./herdr-view.js').TabAgent}
  */
-export function agyInTabs({ command, runs, runsNow, seen }, { herdr, state, restart, trustFolder }) {
+export function agyInTabs({ command, runs, runsNow, seen }, { herdr, state, restart }) {
   /** agy's runs open at the last look, each by its process and when it started. @type {ReadonlySet<string>} */
   let runsSeen = new Set();
   /** The run each pane had then, by the panes' ids. @type {ReadonlyMap<string, AgyRun>} */
@@ -99,7 +99,7 @@ export function agyInTabs({ command, runs, runsNow, seen }, { herdr, state, rest
       const conversation = goOn === undefined ? undefined : await conversationOf(goOn.session);
       const line = conversation === undefined ? command : `${command} --conversation ${conversation}`;
       const compactAt = conversation === undefined ? undefined : await state.agyCompact.get(conversation);
-      return { line: compactAt === undefined ? line : compactingAt(compactAt, line, restart.shell), started: trustFolder };
+      return { line: compactAt === undefined ? line : compactingAt(compactAt, line, restart.shell), trustsFolder: true };
     },
     async end(pane) {
       if (!(await paneShell(herdr, pane).clear(restart.endProcess))) return false;

@@ -7,7 +7,7 @@ Object.assign(globalThis, { window, document: window.document, localStorage: win
 const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
-const outboxKey = `viewer.outbox.${sessionId}`;
+const outboxKey = `viewer.prompts.${sessionId}`;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 /** What Claude Code asks, as /api/live tells it. */

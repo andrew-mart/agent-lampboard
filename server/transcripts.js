@@ -9,7 +9,7 @@
 import { stat } from 'node:fs/promises';
 import { interpretEntry } from '../public/model/entry.js';
 import { createAgyRewinds } from './agy.js';
-import { countedEntries, createPageRewind, linkOf, promptText } from './branch.js';
+import { countedEntries, createPageRewind, linkOf, promptText, stoppedPrompt } from './branch.js';
 import { formats } from './formats.js';
 import { imageOf } from './images.js';
 import { lastPath, openJoined, whileUnchanged } from './joined.js';
@@ -109,6 +109,21 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
     // it may have been rewound again meanwhile
     if (isOver && pageRewinds.get(session) === rewind) pageRewinds.delete(session);
     return phase === 'standing' ? rewind.rewoundFrom : undefined;
+  };
+
+  /**
+   * Keeps in mind that a page rewound a session: what was rewound counts no more. That ends with the next prompt, which tells
+   * of the rewind in the transcript, or when the agent reads the transcript again and has back what was rewound.
+   * @param {string} session
+   * @param {TranscriptFile} file
+   * @param {import('./branch.js').Rewind} rewind
+   */
+  const keepPageRewind = async (session, file, rewind) => {
+    const { entries } = await cache.read(file, 'main');
+    const phaseIn = createPageRewind(rewind, entries.length);
+    // a fork may have got a transcript of its own with this rewind, and has nothing to hide in it
+    if (phaseIn(entries) === 'missing') return;
+    pageRewinds.set(session, { openSince: await index.openSince(session), path: file.parts[0].path, rewoundFrom: rewind.rewoundFrom, phaseIn });
   };
 
   /**
@@ -295,19 +310,25 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
         },
 
         /**
-         * Notes that the session was rewound on a page, or that a prompt was stopped before the agent began on it. What was
-         * rewound counts no more. The note ends with the next prompt, which tells of the rewind in the transcript, or when
-         * the agent reads the transcript again and has back what was rewound.
+         * Notes that the session was rewound on a page.
          * @param {import('./branch.js').Rewind} rewind
          */
         async noteRewind(rewind) {
           const file = await shownBy(session);
-          if (file === undefined || !formats[file.agent].keepsRewound) return;
-          const { entries } = await cache.read(file, 'main');
-          const phaseIn = createPageRewind(rewind, entries.length);
-          // a fork may have got a transcript of its own with this rewind, and has nothing to hide in it
-          if (phaseIn(entries) === 'missing') return;
-          pageRewinds.set(session, { openSince: await index.openSince(session), path: file.parts[0].path, rewoundFrom: rewind.rewoundFrom, phaseIn });
+          if (file !== undefined && formats[file.agent].keepsRewound) await keepPageRewind(session, file, rewind);
+        },
+
+        /**
+         * Notes that the agent was stopped at a prompt before it began on it. If the agent took the prompt back, it counts no
+         * more, like one that was rewound.
+         * @param {string} prompt What came back of it.
+         */
+        async noteStopped(prompt) {
+          const file = await shownBy(session);
+          if (file === undefined || formats[file.agent].showsStopped) return;
+          const stopped = stoppedPrompt((await cache.read(file, 'main')).entries, prompt);
+          // the stopped prompt is the latest there is
+          if (stopped !== undefined) await keepPageRewind(session, file, { rewoundFrom: stopped, lastPrompt: stopped });
         },
       };
     },

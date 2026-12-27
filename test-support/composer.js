@@ -11,6 +11,18 @@ const nothing = () => undefined;
 // Node's give no address to a picture of jsdom's
 Object.assign(URL, { createObjectURL: () => 'blob:picture', revokeObjectURL: nothing });
 
+/** What a box alone opens over its page: nothing. @type {import('../public/view/overlays.js').Overlays} */
+const noOverlays = {
+  open() {
+    throw new Error('Nothing is to open over a box alone: give the calls the overlays of a page');
+  },
+  close: nothing,
+  pageShows: nothing,
+  handleEscape: () => false,
+};
+/** The dock of a page on which no call is set up. */
+export const quietDock = () => createVoiceDock({}, noOverlays);
+
 /** The row of the phrases sent most, turned off. */
 const noPhrases = { count: createPhraseCount(async () => []), shown: () => false, watch: () => nothing };
 
@@ -18,7 +30,7 @@ const noPhrases = { count: createPhraseCount(async () => []), shown: () => false
  * The boxes of a page: they are gone with it, and a page opened anew has others.
  * @param {{ onSent?: (text: string) => void }} [page] - onSent: a prompt the terminal took
  */
-export const boxesOfPage = ({ onSent = nothing } = {}) => createPromptBoxes({ onTaken: (_session, text) => onSent(text), lastInFeed: nothing, willLead: () => () => false });
+export const boxesOfPage = ({ onSent = nothing } = {}) => createPromptBoxes({ onTaken: (_session, text) => onSent(text), onGivenBack: nothing, lastInFeed: nothing, willLead: () => () => false });
 
 /**
  * The box of a session shown: Claude Code's unless told, on a page of its own unless its boxes are given.
@@ -27,7 +39,7 @@ export const boxesOfPage = ({ onSent = nothing } = {}) => createPromptBoxes({ on
  */
 export function openComposer(session, { onSent = nothing, boxes = boxesOfPage({ onSent }), voices, ...parts } = {}) {
   const box = boxes.of(session);
-  const dock = voices ?? createVoiceDock();
+  const dock = voices ?? quietDock();
   const composer = createComposer(box, {
     agent: 'claude',
     mayTakeCursor: () => false,

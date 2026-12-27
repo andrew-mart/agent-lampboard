@@ -20,7 +20,8 @@ const outcomes = /** @type {const} */ ([
   ['takeBackQueue', 'POST /api/queue/back', { ok: false, error: 'empty' }, 'error', /Nothing waits/],
   ['takeBackQueue', 'POST /api/queue/back', outOfReach, 'error', /did not answer/],
   ['reopen', 'POST /api/herdr/reopenSession', { ok: true, target: '#/s1' }, 'ok', /resuming/],
-  ['reopen', 'POST /api/herdr/reopenSession', outOfReach, 'error', /did not open/],
+  ['reopen', 'POST /api/herdr/reopenSession', { ok: false, error: 'failed' }, 'error', /did not open/],
+  ['reopen', 'POST /api/herdr/reopenSession', outOfReach, 'error', /did not answer/],
   ['resumeIn', 'POST /api/send', taken, 'ok', /goes back/],
   ['resumeIn', 'POST /api/send', refused, 'error', /did not take/],
 ]);

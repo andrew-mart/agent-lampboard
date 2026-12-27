@@ -276,7 +276,8 @@ const fileRefusals = {
   'not-a-file': 'A folder is there, not a file.',
   'too-large': 'The note is too large to save here.',
   'read-only': 'The viewer may not write there.',
-  failed: 'The viewer did not answer.',
+  failed: 'The viewer could not do it: its log says why.',
+  'no-answer': 'The viewer did not answer: the file may be there all the same.',
 };
 
 /** A note opened that is gone already. @returns {HTMLElement} */

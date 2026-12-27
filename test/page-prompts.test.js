@@ -21,6 +21,21 @@ test('A prompt sent leaves the box and stands in the feed at once, and once only
   assert.deepEqual(page.feed(), saidAndSent);
 });
 
+test('A prompt that the agent gave back before it wrote it down stands in the box alone, not in the feed as sent; one sent with it does', async (t) => {
+  const page = await openPage(t, { ...knows, herdr: { shop: { tests: { session: checkout, status: 'working' } } } }, { at: `#/${checkout.id}` });
+  for (const words of ['Run the tests', 'Then commit']) {
+    await page.type(words);
+    await page.key('Enter');
+  }
+  const before = page.feed();
+  page.viewer.answers('POST /api/interrupt', { ok: true, pane: 'w1:p1', prompt: 'Run the\ntests' });
+
+  await page.press('Stop');
+
+  assert.deepEqual([before, page.feed()], [[...saidAndSent, 'Then commit'], [...said, 'Then commit']]);
+  assert.equal(page.box().text, 'Run the\ntests');
+});
+
 test('A prompt the terminal does not take stays in the box, the reason under it', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   page.viewer.answers('POST /api/send', { ok: false, error: 'asking' });

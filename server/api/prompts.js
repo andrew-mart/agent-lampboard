@@ -6,8 +6,8 @@ import { withAttachedImages } from '../../public/model/attachments.js';
 import { parseDialogAnswer } from '../../public/model/dialog.js';
 import { text } from '../../public/model/narrow.js';
 import { queueAfter, takenBack, waitingPrompts } from '../../public/model/queue.js';
-import { stoppedPrompt, unansweredPrompt } from '../branch.js';
-import { fieldsOf, readBody, refuse, sendJson, sendPicture } from '../http.js';
+import { unansweredPrompt } from '../branch.js';
+import { fieldsOf, readBody, refuse, sendJson, sendOnceDone, sendPicture } from '../http.js';
 import { needsPromptFileForImages, readPromptLine } from '../prompt-files.js';
 import { createCutWatch } from '../prompt-cuts.js';
 import { menuMessages, rewindTarget } from '../rewind.js';
@@ -21,8 +21,7 @@ import { maxChunkBytes, maxImageBytes, maxUploads, parseImages, parseImageType, 
  * @typedef {object} PromptsDeps
  * @property {import('../composer.js').Composer} composer
  * @property {import('../transcripts.js').Transcripts} transcripts
- * @property {Pick<import('../sessions.js').SessionIndex, 'info'>} sessions
- * @property {Pick<import('../viewer-state.js').ViewerState, 'uploads' | 'promptFiles' | 'phrases' | 'promptsSent'>} state
+ * @property {Pick<import('../viewer-state.js').ViewerState, 'uploads' | 'promptFiles' | 'phrases' | 'promptsSent' | 'cutPrompts'>} state
  *
  * A prompt as a page sent it.
  * @typedef {object} Prompt
@@ -39,8 +38,6 @@ const maxSendBytes = 48 * 1024 * 1024;
 /** How often a transcript is read for the prompt sent into it, and how long the prompt is waited for: Claude Code writes
  * one it queued only once it takes it. */
 const cutPace = { pollMs: 250, giveUpMs: 15 * 60_000 };
-/** How often a reply that is waited for shows that it is still coming. */
-const keepAliveMs = 15_000;
 
 /** What is told of a prompt that was refused for good, or taken back into a box: nothing is typed under the id it went by any more. */
 const isBack = /** @type {const} */ ({ ok: true, isBack: true });
@@ -52,12 +49,13 @@ const rewindActions = ['both', 'conversation', 'code', 'summarize-from', 'summar
  * @param {PromptsDeps} deps
  * @returns {import('../http.js').Addresses}
  */
-export function promptAddresses({ composer, transcripts, sessions, state }) {
-  const { uploads, promptFiles, phrases, promptsSent } = state;
+export function promptAddresses({ composer, transcripts, state }) {
+  const { uploads, promptFiles, phrases, promptsSent, cutPrompts } = state;
   // a prompt the agent wrote down with a piece gone: the agent is stopped, the prompt held whole for a page (prompt-cuts.js)
   const cuts = createCutWatch({
     /** @param {string} session @param {import('../transcripts.js').Mark} mark */
     written: (session, mark) => transcripts.of(session).promptsSince(mark),
+    hold: cutPrompts.hold,
     stop: (session) => composer.interrupt(session, unansweredIn(session)),
     // a watch keeps nothing running: the server closed, it goes with it
     wait: (ms) => delay(ms, undefined, { ref: false }),
@@ -81,14 +79,16 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
         '/api/interrupt': interrupt,
         '/api/input/clear': async ({ session, response }) => sendJson(response, await composer.clearInput(session)),
         // a Codex side conversation archived, as Codex archives it (composer.js: archiveSide)
-        '/api/side/archive': async ({ session, response }) => sendJson(response, await composer.archiveSide(session)),
+        '/api/side/archive': ({ session, response }) => sendOnceDone(response, composer.archiveSide(session)),
         // what waits in the session's queue, taken out of its terminal for the page's box (composer.js: takeBackQueue)
         '/api/queue/back': async ({ session, body, response }) => {
-          return sendJson(response, await composer.takeBackQueue(session, text(fieldsOf(body).shown), () => queueOf(session)));
+          const outcome = await composer.takeBackQueue(session, text(fieldsOf(body).shown), () => queueOf(session));
+          if (outcome.ok) cuts.givenBack(session, outcome.text);
+          return sendJson(response, outcome);
         },
         // a page put the prompt cut short back into its box: no other page puts it there again. One of an older version names none
-        '/api/cut-taken': ({ session, body, response }) => {
-          cuts.take(session, text(fieldsOf(body).id) ?? cuts.held(session)?.id);
+        '/api/cut-taken': async ({ session, body, response }) => {
+          await cutPrompts.take(session, text(fieldsOf(body).id) ?? (await cutPrompts.first(session))?.id);
           return sendJson(response, { ok: true });
         },
         '/api/rewind': rewind,
@@ -101,13 +101,14 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
   /** What the session's terminal shows, and the prompt that its agent got cut short, whole. @param {Asked & import('../http.js').OfSession} asked */
   async function sendLive({ session, response }) {
     const live = await composer.liveState(session);
-    const held = cuts.held(session);
+    const held = await cutPrompts.first(session);
     return sendJson(response, held === undefined ? live : { ...live, cut: { id: held.id, text: held.text, lost: held.cut.lost, after: held.cut.after } });
   }
 
   /**
-   * @param {ToldOfSession} told — { text, images?, uploads?, throughFile?, now?, phrase?, id?, refusalStands? }; refusalStands: one
-   *   refused is not typed under its id any more, though it is told again
+   * @param {ToldOfSession} told — { text, images?, uploads?, throughFile?, now?, phrase?, id?, refusalStands?, waits? }; refusalStands:
+   *   one refused is not typed under its id any more, though it is told again; waits: unless the agent asks something first — it is told
+   *   again at each look till then, and each id let go of would take the place of one that was typed
    */
   async function takePrompt({ session, body, response }) {
     const fields = fieldsOf(body);
@@ -133,7 +134,8 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
     const id = text(fields.id);
     if (id === undefined) return sendJson(response, await send());
     const outcome = await promptsSent.once(session, id, send);
-    if (outcome.ok || fields.refusalStands !== true) return sendJson(response, outcome);
+    const goesAgain = fields.waits === true && !outcome.ok && outcome.error === 'asking';
+    if (outcome.ok || fields.refusalStands !== true || goesAgain) return sendJson(response, outcome);
     const since = await letGoOf(session, id);
     return sendJson(response, 'isBack' in since ? outcome : since);
   }
@@ -189,19 +191,17 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
   }
 
   /**
-   * The turn stopped, as Esc in the terminal does it. A prompt Claude had not started on goes back to the page's box; if it
-   * reached the transcript anyway, the feed hides it at once, as the terminal does. agy puts nothing back into its box: the
-   * prompt it had done nothing for yet goes back to the page's box from its conversation — and stays in the feed, as agy's
-   * terminal shows it, marked interrupted.
+   * The turn stopped, as Esc in the terminal does it. A prompt the agent had not started on goes back to the page's box: out
+   * of the terminal's, where Claude Code puts it, or from the conversation, for agy puts nothing back. The feed goes on showing
+   * it if the terminal does.
    * @param {ToldOfSession} told
    */
   async function interrupt({ session, response }) {
     const reply = await composer.interrupt(session, unansweredIn(session));
-    const staysInFeed = async () => (await sessions.info(session))?.agent === 'agy';
-    if (!reply.ok || reply.prompt === undefined || (await staysInFeed())) return sendJson(response, reply);
-    const stopped = stoppedPrompt((await conversationOf(session)).entries, reply.prompt);
-    // the stopped prompt is the latest there is
-    if (stopped !== undefined) await transcripts.of(session).noteRewind({ rewoundFrom: stopped, lastPrompt: stopped });
+    if (reply.ok && reply.prompt !== undefined) {
+      cuts.givenBack(session, reply.prompt);
+      await transcripts.of(session).noteStopped(reply.prompt);
+    }
     return sendJson(response, reply);
   }
 
@@ -248,10 +248,13 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
     // A message sent while Claude was working joined that turn: the menu does not list it.
     if (target === undefined) return sendJson(response, { ok: false, error: 'not-listed' }, 404);
     const { stepsUp, prompt, sentAt } = target;
-    const reply = await composer.rewind(session, { stepsUp, prompt, sentAt, action });
-    if (!reply.ok) return sendJson(response, reply);
-    if (action === 'both' || action === 'conversation') await transcripts.of(session).noteRewind(target.rewind);
-    return sendJson(response, reply.restoredPrompt ? { ok: true, prompt } : { ok: true });
+    const inTheTerminal = async () => {
+      const outcome = await composer.rewind(session, { stepsUp, prompt, sentAt, action });
+      if (!outcome.ok) return outcome;
+      if (action === 'both' || action === 'conversation') await transcripts.of(session).noteRewind(target.rewind);
+      return outcome.restoredPrompt ? { ok: true, prompt } : { ok: true };
+    };
+    return sendOnceDone(response, inTheTerminal());
   }
 
   /**
@@ -269,22 +272,14 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
   }
 
   /**
-   * A side question, as /btw in the session's terminal. Claude may think for minutes — longer than a proxy in front of the
-   * viewer waits for a reply that has not started (Cloudflare gives up after 100 s) — so the reply starts at once and gets a
-   * space every few seconds until the answer comes: JSON allows spaces before the value.
+   * A side question, as /btw in the session's terminal. Claude may think for minutes.
    * @param {ToldOfSession} told — { question, resume }, resume: the question was asked before, and the page lost its request
    *   for it: its answer is read, and nothing is asked anew
    */
-  async function askAside({ session, body, response }) {
+  function askAside({ session, body, response }) {
     const { question: asked, resume } = fieldsOf(body);
     const question = text(asked) ?? '';
-    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-    const keepAlive = setInterval(() => response.write(' '), keepAliveMs);
-    try {
-      response.end(JSON.stringify(await (resume === true ? composer.resumeBtw(session, question) : composer.btw(session, question))));
-    } finally {
-      clearInterval(keepAlive);
-    }
+    return sendOnceDone(response, resume === true ? composer.resumeBtw(session, question) : composer.btw(session, question));
   }
 
   /** A picture uploaded for a prompt, for the feed to show. @param {Asked} asked — rest: its name */

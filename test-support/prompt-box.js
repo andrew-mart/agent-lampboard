@@ -58,7 +58,7 @@ export function openPage(t, { after, agent = 'claude' } = {}) {
   const session = after?.session ?? `s${sessions}`;
   /** The prompts it was told the terminals took. @type {string[]} */
   const inFeed = [];
-  const boxes = createPromptBoxes({ onTaken: (_session, text) => inFeed.push(text), lastInFeed: nothing, willLead: () => () => false });
+  const boxes = createPromptBoxes({ onTaken: (_session, text) => inFeed.push(text), onGivenBack: nothing, lastInFeed: nothing, willLead: () => () => false });
   const box = boxes.of(session);
   /** What a view draws of it. @type {BoxState | undefined} */
   let drawn;
@@ -121,7 +121,7 @@ export function openPage(t, { after, agent = 'claude' } = {}) {
     /** What the viewer is told and has not answered. */
     told: () => viewer.waiting().filter((name) => name.startsWith('POST')),
     /** What the browser keeps of the box, for a page opened after this one. */
-    draft: () => window.localStorage.getItem(`viewer.draft.${session}`) ?? '',
+    draft: () => window.localStorage.getItem(`viewer.box.${session}`) ?? '',
   };
 }
 /** @typedef {ReturnType<typeof openPage>} Page */

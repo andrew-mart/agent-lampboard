@@ -9,7 +9,7 @@ import { dirname } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { languageOfPath } from '../public/model/code-language.js';
 import { goalsOf, onlyGoal } from '../public/model/name-lookup.js';
-import { holdsPath } from '../public/model/project.js';
+import { holdsPath } from '../public/model/paths.js';
 import { startLanguageServer } from './language-server.js';
 import { cutAround, repositoryOf } from './project.js';
 

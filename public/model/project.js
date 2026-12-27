@@ -2,6 +2,7 @@
 // A session's project in the file panel: a folder's folders and files, the project's text searched, its files downloaded
 // and uploaded. The /api/dir, /api/search and transfers' contract, shared with the server (project.js, transfer.js there).
 import { count, isRecord, text } from './narrow.js';
+import { holdsPath } from './paths.js';
 
 /**
  * @typedef {{ text: string, mode: 'text' | 'regex', caseSensitive: boolean, wholeWord: boolean }} SearchQuery
@@ -13,9 +14,9 @@ import { count, isRecord, text } from './narrow.js';
  *   sorts them, or by date modified, the latest first
  * @typedef {{ ok: true, path: string, entries: FolderEntry[], more: boolean } | { ok: false, error: FolderRefusal | import('./browse.js').BrowseRefusal }} FolderListing
  *   — more: the folder holds more than came; the last refusals are of a folder opened by its path
- * @typedef {{ ok: true } | { ok: false, error: 'exists', name: string } | { ok: false, error: 'too-large' | 'bad-name' | 'failed' }} UploadOutcome
+ * @typedef {{ ok: true } | { ok: false, error: 'exists', name: string } | { ok: false, error: 'too-large' | 'bad-name' | 'failed' | 'no-answer' }} UploadOutcome
  *   — a file uploaded into a folder: exists — one by its name is there, kept, name: the one it is there by, which may
- *   differ in case; failed — anything else the viewer did not do
+ *   differ in case; failed — anything else the viewer did not do; no-answer — nothing was heard of it, and it may be there
  * @typedef {{ ok: true, root: string, matches: Match[], more: boolean } | { ok: false, error: FolderRefusal | 'bad-pattern' | 'no-git' }} SearchFound
  *   — more: the search stopped at its limit
  */
@@ -107,33 +108,6 @@ function isFolderRefusal(value) {
  */
 function kindOf(value) {
   return value === 'folder' || value === 'file' ? value : undefined;
-}
-
-/**
- * A path to compare: one kind of slashes, none at the end, a Windows drive's in one case.
- * @param {string} path
- */
-function plain(path) {
-  const slashed = path.replaceAll('\\', '/').replace(/\/+$/, '');
-  return /^[A-Za-z]:(?:\/|$)/.test(slashed) ? slashed.toLowerCase() : slashed;
-}
-
-/**
- * @param {string} one
- * @param {string} other
- * @returns {boolean} — whether both lead to one file, whichever slashes and case they are written with
- */
-export function samePath(one, other) {
-  return plain(one) === plain(other);
-}
-
-/**
- * @param {string} folder
- * @param {string} path
- * @returns {boolean} — whether the path is in the folder, at any depth, or is the folder itself
- */
-export function holdsPath(folder, path) {
-  return `${plain(path)}/`.startsWith(`${plain(folder)}/`);
 }
 
 /**

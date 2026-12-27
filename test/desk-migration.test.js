@@ -15,8 +15,9 @@ const pin = (path) => ({ path, at: '2026-10-20T09:01:00.000Z' });
 
 /**
  * The viewer's files as they were before desks — notes.json, notes-history.json, pins.json in its state folder — under
- * the keys of these folders: shop, its Claude Code project; blog, a Codex session's folder; and a project whose sessions
- * are gone. Shop's sessions run in herdr's "shop" workspace, beside one started in shop's parent. Codex's ran there too.
+ * the keys of these folders: shop, its Claude Code project; blog, where two Codex sessions run that started in shop; and a
+ * project whose sessions are gone. Shop's sessions run in herdr's "shop" workspace, beside one started in shop's parent.
+ * Codex's ran there too.
  */
 async function before() {
   const root = tempDir('desk-move-');
@@ -40,10 +41,10 @@ async function before() {
   await writeFile(files.pins, JSON.stringify(kept.pins));
   /** @type {readonly import('../server/desk-migration.js').KnownSession[]} */
   const sessions = [
-    { id: 'e', agent: 'codex', project: 'codex', cwd: blog, startedIn: blog },
+    { id: 'e', agent: 'codex', project: 'codex', cwd: blog, startedIn: shop },
     { id: 'a', agent: 'claude', project: shopKey, cwd: join(shop, 'src'), startedIn: shop },
     { id: 'b', agent: 'claude', project: shopKey, cwd: shop, startedIn: shop },
-    { id: 'c', agent: 'codex', project: 'codex', cwd: blog, startedIn: blog },
+    { id: 'c', agent: 'codex', project: 'codex', cwd: blog, startedIn: shop },
     { id: 'd', agent: 'claude', project: 'D--dev', cwd: join(root, 'dev'), startedIn: join(root, 'dev') },
   ];
   /** @type {Record<string, string>} */

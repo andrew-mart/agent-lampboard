@@ -119,7 +119,8 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
   folded.addEventListener('click', (event) => {
     if (event.target instanceof window.Element && event.target.closest('button') !== null) closeMenu();
   });
-  for (const opener of rareOpeners) opener.addEventListener('click', closeMenu);
+  // before what the button does: what it opens gives the cursor back, and it goes to no button of a menu put away
+  for (const opener of rareOpeners) opener.addEventListener('click', closeMenu, { capture: true });
 
   /** @type {string | undefined} */
   let branch;

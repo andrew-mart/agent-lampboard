@@ -114,6 +114,7 @@ test('A call with Codex goes on over another tab, named there by its own and its
 
   await page.press('Start voice mode');
   await page.open(icons);
+  await page.viewer.tab('icons', { status: 'working' });
   const elsewhere = onCall();
   await page.viewer.tab('codex', { session: undefined, agent: undefined });
 

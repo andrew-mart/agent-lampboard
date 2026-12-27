@@ -50,6 +50,6 @@ const countOf = ({ length }) => (length === 1 ? '1 image' : `${length} images`);
 /** What one waits for that was not refused. @param {Waiting} prompt @param {boolean} isBehind */
 function stateOf({ told, picturesToCome }, isBehind) {
   if (picturesToCome === true) return 'Its images are not all with the viewer: they go up from another page, or went with it.';
-  if (told !== undefined) return 'Sent, and not answered yet';
+  if (told !== undefined) return told.postponed ?? 'Sent, and not answered yet';
   return isBehind ? 'Goes after the one before it' : 'Waits to be sent';
 }

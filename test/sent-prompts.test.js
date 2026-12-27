@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lookFor, nothingSent } from '../public/model/sent-prompts.js';
+import { lookFor, nothingSent, withoutGivenBack } from '../public/model/sent-prompts.js';
 
 /** The feed: its prompts, by their ids. @param {Record<string, string>} prompts */
 const feedOf = (prompts) => Object.entries(prompts).map(([id, text]) => ({ id, text }));
@@ -33,4 +33,13 @@ test('What was found stays found as the feed is laid out anew: it is neither tak
   const unwritten = [{ text: 'Go on', lastInFeed: 'u1' }, { text: 'Then commit', lastInFeed: 'u1' }];
 
   assert.deepEqual(lookFor({ ...found, unwritten }, feed).unwritten, unwritten);
+});
+
+test('Of the prompts sent those that the agent gave back are waited for no more, several at once from its queue', () => {
+  const unwritten = ['Run the tests', 'Then  commit\nit', 'And push'].map((text) => ({ text, lastInFeed: 'u1' }));
+  const sent = { ...nothingSent, unwritten };
+
+  const left = ['Then commit it', 'Run the tests\n\nThen commit\n\n  it', 'Something else'].map((words) => withoutGivenBack(sent, words).unwritten.map(({ text }) => text));
+
+  assert.deepEqual(left, [['Run the tests', 'And push'], ['And push'], ['Run the tests', 'Then  commit\nit', 'And push']]);
 });

@@ -4,7 +4,8 @@
 // a different launcher. The row is there while one of them runs the session in herdr (style.css: .head-detail).
 import { compactAtOf } from '../model/agy-compact.js';
 import { askerNames } from '../model/composer.js';
-import { placeOf } from '../model/herdr.js';
+import { agentOfSession, placeOf } from '../model/herdr.js';
+import { unheard } from '../model/herdr-commands.js';
 import { isRecord } from '../model/narrow.js';
 import { paneAddress } from '../model/page-address.js';
 import { askViewer } from './ask-viewer.js';
@@ -111,10 +112,13 @@ function compactAtBox(sessionId, kept) {
 }
 
 /**
- * How a button that asks for a second press stands: it asks for the first, or for the second; what it does was not done; or it was,
- * and a press has nothing more to do.
- * @typedef {'ready' | 'asking' | 'failed' | 'done'} Standing
+ * How a button that asks for a second press stands: it asks for the first, or for the second; what it does was not done, or nothing
+ * was heard of it; or it was done, and a press has nothing more to do.
+ * @typedef {'ready' | 'asking' | 'failed' | 'unheard' | 'done'} Standing
  */
+
+/** @param {import('../model/herdr-commands.js').NotDone<string>} outcome @returns {Standing} */
+const notDone = ({ error }) => (error === 'no-answer' ? 'unheard' : 'failed');
 
 /**
  * A button that does what it says at a second press within a few seconds: the first has it ask for that.
@@ -135,7 +139,7 @@ function askingButton(className, { says, act }) {
     standing = next;
     const { words, title, glyph } = says(next);
     button.classList.toggle('asking', next === 'asking');
-    button.classList.toggle('failed', next === 'failed');
+    button.classList.toggle('failed', next === 'failed' || next === 'unheard');
     button.title = title;
     button.setAttribute('aria-label', title);
     button.replaceChildren(icon(glyph), h('span', { text: words }));
@@ -185,10 +189,14 @@ function restartButton(sessionId, { variables: set, launcher, restart }) {
       const resumed = `${agent} quits in its tab — its turn and background commands end — and resumes the session there${where}${variables.length === 0 ? '' : `, with ${variables.join(' ')}`}`;
       if (state === 'asking') return { words: 'Press again to restart', title: `Press again to restart: ${resumed}`, glyph: 'check' };
       if (state === 'failed') return { words: 'Not restarted — try again', title: 'The session could not be restarted — press to try again', glyph: 'reload' };
+      if (state === 'unheard') return { words: 'No answer — it may have restarted', title: `${unheard} Press to try again`, glyph: 'reload' };
       const ready = { 'as-it-ran': variables.length === 0 ? 'Restart the session' : `Restart with ${variables.join(' ')}`, claude: 'Restart in Claude Code', 'claude-gpt': 'Restart in Claude GPT' };
       return { words: ready[to], title: `Restart the session: ${resumed}`, glyph: 'reload' };
     },
-    act: async () => ((await restart(target(), set)).ok ? 'ready' : 'failed'),
+    async act() {
+      const outcome = await restart(target(), set);
+      return outcome.ok ? 'ready' : notDone(outcome);
+    },
   });
   return {
     button,
@@ -224,6 +232,7 @@ function exitButton(sessionId, { exit, willLead }) {
       const quits = `${agent} quits in its tab — its turn and background commands end — and the tab stays at its shell`;
       if (state === 'asking') return { words: 'Press again to exit', title: `Press again to exit: ${quits}`, glyph: 'check' };
       if (state === 'failed') return { words: 'Not exited — try again', title: `${agent} did not quit — press to try again`, glyph: 'shell' };
+      if (state === 'unheard') return { words: 'No answer — it may have quit', title: `${unheard} Press to try again`, glyph: 'shell' };
       if (state === 'done') return { words: 'Exited to the terminal', title: `${agent} quit — the tab is at its shell`, glyph: 'check' };
       return { words: 'Exit to the terminal', title: `Exit to the terminal: ${quits}`, glyph: 'shell' };
     },
@@ -231,19 +240,19 @@ function exitButton(sessionId, { exit, willLead }) {
       // herdr looked at again once the agent quit has the session in no pane
       const from = paneId;
       const lead = willLead();
-      const { ok } = await exit();
-      if (ok && from !== undefined) lead(paneAddress(from));
-      return ok ? 'done' : 'failed';
+      const outcome = await exit();
+      if (!outcome.ok) return notDone(outcome);
+      if (from !== undefined) lead(paneAddress(from));
+      return 'done';
     },
   });
   return {
     button,
     /** @param {HerdrLayout} layout */
     show(layout) {
-      const pane = placeOf(layout, { kind: 'session', id: sessionId })?.pane;
-      const quitting = pane?.agent === 'claude' || pane?.agent === 'codex' || pane?.agent === 'agy' ? pane.agent : undefined;
+      const quitting = agentOfSession(layout, sessionId);
       button.hidden = quitting === undefined;
-      paneId = pane?.id;
+      paneId = placeOf(layout, { kind: 'session', id: sessionId })?.pane.id;
       if (quitting !== undefined) agent = askerNames[quitting];
       if (button.hidden || standing() === 'ready') stand('ready');
     },

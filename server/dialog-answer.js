@@ -35,6 +35,7 @@ export function toldOf(asked) {
   const { lines, options, effort, ways, sessionOnly } = asked;
   return {
     id: idOf(asked),
+    question: digestOf([questionOf(asked), asked.since]),
     lines,
     options: options.map(({ steps, ...option }) => ({ ...option, takesWords: steps.includes('words') })),
     effort: effort && { ...effort, levels: effort.levels.map(({ steps, ...level }) => level) },
@@ -49,7 +50,12 @@ export function toldOf(asked) {
  * @param {TerminalDialog} asked
  */
 function idOf(asked) {
-  return createHash('sha256').update(JSON.stringify(asked)).digest('base64url');
+  return digestOf(asked);
+}
+
+/** @param {unknown} what — plain JSON */
+function digestOf(what) {
+  return createHash('sha256').update(JSON.stringify(what)).digest('base64url');
 }
 
 /**

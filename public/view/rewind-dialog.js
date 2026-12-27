@@ -22,8 +22,13 @@ const actions = /** @type {const} */ ([
 
 /** What the note under the choices says, by whose session it is. */
 const notes = /** @type {const} */ ({ claude: 'Edits made by shell commands are not restored.', codex: 'Codex rewinds the conversation alone: files stay as they are.', agy: 'agy rewinds the conversation and undoes the file edits made since, together.' });
-/** The one choice of each agent that has one, by whose session it is. */
-const onlyChoice = /** @type {const} */ ({ codex: 'conversation', agy: 'both' });
+/**
+ * The one choice there is, by whose session it is; none: there are all of them.
+ * @type {Readonly<Record<import('../model/composer.js').Agent, typeof actions[number][0] | undefined>>}
+ */
+const onlyChoice = { claude: undefined, codex: 'conversation', agy: 'both' };
+
+const unheard = 'The viewer did not answer: the session may be rewound all the same. Look at its terminal before you try again.';
 
 /**
  * @param {{ onDone: (session: string, rewound: { says: string, prompt: string | undefined }) => void }} hooks — a session was
@@ -42,7 +47,8 @@ export function createRewindDialog({ onDone }, overlays) {
       const status = h('div', { className: 'rewind-status', attrs: { role: 'status' } });
       // The dialog opens with the harmless choice focused: a stray Enter must not restore anything.
       const cancel = h('button', { className: 'rewind-cancel', text: 'Never mind', attrs: { type: 'button', autofocus: '' } });
-      const offered = actions.filter(([action]) => agent === 'claude' || action === onlyChoice[agent]);
+      const only = onlyChoice[agent];
+      const offered = actions.filter(([action]) => only === undefined || action === only);
       const choices = offered.map((choice) => choiceButton(choice, (action) => void rewind(action)));
       const dialog = h('dialog', { className: 'rewind-dialog', attrs: { 'aria-label': 'Rewind' } }, [
         h('h2', { text: 'Rewind to before this message' }),
@@ -66,7 +72,7 @@ export function createRewindDialog({ onDone }, overlays) {
         tell('ok', 'Rewinding in the terminal…');
         const reply = await post(sessionId, prompt.id, action);
         showBusy(false);
-        if (reply?.ok !== true) return tell('error', reply === undefined ? 'The viewer server did not answer.' : rewindMessage(reply, agent));
+        if (reply?.ok !== true) return tell('error', reply === undefined ? unheard : rewindMessage(reply, agent));
         within.close();
         onDone(sessionId, { says: rewindMessage(reply, agent), prompt: reply.prompt });
       };

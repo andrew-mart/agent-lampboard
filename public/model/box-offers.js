@@ -1,5 +1,6 @@
 // @ts-check
 // What the box of a session offers beside its words, by whose session it is: what each agent's terminal can do.
+import { agentOfSession } from './herdr.js';
 
 /**
  * What an agent has queued to send next, shown over the box. Claude Code's queue shows in its feed.
@@ -45,3 +46,14 @@ export const boxOffers = {
     },
   },
 };
+
+/**
+ * Whether a session can be called: an agent with a voice runs it in a pane now.
+ * @param {import('./herdr.js').HerdrLayout} layout
+ * @param {string} session
+ * @returns {boolean}
+ */
+export function takesCalls(layout, session) {
+  const agent = agentOfSession(layout, session);
+  return agent !== undefined && boxOffers[agent].hasVoice;
+}

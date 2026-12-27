@@ -59,11 +59,12 @@ export const briefLooks = 8;
  * pane is scrolled up in herdr; recent — what it showed lately, lines scrolled off the screen included; paste — a text that
  * comes in whole.
  * @param {import('./composer.js').RunHerdr} herdr
- * @param {import('./pane-turns.js').HeldPane} held — nothing is typed there once it is not; told to give up, nothing is read, either
- * @param {AgentTerminal['status']} status
+ * @param {import('./pane-turns.js').HeldPane<import('./session-panes.js').PanePlace>} held — nothing is typed there once it is not; told
+ *   to give up, nothing is read, either
+ * @param {AgentTerminal['status']} [status] - none is told of an agent that has no session yet
  * @typedef {ReturnType<typeof paneTerminal>} PaneTerminal
  */
-export function paneTerminal(herdr, { place: { pane }, isHeld, signal }, status) {
+export function paneTerminal(herdr, { place: { pane }, isHeld, signal }, status = async () => undefined) {
   /** @param {readonly string[]} source */
   const shown = async (...source) => {
     const reply = signal.aborted ? undefined : await herdr(['pane', 'read', pane, '--source', ...source]);

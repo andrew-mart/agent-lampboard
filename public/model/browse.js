@@ -4,7 +4,8 @@
 import { fileRefFromHref } from './file-ref.js';
 import { isRecord, text } from './narrow.js';
 import { pathTyped } from './pins.js';
-import { holdsPath, parseFolderListing } from './project.js';
+import { holdsPath } from './paths.js';
+import { parseFolderListing } from './project.js';
 
 /**
  * @typedef {'not-absolute' | 'outside' | 'not-found' | 'no-access' | 'computer-away'} BrowseRefusal — outside: in none of

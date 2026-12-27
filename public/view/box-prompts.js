@@ -163,13 +163,15 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
 
   /** @param {Waiting} prompt @returns {Promise<boolean>} — whether the next one may go */
   const goes = async (prompt) => {
-    const { id, told = { lastInFeed: lastInFeed() } } = prompt;
+    const { id, told: before } = prompt;
+    // it could not be typed while the agent asked something: what was written down by then stands before it
+    const told = before === undefined || before.postponed !== undefined ? { lastInFeed: lastInFeed() } : before;
     const isInField = held().sending?.id === id;
     const isTooLate = !isInField && prompt.how.now === true && Date.now() - Date.parse(prompt.at) > atOnceMs;
     going = id;
     line.put(id, { told });
     // it may have gone in time, and the answer was lost
-    const sent = await (isTooLate ? takePromptBack(session, id) : sendPrompt(session, prompt));
+    const sent = await (isTooLate ? takePromptBack(session, id) : sendPrompt(session, { ...prompt, waits: !isInField }));
     going = undefined;
     showLine();
     /** Meanwhile its reader pressed "Back to the box", in another tab: that one is about to have it. */
@@ -181,7 +183,8 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
       case 'refused':
         if (isInField) comesBack(prompt, sent.why, sent.missing);
         // what the agent asks is answered first, and the prompt goes then
-        else if (!isTakenBack) line.goesByAnotherId(id, sent.isAsking === true ? undefined : sent.why);
+        else if (sent.isAsking === true) line.put(id, { told: { ...told, postponed: sent.why } });
+        else if (!isTakenBack) line.goesByAnotherId(id, sent.why);
         return sent.isAsking !== true;
       case 'back':
         if (isInField) comesBack(prompt, 'The terminal did not take it.');
@@ -244,7 +247,8 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     const left = uploads === undefined || missing.length > 0 ? images : [];
     if (isGone(id)) return goesElsewhere(left);
     signal('arrow');
-    if (draftWritten() === 'elsewhere') {
+    // pictures alone come among no words
+    if (text !== '' && draftWritten() === 'elsewhere') {
       line.goesByAnotherId(id, why);
       return stands(undefined, { images: [...left, ...held().images] });
     }
@@ -282,8 +286,8 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     flush,
     /** Whether one of the line may go now. */
     isToGo: () => line.next() !== undefined,
-    /** Whether the browser has the line as it is: else what is in it is in this page alone. */
-    isLineKept: line.isKept,
+    /** Whether a prompt of these words is in this page alone, the browser having no room for the line. @param {string} words */
+    isHereAlone: (words) => !line.isKept() && line.all().some(({ text }) => text === words),
     /** @param {string} id */
     sendAgain(id) {
       line.sendAgain(id);

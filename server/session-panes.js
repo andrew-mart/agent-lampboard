@@ -9,7 +9,7 @@
 // it. A prompt typed there would be run by the shell as a command, or go to someone else's session. So find asks herdr once
 // more, after the question came, which processes are in front of that one pane, and the agent whether it has the session
 // open there still. Where it is not so any more, it looks anew.
-import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, succeeded, terminalOf } from './herdr.js';
+import { foregroundPids, foregroundPrograms, overShell, paneIdIn, shellPid, snapshotOf, succeeded, terminalOf } from './herdr.js';
 
 /**
  * @typedef {import('./herdr.js').Pane} Pane
@@ -17,12 +17,16 @@ import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, suc
  */
 
 /**
- * @typedef {object} SessionPlace — a session's pane, as herdr and its agent told of it when they were asked
+ * @typedef {object} PanePlace — an agent's pane, as herdr told of it when it was asked
  * @property {'pane'} kind
- * @property {string} session
- * @property {AgentName} agent
  * @property {string} pane
  * @property {readonly number[]} pids — the agent's processes that have the pane's keys
+ *
+ * @typedef {PanePlace & SessionThere} SessionPlace — a session's pane, as herdr and its agent told of it when they were asked
+ *
+ * @typedef {object} SessionThere — what its agent told of the session there
+ * @property {string} session
+ * @property {AgentName} agent
  * @property {string} status — busy, idle; or as Claude Code has it
  * @property {number | undefined} [statusSince] - since when, in ms, where its agent tells that
  * @property {'side'} [column] - its column of the terminal, for a side conversation Codex draws beside the thread it forks
@@ -213,9 +217,20 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
       return { kind: 'offline' };
     },
     /**
-     * Whether what find found holds still: one of those processes has the pane's keys. The pane may be another one's by now,
-     * or its shell's.
-     * @param {SessionPlace} place
+     * Where an agent runs now that was just started in a pane: it tells no session yet, and what is over the shell there is taken for it.
+     * @param {string} pane
+     * @returns {Promise<PanePlace | NoPlace>}
+     */
+    async startedIn(pane) {
+      const info = await herdr(['pane', 'process-info', '--pane', pane]);
+      if (!succeeded(info)) return { kind: 'offline' };
+      const pids = overShell(info.json);
+      return pids.length > 0 ? { kind: 'pane', pane: paneIdIn(info.json) ?? pane, pids } : { kind: 'offline' };
+    },
+    /**
+     * Whether what was found holds still: one of those processes has the pane's keys. The pane may be another one's by now, or its
+     * shell's.
+     * @param {PanePlace} place
      */
     async isThere({ pane, pids }) {
       const info = await herdr(['pane', 'process-info', '--pane', pane]);

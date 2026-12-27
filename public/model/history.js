@@ -25,7 +25,7 @@
  *   script ran it, when it changed last, ms
  */
 
-import { folderKey } from './folders.js';
+import { samePath } from './paths.js';
 import { isRecord, text } from './narrow.js';
 
 /**
@@ -252,6 +252,6 @@ export function tabToContinue(history, sessions, { workspace, tab, folder }) {
  * @returns {string | undefined}
  */
 function latestInFolder(sessions, folder) {
-  const [latest] = sessions.filter((one) => one.agent === 'claude' && one.kind === 'interactive' && one.cwd !== undefined && folderKey(one.cwd) === folderKey(folder)).sort((a, b) => b.modifiedAt - a.modifiedAt);
+  const [latest] = sessions.filter((one) => one.agent === 'claude' && one.kind === 'interactive' && one.cwd !== undefined && samePath(one.cwd, folder)).sort((a, b) => b.modifiedAt - a.modifiedAt);
   return latest?.id;
 }
