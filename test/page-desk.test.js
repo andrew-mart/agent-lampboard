@@ -297,7 +297,45 @@ test('A note is saved as it is written, and listed by its first line', async (t)
   assert.deepEqual([written, desk(page).notes], [[['Book the room', 'Ask Ben about the clock', 'Freeze on Friday'], []], ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday']]);
 });
 
-/** @typedef {Awaited<ReturnType<typeof openPage>>['viewer']} Viewer */
+const toBlocks = 'Edit notes as blocks, as Notion does (Milkdown)';
+
+// Milkdown tells of a key a moment after the last one, and of nothing once the cursor is elsewhere
+for (const { how, leave } of [
+  { how: 'the cursor put elsewhere', leave: (/** @type {Page} */ page) => page.press('Name — its first line names the note if none') },
+  { how: 'closed for good', leave: (/** @type {Page} */ page) => page.press('Close', { in: '.panel-head' }) },
+  { how: 'shown as its source', leave: (/** @type {Page} */ page) => page.press('Show its markdown as typed', { in: '.file-panel' }) },
+]) {
+  test(`A note written in blocks has the last word written, ${how} right after it`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+    await page.press('Freeze on Friday');
+    await page.press(toBlocks, { in: '.file-panel' });
+    await page.press('Freeze on Friday', { in: '.note-panel' });
+
+    await page.type('Tell Ann. ');
+    await leave(page);
+    await page.passes(2000);
+    await page.reload();
+
+    assert.deepEqual(desk(page).notes, ['Ask Ben about the clock', 'Tell Ann. Freeze on Friday']);
+  });
+}
+
+test('The page closed right after a key in a note written in blocks, its user is asked, and no more once the note is saved', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.press(toBlocks, { in: '.file-panel' });
+  await page.press('Freeze on Friday', { in: '.note-panel' });
+  const read = await page.isAskedBeforeClosing();
+
+  await page.type('Tell Ann. ');
+  const written = await page.isAskedBeforeClosing();
+  await page.passes(2000);
+
+  assert.deepEqual([read, written, await page.isAskedBeforeClosing()], [false, true, false]);
+});
+
+/** @typedef {Awaited<ReturnType<typeof openPage>>} Page */
+/** @typedef {Page['viewer']} Viewer */
 /**
  * The next change of the notes lost under way, as a phone loses what its page asks with the browser put away: it never
  * reaches the viewer, and neither ends nor fails.
@@ -706,7 +744,6 @@ test('The history of the notes is read once as a change of them shows and once a
   assert.deepEqual([elsewhere, await readingsFor('Release-0')], [0, 2]);
 });
 
-const toBlocks = 'Edit notes as blocks, as Notion does (Milkdown)';
 /** Which editor the notes stand in: those beside the session, and the one in the side panel. @param {Awaited<ReturnType<typeof openPage>>} page */
 const editors = (page) => ['.outline', '.file-panel'].map((place) => ({ live: page.texts(`${place} .cm-editor`).length, blocks: page.texts(`${place} .milkdown`).length }));
 

@@ -57,14 +57,15 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   const field = h('input', { className: 'note-panel-name', attrs: { type: 'text', 'aria-label': 'Name — its first line names the note if none', autocomplete: 'off', spellcheck: 'false' } });
   /** The note's first line, which names it while it has no name (noteTitle): its first heading, as a note mostly starts. */
   let firstLine = noteTitle(first.text);
-  /** The note's own name, empty for none. */
-  const ownName = saveAsTyped(first.name ?? '', ({ text }) => rename(id, text));
+  /** The note's own name, as typed by now, empty for none. */
+  let nameTyped = first.name ?? '';
+  const ownName = saveAsTyped(() => nameTyped, ({ text }) => rename(id, text));
   /** Whether the note may have another name than the field says. */
   const isNameFree = () => window.document.activeElement !== field && ownName.isSaved();
   /** The field shows the note's name — its first line while it has none — unless it is being typed in. */
   const showName = () => {
     if (!isNameFree()) return;
-    field.value = ownName.now() === '' ? firstLine : ownName.now();
+    field.value = nameTyped === '' ? firstLine : nameTyped;
     field.placeholder = firstLine === '' ? 'Its first line, if no name' : '';
   };
   const editor = editorOf({
@@ -85,7 +86,8 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   field.addEventListener('input', () => {
     // the first line left as it stands, or nothing, is no name of the note's own: the first line goes on naming it
     const typed = field.value.trim();
-    ownName.typed(typed === firstLine ? '' : typed);
+    nameTyped = typed === firstLine ? '' : typed;
+    ownName.typed();
   });
   field.addEventListener('blur', () => {
     ownName.saveNow();
@@ -217,7 +219,10 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
       }
       editor.show(now.text);
       firstLine = noteTitle(now.text);
-      if (isNameFree()) ownName.cameAs(now.name ?? '');
+      if (isNameFree()) {
+        nameTyped = now.name ?? '';
+        ownName.cameAs(nameTyped);
+      }
       showName();
     },
     summary() {

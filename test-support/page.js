@@ -138,6 +138,13 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       opened.close();
       opened = await open(hash);
     },
+    /** Whether the browser asks its user first, the page being closed now, or loaded anew. */
+    async isAskedBeforeClosing() {
+      const { window } = opened;
+      const isAsked = !window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }));
+      await settled();
+      return isAsked;
+    },
     /** The browser's Back. */
     async back() {
       opened.window.history.back();

@@ -23,7 +23,7 @@ test('markdownFileEditor_Should_EditFileInNotesEditor_SavedOnCtrlS', async () =>
       mount: async (_host, options) => {
         text = options.text;
         told.push(`mounted ${options.shown}`);
-        return { text: () => text, replace: (next) => void (text = next), focus: () => undefined, hasFocus: () => false, undo: () => void (text = '# Plan\n'), redo: () => undefined, canUndo: () => true, canRedo: () => false, destroy: () => void told.push('destroyed') };
+        return { text: () => text, replace: (next) => void (text = next), focus: () => undefined, hasFocus: () => false, undo: () => { text = '# Plan\n'; options.onChange(); }, redo: () => undefined, canUndo: () => true, canRedo: () => false, dispose: () => void told.push('disposed') };
       },
     },
   );
@@ -32,5 +32,5 @@ test('markdownFileEditor_Should_EditFileInNotesEditor_SavedOnCtrlS', async () =>
   editor.undo();
   editor.dispose();
 
-  assert.deepEqual({ tools: editor.tools, text: editor.text(), told }, { tools: 'prose', text: '# Plan\n', told: ['mounted preview', 'save', 'changed', 'destroyed'] });
+  assert.deepEqual({ tools: editor.tools, text: editor.text(), told }, { tools: 'prose', text: '# Plan\n', told: ['mounted preview', 'save', 'changed', 'disposed'] });
 });

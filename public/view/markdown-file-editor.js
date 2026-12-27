@@ -17,31 +17,22 @@ export async function mountMarkdownFileEditor(host, { text, onChange, onSave }, 
   // in a note editor's box, as a note's editor is: the notes' look
   const place = h('div', { className: 'note-editor-host preview' });
   host.replaceChildren(h('div', { className: 'note-editor markdown-file' }, [place]));
-  const mounted = await mount(place, { text, shown: 'preview', placeholder: emptyNoteSays, onChange: () => onChange(), onBlur: () => undefined, onOpen });
+  const mounted = await mount(place, { text, shown: 'preview', placeholder: emptyNoteSays, onChange, onBlur: () => undefined, onOpen });
   // Ctrl+S saves, as it does in the code editor
   host.addEventListener('keydown', (event) => {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
     event.preventDefault();
     onSave();
   });
-  /**
-   * What was typed undone, or done again — the panel told the text changed: Milkdown does not tell it of a note not
-   * being typed in, and ↶ and ↷ take the focus.
-   * @param {() => void} step
-   */
-  const stepped = (step) => () => {
-    step();
-    onChange();
-  };
   return {
     tools: 'prose',
     text: mounted.text,
     replace: mounted.replace,
     nameAtCursor: () => undefined,
     search: () => undefined,
-    undo: stepped(mounted.undo),
-    redo: stepped(mounted.redo),
+    undo: mounted.undo,
+    redo: mounted.redo,
     focus: mounted.focus,
-    dispose: mounted.destroy,
+    dispose: mounted.dispose,
   };
 }

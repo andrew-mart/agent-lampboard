@@ -36,7 +36,7 @@ test('noteEditorCm_Should_UndoAndRedoWhatWasTyped', async () => {
   const undone = { text: editor.text(), pressable: pressable() };
   editor.redo();
   const redone = { text: editor.text(), pressable: pressable() };
-  editor.destroy();
+  editor.dispose();
 
   assert.deepEqual(
     { opened, typed, undone, redone },
@@ -52,7 +52,24 @@ test('noteEditorCm_Should_HaveNothingToUndo_OnceGivenNoteAsItCameAgain', async (
   type('- one');
   editor.replace('# Plan from the phone');
   const given = { text: editor.text(), undo: editor.canUndo() };
-  editor.destroy();
+  editor.dispose();
 
   assert.deepEqual(given, { text: '# Plan from the phone', undo: false });
+});
+
+// CodeMirror parts lines its own way: a note only read would come back changed, and be saved so
+test('A note nobody has typed in reads as it was given, and so once more when what was typed is undone', async () => {
+  const given = '# Plan\r\n\r\n- one\r\n';
+  const { editor, type } = await noteIn(given);
+
+  const opened = editor.text();
+  type('- two');
+  const typed = editor.text();
+  editor.undo();
+  const undone = editor.text();
+  editor.replace('from\r\nthe phone');
+  const cameAgain = editor.text();
+  editor.dispose();
+
+  assert.deepEqual([opened, typed, undone, cameAgain], [given, '# Plan\n\n- one\n- two', given, 'from\r\nthe phone']);
 });
