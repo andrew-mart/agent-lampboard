@@ -188,15 +188,13 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
 
   /** The file's text in an editor made for it, at a line. @param {FileEdited} file @param {number | undefined} line */
   const edit = async (file, line) => {
-    // the editor it is in stays before its reader until this one has come
-    const place = file.words.editor() === undefined ? host : h('div', { className: 'code-edit-host' });
+    // in a place of its own until it has come: the reader goes on in the editor the file is in, or by then in another file
+    const place = h('div', { className: 'code-edit-host' });
     const making = file.words.editIn((text) => makeEditor(place, { text, path: file.path, line, onChange: typed, onSave: () => void saveNow(), onLook: lookUp }));
     const editor = await making.catch(() => goOnWithout(file));
     if (editor === undefined) return;
-    if (place !== host) {
-      host.replaceWith(place);
-      host = place;
-    }
+    host.replaceWith(place);
+    host = place;
     dressFor(editor);
     status.textContent = '';
     showChanged();

@@ -77,12 +77,13 @@ function editing(files, { tools = 'code', isSlow = false } = {}) {
     },
     makeEditor: async (host, { text, line, onChange, onLook }) => {
       madeIn.push(notes);
-      // as the markdown's editor does, before it is there itself
+      // as the markdown's editor does, before it is there itself: once its own module has come, and that may be slow too
       const box = document.createElement('div');
       box.className = 'editor-box';
       box.dataset.nth = String(madeIn.length - 1);
       host.replaceChildren(box);
       if (isSlow) await new Promise((come, fail) => void loading.push({ letIn: () => come(undefined), lose: () => fail(new TypeError('Failed to fetch dynamically imported module')) }));
+      host.replaceChildren(box);
       const made = {
         text,
         line,
@@ -463,6 +464,20 @@ test('A file opened after the editor of another was switched is in the place of 
   await page.letIn(2);
 
   assert.deepEqual(page.inSight(), [2]);
+});
+
+test('An editor that comes once another file is opened leaves the editor of that one in its place', async () => {
+  const page = editing({ 'D:/dev/shop/plan.md': '# Plan', 'D:/dev/shop/clock.ts': 'now' }, { isSlow: true });
+  for (const path of ['D:/dev/shop/plan.md', 'D:/dev/shop/clock.ts']) {
+    void page.files.open({ path, line: undefined, endLine: undefined });
+    await page.settle();
+  }
+  await page.letIn(1);
+  const before = page.inSight();
+
+  await page.letIn(0);
+
+  assert.deepEqual([before, page.inSight()], [[1], [1]]);
 });
 
 test('An editor that does not come once another file is opened is nothing to say over that one', async () => {
