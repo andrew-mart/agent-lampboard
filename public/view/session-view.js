@@ -17,7 +17,7 @@ import { modelName } from '../model/session-facts.js';
 import { parseSessionStatus } from '../model/session-status.js';
 import { keptEntries, lastActivityOf } from '../model/offline.js';
 import { queueAfter, waitingPrompts } from '../model/queue.js';
-import { lookFor, nothingSent, spaced } from '../model/sent-prompts.js';
+import { lookFor, nothingSent, spaced, withoutGivenBack } from '../model/sent-prompts.js';
 import { sentBubble, waitingBubble } from './waiting-bubble.js';
 import { createToolRow } from './tool-view.js';
 
@@ -93,6 +93,7 @@ import { createToolRow } from './tool-view.js';
  * @property {(text: string, lastInFeed: string | undefined) => void} expectPrompt — a prompt sent from the page: shown, as sent,
  *   until Claude Code writes it down, which it may have done by now; lastInFeed: what lastPrompt gave before it could be typed
  * @property {() => string | undefined} lastPrompt — the id of the prompt written down last, if one is
+ * @property {(words: string) => void} forgetGivenBack — those not written down that the agent gave back: they are in the box again
  * @property {() => void} forgetSent — those not written down let go of: the session's tab went on with another session — /clear, /new,
  *   /resume — they never will be
  * @property {() => void} forgetSentCommands — the slash commands among them, a dialog having opened in the terminal
@@ -671,6 +672,7 @@ export function mountSession({
     loadEarlier,
     expectPrompt: feed.expect,
     lastPrompt: feed.lastPrompt,
+    forgetGivenBack: feed.forgetGivenBack,
     forgetSent() {
       feed.forgetSent();
     },
@@ -1136,6 +1138,11 @@ function createFeed({ thread, waitingBox }, sessionId, hooks) {
       lookForSent();
     },
     lastPrompt: () => lastPrompt,
+    /** @param {string} words */
+    forgetGivenBack(words) {
+      sent = withoutGivenBack(sent, words);
+      showWaiting();
+    },
     /** The prompts sent from the page and not written down, let go of: they never will be. */
     forgetSent() {
       sent = { ...sent, unwritten: [] };

@@ -38,6 +38,7 @@ const saidMs = 4000;
  * @typedef {object} BoxPage
  * @property {(session: string, text: string, lastInFeed: string | undefined) => void} onTaken — a prompt is in the terminal of its
  *   session, told of first when the agent had written down the one with this id last
+ * @property {(session: string, words: string) => void} onGivenBack — these words of a prompt, or of several, are in the box again
  * @property {(session: string) => string | undefined} lastInFeed — the id of the prompt that the agent of a session wrote down
  *   last, as far as its feed on the page knows
  * @property {import('./page-address.js').PageAddress['willLead']} willLead — asked for as a question goes aside: Codex answers in a
@@ -164,10 +165,10 @@ function createPromptBox(session, page) {
    * @param {string} prompt
    */
   const giveBack = (prompt) => {
-    catchUp();
-    const { text, images } = promptForBox(prompt, held.text);
-    set({ text });
+    const { text, images } = promptForBox(prompt);
+    putBefore(text);
     loadAgain(images);
+    page.onGivenBack(session, text);
   };
   /** Pictures of a prompt that the viewer has still, in the box again. @param {readonly string[]} addresses */
   const loadAgain = (addresses) => void readInto(addresses.map(pictureSent), () => say('Some images of the message could not be loaded again.', 'error'));

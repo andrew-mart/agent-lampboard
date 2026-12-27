@@ -247,6 +247,7 @@ const boxes = createPromptBoxes({
     column.feedOf(id)?.view.expectPrompt(text, lastInFeed);
     phrases.onSent();
   },
+  onGivenBack: (id, words) => column.feedOf(id)?.view.forgetGivenBack(words),
   lastInFeed: (id) => column.feedOf(id)?.view.lastPrompt(),
   willLead: address.willLead,
 });

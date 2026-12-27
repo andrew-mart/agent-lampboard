@@ -426,20 +426,19 @@ export function parseStopOutcome(json) {
 }
 
 /**
- * A prompt that comes back to the box (stopped before Claude started on it, or rewound): its words before what is
- * already typed there, the images the viewer saved for it attached again. A list naming any other file stays text.
+ * A prompt that comes back to the box (stopped before Claude started on it, or rewound): its words, and the images the
+ * viewer saved for it, to be attached again. A list naming any other file stays text.
  * @param {string} prompt
- * @param {string} draft — what the box holds now
  * @returns {{ text: string, images: string[] }} — images: where the page loads them from
  */
-export function promptForBox(prompt, draft) {
+export function promptForBox(prompt) {
   const attached = splitAttachedImages(prompt);
   const images = attached.paths.flatMap((path) => {
     const url = uploadUrl(path);
     return url === undefined ? [] : [url];
   });
   const whole = images.length === attached.paths.length;
-  return { text: oneAfterAnother(whole ? attached.text : prompt, draft), images: whole ? images : [] };
+  return whole ? { text: attached.text, images } : { text: prompt, images: [] };
 }
 
 /**

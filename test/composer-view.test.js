@@ -129,11 +129,10 @@ test('A command that was carried out is read with what came of it, and is no rep
   );
 });
 
-test('promptForBox_Should_PutPromptBeforeDraftAndItsSavedImagesBackAsAttachments', () => {
+test('promptForBox_Should_PutItsSavedImagesBackAsAttachments', () => {
   const prompt = 'Why does it fail?\n\nAttached images:\nC:\\Users\\ann\\.claude-code-webview\\uploads\\a1b2-c3.png';
 
-  assert.deepEqual(promptForBox(prompt, ''), { text: 'Why does it fail?', images: ['/api/upload/a1b2-c3.png'] });
-  assert.deepEqual(promptForBox('Now test it', 'and the edge cases'), { text: 'Now test it\n\nand the edge cases', images: [] });
+  assert.deepEqual([prompt, 'Now test it'].map(promptForBox), [{ text: 'Why does it fail?', images: ['/api/upload/a1b2-c3.png'] }, { text: 'Now test it', images: [] }]);
 });
 
 // A point of an answer pressed goes into the box with a blank line under it, for the answer to be written there; with
@@ -171,7 +170,7 @@ test('withCommand_Should_PutTheCommandAtTheCursor_ApartFromTheWordsAroundIt', ()
 test('promptForBox_Should_LeaveImageListAsTextWhenViewerDidNotSaveEveryImage', () => {
   const prompt = 'Compare them\n\nAttached images:\nC:\\Users\\ann\\.claude-code-webview\\uploads\\a1b2-c3.png\nD:\\shots\\b.png';
 
-  assert.deepEqual(promptForBox(prompt, ''), { text: prompt, images: [] });
+  assert.deepEqual(promptForBox(prompt), { text: prompt, images: [] });
 });
 
 // "/btw" in the box asks aside, as in the terminal; bare "/btw" is a side question with nothing asked yet — sent to the
