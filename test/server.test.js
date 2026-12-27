@@ -736,9 +736,14 @@ test('herdr_Should_ShowAgyAtWork_While_TheSubagentItWaitsForWrites', async (t) =
   assert.deepEqual({ lastActiveAt: task.lastActiveAt, waiting, reported }, { lastActiveAt: (await stat(agyTranscript(home, subagent))).mtime.toISOString(), waiting: 'working', reported: 'done' });
 });
 
-// The row of the call that set agy's subagent going opens the subagent's own conversation, as the row of one of Claude Code's does
+// The row of the call that set agy's subagent going opens the subagent's own conversation, as the row of one of Claude Code's does.
+// A command at work in the background is no subagent, and of one that was only just called agy has not told yet which it is
 test('subagents_Should_OpenFromTheFeedOfAgy_ByTheCallsThatSetThemGoing', async (t) => {
-  const { home, parent, subagent } = await agyWithSubagent();
+  const { home, parent, subagent, write } = await agyWithSubagent();
+  await write([
+    { step_index: 3, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm run dev' } }, { name: 'invoke_subagent', args: { Prompt: 'Review the till', Role: 'Till reviewer' } }] },
+    { step_index: 4, type: 'GENERIC', content: `Tool is running as a background task with task id: ${parent}/task-4\nTask logs are available at: file:///D:/dev/shop/x.log` },
+  ]);
   const { base } = await withServer(t, { agy: home });
 
   const subagents = await (await fetch(`${base}/api/subagents?session=${parent}`)).json();
