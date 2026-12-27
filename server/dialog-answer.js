@@ -32,7 +32,7 @@ const answerStepMs = 150;
  * @returns {import('../public/model/dialog.js').Dialog}
  */
 export function toldOf(asked) {
-  const { lines, options, effort, ways, sessionOnly } = asked;
+  const { lines, options, effort, ways, sessionOnly, isPart } = asked;
   return {
     id: idOf(asked),
     lines,
@@ -40,6 +40,7 @@ export function toldOf(asked) {
     effort: effort && { ...effort, levels: effort.levels.map(({ steps, ...level }) => level) },
     ways: ways.map(({ steps, ...way }) => way),
     sessionOnly: sessionOnly === true,
+    isPart,
   };
 }
 

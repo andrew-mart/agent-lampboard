@@ -241,7 +241,7 @@ export function codexDialog(screen) {
   const lines = isSetIn ? drawn.map((line) => (line.startsWith('  ') ? line.slice(2) : '')) : drawn;
   const list = beside === undefined ? openLineIn(lines) ?? optionsIn(lines) : optionsIn(lines) ?? typedOver(lines);
   if (list === undefined) return undefined;
-  const { said, whole } = wordsOver(drawn, list.first, { isSetApart: beside !== undefined });
+  const { said, whole, isPart } = wordsOver(drawn, list.first, { isSetApart: beside !== undefined });
   const under = lines.slice(list.last + 1).join(' ');
   const isOneOfSeveral = betweenQuestions.test(under);
   const above = rowsOver(list.options);
@@ -253,6 +253,7 @@ export function codexDialog(screen) {
     question: isOneOfSeveral ? said.at(-1) : whole,
     options: byArrows(list.options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) }),
     rows,
+    isPart,
     ways: [...toRowsOutOfView(rows), ...(list.goesOn ? [toNextRow(rows)] : []), ...(beside === undefined ? [...(isOneOfSeveral ? besideQuestions : []), cancelling] : waysFromAsync(beside))],
   };
 }
@@ -316,8 +317,8 @@ function optionsIn(lines) {
  * @param {readonly string[]} lines
  * @param {number} first — the line of the first option
  * @param {{ isSetApart: boolean }} question - isSetApart: asked while Codex works, it is all that is set in there
- * @returns {{ said: string[], whole: string }} — said: its lines, set in no more than they are among each other; whole: all of it, as
- *   it is drawn, with what is to be edited, which stands in the conversation over the question
+ * @returns {{ said: string[], whole: string, isPart: boolean }} — said: its lines, set in no more than they are among each other; whole:
+ *   all of it, as it is drawn, with what is to be edited, which stands in the conversation over the question; isPart: Codex leaves some out
  */
 function wordsOver(lines, first, { isSetApart }) {
   const end = lines.findLastIndex((line, at) => at < first && line.trim() !== '') + 1;
@@ -329,6 +330,7 @@ function wordsOver(lines, first, { isSetApart }) {
     // how many questions there are may stand at the end of the first line
     said: said.map((line, at) => (at === 0 ? line.replace(/\s{2,}\d+ of \d+$/, '') : line.replace(restLeftOut, toldOfRest))),
     whole: lines.slice(aboutEdits.test(lines[from] ?? '') ? edge : from, end).join('\n'),
+    isPart: said.some((line) => restLeftOut.test(line)),
   };
 }
 

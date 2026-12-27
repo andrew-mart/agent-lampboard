@@ -137,11 +137,15 @@ for (const key of ['^a', 'ctrl+a']) {
       '  Press enter to confirm or esc to cancel',
     ];
 
-    assert.deepEqual(codexDialog(asked.join('\n'))?.lines, [
-      'Would you like to run the following command?',
-      "$ python3 - <<'EOF'",
-      "open('beds.txt', 'w').write('x')",
-      'Only a part of it is shown here: it has 61 lines. Ctrl+A shows them all in the terminal.',
+    const dialog = codexDialog(asked.join('\n'));
+    assert.deepEqual([dialog?.isPart, dialog?.lines], [
+      true,
+      [
+        'Would you like to run the following command?',
+        "$ python3 - <<'EOF'",
+        "open('beds.txt', 'w').write('x')",
+        'Only a part of it is shown here: it has 61 lines. Ctrl+A shows them all in the terminal.',
+      ],
     ]);
   });
 }

@@ -25,6 +25,7 @@
  * @property {{ levels: readonly TerminalLevel[], about?: string | undefined } | undefined} [effort]
  * @property {readonly TerminalWay[]} ways
  * @property {boolean} [sessionOnly]
+ * @property {boolean} [isPart] - the terminal shows a part of what is asked alone, and says so
  * @property {number | undefined} [since] - when the agent began to wait for an answer, in ms, where it tells that: a question drawn as the
  *   one before it has another time
  */

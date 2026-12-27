@@ -180,7 +180,7 @@ const contextHint = /: add context \(optional\)$/;
  * Claude Code's /rewind — typed in the page's box, it opens in the terminal — as the page shows it and answers it: the
  * messages sent, each with what rewinding it does to the code, "(current)" last, gone along with the arrows, Enter
  * opening one; or the confirmation of one, its actions picked by digit, Esc back to the messages. None for any other
- * screen, nor for the narrow list of earlier Claude Code, its messages not set apart by blank lines.
+ * screen, nor for the narrow list of earlier Claude Code, its messages not set apart from what is said over them.
  * @param {string} screen
  * @returns {TerminalDialog | undefined}
  */
