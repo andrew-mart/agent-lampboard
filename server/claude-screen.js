@@ -230,8 +230,19 @@ export function showsTranscript(screen) {
   return screen.trimEnd().split('\n').slice(-footerLines).some((line) => transcriptFooter.test(line));
 }
 
-/** Dim text — SGR 2 — up to the next escape: where its style is reset, or the line ends. */
-const dimText = /\u001b\[2m[^\u001b]*/g;
+/**
+ * Text drawn faint — dim or, in a light theme, grey — up to the next escape, where its style is reset or the line ends, and the letter
+ * under the cursor before it.
+ */
+const faintText = /(?:\u001b\[7m[^\u001b]+\u001b\[0m)?\u001b\[(?:2|38;5;(?:8|23[2-9]|24\d|25[0-5])|38;2;(?!0;|255;)(\d+);\1;\1)m[^\u001b]*/g;
+/** The mark that opens the box, with its styles. */
+const styledMark = /^(?:\s|\u001b\[[\d;]*m)*❯/;
+
+/** The box's first line without what is faint in it. Its mark is so, too, while Claude works. @param {string} line — with its escape sequences */
+function withoutFaint(line) {
+  const [mark = ''] = styledMark.exec(line) ?? [];
+  return mark + line.slice(mark.length).replace(faintText, '');
+}
 
 /** What Claude Code's empty prompt box tells while messages wait in its queue. */
 const queuedHint = /^\s*❯\s+Press up to edit queued messages\s*$/;
@@ -254,7 +265,7 @@ function isHintAt(styled, at) {
 }
 
 /**
- * The screen as text, from what the terminal shows with its styles: what Claude Code draws dim in its prompt box — a
+ * The screen as text, from what the terminal shows with its styles: what Claude Code draws faint in its prompt box — a
  * reply it suggests, which Tab takes, or its hint about the queue — is not in the box, and is left out, the box as empty as it is.
  * @param {string} styled — the screen with its escape sequences, as herdr reads it in ansi
  * @returns {string} — as herdr reads the screen in text
@@ -266,7 +277,7 @@ export function plainScreen(styled) {
   if (at === undefined) return plain;
   if (isHintAt(styled, at)) return plainLines.with(at, '❯').join('\n');
   const lines = styled.split('\n');
-  return withoutStyles(lines.with(at, (lines[at] ?? '').replace(dimText, '')).join('\n'));
+  return withoutStyles(lines.with(at, withoutFaint(lines[at] ?? '')).join('\n'));
 }
 
 /**

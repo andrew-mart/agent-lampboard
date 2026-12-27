@@ -170,17 +170,32 @@ test('showsTranscript_Should_KnowItsLastLine_AtRestAndAtWork', () => {
   assert.deepEqual([...footers.map((footer) => ['❯ hello', '', '────────────────', footer]), ['It says:', ...footers, ...box]].map((lines) => showsTranscript(lines.join('\n'))), [true, true, false]);
 });
 
-// An empty box shows a reply Claude Code suggests — dim, Tab takes it — which is not in the box until taken: read with
-// its styles, the screen shows the box empty; words typed there, drawn as they are, stay, and the screen reads as
-// herdr's text of it does, its last line ended
+// An empty box shows a reply Claude Code suggests — dim or, in a light theme, grey; Tab takes it — which is not in the box until taken:
+// read with its styles, the screen shows the box empty. With the cursor in the box its first letter is drawn as any under the cursor.
+// Words typed there stay, and the screen reads as herdr's text of it does, its last line ended
 test('plainScreen_Should_LeaveSuggestedPromptOutOfBox_ButKeepWordsTyped', () => {
   const rule = '\u001b[2m────────────────\u001b[0m\r';
   /** @param {string} line */
   const screenWith = (line) => ['\u001b[1m●\u001b[0m Тесты запускать?\r', rule, line, rule, '  \u001b[2m⏵⏵ bypass permissions on\u001b[0m\r'].join('\n');
-  const suggested = screenWith('❯\u00a0\u001b[0m\u001b[2mда, запускай тесты\u001b[0m\r');
-  const typed = screenWith('❯\u00a0\u001b[0mда, запускай тесты\r');
+  /** @param {string} line */
+  const boxIn = (line) => inputBox(plainScreen(screenWith(line)));
+  const cursor = '\u001b[0m\u001b[7m \u001b[0m';
+  const faint = ['\u001b[2m', '\u001b[38;2;95;95;95m', '\u001b[38;5;8m', '\u001b[38;5;240m'];
+  const suggested = faint.flatMap((style) => [`❯\u00a0\u001b[0m${style}да, запускай тесты\u001b[0m\r`, `❯\u00a0\u001b[0m\u001b[7mд\u001b[0m${style}а, запускай тесты\u001b[0m\r`]);
+  const typed = {
+    '❯\u00a0\u001b[0m\u001b[7mд\u001b[0mа, запускай тесты\r': 'да, запускай тесты',
+    // the mark is grey while Claude works
+    '\u001b[0m\u001b[38;2;168;168;168m❯\u00a0\u001b[0mда, запускай тесты\r': 'да, запускай тесты',
+    // in the colour that a dark theme has for text
+    '❯\u00a0\u001b[0m\u001b[38;2;255;255;255mда, запускай тесты\u001b[0m\r': 'да, запускай тесты',
+    [`❯\u00a0\u001b[0m\u001b[38;2;76;76;238m/help${cursor}\r`]: '/help',
+    // what the command takes is told behind it
+    [`❯\u00a0\u001b[0m\u001b[38;2;177;185;249m/effort\u001b[0m ${cursor}\u001b[38;2;168;168;168m[low|high]\u001b[0m\r`]: '/effort',
+  };
 
-  assert.deepEqual([inputBox(plainScreen(suggested)), plainScreen(typed)], ['', ['● Тесты запускать?', '────────────────', '❯\u00a0да, запускай тесты', '────────────────', '  ⏵⏵ bypass permissions on', ''].join('\n')]);
+  assert.deepEqual(suggested.map(boxIn), suggested.map(() => ''));
+  assert.deepEqual(Object.keys(typed).map(boxIn), Object.values(typed));
+  assert.equal(plainScreen(screenWith('❯\u00a0\u001b[0mда, запускай тесты\r')), ['● Тесты запускать?', '────────────────', '❯\u00a0да, запускай тесты', '────────────────', '  ⏵⏵ bypass permissions on', ''].join('\n'));
 });
 
 // The hint is dim or, in a light theme, grey, but for the letter under the cursor. The box's mark before it is grey while Claude works.

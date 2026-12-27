@@ -17,7 +17,7 @@ import { driveStop } from './stop.js';
  */
 
 /**
- * Claude Code's screen is read with its styles: a reply it suggests in its empty box is drawn as typed text is, only dim.
+ * Claude Code's screen is read with its styles: a reply it suggests in its empty box is drawn as typed text is, only faint.
  * With its pane scrolled up in herdr what is in view leaves out its box, and what it asks there: its last lines tell then.
  * A box under a side question's panel is left out, for it takes no key.
  * A text is typed: of one pasted, longer than three lines, the model is told it was pasted, and a picture's path pasted
