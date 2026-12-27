@@ -50,6 +50,12 @@ export function isNarrow() {
   return matchMedia('(max-width: 820px)').matches;
 }
 
+/** Whether the page shows its dark theme: the one chosen, or else the system's. */
+export function isDark() {
+  const { theme } = document.documentElement.dataset;
+  return theme === 'dark' || (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+
 /**
  * Gives an element these children, in this order, and no others. A child that already stands in its place is left alone:
  * taken out of the page, even to be put back at once, it would lose the focus and show everything scrolled in it from the

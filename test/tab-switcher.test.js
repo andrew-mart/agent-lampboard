@@ -145,7 +145,7 @@ test('tabSwitcher_Should_SlideUpFromBottom_OpenTabTapped_AndGoOnTapBeside', () =
   const tap = () => new window.MouseEvent('click', { bubbles: true });
   const isFromBottom = () => switcher.element.classList.contains('from-bottom');
 
-  switcher.openFromBottom();
+  switcher.grip.click();
   const up = shown();
   const fromBottom = isFromBottom();
   switcher.element.querySelector('.tab-switcher-shade')?.dispatchEvent(tap());
@@ -154,7 +154,7 @@ test('tabSwitcher_Should_SlideUpFromBottom_OpenTabTapped_AndGoOnTapBeside', () =
   const byKeys = isFromBottom();
   press('Escape', { ctrlKey: true });
   letGo('Control');
-  switcher.openFromBottom();
+  switcher.grip.click();
   switcher.element.querySelectorAll('.tab-switcher-item')[2]?.dispatchEvent(tap());
 
   assert.deepEqual({ up, fromBottom, tappedBeside, byKeys, opened, after: shown() }, { up: ' rate-limit >tests  node-24', fromBottom: true, tappedBeside: 'hidden', byKeys: false, opened: ['s2'], after: 'hidden' });

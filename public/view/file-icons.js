@@ -3,17 +3,15 @@
 // read the first time an icon is asked for; until it comes an icon is the plain file's or folder's.
 import { iconFor, parseIconTheme } from '../model/file-icons.js';
 import { askViewer } from './ask-viewer.js';
+import { isDark } from './dom.js';
 
 /**
  * @typedef {(name: string, kind: 'file' | 'folder', open: boolean) => HTMLElement} IconOf — a file's or folder's icon,
  *   by its name
  */
 
-/**
- * @param {{ light: () => boolean }} options — light: whether the page shows its light theme now
- * @returns {IconOf}
- */
-export function createFileIcons({ light }) {
+/** @returns {IconOf} — each drawn for the theme the page shows by then */
+export function createFileIcons() {
   const base = new URL('../vendor/file-icons/', import.meta.url);
   /** @type {import('../model/file-icons.js').IconTheme | undefined} */
   let theme;
@@ -35,7 +33,7 @@ export function createFileIcons({ light }) {
     image.alt = '';
     image.decoding = 'async';
     image.setAttribute('aria-hidden', 'true');
-    const pick = () => (theme === undefined ? undefined : iconFor(theme, { name, kind, open, light: light() }));
+    const pick = () => (theme === undefined ? undefined : iconFor(theme, { name, kind, open, light: !isDark() }));
     const plain = kind === 'file' ? 'file' : open ? 'folder-open' : 'folder';
     image.src = address(pick() ?? plain);
     if (theme === undefined) {

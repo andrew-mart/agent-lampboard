@@ -1,6 +1,7 @@
 // @ts-check
 // What the page keeps to read with the viewer out of reach: the session list and copies of sessions' feeds, in the
-// browser's IndexedDB. Without IndexedDB (a private window) nothing is kept and nothing is found.
+// browser's IndexedDB. Without IndexedDB (a private window) nothing is kept and nothing is found. And the page itself, for
+// its service worker (sw.js).
 import { listUpdates, listWrite, restoredList } from '../model/offline.js';
 
 /**
@@ -24,6 +25,37 @@ import { listUpdates, listWrite, restoredList } from '../model/offline.js';
 const databaseName = 'claude-code-webview';
 /** Feeds kept at most: the ones saved longest ago go first. */
 const keptFeeds = 24;
+
+/**
+ * Has the page open from the browser's copy when the viewer is out of reach (sw.js), and asks the browser to keep the saved
+ * copies rather than clear them to make room.
+ */
+export function keepPageToOpen() {
+  if ('serviceWorker' in navigator) {
+    void navigator.serviceWorker
+      .register('/sw.js')
+      .then(() => navigator.serviceWorker.ready)
+      .then(givePageToWorker)
+      .catch(() => undefined);
+  }
+  void navigator.storage?.persist?.().catch(() => false);
+}
+
+/**
+ * The first visit loads the page and its files before the worker runs, so the worker never sees them: the page hands them
+ * over itself — its build's files as the browser loaded them, and the page as the viewer serves it now. The cache names are
+ * the ones sw.js uses.
+ */
+async function givePageToWorker() {
+  const files = performance
+    .getEntriesByType('resource')
+    .map((entry) => new URL(entry.name))
+    .filter((url) => url.origin === location.origin && url.pathname.startsWith('/b/'))
+    .map((url) => url.pathname);
+  const pageNow = await fetch('/', { cache: 'no-store' }).catch(() => undefined);
+  if (pageNow?.ok) await (await caches.open('viewer-page')).put('/', pageNow);
+  await (await caches.open('viewer-files')).addAll([...new Set(files)]);
+}
 
 /** @returns {OfflineStore} */
 export function openOfflineStore() {

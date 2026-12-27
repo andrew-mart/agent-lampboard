@@ -6,7 +6,7 @@ import { createVoiceDock } from './view/voice.js';
 import { createComposer } from './view/composer-view.js';
 import { createPromptBoxes } from './view/prompt-box.js';
 import { createUsageRows } from './view/usage-rows.js';
-import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
+import { askViewer, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
 import { listenForCopies } from './view/markdown-copy.js';
 import { commandOf } from './view/command-mentions.js';
 import { pointText } from './view/point-replies.js';
@@ -23,7 +23,7 @@ import { sideLinks, openedAt, placeOf } from './model/herdr.js';
 import { folderOf } from './model/opened.js';
 import { createFolders } from './view/folder-offers.js';
 import { whereItRan } from './model/history.js';
-import { createPhraseCount, parsePhrases } from './model/phrases.js';
+import { createPhrases } from './view/phrase-bar.js';
 import { paneFacts } from './view/herdr-sidebar.js';
 import { createSidebar } from './view/sidebar.js';
 import { createOtherComputers } from './view/other-computers.js';
@@ -35,13 +35,14 @@ import { createChime } from './view/chime.js';
 import { createHeads } from './view/heads.js';
 import { createHerdrCatchUp } from './view/herdr-catch-up.js';
 import { mountTerminal } from './view/terminal-view.js';
-import { openOfflineStore } from './view/offline-store.js';
+import { keepPageToOpen, openOfflineStore } from './view/offline-store.js';
 import { createRewindDialog } from './view/rewind-dialog.js';
 import { createSettings } from './view/settings.js';
 import { createDocDock } from './view/doc-dock.js';
 import { rewindMessage } from './model/rewind.js';
 import { createOutlines } from './view/outline-view.js';
 import { createOverlays } from './view/overlays.js';
+import { recall, remember } from './view/remembered.js';
 import { createNotices } from './view/notices.js';
 import { showPicturesPressed } from './view/picture.js';
 import { createTabBar } from './view/tab-bar.js';
@@ -59,7 +60,7 @@ import { parseMachine } from './model/machine.js';
 import { parseComputersNow } from './model/computers.js';
 import { tabName } from './model/tab-name.js';
 import { mountSession, openSubagentTranscript } from './view/session-view.js';
-import { createFeedHub } from './view/feed-hub.js';
+import { createBrowserFeedHub } from './view/feed-hub.js';
 import { createFeedKeeper } from './view/feed-keeper.js';
 import { createSessionRelay } from './view/session-relay.js';
 import { createDiagnostics } from './view/diagnostics.js';
@@ -94,29 +95,7 @@ const homeScreenApp = isHomeScreenApp();
 const standalone = homeScreenApp || matchMedia('(display-mode: standalone)').matches;
 // The sessions' feeds over one stream of the page's own: a stream each would use up the few connections a browser opens
 // to the viewer once the page follows a few sessions at once (view/feed-hub.js).
-const feedHub = createFeedHub({
-  page: [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => byte.toString(16).padStart(2, '0')).join(''),
-  connect: (url) => new EventSource(url),
-  post: async (path, body) => refusalIn(await tellViewer(path, body)) === undefined,
-  ...(standalone ? { foreground: { session: () => page.openId(), timeoutMs: 1500 } } : {}),
-  onBackInSight: (resume, hide) => {
-    const visibility = () => {
-      if (document.visibilityState === 'visible') resume();
-      else hide();
-    };
-    document.addEventListener('visibilitychange', visibility);
-    if (standalone) {
-      window.addEventListener('pagehide', hide);
-      window.addEventListener('pageshow', (event) => {
-        if (event.persisted) visibility();
-      });
-      window.addEventListener('online', visibility);
-    }
-  },
-  now: () => Date.now(),
-  // the viewer pings every 15 s
-  silentMs: 25_000,
-});
+const feedHub = createBrowserFeedHub({ isApp: standalone, openSession: () => page.openId() });
 
 // In the iPhone's home-screen app another session takes the place of the one shown, with no page to go back to: the
 // swipe from the left edge — Back there, which at times leaves the page frozen under a picture of the one before — is
@@ -169,13 +148,12 @@ const diagnostics = createDiagnostics({
 });
 diagnostics.turn(settings.get('diagnostics') === 'on');
 settings.onChange('diagnostics', () => diagnostics.turn(settings.get('diagnostics') === 'on'));
-/** The sessions and terminals opened lately, the latest first, as the browser keeps them for Ctrl+Tab. */
+/** Where the browser keeps what was opened lately, for Ctrl+Tab. */
 const recentTabsKey = 'viewer.recentTabs';
-const recentTabsKept = 40;
 /** What the page knows and what is chosen on it: whatever shows it is drawn from here (view/page-state.js). */
 const state = createPageState({
   opened: openedAt(location.hash),
-  recentTabs: recentOpened(),
+  recentTabs: parseRecent(recall(recentTabsKey)),
   isInSight: document.visibilityState === 'visible',
 });
 /** herdr as the page has it, and what the page has done there. */
@@ -202,9 +180,7 @@ state.watch(['isInReach'], ({ isInReach }) => {
 });
 // an agent that asked something may have been answered: what waits for it goes
 state.watch(['layout'], () => page.sendWaiting());
-// a file's project: the open session's folder when the file is in it, else the file's own folder
-// files' icons, Material Icon Theme's: its light theme's own on the light page
-const iconOf = createFileIcons({ light: () => document.documentElement.dataset.theme === 'light' || (document.documentElement.dataset.theme !== 'dark' && !window.matchMedia('(prefers-color-scheme: dark)').matches) });
+const iconOf = createFileIcons();
 /** The documents the side panel showed, put away under the feed as cards to open again, in any session (doc-dock.js). */
 const dock = createDocDock({ docs: () => filePanel.docs(), open: (key) => filePanel.showDoc(key), close: (key) => filePanel.forgetDoc(key), iconOf: (name) => iconOf(name, 'file', false) });
 /** What the notes are written in, and the markdown files in the side panel. */
@@ -341,16 +317,7 @@ pollWhileShown(window, {
   everyMs: computer.load.everyMs,
   first: 'now',
 });
-// The page itself opens from the browser's copy when the viewer is out of reach (sw.js); the browser is asked to keep
-// the saved copies rather than clear them to make room.
-if ('serviceWorker' in navigator) {
-  void navigator.serviceWorker
-    .register('/sw.js')
-    .then(() => navigator.serviceWorker.ready)
-    .then(keepPageForOffline)
-    .catch(() => undefined);
-}
-void navigator.storage?.persist?.().catch(() => false);
+keepPageToOpen();
 
 /**
  * Opens what the address names, and from then on keeps up with the list of sessions. A session opens from the list: from the
@@ -379,8 +346,8 @@ function createPage() {
       box.poke();
     },
   });
-  /** The phrases sent most, the same for every tab's box: kept here, the viewer asked again when a prompt is sent. */
-  const phraseCount = createPhraseCount(readPhrases);
+  /** Those sent most, over whichever box is shown. */
+  const phrases = createPhrases(settings);
 
   /** The conversations of the open session's tab and the tabs closed, in the side panel. */
   const historyView = createHistoryView({
@@ -403,9 +370,6 @@ function createPage() {
     rowOf: (entry) => sidebar.rowOf(paneFacts(entry, state.now().seen)),
   }, overlays);
   document.body.append(tabSwitcher.element);
-  // on a phone, the strip under the box — the space it leaves there — slides the recent tabs up from the bottom
-  const tabsGrip = h('button', { className: 'tabs-grip', title: 'Recent tabs', attrs: { type: 'button', 'aria-label': 'Recent tabs' } }, [h('span', { className: 'tabs-grip-bar' })]);
-  tabsGrip.addEventListener('click', () => tabSwitcher.openFromBottom());
   // a file or folder opened by its path, in the folders the viewer was given for it (--browse), shown in the side panel
   const pathOpener = createPathOpener({
     folders: machine.then((known) => known?.browse ?? []),
@@ -424,8 +388,7 @@ function createPage() {
     onTaken: (session, text) => {
       // it shows in the feed at once, as sent, until the agent writes it down
       column.feedOf(session)?.view.expectPrompt(text);
-      // and may be among the phrases sent most now
-      if (settings.get('phrases') === 'on') void phraseCount.reread();
+      phrases.onSent();
     },
     // /btw in Codex opens a side conversation: the page goes to it
     onSideOpened: (side) => {
@@ -570,12 +533,7 @@ function createPage() {
       agent,
       voices,
       takesFocus: followedTo !== id,
-      // the phrases sent most, over the box — on or off as this device had it last
-      phrases: {
-        count: phraseCount,
-        shown: () => settings.get('phrases') === 'on',
-        watch: (listener) => settings.onChange('phrases', listener),
-      },
+      phrases,
       // a dialog in the terminal — /mcp sent opened it: the slash commands sent may never be written down
       onDialog: () => view?.forgetSentCommands(),
       // agy stopped writes nothing of it: its calls still waiting once it is at its prompt were cut short. Claude Code
@@ -599,7 +557,7 @@ function createPage() {
     followedTo = undefined;
     column.showFeed(id, feed, {
       head: head.element,
-      under: [tasks.element, dock.element, composer.element, tabsGrip],
+      under: [tasks.element, dock.element, composer.element, tabSwitcher.grip],
       beside: outline.elements,
     });
     // what the feed told while out of sight — or before — told to the header and outline first, then what comes
@@ -744,8 +702,8 @@ function createPage() {
       // again, the session stays open behind it — and the session or terminal otherwise.
       document.documentElement.dataset.view = opened === undefined ? 'list' : 'session';
       const { recentTabs } = state.now();
-      state.change({ opened, ...(opened && { recentTabs: noteOpened(recentTabs, opened, recentTabsKept) }) });
-      if (opened !== undefined) writeStorage(recentTabsKey, JSON.stringify(state.now().recentTabs));
+      state.change({ opened, ...(opened && { recentTabs: noteOpened(recentTabs, opened) }) });
+      if (opened !== undefined) remember(recentTabsKey, JSON.stringify(state.now().recentTabs));
     },
   };
 }
@@ -757,57 +715,4 @@ function createPage() {
 function docsChanged() {
   dock.show(filePanel.shownDoc());
   systemMeters.giveWay(filePanel.shownDoc() !== undefined);
-}
-
-/**
- * The page and its files, saved for the service worker to open offline. The first visit loads them before the
- * worker runs, so the worker never sees them: the page hands them over itself — its build's files as the browser
- * loaded them, and the page as the viewer serves it now. The cache names are the ones sw.js uses.
- */
-async function keepPageForOffline() {
-  const files = performance
-    .getEntriesByType('resource')
-    .map((entry) => new URL(entry.name))
-    .filter((url) => url.origin === location.origin && url.pathname.startsWith('/b/'))
-    .map((url) => url.pathname);
-  const pageNow = await fetch('/', { cache: 'no-store' }).catch(() => undefined);
-  if (pageNow?.ok) await (await caches.open('viewer-page')).put('/', pageNow);
-  await (await caches.open('viewer-files')).addAll([...new Set(files)]);
-}
-
-/**
- * The phrases sent most, as the viewer counts them, the most first; none while it is out of reach.
- * @returns {Promise<{ text: string, count: number }[]>}
- */
-async function readPhrases() {
-  return parsePhrases(await askViewer('/api/phrases'));
-}
-
-/** @param {string} key */
-function readStorage(key) {
-  try {
-    return localStorage.getItem(key) ?? undefined;
-  } catch {
-    return undefined; // storage is unavailable (private mode) — fall back to the default settings
-  }
-}
-
-/** @param {string} key @param {string} value */
-function writeStorage(key, value) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // storage is unavailable — the setting lasts until the page reloads
-  }
-}
-
-/** @returns {readonly import('./model/herdr.js').Opened[]} */
-function recentOpened() {
-  const stored = readStorage(recentTabsKey);
-  if (stored === undefined) return [];
-  try {
-    return parseRecent(JSON.parse(stored));
-  } catch {
-    return []; // not what the page wrote: none opened
-  }
 }

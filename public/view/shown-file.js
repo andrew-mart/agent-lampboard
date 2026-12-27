@@ -6,7 +6,7 @@
 import { folderAddress } from '../model/folder-address.js';
 import { createCodeNames } from './code-names.js';
 import { copyTicked } from './copy-ticked.js';
-import { h } from './dom.js';
+import { h, isDark } from './dom.js';
 import { createFileBlame } from './file-blame.js';
 import { createFileEditor } from './file-editor.js';
 import { linkFileRefs, linkRelativeRefs, markFileLink } from './file-links.js';
@@ -235,10 +235,7 @@ export function createShownFile({ body, say, onFolder, onName, onDress, markdown
     imageUrl: (path) => `/api/file/image?path=${encodeURIComponent(path)}&load=${drawings}`,
     assets: new URL('../vendor/file-views/', import.meta.url).href,
     fileLink: markFileLink,
-    theme: () => {
-      const chosen = document.documentElement.dataset.theme;
-      return chosen === 'dark' || (chosen !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
-    },
+    theme: () => (isDark() ? 'dark' : 'light'),
   };
   // Text views replace the loading message in the next handler of the same promise.
   /** @param {FileTarget} target @param {() => void} ready @returns {import('file-views').Host} */

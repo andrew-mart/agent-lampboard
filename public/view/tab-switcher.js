@@ -24,8 +24,8 @@ const wheelPage = 800;
  *   — entries: the tabs as they were opened, the latest first — the one open now first; open: a tab switched to; rowOf:
  *   a tab's row as the session list draws it
  * @param {import('./overlays.js').Overlays} overlays
- * @returns {{ element: HTMLElement, openFromBottom: () => void }} — element: the switcher and, slid up from the bottom, the
- *   shade over the page beside it
+ * @returns {{ element: HTMLElement, grip: HTMLElement }} — element: the switcher and, slid up from the bottom, the shade over
+ *   the page beside it; grip: for a phone, the strip under the box, in the space it leaves there, which slides it up
  */
 export function createTabSwitcher({ entries, open, rowOf }, overlays) {
   const list = h('ol', { className: 'tab-switcher-list', attrs: { role: 'listbox', 'aria-label': 'Recent tabs' } });
@@ -65,12 +65,13 @@ export function createTabSwitcher({ entries, open, rowOf }, overlays) {
     draw();
   };
   shade.addEventListener('click', hide);
-  /** Slid up from the bottom of a phone's screen: the tabs as they were opened, the one opened before marked. */
-  const openFromBottom = () => {
+  const grip = h('button', { className: 'tabs-grip', title: 'Recent tabs', attrs: { type: 'button', 'aria-label': 'Recent tabs' } }, [h('span', { className: 'tabs-grip-bar' })]);
+  // the tabs as they were opened, the one opened before marked
+  grip.addEventListener('click', () => {
     const tabs = entries();
     element.classList.add('from-bottom');
     show(tabs, Math.min(1, tabs.length - 1));
-  };
+  });
   /** @param {number} at */
   const choose = (at) => {
     const entry = showing?.tabs[at];
@@ -136,5 +137,5 @@ export function createTabSwitcher({ entries, open, rowOf }, overlays) {
   );
   // the window left — another app, another tab — the switcher goes: Ctrl let go there is not heard here
   window.addEventListener('blur', hide);
-  return { element, openFromBottom };
+  return { element, grip };
 }

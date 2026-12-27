@@ -2,7 +2,7 @@
 // The icons a tab or a workspace is marked with, to pick from: the emoji at hand, every emoji there is, Lucide's icons.
 import { iconColors, iconValue, parseIcon, searchIcons } from '../model/icon-choice.js';
 import { isRecord } from '../model/narrow.js';
-import { h } from './dom.js';
+import { h, isDark } from './dom.js';
 import { iconButton } from './icon-button.js';
 import { lucideIcon, lucideWords, putAllLucideIcons } from './lucide.js';
 import { underButton } from './placing.js';
@@ -119,7 +119,7 @@ function createIconPalette({ icons, withLucide, onChoose }, overlays) {
   }
   /** Every emoji in the page's theme: the picker's own colours otherwise follow the system's. */
   const paint = () => {
-    const dark = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    const dark = isDark();
     for (const picker of every.children) {
       picker.classList.toggle('dark', dark);
       picker.classList.toggle('light', !dark);
