@@ -54,7 +54,7 @@ test('One thing at a time is done in the terminal: none while a prompt goes, or 
   };
   const seen = [];
 
-  page.write('Run the tests');
+  await page.write('Run the tests');
   const prompt = page.viewer.next('POST /api/send');
   seen.push(await all());
   await prompt.answer(taken);
@@ -62,7 +62,7 @@ test('One thing at a time is done in the terminal: none while a prompt goes, or 
   const clearing = page.viewer.next('POST /api/input/clear');
   seen.push(await all());
   await clearing.answer({ ok: true, cleared: true });
-  page.write('/btw Which clock?');
+  await page.write('/btw Which clock?');
   page.viewer.next('POST /api/btw');
   page.box.takeBackQueue();
   page.box.clearTerminal();

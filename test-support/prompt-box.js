@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, mock } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { createPromptBoxes } from '../public/view/prompt-box.js';
+import { createBrowserLocks } from './browser-locks.js';
 import { createViewerByHand } from './viewer-by-hand.js';
 
 /** @typedef {import('../public/model/box-state.js').BoxState} BoxState */
@@ -18,8 +19,8 @@ export const refused = { ok: false, error: 'offline' };
 export const outOfReach = null;
 
 /**
- * Each test of the file has a browser of its own: what one leaves in its storage is not another's. Time stands still in it but
- * for the test.
+ * Each test of the file has a browser of its own: what one leaves in its storage, or holds, is not another's. Time stands
+ * still in it but for the test.
  */
 export function eachInItsOwnBrowser() {
   beforeEach(() => {
@@ -28,6 +29,7 @@ export function eachInItsOwnBrowser() {
     const createImageBitmap = async () => ({ width: 8, height: 8, close: nothing });
     const { document, CustomEvent, localStorage, sessionStorage } = window;
     Object.assign(globalThis, { window, document, CustomEvent, localStorage, sessionStorage, createImageBitmap });
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: createBrowserLocks() });
   });
   afterEach(() => mock.timers.reset());
 }
@@ -44,7 +46,7 @@ let sessions = 0;
  */
 export function openPage(t, { after, agent = 'claude' } = {}) {
   const viewer = after?.viewer ?? createViewerByHand();
-  // of the test's own: Node has the locks of a browser for all of them, and one may end with a prompt on its way
+  // of the test's own: a page holds what the viewer told of a session for as long as it is open, and Node is one for them all
   sessions += after === undefined ? 1 : 0;
   const session = after?.session ?? `s${sessions}`;
   /** The prompts it was told the terminals took. @type {string[]} */
@@ -94,10 +96,15 @@ export function openPage(t, { after, agent = 'claude' } = {}) {
       mock.timers.tick(ms);
       await new Promise((done) => setImmediate(done));
     },
-    /** @param {string} text */
-    write(text) {
+    /** The reader writes a prompt and sends it. @param {string} text */
+    async write(text) {
       box.type(text);
-      box.send();
+      await this.send();
+    },
+    /** The box is sent as it is. @param {Parameters<typeof box.send>[0]} [how] */
+    async send(how) {
+      box.send(how);
+      await settled();
     },
     /** What the viewer is told and has not answered. */
     told: () => viewer.waiting().filter((name) => name.startsWith('POST')),

@@ -4,12 +4,14 @@ import { createPhraseCount } from '../public/model/phrases.js';
 import { createComposer } from '../public/view/composer-view.js';
 import { createPromptBoxes } from '../public/view/prompt-box.js';
 import { createVoiceDock } from '../public/view/voice.js';
+import { createBrowserLocks } from './browser-locks.js';
 
 /** @typedef {import('../public/view/composer-view.js').ComposerParts} ComposerParts */
 
 const nothing = () => undefined;
 // Node's give no address to a picture of jsdom's
 Object.assign(URL, { createObjectURL: () => 'blob:picture', revokeObjectURL: nothing });
+Object.defineProperty(navigator, 'locks', { configurable: true, value: createBrowserLocks() });
 
 /** The row of the phrases sent most, turned off. */
 const noPhrases = { count: createPhraseCount(async () => []), shown: () => false, watch: () => nothing };
