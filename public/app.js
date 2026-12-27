@@ -550,9 +550,10 @@ state.watch(['layout', 'sessions', 'shown'], (now, before) => {
   }
   if (goTo === undefined) return;
   if (session !== undefined) {
-    // what was sent to it and not written down never will be; the history of its tab tells it as the one before
+    // what was sent to it and not written down never will be
     column.feedOf(session.id)?.view.forgetSent();
-    void herdr.readHistory();
+    // the history of its tab tells it as the one before: out of sight too, for the viewer may be gone once the page is come back to
+    void herdr.lookAtHistory();
   }
   address.go(`#/${goTo}`);
 });

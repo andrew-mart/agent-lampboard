@@ -51,7 +51,7 @@ export function createHerdrCatchUp({ page, state, everyMs }) {
     const workspaces = await askForWorkspaces(patience);
     if (workspaces !== undefined) state.change({ workspaces });
   };
-  /** @param {Patience} [patience] */
+  /** @param {Patience} patience */
   const readHistory = async (patience) => {
     const history = await askForHistory(patience);
     if (history !== undefined) state.change({ history });
@@ -74,7 +74,8 @@ export function createHerdrCatchUp({ page, state, everyMs }) {
     },
     /** What herdr shows is asked for though the page is out of sight, and shows once this is done. */
     look: ofLayout.look,
-    readHistory: () => readHistory(),
+    /** So is where the sessions ran in it. */
+    lookAtHistory: ofSessions.look,
     toggleKept,
     /** The agent of the session, or the terminal, that the page shows. */
     toggleKeptOpen() {
