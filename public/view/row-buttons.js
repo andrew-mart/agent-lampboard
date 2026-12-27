@@ -1,7 +1,7 @@
 // @ts-check
 // The buttons of the open row in the sidebar, a workspace's or a session's: what they do to it is done in herdr.
 import { askToClose } from './ask-to-close.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { keepTitle } from './herdr-lamps.js';
 import { askName } from './herdr-naming.js';
 import { iconButton } from './icon-button.js';
@@ -118,7 +118,7 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
     };
     const box = h('input', { className: 'herdr-group-new', attrs: { type: 'text', maxlength: '60', placeholder: 'New group', 'aria-label': 'Name of a new group' } });
     box.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && box.value.trim() !== '') choose(box.value);
+      if (isEnterMeant(event) && box.value.trim() !== '') choose(box.value);
     });
     const pick = h('div', { className: 'herdr-group-pick' }, [...groups().map((name) => choice(name, name)), ...(now === undefined ? [] : [choice('No group', undefined)]), box, failed]);
     dressed.after(pick);

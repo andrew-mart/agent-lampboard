@@ -6,7 +6,7 @@
 // typed or pasted in, to the desk or to the session — what is on the disk offered under it as it is typed, folder by
 // folder; with nothing there it says why. A pin dragged by its row goes to another place in the list (drag-order.js).
 import { pinLabel, pinsListed } from '../model/pins.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { allowDragging } from './drag-order.js';
 import { icon } from './icons.js';
 import { keepOrLeave } from './keep-or-leave.js';
@@ -93,7 +93,7 @@ export function createPinsView({ open, openFolder, unpin, pinPath, rename, move,
     };
     const close = () => overlays.close(asking);
     field.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
+      if (!isEnterMeant(event)) return;
       event.preventDefault();
       void pinTo('folder');
     });
@@ -129,7 +129,7 @@ export function createPinsView({ open, openFolder, unpin, pinPath, rename, move,
       leave();
     };
     field.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
+      if (!isEnterMeant(event)) return;
       event.preventDefault();
       keep();
     });

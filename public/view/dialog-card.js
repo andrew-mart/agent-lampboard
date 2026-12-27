@@ -3,7 +3,7 @@
 // words, the ways on from it. The card shows what there is, and names what was pressed; what the terminal takes for that, the
 // viewer knows. A click on its head folds it to that line — who asks, and the question — leaving the conversation the room;
 // it stays folded while something is asked, and the next thing asked shows unfolded.
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
 
 /**
@@ -115,7 +115,7 @@ export function createDialogCard({ asker, answer }) {
     };
     go.addEventListener('click', submit);
     words.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
+      if (!isEnterMeant(event)) return;
       event.preventDefault();
       submit();
     });

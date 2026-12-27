@@ -209,6 +209,13 @@ export function createReader({ window: windowNow, device, settled, passes }) {
       for (const key of [pressed.key, ...held]) cursor.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true }));
       await settled();
     },
+    /** Enter as an input method takes it, to end the word being composed: the page hears of the key, too. */
+    async endWord() {
+      const { document, KeyboardEvent } = windowNow();
+      const cursor = document.activeElement ?? document.body;
+      cursor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 229, isComposing: true, bubbles: true, cancelable: true }));
+      await settled();
+    },
     /**
      * A tab of the bar dragged past another of them, or onto a workspace in the sidebar.
      * @param {string} name @param {{ after: string } | { ontoWorkspace: string }} to

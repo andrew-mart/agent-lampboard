@@ -3,7 +3,7 @@
 // with.
 import { systemFolder } from '../model/folders.js';
 import { labelWithIcon } from '../model/tab-icon.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { folderExample, offerFolders } from './folder-offers.js';
 import { drawnButton, iconButton } from './icon-button.js';
 import { createIconPicker, forTab } from './icon-picker.js';
@@ -67,7 +67,7 @@ export function createNewTabForm({ within, beside, installed, carryOut, folders,
     message.textContent = outcome.error === 'no-folder' ? `No folder ${typed ?? ''}` : 'herdr did not open a tab.';
   };
   name.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter') return;
+    if (!isEnterMeant(event)) return;
     event.preventDefault();
     void add('claude');
   });
@@ -111,7 +111,7 @@ function createFolderChoice({ beside, folders, onDropped, onEnter }, overlays) {
     box.addEventListener('keydown', (event) => {
       // the keys typed in it are not the page's, but for Escape: it is the page that has this box closed (overlays.js)
       if (event.key !== 'Escape') event.stopPropagation();
-      if (event.key !== 'Enter') return;
+      if (!isEnterMeant(event)) return;
       event.preventDefault();
       onEnter();
     });

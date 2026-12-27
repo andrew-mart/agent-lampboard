@@ -3,7 +3,7 @@
 // picked taken up; a desk made anew by its name; the session's desk moved to another folder typed, the folders on the
 // disk offered as it is typed, folder by folder. What was refused is told under them; Esc puts them away.
 import { deskRefusals } from '../model/desks.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
 
 /**
@@ -106,7 +106,7 @@ export function createDeskView({ change, foldersOnDisk }, overlays) {
     });
   });
   newName.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' || newName.value.trim() === '') return;
+    if (!isEnterMeant(event) || newName.value.trim() === '') return;
     event.preventDefault();
     void send({ action: 'create', name: newName.value.trim() });
   });
@@ -114,7 +114,7 @@ export function createDeskView({ change, foldersOnDisk }, overlays) {
   moveFolder.addEventListener('keydown', (event) => {
     // a path pasted in may come in quotes
     const folder = moveFolder.value.trim().replace(/^"(.*)"$/, '$1').trim();
-    if (event.key !== 'Enter' || folder === '') return;
+    if (!isEnterMeant(event) || folder === '') return;
     event.preventDefault();
     void send({ action: 'move', folder });
   });
