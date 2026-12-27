@@ -2,7 +2,7 @@
 // rest that there is nothing — no folder is a git repository, no editor and no language server is there, no processor is
 // busy. A test about any of that gives the answer itself (byTest.answers).
 import { opensAt } from './clock.js';
-import { folderOf } from './memory-disk.js';
+import { folderOf, wholePath } from './memory-disk.js';
 import { ofSession, refusal, refusalWith } from './memory-line.js';
 
 /** @typedef {import('./memory-line.js').Reply} Reply */
@@ -32,7 +32,7 @@ export function createMemoryComputer(disk) {
     'GET /api/system/processes': ({ query: { by } }) => (by === undefined ? undefined : { by, processes: [] }),
     'GET /api/file': ({ query: { path = '' } }) => {
       const content = disk.textOf(path);
-      return content === undefined ? refusal('not-found', 404) : { ok: true, path, content, version: versionOf(content), size: content.length, modifiedAt: opensAt };
+      return content === undefined ? refusal('not-found', 404) : { ok: true, path: wholePath(path), content, version: versionOf(content), size: content.length, modifiedAt: opensAt };
     },
     'POST /api/file/save': ({ body: { path, content, version } }) => {
       if (typeof path !== 'string' || typeof content !== 'string' || typeof version !== 'string') return undefined;

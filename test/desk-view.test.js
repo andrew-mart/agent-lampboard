@@ -111,7 +111,8 @@ test('deskView_Should_MakeDeskByName_AndMoveDeskToFolderTyped_TellingWhyNot', as
     {
       asked: [
         { action: 'create', name: 'Next task' },
-        { action: 'move', folder: 'D:\\dev\\acme\\billing-fix\\' },
+        // the desk it shows, whichever its session is at by the time the viewer hears of it
+        { action: 'move', path: next.path, folder: 'D:\\dev\\acme\\billing-fix\\' },
       ],
       offered: ['billing-fix'],
       picked: 'D:\\dev\\acme\\billing-fix\\',

@@ -3,7 +3,7 @@
 // desk, by which another is taken up (desk-view.js). A note set apart is written in the side panel, and the history of the
 // notes is there too. The panel has them still once their session is left: whatever becomes of a note, and wherever, shows
 // there as long as the page is open.
-import { deskRefusalOf, parseDeskState } from '../model/desks.js';
+import { deskRefusalOf, isDeskState, parseDeskState } from '../model/desks.js';
 import { noteFilePath, parseFileCreated } from '../model/notes.js';
 import { scopesOf } from '../model/pins.js';
 import { tellViewer } from './ask-viewer.js';
@@ -45,8 +45,8 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
 
   /** The notes of a session that the side panel has, shown or put away. @param {string} sessionId */
   const inPanel = (sessionId) => panel().notes().filter(({ session }) => session === sessionId);
-  /** @param {string} sessionId */
-  const tellPanel = (sessionId) => {
+  /** For good: made here, it holds nothing of the visit that it is of. @param {string} sessionId */
+  const tellPanel = (sessionId) => () => {
     for (const note of inPanel(sessionId)) void panel().listChanged(note);
     if (history?.sessionId === sessionId) void panel().listChanged(history.list);
   };
@@ -59,13 +59,13 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
     const desk = createViewerStore({
       address: '/api/desk',
       session: sessionId,
+      isKept: isDeskState,
       parse: parseDeskState,
-      /** @param {import('../model/desks.js').DeskChange} what */
-      body: (what) => what,
+      body: asItIs,
     });
-    /** The first note, or file pinned, makes the desk. */
-    const onWrite = () => {
-      if (desk.now().current === undefined) desk.reload();
+    /** The first note, or file pinned, makes the desk, and another session may have taken up another. @param {string | undefined} at */
+    const onWrite = (at) => {
+      if (desk.now().current?.path !== at) for (const kept of [desk, notes, pins]) kept.reload();
     };
     let areNotesRead = false;
     const notes = createNotesStore(sessionId, (list) => {
@@ -75,7 +75,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
     }, onWrite);
     if (!told.has(sessionId)) {
       told.add(sessionId);
-      notes.hearForGood(() => tellPanel(sessionId));
+      notes.hearForGood(tellPanel(sessionId));
     }
     const pins = createPinsStore(sessionId, (now) => {
       pinsView.show(now);
@@ -122,7 +122,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
 
     const deskView = createDeskView({
       async change(what) {
-        // the viewer takes a change to the desk the session is at by then: what was changed at this one goes first
+        // what was changed at this desk goes first: once another one shows, nobody sees here that it waits, or is refused
         notesView.save();
         for (const note of inPanel(sessionId)) note.save();
         const [hasNotes, hasPins] = await Promise.all([notes.flush(), pins.flush()]);
@@ -223,3 +223,6 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
     },
   };
 }
+
+/** What the viewer is told of a change of the desk. @param {import('../model/desks.js').DeskChange} what */
+const asItIs = (what) => what;

@@ -121,7 +121,7 @@ export function createDeskView({ change, foldersOnDisk }, overlays) {
     const folder = moveFolder.value.trim().replace(/^"(.*)"$/, '$1').trim();
     if (!isEnterMeant(event) || folder === '') return;
     event.preventDefault();
-    void send({ action: 'move', folder });
+    void send({ action: 'move', path: shown.current?.path, folder });
   });
   return {
     label,

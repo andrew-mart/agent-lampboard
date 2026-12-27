@@ -40,7 +40,7 @@ function desksOf(sessions) {
     });
   const desks = open();
   /** @param {string} id */
-  const notesOf = async (id) => (await desks.notes(id)).map((one) => one.text);
+  const notesOf = async (id) => (await desks.at(id)).notes.map((one) => one.text);
   /** @param {string} id */
   const deskOf = async (id) => (await desks.state(id)).current;
   return { desks, open, registry, folder, notesOf, deskOf };
@@ -82,6 +82,140 @@ test('desks_Should_GiveWorkspacesSessionsOneDesk_WhereverTheyStarted', async () 
   );
 });
 
+// A page out of reach goes on telling what was changed there. Meanwhile another session of the folder may take up another desk.
+for (const { which, make } of [
+  { which: 'its session made', make: async () => undefined },
+  // it came with the project
+  { which: 'its session found in its folder', make: (/** @type {string} */ folder) => createDeskFiles().make(deskPathIn(folder, 'release'), 'release') },
+]) {
+  test(`What is changed at the desk that ${which} is changed there, though that session is at another one by then`, async () => {
+    const { desks, folder, deskOf } = desksOf({ task: { startedIn: 'acme' }, other: { startedIn: 'acme' } });
+    const spec = { path: join(folder('acme'), 'spec.md'), at: '2026-10-31T09:01:00.000Z' };
+    await make(folder('acme'));
+    await desks.changeNotes('task', { action: 'add', note: note('n1', 'Where the bug is') });
+    await desks.changePins('task', { action: 'add', pin: spec });
+    const left = (await deskOf('task'))?.path;
+    const next = (await desks.create('other', 'next'))?.path ?? '';
+    await desks.changeNotes('other', { action: 'add', note: note('n2', 'What is next') });
+    await desks.changePins('other', { action: 'add', pin: spec });
+
+    const shown = await desks.changeNotes('task', { action: 'add', note: note('n3', 'It is the clock') }, left);
+    await desks.changePins('task', { action: 'remove', path: spec.path }, left);
+
+    const files = createDeskFiles();
+    const on = async (/** @type {string} */ path) => {
+      const desk = await files.read(path);
+      return { notes: desk?.notes.map(({ text }) => text), pins: desk?.pins };
+    };
+    assert.deepEqual(await on(left ?? ''), { notes: ['It is the clock', 'Where the bug is'], pins: [] });
+    assert.deepEqual(await on(next), { notes: ['What is next'], pins: [spec] });
+    assert.deepEqual([shown?.path, shown?.notes.map(({ text }) => text)], [next, ['What is next']]);
+  });
+}
+
+test('A note is moved, the history told and a desk moved of the one that the page shows, though its session is at another by then', async () => {
+  const { desks, folder, notesOf, deskOf } = desksOf({ task: { startedIn: 'acme' }, other: { startedIn: 'acme' } });
+  await desks.changeNotes('task', { action: 'add', note: note('n1', 'Where the bug is') });
+  const left = (await deskOf('task'))?.path;
+  const next = (await desks.create('other', 'next'))?.path ?? '';
+  mkdirSync(folder('shop'));
+
+  const stays = await desks.moveNote('task', 'n1', next, left);
+  const [onNext, { history }] = [await notesOf('task'), await desks.at('task', left)];
+  assert.deepEqual([stays, onNext, history.map(({ action }) => action)], [[], ['Where the bug is'], ['remove', 'add']]);
+
+  const at = deskPathIn(folder('shop'), 'acme');
+  assert.deepEqual([await desks.move('task', folder('shop'), left), (await deskOf('task'))?.path], [{ ok: true, path: at }, at]);
+
+  // a desk that is gone is none to move, nor is another one in its place
+  rmSync(at);
+  assert.deepEqual([await desks.move('task', folder('shop'), at), (await deskOf('task'))?.path], [{ ok: false, error: 'no-desk' }, next]);
+});
+
+// The words are to be somewhere; the same file may have been pinned on the session's desk all along
+for (const { what, putThere } of [
+  { what: 'gone', putThere: () => undefined },
+  { what: 'one the session is not offered', putThere: (/** @type {string} */ path) => createDeskFiles().make(path, 'theirs') },
+  { what: 'no desk at all', putThere: (/** @type {string} */ path) => writeFileSync(path, '{"theme":"dark"}') },
+]) {
+  test(`What was changed at a desk that is ${what} is left alone there: the words go on the session's own, and nothing is unpinned from that`, async () => {
+    const { desks, folder } = desksOf({ task: { startedIn: 'acme' }, other: { startedIn: 'shop' } });
+    const [spec, plan] = ['spec.md', 'plan.md'].map((name) => ({ path: join(folder('acme'), name), at: '2026-10-31T09:01:00.000Z' }));
+    assert.ok(spec !== undefined && plan !== undefined);
+    await desks.changePins('task', { action: 'add', pin: spec });
+    const named = deskPathIn(folder('shop'), 'theirs');
+    mkdirSync(join(folder('shop'), '.desks'));
+    await putThere(named);
+    const before = existsSync(named) && readFileSync(named, 'utf8');
+
+    await desks.changeNotes('task', { action: 'add', note: note('n1', 'Where the bug is') }, named);
+    await desks.changePins('task', { action: 'remove', path: spec.path }, named);
+    const { path, notes, pins } = (await desks.changePins('task', { action: 'add', pin: plan }, named)) ?? {};
+
+    assert.deepEqual([path, notes?.map(({ text }) => text), pins], [deskPathIn(folder('acme'), 'acme'), ['Where the bug is'], [plan, spec]]);
+    assert.equal(existsSync(named) && readFileSync(named, 'utf8'), before);
+  });
+}
+
+// This session only found it in its folder, where another one made it. It may be moved on, or back, before the page is heard
+test('What was changed at a desk that was moved since is changed where it is now', async () => {
+  const { desks, folder, deskOf } = desksOf({ mover: { startedIn: 'acme', workspace: 'orders' }, task: { startedIn: 'acme' } });
+  await desks.changeNotes('mover', { action: 'add', note: note('n1', 'Where the bug is') });
+  const first = (await deskOf('task'))?.path ?? '';
+  /** @type {unknown[]} */
+  const become = [];
+  for (const [at, place] of ['shop', 'blog', 'acme', 'shop'].entries()) {
+    mkdirSync(folder(place), { recursive: true });
+    await desks.move('mover', folder(place));
+
+    await desks.changeNotes('task', { action: 'edit', id: 'n1', text: `Moved ${at + 1}` }, first);
+
+    const { path, notes } = await desks.at('mover');
+    become.push([path, notes.map(({ text }) => text)]);
+  }
+
+  const at = (/** @type {string} */ place) => deskPathIn(folder(place), 'orders');
+  assert.deepEqual(become, [[at('shop'), ['Moved 1']], [at('blog'), ['Moved 2']], [at('acme'), ['Moved 3']], [at('shop'), ['Moved 4']]]);
+  assert.equal(await deskOf('task'), undefined);
+});
+
+// Its session was at it for months, and twenty desks were taken up elsewhere since
+for (const [whose, place] of /** @type {const} */ ([['a workspace', { startedIn: 'acme', workspace: 'orders' }], ['a folder', { startedIn: 'acme' }]])) {
+  test(`The desk that the sessions of ${whose} have left is offered to them still, and what was changed there is changed there`, async () => {
+    const { desks, folder, deskOf } = desksOf({ task: place, other: place, elsewhere: { startedIn: 'shop', workspace: 'shop' } });
+    const old = deskPathIn(folder('notes'), 'old');
+    mkdirSync(folder('notes'));
+    await createDeskFiles().make(old, 'old');
+    await desks.choose('task', old);
+    for (let n = 1; n <= 20; n += 1) await desks.create('elsewhere', `shop ${n}`);
+    const at = (await deskOf('task'))?.path;
+    await desks.create('other', 'next');
+
+    await desks.changeNotes('task', { action: 'add', note: note('n1', 'Where the bug is') }, at);
+
+    const { offered } = await desks.state('task');
+    assert.deepEqual([at, offered.slice(0, 3).map(({ name }) => name)], [old, ['next', 'old', 'shop 20']]);
+    assert.deepEqual((await createDeskFiles().read(old))?.notes.map(({ text }) => text), ['Where the bug is']);
+  });
+}
+
+// The desk is another workspace's by then, and not among those offered in this one
+test('What was changed at the desk of a workspace is changed there, though its session is in another workspace by then', async () => {
+  /** @type {Record<string, { startedIn: string, workspace: string }>} */
+  const places = { task: { startedIn: 'acme', workspace: 'orders' }, elsewhere: { startedIn: 'shop', workspace: 'shop' } };
+  const { desks, folder, deskOf } = desksOf(places);
+  const old = deskPathIn(folder('notes'), 'old');
+  mkdirSync(folder('notes'));
+  await createDeskFiles().make(old, 'old');
+  await desks.choose('task', old);
+  for (let n = 1; n <= 20; n += 1) await desks.create('elsewhere', `shop ${n}`);
+  places.task = { startedIn: 'acme', workspace: 'shop' };
+
+  await desks.changeNotes('task', { action: 'add', note: note('n1', 'Where the bug is') }, old);
+
+  assert.deepEqual([(await deskOf('task'))?.name, (await createDeskFiles().read(old))?.notes.length], ['shop 20', 1]);
+});
+
 // A desk keeps the files pinned on it, as its notes, and the notes' changes — the latest first
 test('desks_Should_KeepPinsAndNotesHistory_OnTheDesk', async () => {
   const { desks, folder } = desksOf({ task: { startedIn: 'acme/billing-fix', workspace: 'orders' }, parent: { startedIn: 'acme', workspace: 'orders' } });
@@ -92,7 +226,7 @@ test('desks_Should_KeepPinsAndNotesHistory_OnTheDesk', async () => {
   await desks.changeNotes('parent', { action: 'remove', id: 'n1' });
 
   assert.deepEqual(
-    { pins: await desks.pins('parent'), history: (await desks.history('task')).map((step) => step.action) },
+    { pins: (await desks.at('parent')).pins, history: (await desks.at('task')).history.map((step) => step.action) },
     { pins: [spec], history: ['remove', 'add'] },
   );
 });
@@ -139,7 +273,7 @@ test('desks_Should_MoveDeskToAnotherFolder_AndNoteToAnotherDesk', async () => {
   const ontoItsOwn = await desks.moveNote('task', 'n1', (await deskOf('task'))?.path ?? '');
 
   assert.deepEqual(
-    { moved, current: await deskOf('task'), pins: await desks.pins('task'), left: left?.map((one) => one.text), next: await notesOf('next'), ontoItsOwn, still: await notesOf('task') },
+    { moved, current: await deskOf('task'), pins: (await desks.at('task')).pins, left: left?.map((one) => one.text), next: await notesOf('next'), ontoItsOwn, still: await notesOf('task') },
     {
       moved: { ok: true, path: deskPathIn(folder('acme/billing-fix'), 'orders') },
       current: { path: deskPathIn(folder('acme/billing-fix'), 'orders'), name: 'orders', folder: folder('acme/billing-fix') },
@@ -256,13 +390,13 @@ async function busyDesk({ inAnotherViewer = false } = {}) {
     /** Adds the note. Once that is answered, a viewer started on the desks just then has it. */
     async add() {
       await other.changeNotes('task', { action: 'add', note: note('n2', 'Meanwhile') });
-      isKept = (await open().notes('task')).length === 2;
+      isKept = (await open().at('task')).notes.length === 2;
     },
     /** What the other viewer shows of the desk now. */
-    shown: async () => ({ notes: (await other.notes('task')).map((one) => one.text).sort(), desk: (await other.state('task')).current?.name }),
+    shown: async () => ({ notes: (await other.at('task')).notes.map((one) => one.text).sort(), desk: (await other.state('task')).current?.name }),
     /** Whether the desk is at the new place with both notes, and nothing is at the old one. */
     isWhole: async () => {
-      const [there, notes] = [(await desks.state('task')).current?.folder === folder('shop'), (await desks.notes('task')).length];
+      const [there, notes] = [(await desks.state('task')).current?.folder === folder('shop'), (await desks.at('task')).notes.length];
       return isKept && there && notes === 2 && !existsSync(deskPathIn(folder('acme/billing-fix'), 'orders'));
     },
   };
@@ -298,7 +432,7 @@ test('A note kept while a desk cannot go from its old place is shown', async (t)
         other: () => add().then(() => void (isAnswered = true), () => undefined),
         left: async () => {
           letGo();
-          return { isAnswered, shown: (await open().notes('task')).length };
+          return { isAnswered, shown: (await open().at('task')).notes.length };
         },
       };
     }, { apart: inAnotherViewer });
@@ -316,7 +450,7 @@ test('A desk moved to two folders at once goes to one of them after the other', 
     return {
       work: move,
       other: async () => void (second = await desks.move('task', folder('notes'))),
-      left: async () => ({ second, at: ['acme/billing-fix', 'shop', 'notes'].filter((name) => existsSync(deskPathIn(folder(name), 'orders'))), notes: (await desks.notes('task')).length }),
+      left: async () => ({ second, at: ['acme/billing-fix', 'shop', 'notes'].filter((name) => existsSync(deskPathIn(folder(name), 'orders'))), notes: (await desks.at('task')).notes.length }),
     };
   });
 
@@ -359,7 +493,7 @@ async function noteToMove() {
 test('A note that was put back and written on, and is moved to the other desk once more, takes nothing away there', async () => {
   const { desks, move, shown } = await noteToMove();
   await move();
-  const [removal] = await desks.history('task');
+  const [removal] = (await desks.at('task')).history;
   assert.ok(removal !== undefined);
   await desks.changeNotes('task', undoStep(removal));
   const putBack = await shown();
@@ -484,7 +618,7 @@ test('A desk that cannot be read is told of by the name of its file, and keeps n
 
   const [release, shop] = [['release', true], ['shop', false]];
   assert.deepEqual(told, [['release', [release, shop]], ['release', [release, shop]], ['shop', [shop, release]]]);
-  await assert.rejects(desks.notes('task'), /release\.json/);
+  await assert.rejects(desks.at('task'), /release\.json/);
   await assert.rejects(desks.changeNotes('plain', { action: 'add', note: note('n1', 'Rent') }), /release\.json/);
   await assert.rejects(desks.choose('other', deskPathIn(folder('acme'), 'release')), /release\.json/);
 });

@@ -100,7 +100,7 @@ const questions = [
   // the desks
   ['GET /api/desk', there],
   ['GET /api/desk', { session: icons.id }],
-  ['GET /api/notes', there],
+  ['GET /api/notes', { ...there, with: 'desk' }],
   ['GET /api/pins', there],
   ['GET /api/notes/history', there],
   ['POST /api/notes', { ...there, change: { action: 'remove', id: 'Release-1' } }],
@@ -123,14 +123,23 @@ const questions = [
   ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'add', pin: { ...todo, path: '/home/ann/none' } } }],
   ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'add', pin: { ...todo, path: 'todo.md' } } }],
   ['POST /api/pins', { ...there, change: { action: 'add', pin: todo } }],
+  // by paths from the home folder
+  ['POST /api/pins', { ...there, scope: 'session', change: { action: 'add', pin: { ...todo, path: '~/shop/CHANGELOG.md' } } }],
+  ['POST /api/pins', { ...there, scope: 'session', change: { action: 'add', pin: { ...todo, path: '~/none' } } }],
+  ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'remove', path: '~/shop/CHANGELOG.md' } }],
   ['GET /api/pins', { session: older.id }],
   ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/.desks/Ideas.json' }],
-  ['GET /api/notes', there],
+  ['GET /api/notes', { ...there, with: 'desk' }],
+  // of the desk that it has left
+  ['POST /api/notes?with=desk', { ...there, desk: '/home/ann/shop/.desks/Release.json', change: { action: 'name', id: 'Release-0', name: 'Ben' } }],
+  ['GET /api/notes/history', { ...there, desk: '/home/ann/shop/.desks/Release.json' }],
+  ['POST /api/pins', { ...there, scope: 'folder', desk: '/home/ann/shop/.desks/Release.json', change: { action: 'remove', path: '/home/ann/shop/src' } }],
   ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/.desks/None.json' }],
   ['POST /api/desk', { ...there, action: 'create', name: 'New one' }],
   ['POST /api/desk', there],
   // the files
   ['GET /api/file', { path: todo.path }],
+  ['GET /api/file', { path: '~/shop/todo.md' }],
   ['GET /api/file', { path: '/home/ann/shop/none.md' }],
   ['POST /api/file/save', { path: todo.path, content: 'Write tests first', version: 'another' }],
   ['POST /api/file/save', { path: '/home/ann/shop/none.md', content: '', version: 'another' }],

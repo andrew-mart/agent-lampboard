@@ -62,10 +62,10 @@ export function keptAddresses({ state, desks, computersOf }) {
         '/api/bookmarks': async ({ session, response }) => sendJson(response, await state.bookmarks.list(session)),
         '/api/checks': async ({ session, response }) => sendJson(response, await state.checks.list(session)),
         '/api/later': async ({ session, response }) => sendJson(response, await state.later.list(session)),
-        '/api/notes': async ({ session, response }) => sendJson(response, await desks.notes(session)),
-        // the changes of the desk's notes, the latest first
-        '/api/notes/history': async ({ session, response }) => sendJson(response, await desks.history(session)),
-        '/api/pins': async ({ session, response }) => sendJson(response, await pinsOf(session)),
+        '/api/notes': async ({ url, session, response }) => sendJson(response, notesFor(url, await desks.at(session))),
+        // the changes of a desk's notes, the latest first: ?desk= names the one, as the page was told it
+        '/api/notes/history': async ({ url, session, response }) => sendJson(response, (await desks.at(session, url.searchParams.get('desk') ?? undefined)).history),
+        '/api/pins': async ({ session, response }) => sendJson(response, await pinsWith(session, await desks.at(session))),
         '/api/desk': async ({ session, response }) => sendJson(response, await deskOf(session)),
         // where an agy session compacts: null where agy has it as it is
         '/api/agy-compact': async ({ session, response }) => sendJson(response, { compactAt: (await state.agyCompact.get(session)) ?? null }),
@@ -74,7 +74,7 @@ export function keptAddresses({ state, desks, computersOf }) {
         '/api/bookmarks': changing(parseBookmarkChange, state.bookmarks.change, 'Bad bookmark change'),
         '/api/checks': changing(parseCheckChange, state.checks.change, 'Bad check change'),
         '/api/later': changing(parseLaterChange, state.later.change, 'Bad change of the prompts set aside'),
-        '/api/notes': changing(parseNoteChange, desks.changeNotes, 'Bad change of the notes'),
+        '/api/notes': changeNotes,
         '/api/notes/move': moveNote,
         '/api/pins': changePins,
         '/api/desk': changeDesk,
@@ -86,39 +86,48 @@ export function keptAddresses({ state, desks, computersOf }) {
    * A change of a list told by a page.
    * @template Change
    * @param {(told: unknown) => Change | undefined} parse
-   * @param {(session: string, change: Change) => Promise<readonly unknown[] | undefined>} change — gives the list after it; none:
-   *   there is no desk for it, and no folder to make one in
+   * @param {(session: string, change: Change) => Promise<readonly unknown[]>} change — gives the list after it
    * @param {string} refusal
    * @returns {(told: ToldOfSession) => Promise<void>} — told: { change }
    */
   function changing(parse, change, refusal) {
     return async ({ session, body, response }) => {
       const asked = parse(fieldsOf(body).change);
-      if (asked === undefined) return refuse(response, 400, refusal);
-      const list = await change(session, asked);
-      return list === undefined ? refuse(response, 404, noDeskFolder) : sendJson(response, list);
+      return asked === undefined ? refuse(response, 400, refusal) : sendJson(response, await change(session, asked));
     };
   }
 
-  /** A note of the session's desk put on another desk: the notes left. @param {ToldOfSession} told — { id, to: the other's file } */
+  /**
+   * A change of the notes on a desk.
+   * @param {ToldOfSession} told — { desk: the file of the one that the page showed as it was made, none from an older page, change }
+   */
+  async function changeNotes({ url, session, body, response }) {
+    const fields = fieldsOf(body);
+    const change = parseNoteChange(fields.change);
+    if (change === undefined) return refuse(response, 400, 'Bad change of the notes');
+    const desk = await desks.changeNotes(session, change, text(fields.desk));
+    return desk === undefined ? refuse(response, 404, noDeskFolder) : sendJson(response, notesFor(url, desk));
+  }
+
+  /** A note put on another desk: the notes left. @param {ToldOfSession} told — { id, desk: the one it is on, as for a change, to: the other's file } */
   async function moveNote({ session, body, response }) {
-    const { id, to } = fieldsOf(body);
-    const left = typeof id === 'string' && typeof to === 'string' ? await desks.moveNote(session, id, to) : undefined;
+    const { id, desk, to } = fieldsOf(body);
+    const left = typeof id === 'string' && typeof to === 'string' ? await desks.moveNote(session, id, to, text(desk)) : undefined;
     return left === undefined ? refuse(response, 404, "No such note on the session's desk, or no such desk to put it on") : sendJson(response, left);
   }
 
   /**
-   * The files pinned beside a session: its desk's, and its own.
+   * The files pinned beside a session: its desk's, and its own. The page may know one by its path from the home folder.
    * @param {string} session
-   * @returns {Promise<import('../../public/model/pins.js').SessionPins>}
+   * @param {import('../desks.js').DeskShown} desk
    */
-  async function pinsOf(session) {
-    return { folder: await desks.pins(session), session: await state.pins.list(session) };
+  async function pinsWith(session, { path, pins }) {
+    return { desk: path, home: homedir(), folder: pins, session: await state.pins.list(session) };
   }
 
   /**
    * A file pinned beside the session, or unpinned: on its desk — folder — or for it alone.
-   * @param {ToldOfSession} told — { scope: 'folder' | 'session', change }
+   * @param {ToldOfSession} told — { scope: 'folder' | 'session', desk: as for a change of the notes, change }
    */
   async function changePins({ session, body, request, response }) {
     const fields = fieldsOf(body);
@@ -132,8 +141,9 @@ export function keptAddresses({ state, desks, computersOf }) {
       if (!found.ok) return sendJson(response, { ok: false, error: found.error }, statusOf[found.error]);
       change = { ...asked, pin: pinAsFound({ ...asked.pin, path: found.path }, found.kind) };
     }
-    const changed = await (scope === 'session' ? state.pins.change(session, change) : desks.changePins(session, change));
-    return changed === undefined ? refuse(response, 404, noDeskFolder) : sendJson(response, await pinsOf(session));
+    if (scope === 'session') await state.pins.change(session, change);
+    const desk = await (scope === 'session' ? desks.at(session) : desks.changePins(session, change, text(fields.desk)));
+    return desk === undefined ? refuse(response, 404, noDeskFolder) : sendJson(response, await pinsWith(session, desk));
   }
 
   /**
@@ -156,7 +166,7 @@ export function keptAddresses({ state, desks, computersOf }) {
    * Another desk taken up by the session, one made anew in the folder the session started in, or its desk put in another
    * folder, which is there.
    * @param {ToldOfSession} told — { action: 'choose', path: the desk's file }, { action: 'create', name } or
-   *   { action: 'move', folder }
+   *   { action: 'move', path: that of the desk the page shows, none from an older page, folder }
    */
   async function changeDesk({ session, body, response }) {
     const fields = fieldsOf(body);
@@ -168,13 +178,23 @@ export function keptAddresses({ state, desks, computersOf }) {
     } else if (fields.action === 'move' && folder !== undefined) {
       const there = await folderAt(folder, homedir());
       if (!there.ok) return sendJson(response, { ok: false, error: there.error }, 404);
-      const moved = await desks.move(session, there.path);
+      const moved = await desks.move(session, there.path, path);
       if (!moved.ok) return sendJson(response, moved, moved.error === 'exists' ? 409 : 404);
     } else {
       return refuse(response, 400, 'Bad change of the desk');
     }
     return sendJson(response, { ok: true, ...(await deskOf(session)) });
   }
+}
+
+/**
+ * The notes on a desk as a page takes them. One that was loaded before they told which desk they are on does not ask for that,
+ * and is told the notes alone.
+ * @param {URL} url
+ * @param {import('../desks.js').DeskShown} desk
+ */
+function notesFor(url, { path, notes }) {
+  return url.searchParams.get('with') === 'desk' ? { desk: path, notes } : notes;
 }
 
 /** @param {unknown} count — herdr's, of the changes of an agent's state @returns {count is number} */
