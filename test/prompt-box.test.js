@@ -1088,6 +1088,14 @@ test('A prompt that came cut short comes back whole once each time, sent the sam
   assert.equal(page.shown().notice?.text, 'Claude Code got the message without 6 characters after “Check”. The whole message is back in the box.');
 });
 
+test('What went wrong is told in the name of the agent whose session it is', async (t) => {
+  const page = openPage(t, { agent: 'agy' });
+
+  await page.open({ ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } });
+
+  assert.match(page.shown().notice?.text ?? '', /^Antigravity CLI got the message without/);
+});
+
 test('A prompt that came cut short is not put back again because the viewer was out of reach before it heard so', async (t) => {
   const page = openPage(t);
   const cut = { ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } };
