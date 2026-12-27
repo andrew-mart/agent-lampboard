@@ -185,7 +185,7 @@ function stopTree(child) {
  * @param {string} tokenFile
  * @returns {Promise<void>}
  */
-export async function stopServers(tokenFile) {
+async function stopServers(tokenFile) {
   stopAll(serversOf(await processTable(), tokenFile, process.pid));
 }
 
