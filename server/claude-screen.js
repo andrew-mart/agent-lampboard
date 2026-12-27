@@ -1,7 +1,8 @@
 // @ts-check
 // What Claude Code's screen shows of its prompt box — the text in it, or its hint about the messages waiting in its queue — and of a
 // list that is longer than the terminal has room for.
-import { withoutStyles } from './agent-terminal.js';
+import { endsDrawn, isSameDrawn, startsDrawn, withoutStyles } from './agent-terminal.js';
+import { isEndOf } from './prompt-box.js';
 
 /**
  * The rule lines above and below Claude Code's prompt box. The top one may have words in it: the name of a session that was
@@ -42,6 +43,44 @@ export function shownInBox(screen) {
 /** Whether the draft in Claude Code's prompt box begins out of view, over the part that shows. @param {string} screen */
 export function isBoxCutAbove(screen) {
   return boxOn(screen)?.isCutAbove === true;
+}
+
+/**
+ * The text in Claude Code's prompt box as it was put there. The box may show its end alone, or a mark for what was pasted, and the
+ * breaks of its lines look like those of the box: the exact words are those of a text known otherwise, if the box shows that.
+ * @param {string} screen
+ * @param {object} known
+ * @param {readonly string[]} known.typed — by the page, the latest last: nothing of them stands there as a mark
+ * @param {string | undefined} known.written — by Claude Code, in its transcript
+ * @returns {string | undefined} — none: there is no box on the screen, or it shows a part alone of a text not known
+ */
+export function textInBox(screen, { typed, written }) {
+  const box = boxOn(screen);
+  if (box === undefined) return undefined;
+  const isMarked = pasteMark.test(box.text);
+  const known = isMarked ? undefined : typed.findLast((text) => shows(box, text));
+  if (known !== undefined) return known;
+  if (written !== undefined && shows(box, written)) return written;
+  return isMarked || box.isCutAbove || box.isCutBelow ? undefined : box.text;
+}
+
+/** The mark that stands in the box for a pasted text of many lines, or letters. */
+export const pasteMark = /\[Pasted text #\d+(?: \+\d+ lines?)?\]/;
+/** How many line breaks it tells of. */
+const breaksPasted = /\[Pasted text #\d+ \+(\d+) lines?\]/g;
+
+/**
+ * Whether the box shows a text: whole or its end, a mark for each part that was pasted.
+ * @param {BoxInView} box
+ * @param {string} text
+ */
+function shows({ text: shown, isCutAbove, isCutBelow }, text) {
+  if (isCutBelow) return false;
+  const [before = '', ...others] = shown.split(pasteMark);
+  const behind = others.at(-1);
+  if (behind === undefined) return isCutAbove ? isEndOf(shown, text) : isSameDrawn(shown, text);
+  const breaks = [...shown.matchAll(breaksPasted)].reduce((sum, [, count]) => sum + Number(count), 0);
+  return (isCutAbove || startsDrawn(text, before)) && endsDrawn(text, behind) && text.split('\n').length > breaks;
 }
 
 /**

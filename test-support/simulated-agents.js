@@ -329,9 +329,9 @@ function beginning(message) {
  *   own, answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
  *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in; help: /help's
  * @param {boolean} [start.isHelpOpen] - its shortcuts, under the box, till an Esc closes them
- * @param {string} [start.stopped] - the prompt it puts back into its box when it is stopped
+ * @param {string} [start.stopped] - the prompt it puts back into its box, an empty one, when it is stopped
  * @param {string} [start.message] - the one waiting to be rewound to
- * @param {string} [start.pasted] - the end of that one that was pasted: the mark of a paste comes back for it
+ * @param {string} [start.pasted] - the end of that one, or of the one stopped, that was pasted: the mark of a paste comes back for it
  * @param {number} [start.action] - where the cursor is among the actions of the confirmation; the second takes what is typed
  * @param {Trouble} [start.trouble]
  */
@@ -352,6 +352,11 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
       pastes.set(mark, text);
       box += mark;
     } else box += text.replaceAll('\t', isPasted ? '    ' : '');
+  };
+  /** A prompt back in the box. @param {string} prompt */
+  const putBack = (prompt) => {
+    box = prompt.slice(0, prompt.length - pasted.length);
+    putInBox(pasted, { isPasted: true });
   };
   let queue = [...waiting];
   let back = stopped;
@@ -429,7 +434,14 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
         return;
       }
       // Esc stops the turn and gives the prompt back; twice, it empties the box
-      if (back !== undefined) [box, back, listsFiles] = [back, undefined, /@\S+$/.test(back)];
+      if (back !== undefined) {
+        // a draft of someone's stays as it is
+        if (whole() === '') {
+          putBack(back);
+          listsFiles = /@\S+$/.test(back);
+        }
+        back = undefined;
+      }
       else if (isToBeCleared()) [box, escapedAt] = ['', -Infinity];
       else escapedAt = Date.now();
     },
@@ -466,8 +478,8 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     /** @param {string} key */
     confirmation(key) {
       if ((key === '1' && chosen !== 1) || (key === 'enter' && chosen === 0)) {
-        [box, view] = [message.slice(0, message.length - pasted.length), 'box'];
-        putInBox(pasted, { isPasted: true });
+        view = 'box';
+        putBack(message);
       }
       if (key === 'up') chosen -= 1;
       if (key === 'down') chosen += 1;

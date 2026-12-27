@@ -72,7 +72,7 @@ export function claudeSession(pane, { status, statusSince }) {
     btw: (question) => driveBtw(terminal, question),
     resumeBtw: (question) => readBtw(terminal, question),
     answer: (answer, menu) => answerClaude(terminal, answer, menu),
-    interrupt: (sent) => driveStop(terminal, sent),
+    interrupt: (sent, unanswered) => driveStop(terminal, { sent, unanswered }),
     async rewind(request) {
       // the keys would interrupt a turn under way
       if (status === 'busy') return { ok: false, error: 'busy' };

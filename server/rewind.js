@@ -5,7 +5,7 @@
 import { withoutPasteTags } from '../public/model/pasted.js';
 import { isSameDrawn, lettersDrawn, settleOn, startsDrawn, stepMs } from './agent-terminal.js';
 import { countedEntries, latestPrompt, writtenPrompt } from './branch.js';
-import { inputBox, rowsInView, shownInBox } from './claude-screen.js';
+import { inputBox, pasteMark, rowsInView, shownInBox } from './claude-screen.js';
 import { byArrows, byDigits, cancelling, goingBack, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { boxHolds, enterCommand } from './prompt-box.js';
 
@@ -45,8 +45,6 @@ const optionPatterns = {
 
 /** The confirmation shows three rows of a message at most, and "…" at the end of them if there is more of it. */
 const mostRows = 3;
-/** What of a message was pasted Claude Code shows by a mark in its box. */
-const markInBox = /\[Pasted text #\d+(?: \+\d+ lines?)?\]/;
 /** On the confirmation it shows a message without a tag and all that is in it. */
 const tagWithText = /<([a-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\1>/g;
 
@@ -374,7 +372,7 @@ export function messagePutBackBy(screen, number) {
  */
 export async function isPutBack(terminal, prompt, action) {
   const looks = action === 'summarize-from' ? summaryLooks : undefined;
-  const holdsIt = (/** @type {string} */ screen) => boxHolds(terminal.box, screen, prompt) || markInBox.test(terminal.box.textIn(screen) ?? '');
+  const holdsIt = (/** @type {string} */ screen) => boxHolds(terminal.box, screen, prompt) || pasteMark.test(terminal.box.textIn(screen) ?? '');
   return (await settleOn(terminal, holdsIt, looks)) !== undefined;
 }
 

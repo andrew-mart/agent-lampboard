@@ -69,7 +69,7 @@ import { toTerminalInput } from './herdr.js';
  * @typedef {() => Promise<readonly import('./rewind.js').MenuMessage[]>} RewindMenu — the messages the rewind menu lists; read only
  *   when an answer puts one back
  * @typedef {() => Promise<{ uuid: string, text: string } | undefined>} Unanswered — the last prompt of the conversation, where the
- *   agent has written nothing after it; read only for one that puts nothing back into its box when it is stopped
+ *   agent has written nothing after it
  */
 
 /** How many of the latest prompts from the page are kept per session: Esc gives back the one Claude had not started on. */

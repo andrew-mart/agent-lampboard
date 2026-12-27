@@ -942,6 +942,57 @@ test('A side conversation is told archived only once it is gone', async () => {
 });
 
 // agy puts nothing back into its box: what it had not begun on is the last prompt of its conversation, till the next one is there
+// A prompt that Claude had not begun on goes back into its box, where a tall one shows a part of it alone, what was pasted a mark, and any
+// its line breaks as blanks. The transcript has it whole
+/** @type {readonly [what: string, start: NonNullable<Parameters<typeof simulatedClaude>[0]> & { stopped: string }][]} */
+const stoppedAtOnce = [
+  ['of several lines', { stopped: 'Water the beds\nand the pots' }],
+  ['taller than its box', { stopped: tall }],
+  ['taller than the terminal', { stopped: tall, isOnOwnScreen: true }],
+  ['that was pasted', { stopped: tall, pasted: tall }],
+  ['pasted in part', { stopped: `Water these:\n${tall}`, pasted: tall }],
+];
+for (const [what, start] of stoppedAtOnce) {
+  test(`Claude Code: a prompt ${what} comes back whole from the terminal, stopped before its answer`, async () => {
+    const terminal = simulatedClaude(start);
+
+    const told = await claudeIs('busy')(terminal).interrupt(session, async () => ({ uuid: 'p1', text: start.stopped }));
+
+    assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, pane: 'w1:p1', prompt: start.stopped }, left: '' });
+  });
+}
+
+// Stopped at once, a prompt may not be written down yet
+for (const [place, screen] of screensOfClaude) {
+  test(`Claude Code: a prompt of the page's taller than ${place} comes back whole though the transcript does not have it`, async () => {
+    const terminal = simulatedClaude({ ...screen, stopped: tall });
+    const composer = claudeIs('busy')(terminal);
+    await composer.sendNow(session, tall);
+
+    assert.deepEqual({ told: await composer.interrupt(session), left: terminal.box() }, { told: { ok: true, pane: 'w1:p1', prompt: tall }, left: '' });
+  });
+
+  test(`Claude Code: a stopped prompt taller than ${place} stays there where nobody has it whole`, async () => {
+    const terminal = simulatedClaude({ ...screen, stopped: tall });
+    const composer = claudeIs('busy')(terminal);
+    await composer.sendNow(session, 'Water bed 30');
+
+    const told = await composer.interrupt(session, async () => { throw new Error('EACCES'); });
+
+    assert.deepEqual({ told, left: terminal.box() }, { told: { ok: false, error: 'box-not-cleared' }, left: tall });
+  });
+}
+
+// Claude Code puts the prompt back into an empty box alone
+test('Claude Code: a draft of someone\'s is not taken for the prompt that was stopped', async () => {
+  const terminal = simulatedClaude({ box: 'half a thought', stopped: 'Water the beds' });
+  const composer = createComposer({ herdr: terminal.run, find: (id) => inPane({ agent: 'claude', pane: 'w1:p1', status: terminal.sent.includes('esc') ? 'idle' : 'busy' })(id) });
+
+  const told = await composer.interrupt(session, async () => ({ uuid: 'p1', text: 'Water the beds' }));
+
+  assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, pane: 'w1:p1', prompt: undefined }, left: 'half a thought' });
+});
+
 const [stoppedAt, next] = [{ uuid: 'p1', text: 'Count the shop tests' }, { uuid: 'p2', text: 'Water the beans' }];
 
 test('The prompt agy was stopped at is told before another goes in from the page', async () => {

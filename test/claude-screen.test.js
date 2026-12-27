@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inputBox, plainScreen, shownInBox, showsTranscript } from '../server/claude-screen.js';
+import { inputBox, plainScreen, shownInBox, showsTranscript, textInBox } from '../server/claude-screen.js';
 
 // Claude Code's prompt box is between two rules; browsing its prompt history it titles the top one — still its box,
 // not a menu over it
@@ -78,6 +78,27 @@ test('A conversation is no draft for one rule in it', () => {
 
   assert.deepEqual([overIt, itsOwn].map((lines) => shownInBox(lines.join('\n'))), [undefined, undefined]);
 });
+
+// What was pasted stands in the box as a mark, which tells the number of its line breaks. A prompt of the page's never does
+const list = 'one\ntwo\nthree\nfour\nfive';
+/** @type {readonly [what: string, shown: string, written: string | undefined, whole: string | undefined][]} */
+const marked = [
+  ['a paste alone', '[Pasted text #1 +4 lines]', list, list],
+  ['a paste among words', 'Water [Pasted text #3 +4 lines] and tell me', `Water\n${list}\nand tell me`, `Water\n${list}\nand tell me`],
+  ['a paste of two long lines', '[Pasted text #1 +1 line]', `${'w'.repeat(500)}\n${'w'.repeat(500)}`, `${'w'.repeat(500)}\n${'w'.repeat(500)}`],
+  ['two of them', '[Pasted text #1 +4 lines][Pasted text #2 +4 lines]', `${list}\n${list}`, `${list}\n${list}`],
+  ['more than the text has', '[Pasted text #1 +4 lines][Pasted text #2 +4 lines]', list, undefined],
+  ['a paste behind other words', 'Mind [Pasted text #1 +4 lines]', `Water\n${list}`, undefined],
+  ['a paste before other words', '[Pasted text #1 +4 lines] now', `${list}\nlater`, undefined],
+  ['a paste that is not written down yet', '[Pasted text #1 +4 lines]', undefined, undefined],
+];
+for (const [what, shown, written, whole] of marked) {
+  test(`The text of a box that shows ${what} is told by the transcript`, () => {
+    const screen = [rule, `❯ ${shown}`, rule, footer].join('\n');
+
+    assert.equal(textInBox(screen, { typed: ['1\n2\n3\n4\n5\n6\n7\n8\n9\n10'], written }), whole);
+  });
+}
 
 // The view of the whole conversation is told by its last line, which opens with what Claude is at while it works; the same words
 // may stand in the conversation over the box
