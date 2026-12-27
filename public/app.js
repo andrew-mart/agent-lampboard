@@ -83,7 +83,6 @@ const usageEveryMs = 60_000;
 
 const layout = byId('layout', HTMLElement);
 const main = byId('main', HTMLElement);
-const emptyState = byId('empty-state', HTMLElement);
 const isFromHomeScreen = isHomeScreenApp();
 /** The page runs as an app, in a window of its own. */
 const isApp = isFromHomeScreen || matchMedia('(display-mode: standalone)').matches;
@@ -500,7 +499,6 @@ function openAddressed() {
   const opened = openedAt(location.hash);
   if (opened?.kind === 'session') openSession(opened.id);
   else if (opened?.kind === 'pane') openTerminal(opened.id);
-  else if (session === undefined && terminal === undefined) main.replaceChildren(emptyState);
   // A narrow screen shows the session list while the address names no session — going back to it shows the list
   // again, the session stays open behind it — and the session or terminal otherwise.
   document.documentElement.dataset.view = opened === undefined ? 'list' : 'session';

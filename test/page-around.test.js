@@ -118,7 +118,12 @@ test('What is kept of a session is asked for once as it opens', async (t) => {
   await page.open(checkout);
 
   const kept = ['GET /api/desk', 'GET /api/notes', 'GET /api/pins', 'GET /api/bookmarks', 'GET /api/later'];
-  assert.deepEqual(kept.map((request) => page.viewer.asked(request).length), [1, 1, 1, 1, 1]);
+  const asked = () => kept.map((request) => page.viewer.asked(request).length);
+  const opened = asked();
+  // shown from the list the browser saved, then found in the one the viewer has now
+  await page.reload();
+
+  assert.deepEqual([opened, asked()], [[1, 1, 1, 1, 1], [2, 2, 2, 2, 2]]);
 });
 
 // While its agent runs in herdr the model can be chosen there
@@ -146,6 +151,16 @@ test('Over a session stands that its agent works, until it ends the turn: the br
   assert.deepEqual([before, over()], [[1, []], [0, ['fake-clock']]]);
   assert.deepEqual(requests.map((all, index) => all().slice(times[index]).map(({ query }) => query)), Array(3).fill([{ session: asked.id }]));
 });
+
+// Antigravity CLI stopped writes nothing of it, the others do
+for (const { agent, status } of /** @type {const} */ ([{ agent: 'agy', status: 'idle' }, { agent: 'claude', status: 'working' }])) {
+  test(`A prompt of ${agent} nothing was written after, the agent at its prompt again, is taken for ${status === 'idle' ? 'stopped' : 'being worked on'}`, async (t) => {
+    const asked = session({ title: 'Sort the photos', cwd: '/home/ann/photos', minutesAgo: 1, agent, said: [prompt('Sort them')] });
+    const page = await openPage(t, { sessions: [asked], herdr: { photos: { sort: { session: asked } } } }, { at: `#/${asked.id}` });
+
+    assert.equal(page.texts(`.session-head [data-status="${status}"]`).length, 1);
+  });
+}
 
 test('A conversation of agy is restarted with where it compacts, as the viewer keeps it', async (t) => {
   const conversation = session({ title: 'Sort the photos', cwd: '/home/ann/photos', minutesAgo: 1, agent: 'agy' });

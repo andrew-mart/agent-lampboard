@@ -74,8 +74,12 @@ test('A session gone to by following leaves the cursor out of its box: what is t
   await page.press('Prompt for Claude');
 
   await page.viewer.writes(icons, answer('Drawn.'));
+  const followed = [page.title(), page.cursor()];
+  await page.open(checkout);
+  await page.open(icons);
 
-  assert.deepEqual([opened, page.title(), page.cursor()], ['Prompt for Claude', icons.title, undefined]);
+  assert.deepEqual([opened, followed], ['Prompt for Claude', [icons.title, undefined]]);
+  assert.deepEqual([page.title(), page.cursor()], [icons.title, 'Prompt for Claude'], 'gone to by its reader');
 });
 
 test('A session left goes on out of sight: come back to, it shows at once with what was said meanwhile', async (t) => {
@@ -203,6 +207,25 @@ test('A session rewound to a prompt goes on from before it, the prompt back in t
   assert.deepEqual([atHand, left], [['Never mind'], [...before, []]]);
   assert.deepEqual(shows(), [['Why is it flaky?', 'It waits for a real clock.'], ['Why is it flaky?'], 'Then use a fake one']);
   assert.match(page.texts('.composer-status').join(), /Rewound/);
+});
+
+test('The session left longest ago is followed no longer once the page keeps no more, and asked for anew as it is come back to', async (t) => {
+  const sessions = Array.from({ length: 22 }, (_, at) => session({ title: `Session ${at}`, cwd: '/home/ann/shop', minutesAgo: at, said: [answer(`Said in ${at}`)] }));
+  const page = await openPage(t, { sessions });
+  for (const one of sessions) await page.open(one);
+  const feeds = (/** @type {'watch' | 'unwatch'} */ what) => page.viewer.asked(`POST /api/feeds/${what}`).length;
+  const [first, second] = sessions;
+  assert.ok(first && second);
+  const followed = [feeds('watch') - feeds('unwatch')];
+
+  for (const one of [second, first]) {
+    const before = feeds('watch');
+    await page.open(one);
+    followed.push(feeds('watch') - before);
+  }
+
+  assert.deepEqual(followed, [21, 0, 1], 'the one shown and twenty; the second goes on still, the first does not');
+  assert.deepEqual(page.feed(), ['Said in 0']);
 });
 
 test('Of a session left only the feed goes on: what stood around it is asked for no more', async (t) => {

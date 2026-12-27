@@ -58,6 +58,8 @@ test("The browser's tab is named by what is open, whatever becomes of the termin
   await page.open(icons);
   page.viewer.answers('GET /api/sessions', { version: 1000, total: 2, sessions: [{ ...listed, title: 'Stop the clock' }] });
   await page.passes(60_000);
+  // its feed goes on out of sight, and tells what it is called there
+  await page.viewer.writes(checkout, { type: 'custom-title', customTitle: 'Stop the clock' });
 
   assert.deepEqual([terminalLeft, page.texts('title')], [[`${checkout.title} — Agent Lampboard`], [`${icons.title} — Agent Lampboard`]]);
 });
