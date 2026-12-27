@@ -3,7 +3,6 @@
 import { isRecord, text } from './model/narrow.js';
 import { compactAtOf } from './model/agy-compact.js';
 import { parseSkills } from './model/command-suggest.js';
-import { currentIndex, stepTarget } from './model/outline.js';
 import { leftOut } from './model/folder-filter.js';
 import { leftOutOfGroups, parseGroupsShown, withGroupRenamed } from './model/group-filter.js';
 import { agentMark } from './view/agent-marks.js';
@@ -50,7 +49,7 @@ import { createPaneHeader, createSessionHeader } from './view/session-header.js'
 import { createSettings } from './view/settings.js';
 import { createDocDock } from './view/doc-dock.js';
 import { rewindMessage } from './model/rewind.js';
-import { createOutline } from './view/outline-view.js';
+import { createOutlines } from './view/outline-view.js';
 import { createOverlays } from './view/overlays.js';
 import { createUnsavedNotice } from './view/unsaved-notice.js';
 import { showPicturesPressed } from './view/picture.js';
@@ -74,7 +73,7 @@ import { tabName } from './model/tab-name.js';
 import { relabelTables } from './view/markdown.js';
 import { createResizer, restoreWidth } from './view/resizer.js';
 import { icon } from './view/icons.js';
-import { jumpMarginPx, mountSession, openSubagentTranscript } from './view/session-view.js';
+import { mountSession, openSubagentTranscript } from './view/session-view.js';
 import { createFeedHub } from './view/feed-hub.js';
 import { createFeedKeeper } from './view/feed-keeper.js';
 import { createSessionRelay } from './view/session-relay.js';
@@ -106,6 +105,7 @@ const toldEveryMs = 60_000;
 /** The account's usage is asked about this often: it is read anew at most with every reply of Claude. */
 const usageEveryMs = 60_000;
 
+const layout = byId('layout', HTMLElement);
 const list = byId('session-list', HTMLElement);
 const search = byId('search', HTMLInputElement);
 const follow = byId('follow', HTMLInputElement);
@@ -277,7 +277,6 @@ state.watch(['isInReach'], ({ isInReach }) => {
 });
 // an agent that asked something may have been answered: what waits for it goes
 state.watch(['layout'], () => page.sendWaiting());
-const layout = byId('layout', HTMLElement);
 // a file's project: the open session's folder when the file is in it, else the file's own folder
 // files' icons, Material Icon Theme's: its light theme's own on the light page
 const iconOf = createFileIcons({ light: () => document.documentElement.dataset.theme === 'light' || (document.documentElement.dataset.theme !== 'dark' && !window.matchMedia('(prefers-color-scheme: dark)').matches) });
@@ -329,9 +328,6 @@ watchPullDown(filePanel.top, {
     if (isNarrow()) filePanel.close();
   },
 });
-/** @type {import('./view/resizer.js').PanelWidth} */
-const outlineWidth = { property: '--outline-width', storageKey: 'viewer.outlineWidth' };
-restoreWidth(layout, outlineWidth);
 mountSidebarResizer(byId('sidebar', HTMLElement));
 settings.applyAll();
 // A part of an answer copies as markdown, as the answer was written: on Ctrl+Shift+C, and on Ctrl+C when the reader asks.
@@ -809,6 +805,8 @@ function createPage() {
     currentPane = undefined;
   };
 
+  const outlines = createOutlines({ layout, onJump: drawers.close });
+
   /**
    * @typedef {object} OpenSession
    * @property {string} id
@@ -824,7 +822,7 @@ function createPage() {
     if (current?.id === id) return;
     const feed = column.take(id);
     leave();
-    const { scroller, view, bookmarks, agent } = feed;
+    const { scroller, view, agent } = feed;
     const box = boxes.of(id);
     const tables = sessionTables(id, scroller, column.keepPlace);
     tables.apply();
@@ -854,28 +852,9 @@ function createPage() {
     // a Codex thread's side conversation open beside it, a side conversation's thread — and Archive (side-buttons.js)
     const sides = sideButtons(id, { go: (target) => address.go(`#/${target}`), archive: () => herdr.archiveSide(id), titleOf: (session) => listedSession(session, state.now())?.title });
     const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, sides.archive, inFileManager])];
-    const outlineElement = h('aside', { className: 'outline', attrs: { 'aria-label': 'Outline' } });
-    const outline = createOutline({
-      element: outlineElement,
-      onJump: (anchorId) => {
-        drawers.close();
-        // A bookmark in the part of a long session that is not loaded yet: the parts before the one shown are loaded, one
-        // after another, until it is in.
-        void (async () => {
-          while (!view.scrollToAnchor(anchorId) && view.hasEarlier()) await view.loadEarlier();
-        })();
-      },
-      onRemove: (bookmark) => bookmarks.toggle(bookmark),
-    });
-    outline.setBookmarks(bookmarks.list());
-    const unsubscribe = bookmarks.onChange(() => outline.setBookmarks(bookmarks.list()));
     // the notes and the files pinned stand over the flags and the prompts
     const desk = desks.beside(id, folder);
-    outlineElement.prepend(...desk.elements);
-    const spy = createScrollSpy(scroller, () => view.promptElements(), outline.setCurrent);
-    // While the history loads, finding the prompt on screen would lay out the growing feed on every frame:
-    // the outline learns it once the feed is loaded.
-    let loaded = false;
+    const outline = outlines.beside(feed, desk.elements);
     const composer = createComposer(box, {
       agent,
       voices,
@@ -930,20 +909,10 @@ function createPage() {
       openSubagent: (toolUseId, holder, signal) => void openSubagentTranscript({ sessionId: id, toolUseId, holder, openFeed: feedHub.open, signal }),
     });
     followedTo = undefined;
-    const outlineResizer = createResizer({
-      layout,
-      width: outlineWidth,
-      side: 'right',
-      min: 180,
-      max: () => Math.min(480, window.innerWidth * 0.35),
-      measure: () => outlineElement.getBoundingClientRect().width,
-      label: 'Outline width',
-      className: 'outline-resizer',
-    });
     column.showFeed(id, feed, {
       head: header.element,
       under: [tasks.element, dock.element, composer.element, tabsGrip],
-      beside: [outlineResizer, outlineElement],
+      beside: outline.elements,
     });
     // what the feed told while out of sight — or before — told to the header and outline first, then what comes
     // What the box, the tasks and the branch show is asked for as the session's status changes — a turn begun or ended,
@@ -967,17 +936,11 @@ function createPage() {
           header.pokeBranch();
         }
         statusBefore = next;
-        if (loaded || next === 'connecting') return;
-        loaded = true;
-        spy.update();
+        outline.onStatus(next);
       },
-      onPrompt(prompt) {
-        outline.addPrompt(prompt);
-        if (loaded) spy.update();
-      },
-      // the prompts of the entries not loaded, over those: a click on one loads the feed back to it (onJump)
-      onEarlierPrompts: outline.setEarlierPrompts,
-      onReset: outline.clear,
+      onPrompt: outline.onPrompt,
+      onEarlierPrompts: outline.onEarlierPrompts,
+      onReset: outline.onReset,
     });
     /** What is drawn over the feed and beside it as the lists and herdr change. */
     const parts = [
@@ -1001,10 +964,7 @@ function createPage() {
     ];
     current = {
       id,
-      step: (direction) => {
-        const target = spy.target(direction);
-        if (target !== undefined) void view.scrollToAnchor(target);
-      },
+      step: outline.step,
       stop: box.stop,
       answerPoint: composer.answerPoint,
       putCommand: composer.putCommand,
@@ -1017,9 +977,8 @@ function createPage() {
         system.dispose();
         composer.dispose();
         tasks.dispose();
-        unsubscribe();
+        outline.dispose();
         desk.dispose();
-        spy.dispose();
       },
     };
     state.change({ shown: { kind: 'session', id, agent } });
@@ -1140,46 +1099,6 @@ function createPage() {
       const { recentTabs } = state.now();
       state.change({ opened, ...(opened && { recentTabs: noteOpened(recentTabs, opened, recentTabsKept) }) });
       if (opened !== undefined) writeStorage(recentTabsKey, JSON.stringify(state.now().recentTabs));
-    },
-  };
-}
-
-/** Reading line, px from the top of the feed: the prompt whose top is above it counts as the one being read. */
-const readingLinePx = 80;
-
-/**
- * Watches the feed scroll: which prompt is being read now (highlighted in the outline) and where Alt+↑/↓ goes.
- * @param {HTMLElement} scroller
- * @param {() => readonly HTMLElement[]} prompts
- * @param {(index: number) => void} onCurrent
- */
-function createScrollSpy(scroller, prompts, onCurrent) {
-  const tops = () => {
-    const origin = scroller.getBoundingClientRect().top;
-    return prompts().map((element) => element.getBoundingClientRect().top - origin);
-  };
-  let frame = 0;
-  const update = () => {
-    if (frame !== 0) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      onCurrent(currentIndex(tops(), readingLinePx));
-    });
-  };
-  scroller.addEventListener('scroll', update, { passive: true });
-  return {
-    update,
-    /**
-     * @param {'previous' | 'next'} direction
-     * @returns {string | undefined} — data-anchor of the prompt to jump to
-     */
-    target(direction) {
-      const index = stepTarget(tops(), { readingLine: readingLinePx, landing: jumpMarginPx }, direction);
-      return index === undefined ? undefined : prompts()[index]?.dataset.anchor;
-    },
-    dispose() {
-      scroller.removeEventListener('scroll', update);
-      cancelAnimationFrame(frame);
     },
   };
 }
