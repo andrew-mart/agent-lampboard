@@ -5,6 +5,7 @@
 import { outcomeMessage, parseOutcome } from '../model/composer.js';
 import { uploadImages } from '../model/image-upload.js';
 import { isRecord, text as textOf } from '../model/narrow.js';
+import { msPerCharacter } from './ask-viewer.js';
 import { sendUploadChunk } from './upload-chunk.js';
 
 /**
@@ -117,7 +118,8 @@ async function post(session, payload) {
 /** @param {string} body @returns {Promise<Answer | undefined | 'lost'>} */
 async function postOnce(body) {
   const givingUp = new AbortController();
-  const timer = setTimeout(() => givingUp.abort(), answerMs);
+  // a slow line is minutes at a long one
+  const timer = setTimeout(() => givingUp.abort(), answerMs + body.length * msPerCharacter);
   try {
     const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1' };
     const response = await fetch('/api/send', { method: 'POST', headers, body, signal: givingUp.signal });

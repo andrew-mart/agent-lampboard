@@ -1,13 +1,12 @@
 // @ts-check
 // A picture for a prompt made ready to be sent: one picked from files, or one of a prompt that was sent before.
+import { answerMs, answerOf } from './ask-viewer.js';
 
 /** A phone photo is scaled down to this long side: enough for the agent to read it, far lighter to send. */
 const maxSide = 2048;
 /** A picture already this small and in a format the agent reads is sent unchanged: a screenshot keeps its sharpness. */
 const keepBytes = 1.5 * 1024 * 1024;
 const keptTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-/** How long the viewer is waited for: a request may be lost without a word. */
-const answerMs = 30_000;
 
 /**
  * @param {Blob} file
@@ -48,17 +47,8 @@ async function asJpeg(bitmap, scale) {
 /**
  * A picture of a prompt that was sent, which the viewer still has.
  * @param {string} address
- * @returns {Promise<Blob | undefined>} — none: it did not come, or not in good time
+ * @returns {Promise<Blob | undefined>} — none: it did not come. A slow line is waited for as long as it brings more of it
  */
-export async function pictureSent(address) {
-  const givingUp = new AbortController();
-  const timer = setTimeout(() => givingUp.abort(), answerMs);
-  try {
-    const response = await fetch(address, { signal: givingUp.signal });
-    return response.ok ? await response.blob() : undefined;
-  } catch {
-    return undefined; // out of reach, or given up
-  } finally {
-    clearTimeout(timer);
-  }
+export function pictureSent(address) {
+  return answerOf(address, { withinMs: answerMs }, async (response) => (response.ok ? response.blob() : undefined));
 }

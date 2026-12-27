@@ -59,7 +59,7 @@ test('A prompt whose request is lost under way is sent once more under its id; o
 
   const lost = sendWords('s1', { id: 'p1', text: 'Run the tests' });
   viewer.next('POST /api/send');
-  mock.timers.tick(30_000);
+  mock.timers.tick(31_000);
   await settled();
   const again = viewer.next('POST /api/send');
   await again.answer({ ok: true, pane: 'w1:p1' });
@@ -69,4 +69,19 @@ test('A prompt whose request is lost under way is sent once more under its id; o
   mock.timers.reset();
 
   assert.deepEqual([again.body.id, await lost, await failed, asked], ['p1', { kind: 'taken' }, unanswered, []]);
+});
+
+test('A long prompt is waited for as much longer as a slow line takes with it, before it is sent once more', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const viewer = createViewerByHand();
+  const sending = sendWords('s1', { id: 'p1', text: 'x'.repeat(40_000) });
+  const request = viewer.next('POST /api/send');
+
+  mock.timers.tick(60_000);
+  await settled();
+  const again = viewer.waiting();
+  await request.answer({ ok: true, pane: 'w1:p1' });
+  mock.timers.reset();
+
+  assert.deepEqual([again, await sending], [[], { kind: 'taken' }]);
 });

@@ -140,9 +140,9 @@ test('A prompt whose request is lost under way is sent once more under its id; t
   await page.write('Run the tests');
   const first = page.viewer.next('POST /api/send');
 
-  await page.passes(30_000);
+  await page.passes(31_000);
   const second = page.viewer.next('POST /api/send');
-  await page.passes(30_000);
+  await page.passes(31_000);
 
   assert.equal(second.body.id, first.body.id);
   assert.deepEqual(page.shown().waiting.map(({ id, text }) => [id, text]), [[first.body.id, 'Run the tests']]);

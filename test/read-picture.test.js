@@ -93,3 +93,31 @@ test('A picture of a prompt sent before is asked of the viewer; one it does not 
 
   assert.deepEqual(seen, [3, undefined, undefined, undefined]);
 });
+
+test('A picture of a prompt sent before is waited for as long as a slow line brings more of it', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  /** @type {ReadableStreamDefaultController<Uint8Array>[]} */
+  const lines = [];
+  const slowly = async (/** @type {string} */ _address, /** @type {RequestInit} */ { signal }) => {
+    const body = new ReadableStream({ start: (line) => void lines.push(line) });
+    signal?.addEventListener('abort', () => lines[0]?.error(signal.reason));
+    return new Response(body);
+  };
+  Object.assign(globalThis, { fetch: slowly });
+  const turns = async () => {
+    for (let turn = 0; turn < 10; turn += 1) await new Promise((done) => setImmediate(done));
+  };
+
+  const coming = pictureSent('/api/upload/a1b2.png');
+  for (let pieces = 0; pieces < 4; pieces += 1) {
+    await turns();
+    lines[0]?.enqueue(new Uint8Array(100));
+    await turns();
+    mock.timers.tick(15_000);
+  }
+  lines[0]?.close();
+  const picture = await coming;
+  mock.timers.reset();
+
+  assert.equal(picture?.size, 400);
+});
