@@ -45,8 +45,8 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
 
   /** The notes of a session that the side panel has, shown or put away. @param {string} sessionId */
   const inPanel = (sessionId) => panel().notes().filter(({ session }) => session === sessionId);
-  /** @param {string} sessionId */
-  const tellPanel = (sessionId) => {
+  /** For good: made here, it holds nothing of the visit that it is of. @param {string} sessionId */
+  const tellPanel = (sessionId) => () => {
     for (const note of inPanel(sessionId)) void panel().listChanged(note);
     if (history?.sessionId === sessionId) void panel().listChanged(history.list);
   };
@@ -61,8 +61,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
       session: sessionId,
       isKept: isDeskState,
       parse: parseDeskState,
-      /** @param {import('../model/desks.js').DeskChange} what */
-      body: (what) => what,
+      body: asItIs,
     });
     /** The first note, or file pinned, makes the desk, and another session may have taken up another. @param {string | undefined} at */
     const onWrite = (at) => {
@@ -76,7 +75,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
     }, onWrite);
     if (!told.has(sessionId)) {
       told.add(sessionId);
-      notes.hearForGood(() => tellPanel(sessionId));
+      notes.hearForGood(tellPanel(sessionId));
     }
     const pins = createPinsStore(sessionId, (now) => {
       pinsView.show(now);
@@ -223,3 +222,6 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
     },
   };
 }
+
+/** What the viewer is told of a change of the desk. @param {import('../model/desks.js').DeskChange} what */
+const asItIs = (what) => what;

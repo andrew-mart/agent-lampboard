@@ -3,9 +3,11 @@
 // flagged, its desk — as the page shows and changes it. A change shows at once, and stays until the viewer has it or refuses
 // it: changes are told one at a time, in their order, and one not answered is told again. The viewer's answer, all it keeps
 // with the change made, takes the place of what it told before. What is changed on another device shows as the window is
-// come back to. An answer to what was asked before the latest one answered comes too late, and is dropped. The page holds
-// all of it as long as it is there: a session come back to shows at once what it showed, and a change of one that was left
-// goes on being told.
+// come back to. An answer to what was asked before the latest one answered comes too late, and is dropped.
+//
+// A change of a session that was left goes on being told, and one of those left last shows at once what it showed as it is
+// come back to. Of any other session left the page holds nothing, unless somebody has its lists still: the side panel has
+// its notes.
 import { newId } from '../model/new-id.js';
 import { answerMs, askViewer, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { createRetry } from './retry.js';
@@ -24,7 +26,8 @@ export const unsavedEvent = 'viewer:unsaved';
 
 /**
  * @template Value, Change
- * @typedef {object} Kept — what the viewer keeps of a session, and how it is changed
+ * @typedef {object} Kept — what the viewer keeps of a session, and how it is changed. The functions are held as long as the list
+ *   is: made within what shows it, they would hold all of that
  * @property {string} address — the viewer tells it there, and is told its changes
  * @property {string} session
  * @property {(answer: unknown) => boolean} [isKept] - whether an answer is what the viewer keeps there, and not of something
@@ -64,15 +67,31 @@ export const unsavedEvent = 'viewer:unsaved';
  * @property {(listener: (value: Value) => void) => () => void} onChange — the listener called with it soon, if it shows
  *   already, and each time it shows anew, until the function given back is called
  * @property {(listener: () => void) => void} hearForGood — the listener called each time it shows anew from now on, whether
- *   the store is let go of or not
+ *   the store is let go of or not: it is held for good, and what it was made within
  * @property {() => void} dispose — it is shown here no more; what was changed is told to the viewer still
  */
 
 /**
- * What this page has of what the viewer keeps, by its address and session: one for all that show it.
- * @type {Map<string, unknown>}
+ * What this page has of what the viewer keeps, by its address and session: one for all that have it, as long as anyone does.
+ * @type {Map<string, WeakRef<object>>}
  */
 const held = new Map();
+/** What was let go of last, the latest at the end: held for whoever comes back to it, the viewer out of reach too. */
+/** @type {Set<object>} */
+const leftLast = new Set();
+/** The lists of some twenty sessions, as many as the page keeps the feeds of (feed-column.js). */
+const leftAtMost = 100;
+/** Who is told of something for good, by its address and session: meanwhile it may be held no more, and be read anew. */
+/** @type {Map<string, readonly (() => void)[]>} */
+const toldForGood = new Map();
+
+/** @param {object} shared */
+function holdAwhile(shared) {
+  leftLast.delete(shared);
+  leftLast.add(shared);
+  const [first] = leftLast;
+  if (leftLast.size > leftAtMost && first !== undefined) leftLast.delete(first);
+}
 
 /**
  * @template Value, Change
@@ -82,9 +101,9 @@ const held = new Map();
 export function createViewerStore(kept) {
   const key = `${kept.address} ${kept.session}`;
   // of one kind with this: what the viewer keeps at an address is changed by one module alone
-  const known = /** @type {SharedValue<Value, Change> | undefined} */ (held.get(key));
+  const known = /** @type {SharedValue<Value, Change> | undefined} */ (held.get(key)?.deref());
   const shared = known ?? createHeld(key, kept);
-  held.set(key, shared);
+  if (known === undefined) held.set(key, new WeakRef(shared));
   /** What ends here with the store. @type {Set<() => void>} */
   const stops = new Set([shared.follow()]);
   return {
@@ -101,9 +120,10 @@ export function createViewerStore(kept) {
       stops.add(stop);
       return stop;
     },
-    hearForGood: shared.hearForGood,
+    hearForGood: (listener) => void toldForGood.set(key, [...(toldForGood.get(key) ?? []), listener]),
     dispose() {
       for (const stop of stops) stop();
+      holdAwhile(shared);
     },
   };
 }
@@ -133,6 +153,9 @@ function createHeld(of, { address, session, isKept = Array.isArray, body = (chan
       const where = error === undefined ? elsewhere?.(kind.parse(answer), change) : undefined;
       if (where !== undefined) unsaved.isElsewhere(where);
       return answer;
+    },
+    onShow() {
+      for (const listener of toldForGood.get(of) ?? []) listener();
     },
     onWaiting: () => window.addEventListener('beforeunload', askBeforeClosing),
     onToldAll() {
@@ -192,13 +215,14 @@ function createUnsavedTeller(of, refusals) {
  * @property {(answer: unknown) => Value} parse
  * @property {(value: Value, change: Change) => Value} [apply]
  * @property {(earlier: Change, later: Change) => Change | undefined} [join]
+ * @property {() => void} onShow — it shows anew
  * @property {() => void} onWaiting — a change waits for the viewer's answer
  * @property {() => void} onToldAll — none does any more
  */
 
 /**
  * @template Value, Change
- * @typedef {Pick<ViewerStore<Value, Change>, 'now' | 'change' | 'flush' | 'reload' | 'onChange' | 'hearForGood'> & {
+ * @typedef {Pick<ViewerStore<Value, Change>, 'now' | 'change' | 'flush' | 'reload' | 'onChange'> & {
  *   follow: () => () => void,
  * }} SharedValue — follow: it is shown from now on, and read for that, until the function given back is called
  */
@@ -234,7 +258,7 @@ function waitingOf(change) {
  * @param {Shared<Value, Change>} shared
  * @returns {SharedValue<Value, Change>}
  */
-function createSharedValue({ ask, tell, refusalOf, parse, apply, join, onWaiting, onToldAll }) {
+function createSharedValue({ ask, tell, refusalOf, parse, apply, join, onShow, onWaiting, onToldAll }) {
   const untold = parse(undefined);
   /** What the viewer told last. */
   let told = untold;
@@ -250,6 +274,7 @@ function createSharedValue({ ask, tell, refusalOf, parse, apply, join, onWaiting
     value = next;
     // as it is by then: one of them may change it
     for (const listener of listeners) listener(value);
+    onShow();
   };
 
   /** What the viewer was asked and told, counted: each has its turn. */
@@ -324,15 +349,25 @@ function createSharedValue({ ask, tell, refusalOf, parse, apply, join, onWaiting
     if (!isToldAll) goOn();
     tellAsking(true);
     onToldAll();
+    hearWindow();
   };
   const look = () => {
     retry.stop();
     goOn();
   };
-  window.addEventListener('focus', look);
-  window.addEventListener(viewerBackEvent, () => {
+  const lookIfBehind = () => {
     if (waiting.length > 0 || toldTurn < turns) look();
-  });
+  };
+  let isHearing = false;
+  /** The window is heard as long as anybody shows the list, or something of it waits: it holds whoever hears it. */
+  const hearWindow = () => {
+    const isToHear = followers.size > 0 || waiting.length > 0;
+    if (isToHear === isHearing) return;
+    isHearing = isToHear;
+    const change = isToHear ? 'addEventListener' : 'removeEventListener';
+    window[change]('focus', look);
+    window[change](viewerBackEvent, lookIfBehind);
+  };
 
   return {
     now: () => value,
@@ -343,6 +378,7 @@ function createSharedValue({ ask, tell, refusalOf, parse, apply, join, onWaiting
       const next = last && joined ? { ...last, change: joined, before: last } : waitingOf(change);
       waiting = [...(joined ? waiting.slice(0, -1) : waiting), next];
       onWaiting();
+      hearWindow();
       show();
       // whatever waits to be told or asked again: this is told now, its reader being there, and its answer has the list
       retry.stop();
@@ -359,8 +395,12 @@ function createSharedValue({ ask, tell, refusalOf, parse, apply, join, onWaiting
     follow() {
       const follower = {};
       followers.add(follower);
+      hearWindow();
       look();
-      return () => void followers.delete(follower);
+      return () => {
+        followers.delete(follower);
+        hearWindow();
+      };
     },
     reload() {
       turns += 1;
@@ -372,6 +412,5 @@ function createSharedValue({ ask, tell, refusalOf, parse, apply, join, onWaiting
       if (value !== untold) queueMicrotask(() => listeners.has(listener) && listener(value));
       return () => void listeners.delete(listener);
     },
-    hearForGood: (listener) => void listeners.add(listener),
   };
 }

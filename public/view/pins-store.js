@@ -30,6 +30,23 @@ export const pinRefusals = {
 /** @param {string} error @returns {error is PinRefusal} */
 const isPinRefusal = (error) => Object.hasOwn(pinRefusals, error);
 
+/** @satisfies {Omit<import('./viewer-store.js').Kept<SessionPins, PinChangeMade>, 'session'>} */
+const pinsKept = {
+  address: '/api/pins',
+  isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.folder),
+  parse: parseSessionPins,
+  /** @param {SessionPins} now @param {PinChangeMade} made @returns {SessionPins} */
+  apply: (now, { scope, desk, change }) => (isAtDesk(desk, now.desk) ? { ...now, [scope]: changePins(now[scope], change, now.home) } : now),
+  body: (/** @type {PinChangeMade} */ made) => made,
+  refusals: pinRefusals,
+  /** @param {SessionPins} told @param {PinChangeMade} made */
+  elsewhere(told, { desk, change }) {
+    if (desk === undefined || isAtDesk(desk, told.desk) || change.action !== 'add') return undefined;
+    // a desk that was moved has another file, and its pins
+    return scopesOf(told, change.pin.path).includes('folder') ? undefined : `What you pinned ${onDeskLeft(desk)}`;
+  },
+};
+
 /**
  * @param {string} sessionId
  * @param {(pins: SessionPins) => void} onChange — the pins as they stand, each time they change
@@ -37,21 +54,7 @@ const isPinRefusal = (error) => Object.hasOwn(pinRefusals, error);
  *   by then, as for createNotesStore
  */
 export function createPinsStore(sessionId, onChange, onDeskWrite) {
-  const pins = createViewerStore({
-    address: '/api/pins',
-    session: sessionId,
-    isKept: (answer) => isRecord(answer) && Array.isArray(answer.folder),
-    parse: parseSessionPins,
-    /** @param {SessionPins} now @param {PinChangeMade} made @returns {SessionPins} */
-    apply: (now, { scope, desk, change }) => (isAtDesk(desk, now.desk) ? { ...now, [scope]: changePins(now[scope], change, now.home) } : now),
-    body: (made) => made,
-    refusals: pinRefusals,
-    elsewhere(told, { desk, change }) {
-      if (desk === undefined || isAtDesk(desk, told.desk) || change.action !== 'add') return undefined;
-      // a desk that was moved has another file, and its pins
-      return scopesOf(told, change.pin.path).includes('folder') ? undefined : `What you pinned ${onDeskLeft(desk)}`;
-    },
-  });
+  const pins = createViewerStore({ ...pinsKept, session: sessionId });
   pins.onChange(onChange);
   /** @param {PinScope} scope @param {PinChange} change @returns {Promise<PinOutcome>} */
   const change = async (scope, change) => {

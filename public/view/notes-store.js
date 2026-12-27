@@ -49,6 +49,18 @@ function whereWritten(told, { desk, change }) {
   return desk === undefined || isHere ? undefined : `What you wrote ${onDeskLeft(desk)}`;
 }
 
+/** @satisfies {Omit<import('./viewer-store.js').Kept<NotesOfDesk, ChangeAtDesk>, 'session'>} */
+const notesKept = {
+  // a page loaded before asks for the notes without their desk (server/api/kept.js)
+  address: '/api/notes?with=desk',
+  isKept: (/** @type {unknown} */ answer) => isRecord(answer) && Array.isArray(answer.notes),
+  parse: parseNotesOfDesk,
+  apply: (/** @type {NotesOfDesk} */ now, /** @type {ChangeAtDesk} */ { desk, change }) => (isAtDesk(desk, now.desk) ? { ...now, notes: changeNotes(now.notes, change) } : now),
+  join: joined,
+  body: (/** @type {ChangeAtDesk} */ made) => made,
+  elsewhere: whereWritten,
+};
+
 /**
  * @param {string} sessionId — one at the desk
  * @param {(notes: readonly Note[]) => void} onChange — the notes as they stand, each time they change
@@ -56,19 +68,7 @@ function whereWritten(told, { desk, change }) {
  *   by then: the first change makes it, and it may be another one since
  */
 export function createNotesStore(sessionId, onChange, onDeskWrite) {
-  const notes = createViewerStore({
-    // a page loaded before asks for the notes without their desk (server/api/kept.js)
-    address: '/api/notes?with=desk',
-    session: sessionId,
-    isKept: (answer) => isRecord(answer) && Array.isArray(answer.notes),
-    parse: parseNotesOfDesk,
-    /** @param {NotesOfDesk} now @param {ChangeAtDesk} made */
-    apply: (now, { desk, change }) => (isAtDesk(desk, now.desk) ? { ...now, notes: changeNotes(now.notes, change) } : now),
-    join: joined,
-    /** @param {ChangeAtDesk} made */
-    body: (made) => made,
-    elsewhere: whereWritten,
-  });
+  const notes = createViewerStore({ ...notesKept, session: sessionId });
   /** The desk of each note as it was among them last: the last words typed in one may come once it is gone from there. */
   /** @type {Map<string, string | undefined>} */
   const lastDesks = new Map();

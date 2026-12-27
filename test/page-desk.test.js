@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
 import { answer, prompt, session } from '../test-support/memory-viewer.js';
 import { checkout, icons } from '../test-support/sessions.js';
+import { stillHeld } from '../test-support/still-held.js';
 
 const release = {
   name: 'Release',
@@ -295,6 +296,25 @@ test('A note is saved as it is written, and listed by its first line', async (t)
   await page.reload();
 
   assert.deepEqual([written, desk(page).notes], [[['Book the room', 'Ask Ben about the clock', 'Freeze on Friday'], []], ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday']]);
+});
+
+// A page stays open for days, and many a session is looked at
+test('Nothing that stood beside a session is held once the session is left', async (t) => {
+  const page = await openPage(t, knows, {});
+  /** @type {WeakRef<object>[]} */
+  const left = [];
+  const visit = async (/** @type {import('../test-support/memory-viewer.js').Session} */ session) => {
+    await page.open(session);
+    const notes = document.querySelector('.outline .notes');
+    assert.ok(notes !== null);
+    left.push(new WeakRef(notes));
+  };
+  for (const session of [checkout, icons, checkout]) await visit(session);
+
+  await page.open(icons);
+  await page.passes(3000);
+
+  assert.equal(await stillHeld(left), 0);
 });
 
 /** @typedef {Awaited<ReturnType<typeof openPage>>['viewer']} Viewer */
