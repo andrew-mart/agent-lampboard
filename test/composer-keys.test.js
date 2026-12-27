@@ -993,6 +993,56 @@ test('Claude Code: a draft of someone\'s is not taken for the prompt that was st
   assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, pane: 'w1:p1', prompt: undefined }, left: 'half a thought' });
 });
 
+// ↑ puts all that waits in the queue into the box, a message to a line, where a part of it alone may show. The transcript tells the
+// messages, and how many there are
+for (const [place, screen] of screensOfClaude) {
+  test(`Claude Code: a queue taller than ${place} comes back whole`, async () => {
+    const terminal = simulatedClaude({ ...screen, queue: ['Mind the frost\nin the morning'] });
+    const composer = claudeIs('busy')(terminal);
+    // the page's own is the last of them, and what the box shows is the end of that one alone, too
+    await composer.send(session, tall);
+
+    const told = await composer.takeBackQueue(session, undefined, async () => ['Mind the frost\nin the morning', tall]);
+
+    assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, text: `Mind the frost\nin the morning\n\n${tall}` }, left: '' });
+  });
+
+  test(`Claude Code: a queue taller than ${place} stays in the terminal where nobody has it whole`, async () => {
+    const terminal = simulatedClaude({ ...screen, queue: ['Mind the frost', tall] });
+
+    const told = await claudeIs('busy')(terminal).takeBackQueue(session, undefined, async () => { throw new Error('EACCES'); });
+
+    assert.deepEqual({ told, left: terminal.box() }, { told: { ok: false, error: 'box-not-cleared' }, left: `Mind the frost\n${tall}` });
+  });
+}
+
+// Keys may be lost on the way, and then blank lines alone be in view, with more over them
+test('Claude Code: a queue is out of the box once nothing is left there, out of view either', async () => {
+  const message = `Water the beds${'\n'.repeat(30)}and the pots`;
+  const terminal = simulatedClaude({ queue: [message] });
+  let isWhole = true;
+  const composer = claudeIs('busy')({
+    ...terminal,
+    run(args) {
+      const isCut = isWhole && args.includes('backspace');
+      if (isCut) isWhole = false;
+      return terminal.run(isCut ? args.slice(0, 25) : args);
+    },
+  });
+
+  const told = await composer.takeBackQueue(session, undefined, async () => [message]);
+
+  assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, text: message }, left: '' });
+});
+
+test('Claude Code: a message that was pasted comes back out of the queue as what was pasted', async () => {
+  const terminal = simulatedClaude({ queue: ['Mind the frost', `Water these:\n\n\n<pasted_content id="0cf2">\n${tall}\n</pasted_content id="0cf2">`] });
+
+  const told = await claudeIs('busy')(terminal).takeBackQueue(session, undefined, async () => ['Mind the frost', `Water these:\n${tall}`]);
+
+  assert.deepEqual({ told, left: terminal.box() }, { told: { ok: true, text: `Mind the frost\n\nWater these:\n${tall}` }, left: '' });
+});
+
 const [stoppedAt, next] = [{ uuid: 'p1', text: 'Count the shop tests' }, { uuid: 'p2', text: 'Water the beans' }];
 
 test('The prompt agy was stopped at is told before another goes in from the page', async () => {

@@ -64,8 +64,13 @@ import { toTerminalInput } from './herdr.js';
  * @property {() => Promise<Look>} [openQuestion] - a question the agent keeps out of sight until it is opened with keys:
  *   opens it
  *
- * @typedef {{ sent: readonly string[], offered: string | undefined }} QueueAsked — sent: the prompts the page sent the
- *   session, the latest last; offered: the message the page offered to edit, where it is one
+ * @typedef {object} QueueAsked
+ * @property {readonly string[]} sent — the prompts the page sent the session, the latest last
+ * @property {string | undefined} offered — the message the page offered to edit, where it is one
+ * @property {Waiting} waiting
+ *
+ * @typedef {() => Promise<readonly string[]>} Waiting — the prompts in Claude Code's queue, by its transcript: it writes down none of
+ *   another agent's, and none once they are out of the queue
  * @typedef {() => Promise<readonly import('./rewind.js').MenuMessage[]>} RewindMenu — the messages the rewind menu lists; read only
  *   when an answer puts one back
  * @typedef {() => Promise<{ uuid: string, text: string } | undefined>} Unanswered — the last prompt of the conversation, where the
@@ -207,9 +212,11 @@ export function createComposer({ herdr, panes, agents }) {
      * terminal shows them when they were queued there. The turn under way goes on.
      * @param {string} sessionId
      * @param {string} [offered] The Codex follow-up the page offered to edit.
+     * @param {Waiting} [waiting]
      * @returns {Promise<TakeBackOutcome>}
      */
-    takeBackQueue: (sessionId, offered) => drive(sessionId, (session) => session.takeBackQueue({ sent: sentTo(sessionId), offered })),
+    takeBackQueue: (sessionId, offered, waiting = async () => []) =>
+      drive(sessionId, (session) => session.takeBackQueue({ sent: sentTo(sessionId), offered, waiting })),
     /**
      * A side question, as /btw in the session's terminal: the agent answers from the conversation without adding to it.
      * @param {string} sessionId

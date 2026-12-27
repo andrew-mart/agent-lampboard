@@ -4,10 +4,10 @@ import { settleOn } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
-import { holdsQueued, inputBox, plainScreen, shownInBox } from './claude-screen.js';
+import { holdsQueued, inputBox, plainScreen, shownInBox, textInBox } from './claude-screen.js';
 import { asTyped } from './claude-typing.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
-import { byLetters, clearDraft, isEmpty, isInBox, sendTyped, takeOut, takeQueueOut, typeIntoBox } from './prompt-box.js';
+import { byLetters, clearDraft, emptyBox, isEmpty, isInBox, lastOnesOf, sendTyped, takeOut, typeIntoBox } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
 import { driveStop } from './stop.js';
 
@@ -67,7 +67,7 @@ export function claudeSession(pane, { status, statusSince }) {
     send: (prompt, how) => (prompt === '/model' ? openPicker(terminal) : sendPrompt(terminal, prompt, how)),
     sendNow: (prompt, how) => sendNow(terminal, prompt, how),
     takeOut: (text) => takeOut(terminal, text),
-    takeBackQueue: ({ sent }) => takeBackQueue(terminal, sent),
+    takeBackQueue: (asked) => takeBackQueue(terminal, asked),
     clearInput: () => clearDraft({ ...terminal, read: terminal.styled }, { draftOf, eraseAround: byLetters(terminal) }),
     btw: (question) => driveBtw(terminal, question),
     resumeBtw: (question) => readBtw(terminal, question),
@@ -175,17 +175,24 @@ function draftOf(styled) {
  * under way going on. Nothing queued, or a draft in the box, and nothing is pressed: ↑ would bring back an old prompt, or
  * move in the draft.
  * @param {ClaudeTerminal} terminal
- * @param {readonly string[]} sent
+ * @param {import('./composer.js').QueueAsked} asked
  * @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>}
  */
-async function takeBackQueue(terminal, sent) {
+async function takeBackQueue(terminal, { sent, waiting }) {
+  // a transcript that cannot be read has nothing to tell, and the box may show them all
+  const written = await waiting().catch(() => []);
   const screen = await terminal.read();
   if (screen === undefined || shownInBox(screen) === undefined) return { ok: false, error: 'asking' };
   // the hint shows in the empty box alone, though its first letter may read as one typed
   if (!holdsQueued((await terminal.styled()) ?? '')) return { ok: false, error: inputBox(screen) === '' ? 'empty' : 'box-not-empty' };
   if (!(await terminal.keys('up'))) return { ok: false, error: 'send-failed' };
-  const back = await settleOn({ ...terminal, read: terminal.styled }, (styled) => !holdsQueued(styled) && (inputBox(plainScreen(styled)) ?? '') !== '');
-  return takeQueueOut(terminal, { shown: back === undefined ? undefined : inputBox(plainScreen(back)), sent });
+  const styled = await settleOn({ ...terminal, read: terminal.styled }, (styled) => !holdsQueued(styled) && (shownInBox(plainScreen(styled)) ?? '') !== '');
+  if (styled === undefined) return { ok: false, error: 'not-taken' };
+  const back = plainScreen(styled);
+  // of a box that shows a part alone the transcript tells how many they are
+  const typed = inputBox(back) === undefined ? [] : lastOnesOf(sent);
+  const messages = textInBox(back, { typed, written: written.length === 0 ? undefined : written.join('\n\n') });
+  return messages !== undefined && (await emptyBox(terminal, messages)) ? { ok: true, text: messages } : { ok: false, error: 'box-not-cleared' };
 }
 
 /**

@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { withAttachedImages } from '../../public/model/attachments.js';
 import { parseDialogAnswer } from '../../public/model/dialog.js';
 import { text } from '../../public/model/narrow.js';
+import { queueAfter, waitingPrompts } from '../../public/model/queue.js';
 import { stoppedPrompt, unansweredPrompt } from '../branch.js';
 import { fieldsOf, readBody, refuse, sendJson, sendPicture } from '../http.js';
 import { needsPromptFileForImages, readPromptLine } from '../prompt-files.js';
@@ -83,7 +84,7 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
         '/api/side/archive': async ({ session, response }) => sendJson(response, await composer.archiveSide(session)),
         // what waits in the session's queue, taken out of its terminal for the page's box (composer.js: takeBackQueue)
         '/api/queue/back': async ({ session, body, response }) => {
-          return sendJson(response, await composer.takeBackQueue(session, text(fieldsOf(body).shown)));
+          return sendJson(response, await composer.takeBackQueue(session, text(fieldsOf(body).shown), () => waitingIn(session)));
         },
         // a page put the prompt cut short back into its box: no other page puts it there again. One of an older version names none
         '/api/cut-taken': ({ session, body, response }) => {
@@ -202,6 +203,12 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
     // the stopped prompt is the latest there is
     if (stopped !== undefined) await transcripts.of(session).noteRewind({ rewoundFrom: stopped, lastPrompt: stopped });
     return sendJson(response, reply);
+  }
+
+  /** The prompts in Claude Code's queue, as its transcript tells of them. @param {string} session */
+  async function waitingIn(session) {
+    const { entries } = await conversationOf(session);
+    return waitingPrompts(entries.reduce((/** @type {import('../../public/model/queue.js').Queue} */ queue, { slim }) => queueAfter(queue, slim), []));
   }
 
   /**

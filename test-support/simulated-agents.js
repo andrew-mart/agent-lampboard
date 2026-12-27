@@ -281,6 +281,7 @@ const lastInBox = /(?:\[Pasted text #\d+(?: \+\d+ lines?)?\]|[^])$/u;
 
 /** What the model reads in place of the mark. @param {string} text */
 const asPasted = (text) => `\n\n<pasted_content id="0cf2">\n${text}\n</pasted_content id="0cf2">\n`;
+const pastedPart = /\n*<pasted_content id="0cf2">\n([^]*?)\n<\/pasted_content id="0cf2">\n?/g;
 
 /** Whether a text typed while Claude Code asks something goes to its box: it begins with two words. Else its lines are keys. */
 const isForItsBox = /^[^\S\n]*\S+[^\S\n]+\S/;
@@ -345,13 +346,16 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   const pastes = new Map();
   /** What the model is given of the box. */
   const prompt = () => (pastes.size === 0 ? box : [...pastes].reduce((text, [mark, pasted]) => text.replace(mark, () => asPasted(pasted)), box).trim());
+  /** The mark of a paste in the place of it. @param {string} text */
+  const marked = (text) => {
+    const mark = markOf(text, pastes.size + 1);
+    pastes.set(mark, text);
+    return mark;
+  };
   /** What comes at once goes into the box: as words, or as the mark of a paste. @param {string} text @param {{ isPasted: boolean }} how */
   const putInBox = (text, { isPasted }) => {
-    if (text.length > wordsAtMost.characters || (isPasted && text.split('\n').length > wordsAtMost.pastedLines)) {
-      const mark = markOf(text, pastes.size + 1);
-      pastes.set(mark, text);
-      box += mark;
-    } else box += text.replaceAll('\t', isPasted ? '    ' : '');
+    const isLong = text.length > wordsAtMost.characters || (isPasted && text.split('\n').length > wordsAtMost.pastedLines);
+    box += isLong ? marked(text) : text.replaceAll('\t', isPasted ? '    ' : '');
   };
   /** A prompt back in the box. @param {string} prompt */
   const putBack = (prompt) => {
@@ -426,7 +430,7 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
       else if (key === 'enter' && box !== '') queue.push(prompt());
       if (key === 'enter' || key === 'ctrl+s') box = '';
       if (key === 'ctrl+s') queue = [];
-      if (key === 'up' && box === '') [box, queue] = [queue.join('\n'), []];
+      if (key === 'up' && box === '') [box, queue] = [queue.map((one) => one.replace(pastedPart, (_, pasted) => marked(pasted))).join('\n'), []];
       if (key === 'backspace') box = box.replace(lastInBox, '');
       if (key !== 'esc') return;
       if (shortcuts || listsFiles) {

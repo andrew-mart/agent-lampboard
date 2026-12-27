@@ -3,7 +3,7 @@
 // or a queue taken out of it. How its box is drawn, and what the agent asks in the box's place, each agent knows of itself.
 // An agent at work may ask something at any moment — whether to run a command — and a key meant for the box would answer
 // it. So a key goes to the box only right after a look that shows the text the key is for.
-import { briefLooks, endsDrawn, isSameDrawn, lettersDrawn, settleOn, settleWhileChanging, showsEndOf, startsDrawn, stepMs } from './agent-terminal.js';
+import { briefLooks, endsDrawn, isSameDrawn, lettersDrawn, settleLooks, settleOn, settleWhileChanging, showsEndOf, startsDrawn, stepMs } from './agent-terminal.js';
 
 /**
  * @typedef {import('./agent-terminal.js').Terminal} Terminal
@@ -32,8 +32,12 @@ const eraseChunk = 100;
 const eraseMore = 10;
 /** How many times a box is erased before it is let be. */
 const eraseTries = 3;
-/** The looks at a box being erased in all. */
-const erasedMost = 40;
+/**
+ * The looks at a box being erased: while it changes, it is still emptying. An agent draws it anew once it has gone through all the
+ * keys that came together, which takes it seconds in a long text.
+ * @param {number} count — of the keys
+ */
+const erasedLooks = (count) => ({ still: settleLooks + Math.ceil(count / 400), most: typedLooks.most });
 /** How many times a draft taller than its box is erased at most, a part of it in view each time. */
 const clearPasses = 6;
 /** The looks such a draft may stand still, before the lines that came into view are erased as well. */
@@ -314,55 +318,34 @@ async function emptied(terminal, draftOf, still) {
     const draft = draftOf(screen);
     return draft.ok ? draft.text : undefined;
   };
-  return (await settleWhileChanging(terminal, (screen) => isEmpty(draftOf(screen)), text, { still, most: erasedMost })) !== undefined;
+  return (await settleWhileChanging(terminal, (screen) => isEmpty(draftOf(screen)), text, { still, most: typedLooks.most })) !== undefined;
 }
 
 /**
- * The agent's queue, put into its empty box by ↑ — every message in it, a line each — taken out of the box for the page's:
- * the messages as the page sent them when the box holds the last it sent — the box wraps a long line — else as the box
- * shows them.
+ * Empties the box of all that it holds: backspaces for each character and a few more, until it shows nothing; a few tries.
  * @param {AgentTerminal} terminal
- * @param {{ shown: string | undefined, sent: readonly string[] }} queue — shown: what the box shows once ↑ was pressed;
- *   sent: the prompts the page sent the session, the latest last
- * @returns {Promise<import('../public/model/composer.js').TakeBackOutcome>}
- */
-export async function takeQueueOut(terminal, { shown, sent }) {
-  if (shown === undefined || shown === '') return { ok: false, error: 'not-taken' };
-  if (!(await emptyBox(terminal, shown))) return { ok: false, error: 'box-not-cleared' };
-  return { ok: true, text: asSent(shown, sent) };
-}
-
-/**
- * Empties the box of what it shows: backspaces for each character of it and a few more — the box draws a long line
- * wrapped, a break more for each — until it shows nothing; a few tries.
- * @param {AgentTerminal} terminal
- * @param {string} shown
+ * @param {string} text — what it holds, as it is known, or as it shows: the box draws a long line wrapped, a break more for each
  * @returns {Promise<boolean>} — whether it is empty
  */
-export async function emptyBox(terminal, shown) {
+export async function emptyBox(terminal, text) {
   const { box } = terminal;
-  let left = shown;
-  for (let tries = 0; tries < eraseTries && left !== ''; tries++) {
-    await erase(terminal, [...left].length + eraseMore);
-    const empty = await settleOn(terminal, (screen) => box.textIn(screen) === '');
-    const now = empty === undefined ? box.textIn((await terminal.read()) ?? '') : '';
-    if (now === undefined) return false;
-    left = now;
+  // of a tall text the part in view may be blank
+  const isEmptied = (/** @type {string} */ screen) => box.textIn(screen) === '' && !box.isCutAbove(screen);
+  const count = [...text].length + eraseMore;
+  for (let tries = 0; tries < eraseTries; tries++) {
+    await erase(terminal, count);
+    if ((await settleWhileChanging(terminal, isEmptied, box.textIn, erasedLooks(count))) !== undefined) return true;
+    // something else may have come into its place
+    if (box.textIn((await terminal.read()) ?? '') === undefined) return false;
   }
-  return left === '';
+  return false;
 }
 
 /**
- * The messages a box holds, as the page sent them: the last of the prompts sent whose words, run together, are the box's,
- * joined as messages are; none of them — queued in the terminal itself — the box's words as it shows them.
- * @param {string} shown
- * @param {readonly string[]} sent
- * @returns {string}
+ * The last prompts that the page sent as one text, as messages stand together: all of them, all but the first, … the latest alone. An
+ * agent's queue put into its box is one of these, unless a message was queued in the terminal.
+ * @param {readonly string[]} sent — the latest last
  */
-function asSent(shown, sent) {
-  for (let from = sent.length - 1; from >= 0; from--) {
-    const run = sent.slice(from);
-    if (isSameDrawn(run.join(''), shown)) return run.join('\n\n');
-  }
-  return shown;
+export function lastOnesOf(sent) {
+  return sent.map((_, from) => sent.slice(from).join('\n\n'));
 }
