@@ -217,7 +217,9 @@ test('A broken file is left as it is, and a change to it is refused', async (t) 
 
 // The file gets a name of its own, so that one broken before is not lost either. The log tells the name. When the file
 // breaks while the viewer runs, the value goes on from what it was last.
-test('A broken file whose value starts over is put aside by the next change', async (t) => {
+test('A broken file whose value starts over is put aside by the next change, each under a name of its own', async (t) => {
+  // both at one moment
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   const told = t.mock.method(console, 'error', () => undefined);
   const file = fruitFile();
   const fruit = fruitIn(file, { startsOver: true });
