@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 
 // DOMPurify binds to window on import (through file-views), so the DOM is set up before the panel loads.
 const { window } = new JSDOM('<!doctype html><html><body><main id="layout"><aside id="panel" hidden></aside></main></body></html>', { url: 'http://localhost/' });
-Object.assign(globalThis, { window, document: window.document, NodeFilter: window.NodeFilter, Text: window.Text, Element: window.Element, HTMLAnchorElement: window.HTMLAnchorElement });
+Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, NodeFilter: window.NodeFilter, Text: window.Text, Element: window.Element, HTMLAnchorElement: window.HTMLAnchorElement });
 // jsdom has no media queries: the page's theme is light
 window.matchMedia = () => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: false }));
 // nor a layout: nothing is ever resized
@@ -16,8 +16,11 @@ window.Element.prototype.scrollIntoView = noScroll;
 const { createFilePanel } = await import('../public/view/file-panel.js');
 const { pageAround } = await import('../test-support/around-view.js');
 const around = pageAround(window);
-// what a test before left open goes with its panel
-beforeEach(() => window.document.body.replaceChildren());
+// what a test before left open goes with its panel, and what it had the browser remember
+beforeEach(() => {
+  window.document.body.replaceChildren();
+  window.localStorage.clear();
+});
 const { icon } = await import('../public/view/icons.js');
 const { lookUpName } = await import('../public/model/name-lookup.js');
 const { nameAt } = await import('../public/model/code-name.js');
@@ -421,12 +424,7 @@ function serveTexts(texts) {
     return new Response(JSON.stringify(content === undefined ? { ok: false, error: 'not-found' } : { ok: true, content, version: 'v1' }));
   };
 }
-test('The file panel remembers wrapping across files and reloads without changing the text or its links', async (t) => {
-  Reflect.set(globalThis, 'localStorage', window.localStorage);
-  t.after(() => {
-    window.localStorage.clear();
-    Reflect.deleteProperty(globalThis, 'localStorage');
-  });
+test('The file panel remembers wrapping across files and reloads without changing the text or its links', async () => {
   const text = 'Read https://example.com/guide and the instructions below.\n\n  Keep these spaces.';
   serveTexts({ 'guide.txt': text, 'events.log': 'One long event' });
   const first = await openedAt('guide.txt');
@@ -563,12 +561,7 @@ const saidIn = (panel) => {
 
 // Blame shown once shows beside the files opened after, in a page loaded anew too, until it is pressed off; a file git
 // has no history of opens without it, and without a word
-test('filePanel_Should_KeepBlameForFilesOpenedAfter_And_StaySilentOverFileWithoutHistory', async (t) => {
-  Reflect.set(globalThis, 'localStorage', window.localStorage);
-  t.after(() => {
-    window.localStorage.clear();
-    Reflect.deleteProperty(globalThis, 'localStorage');
-  });
+test('filePanel_Should_KeepBlameForFilesOpenedAfter_And_StaySilentOverFileWithoutHistory', async () => {
   const runs = [{ line: 1, count: 1, commit: adding.sha }];
   serveBlamed({ 'D:/dev/x/cart.js': { content: 'one\n', runs }, 'D:/dev/x/draft.js': { content: 'one\n' }, 'D:/dev/x/total.js': { content: 'one\n', runs } });
   const first = await openedAt('D:/dev/x/cart.js');
@@ -1648,12 +1641,7 @@ test('filePanel_Should_ReopenWhatItShowedLast', async () => {
 // A PDF or a Word document shows dimmed for the dark theme — a PDF's pages inverted, a Word document's paper dark
 // (style.css) — and in its own colours on a press, which this browser keeps for the documents of that kind opened after,
 // each kind its own; other files have no such button
-test('filePanel_Should_ShowDocumentInItsOwnColoursOnPress_KeptForDocumentsOfItsKind', async (t) => {
-  Reflect.set(globalThis, 'localStorage', window.localStorage);
-  t.after(() => {
-    window.localStorage.clear();
-    Reflect.deleteProperty(globalThis, 'localStorage');
-  });
+test('filePanel_Should_ShowDocumentInItsOwnColoursOnPress_KeptForDocumentsOfItsKind', async () => {
   /** @param {Element} panel */
   const ownColours = (panel) => panel.querySelector('.panel-body')?.classList.contains('own-colours');
   const { panel, open } = filePanel();

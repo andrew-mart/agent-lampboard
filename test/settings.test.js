@@ -138,3 +138,17 @@ test('An option the page does not know, kept by the browser from another build, 
 
   assert.equal(settings.get('theme'), 'auto');
 });
+
+test('In a browser that keeps nothing for the page a setting chosen holds as long as the page', (t) => {
+  const { settings } = settingsOf();
+  const refuse = () => {
+    throw new window.DOMException('Access is denied for this document.', 'SecurityError');
+  };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: refuse });
+  t.after(() => Object.defineProperty(globalThis, 'localStorage', { configurable: true, writable: true, value: window.localStorage }));
+
+  button('Light theme').click();
+  button('Dark theme').click();
+
+  assert.deepEqual([root.dataset.theme, settings.get('theme'), button('System theme').title], ['dark', 'dark', 'System theme']);
+});
