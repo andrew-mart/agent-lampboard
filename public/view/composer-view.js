@@ -12,7 +12,7 @@ import { askViewer } from './ask-viewer.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createCommandMenu } from './command-menu.js';
 import { createDialogCard } from './dialog-card.js';
-import { h, isByTouch } from './dom.js';
+import { h, isByTouch, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
 import { createLaterList } from './later-view.js';
 import { createPasteButton } from './paste-button.js';
@@ -216,18 +216,17 @@ export function createComposer(box, { agent, mayTakeCursor, placeOf, phrases, vo
       event.preventDefault();
       return;
     }
-    if (event.key === 'Enter' && event.altKey && !event.isComposing) {
-      event.preventDefault();
-      box.setAside();
-      return;
-    }
-    // Enter sends, Shift+Enter inserts a new line; while composing with an IME, Enter confirms the word.
-    // A phone keyboard has no Shift+Enter: there Enter always starts a new line and the button sends.
-    if (!isTouch && event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      // Ctrl+Enter sends now, past the queue, as in the terminal; with no queue it sends as Enter does
-      box.send({ now: event.ctrlKey || event.metaKey });
-    }
+    // Enter sends, Alt+Enter sets aside, Shift+Enter makes a new line. A phone's keyboard has no Shift+Enter: there Enter always
+    // makes one and the button sends.
+    const isNewLine = !event.altKey && (isTouch || event.shiftKey);
+    if (event.key !== 'Enter' || isNewLine) return;
+    const isMeant = isEnterMeant(event);
+    // the rest of one held down is no new line either; one that ends a composed word is the input method's
+    if (isMeant || event.repeat) event.preventDefault();
+    if (!isMeant) return;
+    // Ctrl+Enter sends now, past the queue, as in the terminal; with no queue it sends as Enter does
+    if (event.altKey) box.setAside();
+    else box.send({ now: event.ctrlKey || event.metaKey });
   });
   /** Shift+← in an empty box, as in Codex's terminal; with words in it the key selects them. @param {KeyboardEvent} event */
   const isEditOfQueue = (event) =>

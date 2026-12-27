@@ -33,6 +33,8 @@ export function createDeskView({ change, foldersOnDisk }, overlays) {
   const panel = h('div', { className: 'desk-panel', attrs: { hidden: '' } }, [list, newName, moveFolder, offers, told]);
   /** @type {DeskState} */
   let shown = { current: undefined, offered: [] };
+  /** The panel as it was opened last. @type {import('./overlays.js').OpenOverlay | undefined} */
+  let within;
   let sending = false;
   let looks = 0;
 
@@ -57,18 +59,21 @@ export function createDeskView({ change, foldersOnDisk }, overlays) {
   };
   /** @param {DeskChange} what */
   const send = async (what) => {
-    if (sending) return;
+    if (sending || within === undefined) return;
+    const asked = within;
     sending = true;
     told.textContent = '';
     const refusal = await change(what);
     sending = false;
+    // left meanwhile, there is no one to tell; opened again, what is typed there was typed since
+    if (!asked.isOpen()) return;
     if (refusal !== undefined) {
       told.textContent = deskRefusals[refusal];
       return;
     }
     newName.value = '';
     moveFolder.value = '';
-    overlays.close(panel);
+    asked.close();
   };
   /** what is on the disk for the folder typed: a folder picked goes into the field, and on into it */
   const lookOnDisk = () => {
@@ -95,7 +100,7 @@ export function createDeskView({ change, foldersOnDisk }, overlays) {
   label.addEventListener('click', () => {
     if (!panel.hidden) return overlays.close(panel);
     draw();
-    overlays.open(panel, {
+    within = overlays.open(panel, {
       opener: label,
       // under the notes' title, not over anything: it stays while its user works elsewhere on the page
       closesOn: 'escape',

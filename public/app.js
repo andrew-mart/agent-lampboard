@@ -265,7 +265,7 @@ const rewindDialog = createRewindDialog({
     if (prompt !== undefined) box.giveBack(prompt);
     box.poke();
   },
-});
+}, overlays);
 
 /**
  * A session's feed: it goes on for as long as the page keeps it, shown or out of sight, while its head, its outline and its
@@ -496,9 +496,24 @@ function openTerminal(id) {
   state.change({ shown: { kind: 'pane', id, session: pane()?.session } });
 }
 
+/**
+ * What is open, as the tab it is in has it: a Codex side conversation open in its thread's tab shows that tab's row, as the
+ * thread does.
+ * @param {Pick<import('./view/page-state.js').PageNow, 'lit' | 'opened'>} now
+ * @returns {Opened | undefined}
+ */
+function openInTab({ lit, opened }) {
+  const thread = opened?.kind === 'session' ? sideLinks(lit, opened.id, undefined).thread : undefined;
+  return thread === undefined ? opened : { kind: 'session', id: thread };
+}
+
 /** What the address of the page names is opened. */
 function openAddressed() {
   const opened = openedAt(location.hash);
+  const { lit } = state.now();
+  const inTab = openInTab({ lit, opened });
+  // what belongs to another goes first: a dialog open still would keep the cursor from the box of this one
+  overlays.pageShows([opened?.id, inTab && placeOf(lit, inTab)?.tab.id]);
   if (opened?.kind === 'session') openSession(opened.id);
   else if (opened?.kind === 'pane') openTerminal(opened.id);
   // A narrow screen shows the session list while the address names no session — going back to it shows the list
@@ -532,12 +547,7 @@ state.watch(['isHerdrThere'], ({ isHerdrThere }) => {
   // what only herdr has — its tabs' history — shows with it
   document.documentElement.toggleAttribute('data-herdr', isHerdrThere);
 });
-state.watch(['lit', 'opened', 'seen'], ({ lit, opened, seen }) => {
-  // a Codex side conversation open in its thread's tab shows that tab's row, as the thread does
-  const beside = opened?.kind === 'session' ? sideLinks(lit, opened.id, undefined) : undefined;
-  const thread = beside?.open === true ? beside.thread : undefined;
-  tabBar.show({ lit, seen, opened: thread === undefined ? opened : { kind: 'session', id: thread } });
-});
+state.watch(['lit', 'opened', 'seen'], ({ lit, opened, seen }) => tabBar.show({ lit, seen, opened: openInTab({ lit, opened }) }));
 state.watch(['history', 'sessions', 'layout', 'shown', 'minute'], historyView.show);
 state.watch(['layout'], ({ layout }) => voices.update(layout));
 // what follows from what herdr and the list tell now

@@ -20,16 +20,15 @@ const refusals = {
 
 /**
  * @param {object} parts
- * @param {HTMLElement} parts.within - what the form is to stand in, open over the page (overlays.js): closed once the
- *   workspace is opened, or by Cancel
+ * @param {import('./overlays.js').OpenOverlay} parts.within - what the form is to stand in: closed once the workspace is
+ *   opened, or by Cancel
  * @param {Parameters<typeof startButtons>[0]} parts.installed
  * @param {import('../model/herdr-commands.js').CarryOut} parts.carryOut
  * @param {import('./folder-offers.js').Folders} parts.folders
  * @param {import('./page-address.js').PageAddress['willLead']} parts.willLead - to the workspace's first pane
- * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, focus: () => void }}
  */
-export function createNewWorkspaceForm({ within, installed, carryOut, folders, willLead }, overlays) {
+export function createNewWorkspaceForm({ within, installed, carryOut, folders, willLead }) {
   const name = h('input', { className: 'herdr-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Name', 'aria-label': 'Name of the new workspace' } });
   const folder = h('input', { className: 'herdr-new-folder', attrs: { type: 'text', placeholder: folderExample(folders.separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new workspace' } });
   // no name given — or only the one the folder gave — follows the folder chosen
@@ -65,10 +64,10 @@ export function createNewWorkspaceForm({ within, installed, carryOut, folders, w
     element.classList.remove('sending');
     if (outcome.ok) folders.remember(written);
     // left meanwhile, there is no one to tell, nor to lead there
-    if (!element.isConnected) return;
+    if (!within.isOpen()) return;
     if (outcome.ok) {
       lead(outcome.target);
-      overlays.close(within);
+      within.close();
       return;
     }
     error.textContent = refusals[outcome.error];
@@ -81,7 +80,7 @@ export function createNewWorkspaceForm({ within, installed, carryOut, folders, w
   create.addEventListener('click', () => void submit(refusedStart, { createsFolder: true }));
   const starts = startButtons(installed, 'herdr-new', (start) => void submit(start, { createsFolder: false }));
   const cancel = iconButton('herdr-new-cancel', 'cross', 'Cancel (Esc)');
-  cancel.addEventListener('click', () => overlays.close(within));
+  cancel.addEventListener('click', within.close);
   // the folder first: the name follows it
   const element = h('div', { className: 'herdr-new-workspace' }, [folder, choices, name, h('div', { className: 'herdr-new-actions' }, [...starts, cancel]), error, create]);
   // Enter starts Claude Code there

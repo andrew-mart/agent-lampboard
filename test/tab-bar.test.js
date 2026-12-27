@@ -82,8 +82,8 @@ test('tabBar_Should_OpenNewTabForm_OnKey', async () => {
   assert.deepEqual({ asked, whileNaming }, { asked: [['createTab', { tab: 'w2:t3', start: 'claude' }], ['open', '#/pane/w2:p9']], whileNaming: 0 });
 });
 
-// The open tab's buttons duplicate it too: herdr's copy of it opens — its session forked — and the page goes to it; a
-// copy herdr did not open is told beside the buttons, the page staying where it is
+// The open tab's buttons duplicate it too: herdr's copy of it opens — its session forked — and the page goes to it, the
+// buttons put away; a copy herdr did not open is told beside them, the page staying where it is
 test('tabBar_Should_DuplicateOpenTab_And_GoToItsCopy', async () => {
   const copied = barAboveSession('s3');
   const refused = barAboveSession('s3', web, { replies: { duplicateTab: failed } });
@@ -95,8 +95,18 @@ test('tabBar_Should_DuplicateOpenTab_And_GoToItsCopy', async () => {
   await settled();
 
   assert.deepEqual(
-    { copied: copied.asked, refused: refused.asked, told: refused.bar.element.querySelector('.herdr-tab-failed')?.textContent },
-    { copied: [['duplicateTab', { tab: 'w2:t3' }], ['open', '#/pane/w2:p9']], refused: [['duplicateTab', { tab: 'w2:t3' }]], told: 'herdr did not open a copy.' },
+    {
+      copied: copied.asked,
+      refused: refused.asked,
+      told: refused.bar.element.querySelector('.herdr-tab-failed')?.textContent,
+      buttons: [copied, refused].map(({ bar }) => shownIn(bar.element, '.herdr-tab-actions')),
+    },
+    {
+      copied: [['duplicateTab', { tab: 'w2:t3' }], ['open', '#/pane/w2:p9']],
+      refused: [['duplicateTab', { tab: 'w2:t3' }]],
+      told: 'herdr did not open a copy.',
+      buttons: [false, true],
+    },
   );
 });
 
@@ -772,6 +782,103 @@ for (const [what, by, item, leave] of /** @type {const} */ ([
   });
 }
 
+for (const [what, steps] of /** @type {const} */ ([["a tab's icons", ['.herdr-chip.selected', '.herdr-tab-icon-pick']], ["the workspace's icons", ['.herdr-chip-icon']]])) {
+  test(`The page gone to another tab closes ${what}, and the bar follows it`, () => {
+    const { bar, click } = barAboveSession('s3', webWithIcon);
+    const areThere = () => window.document.querySelector('.herdr-icon-palette') !== null;
+    steps.forEach(click);
+    const before = areThere();
+
+    page.overlays.pageShows(['s1', 'w2:t1']);
+    bar.show(drawnFrom({ herdr: true, workspaces: [webWithIcon] }, { opened: { kind: 'session', id: 's1' } }));
+
+    assert.deepEqual([before, areThere(), bar.element.querySelector('.herdr-chip.selected')?.getAttribute('href')], [true, false, '#/s1']);
+  });
+}
+
+// The menu waits there for herdr, and the bar stands still with it. Another tab has nothing to wait for, and what comes changes
+// nothing there
+for (const { what, command, steps } of [
+  { what: 'opens a copy of the one left', command: 'duplicateTab', steps: ['.herdr-chip.selected', '.herdr-tab-duplicate'] },
+  { what: 'changes the icon of the one left', command: 'renameTab', steps: ['.herdr-chip.selected', '.herdr-tab-icon-pick', '.herdr-icon-at-hand button'] },
+]) {
+  for (const reply of [{ ok: true, target: '#/pane/w2:p9' }, failed]) {
+    test(`The bar follows the page gone to another tab while herdr ${what}, ${reply.ok ? 'done' : 'refused'} late`, async () => {
+      /** @type {(reply: object) => void} */
+      let answer = () => undefined;
+      const { bar } = barAboveSession('s3', web, { replies: { [command]: () => new Promise((resolve) => (answer = resolve)) } });
+      for (const step of steps) page.press(window.document.querySelector(step));
+
+      page.overlays.pageShows(['s1', 'w2:t1']);
+      bar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
+      const meanwhile = bar.element.querySelector('.herdr-chip.selected')?.getAttribute('href');
+      bar.nameOpenTab();
+      const box = bar.element.querySelector('.herdr-tab-name');
+      answer(reply);
+      await settled();
+
+      assert.deepEqual([meanwhile, box?.isConnected, bar.element.querySelector('.herdr-tab-failed')], ['#/s1', true, null]);
+    });
+  }
+}
+
+test('The bar follows the page once herdr has refused what was asked for in a menu put away since', async () => {
+  /** @type {(reply: object) => void} */
+  let answer = () => undefined;
+  const { bar, click } = barAboveSession('s3', web, { replies: { duplicateTab: () => new Promise((resolve) => (answer = resolve)) } });
+  ['.herdr-chip.selected', '.herdr-tab-duplicate'].forEach(click);
+  page.escape(window.document.body);
+  bar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
+
+  answer(failed);
+  await settled();
+
+  assert.equal(bar.element.querySelector('.herdr-chip.selected')?.getAttribute('href'), '#/s1');
+});
+
+/** @typedef {ReturnType<typeof barAboveSession>} OverSession */
+/** What is asked of herdr under the open tab, by the command that does it. @type {Record<string, { what: string, ask: (over: OverSession) => void }>} */
+const askedUnderTab = {
+  renameTab: {
+    what: 'A tab named',
+    ask({ bar }) {
+      bar.nameOpenTab();
+      const box = bar.element.querySelector('.herdr-tab-name');
+      assert.ok(box instanceof window.HTMLInputElement);
+      box.value = 'api';
+      box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    },
+  },
+  createTab: { what: 'A tab opened', ask: ({ click }) => ['.herdr-tab-new', '.herdr-tab-new-claude'].forEach(click) },
+  closeTab: { what: 'A tab closed', ask: ({ click }) => ['.herdr-chip.selected', '.herdr-tab-close', '.herdr-tab-confirm-close'].forEach(click) },
+};
+// Left by Escape while herdr is at it, what was asked for comes a moment later. A name is being typed for another tab by then, in
+// the same place under the bar: it is typed on, whatever news herdr has
+for (const [command, { what, ask }] of Object.entries(askedUnderTab)) {
+  test(`${what} late leaves the name typed since under another`, async () => {
+    /** @type {(reply: object) => void} */
+    let answer = () => undefined;
+    const over = barAboveSession('s3', web, { replies: { [command]: () => new Promise((resolve) => (answer = resolve)) } });
+    const { bar } = over;
+    const showFirstTab = (/** @type {'idle' | 'working'} */ status) => bar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, status }] }, { opened: { kind: 'session', id: 's1' } }));
+    ask(over);
+    // the question, and the menu it is asked in
+    page.escape();
+    page.escape();
+    showFirstTab('idle');
+    bar.nameOpenTab();
+    const box = bar.element.querySelector('.herdr-tab-name');
+    assert.ok(box instanceof window.HTMLInputElement);
+    box.value = 'half typed';
+
+    answer({ ok: true, target: '#/pane/w2:p9' });
+    await settled();
+    showFirstTab('working');
+
+    assert.deepEqual([box.isConnected, box.value, shownIn(bar.element, '.herdr-tab-actions')], [true, 'half typed', true]);
+  });
+}
+
 test("A tab's menu put away does not come back to tell what herdr did not do", async () => {
   const { bar, click } = barAboveSession('s3', web, { replies: { setTabLamps: failed } });
   click('.herdr-chip.selected');
@@ -794,23 +901,29 @@ test("What herdr did not do for one tab is not told in another tab's menu", asyn
   assert.equal(bar.element.querySelector('.herdr-tab-failed'), null);
 });
 
-// jsdom lays nothing out: the bar, its open tab and what opens there are given their places here
-test("The open tab's menu, its icons and a new tab's folder open at what was pressed", (t) => {
-  /** @type {Readonly<Record<string, { left: number, top: number, width: number, height: number }>>} */
-  const places = {
-    'herdr-tab-bar': { left: 200, top: 0, width: 700, height: 36 },
-    'herdr-chip': { left: 340, top: 4, width: 90, height: 28 },
-    'herdr-tab-actions': { left: 0, top: 0, width: 240, height: 280 },
-    'herdr-tab-icon-pick': { left: 350, top: 400, width: 230, height: 30 },
-    'herdr-tab-new-folder': { left: 420, top: 50, width: 30, height: 30 },
-  };
+/**
+ * jsdom lays nothing out: elements are given their places here, each by the first selector it matches.
+ * @param {import('node:test').TestContext} t
+ * @param {Readonly<Record<string, readonly [left: number, top: number, width: number, height: number]>>} places
+ */
+function layOut(t, places) {
   const was = window.Element.prototype.getBoundingClientRect;
   window.Element.prototype.getBoundingClientRect = function () {
-    const { left, top, width, height } = places[Object.keys(places).find((name) => this.classList.contains(name)) ?? ''] ?? { left: 0, top: 0, width: 100, height: 50 };
-    return new window.DOMRect(left, top, width, height);
+    const [, place = [0, 0, 100, 50]] = Object.entries(places).find(([selector]) => this.matches(selector)) ?? [];
+    return new window.DOMRect(...place);
   };
   t.after(() => void (window.Element.prototype.getBoundingClientRect = was));
   Object.assign(window, { innerWidth: 1200, innerHeight: 600 });
+}
+
+test("The open tab's menu, its icons and a new tab's folder open at what was pressed", (t) => {
+  layOut(t, {
+    '.herdr-tab-bar': [200, 0, 700, 36],
+    '.herdr-chip': [340, 4, 90, 28],
+    '.herdr-tab-actions': [0, 0, 240, 280],
+    '.herdr-tab-icon-pick': [350, 400, 230, 30],
+    '.herdr-tab-new-folder': [420, 50, 30, 30],
+  });
   const { bar, click } = barAboveSession('s3');
   /** @param {string} selector */
   const placeOf = (selector) => {
@@ -830,6 +943,24 @@ test("The open tab's menu, its icons and a new tab's folder open at what was pre
   click('.herdr-tab-new-folder');
 
   assert.deepEqual({ menu, icons, folder: placeOf('.herdr-tab-folder') }, { menu: '140px', icons: ['350px', 'bottom 204px'], folder: ['420px', '84px'] });
+});
+
+test("A new tab's form, wider than the tab's menu, does not go past the end of the bar", (t) => {
+  layOut(t, {
+    '.herdr-tab-bar': [200, 0, 700, 36],
+    '.herdr-chip': [700, 4, 90, 28],
+    '.herdr-tab-actions:has(.herdr-tab-new-name)': [0, 0, 420, 40],
+    '.herdr-tab-actions': [0, 0, 240, 280],
+  });
+  const { bar, click } = barAboveSession('s3');
+  const popup = bar.element.querySelector('.herdr-tab-actions');
+  assert.ok(popup instanceof window.HTMLElement);
+
+  click('.herdr-chip.selected');
+  const menu = popup.style.left;
+  bar.addTabBeside();
+
+  assert.deepEqual([menu, popup.style.left], ['460px', '280px']);
 });
 
 // herdr's news draw the bar anew under the open menu: it stays, at the tab as drawn now, whose press is its own still. On
