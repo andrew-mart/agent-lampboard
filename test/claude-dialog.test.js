@@ -175,6 +175,33 @@ test('choiceDialog_Should_ReadQuestionsInTabs_And_TheRowUnderAnswersThatGoesOn',
   ]);
 });
 
+// What is asked may begin with a number as its answers do, and so may what is told of one: neither stands in the column of theirs
+test('A question that begins with a number is asked, not offered as an answer', () => {
+  const asked = [
+    rule,
+    '  Ask · Beds',
+    '',
+    '  2. And which bed after that?',
+    '  ❯ 1. Sunny',
+    '       about Sunny',
+    '    2. Shady',
+    '       3. in the list of beds',
+    '    3. Type something else',
+    '',
+    '  ↑/↓ to navigate · enter to select · esc to cancel',
+  ];
+
+  assert.deepEqual(read(asked.join('\n')), {
+    lines: ['Ask · Beds', '2. And which bed after that?'],
+    options: [
+      { number: '1', label: 'Sunny', detail: 'about Sunny', current: true },
+      { number: '2', label: 'Shady', detail: '3. in the list of beds', current: false },
+      { number: '3', label: 'Type something else', current: false },
+    ],
+    ways: ['Cancel (Esc)'],
+  });
+});
+
 // A low terminal has room for a few of the answers: an arrow stands at the edge beyond which there are more, and under them how many
 test('choiceDialog_Should_ReadTheAnswersInView_InLowTerminal', () => {
   const asked = [
@@ -202,9 +229,6 @@ test('choiceDialog_Should_ReadTheAnswersInView_InLowTerminal', () => {
   });
 });
 
-// Answers with a preview are drawn beside it: the question set off by a bar, each answer's line running on into the
-// preview's frame, the frame and a note on notes under them, and "Chat about this" alone under a rule, unnumbered. The
-// page gets the question and the answers — not the frame
 // Claude Code of later versions draws the question under its header — "Ask · …" — with a bar beside its lines, and
 // writes its footer in lower case: the page reads it as it read the earlier one
 test('choiceDialog_Should_ReadQuestion_DrawnUnderItsHeader_WithFooterInLowerCase', () => {
@@ -221,6 +245,9 @@ test('choiceDialog_Should_ReadQuestion_DrawnUnderItsHeader_WithFooterInLowerCase
   });
 });
 
+// Answers with a preview are drawn beside it: the question set off by a bar, each answer's line running on into the
+// preview's frame, the frame and a note on notes under them, and "Chat about this" alone under a rule, unnumbered. The
+// page gets the question and the answers — not the frame
 test('choiceDialog_Should_ReadQuestionAndChoices_DrawnBesidePreviews', () => {
   const pad = ' '.repeat(34);
   const withPreviews = [

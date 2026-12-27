@@ -35,8 +35,9 @@ const marks = { claude: '❯', codex: '›', agy: '>' };
 const moved = (sent, ahead, back) => sent.filter((key) => key === ahead).length - sent.filter((key) => key === back).length;
 
 /**
- * The screen of a question that the arrows go along: its rows are the numbered ones, those that go on from it, and those a button is
- * named after. The digit of the line for one's own words takes the cursor there, and agy's Enter opens a line for them.
+ * The screen of a question that the arrows go along: its rows are the numbered ones, from the first that a button is named after, those
+ * that go on from it, and those a button is named after. The digit of the line for one's own words takes the cursor there, and agy's
+ * Enter opens a line for them.
  * @param {Question} question
  * @returns {Drawn}
  */
@@ -44,10 +45,10 @@ const goneAlong = ({ agent, screen, keys: buttons }) => (sent) => {
   if (typeof screen === 'function') return screen(sent);
   const mark = marks[agent];
   const names = Object.keys(buttons).map((name) => name.replace(/^[☐☑] /, ''));
-  const rows = screen.flatMap((line, at) => {
-    const text = line.trimStart().replace(mark, ' ').trim();
-    return /^\d+\. |^(?:Next|Submit)$/.test(text) || names.some((name) => text.startsWith(name)) ? [at] : [];
-  });
+  const texts = screen.map((line) => line.trimStart().replace(mark, ' ').trim());
+  const isNamed = (/** @type {string} */ text) => names.some((name) => text.replace(/^\d+\. (?:\[.\] )?/, '').startsWith(name));
+  const first = texts.findIndex(isNamed);
+  const rows = texts.flatMap((text, at) => (at >= first && (/^\d+\. |^(?:Next|Submit)$/.test(text) || isNamed(text)) ? [at] : []));
   const start = rows.findIndex((at) => screen[at]?.trimStart().startsWith(mark));
   const number = sent.findLast((key) => /^\d$/.test(key));
   const cursor = number === undefined ? start + moved(sent, 'down', 'up') : rows.findIndex((at) => screen[at]?.trimStart().startsWith(`${number}.`));
@@ -401,6 +402,61 @@ const questions = [
       ' Esc to cancel · Tab to amend',
     ],
     keys: { Yes: '1', 'Yes, and don’t ask again': '2', No: '3', 'Cancel (Esc)': 'esc' },
+  },
+  // what is asked may begin with a number as its answers do, but not where theirs stand
+  {
+    what: 'Claude Code: whether to run a command told of by the number of its step',
+    agent: 'claude',
+    screen: [
+      rule,
+      ' Bash command',
+      ' 1. Commit the move',
+      '',
+      '╌'.repeat(60),
+      " git commit -m 'Move the shop' -m '1. Copy the data'",
+      '╌'.repeat(60),
+      '',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. No',
+      '',
+      ' tab to amend · esc to cancel',
+    ],
+    keys: { Yes: '1', No: '2', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a question that begins with a number',
+    agent: 'claude',
+    screen: [
+      rule,
+      '  Ask · Beds',
+      '',
+      '  2. And which bed after that?',
+      '  ❯ 1. Sunny',
+      '       about Sunny',
+      '    2. Shady',
+      '       about Shady',
+      '    3. Type something else',
+      '',
+      '  ↑/↓ to navigate · enter to select · esc to cancel',
+    ],
+    keys: { Sunny: '1', Shady: '2', Answer: '3 "Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a question of several answers that begins with a number, the cursor on the row that goes on',
+    agent: 'claude',
+    screen: [
+      rule,
+      '  Ask  Colour ✔   Beds   Submit',
+      '',
+      '  2. Which beds need water?',
+      '    1. [✔] Sunny',
+      '    2. [ ] Type something else',
+      '  ❯    Next',
+      '',
+      '  ↑/↓ to navigate · enter to confirm · esc to cancel',
+    ],
+    keys: { '☑ Sunny': 'up up space', Add: 'up "Purple" up', '← Previous': 'up up left', 'Next →': 'enter', 'Cancel (Esc)': 'esc' },
   },
   // on a row with words of its own to change, digits are typed into them: what is not to be asked about again, a note to the answer
   {

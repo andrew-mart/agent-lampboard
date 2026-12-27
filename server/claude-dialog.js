@@ -87,8 +87,7 @@ function numberedDialog(screen) {
   const { end, keys } = endOf(lines);
   const top = end < 0 ? -1 : topOf(lines, end);
   if (top < 0) return undefined;
-  const body = lines.slice(top + 1, end);
-  const { said, answers, outOfView, under, isBesidePreviews } = rowsIn(body);
+  const { said, answers, first, outOfView, under, isBesidePreviews } = rowsIn(lines.slice(top + 1, end));
   if (answers.length === 0) return undefined;
   const isOneOfSeveral = said.some((line) => questionTabs.test(line));
   const above = rowsOver(answers);
@@ -100,10 +99,9 @@ function numberedDialog(screen) {
   const { options, ways } = answers.some((answer) => answer.checked !== undefined)
     ? tickedAnswers(rows, { line, isOneOfSeveral })
     : pickedAnswers(rows, { line, isOneOfSeveral, takesDigits });
-  const firstAnswer = top + 1 + body.findIndex((line) => optionLine.test(line));
   return {
     lines: said,
-    question: isOneOfSeveral ? said.at(-1) : lines.slice(beginningOf(lines, top), firstAnswer).join('\n'),
+    question: isOneOfSeveral ? said.at(-1) : lines.slice(beginningOf(lines, top), top + 1 + first).join('\n'),
     options,
     rows,
     ways: [...toRowsOutOfView(rows, list.length), ...ways, wayOut(keys)],
@@ -111,9 +109,9 @@ function numberedDialog(screen) {
 }
 
 /**
- * What stands between a dialog's edge and its end: what it says; its answers, and how many are out of view; the rows under them — the
- * one that goes on from a question of several, which has no number, and what a rule sets apart; and whether they are drawn beside
- * previews.
+ * What stands between a dialog's edge and its end: what it says; its answers, the line of the first, and how many are out of view; the rows
+ * under them — the one that goes on from a question of several, which has no number, and what a rule sets apart; and whether they are
+ * drawn beside previews.
  * @param {readonly string[]} body
  */
 function rowsIn(body) {
@@ -125,14 +123,15 @@ function rowsIn(body) {
   let end;
   /** Once there is a rule under the answers, what comes unnumbered after it ("Chat about this" beside previews) is no answer. */
   let isRuled = false;
-  const boxColumn = body.find(hasBox)?.indexOf('[') ?? -1;
+  const isAnswer = answersAmong(body);
+  const boxColumn = body.find((line) => isAnswer(line) && hasBox(line))?.indexOf('[') ?? -1;
   // answers drawn beside previews: the column the previews' frame starts in, which no description reaches
-  const frames = body.flatMap((line) => (optionLine.test(line) && previewFrame.test(line) ? [line.search(previewFrame)] : []));
+  const frames = body.flatMap((line) => (isAnswer(line) && previewFrame.test(line) ? [line.search(previewFrame)] : []));
   const previewColumn = Math.min(Number.POSITIVE_INFINITY, ...frames);
   const outOfView = body.map((line) => Number(optionsOutOfView.exec(line)?.[1] ?? 0)).find((count) => count > 0) ?? 0;
   for (const line of body.filter((line) => !optionsOutOfView.test(line))) {
     const text = line.trim();
-    const option = optionLine.exec(line);
+    const option = isAnswer(line) ? optionLine.exec(line) : null;
     const onward = rowGoingOn(line, boxColumn);
     const last = rows.at(-1);
     if (rule.test(line)) isRuled = last !== undefined;
@@ -145,7 +144,27 @@ function rowsIn(body) {
     // a line far in is the previews' column — their frame, the note on notes — not a description
     else if (!isRuled && indentOf(line) < previewColumn) rows[rows.length - 1] = { ...last, detail: last.detail === undefined ? text : `${last.detail} ${text}` };
   }
-  return { said, answers: rows.slice(0, end), outOfView, under: end === undefined ? [] : rows.slice(end), isBesidePreviews: frames.length > 0 };
+  return {
+    said,
+    answers: rows.slice(0, end),
+    first: body.findIndex(isAnswer),
+    outOfView,
+    under: end === undefined ? [] : rows.slice(end),
+    isBesidePreviews: frames.length > 0,
+  };
+}
+
+/**
+ * Which numbered lines are answers: those with their number in the column of the one under the cursor or, the cursor being on a row without
+ * a number, of one with a box. What is asked may begin with a number, too, but is set in less, and what is told of an answer further.
+ * @param {readonly string[]} body
+ * @returns {(line: string) => boolean}
+ */
+function answersAmong(body) {
+  const numbered = body.filter((line) => optionLine.test(line));
+  const known = numbered.findLast((line) => optionLine.exec(line)?.[1] !== undefined) ?? numbered.findLast(hasBox) ?? numbered.at(-1);
+  const columnOf = (/** @type {string} */ line) => line.search(/\d/);
+  return (line) => known !== undefined && optionLine.test(line) && columnOf(line) === columnOf(known);
 }
 
 /**
