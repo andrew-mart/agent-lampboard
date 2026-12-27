@@ -551,7 +551,7 @@ const questions = [
     ]),
     keys: { '☐ Small': '1', '☐ Large': '2', Add: 'down down "Purple" up', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
   },
-  // there digits and the arrows ← and → are typed into the words
+  // there digits, Space and the arrows ← and → are typed into the words
   {
     what: 'Claude Code: several answers, the cursor in one’s own words',
     agent: 'claude',
@@ -564,7 +564,7 @@ const questions = [
     keys: {
       '☐ Small': 'up up space',
       '☐ Large': 'up space',
-      '☑ Medium': 'space',
+      '☑ Medium': 'up 3',
       '← Previous': 'up up left',
       'Next →': 'down enter',
       'Cancel (Esc)': 'esc',
@@ -577,13 +577,13 @@ const questions = [
     screen: sizes('Ask  Colour ✔   Sizes   Submit', [
       '    1. [ ] Small',
       '    2. [ ] Large',
-      '    3. [ ] Type something else',
+      '    3. [✔] Medium',
       '  ❯    Next',
     ]),
     keys: {
       '☐ Small': 'up up up space',
       '☐ Large': 'up up space',
-      Add: 'up "Purple" up',
+      '☑ Medium': 'up up 3',
       '← Previous': 'up up up left',
       'Next →': 'enter',
       'Cancel (Esc)': 'esc',

@@ -180,8 +180,9 @@ function pickedAnswers(rows, { line, isOneOfSeveral, takesDigits }) {
 
 /**
  * The answers of a question that takes several, and the ways on from it. A digit ticks an answer, and ← and → go to the questions
- * beside it, only while the cursor is on an answer. The arrows go to an answer from anywhere else, and Space ticks it. One's own
- * words tick their line as they are typed; ↑ goes off it then, for the next digit not to be one of them.
+ * beside it, only while the cursor is on an answer. The arrows go to an answer from anywhere else, and Space ticks it — but not one's
+ * own words, which would take the Space: their digit does, from the answer over them. Words tick their line as they are typed; ↑ goes
+ * off it then, for the next digit not to be one of them.
  * @param {readonly ScreenOption[]} rows — the answers, and the row that goes on in its place among them, without a number
  * @param {{ line: number, isOneOfSeveral: boolean }} question — line: the place of that for one's own words
  * @returns {OptionsAndWays}
@@ -193,6 +194,7 @@ function tickedAnswers(rows, { line, isOneOfSeveral }) {
     if (at === line && emptyLine.test(row.label)) return onRow(rows, at, ['words', 'up']);
     const digit = digitOf(row);
     if (isOnAnswer && digit !== undefined) return [digit];
+    if (at === line) return digit === undefined ? [] : onRow(rows, line - 1, [digit]);
     return onRow(rows, at, [row.checked === undefined ? 'enter' : 'space']);
   };
   const given = rows.map((row, at) => ({ ...row, steps: stepsOf(row, at) }));
