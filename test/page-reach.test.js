@@ -90,6 +90,27 @@ test('The background work of a session is asked for anew once a request for it i
   assert.deepEqual([lost, page.texts('.tasks-chip')], [[], ['Look for the clock']]);
 });
 
+/** A page whose reader has what a command puts out in the background open under the feed. @param {import('node:test').TestContext} t */
+async function readingOutput(t) {
+  const page = await openPage(t, { sessions: [checkout], herdr });
+  const task = { id: 'toolu_2', kind: 'shell', title: 'Start the shop', detail: 'npm start', startedAt: '2026-11-10T11:59:00.000Z', state: 'running', taskId: 'b2', hasOutput: true };
+  page.viewer.answers('GET /api/tasks', [task]);
+  page.viewer.answers('GET /api/tasks/output', { text: '.', from: 0, size: 1 });
+  await page.open(checkout);
+  await page.press('Start the shop', { in: '.tasks-bar' });
+  return { page, openRow: () => page.press('Start the shop', { in: '.tasks-list' }) };
+}
+
+test('What a command puts out is read anew once a request for it is lost under way, and not taken for gone', async (t) => {
+  const { page, openRow } = await readingOutput(t);
+  page.viewer.hold('GET /api/tasks/output', { times: 1 });
+  await openRow();
+
+  await page.passes(20_000);
+
+  assert.deepEqual([page.texts('.task-output'), page.texts('.task-note')], [['.'], []]);
+});
+
 test('What was on its way as the page was put away is asked for anew at once as it is come back to', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons] });
   page.viewer.hold('GET /api/sessions', { times: 1 });
@@ -130,7 +151,23 @@ test('A page whose first request for the list is lost under way keeps up with th
 });
 
 /** What a page with a session open asks for again and again. */
-const askedAllTheWhile = [...askedAtOnce, 'GET /api/usage', 'GET /api/usage/agy', 'GET /api/usage/codex', 'GET /api/system', 'GET /api/branch'];
+const askedAllTheWhile = [...askedAtOnce, 'GET /api/usage', 'GET /api/usage/agy', 'GET /api/usage/codex', 'GET /api/system', 'GET /api/branch', 'GET /api/tasks'];
+
+test('Out of sight the page asks for nothing, nor for what a command puts out; as it is come back to it asks for all of it', async (t) => {
+  const { page, openRow } = await readingOutput(t);
+  await openRow();
+  const requests = [...askedAllTheWhile, 'GET /api/live', 'GET /api/tasks/output'];
+  const asked = () => requests.map((request) => page.viewer.asked(request).length);
+  await page.goesOutOfSight();
+  const before = asked();
+
+  await page.passes(5 * 60_000);
+  const meanwhile = asked();
+  await page.comesIntoSight();
+
+  assert.deepEqual(meanwhile, before);
+  assert.deepEqual(asked().map((times, at) => times > (before[at] ?? 0)), requests.map(() => true));
+});
 
 // A browser opens few connections to one viewer, and a request that never ends has one of them
 test('However long the viewer answers nothing, the page waits for one answer to each thing it asks all the while', async (t) => {

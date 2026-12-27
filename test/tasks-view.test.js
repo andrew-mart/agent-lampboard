@@ -133,13 +133,101 @@ test('tasksView_Should_AskAtOnceWhenTheSessionWrote_OnceMoreIfToldSoMeanwhile', 
   assert.deepEqual({ atStart, whileAsking, afterThatAnswer, beforeItsTime, atItsTime: asked }, { atStart: 1, whileAsking: 2, afterThatAnswer: 3, beforeItsTime: 3, atItsTime: 4 });
 });
 
-/** The row of a task, opened. @param {HTMLElement} shown @param {string} title */
-function openRow(shown, title) {
+test('The tasks are asked about every fifteen seconds while one runs, and every minute once none does', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let listed = [dev];
+  let asked = 0;
+  const askForTasks = async () => {
+    asked += 1;
+    return listed;
+  };
+  const view = createTasksView({ ...noOutput, askForTasks, openSubagent: () => undefined });
+  const flush = () => new Promise((done) => setImmediate(done));
+  const inAMinute = async () => {
+    const before = asked;
+    for (let quarters = 0; quarters < 4; quarters += 1) {
+      t.mock.timers.tick(15_000);
+      await flush();
+    }
+    return asked - before;
+  };
+  await flush();
+
+  const running = await inAMinute();
+  listed = [{ ...dev, state: 'completed' }];
+  view.poke();
+  await flush();
+  const ended = await inAMinute();
+  view.dispose();
+
+  assert.deepEqual([running, ended], [4, 1]);
+});
+
+test('The tasks told last stay when the viewer does not answer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  /** @type {unknown[]} */
+  const replies = [[dev]];
+  const view = createTasksView({ ...noOutput, askForTasks: async () => replies.shift(), openSubagent: () => undefined });
+  const flush = () => new Promise((done) => setImmediate(done));
+  await flush();
+
+  t.mock.timers.tick(15_000);
+  await flush();
+  view.dispose();
+
+  assert.deepEqual([view.element.hidden, view.element.querySelectorAll('.task-row').length], [false, 1]);
+});
+
+/** The row of a task, opened, or closed. @param {HTMLElement} shown @param {string} title @param {{ isOpen?: boolean }} [how] */
+function openRow(shown, title, { isOpen = true } = {}) {
   const row = [...shown.querySelectorAll('.task-row')].find((one) => one.querySelector('.task-title')?.textContent === title);
   assert.ok(row instanceof window.HTMLDetailsElement, `no task ${title}`);
-  row.open = true;
+  row.open = isOpen;
   row.dispatchEvent(new window.Event('toggle'));
 }
+
+test('What a command puts out is read on from where it was read to, while its row is open alone, and to its end once it has ended', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let written = 'a';
+  let reads = 0;
+  let listed = [dev];
+  const view = createTasksView({
+    askForTasks: async () => listed,
+    askForOutput: async (_task, from = 0) => {
+      reads += 1;
+      return { text: written.slice(from), from, size: written.length };
+    },
+    openSubagent: () => undefined,
+  });
+  const flush = () => new Promise((done) => setImmediate(done));
+  /** What shows of it after a few reads, and whether it is read still. @param {string} [more] */
+  const after = async (more = '') => {
+    written += more;
+    for (let times = 0; times < 3; times += 1) {
+      await flush();
+      t.mock.timers.tick(1500);
+    }
+    await flush();
+    const before = reads;
+    t.mock.timers.tick(1500);
+    await flush();
+    return [view.element.querySelector('.task-output')?.textContent, reads > before];
+  };
+  await flush();
+
+  openRow(view.element, dev.title);
+  const seen = [await after(), await after('b')];
+  openRow(view.element, dev.title, { isOpen: false });
+  seen.push(await after('c'));
+  openRow(view.element, dev.title);
+  seen.push(await after());
+  listed = [{ ...dev, state: 'completed' }];
+  view.poke();
+  seen.push(await after('d'));
+  view.dispose();
+
+  assert.deepEqual(seen, [['a', true], ['ab', true], ['ab', false], ['abc', true], ['abcd', false]]);
+});
 
 // A session rewound before a task was started has the task no longer: its row goes, and what was followed in it — a
 // subagent's transcript, a command's output, one being asked for just then too — with it; the others go on until the
@@ -186,16 +274,26 @@ test('What a task shows is followed until its row goes, or the view of the tasks
 });
 
 // agy runs commands in the background as well, and an output of its own may be gone, too
-test('Of a command whose output is gone it is told that it is, and no agent named for it', async () => {
+test('Of a command whose output is gone it is told that it is, and no agent named for it; it is asked for no more', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const [unread, unkept] = [{ ...dev, id: 'toolu_unread', title: 'Build' }, { ...dev, id: 'toolu_unkept', title: 'Lint', hasOutput: false }];
-  const view = createTasksView({ ...noOutput, askForTasks: async () => [unread, unkept], openSubagent: () => undefined });
-  await settle();
+  let asked = 0;
+  const askForOutput = async () => {
+    asked += 1;
+    return { missing: true };
+  };
+  const view = createTasksView({ askForTasks: async () => [unread, unkept], askForOutput, openSubagent: () => undefined });
+  const flush = () => new Promise((done) => setImmediate(done));
+  await flush();
   for (const { title } of [unread, unkept]) openRow(view.element, title);
-  await settle();
+  await flush();
+  t.mock.timers.tick(5000);
+  await flush();
   view.dispose();
 
   const told = 'The output is no longer kept: it is cleared after a while.';
   assert.deepEqual([...view.element.querySelectorAll('.task-note')].map((note) => note.textContent), [told, told]);
+  assert.equal(asked, 1);
 });
 
 // A row out of its place is taken out of the list and put back, and a browser shows what was scrolled in it from its

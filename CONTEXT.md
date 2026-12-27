@@ -158,7 +158,6 @@ The rest is in `public/view/`:
 - **A key that opened or closed something does nothing more while held down** (`public/view/overlays.js`): the Escape that closed a menu would stop the agent.
   An Enter that ends a composed word sends nothing (`isEnterMeant` in `public/view/dom.js`).
 - **The page asks for no news by a timer while it is out of sight** (`public/view/polling.js`). The viewer tells it over its stream what changed (`topics` in `server/http.js`), and it asks then.
-  Exception: `public/view/tasks-view.js` has a timer of its own.
 - **Polls, prompts and changes have a time limit** (`withinMs` in `public/view/ask-viewer.js`). A phone loses requests without an error, and what comes after one would wait for good.
 - **A text of an agent becomes markup only by `renderMarkdown`** (`public/view/markdown.js`), which sanitizes it. Otherwise a script in an answer runs in the page, which can type into terminals.
 - **No test uses the home folder, an agent or the herdr of whoever runs it** (`test-support/home-folder.js`, `test-support/own-agents.js`). Otherwise it works on their files and their account.
