@@ -22,6 +22,7 @@ import { readReply } from '../public/model/herdr-commands.js';
 import { isRecord } from '../public/model/narrow.js';
 import { palettes } from '../public/model/palettes.js';
 import { startServer } from '../server/app.js';
+import { tagOf } from '../server/http.js';
 import { createSessionIndex } from '../server/sessions.js';
 import { createTranscripts } from '../server/transcripts.js';
 import { readCodexUsage } from '../server/usage.js';
@@ -582,18 +583,14 @@ test('page_Should_GetALucideIconOnItsOwn_AndNothingElseUnderItsIcons', async (t)
 
 // A page file's tag follows what is in it, not when it was written: an update of the viewer writes every file anew,
 // and a page that kept the file is told it has not changed, by the tag it kept, as long as what is in it has not
-test('pageFile_Should_KeepItsTag_WhenWrittenAnewTheSame', async (t) => {
+test('A page file is tagged by what is in it alone, under every build', async (t) => {
   const { port } = await withServer(t);
-  const file = fileURLToPath(import.meta.resolve('lucide-static/icons/wallet.svg'));
-  const written = await stat(file);
-  t.after(() => utimes(file, written.atime, written.mtime));
+  const wallet = await readFile(fileURLToPath(import.meta.resolve('lucide-static/icons/wallet.svg')));
 
   const first = await rawGet(port, '/b/0123abcd/vendor/lucide/icons/wallet.svg', {});
-  await utimes(file, new Date('2026-11-01T10:00:00Z'), new Date('2026-11-01T10:00:00Z'));
-  const anew = await rawGet(port, '/b/4567cdef/vendor/lucide/icons/wallet.svg', {});
   const asked = await rawGet(port, '/b/4567cdef/vendor/lucide/icons/wallet.svg', { 'If-None-Match': String(first.headers.etag) });
 
-  assert.deepEqual({ same: anew.headers.etag === first.headers.etag, statuses: [first.status, anew.status, asked.status] }, { same: true, statuses: [200, 200, 304] });
+  assert.deepEqual({ tag: first.headers.etag, statuses: [first.status, asked.status] }, { tag: tagOf(wallet), statuses: [200, 304] });
 });
 
 // An answer to a question goes to the session's terminal as the page gives it: to which question, what was pressed there, one's

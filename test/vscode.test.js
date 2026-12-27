@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join, win32 } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
@@ -50,6 +50,16 @@ test('vsCode_Should_StartAgain_When_ItHasStopped', async (t) => {
 
   assert.ok(next !== undefined);
   assert.equal(await ask(next.port, next.token), 200);
+});
+
+// What an earlier run left is looked for first, which takes a while. A server started after that would be stopped by nobody
+test('VS Code asked for as the viewer closes is not started', async (t) => {
+  const vscode = await vsCodeOf(t);
+
+  const asked = vscode.target();
+  vscode.close();
+
+  assert.equal(await asked, undefined);
 });
 
 // The computer's own VS Code is opened by the same command — for a browser on the viewer's computer — at the folder, a
@@ -136,6 +146,7 @@ test('vscodeGuard_Should_TakeServerDown_When_ViewerIsGone', async (t) => {
 // VS Code's server outlives the CLI that started it — on Windows out of its process tree — so it is told by the token
 // file in its command line: stopping VS Code stops it, with what it started; nothing of another viewer is touched
 test('vsCode_Should_StopItsServerOutOfTree_ByTokenFile_LeavingOthersAlone', async (t) => {
+  if (process.platform !== 'win32' && spawnSync('ps').error !== undefined) return t.skip('no ps here to tell the processes by');
   const dir = tempDir('ccw-leftover-');
   const tokenFile = join(dir, 'vscode-token-7788');
   const lingering = (/** @type {string} */ file) => {

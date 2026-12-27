@@ -8,6 +8,7 @@ import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
+import { markOf } from '../public/model/notes.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { agyHome, agyTranscript } from '../test-support/agy-home.js';
 import { freePort } from '../test-support/free-port.js';
@@ -68,8 +69,9 @@ function pageOf(origin) {
   return {
     /** @param {string} address */
     ask: async (address) => (await fetch(origin + address)).json(),
-    /** @param {string} address @param {object} told */
-    tell: async (address, told) => (await fetch(origin + address, { method: 'POST', headers, body: JSON.stringify(told) })).json(),
+    /** @param {string} address @param {object} told @param {string} [changeId] - told under it, a change is made once */
+    tell: async (address, told, changeId) =>
+      (await fetch(origin + address, { method: 'POST', headers: { ...headers, ...(changeId && { 'X-Viewer-Change': changeId }) }, body: JSON.stringify(told) })).json(),
     /** The beginning of a session's feed, up to what is waited for in it. @param {string} session @param {RegExp} awaited */
     async feed(session, awaited) {
       const reader = (await fetch(`${origin}/api/stream?session=${session}`)).body?.getReader();
@@ -117,6 +119,34 @@ test('A prompt goes from the page into the pane of its session, whichever agent 
 
   assert.deepEqual(replies, tabs.map(({ pane }) => ({ ok: true, pane })));
   assert.deepEqual(tabs.map(({ runs }) => runs?.terminal.sent), [['Water it', 'enter'], ['Water it', 'alt+m'], ['Water it', 'enter']]);
+});
+
+// It is started anew with every update. The answers were lost on the way, and the page tells both again under their ids. The agent
+// would do all of it once more, and what the note said before would come back as a note of its own
+test('What a page tells again after the viewer was started anew is not done a second time', async (t) => {
+  const home = await newHome();
+  const herdr = simulatedHerdr();
+  const tab = herdr.open('w1', beans);
+  const cwd = join(home, 'garden');
+  await mkdir(cwd);
+  await keptByClaude(home, beans.id, tab.runs?.pid ?? 0);
+  await saidToClaude(home, beans, cwd);
+  const start = async () => pageOf(await startViewerIn(t, home, { herdr: { run: herdr.run, isQuick: true }, computer }));
+  const head = { at: '2026-11-09T09:00:00.000Z', shown: 'panel' };
+  /** @param {string} over @param {string} text */
+  const written = (over, text) => ({ session: beans.id, change: { action: 'edit', id: 'n1', text, over: markOf(over), apart: { ...head, id: `apart ${text}` } } });
+  const prompt = { session: beans.id, text: 'Commit all of it and push', id: 'p1' };
+  const before = await start();
+  await before.tell('/api/notes', { session: beans.id, change: { action: 'add', note: { ...head, id: 'n1', text: 'Buy' } } });
+  await before.tell('/api/send', prompt);
+  await before.tell('/api/notes', written('Buy', 'Buy a hose'), 'c1');
+  await before.tell('/api/notes', written('Buy a hose', 'Buy a long hose'), 'c2');
+
+  const after = await start();
+  const [sent, notes] = [await after.tell('/api/send', prompt), await after.tell('/api/notes', written('Buy', 'Buy a hose'), 'c1')];
+
+  assert.deepEqual([sent, tab.runs?.terminal.sent], [{ ok: true, pane: tab.pane }, ['Commit all of it and push', 'enter']]);
+  assert.deepEqual(notes.map((/** @type {{ text: string }} */ { text }) => text), ['Buy a long hose']);
 });
 
 // Nothing was said in them yet, so none has a transcript. Claude Code leaves its record behind when it is killed, or ends with
