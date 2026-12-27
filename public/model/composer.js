@@ -17,7 +17,9 @@ import { noPane, readRefusal, refusals } from './refusals.js';
  *   shows in its feed
  * @typedef {'claude' | 'codex' | 'agy'} Agent — whose session: Claude Code's, Codex's or Antigravity CLI's
  * @typedef {{ id: string, agent: Agent }} ComposedSession — the session the box writes to
- * @typedef {{ ok: true, pane: string } | Refused<'send'>} SendOutcome
+ * @typedef {{ ok: true, pane: string } | Refused<'send'>} SendOutcome — of what was typed into a terminal
+ * @typedef {SendOutcome | { ok: true, isBack: true }} PromptOutcome — of a prompt that a page sent under an id; isBack: it is in the
+ *   page's box again, and nothing is typed under that id any more
  * @typedef {{ ok: true, cleared: boolean } | Refused<'clearInput'>} ClearInputOutcome
  * @typedef {{ ok: true, pane: string, prompt: string | undefined } | Refused<'interrupt'>} StopOutcome — the /api/interrupt
  *   reply; prompt: one the agent had not started on, taken out of the terminal's box for the page's
@@ -403,10 +405,11 @@ export function parseLiveState(json) {
 /**
  * Reply of /api/send.
  * @param {unknown} json
- * @returns {SendOutcome | undefined}
+ * @returns {PromptOutcome | undefined}
  */
 export function parseOutcome(json) {
   if (!isRecord(json) || json.ok !== true) return readRefusal(json, refusals.send);
+  if (json.isBack === true) return { ok: true, isBack: true };
   const pane = text(json.pane);
   return pane === undefined ? undefined : { ok: true, pane };
 }

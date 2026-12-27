@@ -78,6 +78,14 @@ const questions = [
   ['GET /api/system/processes'],
   ['POST /api/diagnostics', { seconds: 15 }],
   ['POST /api/send', { ...nowhere, text: 'Go on' }],
+  // taken back, it is not typed though it is told once more
+  ['POST /api/send', { ...nowhere, text: 'Go on', id: 'p1', refusalStands: true }],
+  ['POST /api/send', { ...nowhere, text: 'Go on', id: 'p1' }],
+  // an id is of its session alone
+  ['POST /api/send', { session: '3f2c9a50-1111-4222-8333-944455556666', text: 'Go on', id: 'p1' }],
+  ['POST /api/send/back', { ...nowhere, id: 'p2' }],
+  ['POST /api/send', { ...nowhere, text: 'Go on', id: 'p2' }],
+  ['POST /api/send/back', nowhere],
   ['POST /api/interrupt', nowhere],
   ['POST /api/queue/back', nowhere],
   ['POST /api/btw', { ...nowhere, question: 'Which one?' }],
