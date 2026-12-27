@@ -18,7 +18,7 @@ eachInItsOwnBrowser();
 
 // ---------- A prompt goes to the terminal
 
-test('A prompt goes once, though Enter is pressed again while it is on its way, and nothing goes from an empty box', async (t) => {
+test('A prompt goes once, though Enter is pressed again as it is on its way, and nothing goes from an empty box', async (t) => {
   const page = openPage(t);
   await page.open(busy);
   await page.send();
@@ -27,14 +27,13 @@ test('A prompt goes once, though Enter is pressed again while it is on its way, 
 
   page.box.type('Run the tests');
   page.box.send();
-  page.box.type('Then commit');
   page.box.send();
   page.box.send({ now: true });
   await settled();
   const { body } = page.viewer.next('POST /api/send');
 
-  assert.deepEqual([fromEmpty, page.told()], [[], []]);
-  assert.deepEqual([body.text, page.shown().text], ['Run the tests', 'Then commit']);
+  assert.deepEqual([fromEmpty, page.told(), page.shown().waiting], [[], [], []]);
+  assert.equal(body.text, 'Run the tests');
 });
 
 test('A prompt goes behind those the agent works on, unless it is sent now; sent now from an empty box, its queue goes', async (t) => {
@@ -193,6 +192,35 @@ test('A prompt sent while others wait goes after them; past one that was refused
 
   assert.deepEqual(line, ['Run the tests', 'Then commit']);
   assert.deepEqual([past.body.text, page.told()], ['Then push', []]);
+});
+
+test('A prompt sent while another is on its way goes after it, and waits for the reader where that one did not go', async (t) => {
+  const seen = [];
+  for (const answer of [taken, refused]) {
+    const page = openPage(t);
+    await page.open();
+    await page.write('Run the tests');
+    const first = page.viewer.next('POST /api/send');
+
+    await page.write('Then commit');
+    /** All the looks at the terminal under way. */
+    const isLookedAt = async () => {
+      while (page.viewer.waiting().includes('GET /api/live')) await page.viewer.next('GET /api/live').answer(idle);
+      await settled();
+    };
+    await isLookedAt();
+    const meanwhile = [page.told(), page.shown().text];
+    await first.answer(answer);
+    await isLookedAt();
+    seen.push([meanwhile, page.told(), page.shown().text, page.shown().waiting.map(({ text, refused: why }) => [text, why])]);
+    page.leave();
+  }
+
+  const meanwhile = [[], ''];
+  assert.deepEqual(seen, [
+    [meanwhile, ['POST /api/send'], '', [['Then commit', undefined]]],
+    [meanwhile, [], 'Run the tests', [['Then commit', 'The prompt before it did not go.']]],
+  ]);
 });
 
 test('A prompt sent behind others that wait has them go at once', async (t) => {

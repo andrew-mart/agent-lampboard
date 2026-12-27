@@ -222,6 +222,8 @@ function createPromptBox(session, page) {
    * @type {Prompt | undefined}
    */
   let unanswered;
+  /** Those sent while the prompt on its way is, by their ids: in the line behind it. @type {string[]} */
+  let behind = [];
   /**
    * What came of a prompt: taken, it goes on into the feed; not answered, one of words alone waits in the line; else it is in
    * the box again, before what was typed since.
@@ -243,12 +245,16 @@ function createPromptBox(session, page) {
     } else {
       set({ sending: undefined, text: oneAfterAnother(text, held.text), images: [...images, ...held.images] });
       say(notSentMessage(prompt, sent.kind === 'refused' ? sent.why : noAnswer), 'error');
+      const [next] = behind;
+      // it was written to follow this one
+      if (next !== undefined && (text !== '' || hasPictures)) outbox.holdBack(next, 'The prompt before it did not go.');
     }
   };
   /** @param {Prompt} prompt @param {Partial<Held>} left — what is left in the box */
   const go = async (prompt, left) => {
     const { text, images } = prompt;
     const sentAt = Date.now();
+    behind = [];
     signal('sending');
     set({ ...left, sending: { text, images, upload: undefined }, notice: undefined });
     await deliver(prompt, (outcome) => settle(prompt, sentAt, outcome));
@@ -264,22 +270,25 @@ function createPromptBox(session, page) {
     const text = held.text.trim() === '' ? '' : held.text;
     const isNow = now && terminal.view.canInterrupt;
     const can = whatCan(held);
-    if (!can.send && !(isNow && can.sendQueue)) return;
     const question = sideQuestionOf(text);
+    if (can.sendAfter && question === undefined && !isNow && !throughFile) return void behind.push(lineUp(text, 'The prompt waits here and goes after the one on its way.'));
+    if (!can.send && !(isNow && can.sendQueue)) return;
     if (question !== undefined) return askAside(question);
     if (images.length > 0 && !terminal.isReachable) return say('Images go only while the viewer answers — the text and the images stay in the box.', 'error');
-    if (!terminal.isReachable) return lineUp(text, 'The viewer is out of reach: the prompt waits here and goes once the viewer is back.');
+    if (!terminal.isReachable) return void lineUp(text, 'The viewer is out of reach: the prompt waits here and goes once the viewer is back.');
     // the outbox keeps words alone, not the way they were to go
-    if (images.length === 0 && !isNow && !throughFile && outbox.isToGo()) return lineUp(text, 'The prompt waits here and goes after those sent before it.');
+    if (images.length === 0 && !isNow && !throughFile && outbox.isToGo()) return void lineUp(text, 'The prompt waits here and goes after those sent before it.');
     const id = unanswered !== undefined && isSamePrompt(unanswered, { text, images }) ? unanswered.id : newId();
     void go({ id, text, images, ...(isNow ? { now: true } : {}), ...(throughFile ? { throughFile: true } : {}) }, { text: '', images: [] });
   };
-  /** @param {string} words @param {string} why */
+  /** @param {string} words @param {string} why @returns {string} — the id they wait under */
   const lineUp = (words, why) => {
-    outbox.add(newId(), words);
+    const id = newId();
+    outbox.add(id, words);
     set({ text: '' });
     say(why, 'busy');
     if (held.terminal.isReachable) void look();
+    return id;
   };
 
   // ---------- The prompts set aside, and the side question
@@ -386,7 +395,7 @@ function createPromptBox(session, page) {
     else if (live !== undefined) cutTaken = undefined;
     // not while the agent asks something, or its terminal shows a thread that takes no prompt: it would go to that. Nor while
     // the session does not run, or herdr is away: it may be for a moment, and what was refused then would wait for the reader
-    if (live?.state === 'live' && terminal.view.enabled) void outbox.flush();
+    if (live?.state === 'live' && terminal.view.enabled && held.sending === undefined) void outbox.flush();
   };
 
   const commands = createTerminalCommands(session, { agent: () => agent, held: () => held, set, say, giveBack, look });

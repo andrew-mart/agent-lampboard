@@ -74,6 +74,7 @@ import { messagePlaceholder } from './composer.js';
  * @typedef {object} Can
  * @property {boolean} type
  * @property {boolean} send
+ * @property {boolean} sendAfter — words sent while a prompt is on its way: to go after it
  * @property {boolean} sendQueue — with nothing in the box: what waits in the agent's queue goes into its turn under way
  * @property {boolean} attach
  * @property {boolean} paste
@@ -146,12 +147,14 @@ export function whatCan(held) {
   const { isReachable, view } = held.terminal;
   // closed once the viewer tells that the session takes no prompt now — asking something, ended — not before it tells
   const isClosed = isReachable && !view.enabled;
-  const isFree = view.enabled && !isBusy(held) && !isAskedAside(held) && held.reading === undefined;
+  const isReady = view.enabled && !isAskedAside(held) && held.reading === undefined;
+  const isFree = isReady && !isBusy(held);
   const hasWords = held.text.trim() !== '';
   const isEmpty = !hasWords && held.images.length === 0;
   return {
     type: !isClosed,
     send: isFree && !isEmpty,
+    sendAfter: isReady && held.sending !== undefined && hasWords && held.images.length === 0,
     sendQueue: isFree,
     // out of the viewer's reach the box only sends, to wait
     attach: view.enabled && isReachable && !isBusy(held),

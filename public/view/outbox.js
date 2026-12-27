@@ -29,7 +29,8 @@ import { isRecord, text } from '../model/narrow.js';
  *   becomes of it
  * @property {() => Promise<void>} flush — those in the line sent, until one is refused, the agent asks something first or
  *   the viewer does not answer
- * @property {(id: string) => Promise<void>} sendAgain — a refused one sent again, those behind it after it
+ * @property {(id: string, why: string) => void} holdBack — one not to go by itself, as though it was refused
+ * @property {(id: string) => Promise<void>} sendAgain — a refused one, or one held back, sent again, those behind it after it
  * @property {(id: string, into: (words: string) => void) => Promise<boolean>} takeBack — one given back to the box, and
  *   whether it was: not one on its way, from another tab too, or gone meanwhile
  * @property {(id: string, words: string, send: () => Promise<Sent>, settle: (sent: Sent) => void) => Promise<void>} carry — a
@@ -79,6 +80,8 @@ export function createOutbox(sessionId, { storage, locks, send, onChange }) {
   };
   /** @param {string} id */
   const remove = (id) => write(read().filter((one) => one.id !== id));
+  /** @param {string} id @param {string} why */
+  const holdBack = (id, why) => write(read().map((one) => (one.id === id ? { ...one, refused: why } : one)));
 
   /** The ids of those sent on their own, kept here meanwhile. @type {Set<string>} */
   const carried = new Set();
@@ -104,9 +107,7 @@ export function createOutbox(sessionId, { storage, locks, send, onChange }) {
     });
     if (sent.kind === 'taken') remove(one.id);
     // else the viewer is out of reach still, or the agent asks something: they wait on
-    else if (sent.kind === 'refused' && !sent.isAsking) {
-      write(read().map((kept) => (kept.id === one.id ? { ...kept, refused: sent.why } : kept)));
-    }
+    else if (sent.kind === 'refused' && !sent.isAsking) holdBack(one.id, sent.why);
     return sent.kind === 'taken';
   };
   /** The next of the line, but for those tried; none behind one refused. @param {ReadonlySet<string>} tried */
@@ -143,6 +144,7 @@ export function createOutbox(sessionId, { storage, locks, send, onChange }) {
       write([...read(), { id, text: words, at: new Date().toISOString() }]);
     },
     flush,
+    holdBack,
     sendAgain(id) {
       write(read().map((one) => (one.id === id ? withoutRefusal(one) : one)));
       return flush();
