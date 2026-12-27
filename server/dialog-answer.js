@@ -3,7 +3,7 @@
 // to show, and an id for it; it answers by that id and the place of what was pressed. The keys are taken from what the
 // terminal asks as the answer comes, and only if that is the same still: the question may be answered in the terminal
 // meanwhile, or taken back by the agent, and another asked in its place. A key goes there only right after a look that shows
-// the question it answers.
+// the question it answers, and the cursor on what the key is for.
 import { createHash } from 'node:crypto';
 import { briefLooks, settleOn, showsEndOf } from './agent-terminal.js';
 import { isWhereMeant } from './dialog-steps.js';
