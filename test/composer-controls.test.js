@@ -121,13 +121,18 @@ for (const [agent, held, live, selector, asks] of buttons) {
   });
 }
 
-test('The session is gone back to in the tab it ran in by /resume typed into the conversation that runs there', (t) => {
-  const view = viewOf(t, { placeOf: () => ({ workspace: 'web', tab: 'tests', runningNow: { id: 's2', title: 'Coupons', agent: 'claude' } }) });
+test('The session is gone back to in the tab it ran in by /resume typed into the conversation that runs there now', (t) => {
+  /** @param {string} id */
+  const wentOnWith = (id) => ({ workspace: 'web', tab: 'tests', runningNow: { id, title: 'Coupons', agent: /** @type {const} */ ('claude') } });
+  let place = wentOnWith('s2');
+  const view = viewOf(t, { placeOf: () => place });
+  view.drawnAs({}, ended);
+  place = wentOnWith('s3');
   view.drawnAs({}, ended);
 
   view.press('.composer-resume-here');
 
-  assert.deepEqual(view.asked(), [['resumeIn', 's2']]);
+  assert.deepEqual(view.asked(), [['resumeIn', 's3']]);
 });
 
 test('An upload is given up by its cross; the pictures going stand in the box before those picked since, and none is taken out of it', (t) => {
@@ -552,4 +557,15 @@ test('A call of Codex can be begun while its session runs, and ends with it, not
 
   assert.deepEqual(seen, [[false, false, []], [true, true, ['s1']]]);
   assert.deepEqual([view.asked(), endedCalls, isLeft], [[['attach', [screen]]], ['s1'], true]);
+});
+
+test('What is said under the box goes from there once there is nothing to say', (t) => {
+  const view = viewOf(t);
+  const said = () => [view.find('.composer-status').textContent, view.find('.composer-status').dataset.tone];
+
+  view.drawnAs({ notice: { text: 'Not stopped', tone: 'error' } });
+  const during = said();
+  view.drawnAs({});
+
+  assert.deepEqual([during, said()], [['Not stopped', 'error'], ['', 'ok']]);
 });

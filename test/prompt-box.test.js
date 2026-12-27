@@ -74,6 +74,20 @@ test('The queue of the agent is sent once at a time, and as another prompt each 
   assert.deepEqual([page.shown().waiting, page.shown().notice?.tone], [[], 'error']);
 });
 
+test('Words and pictures in the box stay there as the queue of the agent is sent on', async (t) => {
+  const page = openPage(t);
+  await page.open(busy);
+  await page.box.attach([picture('shot.png')]);
+  page.box.type('Half a thought');
+  const inTheBox = () => [page.shown().text, page.shown().images.length, page.draft()];
+
+  page.box.sendQueue();
+  const meanwhile = inTheBox();
+  await page.viewer.next('POST /api/send').answer(taken);
+
+  assert.deepEqual([meanwhile, inTheBox()], [['Half a thought', 1, 'Half a thought'], ['Half a thought', 1, 'Half a thought']]);
+});
+
 test('The same words sent twice are two prompts', async (t) => {
   const page = openPage(t);
   await page.open();
@@ -227,16 +241,21 @@ test('One that waits and was refused is not in the feed; sent again it goes unde
 test('One that waits is taken back into the box after what it holds, and does not go', async (t) => {
   const page = openPage(t);
   await page.open(outOfReach);
+  await page.write('Look first');
   await page.write('Then commit');
   page.box.type('Run the tests');
-  const [waits] = page.shown().waiting;
-  assert.ok(waits);
+  const [first, second] = page.shown().waiting;
+  assert.ok(first && second);
 
-  page.box.takeWaiting(waits.id);
+  page.box.takeWaiting(second.id);
+  await settled();
+  const afterOne = [page.shown().text, wordsOf(page.shown().waiting)];
+  page.box.takeWaiting(first.id);
   await settled();
   await page.isLookedAt(idle);
 
-  assert.deepEqual([page.shown().text, page.shown().waiting, page.told()], ['Run the tests\n\nThen commit', [], []]);
+  assert.deepEqual(afterOne, ['Run the tests\n\nThen commit', ['Look first']]);
+  assert.deepEqual([page.shown().text, page.shown().waiting, page.told()], ['Run the tests\n\nThen commit\n\nLook first', [], []]);
 });
 
 test('A prompt on its way from another tab is not taken back here, and the box says so: refused there, it is in the box there alone', async (t) => {
@@ -486,7 +505,7 @@ test('A picture that cannot be read is told by its name, and what is no picture 
   const page = openPage(t);
   await page.open();
 
-  await page.box.attach([first, new File(['words'], 'notes.txt', { type: 'text/plain' }), broken, last]);
+  await page.box.attach([first, broken, last, new File(['words'], 'notes.txt', { type: 'text/plain' })]);
 
   assert.deepEqual([page.shown().images.map(({ blob }) => blob), page.shown().reading], [[first, last], undefined]);
   assert.match(page.shown().notice?.text ?? '', /broken\.png/);
@@ -508,6 +527,25 @@ test('A prompt given back is not sent before its pictures have come; one that do
 
   assert.deepEqual(meanwhile, ['Look at this', false]);
   assert.deepEqual([page.shown().images.length, page.shown().can.send, page.shown().notice?.tone], [1, true, 'error']);
+});
+
+test('What is in the box stays there as the agent is stopped and gives a prompt back, as one set aside comes in, as the side answers are shown again', async (t) => {
+  const page = openPage(t);
+  const answered = [{ question: 'Which clock?', answer: 'A real one.' }];
+  window.localStorage.setItem(`viewer.btw-answered.${page.session}`, JSON.stringify(answered));
+  await page.open(busy);
+  await page.box.attach([picture('shot.png')]);
+
+  page.box.type('Keep it short');
+  page.box.stop();
+  await page.viewer.next('POST /api/interrupt').answer({ ok: true, pane: 'w1:p1', prompt: 'Run the tests' });
+  const givenBack = [page.shown().text, page.shown().images.length];
+  page.box.takeLater({ id: 'p1', text: 'Then commit', at: '2026-11-10T12:00:00.000Z' });
+  const takenOut = [page.shown().text, page.shown().images.length];
+  await page.write('/btw');
+
+  assert.deepEqual([givenBack, takenOut], [['Run the tests\n\nKeep it short', 1], ['Run the tests\n\nKeep it short\n\nThen commit', 1]]);
+  assert.deepEqual([page.shown().sideQuestion?.answer, page.shown().images.length], ['A real one.', 1]);
 });
 
 test('A prompt that came cut short comes back whole once each time, sent the same again too', async (t) => {

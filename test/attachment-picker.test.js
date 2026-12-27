@@ -48,6 +48,9 @@ test('Files picked are attached, and the same can be picked again; the thumbnail
   assert.ok(first && second);
   let isPickerOpen = false;
   picker.input.addEventListener('click', () => (isPickerOpen = true));
+  // a browser says nothing of a file picked a second time while the field has it still
+  let isEmptied = false;
+  Object.defineProperty(picker.input, 'value', { set: (value) => (isEmptied = value === ''), configurable: true });
 
   picker.button.click();
   Object.defineProperty(picker.input, 'files', { value: [first.blob], configurable: true });
@@ -61,7 +64,7 @@ test('Files picked are attached, and the same can be picked again; the thumbnail
   const oneGone = [...letGo];
   picker.show([], { isLocked: false });
 
-  assert.deepEqual([isPickerOpen, added], [true, [[first.blob]]]);
+  assert.deepEqual([isPickerOpen, added, isEmptied], [true, [[first.blob]], true]);
   assert.deepEqual([before, marked, going], [[false, false], [true, false], [false, true, 2]]);
   assert.deepEqual([oneGone, letGo, picker.list.hidden], [['blob:shop/1'], ['blob:shop/1', 'blob:shop/2'], true]);
 });

@@ -180,6 +180,20 @@ test('A prompt whose page is opened anew before it was answered goes again, and 
   assert.deepEqual([page.box().text, waiting(page)], ['', []]);
 });
 
+test('A prompt taken after its session was left stands in the feed as the session is come back to', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  page.viewer.hold('POST /api/send');
+  await page.type('Run the tests');
+  await page.key('Enter');
+
+  await page.open(icons);
+  await page.viewer.release('POST /api/send');
+  const elsewhere = page.feed().includes('Run the tests');
+  await page.open(checkout);
+
+  assert.deepEqual([elsewhere, page.feed().includes('Run the tests')], [false, true]);
+});
+
 test('A side question refused comes back to the box beside the words typed meanwhile', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   page.viewer.answers('POST /api/btw', { ok: false, error: 'box-not-empty' });
