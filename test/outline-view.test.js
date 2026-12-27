@@ -79,6 +79,9 @@ function outlineBeside({ prompts = [], before = [], flagged = [] } = {}) {
     told,
     flagsAre,
     texts,
+    /** How wide the page has it. */
+    width: () => layout.style.getPropertyValue('--outline-width'),
+    handle: element.querySelector('[role="separator"]'),
     /** The label of what is marked as being read. */
     marked: () => texts('.prompt.current .outline-label'),
     /** @param {string} label */
@@ -128,15 +131,25 @@ test('A message flagged that is not in the session any more is gone to nowhere',
 
 test('The messages flagged are listed from the start, and as they change until the outline is let go of', () => {
   const { outline, texts, flagsAre } = outlineBeside({ flagged: [prompt('p1')] });
-  const listed = [texts('.bookmark .outline-label')];
+  /** How many there are, and which. */
+  const listed = () => [texts('.outline-count')[0], ...texts('.bookmark .outline-label')];
+  const seen = [listed()];
 
   flagsAre([prompt('p1'), prompt('p2')]);
-  listed.push(texts('.bookmark .outline-label'));
+  seen.push(listed());
   outline.dispose();
   flagsAre([]);
-  listed.push(texts('.bookmark .outline-label'));
+  seen.push(listed());
 
-  assert.deepEqual(listed, [['Prompt p1'], ['Prompt p1', 'Prompt p2'], ['Prompt p1', 'Prompt p2']]);
+  assert.deepEqual(seen, [['1', 'Prompt p1'], ['2', 'Prompt p1', 'Prompt p2'], ['2', 'Prompt p1', 'Prompt p2']]);
+});
+
+test('A flag taken off by its cross leaves the feed where it is', () => {
+  const { told, texts, row } = outlineBeside({ prompts: ['p1'], flagged: [prompt('p1')] });
+
+  row('Prompt p1')?.querySelector('button')?.click();
+
+  assert.deepEqual([texts('.bookmark'), texts('.outline-count')[0], told], [[], '', []]);
 });
 
 test('The prompt being read is not looked for while the feed loads, but as soon as it has, and with each prompt from then on', () => {
@@ -171,13 +184,35 @@ test('The prompt whose beginning is near the top of the feed is the one being re
   assert.deepEqual(read, [['Prompt p1'], ['Prompt p2']]);
 });
 
-test('An outline let go of looks for nothing in the feed, which goes on', () => {
+test('The prompt being read is marked anew once the session has started over', () => {
   const { outline, marked, scroll } = outlineBeside({ prompts: ['p1'] });
   outline.onPrompt(prompt('p1'));
-  outline.onStatus('idle');
-
-  outline.dispose();
   scroll(0);
 
-  assert.deepEqual(marked(), []);
+  outline.onReset();
+  outline.onPrompt(prompt('p1'));
+  scroll(10);
+
+  assert.deepEqual(marked(), ['Prompt p1']);
+});
+
+test('An outline let go of looks for nothing in the feed, which goes on', () => {
+  const [looking, still] = [outlineBeside({ prompts: ['p1'] }), outlineBeside({ prompts: ['p1'] })];
+  for (const { outline } of [looking, still]) outline.onPrompt(prompt('p1'));
+  // about to look for the prompt being read, with the next frame
+  looking.outline.onStatus('idle');
+
+  for (const { outline } of [looking, still]) outline.dispose();
+  nextFrame();
+  still.scroll(0);
+
+  assert.deepEqual([looking.marked(), still.marked()], [[], []]);
+});
+
+test('The outline is as wide as its user made it by the handle beside it, the page opened anew too', () => {
+  const { handle, width } = outlineBeside();
+
+  handle?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowLeft' }));
+
+  assert.deepEqual([width(), outlineBeside().width()], ['180px', '180px']);
 });
