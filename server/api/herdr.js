@@ -2,9 +2,10 @@
 // herdr as the page shows it: its workspaces and tabs with the agents in them, how those stand, where sessions ran; the
 // commands of the page's to herdr; and a pane's terminal, its screen and its keys.
 import { commandsAddress, readCommand } from '../../public/model/herdr-commands.js';
+import { isPaneId } from '../../public/model/ids.js';
 import { endingOf } from '../../public/model/open-tabs.js';
+import { createAttempts } from '../attempts.js';
 import { eventStream, fieldsOf, refuse, sendJson, sendRevalidated } from '../http.js';
-import { isPaneId } from '../ids.js';
 import { subagentsWorkOn, withSubagentsAtWork } from '../subagent-turns.js';
 
 /**
@@ -25,6 +26,8 @@ import { subagentsWorkOn, withSubagentsAtWork } from '../subagent-turns.js';
  * @returns {import('../http.js').Addresses}
  */
 export function herdrAddresses({ herdrView, sessions, transcripts, terminals, tabMemory }) {
+  const attempt = createAttempts();
+
   return {
     get: {
       // The page asks about these every few seconds: an unchanged reply goes without its body.
@@ -40,6 +43,11 @@ export function herdrAddresses({ herdrView, sessions, transcripts, terminals, ta
       },
       '/api/pane/stream': streamPane,
     },
+    topics: {
+      herdr: (read) => shownLayout(async () => (await read()).sessions),
+      workspaces: async (read) => herdrView.workspacesOf((await read()).sessions),
+      history: herdrView.history,
+    },
     post: {
       '/api/pane/input': typeIntoPane,
       [`${commandsAddress}*`]: carryOut,
@@ -49,30 +57,42 @@ export function herdrAddresses({ herdrView, sessions, transcripts, terminals, ta
   /**
    * herdr's layout as the page shows it: an agent at rest whose subagents work on — it ended a turn told one's report,
    * waiting for the others — shown at work, its lamp not lit green, no chime (subagent-turns.js).
+   * @param {Parameters<typeof herdrView.layout>[0]} [readSessions]
    * @returns {Promise<HerdrLayout>}
    */
-  async function shownLayout() {
-    const layout = await herdrView.layout();
-    const resting = tabsOf(layout).flatMap((tab) => tab.panes).filter(({ status }) => status === 'done' || status === 'idle');
+  async function shownLayout(readSessions) {
+    const layout = await herdrView.layout(readSessions);
+    const resting = panesOf(layout).filter(({ status }) => status === 'done' || status === 'idle');
     const now = Date.now();
     /** @type {Set<string>} */
     const working = new Set();
-    await Promise.all(sessionsIn(resting).map(async (session) => {
+    await eachSessionIn(resting, 'whether its subagents work on', async (session) => {
       if (await subagentsWorkOn(transcripts, session, now)) working.add(session);
-    }));
+    });
     return working.size === 0 ? layout : withSubagentsAtWork(layout, working);
   }
 
   /** How the last answer of each session open in a herdr tab ends: a session with none, or answered since, left out. */
   async function tabEndings() {
-    const open = sessionsIn(tabsOf(await herdrView.layout()).flatMap((tab) => tab.panes));
     /** @type {Record<string, import('../../public/model/open-tabs.js').Ending>} */
     const endings = {};
-    await Promise.all(open.map(async (session) => {
+    await eachSessionIn(panesOf(await herdrView.layout()), 'how its last answer ends', async (session) => {
       const answer = await transcripts.of(session).lastAnswer();
       if (answer !== undefined) endings[session] = endingOf(answer);
-    }));
+    });
     return endings;
+  }
+
+  /**
+   * Looks into the transcript of each session open in these panes. One that cannot be read — another user's, or held by another
+   * program — is passed over: its error would be the answer about all the others.
+   * @param {readonly import('../../public/model/herdr.js').HerdrPane[]} panes
+   * @param {string} sought What is looked for there, as the log tells of it.
+   * @param {(session: string) => Promise<void>} look
+   */
+  async function eachSessionIn(panes, sought, look) {
+    const open = new Set(panes.map((pane) => pane.session).filter((session) => session !== undefined));
+    await Promise.all([...open].map((session) => attempt(`The transcript of session ${session} does not tell ${sought}: it cannot be read`, () => look(session), undefined)));
   }
 
   /** A command of the page's to herdr (public/model/herdr-commands.js). @param {Told} told — rest: its name; body: what goes with it */
@@ -109,10 +129,7 @@ function tabsOf(layout) {
   return layout.workspaces.flatMap((workspace) => workspace.tabs);
 }
 
-/**
- * Lists the sessions that are open in these panes, each once.
- * @param {readonly import('../../public/model/herdr.js').HerdrPane[]} panes
- */
-function sessionsIn(panes) {
-  return [...new Set(panes.map((pane) => pane.session).filter((session) => session !== undefined))];
+/** @param {HerdrLayout} layout */
+function panesOf(layout) {
+  return tabsOf(layout).flatMap((tab) => tab.panes);
 }

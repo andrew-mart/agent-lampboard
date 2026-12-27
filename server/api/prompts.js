@@ -10,7 +10,6 @@ import { fieldsOf, readBody, refuse, sendJson, sendPicture } from '../http.js';
 import { needsPromptFileForImages, readPromptLine } from '../prompt-files.js';
 import { createCutWatch } from '../prompt-cuts.js';
 import { menuMessages, rewindTarget } from '../rewind.js';
-import { createToldOnce } from '../told-once.js';
 import { maxChunkBytes, maxImageBytes, maxUploads, parseImages, parseImageType, parseUploadChunk, parseUploadNames } from '../uploads.js';
 
 /**
@@ -22,7 +21,7 @@ import { maxChunkBytes, maxImageBytes, maxUploads, parseImages, parseImageType, 
  * @property {import('../composer.js').Composer} composer
  * @property {import('../transcripts.js').Transcripts} transcripts
  * @property {Pick<import('../sessions.js').SessionIndex, 'info'>} sessions
- * @property {Pick<import('../viewer-state.js').ViewerState, 'uploads' | 'promptFiles' | 'phrases'>} state
+ * @property {Pick<import('../viewer-state.js').ViewerState, 'uploads' | 'promptFiles' | 'phrases' | 'promptsSent'>} state
  *
  * A prompt as a page sent it.
  * @typedef {object} Prompt
@@ -53,9 +52,7 @@ const rewindActions = ['both', 'conversation', 'code', 'summarize-from', 'summar
  * @returns {import('../http.js').Addresses}
  */
 export function promptAddresses({ composer, transcripts, sessions, state }) {
-  const { uploads, promptFiles, phrases } = state;
-  /** The prompts sent under an id. @type {import('../told-once.js').ToldOnce<SendOutcome>} */
-  const sentPrompts = createToldOnce();
+  const { uploads, promptFiles, phrases, promptsSent } = state;
   // a prompt the agent wrote down with a piece gone: the agent is stopped, the prompt held whole for a page (prompt-cuts.js)
   const cuts = createCutWatch({
     /** @param {string} session @param {import('../transcripts.js').Mark} mark */
@@ -146,7 +143,7 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
       });
     // one sent again under the id it went by — its reply lost while the page was out of reach — is typed once
     const id = text(fields.id);
-    return sendJson(response, id === undefined ? await send() : await sentPrompts.once(session, id, send));
+    return sendJson(response, id === undefined ? await send() : await promptsSent.once(session, id, send));
   }
 
   /**

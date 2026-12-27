@@ -34,7 +34,7 @@ export const tags = /** @type {const} */ ([
   'sub',
   'sup',
 ]);
-export const blocks = /** @type {const} */ (['compare', 'flow', 'steps', 'risk', 'decision', 'question', 'checklist']);
+const blocks = /** @type {const} */ (['compare', 'flow', 'steps', 'risk', 'decision', 'question', 'checklist']);
 export const maxDepth = 12;
 export const maxParts = 256;
 

@@ -8,6 +8,7 @@ import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
+import { markOf } from '../public/model/notes.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { agyHome, agyTranscript } from '../test-support/agy-home.js';
 import { freePort } from '../test-support/free-port.js';
@@ -68,8 +69,9 @@ function pageOf(origin) {
   return {
     /** @param {string} address */
     ask: async (address) => (await fetch(origin + address)).json(),
-    /** @param {string} address @param {object} told */
-    tell: async (address, told) => (await fetch(origin + address, { method: 'POST', headers, body: JSON.stringify(told) })).json(),
+    /** @param {string} address @param {object} told @param {string} [changeId] - told under it, a change is made once */
+    tell: async (address, told, changeId) =>
+      (await fetch(origin + address, { method: 'POST', headers: { ...headers, ...(changeId && { 'X-Viewer-Change': changeId }) }, body: JSON.stringify(told) })).json(),
     /** The beginning of a session's feed, up to what is waited for in it. @param {string} session @param {RegExp} awaited */
     async feed(session, awaited) {
       const reader = (await fetch(`${origin}/api/stream?session=${session}`)).body?.getReader();
@@ -119,6 +121,34 @@ test('A prompt goes from the page into the pane of its session, whichever agent 
   assert.deepEqual(tabs.map(({ runs }) => runs?.terminal.sent), [['Water it', 'enter'], ['Water it', 'alt+m'], ['Water it', 'enter']]);
 });
 
+// It is started anew with every update. The answers were lost on the way, and the page tells both again under their ids. The agent
+// would do all of it once more, and what the note said before would come back as a note of its own
+test('What a page tells again after the viewer was started anew is not done a second time', async (t) => {
+  const home = await newHome();
+  const herdr = simulatedHerdr();
+  const tab = herdr.open('w1', beans);
+  const cwd = join(home, 'garden');
+  await mkdir(cwd);
+  await keptByClaude(home, beans.id, tab.runs?.pid ?? 0);
+  await saidToClaude(home, beans, cwd);
+  const start = async () => pageOf(await startViewerIn(t, home, { herdr: { run: herdr.run, isQuick: true }, computer }));
+  const head = { at: '2026-11-09T09:00:00.000Z', shown: 'panel' };
+  /** @param {string} over @param {string} text */
+  const written = (over, text) => ({ session: beans.id, change: { action: 'edit', id: 'n1', text, over: markOf(over), apart: { ...head, id: `apart ${text}` } } });
+  const prompt = { session: beans.id, text: 'Commit all of it and push', id: 'p1' };
+  const before = await start();
+  await before.tell('/api/notes', { session: beans.id, change: { action: 'add', note: { ...head, id: 'n1', text: 'Buy' } } });
+  await before.tell('/api/send', prompt);
+  await before.tell('/api/notes', written('Buy', 'Buy a hose'), 'c1');
+  await before.tell('/api/notes', written('Buy a hose', 'Buy a long hose'), 'c2');
+
+  const after = await start();
+  const [sent, notes] = [await after.tell('/api/send', prompt), await after.tell('/api/notes', written('Buy', 'Buy a hose'), 'c1')];
+
+  assert.deepEqual([sent, tab.runs?.terminal.sent], [{ ok: true, pane: tab.pane }, ['Commit all of it and push', 'enter']]);
+  assert.deepEqual(notes.map((/** @type {{ text: string }} */ { text }) => text), ['Buy a long hose']);
+});
+
 // Nothing was said in them yet, so none has a transcript. Claude Code leaves its record behind when it is killed, or ends with
 // the computer
 test('A session just started is ready for its first prompt, as its agent tells that it is open', async (t) => {
@@ -140,6 +170,34 @@ test('A session just started is ready for its first prompt, as its agent tells t
   assert.deepEqual(listed.toSorted(), [['agy', agyRun, garden], ['claude', beans.id, garden]]);
   assert.deepEqual(feeds.map((text) => /event: (ready|missing)/.exec(text)?.[1]), ['ready', 'ready', 'ready', 'missing', 'missing']);
   assert.match(feeds[1] ?? '', /"model":"Gemini 4","effort":"high"/);
+});
+
+// The viewer asks every agent which sessions it has open, whose a session is and what model it is at. What keeps one of them from
+// telling is no trouble of the others: here the system fails to answer about a process of agy's. The log tells of it once
+test('The sessions of the other agents are listed and shown though one cannot tell what it has open', async (t) => {
+  const home = await newHome();
+  const herdr = simulatedHerdr();
+  herdr.open('w1', peas);
+  await saidToClaude(home, beans);
+  await keptByCodex(home, peas);
+  await putLines(home, 'codex/models_cache.json', { models: [{ slug: 'gpt-6-luna', display_name: 'GPT-6-Luna' }] });
+  await keptByAgy(home, 102);
+  const isAlive = (/** @type {number} */ pid) => {
+    if (pid === 102) throw new Error('the system does not answer');
+    return true;
+  };
+  const logged = t.mock.method(console, 'error', () => undefined);
+  const { ask, feed } = pageOf(await startViewerIn(t, home, { herdr: { run: herdr.run, isQuick: true }, computer: { ...computer, isAlive } }));
+
+  const told = [];
+  for (const address of ['/api/sessions', `/api/tasks?session=${beans.id}`, `/api/tasks?session=${peas.id}`, '/api/sessions']) told.push(await ask(address).catch(() => 'no answer'));
+  const [listed, ...rest] = told;
+
+  assert.deepEqual(listed.map?.((/** @type {{ id: string }} */ { id }) => id).toSorted(), [peas.id, beans.id].toSorted());
+  assert.deepEqual(rest, [[], [], listed]);
+  assert.match(await feed(peas.id, /event: ready/), /"model":"gpt-6-luna"/);
+  const troubles = logged.mock.calls.map(({ arguments: [said] }) => String(said));
+  assert.deepEqual(troubles, [...new Set(troubles)]);
 });
 
 // Codex tells of a thread just started by its lock alone: it is not among the sessions listed yet

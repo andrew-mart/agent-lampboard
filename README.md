@@ -317,7 +317,7 @@ Expand only the settings you need. See [Development](#development) for checks an
 | `--no-open` | Skip opening the browser |
 | `--no-herdr` | Disable live workspaces and terminal input |
 | `--palette <name>` | Set the accent and icon to `clay` (default), `sea`, `moss` or `plum` |
-| `--install-shortcut` | Create a Windows desktop shortcut. Add `--start-menu` for the Start menu instead |
+| `--install-shortcut` | Create a Windows desktop shortcut that starts the viewer in the background with the other options you give. Add `--start-menu` for the Start menu instead |
 | `--help`, `-h` / `--version`, `-v` | Print help / version |
 
 | Agents and editors | Effect |

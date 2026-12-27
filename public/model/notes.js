@@ -3,6 +3,7 @@
 // Codex's — shows the same ones, the latest written first.
 import { hash53 } from './hash.js';
 import { isRecord, text } from './narrow.js';
+import { newId } from './new-id.js';
 
 /**
  * @typedef {'inline' | 'panel'} NoteShown — in full in the outline, or listed there by its name, opening in the side panel
@@ -127,6 +128,48 @@ export function joinNoteChanges(earlier, later) {
   if (earlier.action === 'name' && later.action === 'name' && earlier.id === later.id) return later;
   if (!('over' in earlier && 'over' in later) || earlier.id !== later.id || later.over !== markOf(earlier.text)) return undefined;
   return { ...later, over: earlier.over };
+}
+
+/**
+ * The changes to make of a list for it to have what was changed on another one, which had the same notes: a desk was at two
+ * places for a moment, or a note goes to a desk that it was moved to before. Nobody's words are lost where both were changed.
+ * Those of the two that cannot be brought together are a note each, as two devices' are, and a note written on here stays
+ * though it was removed there.
+ * @param {readonly Note[]} list
+ * @param {{ before: readonly Note[], now: readonly Note[] }} other — its notes as both lists had them, and as they are
+ * @returns {readonly NoteChange[]}
+ */
+export function changesFrom(list, { before, now }) {
+  /** @param {readonly Note[]} notes @param {string} id */
+  const noteIn = (notes, id) => notes.find((note) => note.id === id);
+  /** @type {NoteChange[]} */
+  const changes = [];
+  for (const { id, text: words } of before) {
+    if (noteIn(now, id) === undefined && noteIn(list, id)?.text === words) changes.push({ action: 'remove', id });
+  }
+  // the last one first: a note that is added goes before all others
+  for (const note of [...now].reverse()) {
+    const { id, shown, name = '' } = note;
+    const was = noteIn(before, id);
+    if (was === undefined) {
+      changes.push(noteIn(list, id) === undefined ? { action: 'add', note } : writtenElsewhere(note, note.text));
+      continue;
+    }
+    if (note.text !== was.text) changes.push(writtenElsewhere(note, was.text));
+    if (note.name !== was.name) changes.push({ action: 'name', id, name });
+    if (shown !== was.shown) changes.push({ action: 'show', id, shown });
+  }
+  return changes;
+}
+
+/**
+ * Words that a note was given somewhere else.
+ * @param {Note} note — with them
+ * @param {string} over — what it said before
+ * @returns {NoteWritten}
+ */
+function writtenElsewhere({ text: words, writtenIn: _nowhere, ...head }, over) {
+  return { action: 'edit', id: head.id, text: words, over: markOf(over), apart: { ...head, id: newId() } };
 }
 
 /**

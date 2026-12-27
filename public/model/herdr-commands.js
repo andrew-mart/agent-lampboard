@@ -5,6 +5,7 @@
 // view of herdr carries it out (server/herdr-view.js). A new command is a line here, and there what does it.
 import { compactAtOf } from './agy-compact.js';
 import { iconValue, parseIcon } from './icon-choice.js';
+import { isPaneId, isSessionId, isTabId, isWorkspaceId } from './ids.js';
 import { isRecord, text as textOf } from './narrow.js';
 
 /** Where the viewer is asked for a command: this, and its name. */
@@ -46,8 +47,8 @@ const unread = Symbol('unread');
 const text = (told) => textOf(told) ?? unread;
 /** @type {Reader<boolean>} */
 const flag = (told) => (typeof told === 'boolean' ? told : unread);
-/** @param {RegExp} pattern @returns {Reader<string>} */
-const like = (pattern) => (told) => (typeof told === 'string' && pattern.test(told) ? told : unread);
+/** @param {(told: unknown) => told is string} isOne @returns {Reader<string>} */
+const idBy = (isOne) => (told) => (isOne(told) ? told : unread);
 /** @template {string} One @param {readonly One[]} ones @returns {Reader<One>} */
 const oneOf = (ones) => (told) => ones.find((one) => one === told) ?? unread;
 /** One that may be none: null tells so. @template Part @param {Reader<Part>} read @returns {Reader<Part | null>} */
@@ -55,11 +56,10 @@ const orNull = (read) => (told) => (told === null ? null : read(told));
 /** One that may be left out. @template Part @param {Reader<Part>} read @returns {Reader<Part | undefined>} */
 const optional = (read) => (told) => (told === undefined ? undefined : read(told));
 
-/** An id of herdr's: a tab's, a pane's, a workspace's — w2:t1, w3D:pK, w2. */
-const herdrId = like(/^[\w:-]{1,40}$/);
-/** The id of a workspace, and no tab's: w2, w3D. */
-const workspaceId = like(/^[\w-]{1,40}$/);
-const sessionId = like(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+const tabId = idBy(isTabId);
+const paneId = idBy(isPaneId);
+const workspaceId = idBy(isWorkspaceId);
+const sessionId = idBy(isSessionId);
 /** A group's name heads its workspaces in the sidebar: it is so long at most. @type {Reader<string>} */
 const groupName = (told) => (typeof told === 'string' && told.length <= 60 ? told : unread);
 /** A place between the others as they stand: 0 before the first. @type {Reader<number>} */
@@ -103,39 +103,39 @@ const command = (readers, reply) => ({
 
 const commands = {
   // label: the whole name, its icon — an emoji — and its session's id ahead where it has them
-  renameTab: command({ tab: herdrId, label: text }, done),
-  closeTab: command({ tab: herdrId }, done),
+  renameTab: command({ tab: tabId, label: text }, done),
+  closeTab: command({ tab: tabId }, done),
   // herdr itself goes to the tab, its workspace with it
-  focusTab: command({ tab: herdrId }, done),
+  focusTab: command({ tab: tabId }, done),
   // among the tabs of its workspace
-  moveTab: command({ tab: herdrId, place }, done),
-  moveTabToWorkspace: command({ tab: herdrId, workspace: workspaceId }, tabMoved),
-  setTabLamps: command({ tab: herdrId, lamps: oneOf(/** @type {const} */ (['on', 'off'])) }, done),
+  moveTab: command({ tab: tabId, place }, done),
+  moveTabToWorkspace: command({ tab: tabId, workspace: workspaceId }, tabMoved),
+  setTabLamps: command({ tab: tabId, lamps: oneOf(/** @type {const} */ (['on', 'off'])) }, done),
   // beside a tab, in its folder unless another is told; with no label herdr numbers it
-  createTab: command({ tab: herdrId, start: oneOf(tabStarts), label: optional(text), folder: optional(text) }, newTab),
+  createTab: command({ tab: tabId, start: oneOf(tabStarts), label: optional(text), folder: optional(text) }, newTab),
   // its session forked into the copy
-  duplicateTab: command({ tab: herdrId }, newTab),
+  duplicateTab: command({ tab: tabId }, newTab),
   // one with nothing running in it goes on with its conversation
-  continueTab: command({ tab: herdrId }, done),
+  continueTab: command({ tab: tabId }, done),
 
   // create: its folder too, when it is not there
   createWorkspace: command({ label: text, folder: text, start: oneOf(tabStarts), create: flag }, newWorkspace),
-  renameWorkspace: command({ workspace: herdrId, label: text }, done),
+  renameWorkspace: command({ workspace: workspaceId, label: text }, done),
   // one that its name cannot hold; null: at random again
-  setWorkspaceIcon: command({ workspace: herdrId, icon: orNull(icon) }, done),
-  closeWorkspace: command({ workspace: herdrId }, done),
-  moveWorkspace: command({ workspace: herdrId, place }, done),
+  setWorkspaceIcon: command({ workspace: workspaceId, icon: orNull(icon) }, done),
+  closeWorkspace: command({ workspace: workspaceId }, done),
+  moveWorkspace: command({ workspace: workspaceId, place }, done),
   // out of the page's list, open as it is
-  hideWorkspace: command({ workspace: herdrId }, done),
-  showWorkspace: command({ workspace: herdrId }, done),
+  hideWorkspace: command({ workspace: workspaceId }, done),
+  showWorkspace: command({ workspace: workspaceId }, done),
   // a group that is not there is made; null: in none
-  groupWorkspace: command({ workspace: herdrId, group: orNull(groupName) }, done),
+  groupWorkspace: command({ workspace: workspaceId, group: orNull(groupName) }, done),
   renameGroup: command({ group: groupName, name: groupName }, done),
   // null: after them all
   moveGroup: command({ group: groupName, before: orNull(groupName) }, done),
 
   // out of the page's list until its agent changes state
-  hidePane: command({ pane: herdrId }, done),
+  hidePane: command({ pane: paneId }, done),
   showHiddenPanes: command({}, done),
 
   // its agent ends in its tab and starts again there; variables: the viewer's own set ahead of it, or none; compactAt: from now

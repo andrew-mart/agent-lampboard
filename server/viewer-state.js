@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { compactAtOf } from '../public/model/agy-compact.js';
 import { changeBookmarks, parseBookmarks } from '../public/model/bookmarks.js';
 import { changeChecks, parseChecks } from '../public/model/checks.js';
+import { parseOutcome } from '../public/model/composer.js';
 import { changeLaterPrompts, parseLaterPrompts } from '../public/model/later.js';
-import { count } from '../public/model/narrow.js';
+import { count, isRecord } from '../public/model/narrow.js';
 import { changePins, parsePins } from '../public/model/pins.js';
 import { createDiagnosticsLog } from './diagnostics.js';
 import { parseSavedHerdr } from './herdr.js';
@@ -20,6 +21,7 @@ import { createSessionLists } from './session-lists.js';
 import { readSessionStatus } from './session-status.js';
 import { createStateMap, createStateSet } from './state-collections.js';
 import { createStateFile } from './state-file.js';
+import { createToldOnce } from './told-once.js';
 import { createUploads } from './uploads.js';
 import { createWorkspaceGroups } from './workspace-groups.js';
 import { createWorkspaceIcons } from './workspace-icons.js';
@@ -78,6 +80,18 @@ export function openViewerState(folder) {
      * restarts, and gives a closed tab's to no other.
      */
     unlitTabs: createStateSet(at('unlit-tabs.json'), { what: 'tabs with their lamps off', startsOver: true }),
+    /**
+     * What pages told under ids of their own, for it not to be done again when it is told again (told-once.js): the prompts
+     * sent into terminals, and the changes of a session's lists and of its desk. They are enough for a page that comes back
+     * after days.
+     */
+    promptsSent: createToldOnce(at('prompts-sent.json'), { what: 'prompts sent', outcomeOf: parseOutcome, limit: 2000, startsOver: true }),
+    changesMade: createToldOnce(at('changes-made.json'), {
+      what: 'changes made',
+      outcomeOf: (value) => (isRecord(value) && typeof value.ok === 'boolean' ? { ok: value.ok } : undefined),
+      limit: 2000,
+      startsOver: true,
+    }),
     /** The herdr that the viewer was started in last (findHerdr in herdr.js). */
     savedHerdr: createStateFile(at('herdr.json'), { what: 'remembered herdr', empty: undefined, parse: parseSavedHerdr, startsOver: true }),
 

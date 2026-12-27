@@ -28,7 +28,22 @@ test('eachLine_Should_GiveWholeLines_WhereverAReadingIsCut', async () => {
     const lines = [];
     const place = await eachLine(inPieces(bytes, atATime), { from: placeAt(0), to: bytes.length }, (line, at) => lines.push([line, at]));
     assert.deepEqual(lines, [['{"a":1}', 0], ['{"t":"héllo"}', first.length], ['{"c":3}', thirdAt]]);
-    assert.deepEqual(place, { offset: end, reached: bytes.length, seen: bytes.subarray(0, end) });
+    assert.deepEqual(place, { offset: end, reached: bytes.length, seen: bytes });
+  }
+});
+
+// A reading goes on from the place that the one before got to, in the middle of a line or not. The two together give what one
+// reading gives
+test('eachLine_Should_GoOnFromAnyPlace_AsIfItWereOneReading', async () => {
+  const bytes = Buffer.from(['{"a":1}', `{"long":"${'é'.repeat(50)}"}`, '{"b":2}', ''].join('\n'));
+  const transcript = inPieces(bytes, bytes.length);
+
+  for (let cut = 0; cut <= bytes.length; cut++) {
+    /** @type {string[]} */
+    const lines = [];
+    const midway = await eachLine(transcript, { from: placeAt(0), to: cut }, (line) => lines.push(line));
+    const place = await eachLine(transcript, { from: midway, to: bytes.length }, (line) => lines.push(line));
+    assert.deepEqual([lines, place], [bytes.toString('utf8').trim().split('\n'), { offset: bytes.length, reached: bytes.length, seen: bytes.subarray(-64) }], `cut at ${cut}`);
   }
 });
 

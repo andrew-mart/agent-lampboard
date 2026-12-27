@@ -1,15 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { parseCommand } from '../cli/args.js';
+import { promisify } from 'node:util';
+import { backgroundArguments, parseCommand, shortcutArguments } from '../cli/args.js';
 import { main, viewerPidFromHealth } from '../cli/main.js';
 import { chooseStateDir } from '../cli/serve.js';
-import { isTemporaryInstall } from '../cli/shortcut.js';
+import { commandLine, isTemporaryInstall } from '../cli/shortcut.js';
 import { agyHome } from '../test-support/agy-home.js';
 import { freePort } from '../test-support/free-port.js';
 import { listeningHerdr } from '../test-support/listening-herdr.js';
@@ -21,6 +22,24 @@ test('isTemporaryInstall_Should_RecognizeNpxCacheOnEverySystem', () => {
   assert.equal(isTemporaryInstall('/home/a/.npm/_npx/1f2e/node_modules/agent-lampboard/bin/agent-lampboard.js'), true);
   assert.equal(isTemporaryInstall('C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\agent-lampboard\\bin\\agent-lampboard.js'), false);
   assert.equal(isTemporaryInstall('D:\\dev\\agent-lampboard\\bin\\agent-lampboard.js'), false);
+});
+
+// By the rules of CommandLineToArgvW, which node.exe goes by too: a backslash is one wherever no quote follows, and before a
+// quote two are one, so that one at the end of a quoted argument would take the closing quote for a letter
+test('The arguments of a shortcut are written as Windows takes them apart again', () => {
+  const written = {
+    '--no-herdr': '--no-herdr',
+    '--browse=D:\\garden\\': '--browse=D:\\garden\\',
+    '--browse=D:\\my shed': '"--browse=D:\\my shed"',
+    '--browse=D:\\my shed\\': '"--browse=D:\\my shed\\\\"',
+    '--agy-command=agy --model "Gemini 4"': '"--agy-command=agy --model \\"Gemini 4\\""',
+    '--agy-command="C:\\my agy\\"': '"--agy-command=\\"C:\\my agy\\\\\\""',
+    '--agy-command="agy"': '"--agy-command=\\"agy\\""',
+    '': '""',
+  };
+
+  assert.deepEqual(Object.keys(written).map((argument) => commandLine([argument])), Object.values(written));
+  assert.equal(commandLine(Object.keys(written)), Object.values(written).join(' '));
 });
 
 test('chooseStateDir_Should_UseAgentLampboardByDefault_AndFallBackToExistingLegacyFolder', () => {
@@ -40,23 +59,42 @@ test('viewerPidFromHealth_Should_AcceptAgentLampboardAndLegacyName_AndRejectOthe
   assert.equal(viewerPidFromHealth(undefined), undefined);
 });
 
+/** What a command line says, one that is taken. @param {readonly string[]} argv */
+function commandOf(argv) {
+  const parsed = parseCommand(argv);
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.command;
+}
+
 test('parseCommand_Should_ServeAndOpenBrowserByDefault', () => {
-  assert.deepEqual(parseCommand([]), { ok: true, command: { action: 'serve', port: 7788, open: true, startMenu: false, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined, browse: [] } });
+  assert.deepEqual(commandOf([]), {
+    action: 'serve',
+    port: 7788,
+    open: true,
+    startMenu: false,
+    palette: 'clay',
+    publicAddresses: [],
+    herdr: 'on',
+    claudeCommand: 'claude',
+    chatgptUsageFile: undefined,
+    claudeGptCommand: undefined,
+    codexCommand: 'codex',
+    agyCommand: 'agy',
+    restartEnv: [],
+    editor: undefined,
+    vscode: undefined,
+    csharpServer: undefined,
+    browse: [],
+    computers: undefined,
+  });
 });
 
 test('parseCommand_Should_ReadActionPortAndBrowserFlag', () => {
-  assert.deepEqual(parseCommand(['--background', '--port', '7800', '--no-open']), {
-    ok: true,
-    command: { action: 'background', port: 7800, open: false, startMenu: false, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined, browse: [] },
-  });
-  assert.deepEqual(parseCommand(['--install-shortcut', '--start-menu']), {
-    ok: true,
-    command: { action: 'install-shortcut', port: 7788, open: true, startMenu: true, palette: 'clay', publicAddresses: [], herdr: 'on', claudeCommand: 'claude', codexCommand: 'codex', agyCommand: 'agy', restartEnv: [], editor: undefined, vscode: undefined, csharpServer: undefined, browse: [] },
-  });
-  assert.deepEqual(
-    [parseCommand(['-v']), parseCommand(['--help'])].map((parsed) => parsed.ok && parsed.command.action),
-    ['version', 'help'],
-  );
+  const plain = commandOf([]);
+
+  assert.deepEqual(commandOf(['--background', '--port', '7800', '--no-open']), { ...plain, action: 'background', port: 7800, open: false });
+  assert.deepEqual(commandOf(['--install-shortcut', '--start-menu']), { ...plain, action: 'install-shortcut', startMenu: true });
+  assert.deepEqual([commandOf(['-v']).action, commandOf(['--help']).action], ['version', 'help']);
 });
 
 test('parseCommand_Should_RejectInvalidPortConflictingActionsAndUnknownOptions', () => {
@@ -110,9 +148,9 @@ test('parseCommand_Should_ReadEditorCommand', () => {
   assert.deepEqual(
     [given.ok && given.command.editor, none.ok && none.command.editor, blind],
     [
-      { text: 'rider64.exe {project} --line {line} {path}', command: { program: 'rider64.exe', args: ['{project}', '--line', '{line}', '{path}'] } },
+      { program: 'rider64.exe', args: ['{project}', '--line', '{line}', '{path}'] },
       undefined,
-      { ok: false, error: 'Invalid --editor-command value "rider64.exe --line {line}": expected the command of an editor with {path} for the file — and {line}, {project} if it takes them — such as "code --goto {path}:{line}".' },
+      { ok: false, error: 'Invalid --editor-command value "rider64.exe --line {line}": expected the name or the whole path of an editor with {path} for the file — and {line}, {project} if it takes them — such as "code --goto {path}:{line}".' },
     ],
   );
 });
@@ -120,15 +158,30 @@ test('parseCommand_Should_ReadEditorCommand', () => {
 // VS Code in the browser runs when the viewer is given the VS Code CLI to start it with — a path with spaces as it is;
 // a path of nothing is none
 test('parseCommand_Should_ReadVsCodeCli', () => {
-  const given = parseCommand(['--vscode', 'C:/Program Files/Microsoft VS Code/bin/code-tunnel.exe']);
+  const program = resolve('/Program Files/Microsoft VS Code/bin/code-tunnel.exe');
+  const given = parseCommand(['--vscode', program]);
   const blank = parseCommand(['--vscode', '  ']);
   const server = parseCommand(['--csharp-server', ' roslyn-language-server ']);
   const noServer = parseCommand(['--csharp-server', '']);
 
   assert.deepEqual(
     [given.ok && given.command.vscode, server.ok && server.command.csharpServer, noServer.ok, blank],
-    ['C:/Program Files/Microsoft VS Code/bin/code-tunnel.exe', 'roslyn-language-server', false, { ok: false, error: 'Invalid --vscode value "  ": expected the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere.' }],
+    [program, 'roslyn-language-server', false, { ok: false, error: 'Invalid --vscode value "  ": expected the name or the whole path of the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere.' }],
   );
+});
+
+// The viewer starts these from the folder it works in, which is the home folder in the background: another path would lead to
+// another program there, or to none
+test('A program that the viewer starts itself is given by its name or by its whole path', () => {
+  const programs = ['code', resolve('/opt/Some Editor/code'), './code', 'bin/code', '../code', '~/bin/code'];
+  /** @param {readonly string[]} argv */
+  const isTaken = (argv) => parseCommand(argv).ok;
+
+  const taken = programs.map((program) => [isTaken(['--vscode', program]), isTaken(['--csharp-server', program]), isTaken(['--editor-command', `"${program}" {path}`])]);
+
+  const [yes, no] = [[true, true, true], [false, false, false]];
+  assert.deepEqual(taken, [yes, yes, no, no, no, no]);
+  assert.deepEqual(parseCommand(['--vscode', 'bin/code']), { ok: false, error: 'Invalid --vscode value "bin/code": expected the name or the whole path of the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere.' });
 });
 
 // A tab opened from the page starts Claude Code with "claude", or with the command the viewer is given — a wrapper of
@@ -144,10 +197,10 @@ test('parseCommand_Should_ReadCommandThatStartsClaudeCode', () => {
 });
 
 test('parseCommand_Should_KeepSeparateGptLauncher_AndRejectMultilineCommands', () => {
-  const given = parseCommand(['--claude-gpt-command', 'claude-via-gpt', '--chatgpt-usage-file', 'C:/agent/quota.json']);
+  const given = parseCommand(['--claude-gpt-command', 'claude-via-gpt', '--chatgpt-usage-file', '~/agent/quota.json']);
   const multiline = parseCommand(['--claude-gpt-command', 'claude\nother']);
 
-  assert.deepEqual([given.ok && given.command.claudeGptCommand, given.ok && given.command.chatgptUsageFile, multiline.ok], ['claude-via-gpt', 'C:/agent/quota.json', false]);
+  assert.deepEqual([given.ok && given.command.claudeGptCommand, given.ok && given.command.chatgptUsageFile, multiline.ok], ['claude-via-gpt', '~/agent/quota.json', false]);
 });
 
 // A session restarted from the page starts again with the variables given, each NAME=VALUE: a name a shell takes, a
@@ -197,13 +250,39 @@ test('parseCommand_Should_ReadCommandThatStartsCodex', () => {
 // folder of its user's, and one from there would be another folder — or one from the home folder; none unless given
 test('parseCommand_Should_ReadFoldersToBrowse_AndRejectOneNotWhole', () => {
   const none = parseCommand([]);
-  const given = parseCommand(['--browse', '/srv/projects', '--browse', ' ~/projects ']);
+  const projects = resolve('/srv/projects');
+  const given = parseCommand(['--browse', projects, '--browse', ' ~/projects ']);
   const refused = ['projects', '../projects', ' '].map((folder) => parseCommand(['--browse', folder]));
 
-  assert.deepEqual(
-    { none: none.ok && none.command.browse, given: given.ok && given.command.browse, refused: refused.map((parsed) => parsed.ok), told: refused[0] },
-    { none: [], given: ['/srv/projects', '~/projects'], refused: [false, false, false], told: { ok: false, error: 'Invalid --browse value "projects": expected the whole path of a folder, such as /srv/projects or ~/projects.' } },
-  );
+  assert.deepEqual([none.ok && none.command.browse, given.ok && given.command.browse, refused.map((parsed) => parsed.ok)], [[], [projects, '~/projects'], [false, false, false]]);
+  const [first] = refused;
+  assert.match(first?.ok === false ? first.error : '', /^Invalid --browse value "projects": expected the whole path of a folder, such as \S+ or ~\/projects\.$/);
+});
+
+// The viewer in the background, and the one that a shortcut starts, may be on another drive than the command was given on
+test('On Windows a whole path names its drive, or the computer that shares it', { skip: process.platform !== 'win32' }, () => {
+  const paths = ['D:\\garden', 'D:/garden', '\\\\shed\\garden', '\\garden', '/garden', 'D:garden'];
+
+  const taken = paths.map((path) => [parseCommand(['--browse', path]).ok, parseCommand(['--vscode', path]).ok]);
+
+  const [yes, no] = [[true, true], [false, false]];
+  assert.deepEqual(taken, [yes, yes, yes, no, no, no]);
+});
+
+test('parseCommand_Should_ReadFileOfChatGptUsage_AndRejectOneNotWhole', () => {
+  /** @param {string} path */
+  const file = (path) => {
+    const parsed = parseCommand(['--chatgpt-usage-file', path]);
+    return parsed.ok ? parsed.command.chatgptUsageFile : parsed.error;
+  };
+  const absolute = join(tempDir('cli-'), 'quota.json');
+
+  assert.deepEqual([file(absolute), file(' ~/quota.json ')], [absolute, '~/quota.json']);
+  assert.deepEqual(['quota.json', '../quota.json', ' '].map((path) => file(path)), [
+    'Invalid --chatgpt-usage-file value "quota.json": expected the whole path of a file, such as ~/quota.json.',
+    'Invalid --chatgpt-usage-file value "../quota.json": expected the whole path of a file, such as ~/quota.json.',
+    'Invalid --chatgpt-usage-file value "": expected the whole path of a file, such as ~/quota.json.',
+  ]);
 });
 
 test('parseCommand_Should_ReadFileOfOtherComputers_AndRejectOneNotWhole', () => {
@@ -218,9 +297,30 @@ test('parseCommand_Should_ReadFileOfOtherComputers_AndRejectOneNotWhole', () => 
   assert.match(file(['--computers', 'computers.json']) ?? '', /--computers.*computers\.json/);
 });
 
+// However it was given: by its short name, together with another, in one word with its value — the only way for a value that
+// begins with a dash — or more than once
+test('The viewer in the background, and one that a shortcut starts, are given every option that the command was', () => {
+  const options = [
+    ...['--palette', 'moss', '--no-herdr', '--public-url', 'https://garden.example.com', '--public-url=https://shed.example.com:8443/'],
+    ...['--claude-command', 'my-claude', '--claude-gpt-command', 'my-claude-gpt', '--codex-command', 'codex --yolo', '--agy-command=agy --model "Gemini 4"'],
+    ...['--restart-env', 'GARDEN=beans', '--restart-env=SHED=', '--chatgpt-usage-file', '~/quota.json', '--vscode=-code', '--csharp-server', 'roslyn-language-server'],
+    ...['--editor-command', `"${resolve('/opt/Some Editor/editor')}" {path} {line}`, '--browse', resolve('/srv/garden'), '--browse', '~/a shed', '--computers', '~/computers.json'],
+  ];
+
+  for (const given of [['--background', '--port', '7801'], ['-bp', '7801'], ['--restart', '-p7801', '--no-open']]) {
+    const started = commandOf(backgroundArguments([...given, ...options]));
+    assert.deepEqual(started, { ...commandOf([...given, ...options]), action: 'serve', open: false });
+  }
+  // a shortcut opens the browser, as this command does, unless it was told not to
+  for (const given of [['--install-shortcut'], ['--install-shortcut', '--start-menu', '--no-open', '--port', '7801']]) {
+    const started = commandOf(shortcutArguments([...given, ...options]));
+    assert.deepEqual(started, { ...commandOf([...given, ...options]), action: 'background', startMenu: false });
+  }
+});
+
 // Told in the terminal it was started from: in the background the mistake would be in the log alone, the viewer that ran
-// stopped already
-test('A mistake in the settings of the other computers starts no viewer, and stops none', async (t) => {
+// stopped already, and the window that a shortcut starts in is closed before anyone reads it
+test('A mistake in the settings of the other computers starts no viewer, stops none and makes no shortcut to one', async (t) => {
   const file = join(tempDir('cli-'), 'computers.json');
   await writeFile(file, '[{ "name": "PC" }]');
   let asked = 0;
@@ -235,15 +335,23 @@ test('A mistake in the settings of the other computers starts no viewer, and sto
   const told = t.mock.method(console, 'error', () => undefined);
 
   const exits = [];
-  for (const action of [[], ['--background'], ['--restart']]) exits.push(await main([...action, '--no-open', '--port', port, '--computers', file]));
+  for (const action of [[], ['--background'], ['--restart'], ['--install-shortcut']]) exits.push(await main([...action, '--no-open', '--port', port, '--computers', file]));
 
-  assert.deepEqual({ exits, asked }, { exits: [2, 2, 2], asked: 0 });
+  assert.deepEqual({ exits, asked }, { exits: [2, 2, 2, 2], asked: 0 });
   for (const { arguments: [line] } of told.mock.calls) assert.ok(String(line).includes(file), String(line));
 });
 
+const binPath = fileURLToPath(new URL('../bin/agent-lampboard.js', import.meta.url));
+
 /**
- * A viewer started by its command, in a process of its own, for a user with this home folder and no program installed: an
- * agent of whoever runs the tests is not to be started.
+ * What the environment tells the command of a user with this home folder and no program installed: an agent of whoever runs
+ * the tests is not to be started.
+ * @param {string} home
+ */
+const environmentAt = (home) => ({ ...process.env, PATH: join(home, 'no-programs'), HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex') });
+
+/**
+ * A viewer started by its command, in a process of its own, for a user with this home folder.
  * @param {import('node:test').TestContext} t
  * @param {string} home
  * @param {readonly string[]} options
@@ -252,8 +360,8 @@ test('A mistake in the settings of the other computers starts no viewer, and sto
  */
 async function startedFor(t, home, options, more) {
   const port = String(await freePort());
-  const env = { ...process.env, PATH: join(home, 'no-programs'), HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex'), ...more };
-  const viewer = spawn(process.execPath, [fileURLToPath(new URL('../bin/agent-lampboard.js', import.meta.url)), '--no-open', '--port', port, ...options], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  const env = { ...environmentAt(home), ...more };
+  const viewer = spawn(process.execPath, [binPath, '--no-open', '--port', port, ...options], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => viewer.kill());
   for await (const said of viewer.stdout.iterator({ destroyOnReturn: false })) if (String(said).includes('Press Ctrl+C')) break;
   return `http://127.0.0.1:${port}`;
@@ -292,7 +400,7 @@ test('The viewer started by its command finds what each agent keeps, where that 
   await put('.agent-lampboard/agy-models.txt', 'gemini-4\tGemini 4\n');
   await put('quota.json', { at: 1, status: 200, limits: { five_hour: { used_percentage: 28, resets_at: 4_070_908_800 } } });
 
-  const origin = await startedFor(t, home, ['--no-herdr', '--agy-command', 'no-such-program', '--chatgpt-usage-file', join(home, 'quota.json')]);
+  const origin = await startedFor(t, home, ['--no-herdr', '--agy-command', 'no-such-program', '--chatgpt-usage-file', '~/quota.json']);
   /** @param {string} address */
   const ask = async (address) => (await fetch(origin + address)).json();
 
@@ -382,4 +490,27 @@ test('The viewer started by its command has what the command line tells of it', 
   const opened = () => readFile(join(home, 'opened.txt'), 'utf8').catch(() => '');
   for (let looks = 0; looks < 200 && (await opened()) === ''; looks++) await delay(50);
   assert.equal(await opened(), `${file} 12`);
+});
+
+// It has no window, and what it says goes to its log: nobody sees at once that it is not as it was asked to be
+test('The viewer put in the background is the one that the command line asks for, until it is stopped', async (t) => {
+  const home = tempDir('cli-home-');
+  const port = String(await freePort());
+  /** The command run to its end. @param {...string} options */
+  const run = (...options) => promisify(execFile)(process.execPath, [binPath, ...options, '--no-open', '--port', port], { env: environmentAt(home) });
+  t.after(() => run('--stop'));
+  const shown = async () => {
+    const page = await (await fetch(`http://127.0.0.1:${port}`)).text();
+    const { browse } = await (await fetch(`http://127.0.0.1:${port}/api/machine`)).json();
+    return { palette: /data-palette="(\w+)"/.exec(page)?.[1], browse };
+  };
+
+  await run('--background', '--no-herdr', '--palette', 'moss', '--browse', home);
+  assert.deepEqual(await shown(), { palette: 'moss', browse: [home] });
+
+  await run('--restart', '--no-herdr', '--palette', 'sea');
+  assert.deepEqual(await shown(), { palette: 'sea', browse: [] });
+
+  await run('--stop');
+  await assert.rejects(fetch(`http://127.0.0.1:${port}`));
 });

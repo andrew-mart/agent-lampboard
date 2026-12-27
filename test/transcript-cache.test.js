@@ -249,6 +249,24 @@ test('read_Should_ReadFileRewrittenNoShorterAgain_UnderNewGeneration', async () 
   assert.deepEqual({ uuids: after.entries.map((entry) => entry.link.uuid), generationChanged: after.generation !== before.generation }, { uuids: ['u1', 'n2'], generationChanged: true });
 });
 
+// The cache knows a transcript again by the last bytes it read of it. A line that had no end yet is among them: written anew at
+// the length the transcript had, it is read
+test('read_Should_ReadALineThatHadNoEndYet_RewrittenAtTheLengthItHad', async () => {
+  const file = await transcript();
+  const [before, now] = [promptLine('u3', 'An older question').slice(0, -1), promptLine('n3', 'A newer question')];
+  assert.equal(before.length, now.length);
+  const kept = promptLine('u1', 'First question') + promptLine('u2', 'Second question');
+  const cache = createTranscriptCache({ maxFiles: 4 });
+  await writeFile(pathOf(file), kept + before);
+  const cut = await cache.read(file, 'main');
+  const read = cut.entries.map((entry) => entry.link.uuid);
+  await writeFile(pathOf(file), kept + now);
+
+  const { entries } = await cache.read(file, 'main');
+
+  assert.deepEqual([read, entries.map((entry) => entry.link.uuid)], [['u1', 'u2'], ['u1', 'u2', 'n3']]);
+});
+
 /**
  * Lets a test see each step of the readings that are to come: a file's length taken, some bytes of it read.
  * @param {import('node:test').TestContext} t

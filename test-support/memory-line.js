@@ -3,6 +3,7 @@
 // their place, or takes the viewer out of the page's reach. A request the viewer does not know, or cannot read, is a slip of the page's: its test
 // fails of it (page.js).
 import { createHash } from 'node:crypto';
+import { isSessionId } from '../public/model/ids.js';
 
 const origin = 'http://localhost/';
 /** Where the page's files are here: its modules, run in Node, ask for one by this address, not by the viewer's. */
@@ -36,7 +37,6 @@ export const refusal = (error, status) => new Answer({ ok: false, error }, statu
 /** Nothing there of what the page named: said in plain words. */
 export const notFound = new Answer(undefined, 404);
 
-const sessionId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * A reply about a session: asked of none, it cannot be given.
  * @param {(session: string, asked: Asked) => unknown} reply
@@ -44,7 +44,7 @@ const sessionId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
  */
 export const ofSession = (reply) => (asked) => {
   const session = asked.query.session ?? asked.body.session;
-  return typeof session === 'string' && sessionId.test(session) ? reply(session, asked) : undefined;
+  return isSessionId(session) ? reply(session, asked) : undefined;
 };
 
 /** A stream from the viewer, as a browser's EventSource. */

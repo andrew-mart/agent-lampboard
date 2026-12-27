@@ -62,6 +62,8 @@ export function createVsCode({ command, desktop, tokenFile, bringForward }) {
     const port = await freePort();
     const token = randomBytes(32).toString('base64url');
     await writeFile(tokenFile, token, { mode: 0o600 });
+    // the viewer has closed meanwhile: nobody would stop it
+    if (running !== run) return undefined;
     const args = [...before, 'serve-web', '--host', '127.0.0.1', '--port', String(port), '--connection-token-file', tokenFile, '--server-base-path', vscodeBasePath, '--accept-server-license-terms', '--disable-telemetry'];
     // through the guard, which takes it down if the viewer goes without a word; detached: in a process group of its own
     // off Windows — stopping the group stops the guard, VS Code and the server it starts — and on Windows out of what
@@ -183,7 +185,7 @@ function stopTree(child) {
  * @param {string} tokenFile
  * @returns {Promise<void>}
  */
-export async function stopServers(tokenFile) {
+async function stopServers(tokenFile) {
   stopAll(serversOf(await processTable(), tokenFile, process.pid));
 }
 
