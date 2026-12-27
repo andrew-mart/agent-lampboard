@@ -16,7 +16,7 @@ const side = '01a292ae-3e02-7252-9e03-e31e82094a06';
  * @typedef {import('../test-support/simulated-agents.js').Trouble} Trouble
  */
 
-/** @param {'busy' | 'idle'} status @returns {(agent: SimulatedAgent) => Composer} */
+/** @param {'busy' | 'idle' | 'waiting'} status @returns {(agent: SimulatedAgent) => Composer} */
 const claudeIs = (status) => (agent) => createComposer({ herdr: agent.run, find: inPane({ agent: 'claude', pane: 'w1:p1', status }) });
 /** @param {'busy' | 'idle'} status @returns {(agent: SimulatedAgent) => Composer} */
 const agyIs = (status) => (agent) => createComposer({ herdr: agent.run, find: inPane({ agent: 'agy', pane: 'w1:p1', status }) });
@@ -312,6 +312,28 @@ for (const [agent, prompt, expected] of promptsIntoQuestions) {
     assert.deepEqual({ told, answered: terminal.answer() }, { told: expected, answered: undefined });
   });
 }
+
+// The words push the keys of the question out of view in a terminal of nine rows, and its answers in a lower one: an Enter would send them
+for (const [rows, rowsOfBox, error] of /** @type {const} */ ([['24 rows', undefined, 'asking'], ['11 rows', 3, 'asking'], ['9 rows', 2, 'asking'], ['7 rows', 1, 'not-typed']])) {
+  test(`Claude Code: a prompt that comes into the question about a plan, in a terminal of ${rows}, does not turn the plan down`, async () => {
+    const terminal = simulatedClaude({ rowsOfBox, trouble: { at: 1, what: 'a plan before' } });
+    const status = () => (terminal.isAsking() ? 'waiting' : 'busy');
+    const composer = createComposer({ herdr: terminal.run, find: (id) => inPane({ agent: 'claude', pane: 'w1:p1', status: status() })(id) });
+
+    const told = await composer.send(session, 'Water\nthe beds\nand the pots');
+
+    assert.deepEqual({ told, isAsking: terminal.isAsking(), enters: terminal.sent.filter((one) => one === 'enter') }, { told: { ok: false, error }, isAsking: true, enters: [] });
+  });
+}
+
+// It shows its question once the words in its box are sent, or gone
+test('Claude Code: a prompt that went into its box goes, though it waits for an answer', async () => {
+  const terminal = simulatedClaude();
+
+  const told = await claudeIs('waiting')(terminal).send(session, 'Water the beds');
+
+  assert.deepEqual({ told, queued: terminal.queued(), left: terminal.box() }, { told: { ok: true, pane: 'w1:p1' }, queued: ['Water the beds'], left: '' });
+});
 
 /** More lines than there is room for, on either of the screens that Claude Code draws on. */
 const tall = Array.from({ length: 30 }, (_, at) => `Water bed ${at + 1}`).join('\n');

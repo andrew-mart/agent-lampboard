@@ -122,7 +122,9 @@ export async function typeIntoBox(terminal, text) {
     await warnOfScreen(terminal, `text typed into pane ${terminal.pane} never showed in its box`);
     return { ok: false, error: 'not-typed', isTyped: true };
   }
-  if (asked > 0) {
+  // words that stand in what is asked may have pushed its keys out of view: the agent alone tells then that it waits for an answer
+  const mayBeAsked = box.textIn(seen) === undefined && (await terminal.status()) === 'waiting';
+  if (asked > 0 || mayBeAsked) {
     await takeOutOfQuestion(terminal, seen, text);
     return { ok: false, error: 'asking', isTyped: true };
   }

@@ -5,11 +5,11 @@
 
 /**
  * @typedef {import('../server/composer.js').HerdrReply} HerdrReply
- * @typedef {{ at: number, what: 'refused' | 'unanswered' | 'asked' | 'asked, drawn late' | 'asked before' }} Trouble — at: which of the
- *   things sent it comes with, the first one 1; refused: herdr does not take it; unanswered: it does, and the agent, but herdr's
- *   answer is lost on the way; asked: the agent takes it and at once asks whether
- *   to run a command; drawn late: a tenth of a second passes before its screen shows either; before: it asks first, and what
- *   was sent comes into the question
+ * @typedef {{ at: number, what: 'refused' | 'unanswered' | 'asked' | 'asked, drawn late' | 'asked before' | 'a plan before' }} Trouble — at:
+ *   which of the things sent it comes with, the first one 1; refused: herdr does not take it; unanswered: it does, and the agent, but
+ *   herdr's answer is lost on the way; asked: the agent takes it and at once asks whether to run a command; drawn late: a tenth of a
+ *   second passes before its screen shows either; before: it asks first, and what was sent comes into the question; a plan before:
+ *   Claude Code asks what to do with a plan, and words come onto the line for what to change in it
  */
 
 /**
@@ -74,6 +74,8 @@ function createQuestion(lines, answers) {
   let picked;
   return {
     lines,
+    /** Whether it has such a line. */
+    takesWords: answers.includes(ownWords),
     /** @param {string} mark — how the agent marks the row under the cursor */
     rows: (mark) => answers.map((answer, at) => ({ answer: answer === ownWords && own !== '' ? own : answer, mark: at === cursor ? mark : ' ' })),
     isOpen: () => picked === undefined,
@@ -103,6 +105,8 @@ function createQuestion(lines, answers) {
 
 /** Whether to run a command: the first answer is the one nobody gave. @param {string} command */
 const commandQuestion = (command) => createQuestion([command, 'Do you want to run it?'], ['Yes', 'No']);
+/** What to do with a plan of Claude's. */
+const planQuestion = () => createQuestion(['Ready to code?', 'Would you like to proceed?'], ['Yes, and use auto mode', 'Yes, manually approve edits', ownWords]);
 
 /**
  * The pane of an agent, as herdr reads it and types into it.
@@ -131,6 +135,7 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
     if (comes === 'refused') return { ok: false, error: 'refused', missing: false };
     if (comes === 'asked, drawn late') earlier = { text: screen(open()), until: Date.now() + 100 };
     if (comes === 'asked before') question = commandQuestion('npm test');
+    if (comes === 'a plan before') question = planQuestion();
     take();
     if (comes === 'asked' || comes === 'asked, drawn late') question = commandQuestion('npm test');
     if (comes === 'unanswered') return { ok: false, error: 'herdr did not answer', missing: false, isLost: true };
@@ -429,6 +434,19 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
 
   /** @param {Question} question */
   const asking = (question) => ['● Working on it', rule, ...question.lines, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
+  /**
+   * What it asks about a plan. A low terminal has the answer under the cursor in view alone, words on its line in as many rows as they
+   * take, and its keys if there is room for them.
+   * @param {Question} question
+   */
+  const askingOfPlan = ({ lines: [ready = '', proceed = ''], rows }) => {
+    const over = ['● Here is my plan.', '▔'.repeat(40), `   ${ready}`, `  ${'─'.repeat(36)}`, `   ${proceed}`];
+    const answers = rows('❯').map(({ answer, mark }, at) => `   ${mark} ${at + 1}. ${answer.replaceAll('\n', '\n        ')}`);
+    const keys = ['', '   ctrl+g to edit in VS Code · esc to cancel'];
+    if (rowsOfBox === undefined) return [...over, ...answers, ...keys];
+    const chosen = answers.find((row) => row.includes('❯')) ?? '';
+    return [...over, ...[...chosen.split('\n'), ...keys].slice(0, rowsOfBox === linesInLowView ? 5 : rowsOfBox + 1)];
+  };
   /** @param {string} text */
   const boxWith = (text) => claudeBox(text, name, isOnOwnScreen ? Infinity : rowsOfBox === undefined ? linesInView : linesInLowView);
   /** What of its lines the terminal shows. @param {readonly string[]} lines */
@@ -569,6 +587,7 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
     {
       screen(question) {
         if (question === undefined) return inView(screens[view]());
+        if (question.takesWords) return askingOfPlan(question).join('\n');
         return inView([...asking(question), ...(underQuestion ? boxWith(box) : [])]);
       },
       press(key, question) {
@@ -579,6 +598,7 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
       type(text, question, at) {
         if (at === 0) isForBox = underQuestion || isForItsBox.test(text);
         if (question === undefined) putInto(text, { isPasted: false });
+        else if (question.takesWords) question.type(text);
         else if (isForBox) putUnder(text, { isPasted: false });
         else for (const key of text.split('\n').map((line) => line.trim()).filter((line) => [...line].length === 1)) question.press(key);
       },
