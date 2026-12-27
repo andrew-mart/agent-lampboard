@@ -125,25 +125,42 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
     const saving = h('button', { className: 'note-file-save', text: 'Save', attrs: { type: 'button' } });
     const leaving = button('note-file-cancel', 'cross', 'Cancel (Esc)');
     const told = h('div', { className: 'note-file-told', attrs: { role: 'status' } });
-    /** @param {boolean} replace */
-    const write = (replace) => {
+    /** The saves asked for, and the paths typed since: what comes of one before the last is of another path. */
+    let turn = 0;
+    /**
+     * @param {string} to — the file, from the press to the answer: the path in the field may be another by then
+     * @param {{ replace: boolean }} how
+     */
+    const write = async (to, { replace }) => {
+      turn += 1;
+      const mine = turn;
       saving.disabled = true;
       told.replaceChildren();
-      void toFile.create(path.value.trim(), editor.text(), replace).then((outcome) => {
-        saving.disabled = false;
-        if (outcome.ok) return void told.replaceChildren(`Saved to ${outcome.path}`);
-        if (outcome.error !== 'exists') return void told.replaceChildren(fileRefusals[outcome.error]);
-        const replacing = h('button', { className: 'note-file-replace', text: 'Replace it', attrs: { type: 'button' } });
-        replacing.addEventListener('click', () => write(true));
-        told.replaceChildren(h('span', { className: 'note-file-there', text: 'A file is there already.' }), replacing);
-      });
+      const outcome = await toFile.create(to, editor.text(), replace);
+      if (mine === turn) saving.disabled = false;
+      // a file that was made is told of, whatever path is in the field by now
+      if (outcome.ok) told.replaceChildren(`Saved to ${outcome.path}`);
+      if (outcome.ok || mine !== turn) return;
+      if (outcome.error === 'exists') askWhetherToReplace(to);
+      else told.replaceChildren(fileRefusals[outcome.error]);
     };
-    saving.addEventListener('click', () => write(false));
+    /** @param {string} there — the file there already */
+    const askWhetherToReplace = (there) => {
+      const replacing = h('button', { className: 'note-file-replace', text: 'Replace it', attrs: { type: 'button' } });
+      replacing.addEventListener('click', () => void write(there, { replace: true }));
+      told.replaceChildren(h('span', { className: 'note-file-there', text: 'A file is there already.' }), replacing);
+    };
+    saving.addEventListener('click', () => void write(path.value.trim(), { replace: false }));
     leaving.addEventListener('click', () => overlays.close(filing));
+    path.addEventListener('input', () => {
+      turn += 1;
+      saving.disabled = false;
+      told.replaceChildren();
+    });
     path.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter') return;
       event.preventDefault();
-      write(false);
+      saving.click();
     });
     filing.replaceChildren(h('div', { className: 'note-file-row' }, [path, saving, leaving]), told);
     // the note under it is written on meanwhile

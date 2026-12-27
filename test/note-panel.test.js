@@ -11,6 +11,7 @@ const page = pageAround(window);
 const { icon } = await import('../public/view/icons.js');
 
 /** @typedef {import('../public/model/notes.js').Note} Note */
+/** @typedef {import('../public/model/notes.js').FileCreated} FileCreated */
 /** @typedef {import('../public/view/note-editor.js').NoteShownAs} NoteShownAs */
 
 /** @type {Note} */
@@ -51,7 +52,7 @@ function noteOpen() {
   };
   /** The notes' editor, as the viewer's setting has it. */
   const engine = { now: 'live' };
-  /** How the viewer answers the note saved to a file, each time in turn. @type {import('../public/model/notes.js').FileCreated[]} */
+  /** How the viewer answers the note saved to a file, each time in turn. @type {(FileCreated | Promise<FileCreated>)[]} */
   const fileReplies = [];
   /** The desks around but the session's, and whether the viewer moves the note to the one picked. */
   const desks = {
@@ -288,13 +289,15 @@ test('notePanel_Should_SaveNoteToFile_ReplacingOneThereOnlyWhenTold', async () =
   await settled();
   const there = element('.note-file-there').textContent;
   element('.note-file-replace').click();
+  const replacing = element('.note-file-told').textContent;
   await settled();
 
   assert.deepEqual(
-    { offered, there, saved: element('.note-file-told').textContent, asked: asked.filter(([what]) => what === 'create') },
+    { offered, there, replacing, saved: element('.note-file-told').textContent, asked: asked.filter(([what]) => what === 'create') },
     {
       offered: 'D:\\dev\\shop\\Plan.md',
       there: 'A file is there already.',
+      replacing: '',
       saved: 'Saved to D:\\dev\\shop\\Plan.md',
       asked: [
         ['create', 'D:\\dev\\shop\\Plan.md', '# Plan\n- **check** the build\n- ship it', 'false'],
@@ -302,6 +305,84 @@ test('notePanel_Should_SaveNoteToFile_ReplacingOneThereOnlyWhenTold', async () =
       ],
     },
   );
+});
+
+/** Lets the answers of the viewer come. */
+const answered = () => new Promise((done) => setTimeout(done, 0));
+
+/** A note about to be saved to a file: what is said of it, and what the viewer was asked to write. */
+function noteToFile() {
+  const { asked, element, fileReplies } = noteOpen();
+  element('.note-to-file').click();
+  const path = element('input.note-file-path');
+  assert.ok(path instanceof window.HTMLInputElement);
+  return {
+    fileReplies,
+    save: () => element('.note-file-save').click(),
+    enter: () => path.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })),
+    /** @param {string} next */
+    typePath(next) {
+      path.value = next;
+      path.dispatchEvent(new window.Event('input', { bubbles: true }));
+    },
+    says: () => element('.note-file-told').textContent,
+    written: () => asked.filter(([what]) => what === 'create').map(([, to, , replace]) => `${to}${replace === 'true' ? ', in place of the one there' : ''}`),
+  };
+}
+const askedWhether = 'A file is there already.Replace it';
+
+test('Its path changed before the viewer says that a file is there, a note is not offered to replace the other one', async () => {
+  const { fileReplies, save, typePath, says, written } = noteToFile();
+  /** The answers to come, each given by its call. @type {(() => void)[]} */
+  const answers = [];
+  for (let nth = 0; nth < 2; nth += 1) fileReplies.push(new Promise((resolve) => void answers.push(() => resolve({ ok: false, error: 'exists' }))));
+  save();
+
+  typePath('D:\\dev\\shop\\Release.md');
+  save();
+  answers[0]?.();
+  await answered();
+  const late = says();
+  // the other one is on its way still
+  save();
+  answers[1]?.();
+  await answered();
+
+  assert.deepEqual([late, says(), written()], ['', askedWhether, ['D:\\dev\\shop\\Plan.md', 'D:\\dev\\shop\\Release.md']]);
+});
+
+test('Its path changed before the viewer says that it is saved, a note says all the same where it is', async () => {
+  const { fileReplies, save, typePath, says } = noteToFile();
+  fileReplies.push({ ok: true, path: 'D:\\dev\\shop\\Plan.md' });
+  save();
+
+  typePath('D:\\dev\\shop\\Release.md');
+  await answered();
+
+  assert.equal(says(), 'Saved to D:\\dev\\shop\\Plan.md');
+});
+
+test('Its path changed once it is asked whether to replace the file there, the question goes with the path', async () => {
+  const { fileReplies, save, typePath, says } = noteToFile();
+  fileReplies.push({ ok: false, error: 'exists' });
+  save();
+  await answered();
+  const asked = says();
+
+  typePath('D:\\dev\\shop\\Release.md');
+
+  assert.deepEqual([asked, says()], [askedWhether, '']);
+});
+
+test('Enter pressed twice saves a note to its file once, and does not ask whether to replace that one', async () => {
+  const { fileReplies, enter, says, written } = noteToFile();
+  fileReplies.push({ ok: true, path: 'D:\\dev\\shop\\Plan.md' }, { ok: false, error: 'exists' });
+
+  enter();
+  enter();
+  await answered();
+
+  assert.deepEqual([says(), written()], ['Saved to D:\\dev\\shop\\Plan.md', ['D:\\dev\\shop\\Plan.md']]);
 });
 
 test('The path to save the note to is put away by its cross, or by its button again', () => {
