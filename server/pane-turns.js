@@ -6,6 +6,7 @@
 // A piece of work holds what it began with: the pane its session was in as its turn came, and the agent's process in front of that
 // one. An agent may be gone from there at any moment, quit or ended, and leave a shell in front, which runs what is typed. So
 // before each key it is asked whether they are there still.
+import { setTimeout as delay } from 'node:timers/promises';
 import { createTurnsByPlace } from './turns.js';
 
 /**
@@ -63,5 +64,14 @@ export function createPaneTurns({ find, isThere }) {
      */
     take: (session, work, patienceMs) => turns.take(session, (signal) => inItsPane(session, work, signal, patienceMs), patienceMs),
     watch: turns.watch,
+    /** Whether nothing is under way in a pane, by its id. */
+    isFree: turns.isFree,
+    /**
+     * Once nothing is under way in a pane any more; or after so many ms, for that may take minutes.
+     * @param {string} pane @param {number} atMostMs
+     */
+    async whenFree(pane, atMostMs) {
+      await Promise.race([turns.take(pane, async () => undefined), delay(atMostMs, undefined, { ref: false })]);
+    },
   };
 }

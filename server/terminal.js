@@ -7,25 +7,29 @@
 // socket, or its program — is the PaneIo given.
 
 /**
- * @typedef {{ ok: true } | { ok: false, error: 'herdr-missing' | 'gone' }} Typed — gone: the pane closed, or herdr does not
- *   answer
+ * @typedef {{ ok: true } | { ok: false, error: 'herdr-missing' | 'gone' }} Typed — gone: the pane closed, or what the keys were
+ *   for is not in front there any more, or herdr does not answer
  * @typedef {Typed | { ok: false, error: 'overtaken' }} TypeOutcome — overtaken: later keys of the same terminal came before
  * @typedef {{ typist: string, turn: number }} KeysTurn — where keys stand among those typed in one terminal of a page;
  *   typist: that terminal, by a name of its own; turn: counted from 1
  * @typedef {{ ok: true, text: string } | { ok: false, missing: boolean }} ScreenRead — missing: herdr is not installed
- * @typedef {{ read: (pane: string) => Promise<ScreenRead>, type: (pane: string, text: string) => Promise<Typed> }} PaneIo
+ * @typedef {{ read: (pane: string) => Promise<ScreenRead>, type: (pane: string, text: string) => Promise<Typed>, inFront: (pane: string) => Promise<readonly number[]> }} PaneIo —
+ *   inFront: the processes that have the pane's keys
  */
 
 /** @typedef {ReturnType<typeof createTerminals>} Terminals */
 
 /** How many of the terminals typed in last are known by the turn of their keys. */
 const knownTypists = 200;
+/** How long keys wait for what the page has under way in their pane: a prompt takes about as long, a side question minutes. */
+const commandMs = 1000;
 
 /**
- * @param {{ io: PaneIo, quickMs: number, slowMs: number, quickForMs: number }} deps — the screen is read every quickMs
- *   for quickForMs after it changed or was typed into, every slowMs otherwise
+ * @param {{ io: PaneIo, commands: Pick<import('./pane-turns.js').PaneTurns, 'isFree' | 'whenFree'>, quickMs: number, slowMs: number, quickForMs: number }} deps —
+ *   commands: what the page has under way in the panes; the screen is read every quickMs for quickForMs after it changed or was
+ *   typed into, every slowMs otherwise
  */
-export function createTerminals({ io, quickMs, slowMs, quickForMs }) {
+export function createTerminals({ io, commands, quickMs, slowMs, quickForMs }) {
   /** When each pane was typed into or changed last. */
   /** @type {Map<string, number>} */
   const lively = new Map();
@@ -78,6 +82,21 @@ export function createTerminals({ io, quickMs, slowMs, quickForMs }) {
     });
 
   /**
+   * Waits for a command of the page's to be over, for keys not to come into the middle of it: a prompt would have them before its
+   * Enter.
+   * @param {string} pane
+   * @returns {Promise<boolean>} — whether the keys may go in: not where the command left something else in front, to which they
+   *   would be other keys — the shell of an agent it ended
+   */
+  const isClearSoon = async (pane) => {
+    const before = await io.inFront(pane);
+    await commands.whenFree(pane, commandMs);
+    const now = await io.inFront(pane);
+    // what an agent runs comes and goes beside it; and herdr may not tell
+    return before.length === 0 || before.some((pid) => now.includes(pid));
+  };
+
+  /**
    * Sends what waits in the pane's outbox until nothing does; keys typed meanwhile go with the next send. Each send
    * wakes the pane's streams: the screen with the keys in it is read at once.
    * @param {string} pane
@@ -88,9 +107,10 @@ export function createTerminals({ io, quickMs, slowMs, quickForMs }) {
     /** @type {Typed} */
     let outcome = { ok: true };
     while (outbox.waiting !== '' && outcome.ok) {
+      const mayGoIn = commands.isFree(pane) || (await isClearSoon(pane));
       const text = outbox.waiting;
       outbox.waiting = '';
-      outcome = await io.type(pane, text);
+      outcome = mayGoIn ? await io.type(pane, text) : { ok: false, error: 'gone' };
       for (const wake of [...(sleepers.get(pane) ?? [])]) wake();
     }
     outboxes.delete(pane);

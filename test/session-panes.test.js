@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
 import { agyStartedId } from '../server/agy-live.js';
+import { paneIoOf } from '../server/herdr.js';
+import { createTerminals } from '../server/terminal.js';
 import { openViewerState } from '../server/viewer-state.js';
 import { composerOver, herdrViewOver } from '../test-support/agents.js';
 import { pressing } from '../test-support/dialogs.js';
@@ -651,6 +653,73 @@ for (const { beans } of agents) {
     assert.deepEqual(lost, [{ sent: false, shell: [] }, { sent: false, shell: [] }]);
   });
 }
+
+/**
+ * A viewer with the terminal of a tab open on the page as well, where keys are typed once herdr has been asked this while a command
+ * of the page is under way there.
+ * @param {Pick<SimulatedHerdr, 'run' | 'living' | 'end'>} herdr @param {Tab} tab
+ * @param {{ keys: string, after: (args: readonly string[]) => boolean }} typed
+ */
+function viewerTypedIn(herdr, tab, { keys, after }) {
+  /** @type {Promise<{ ok: boolean }> | undefined} */
+  let typing;
+  const viewer = viewerOver({
+    ...herdr,
+    async run(args) {
+      const reply = await herdr.run(args);
+      if (after(args) && !viewer.view.panes.isFree(tab.pane)) typing ??= terminals.type(tab.pane, keys);
+      return reply;
+    },
+  });
+  const terminals = createTerminals({ io: paneIoOf(herdr.run), commands: viewer.view.panes, quickMs: 40, slowMs: 500, quickForMs: 4000 });
+  return { ...viewer, areTyped: async () => (await typing)?.ok };
+}
+
+for (const { beans } of agents) {
+  // They would come between its text and its Enter, and be sent with it
+  test(`${beans.agent}_Should_GetThePromptAlone_When_KeysAreTypedInThePagesTerminalMeanwhile`, async () => {
+    const herdr = simulatedHerdr();
+    const tab = herdr.open('w1', beans);
+    const { composer, shown, areTyped } = viewerTypedIn(herdr, tab, { keys: ' and the peas', after: (args) => args.includes('Water them twice') });
+    await shown();
+
+    const { ok } = await composer.send(beans.id, 'Water them twice');
+
+    assert.deepEqual({ ok, areTyped: await areTyped(), got: sentTo(tab) }, { ok: true, areTyped: true, got: ['Water them twice', 'enter', ' and the peas'] });
+  });
+
+  test(`${beans.agent}_Should_LeaveNoKeysToTheShell_When_ItIsQuitAsTheyAreTypedInThePagesTerminal`, async () => {
+    const herdr = simulatedHerdr();
+    const tab = herdr.open('w1', beans);
+    const { view, shown, areTyped } = viewerTypedIn(herdr, tab, { keys: 'rm -r old\r', after: (args) => args[1] === 'process-info' });
+    await shown();
+
+    const quit = await view.carryOut('exitSession', { session: beans.id });
+
+    assert.deepEqual({ quit, areTyped: await areTyped(), shell: tab.typed }, { quit: { ok: true }, areTyped: false, shell: [] });
+  });
+}
+
+// It may take minutes to be answered, and its reader may want to close it in the terminal
+test('Keys typed in the page\'s terminal do not wait for a side question to be answered', async () => {
+  const herdr = simulatedHerdr();
+  const tab = herdr.open('w1', agents[0].beans);
+  const unanswered = {
+    ...herdr,
+    /** @param {readonly string[]} args */
+    async run(args) {
+      const reply = await herdr.run(args);
+      return args[1] === 'read' && reply.ok ? { ...reply, text: reply.text.replace('It is in src/config.ts.', '✻ Answering…') } : reply;
+    },
+  };
+  const { composer, shown, areTyped } = viewerTypedIn(unanswered, tab, { keys: 'c', after: () => tab.runs?.terminal.sent.includes('enter') === true });
+  await shown();
+
+  await composer.btw(beansId, 'where is the limit?');
+  await areTyped();
+
+  assert.deepEqual(tab.runs?.terminal.sent, ['/btw where is the limit?', 'enter', 'c', 'esc']);
+});
 
 test('A herdr started after the viewer is found once it is there', async () => {
   const herdr = simulatedHerdr();

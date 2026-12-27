@@ -109,7 +109,7 @@ export async function startViewer({
     transcripts,
     herdrView,
     composer: createComposer({ herdr, panes: herdrView.panes, agents }),
-    terminals: createTerminals({ io: paneIoOf(herdr), ...(isQuick ? terminalPace.bySocket : terminalPace.byProgram), quickForMs: terminalPace.quickForMs }),
+    terminals: createTerminals({ io: paneIoOf(herdr), commands: herdrView.panes, ...(isQuick ? terminalPace.bySocket : terminalPace.byProgram), quickForMs: terminalPace.quickForMs }),
     tabMemory: createTabMemory({ herdr, sample: computer.processTree }),
     desks,
     computer: { ...computer, openInEditor, vscode, power },

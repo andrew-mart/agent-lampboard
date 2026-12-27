@@ -375,6 +375,10 @@ export function paneIoOf(herdr) {
       if (succeeded(reply)) return { ok: true };
       return { ok: false, error: !reply.ok && reply.missing ? 'herdr-missing' : 'gone' };
     },
+    async inFront(pane) {
+      const reply = await herdr(['pane', 'process-info', '--pane', pane]);
+      return succeeded(reply) ? foregroundPids(reply.json) : [];
+    },
   };
 }
 
