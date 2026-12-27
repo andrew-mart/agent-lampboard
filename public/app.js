@@ -287,7 +287,6 @@ function mountFeed(id, agent, startAt) {
     // the check beside each bookmark flag hidden, as its user asked: the checks kept stay on the viewer (/api/checks),
     // shown again once the feed is given their store (check-store.js)
     checks: undefined,
-    // Antigravity CLI is rewound in its terminal alone
     onRewind: (prompt) => rewindDialog.open(id, prompt, agent),
     queue: { sendNow: sendQueue, takeBack: takeBackQueue },
     startAt,
@@ -562,15 +561,9 @@ state.watch(['layout', 'sessions', 'shown'], (now, before) => {
   address.goByItself(`#/${goTo}`, { withCursor: (session ?? terminal)?.isBegun() !== true });
 });
 
-/**
- * The prompts that wait go: those of the sessions not shown too, and those that a page closed out of the viewer's reach left
- * in the browser.
- */
-function sendWaiting() {
-  boxes.sendWaiting();
-}
-// an agent that asked something may have been answered, whether herdr shows anything of it or not
-state.watch(['layout', 'minute'], sendWaiting);
+// The prompts that wait go — those of the sessions not shown too, and those that a page closed out of the viewer's reach left in the
+// browser: an agent that asked something may have been answered, whether herdr shows anything of it or not
+state.watch(['layout', 'minute'], boxes.sendWaiting);
 
 /**
  * The documents of the side panel changed, or it was opened or put away: those put away are in the dock, and how busy the
