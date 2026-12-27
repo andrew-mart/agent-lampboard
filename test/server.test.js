@@ -474,9 +474,9 @@ test('A command of the page is carried out by the view of herdr, and what came o
 test('What is no command, or cannot be read as one, is refused in plain words and not carried out', async (t) => {
   const { port, carriedOut } = await withServer(t);
 
-  const refused = [await askFor(port, 'closeTab', { tab: '../w1 t1' }), await askFor(port, 'restartSession', { session: sessionId, compactAt: '800K; rm -rf ~' }), await askFor(port, 'reboot', { tab: 'w1:t1' }), await askFor(port, '', {})];
+  const refused = [await askFor(port, 'closeTab', { tab: '../w1 t1' }), await askFor(port, 'restartSession', { session: sessionId, variables: 'none', launcher: 'as-it-ran', compactAt: '800K; rm -rf ~' }), await askFor(port, 'reboot', { tab: 'w1:t1' }), await askFor(port, '', {})];
 
-  assert.deepEqual(refused.map(({ status, body }) => [status, body]), [[400, 'Bad tab'], [400, 'Bad threshold to compact at'], [404, 'Not found'], [404, 'Not found']]);
+  assert.deepEqual(refused.map(({ status, body }) => [status, body]), [[400, 'Bad tab'], [400, 'Bad compactAt'], [404, 'Not found'], [404, 'Not found']]);
   assert.deepEqual(carriedOut, []);
 });
 

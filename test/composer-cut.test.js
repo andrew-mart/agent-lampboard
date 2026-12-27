@@ -4,8 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, File: window.File, Blob: window.Blob, FileReader: window.FileReader });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '8b2d4f60-6666-4777-8888-999900001111';
 const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -36,16 +35,16 @@ test('composer_Should_PutThePromptClaudeGotCutShortBackWhole_Once', async (t) =>
     },
   });
   localStorage.setItem(`viewer.draft.${sessionId}`, 'And archive it');
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId);
   t.after(() => composer.dispose());
   window.document.body.append(composer.element);
   const box = composer.element.querySelector('.composer-input');
   const status = composer.element.querySelector('.composer-status');
   assert.ok(box instanceof window.HTMLTextAreaElement && status instanceof window.HTMLElement);
   await until(() => taken.length > 0);
-  composer.pokeLive();
+  composer.box.poke();
   await settled();
-  composer.pokeLive();
+  composer.box.poke();
   await settled();
 
   assert.deepEqual(
@@ -82,7 +81,7 @@ test('composer_Should_SendThePromptThroughAFile_When_AskedAfterItCameCutShort', 
     },
   });
   localStorage.removeItem(`viewer.draft.${sessionId}`);
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId);
   t.after(() => composer.dispose());
   window.document.body.append(composer.element);
   const throughFile = composer.element.querySelector('.composer-through-file');

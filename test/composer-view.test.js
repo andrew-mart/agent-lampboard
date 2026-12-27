@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { composerState, outcomeMessage, parseArchiveReply, parseBtwReply, parseLiveState, parseOutcome, parseStopOutcome, promptCut, promptCutMessage, promptForBox, sideQuestionOf, withCommand, withPoint } from '../public/model/composer.js';
+import { composerState, oneAfterAnother, outcomeMessage, parseArchiveReply, parseBtwReply, parseLiveState, parseOutcome, parseStopOutcome, promptCut, promptCutMessage, promptForBox, sideQuestionOf, withCommand, withPoint } from '../public/model/composer.js';
 import { parseDialogReply } from '../public/model/dialog.js';
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
@@ -142,6 +142,13 @@ test('withPoint_Should_PutThePointAfterWhatIsWritten_WithRoomForTheAnswerUnderIt
     '👉 Was the trip on 06.11 one or two?\n\n',
     '👉 Keep the old sort?\n\nYes, keep it\n\n👉 Was the trip on 06.11 one or two?\n\n',
   ]);
+});
+
+test('oneAfterAnother_Should_PartWordsByABlankLine_LeavingOutThoseThatAreNone', () => {
+  assert.deepEqual(
+    [oneAfterAnother('Run the tests\n', 'Then commit'), oneAfterAnother('', ' Then commit'), oneAfterAnother('Run the tests ', ' \n')],
+    ['Run the tests\n\nThen commit', ' Then commit', 'Run the tests '],
+  );
 });
 
 // A command an answer names, pressed, goes into the box where its cursor is — the whole box, for an empty one — a space

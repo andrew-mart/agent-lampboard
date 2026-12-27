@@ -47,6 +47,7 @@
  * @property {boolean} isSeen whether its user can see it: not while it is scrolled away with the list it is in, or in a
  *   drawer slid off the screen or a panel put away. The browser tells of it, a moment after
  * @property {boolean} isLeft whether the last press landed elsewhere: its user has gone on to something else
+ * @property {Set<Promise<unknown>>} awaited the answers it is kept open for
  */
 
 /**
@@ -128,7 +129,7 @@ export function createOverlays() {
   const onKey = (event) => {
     if (event.key !== 'Escape' || isTaken(event)) return;
     const overlay = topmost(event);
-    if (overlay === undefined || overlay.how.closesOn === 'escape' || holds(overlay, event.target)) return;
+    if (overlay === undefined || closesOnNow(overlay) === 'escape' || holds(overlay, event.target)) return;
     shutByEscape(overlay, event);
   };
   /** @param {PointerEvent} event */
@@ -193,7 +194,7 @@ export function createOverlays() {
     const from = [element, ...openedFrom(opening)];
     const parent = before.findLast((overlay) => from.some((one) => overlay.element.contains(one)));
     /** @type {Overlay} */
-    const overlay = { element, how: opening, parent, focusBefore: document.activeElement, isSeen: true, isLeft: false, putBack: show(element, opening) };
+    const overlay = { element, how: opening, parent, focusBefore: document.activeElement, isSeen: true, isLeft: false, awaited: new Set(), putBack: show(element, opening) };
     overlayOf.set(element, overlay);
     order.push(new WeakRef(overlay));
     sight.observe(element);
@@ -227,6 +228,23 @@ export function createOverlays() {
       opening.opener?.setAttribute('aria-expanded', 'true');
       // all of them: a question asked in a menu makes the menu wider
       for (const overlay of inPage()) overlay.how.place?.(overlay.element);
+    },
+    /**
+     * Keeps an open element open, whatever is pressed elsewhere, until what was asked in it is answered: it may have to tell that
+     * nothing came of that. Escape closes it all the same.
+     * @template Answer
+     * @param {HTMLElement} element
+     * @param {Promise<Answer>} asked
+     * @returns {Promise<Answer>} the answer, the element closing again as it did
+     */
+    async keepOpen(element, asked) {
+      const awaited = overlayOf.get(element)?.awaited;
+      awaited?.add(asked);
+      try {
+        return await asked;
+      } finally {
+        awaited?.delete(asked);
+      }
     },
     /**
      * Closes an element if it is open, and what was opened from it first.
@@ -281,10 +299,15 @@ function show(element, { insteadOf }) {
   };
 }
 
+/** What closes it now: Escape alone while it waits for an answer. @param {Overlay} overlay @returns {ClosesOn} */
+function closesOnNow({ how: { closesOn = 'press' }, awaited }) {
+  return awaited.size === 0 ? closesOn : 'escape';
+}
+
 /** @param {Overlay} overlay @param {PressKind} kind @param {EventTarget | null} target @returns {boolean} whether a press there closes it */
 function isClosedBy(overlay, kind, target) {
-  const { element, how: { closesOn = 'press' } } = overlay;
-  return closesOn === 'shade' ? kind !== 'press' && target === element : closesOn === kind && !holds(overlay, target);
+  const closesOn = closesOnNow(overlay);
+  return closesOn === 'shade' ? kind !== 'press' && target === overlay.element : closesOn === kind && !holds(overlay, target);
 }
 
 /** @param {Overlay} overlay @param {EventTarget | null} target @returns {boolean} whether it is in the element, or on its button */

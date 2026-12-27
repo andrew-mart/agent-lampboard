@@ -13,9 +13,7 @@ const dragFrom = 4;
  *   — count: the page's count of the phrases sent most, the most first, the same for every tab; put: one pressed,
  *   into the box; shown: whether the row is on, as this device keeps it; watch: told when it is turned on or off
  *   elsewhere — the page's menu — till let go of
- * @returns {{ element: HTMLElement, refresh: () => Promise<void>, dispose: () => void }} — element: the row, drawn at
- *   once; refresh: a prompt sent — the viewer asked again, if the row is on, and every tab's row drawn from its answer;
- *   dispose: told nothing more
+ * @returns {{ element: HTMLElement, dispose: () => void }} — element: the row, drawn at once; dispose: told nothing more
  */
 export function createPhraseBar({ count, put, shown, watch }) {
   const element = h('div', { className: 'phrase-bar', attrs: { hidden: '', role: 'toolbar', 'aria-label': 'Phrases you send most' } });
@@ -101,9 +99,6 @@ export function createPhraseBar({ count, put, shown, watch }) {
 
   return {
     element,
-    refresh: async () => {
-      if (shown()) await count.reread();
-    },
     dispose: () => {
       stopCounting();
       stopWatching();

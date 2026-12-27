@@ -26,7 +26,8 @@ const notes = /** @type {const} */ ({ claude: 'Edits made by shell commands are 
 const onlyChoice = /** @type {const} */ ({ codex: 'conversation', agy: 'both' });
 
 /**
- * @param {{ onDone: (reply: RewindReply & { ok: true }) => void }} hooks — after a rewind went through
+ * @param {{ onDone: (session: string, reply: RewindReply & { ok: true }) => void }} hooks — a session was rewound: the page
+ *   may show another one by then
  */
 export function createRewindDialog({ onDone }) {
   const quote = h('blockquote', { className: 'rewind-quote' });
@@ -60,14 +61,15 @@ export function createRewindDialog({ onDone }) {
     button.addEventListener('click', () => {
       const action = button.dataset.action;
       if (target === undefined || action === undefined || busy) return;
+      const { sessionId, prompt } = target;
       setBusy(true);
       status.textContent = 'Rewinding in the terminal…';
       status.dataset.tone = 'ok';
-      void post(target.sessionId, target.prompt.id, action).then((reply) => {
+      void post(sessionId, prompt.id, action).then((reply) => {
         setBusy(false);
         if (reply?.ok === true) {
           dialog.close();
-          onDone(reply);
+          onDone(sessionId, reply);
           return;
         }
         status.textContent = reply === undefined ? 'The viewer server did not answer.' : rewindMessage(reply);

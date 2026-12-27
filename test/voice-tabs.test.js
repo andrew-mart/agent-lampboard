@@ -8,8 +8,7 @@ Object.assign(globalThis, { window, document: window.document, HTMLElement: wind
   fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })),
 });
 const { createVoiceDock } = await import('../public/view/voice.js');
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const settled = () => new Promise((done) => setTimeout(done, 20));
 
@@ -64,16 +63,15 @@ function browser(t, onChange) {
   }
   Object.assign(window, { WebSocket: Signal, RTCPeerConnection: Peer });
   const voices = createVoiceDock(undefined, onChange);
-  const asides = createAsideStore();
   window.document.body.append(voices.element);
-  /** @type {ReturnType<typeof createComposer> | undefined} */
+  /** @type {ReturnType<typeof openComposer> | undefined} */
   let view;
   /** @param {string} id */
   const visit = async (id) => {
     view?.element.remove();
     view?.voiceOptions?.remove();
     view?.dispose();
-    view = createComposer(id, { voices, agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides, onSent: () => undefined, onDialog: () => undefined });
+    view = openComposer(id, { voices, agent: 'codex' });
     // the options are the session header's: in its menu
     window.document.body.append(view.element, ...(view.voiceOptions === undefined ? [] : [view.voiceOptions]));
     await settled();

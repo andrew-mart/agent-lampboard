@@ -4,50 +4,49 @@ import { commandNames, readCommand, readReply } from '../public/model/herdr-comm
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 
-/** Each command as the page asks for it, and what is said when a part it needs is left out. @type {Record<string, [told: Record<string, unknown>, refusal?: string]>} */
+/** Each command as the page asks for it, with the parts it needs. @type {Record<string, Record<string, unknown>>} */
 const commands = {
-  renameTab: [{ tab: 'w1:t2', label: '🐞 api' }, 'Bad tab name'],
-  closeTab: [{ tab: 'w1:t2' }, 'Bad tab'],
-  focusTab: [{ tab: 'w1:t2' }, 'Bad tab'],
-  moveTab: [{ tab: 'w1:t2', place: 0 }, 'Bad tab place'],
-  moveTabToWorkspace: [{ tab: 'w1:t2', workspace: 'w3D' }, 'Bad tab or workspace'],
-  setTabLamps: [{ tab: 'w1:t2', lamps: 'off' }, 'Bad tab lamps'],
-  createTab: [{ tab: 'w1:t2', start: 'claude-gpt' }, 'Bad new tab'],
-  duplicateTab: [{ tab: 'w1:t2' }, 'Bad tab'],
-  continueTab: [{ tab: 'w1:t2' }, 'Bad tab'],
-  createWorkspace: [{ label: 'notes', folder: '~/notes', start: 'shell' }, 'Bad new workspace'],
-  renameWorkspace: [{ workspace: 'w1', label: 'shop' }, 'Bad workspace name'],
-  setWorkspaceIcon: [{ workspace: 'w1', icon: 'lucide:wallet@green' }, 'Bad workspace icon'],
-  closeWorkspace: [{ workspace: 'w1' }, 'Bad workspace'],
-  moveWorkspace: [{ workspace: 'w1', place: 2 }, 'Bad workspace place'],
-  hideWorkspace: [{ workspace: 'w1' }, 'Bad workspace'],
-  showWorkspace: [{ workspace: 'w1' }, 'Bad workspace'],
-  groupWorkspace: [{ workspace: 'w1', group: 'Work' }, 'Bad workspace group'],
-  renameGroup: [{ group: 'Work', name: 'Office' }, 'Bad group name'],
-  moveGroup: [{ group: 'Office', before: 'Home' }, 'Bad group place'],
-  hidePane: [{ pane: 'w3D:pK' }, 'Bad pane'],
-  showHiddenPanes: [{}],
-  restartSession: [{ session }, 'Bad session id'],
-  exitSession: [{ session }, 'Bad session id'],
-  reopenSession: [{ session }, 'Bad session id'],
+  renameTab: { tab: 'w1:t2', label: '🐞 api' },
+  closeTab: { tab: 'w1:t2' },
+  focusTab: { tab: 'w1:t2' },
+  moveTab: { tab: 'w1:t2', place: 0 },
+  moveTabToWorkspace: { tab: 'w1:t2', workspace: 'w3D' },
+  setTabLamps: { tab: 'w1:t2', lamps: 'off' },
+  createTab: { tab: 'w1:t2', start: 'claude-gpt' },
+  duplicateTab: { tab: 'w1:t2' },
+  continueTab: { tab: 'w1:t2' },
+  createWorkspace: { label: 'notes', folder: '~/notes', start: 'shell', create: false },
+  renameWorkspace: { workspace: 'w1', label: 'shop' },
+  setWorkspaceIcon: { workspace: 'w1', icon: 'lucide:wallet@green' },
+  closeWorkspace: { workspace: 'w1' },
+  moveWorkspace: { workspace: 'w1', place: 2 },
+  hideWorkspace: { workspace: 'w1' },
+  showWorkspace: { workspace: 'w1' },
+  groupWorkspace: { workspace: 'w1', group: 'Work' },
+  renameGroup: { group: 'Work', name: 'Office' },
+  moveGroup: { group: 'Office', before: 'Home' },
+  hidePane: { pane: 'w3D:pK' },
+  showHiddenPanes: {},
+  restartSession: { session, variables: 'given', launcher: 'as-it-ran' },
+  exitSession: { session },
+  reopenSession: { session },
 };
 /** What a command that is told no more than that is taken to ask for. @type {Record<string, Record<string, unknown>>} */
 const unlessTold = {
   createTab: { label: undefined, folder: undefined },
-  createWorkspace: { create: false },
-  restartSession: { variables: 'given', launcher: 'as-it-ran', compactAt: undefined },
+  restartSession: { compactAt: undefined },
 };
 
 test('Every command there is is read, with what goes with it', () => {
-  const read = Object.entries(commands).map(([name, [told]]) => readCommand(name, told));
+  const read = Object.entries(commands).map(([name, told]) => readCommand(name, told));
 
-  assert.deepEqual(read, Object.entries(commands).map(([name, [told]]) => ({ name, parts: { ...told, ...unlessTold[name] } })));
+  assert.deepEqual(read, Object.entries(commands).map(([name, told]) => ({ name, parts: { ...told, ...unlessTold[name] } })));
   assert.deepEqual(Object.keys(commands).toSorted(), commandNames.toSorted());
 });
 
 test('A command is refused when any part it needs is left out', () => {
-  for (const [name, [told, refusal]] of Object.entries(commands)) {
-    for (const part of Object.keys(told)) assert.deepEqual(readCommand(name, { ...told, [part]: undefined }), { refusal }, `${name} without its ${part}`);
+  for (const [name, told] of Object.entries(commands)) {
+    for (const part of Object.keys(told)) assert.deepEqual(readCommand(name, { ...told, [part]: undefined }), { refusal: `Bad ${part}` }, `${name} without its ${part}`);
   }
 });
 
@@ -65,7 +64,7 @@ test('What is no command is none, whatever a plain object has by that name', () 
 /** What a part of a command is read as, by what is told in its place. @param {string} name @param {string} part @param {readonly unknown[]} told */
 const readAs = (name, part, told) =>
   told.map((one) => {
-    const asked = readCommand(name, { ...commands[name]?.[0], [part]: one });
+    const asked = readCommand(name, { ...commands[name], [part]: one });
     if (asked === undefined || !('parts' in asked)) return asked;
     return Reflect.get(asked.parts, part);
   });
@@ -83,10 +82,12 @@ for (const { what, of: [name, part], read, refused } of /** @type {readonly { wh
   { what: 'A place among the workspaces', of: ['moveWorkspace', 'place'], read: [0, 12], refused: [-1, 1.5, '2'] },
   { what: 'What the lamps are to be', of: ['setTabLamps', 'lamps'], read: ['on', 'off'], refused: ['dim', 'ON'] },
   { what: 'What a tab starts with', of: ['createTab', 'start'], read: ['shell', 'claude', 'claude-gpt', 'codex', 'agy'], refused: ['rm -rf', 'Claude'] },
+  { what: 'The variables of a restart', of: ['restartSession', 'variables'], read: ['none', 'given'], refused: ['all'] },
+  { what: 'The launcher of a restart', of: ['restartSession', 'launcher'], read: ['as-it-ran', 'claude', 'claude-gpt'], refused: ['rm -rf'] },
   { what: 'What a workspace starts with', of: ['createWorkspace', 'start'], read: ['shell', 'claude', 'claude-gpt', 'codex', 'agy'], refused: ['rm -rf'] },
 ]))
   test(`${what} is taken for what it is, and nothing else for it`, () => {
-    const refusal = commands[name]?.[1];
+    const refusal = `Bad ${part}`;
 
     assert.deepEqual(readAs(name, part, read), read);
     assert.deepEqual(readAs(name, part, [...strange, ...refused]), Array(strange.length + refused.length).fill({ refusal }));
@@ -95,9 +96,9 @@ for (const { what, of: [name, part], read, refused } of /** @type {readonly { wh
 test('A name may be anything written, a group’s no longer than sixty characters', () => {
   const [longest, longer] = ['x'.repeat(60), 'x'.repeat(61)];
 
-  assert.deepEqual(readAs('renameTab', 'label', ['', ' a\nb ', longer, 7, null]), ['', ' a\nb ', longer, { refusal: 'Bad tab name' }, { refusal: 'Bad tab name' }]);
+  assert.deepEqual(readAs('renameTab', 'label', ['', ' a\nb ', longer, 7, null]), ['', ' a\nb ', longer, { refusal: 'Bad label' }, { refusal: 'Bad label' }]);
   for (const [name, part] of [['renameGroup', 'group'], ['renameGroup', 'name'], ['moveGroup', 'group'], ['moveGroup', 'before'], ['groupWorkspace', 'group']]) {
-    const refusal = commands[name ?? '']?.[1];
+    const refusal = `Bad ${part}`;
     assert.deepEqual(readAs(name ?? '', part ?? '', ['', 'a\nb', longest, longer, 7]), ['', 'a\nb', longest, { refusal }, { refusal }], `${name}: ${part}`);
   }
 });
@@ -105,27 +106,32 @@ test('A name may be anything written, a group’s no longer than sixty character
 test('Of no group, after them all, no icon picked: null tells it, and what is left out does not', () => {
   assert.deepEqual(
     [readAs('groupWorkspace', 'group', [null, undefined]), readAs('moveGroup', 'before', [null, undefined]), readAs('setWorkspaceIcon', 'icon', [null, undefined])],
-    [[null, { refusal: 'Bad workspace group' }], [null, { refusal: 'Bad group place' }], [null, { refusal: 'Bad workspace icon' }]],
+    [[null, { refusal: 'Bad group' }], [null, { refusal: 'Bad before' }], [null, { refusal: 'Bad icon' }]],
   );
 });
 
 test('An icon is read as it is kept: an emoji, or one of Lucide’s with a colour there is', () => {
-  const refusal = 'Bad workspace icon';
+  const refusal = 'Bad icon';
 
   assert.deepEqual(readAs('setWorkspaceIcon', 'icon', ['🐞', 'lucide:wallet@green', 'lucide:wallet@mauve', 'lucide:../x', 'shop', 7]), ['🐞', 'lucide:wallet@green', 'lucide:wallet', { refusal }, { refusal }, { refusal }]);
 });
 
-test('What a command may do without is as if left out when it cannot be read', () => {
-  assert.deepEqual(readAs('createTab', 'label', ['tests', 7, null]), ['tests', undefined, undefined]);
-  assert.deepEqual(readAs('createTab', 'folder', ['~/shop', 7, null]), ['~/shop', undefined, undefined]);
-  assert.deepEqual(readAs('createWorkspace', 'create', [true, false, 'yes', 1]), [true, false, false, false]);
-  assert.deepEqual(readAs('restartSession', 'variables', ['none', 'given', 'all']), ['none', 'given', 'given']);
-  assert.deepEqual(readAs('restartSession', 'launcher', ['claude', 'claude-gpt', 'rm -rf']), ['claude', 'claude-gpt', 'as-it-ran']);
+test('A new tab may do without a name and a folder of its own; one that cannot be read is refused all the same', () => {
+  for (const part of ['label', 'folder']) {
+    const refusal = `Bad ${part}`;
+    assert.deepEqual(readAs('createTab', part, ['~/shop', '', undefined, 7, null]), ['~/shop', '', undefined, { refusal }, { refusal }]);
+  }
+});
+
+test('Whether the folder of a new workspace is made is told outright', () => {
+  const refusal = 'Bad create';
+
+  assert.deepEqual(readAs('createWorkspace', 'create', [true, false, undefined, 'yes', 1]), [true, false, { refusal }, { refusal }, { refusal }]);
 });
 
 // It is typed into a shell ahead of agy
 test('A threshold to compact at is a threshold, null for agy’s own, or left out as it was', () => {
-  const refusal = 'Bad threshold to compact at';
+  const refusal = 'Bad compactAt';
 
   assert.deepEqual(readAs('restartSession', 'compactAt', [' 800k ', null, undefined, '800K; rm -rf ~', '', 7]), ['800K', null, undefined, { refusal }, { refusal }, { refusal }]);
 });

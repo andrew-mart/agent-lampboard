@@ -50,6 +50,9 @@ export const askerNames = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigra
  */
 const resumeCommands = { claude: (id) => `claude --resume ${id}`, codex: (id) => `codex resume ${id}`, agy: (id) => `agy --conversation ${id}` };
 
+/** What is said of something that the viewer was told, and did not answer. */
+export const noAnswer = 'The viewer server did not answer.';
+
 /**
  * What the box says while empty for an agent at its prompt — and before the viewer tells the session's state: the box
  * takes typing then too.
@@ -100,6 +103,16 @@ export function composerState(live, session) {
     default:
       return exhaustive(live);
   }
+}
+
+/**
+ * Whether the agent is at its prompt: idle — with a command of its left running in the background too, Claude Code's
+ * "shell" — and asking nothing, or closed: a turn it was in is over.
+ * @param {LiveState | undefined} live
+ */
+export function isAtPrompt(live) {
+  if (live?.state === 'offline') return true;
+  return live?.state === 'live' && (live.status === 'idle' || live.status === 'shell') && live.dialog === undefined;
 }
 
 /** @param {unknown} json @returns {ClearInputOutcome | undefined} */
@@ -472,8 +485,18 @@ export function promptForBox(prompt, draft) {
     return url === undefined ? [] : [url];
   });
   const whole = images.length === attached.paths.length;
-  const words = whole ? attached.text : prompt;
-  return { text: draft.trim() === '' ? words : `${words}\n\n${draft}`, images: whole ? images : [] };
+  return { text: oneAfterAnother(whole ? attached.text : prompt, draft), images: whole ? images : [] };
+}
+
+/**
+ * Words in the box one after another, a blank line between them.
+ * @param {string} first
+ * @param {string} then
+ * @returns {string}
+ */
+export function oneAfterAnother(first, then) {
+  if (first.trim() === '') return then;
+  return then.trim() === '' ? first : `${first.trimEnd()}\n\n${then}`;
 }
 
 /**

@@ -17,8 +17,7 @@ export function askToClose({ within, yes, no, close, onClosed, onRefused }, over
   no.addEventListener('click', () => overlays.close(within));
   yes.addEventListener('click', () => {
     yes.disabled = true;
-    overlays.open(within, { closesOn: 'escape' });
-    void close().then(({ ok }) => {
+    void overlays.keepOpen(within, close()).then(({ ok }) => {
       if (ok) return onClosed();
       // left meanwhile, there is no one to tell
       if (!within.isConnected) return;

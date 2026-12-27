@@ -85,6 +85,9 @@ export function createBrowser(device, kept = {}) {
         queueMicrotask,
         IntersectionObserver: NoObserver,
         ResizeObserver: NoObserver,
+        // a picture is read at once, or for as long as the reader who picked it said (reader.js: attach)
+        createImageBitmap: (/** @type {Blob} */ picture) =>
+          new Promise((resolve) => window.setTimeout(() => resolve({ width: 8, height: 8, close: nothing }), Reflect.get(picture, 'readFor') ?? 0)),
         indexedDB: indexedDbOf(databases),
         AudioContext: Audio,
         open: (/** @type {string} */ address) => void tabs.push(address),
@@ -95,6 +98,7 @@ export function createBrowser(device, kept = {}) {
           }),
         },
       });
+      Object.assign(window.URL, { createObjectURL: () => 'blob:picture', revokeObjectURL: nothing });
       Object.defineProperty(window.navigator, 'serviceWorker', { value: { register: async () => undefined, ready: Promise.resolve() } });
       const loaded = files.map((path) => ({ name: new URL(path, window.location.href).href }));
       const openedAt = now();
