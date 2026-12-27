@@ -48,6 +48,19 @@ test('request_Should_TellHerdrsErrorAndAbsentHerdr', async (t) => {
   assert.equal(nobody.ok, false);
 });
 
+// herdr may have pressed the key all the same: only one it never got is sure not to be
+test('A request whose answer is lost is told apart from one that never came to herdr', async (t) => {
+  const asked = async (/** @type {string} */ socketPath) => {
+    const reply = await socketRunner(createHerdrSocket(socketPath, 50), async () => ({ ok: false, error: 'the program was started', missing: false }))(['pane', 'send-keys', 'w2:p1', 'enter']);
+    return !reply.ok && reply.isLost === true;
+  };
+  const silent = await listeningHerdr(t, () => undefined);
+  const endedAtOnce = await listeningHerdr(t, () => ({ result: { type: 'ok' } }), () => []);
+  const refusing = await listeningHerdr(t, () => ({ error: { code: 'pane_not_found', message: 'no pane w2:p1' } }));
+
+  assert.deepEqual(await Promise.all([silent.socketPath, endedAtOnce.socketPath, refusing.socketPath, join(tmpdir(), 'no-herdr-here', 'herdr.sock')].map(asked)), [true, true, false, false]);
+});
+
 // The viewer's herdr commands go through the socket — a millisecond or two each, where starting the herdr program takes a
 // tenth of a second — and come back as the program prints them: its JSON, or the screen's text for pane read
 test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints', async (t) => {
@@ -141,4 +154,32 @@ test('request_Should_AskForScreenAndKeysFirst_BeforeQueuedBackgroundRequests', a
     herdr.requests.map((request) => request.method),
     ['session.snapshot', 'pane.process_info', 'pane.send_text', 'pane.read', 'tab.list', 'workspace.list'],
   );
+});
+
+// The screens of the terminals open on the page are read all the time, and there is always one more to be read
+test('Screens read without a pause leave the other requests their turn', async (t) => {
+  const herdr = await listeningHerdr(t, () => ({ result: { type: 'ok' } }));
+  const socket = createHerdrSocket(herdr.socketPath);
+  let isTold = false;
+  const readings = ['w3:p1', 'w3:p2', 'w3:p3'].map(async (pane) => {
+    while (!isTold && herdr.requests.length < 60) await socket.request('pane.read', { pane_id: pane });
+  });
+
+  await socket.request('session.snapshot', {});
+  isTold = true;
+  await Promise.all(readings);
+
+  const place = herdr.requests.findIndex(({ method }) => method === 'session.snapshot');
+  assert.ok(place < 10, `asked after ${place} screens`);
+});
+
+// A key is for what the terminal showed as it was pressed
+test('A key that waited behind a request herdr does not answer is not pressed when that is given up', async (t) => {
+  const herdr = await listeningHerdr(t, ({ method }) => (method === 'pane.read' ? undefined : { result: { type: 'ok' } }));
+  const socket = createHerdrSocket(herdr.socketPath, 50);
+
+  const replies = await Promise.all([socket.request('pane.read', { pane_id: 'w3:p1' }), socket.request('pane.send_keys', { pane_id: 'w3:p1', keys: ['enter'] })]);
+  const later = await socket.request('pane.send_keys', { pane_id: 'w3:p1', keys: ['esc'] });
+
+  assert.deepEqual([replies.map((reply) => reply.ok), later.ok, herdr.requests.map(({ params }) => params.keys)], [[false, false], true, [undefined, ['esc']]]);
 });

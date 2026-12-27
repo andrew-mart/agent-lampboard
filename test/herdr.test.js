@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { tempDir } from '../test-support/temp-dir.js';
-import { findHerdr, foregroundPids, forkedFrom, movedTo, openedWith, paneIoOf, parseSavedHerdr, pasteAsTyped, toTerminalInput } from '../server/herdr.js';
+import { findHerdr, foregroundPids, forkedFrom, movedTo, openedWith, paneIoOf, parseSavedHerdr, toTerminalInput, withPaste } from '../server/herdr.js';
 import { openViewerState } from '../server/viewer-state.js';
 
 // herdr tells its program and its socket in the environment of its panes. The shortcut in the Start menu starts the viewer
@@ -27,6 +27,11 @@ test('parseSavedHerdr_Should_AcceptOnlyCompleteSettings', () => {
 
 test('toTerminalInput_Should_KeepLinesAsLineFeedsSoEnterDoesNotSubmitEarly', () => {
   assert.equal(toTerminalInput('first\r\nsecond\rthird\n\n'), 'first\nsecond\nthird');
+});
+
+// Copied from a log, a text may hold an Esc before its colours: in a terminal it is the key, and what follows could end a paste
+test('A prompt has no characters that a terminal takes for keys', () => {
+  assert.equal(toTerminalInput('see \u001b[31mthe beans\u001b[201~\u0003 \u007fin\ttwo rows'), 'see [31mthe beans[201~ in\ttwo rows');
 });
 
 test('foregroundPids_Should_ReadProcessesInPane', () => {
@@ -110,21 +115,22 @@ test('forkedFrom_Should_ReadSessionProcessForkedFrom', () => {
   );
 });
 
-// herdr's program has no paste — only its socket has: without the socket, a text to paste goes in typed; every other
-// command goes to the program as it is
-test('pasteAsTyped_Should_TypeTextToPaste_AndLeaveOtherCommandsAsTheyAre', async () => {
+// herdr's program has no paste — only its socket has
+test('A text to paste goes in by the program of herdr within the marks of a paste, every other command as it is', async () => {
   /** @type {string[][]} */
   const started = [];
-  const run = pasteAsTyped(async (args) => {
+  const run = withPaste(async (args) => {
     started.push([...args]);
     return { ok: true, json: undefined, text: '' };
   });
 
-  await run(['pane', 'paste-text', 'w2:p1', 'Go on']);
+  await run(['pane', 'paste-text', 'w2:p1', 'Go on\nand cover it']);
+  await run(['pane', 'send-text', 'w2:p1', 'ls']);
   await run(['pane', 'send-keys', 'w2:p1', 'enter']);
 
   assert.deepEqual(started, [
-    ['pane', 'send-text', 'w2:p1', 'Go on'],
+    ['pane', 'send-text', 'w2:p1', '\u001b[200~Go on\nand cover it\u001b[201~'],
+    ['pane', 'send-text', 'w2:p1', 'ls'],
     ['pane', 'send-keys', 'w2:p1', 'enter'],
   ]);
 });
