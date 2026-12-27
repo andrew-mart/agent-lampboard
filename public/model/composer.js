@@ -29,7 +29,6 @@ import { isRecord, text } from './narrow.js';
  * @typedef {{ ok: true, text: string } | { ok: false, error: SendRefusal | 'queue-changed' | 'box-not-cleared' }} TakeBackOutcome
  * @typedef {{ shown: boolean, enabled: boolean, canInterrupt: boolean, canReopen: boolean, placeholder: string, hint: string }} ComposerView
  *   canReopen: the session is not running — it can be opened again in herdr, where it ran
- * @typedef {'physical' | 'touch'} Keyboard
  * @typedef {Exclude<SendRefusal, 'send-failed'> | 'side-open' | 'screen-unreadable' | 'box-not-empty' | 'not-asked' | 'no-answer' | 'answer-unreadable' | 'panel-closed'} BtwRefusal
  *   — why a side question got no answer
  * @typedef {{ ok: true, answer: string } | { ok: true, side: string } | { ok: false, error: BtwRefusal }} BtwReply — the /api/btw
@@ -536,17 +535,15 @@ export function withPasted(draft, words, from, to) {
  * @returns {string}
  */
 export function withPoint(draft, point) {
-  const written = draft.trimEnd();
-  return `${written === '' ? '' : `${written}\n\n`}${point}\n\n`;
+  return `${oneAfterAnother(draft, point)}\n\n`;
 }
 
 /**
  * The side question in the box: what follows "/btw" at its start, as the terminal takes it; empty for a bare "/btw".
  * @param {string} text — the box
- * @param {Agent} [_agent] - whose session
  * @returns {string | undefined} — none when the box holds an ordinary prompt
  */
-export function sideQuestionOf(text, _agent) {
+export function sideQuestionOf(text) {
   const match = /^\s*\/btw(?:\s+([\s\S]*))?$/.exec(text);
   return match === null ? undefined : (match[1] ?? '').trim();
 }

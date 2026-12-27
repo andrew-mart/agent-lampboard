@@ -173,14 +173,10 @@ test('promptForBox_Should_LeaveImageListAsTextWhenViewerDidNotSaveEveryImage', (
 
 // "/btw" in the box asks aside, as in the terminal; bare "/btw" is a side question with nothing asked yet — sent to the
 // terminal it would reopen the last answer there and leave the panel open. Claude, Codex and agy all ask aside
-test('sideQuestionOf_Should_TakeQuestionAfterBtw_OnlyAtStartOfBox_ForAgentsThatAskAside', () => {
+test('sideQuestionOf_Should_TakeQuestionAfterBtw_OnlyAtStartOfBox', () => {
   assert.deepEqual(
-    {
-      claude: ['/btw where is the retry limit?', '  /btw  which file\nand which line? ', '/btw', '/btwx go on', 'Fix it, /btw keep the tests'].map((text) => sideQuestionOf(text, 'claude')),
-      codex: sideQuestionOf('/btw where is the retry limit?', 'codex'),
-      agy: sideQuestionOf('/btw where is the retry limit?', 'agy'),
-    },
-    { claude: ['where is the retry limit?', 'which file\nand which line?', '', undefined, undefined], codex: 'where is the retry limit?', agy: 'where is the retry limit?' },
+    ['/btw where is the retry limit?', '  /btw  which file\nand which line? ', '/btw', '/btwx go on', 'Fix it, /btw keep the tests'].map(sideQuestionOf),
+    ['where is the retry limit?', 'which file\nand which line?', '', undefined, undefined],
   );
 });
 

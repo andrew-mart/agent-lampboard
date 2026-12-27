@@ -1,6 +1,7 @@
 // @ts-check
 // The prompt box under the feed: it draws what the box of a session holds (prompt-box.js) and tells it what the reader did.
-// It is made anew each time its session is opened, and holds nothing itself but where the cursor is and what is folded.
+// It is made anew each time its session is opened, and holds nothing itself but where the cursor is, what is folded, and a prompt
+// that stands in the field until the terminal has it (prompt-field.js).
 // "/btw …" asks aside, as in the terminal: the answer shows over the box and never joins the feed. A choice the agent waits
 // for shows over the box too, and is answered from there. A command typed — a slash first — has the session's commands and
 // skills offered over the box (command-menu.js).
