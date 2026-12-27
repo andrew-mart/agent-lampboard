@@ -37,7 +37,7 @@ const pinsKept = {
   parse: parseSessionPins,
   /** @param {SessionPins} now @param {PinChangeMade} made @returns {SessionPins} */
   apply: (now, { scope, desk, change }) => (isAtDesk(desk, now.desk) ? { ...now, [scope]: changePins(now[scope], change, now.home) } : now),
-  body: (/** @type {PinChangeMade} */ made) => made,
+  body: (/** @type {PinChangeMade} */ { scope, desk, change }, /** @type {SessionPins} */ now) => ({ scope, ...(scope === 'folder' ? { desk: desk ?? now.desk } : {}), change }),
   refusals: pinRefusals,
   /** @param {SessionPins} told @param {PinChangeMade} made */
   elsewhere(told, { desk, change }) {

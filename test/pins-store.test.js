@@ -134,6 +134,24 @@ test('What is pinned to the desk and unpinned is told with the desk that is show
   assert.deepEqual([shown, store.now(), at], [{ ...byThen, session: [] }, { ...byThen, session: [] }, [ideas, ideas]]);
 });
 
+test('A file pinned before the page was told any desk is told for the one that shows it, as soon as that is known; one of the session for none', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const store = createPinsStore(t.name, nothing, nothing);
+  const reading = viewer.next('GET /api/pins');
+  store.pin('folder', spec);
+  store.pin('session', spec);
+  const first = viewer.next('POST /api/pins');
+  await reading.answer({ desk: release, folder: [], session: [] });
+  await first.fail();
+
+  t.mock.timers.tick(2000);
+  const again = viewer.next('POST /api/pins');
+  await again.answer({ desk: release, folder: [], session: [] });
+
+  assert.deepEqual([first, again, viewer.next('POST /api/pins')].map(({ body }) => body.desk), [undefined, release, undefined]);
+});
+
 for (const { how, by, said } of [
   { how: 'to a desk that was left', by: { desk: ideas, folder: [] }, said: ['What you pinned is on the desk “Release”, which this session has left.'] },
   { how: 'to a desk that was moved', by: { desk: 'D:\\dev\\.desks\\Release.json', folder: [{ path: 'd:/dev/shop/docs/spec.md', at: '2026-10-28T09:00:00.000Z' }] }, said: [] },

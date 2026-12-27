@@ -274,6 +274,22 @@ test('What is changed of the notes is told with the desk that shows them, and sh
   assert.deepEqual([byThen, shown.at(-1)], [['# Theme'], ['# Theme']]);
 });
 
+// Over a slow line a note may be written before the notes are there, and be told once more after another desk was taken up
+test('A note written before the page was told any desk is told for the one that shows it, as soon as that is known', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const store = createNotesStore(t.name, () => {}, () => {});
+  const reading = viewer.next('GET /api/notes');
+  store.add('# Rent', 'inline', '');
+  const first = viewer.next('POST /api/notes');
+  await reading.answer({ desk: release, notes: [] });
+  await first.fail();
+
+  t.mock.timers.tick(2000);
+
+  assert.deepEqual([first.body.desk, viewer.next('POST /api/notes').body.desk], [undefined, release]);
+});
+
 // The note leaves the list as another desk is told, and its editor, let go of, tells what was typed in it last
 test('The last words typed in a note that has left the list are told for the desk it was on', async (t) => {
   const { store, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')]);

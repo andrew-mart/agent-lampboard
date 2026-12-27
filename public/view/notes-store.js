@@ -57,7 +57,8 @@ const notesKept = {
   parse: parseNotesOfDesk,
   apply: (/** @type {NotesOfDesk} */ now, /** @type {ChangeAtDesk} */ { desk, change }) => (isAtDesk(desk, now.desk) ? { ...now, notes: changeNotes(now.notes, change) } : now),
   join: joined,
-  body: (/** @type {ChangeAtDesk} */ made) => made,
+  // one made before any desk was told belongs to the one that shows it by now
+  body: (/** @type {ChangeAtDesk} */ { desk, change }, /** @type {NotesOfDesk} */ now) => ({ desk: desk ?? now.desk, change }),
   elsewhere: whereWritten,
 };
 

@@ -39,8 +39,8 @@ export const unsavedEvent = 'viewer:unsaved';
  *   answered is told once more and then given up: its reader has seen nothing come of it, and may have gone on
  * @property {(earlier: Change, later: Change) => Change | undefined} [join] - two changes that wait one behind the other told
  *   as one; undefined: each by itself, as they all are without it
- * @property {(change: Change) => object} [body] - what the viewer is told of a change, beside the session: { change } unless
- *   given
+ * @property {(change: Change, now: Value) => object} [body] - what the viewer is told of a change, beside the session: {
+ *   change } unless given; now: what it told last
  * @property {Readonly<Record<string, string>>} [refusals] - why the viewer may refuse a change, by its own word: whoever made
  *   it says so where it was made. Any other refusal is said on the page, and so are these once the change was told in vain
  * @property {(change: Change) => boolean} [isSaidThere] - whether such a change is said to be refused where it was made,
@@ -145,8 +145,8 @@ function createHeld(of, { address, session, isKept = Array.isArray, body = (chan
     ...kind,
     refusalOf,
     ask: () => askViewer(address, { session }, { withinMs: answerMs }),
-    async tell(change, id) {
-      const answer = await tellViewer(address, { session, ...body(change) }, { withinMs: answerMs, changeId: id });
+    async tell(change, id, now) {
+      const answer = await tellViewer(address, { session, ...body(change, now) }, { withinMs: answerMs, changeId: id });
       const error = refusalOf(answer);
       // a change that does not show until it is made is its maker's to speak of
       if (kind.apply !== undefined) unsaved.answered(error, { isSaidThere: isSaidThere?.(change) === true });
@@ -209,8 +209,8 @@ function createUnsavedTeller(of, refusals) {
  * @template Value, Change
  * @typedef {object} Shared — how it is asked for and changed; parse, apply, join: as in Kept
  * @property {() => Promise<unknown>} ask — the viewer's answer, undefined for none
- * @property {(change: Change, id: string) => Promise<unknown>} tell — its answer to a change; id: the change's own, by which
- *   the viewer makes it once, however often it is told (server/told-once.js)
+ * @property {(change: Change, id: string, now: Value) => Promise<unknown>} tell — its answer to a change; id: the change's own,
+ *   by which the viewer makes it once, however often it is told (server/told-once.js); now: what it told last
  * @property {(answer: unknown) => string | undefined} refusalOf — why an answer does not have what the viewer keeps (refusalIn)
  * @property {(answer: unknown) => Value} parse
  * @property {(value: Value, change: Change) => Value} [apply]
@@ -311,8 +311,8 @@ function createSharedValue({ ask, tell, refusalOf, parse, apply, join, onShow, o
 
   /** The viewer's answer to a change. @param {Waiting<Change>} one */
   const answerTo = async ({ change, id }) => {
-    const answer = await tell(change, id);
-    return refusalOf(answer) === 'no-answer' && apply === undefined ? tell(change, id) : answer;
+    const answer = await tell(change, id, told);
+    return refusalOf(answer) === 'no-answer' && apply === undefined ? tell(change, id, told) : answer;
   };
   /**
    * What waits is told, or else the list read, if anybody shows it: read before the viewer has made a change on its way, it
