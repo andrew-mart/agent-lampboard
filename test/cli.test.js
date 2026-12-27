@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
@@ -158,21 +158,22 @@ test('parseCommand_Should_ReadEditorCommand', () => {
 // VS Code in the browser runs when the viewer is given the VS Code CLI to start it with — a path with spaces as it is;
 // a path of nothing is none
 test('parseCommand_Should_ReadVsCodeCli', () => {
-  const given = parseCommand(['--vscode', '/Program Files/Microsoft VS Code/bin/code-tunnel.exe']);
+  const program = resolve('/Program Files/Microsoft VS Code/bin/code-tunnel.exe');
+  const given = parseCommand(['--vscode', program]);
   const blank = parseCommand(['--vscode', '  ']);
   const server = parseCommand(['--csharp-server', ' roslyn-language-server ']);
   const noServer = parseCommand(['--csharp-server', '']);
 
   assert.deepEqual(
     [given.ok && given.command.vscode, server.ok && server.command.csharpServer, noServer.ok, blank],
-    ['/Program Files/Microsoft VS Code/bin/code-tunnel.exe', 'roslyn-language-server', false, { ok: false, error: 'Invalid --vscode value "  ": expected the name or the whole path of the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere.' }],
+    [program, 'roslyn-language-server', false, { ok: false, error: 'Invalid --vscode value "  ": expected the name or the whole path of the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere.' }],
   );
 });
 
 // The viewer starts these from the folder it works in, which is the home folder in the background: another path would lead to
 // another program there, or to none
 test('A program that the viewer starts itself is given by its name or by its whole path', () => {
-  const programs = ['code', '/opt/Some Editor/code', './code', 'bin/code', '../code', '~/bin/code'];
+  const programs = ['code', resolve('/opt/Some Editor/code'), './code', 'bin/code', '../code', '~/bin/code'];
   /** @param {readonly string[]} argv */
   const isTaken = (argv) => parseCommand(argv).ok;
 
@@ -196,10 +197,10 @@ test('parseCommand_Should_ReadCommandThatStartsClaudeCode', () => {
 });
 
 test('parseCommand_Should_KeepSeparateGptLauncher_AndRejectMultilineCommands', () => {
-  const given = parseCommand(['--claude-gpt-command', 'claude-via-gpt', '--chatgpt-usage-file', '/agent/quota.json']);
+  const given = parseCommand(['--claude-gpt-command', 'claude-via-gpt', '--chatgpt-usage-file', '~/agent/quota.json']);
   const multiline = parseCommand(['--claude-gpt-command', 'claude\nother']);
 
-  assert.deepEqual([given.ok && given.command.claudeGptCommand, given.ok && given.command.chatgptUsageFile, multiline.ok], ['claude-via-gpt', '/agent/quota.json', false]);
+  assert.deepEqual([given.ok && given.command.claudeGptCommand, given.ok && given.command.chatgptUsageFile, multiline.ok], ['claude-via-gpt', '~/agent/quota.json', false]);
 });
 
 // A session restarted from the page starts again with the variables given, each NAME=VALUE: a name a shell takes, a
@@ -249,13 +250,23 @@ test('parseCommand_Should_ReadCommandThatStartsCodex', () => {
 // folder of its user's, and one from there would be another folder — or one from the home folder; none unless given
 test('parseCommand_Should_ReadFoldersToBrowse_AndRejectOneNotWhole', () => {
   const none = parseCommand([]);
-  const given = parseCommand(['--browse', '/srv/projects', '--browse', ' ~/projects ']);
+  const projects = resolve('/srv/projects');
+  const given = parseCommand(['--browse', projects, '--browse', ' ~/projects ']);
   const refused = ['projects', '../projects', ' '].map((folder) => parseCommand(['--browse', folder]));
 
-  assert.deepEqual(
-    { none: none.ok && none.command.browse, given: given.ok && given.command.browse, refused: refused.map((parsed) => parsed.ok), told: refused[0] },
-    { none: [], given: ['/srv/projects', '~/projects'], refused: [false, false, false], told: { ok: false, error: 'Invalid --browse value "projects": expected the whole path of a folder, such as /srv/projects or ~/projects.' } },
-  );
+  assert.deepEqual([none.ok && none.command.browse, given.ok && given.command.browse, refused.map((parsed) => parsed.ok)], [[], [projects, '~/projects'], [false, false, false]]);
+  const [first] = refused;
+  assert.match(first?.ok === false ? first.error : '', /^Invalid --browse value "projects": expected the whole path of a folder, such as \S+ or ~\/projects\.$/);
+});
+
+// The viewer in the background, and the one that a shortcut starts, may be on another drive than the command was given on
+test('On Windows a whole path names its drive, or the computer that shares it', { skip: process.platform !== 'win32' }, () => {
+  const paths = ['D:\\garden', 'D:/garden', '\\\\shed\\garden', '\\garden', '/garden', 'D:garden'];
+
+  const taken = paths.map((path) => [parseCommand(['--browse', path]).ok, parseCommand(['--vscode', path]).ok]);
+
+  const [yes, no] = [[true, true], [false, false]];
+  assert.deepEqual(taken, [yes, yes, yes, no, no, no]);
 });
 
 test('parseCommand_Should_ReadFileOfChatGptUsage_AndRejectOneNotWhole', () => {
@@ -293,7 +304,7 @@ test('The viewer in the background, and one that a shortcut starts, are given ev
     ...['--palette', 'moss', '--no-herdr', '--public-url', 'https://garden.example.com', '--public-url=https://shed.example.com:8443/'],
     ...['--claude-command', 'my-claude', '--claude-gpt-command', 'my-claude-gpt', '--codex-command', 'codex --yolo', '--agy-command=agy --model "Gemini 4"'],
     ...['--restart-env', 'GARDEN=beans', '--restart-env=SHED=', '--chatgpt-usage-file', '~/quota.json', '--vscode=-code', '--csharp-server', 'roslyn-language-server'],
-    ...['--editor-command', '"/opt/Some Editor/editor" {path} {line}', '--browse', '/srv/garden', '--browse', '~/a shed', '--computers', '~/computers.json'],
+    ...['--editor-command', `"${resolve('/opt/Some Editor/editor')}" {path} {line}`, '--browse', resolve('/srv/garden'), '--browse', '~/a shed', '--computers', '~/computers.json'],
   ];
 
   for (const given of [['--background', '--port', '7801'], ['-bp', '7801'], ['--restart', '-p7801', '--no-open']]) {

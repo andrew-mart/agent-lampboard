@@ -1,6 +1,6 @@
 // @ts-check
 // Arguments of the agent-lampboard command.
-import { basename, isAbsolute } from 'node:path';
+import { basename, isAbsolute, parse } from 'node:path';
 import { parseArgs } from 'node:util';
 import { paletteNamed, palettes } from '../public/model/palettes.js';
 import { parseEditorCommand } from '../server/editor.js';
@@ -75,7 +75,7 @@ const expected = {
   'editor-command': 'the name or the whole path of an editor with {path} for the file — and {line}, {project} if it takes them — such as "code --goto {path}:{line}"',
   vscode: 'the name or the whole path of the VS Code CLI that runs its web server — code-tunnel.exe of VS Code on Windows, code elsewhere',
   'csharp-server': "the name or the whole path of the C# language server's program — roslyn-language-server",
-  browse: 'the whole path of a folder, such as /srv/projects or ~/projects',
+  browse: `the whole path of a folder, such as ${process.platform === 'win32' ? 'D:/projects' : '/srv/projects'} or ~/projects`,
   computers: 'the whole path of a settings file, such as ~/computers.json',
 };
 
@@ -182,13 +182,21 @@ function oneLine(text) {
 }
 
 /**
- * A path that leads to the same place from any folder: absolute, or from the home folder (~/…). In the background the viewer
- * works in the home folder, where another one leads elsewhere.
+ * A path that leads to the same place from any folder: a whole one, or one from the home folder (~/…). In the background the
+ * viewer works in the home folder, where another one leads elsewhere.
  * @param {string} text
  */
 function wholePathIn(text) {
   const path = text.trim();
-  return isAbsolute(path) || /^~[\\/]/.test(path) ? path : undefined;
+  return isWhole(path) || /^~[\\/]/.test(path) ? path : undefined;
+}
+
+/**
+ * On Windows a path from the root alone, \projects, is on whichever drive one works on: a whole one names it.
+ * @param {string} path
+ */
+function isWhole(path) {
+  return isAbsolute(path) && (process.platform !== 'win32' || parse(path).root.length > 1);
 }
 
 /**
@@ -198,7 +206,7 @@ function wholePathIn(text) {
  */
 function programIn(text) {
   const program = notBlank(text);
-  return program !== undefined && (isAbsolute(program) || basename(program) === program) ? program : undefined;
+  return program !== undefined && (isWhole(program) || basename(program) === program) ? program : undefined;
 }
 
 /** @param {string} text */
