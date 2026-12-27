@@ -40,5 +40,8 @@ export function splitAttachedImages(text) {
  */
 export function uploadUrl(path) {
   const name = uploadedFile.exec(path)?.[1];
-  return name === undefined ? undefined : `/api/upload/${name}`;
+  return name === undefined ? undefined : uploadAddress(name);
 }
+
+/** Where the page loads an attached image from. @param {string} name — that the viewer gave it as it was uploaded */
+export const uploadAddress = (name) => `/api/upload/${name}`;

@@ -1,6 +1,5 @@
 // The browser a page under test is opened in: what a browser has and jsdom lacks, as much of it as the page asks for, and
 // what it keeps from one page to the next — its storage, its databases, its caches.
-import { createBrowserLocks } from './browser-locks.js';
 import { layOutFeeds } from './feed-layout.js';
 import { giveVoice } from './voice-line.js';
 
@@ -104,8 +103,6 @@ export function createBrowser(device, kept = {}) {
       });
       Object.assign(window.URL, { createObjectURL: () => 'blob:picture', revokeObjectURL: nothing });
       Object.defineProperty(window.navigator, 'serviceWorker', { value: { register: async () => undefined, ready: Promise.resolve() } });
-      // none is held as a page opens: the one before it, gone, has let go of its own
-      Object.defineProperty(window.navigator, 'locks', { value: createBrowserLocks() });
       const loaded = files.map((path) => ({ name: new URL(path, window.location.href).href }));
       const openedAt = now();
       const measured = { now: () => now() - openedAt, getEntriesByType: (/** @type {string} */ type) => (type === 'resource' ? loaded : []) };

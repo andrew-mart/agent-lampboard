@@ -16,18 +16,32 @@ import { messagePlaceholder } from './composer.js';
  */
 
 /**
- * A prompt that waits for the viewer, or for the agent to be answered.
+ * How a prompt may go but queued as it stands: now — past what the agent has queued, into its turn under way; throughFile — put in a
+ * file by the viewer, the agent told to read it there.
+ */
+export const ways = /** @type {const} */ (['now', 'throughFile']);
+/** @typedef {Readonly<Partial<Record<(typeof ways)[number], true>>>} How */
+
+/**
+ * A prompt that left the box and is not known to be in the terminal.
  * @typedef {object} Waiting
- * @property {string} id — the viewer types one sent again under it once
+ * @property {string} id — the viewer types a prompt once under it, however often it is told of it
  * @property {string} text
- * @property {string} at — when it was sent
- * @property {string} [refused] - why the viewer did not take it
- * @property {boolean} [isGoing] - on its way now, from this page: it is not kept so
+ * @property {string} at — when the reader sent it, an ISO date
+ * @property {How} how
+ * @property {string | undefined} [after] - the id of the one it was sent behind, and goes after
+ * @property {string | undefined} [refused] - why it waits for the reader
+ * @property {true | undefined} [told] - the viewer was told of it, so the terminal may have it
+ * @property {readonly string[]} [uploads] - its pictures, by the names that the viewer has them under
+ * @property {true | undefined} [picturesToCome] - they are not all with the viewer: they go up from the page that sent it, or went
+ *   with that page. It does not go before they are
+ * @property {true} [isGoing] - the viewer is being told of it now, from this page: that is not kept
  */
 
 /**
- * The prompt on its way to the terminal.
+ * The prompt in the field on its way to the terminal.
  * @typedef {object} Sending
+ * @property {string} id
  * @property {string} text
  * @property {readonly AttachedImage[]} images
  * @property {import('./image-upload.js').UploadProgress | undefined} upload — its pictures going up, before it goes

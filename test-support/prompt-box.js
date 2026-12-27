@@ -3,7 +3,6 @@
 import { afterEach, beforeEach, mock } from 'node:test';
 import { JSDOM } from 'jsdom';
 import { createPromptBoxes } from '../public/view/prompt-box.js';
-import { createBrowserLocks } from './browser-locks.js';
 import { createViewerByHand } from './viewer-by-hand.js';
 
 /** @typedef {import('../public/model/box-state.js').BoxState} BoxState */
@@ -15,6 +14,8 @@ export const busy = { ...idle, status: 'busy' };
 export const ended = { state: 'offline' };
 export const taken = { ok: true, pane: 'w1:p1' };
 export const refused = { ok: false, error: 'offline' };
+/** It is in the box again, and nothing is typed under its id any more. */
+export const isBack = { ok: true, isBack: true };
 /** For any request, an answer the page does not know: the viewer is out of reach. */
 export const outOfReach = null;
 
@@ -24,18 +25,21 @@ export const outOfReach = null;
  */
 export function eachInItsOwnBrowser() {
   beforeEach(() => {
-    mock.timers.enable({ apis: ['setTimeout'] });
-    const { window } = new JSDOM('', { url: 'http://localhost/' });
-    const createImageBitmap = async () => ({ width: 8, height: 8, close: nothing });
-    const { document, CustomEvent, localStorage, sessionStorage } = window;
-    Object.assign(globalThis, { window, document, CustomEvent, localStorage, sessionStorage, createImageBitmap });
-    letGoOfLocks();
+    opensWindow({});
+    Object.assign(globalThis, { createImageBitmap: async () => ({ width: 8, height: 8, close: nothing }) });
   });
   afterEach(() => mock.timers.reset());
 }
 
-/** None is held in the browser from now on. */
-const letGoOfLocks = () => Object.defineProperty(navigator, 'locks', { configurable: true, value: createBrowserLocks() });
+/** A window of the browser, with its time and the events it is told of, and what it keeps. @param {Readonly<Record<string, string>>} kept */
+function opensWindow(kept) {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const { window } = new JSDOM('', { url: 'http://localhost/' });
+  const { document, CustomEvent, localStorage, sessionStorage } = window;
+  for (const [key, value] of Object.entries(kept)) localStorage.setItem(key, value);
+  Object.assign(globalThis, { window, document, CustomEvent, localStorage, sessionStorage });
+}
 
 let sessions = 0;
 
@@ -89,10 +93,10 @@ export function openPage(t, { after, agent = 'claude' } = {}) {
       putAway = nothing;
       drawn = undefined;
     },
-    /** The page is closed, or loaded anew: what it held it has let go of. */
+    /** The page is closed, or loaded anew: it waits for nothing any more, and hears of nothing. */
     isGone() {
       this.leave();
-      letGoOfLocks();
+      opensWindow({ ...window.localStorage });
     },
     /** The terminal is looked at again. @param {unknown} live */
     async isLookedAt(live) {

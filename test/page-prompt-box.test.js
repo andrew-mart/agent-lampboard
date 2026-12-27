@@ -177,10 +177,12 @@ test('A prompt whose page is opened anew before it was answered goes again, and 
 
   await page.reload();
 
-  const ids = page.viewer.asked('POST /api/send').map(({ body }) => body.id);
+  const [first, again] = page.viewer.asked('POST /api/send').map(({ body }) => body.id);
   assert.deepEqual(sent(page), [[checkout.id, 'Run the tests'], [checkout.id, 'Run the tests']]);
-  assert.equal(new Set(ids).size, 1, 'the viewer tells by the id that it is the same prompt');
+  assert.deepEqual([typeof first, again], ['string', first], 'the viewer tells by the id that it is the same prompt');
   assert.deepEqual([page.box().text, waiting(page)], ['', []]);
+  await page.viewer.takes(checkout);
+  assert.equal(page.feed().filter((words) => words === 'Run the tests').length, 1);
 });
 
 test('A prompt whose page was gone before it was answered is with its agent once, though the viewer was started again since, and the reader is asked nothing', async (t) => {
@@ -194,7 +196,7 @@ test('A prompt whose page was gone before it was answered is with its agent once
   await page.reload();
 
   const [first, again, ...more] = page.viewer.asked('POST /api/send').map(({ body }) => body.id);
-  assert.deepEqual([again, more], [first, []], 'the viewer tells by the id that it typed it');
+  assert.deepEqual([typeof first, again, more], ['string', first, []], 'the viewer tells by the id that it typed it');
   await page.viewer.takes(checkout);
   await page.open(checkout);
   assert.equal(page.feed().filter((words) => words.includes('Commit it and push')).length, 1);

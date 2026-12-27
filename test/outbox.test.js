@@ -1,413 +1,180 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browserLocks, createOutbox, waitingSessions } from '../public/view/outbox.js';
-import { createBrowserLocks } from '../test-support/browser-locks.js';
+import { JSDOM } from 'jsdom';
+import { createOutbox, waitingSessions } from '../public/view/outbox.js';
 
-/** @typedef {import('../public/view/send-prompt.js').Sent} Sent */
-
-/** A browser's storage as one origin has it: shared by its tabs. */
-function storageOf() {
-  /** @type {Map<string, string>} */
-  const kept = new Map();
-  return {
-    kept,
-    /** @param {string} key */
-    getItem: (key) => kept.get(key) ?? null,
-    /** @param {string} key @param {string} value */
-    setItem: (key, value) => void kept.set(key, value),
-    /** @param {string} key */
-    removeItem: (key) => void kept.delete(key),
-  };
-}
-
-// each test is in a browser of its own: what one holds is not another's
+// each test is in a browser of its own: what one leaves in its storage is not another's
 beforeEach(() => {
-  Object.defineProperty(navigator, 'locks', { configurable: true, value: createBrowserLocks() });
+  const { localStorage } = new JSDOM('', { url: 'http://localhost/' }).window;
+  Object.assign(globalThis, { localStorage });
 });
 
-/**
- * A tab's outbox of the session s1 over this storage, each prompt going as told; the prompts taken recorded.
- * @param {ReturnType<typeof storageOf>} storage
- * @param {{ answer: (text: string) => Sent }} viewer
- * @param {string[]} sent
- */
-function outboxOf(storage, viewer, sent) {
-  return createOutbox('s1', {
-    storage,
-    locks: browserLocks(),
-    send: async ({ id, text }) => {
-      await new Promise((done) => setTimeout(done, 1));
-      const answer = viewer.answer(text);
-      if (answer.kind === 'taken') sent.push(`${id} ${text}`);
-      return answer;
-    },
-    onChange: () => undefined,
-  });
+const at = '2026-11-10T12:00:00.000Z';
+/** @param {string} id @param {object} [more] */
+const prompt = (id, more) => ({ id, text: `Words of ${id}`, at, how: {}, ...more });
+/** @typedef {ReturnType<typeof createOutbox>} Outbox */
+/** The line, and which of it goes next. @param {Outbox} outbox */
+const lineOf = (outbox) => [outbox.all().map(({ id, refused, picturesToCome }) => `${id}${picturesToCome === true ? ' without its pictures' : ''}${refused === undefined ? '' : `: ${refused}`}`), outbox.next()?.id];
+/** @param {readonly string[]} ids */
+function lineWith(ids) {
+  const outbox = createOutbox('s1');
+  for (const id of ids) outbox.add(prompt(id));
+  return outbox;
 }
+const notGone = 'The prompt before it did not go.';
 
-/** @type {Sent} */
-const taken = { kind: 'taken' };
-/** @type {Sent} */
-const unanswered = { kind: 'unanswered' };
-/** @type {Sent} */
-const ended = { kind: 'refused', why: 'The session is no longer running.' };
+test('Each prompt of the line goes once the one before it is in the terminal, from whichever page it was sent', () => {
+  const outbox = lineWith(['p1', 'p2']);
+  const elsewhere = createOutbox('s1');
+  elsewhere.add(prompt('p3'));
 
-// Prompts sent while the viewer is out of reach wait — kept by the browser, so a page opened anew has them — and go in
-// the order sent once it is back, each gone only once the viewer says it went: none is lost while it does not answer
-test('outbox_Should_KeepPromptsSentOutOfReach_AndSendThemInOrderOnceBack', async () => {
-  const storage = storageOf();
-  /** @type {{ answer: (text: string) => Sent }} */
-  const viewer = { answer: () => unanswered };
-  /** @type {string[]} */
-  const sent = [];
-  const outbox = outboxOf(storage, viewer, sent);
+  const seen = [lineOf(outbox)];
+  elsewhere.leave('p1');
+  seen.push(lineOf(outbox));
+  outbox.leave('p2');
+  seen.push(lineOf(elsewhere));
 
-  outbox.add('p1', 'Run the tests');
-  outbox.add('p2', 'Then fix what fails');
-  await outbox.flush();
-  const stillOut = outbox.waiting().map((one) => one.text);
-  const reopened = outboxOf(storage, viewer, sent).waiting().map((one) => one.text);
-  viewer.answer = () => taken;
-  await outbox.flush();
-
-  assert.deepEqual({ stillOut, reopened }, { stillOut: ['Run the tests', 'Then fix what fails'], reopened: ['Run the tests', 'Then fix what fails'] });
-  assert.deepEqual({ sent, left: outbox.waiting(), kept: storage.kept.size }, { sent: ['p1 Run the tests', 'p2 Then fix what fails'], left: [], kept: 0 });
+  assert.deepEqual(seen, [[['p1', 'p2', 'p3'], 'p1'], [['p2', 'p3'], 'p2'], [['p3'], 'p3']]);
+  assert.deepEqual(createOutbox('s2').all(), []);
 });
 
-// A prompt the viewer refuses — the session ended meanwhile — stays, saying why, and the ones after it wait behind it;
-// one given back to the box is gone from the outbox, its words handed back, and the refused one sent again goes
-test('outbox_Should_StopAtPromptRefused_TellingWhy_ToSendAgainOrGiveBack', async () => {
-  /** @type {Sent} */
-  let reply = ended;
-  /** @type {string[]} */
-  const sent = [];
-  const outbox = outboxOf(storageOf(), { answer: () => reply }, sent);
-  outbox.add('p1', 'Run the tests');
-  outbox.add('p2', 'Then fix what fails');
+test('What follows a refused prompt waits, and goes after it once that is sent again; what is sent after the refusal goes at once', () => {
+  const outbox = lineWith(['p1', 'p2']);
 
-  await outbox.flush();
-  const refused = outbox.waiting().map((one) => [one.text, one.refused ?? '']);
-  reply = taken;
-  await outbox.flush();
-  const stays = outbox.waiting().length;
-  /** @type {string[]} */
-  const givenBack = [];
-  await outbox.takeBack('p2', (words) => givenBack.push(words));
-  await outbox.sendAgain('p1');
+  outbox.put('p1', { refused: 'Asleep.' });
+  const seen = [lineOf(outbox)];
+  outbox.add(prompt('p3'));
+  outbox.add(prompt('p4'));
+  seen.push(lineOf(outbox));
+  outbox.leave('p3');
+  outbox.sendAgain('p1');
+  seen.push(lineOf(outbox));
+  outbox.leave('p1');
+  outbox.leave('p4');
+  seen.push(lineOf(outbox));
 
-  assert.deepEqual(
-    { refused, stays, sent, givenBack, left: outbox.waiting() },
-    {
-      refused: [
-        ['Run the tests', 'The session is no longer running.'],
-        ['Then fix what fails', ''],
-      ],
-      stays: 2,
-      sent: ['p1 Run the tests'],
-      givenBack: ['Then fix what fails'],
-      left: [],
-    },
-  );
-});
-
-// An agent that asks something takes no prompt just now: that is no reason to give it up
-test('outbox_Should_KeepPromptWaiting_WhileTheAgentAsks', async () => {
-  /** @type {Sent} */
-  let reply = { kind: 'refused', why: 'Answer it there first.', isAsking: true };
-  /** @type {string[]} */
-  const sent = [];
-  const outbox = outboxOf(storageOf(), { answer: () => reply }, sent);
-  outbox.add('p1', 'Run the tests');
-
-  await outbox.flush();
-  const asked = outbox.waiting().map((one) => [one.text, one.refused]);
-  reply = taken;
-  await outbox.flush();
-
-  assert.deepEqual({ asked, sent }, { asked: [['Run the tests', undefined]], sent: ['p1 Run the tests'] });
-});
-
-// Two tabs of the page sending what the browser keeps at once go one after the other: each prompt goes once
-test('outbox_Should_SendEachPromptOnce_When_TwoTabsSendAtOnce', async () => {
-  const storage = storageOf();
-  /** @type {string[]} */
-  const sent = [];
-  const viewer = { answer: () => taken };
-  const [first, second] = [outboxOf(storage, viewer, sent), outboxOf(storage, viewer, sent)];
-  first.add('p1', 'Run the tests');
-  first.add('p2', 'Then fix what fails');
-
-  await Promise.all([first.flush(), second.flush()]);
-
-  assert.deepEqual(sent, ['p1 Run the tests', 'p2 Then fix what fails']);
-});
-
-// The browser keeping nothing — a private window, storage refused — or having no room for more, the prompts wait in the page
-// itself: none is lost
-test('outbox_Should_KeepPromptsInPage_When_BrowserKeepsNothingMore', () => {
-  const refuse = () => {
-    throw new Error('storage refused');
-  };
-  const full = { ...storageOf(), setItem: refuse };
-  full.kept.set('viewer.outbox.s1', JSON.stringify([{ id: 'p0', text: 'Look first', at: '2026-11-10T12:00:00.000Z' }]));
-
-  const waiting = [{ getItem: refuse, setItem: refuse, removeItem: refuse }, full].map((storage) => {
-    const outbox = createOutbox('s1', { storage, locks: browserLocks(), send: async () => unanswered, onChange: () => undefined });
-    outbox.add('p1', 'Run the tests');
-    return outbox.waiting().map((one) => one.text);
-  });
-
-  assert.deepEqual(waiting, [['Run the tests'], ['Look first', 'Run the tests']]);
-});
-
-test('A prompt that the browser does not let go of goes once each time, not round and round', async () => {
-  const storage = storageOf();
-  /** @type {string[]} */
-  const sent = [];
-  const outbox = outboxOf({ ...storage, removeItem: () => undefined }, { answer: () => taken }, sent);
-  outbox.add('p1', 'Run the tests');
-
-  await outbox.flush();
-
-  assert.deepEqual(sent, ['p1 Run the tests']);
-});
-
-/** The tab has done with what it was given: a lock comes a turn after it was asked for. */
-const settled = async () => {
-  for (let turns = 0; turns < 5; turns += 1) await new Promise((done) => setImmediate(done));
-};
-
-/** A browser that has none: the page is served over plain http. @type {import('../public/view/outbox.js').Locks} */
-const noLocks = { inTurn: (_name, work) => work(), ifFree: (_name, work) => work() };
-
-/**
- * An outbox whose prompts stay on their way until the test answers them, one after another.
- * @param {{ storage?: ReturnType<typeof storageOf>, locks?: import('../public/view/outbox.js').Locks }} [browser] - with no
- *   locks unless told
- */
-function outboxByHand({ storage = storageOf(), locks = noLocks } = {}) {
-  /** @type {{ id: string, answer: (sent: Sent) => Promise<void> }[]} */
-  const onTheirWay = [];
-  /** What is shown of the line: the ids, and which is on its way. @type {string[]} */
-  let shown = [];
-  const outbox = createOutbox('s1', {
-    storage,
-    locks,
-    send: ({ id }) =>
-      new Promise((resolve) => {
-        onTheirWay.push({
-          id,
-          answer: async (sent) => {
-            resolve(sent);
-            await settled();
-          },
-        });
-      }),
-    onChange: (waiting) => {
-      shown = waiting.map(({ id, isGoing }) => (isGoing ? `${id} goes` : id));
-    },
-  });
-  /** The prompt on its way now. */
-  const going = () => {
-    const [next] = onTheirWay.splice(0, 1);
-    assert.ok(next, 'nothing is on its way');
-    return next;
-  };
-  /** What a page opened anew finds. */
-  const kept = () => createOutbox('s1', { storage, locks: browserLocks(), send: async () => unanswered, onChange: () => undefined }).waiting().map(({ id }) => id);
-  return { outbox, going, kept, shown: () => shown, onTheirWay: () => onTheirWay.map(({ id }) => id) };
-}
-
-for (const [browser, locks] of /** @type {const} */ ([['a browser', browserLocks()], ['a browser without locks', noLocks]])) {
-  test(`In ${browser} a prompt on its way to the terminal is not given back to the box, one behind it is, at once; not answered, it is given back too, and once`, async () => {
-    const { outbox, going, shown, onTheirWay } = outboxByHand({ locks });
-    outbox.add('p1', 'Run the tests');
-    outbox.add('p2', 'Then commit');
-    /** @type {string[]} */
-    const back = [];
-    const takeBack = (/** @type {string} */ id) => outbox.takeBack(id, (words) => back.push(words));
-
-    const flushed = outbox.flush();
-    void outbox.flush();
-    await settled();
-    const onItsWay = [shown(), onTheirWay()];
-    const isBack = [await takeBack('p1'), await takeBack('p2')];
-    await going().answer(unanswered);
-    await flushed;
-    const left = shown();
-    isBack.push(await takeBack('p1'), await takeBack('p1'));
-
-    assert.deepEqual([onItsWay, left, outbox.waiting()], [[['p1 goes', 'p2'], ['p1']], ['p1'], []]);
-    assert.deepEqual([isBack, back], [[false, true, true, false], ['Then commit', 'Run the tests']]);
-  });
-}
-
-test('Asked for twice, the line goes once, in a browser with no locks too', async () => {
-  const { outbox, going, onTheirWay } = outboxByHand();
-  outbox.add('p1', 'Run the tests');
-
-  const both = [outbox.flush(), outbox.flush()];
-  const onItsWay = onTheirWay();
-  await going().answer(taken);
-  await Promise.all(both);
-
-  assert.deepEqual([onItsWay, outbox.waiting()], [['p1'], []]);
-});
-
-test('A prompt that another tab is sending is not given back here: it may be in the terminal by now', async () => {
-  const browser = { storage: storageOf(), locks: browserLocks() };
-  const [elsewhere, here] = [outboxByHand(browser), outboxByHand(browser)];
-  elsewhere.outbox.add('p1', 'Run the tests');
-  void elsewhere.outbox.flush();
-  await settled();
-  /** @type {string[]} */
-  const back = [];
-
-  const isBack = await here.outbox.takeBack('p1', (words) => back.push(words));
-
-  assert.deepEqual([isBack, back, elsewhere.onTheirWay()], [false, [], ['p1']]);
-});
-
-test('A prompt sent from one tab is left to it until it is known how it went, and holds up none that wait: refused, it is in the box there', async () => {
-  const browser = { storage: storageOf(), locks: browserLocks() };
-  const [elsewhere, here] = [outboxByHand(browser), outboxByHand(browser)];
-  here.outbox.add('p0', 'Look first');
-  /** @type {(sent: Sent) => void} */
-  let answer = () => undefined;
-  const send = () => new Promise((/** @type {(sent: Sent) => void} */ resolve) => void (answer = resolve));
-  const seen = [];
-
-  const refused = elsewhere.outbox.carry('p1', 'Run the tests', send, () => undefined);
-  void here.outbox.flush();
-  await settled();
-  seen.push(here.onTheirWay());
-  answer(ended);
-  await refused;
-  await here.going().answer(taken);
-  seen.push(here.onTheirWay());
-  const lost = elsewhere.outbox.carry('p2', 'Then commit', send, () => undefined);
-  await settled();
-  answer(unanswered);
-  await lost;
-  void here.outbox.flush();
-  await settled();
-  seen.push(here.onTheirWay());
-
-  assert.deepEqual(seen, [['p0'], [], ['p2']]);
-});
-
-test('A prompt that another tab took back just as this one was to send it does not go, and the next one does', async () => {
-  const browser = { storage: storageOf(), locks: browserLocks() };
-  const elsewhere = outboxByHand(browser);
-  /** @type {import('../public/view/outbox.js').Locks['ifFree']} */
-  const ifFree = async (name, work) => {
-    await elsewhere.outbox.takeBack('p1', () => undefined);
-    return browser.locks.ifFree(name, work);
-  };
-  const here = outboxByHand({ ...browser, locks: { ...browser.locks, ifFree } });
-  here.outbox.add('p1', 'Run the tests');
-  here.outbox.add('p2', 'Then commit');
-
-  void here.outbox.flush();
-  await settled();
-
-  assert.deepEqual(here.onTheirWay(), ['p2']);
-});
-
-test('A prompt given back is in the box before the browser lets go of it: the page may be closed in between', async () => {
-  const { outbox, kept } = outboxByHand();
-  outbox.add('p1', 'Run the tests');
-  /** @type {string[][]} */
-  const keptAsGiven = [];
-
-  await outbox.takeBack('p1', () => keptAsGiven.push(kept()));
-
-  assert.deepEqual([keptAsGiven, kept()], [[['p1']], []]);
-});
-
-test('A prompt sent past those that wait is kept for a page opened anew until what came of it is settled, and is not of the line meanwhile; not answered, it goes first', async () => {
-  const { outbox, kept, going, onTheirWay } = outboxByHand();
-  outbox.add('p1', 'Run the tests');
-  const first = outbox.flush();
-  await going().answer(ended);
-  await first;
-  /** @type {(sent: Sent) => void} */
-  let answer = () => undefined;
-  const send = () => new Promise((/** @type {(sent: Sent) => void} */ resolve) => void (answer = resolve));
-
-  /** What came of each, and what a page opened anew finds as that is settled. @type {[string, string[]][]} */
-  const outcomes = [];
-  const settle = (/** @type {Sent} */ { kind }) => void outcomes.push([kind, kept()]);
-
-  const refused = outbox.carry('p2', 'Then commit', send, settle);
-  const meanwhile = [kept(), outbox.waiting().map(({ id }) => id)];
-  answer(ended);
-  await refused;
-  const afterRefusal = kept();
-  const lost = outbox.carry('p3', 'Then push', send, settle);
-  answer(unanswered);
-  await lost;
-  void outbox.flush();
-
-  assert.deepEqual(meanwhile, [['p2', 'p1'], ['p1']]);
-  assert.deepEqual(outcomes, [['refused', ['p2', 'p1']], ['unanswered', ['p3', 'p1']]]);
-  assert.deepEqual([afterRefusal, outbox.waiting().map(({ id }) => id)], [['p1'], ['p3', 'p1']]);
-  // it may be in the terminal by now: the one refused before it does not keep it from being asked about
-  assert.deepEqual(onTheirWay(), ['p3']);
-});
-
-// The sessions with prompts waiting, as the browser keeps them — for the page to send those of sessions not open too,
-// once the viewer is back; other things the browser keeps are not taken for them
-test('waitingSessions_Should_TellSessionsWithPromptsWaiting', () => {
-  const kept = new Map([
-    ['viewer.outbox.s1', '[]'],
-    ['viewer.draft.s1', 'Half a prompt'],
-    ['viewer.outbox.s2', '[]'],
-    ['viewer.theme', 'dark'],
+  assert.deepEqual(seen, [
+    [['p1: Asleep.', 'p2'], undefined],
+    [['p1: Asleep.', 'p2', 'p3', 'p4'], 'p3'],
+    [['p1', 'p2', 'p4'], 'p1'],
+    [['p2'], 'p2'],
   ]);
-  const keys = [...kept.keys()];
-
-  assert.deepEqual(waitingSessions({ length: keys.length, key: (at) => keys[at] ?? null }), ['s1', 's2']);
 });
 
-test('One tab at a time has a lock of the browser, the others in turn, or not at all; where it has none, or gives none, each goes on', async (t) => {
-  /** Three at once, the first of them done only after the others had their chance to begin. */
-  const order = async () => {
-    /** @type {string[]} */
-    const seen = [];
-    const locks = browserLocks();
-    /** @param {'inTurn' | 'ifFree'} how @param {string} name */
-    const work = (how, name) =>
-      locks[how]('viewer.outbox.s1', async () => {
-        seen.push(`${name} begins`);
-        await new Promise((done) => setTimeout(done, 5));
-        seen.push(`${name} ends`);
-        return name;
-      });
-    const done = await Promise.all([work('inTurn', 'one'), work('ifFree', 'a hasty one'), work('inTurn', 'another')]);
-    return { seen, done };
-  };
-  const refuse = async () => Promise.reject(new DOMException('The request was denied.'));
+test('What follows a prompt that was taken out of the line waits for the reader, and what follows that waits for it', () => {
+  const outbox = lineWith(['p1', 'p2', 'p3', 'p4']);
 
-  const withLocks = await order();
-  const navigator = t.mock.getter(globalThis, 'navigator', () => ({}));
-  const withNone = await order();
-  navigator.mock.mockImplementation(() => ({ locks: { request: refuse } }));
-  const refused = await order();
+  outbox.giveUp('p2');
+  const taken = lineOf(outbox);
+  outbox.leave('p1');
+  const seen = [lineOf(outbox)];
+  outbox.sendAgain('p3');
+  seen.push(lineOf(outbox));
 
-  assert.deepEqual(withLocks, { seen: ['one begins', 'one ends', 'another begins', 'another ends'], done: ['one', undefined, 'another'] });
-  const allAtOnce = { seen: ['one', 'a hasty one', 'another'].flatMap((name) => [`${name} begins`]).concat(['one ends', 'a hasty one ends', 'another ends']), done: ['one', 'a hasty one', 'another'] };
-  assert.deepEqual([withNone, refused], [allAtOnce, allAtOnce]);
+  assert.deepEqual(taken, [['p1', `p3: ${notGone}`, 'p4'], 'p1']);
+  assert.deepEqual(seen, [[[`p3: ${notGone}`, 'p4'], undefined], [['p3', 'p4'], 'p3']]);
 });
 
-test('Work that fails under a lock is not done again', async () => {
-  let times = 0;
-  const work = async () => {
-    times += 1;
-    throw new Error('no room');
+test('What is sent behind the prompt in the field follows that, though its pictures are not up yet: another page sends on past it', () => {
+  const outbox = createOutbox('s1');
+  outbox.add(prompt('p1', { picturesToCome: true }));
+
+  outbox.add(prompt('p2'), 'p1');
+  outbox.add(prompt('p3'), 'p1');
+  createOutbox('s1').add(prompt('p4'));
+  const seen = [lineOf(outbox)];
+  outbox.leave('p4');
+  outbox.put('p1', { picturesToCome: undefined, uploads: ['shot.png'] });
+  seen.push(lineOf(outbox));
+  outbox.leave('p1');
+  outbox.giveUp('p2');
+  seen.push(lineOf(outbox));
+
+  assert.deepEqual(seen, [
+    [['p1 without its pictures', 'p2', 'p3', 'p4'], 'p4'],
+    [['p1', 'p2', 'p3'], 'p1'],
+    [[`p3: ${notGone}`], undefined],
+  ]);
+});
+
+test('A prompt under another id is the same one in the line, and nothing is told of it as told', () => {
+  const outbox = lineWith(['p1', 'p2']);
+  outbox.put('p1', { told: true });
+
+  outbox.goesByAnotherId('p1', 'It did not go.');
+  const [first] = outbox.all();
+  const waits = outbox.next();
+  outbox.sendAgain(first?.id ?? '');
+
+  assert.notEqual(first?.id, 'p1');
+  assert.deepEqual([first?.text, first?.refused, first?.told, waits], ['Words of p1', 'It did not go.', undefined, undefined]);
+  assert.equal(outbox.next()?.id, first?.id);
+  assert.deepEqual(createOutbox('s1').all().map(({ after }) => after), [undefined, first?.id]);
+});
+
+test('A page opened anew has all that is known of a prompt, but for what is of no such shape', () => {
+  const outbox = createOutbox('s1');
+  const whole = prompt('p1', { how: { now: true, throughFile: true }, uploads: ['shot.png'], told: true });
+  outbox.add(whole);
+  outbox.add(prompt('p2', { told: true, picturesToCome: true }));
+
+  const reopened = createOutbox('s1').all();
+  const [kept] = JSON.parse(localStorage.getItem('viewer.outbox.s1') ?? '');
+  const odd = { id: 'p3', text: 'Odd', at, after: 'p9', how: { now: 1, throughFile: 'yes' }, uploads: 'shot.png', told: 'yes', refused: 4, picturesToCome: 1 };
+  localStorage.setItem('viewer.outbox.s1', JSON.stringify([kept, 'p4', { id: 'p5', at }, { id: 'p6', text: 'No time' }, odd]));
+  const amongOthers = createOutbox('s1').all();
+  localStorage.setItem('viewer.outbox.s1', '{"p1": {}}');
+
+  assert.deepEqual(reopened, [{ ...whole, after: undefined }, { ...prompt('p2', { told: true, picturesToCome: true }), after: 'p1' }]);
+  assert.deepEqual(amongOthers, [{ ...whole, after: undefined }, { id: 'p3', text: 'Odd', at, how: {}, after: undefined }]);
+  assert.deepEqual(createOutbox('s1').all(), []);
+});
+
+// it kept them in their order alone: behind one refused none went
+test('What a page of an older version left in the line goes one after another', () => {
+  localStorage.setItem('viewer.outbox.s1', JSON.stringify([{ id: 'p1', text: 'Run the tests', at, refused: 'Asleep.' }, { id: 'p2', text: 'Then commit', at }, { id: 'p3', text: 'And push', at }]));
+  const outbox = createOutbox('s1');
+
+  const seen = [lineOf(outbox)];
+  outbox.sendAgain('p1');
+  outbox.leave('p1');
+  seen.push(lineOf(createOutbox('s1')));
+
+  assert.deepEqual(seen, [[['p1: Asleep.', 'p2', 'p3'], undefined], [['p2', 'p3'], 'p2']]);
+});
+
+test('What the browser has no room for this page alone has, until there is room', (t) => {
+  const outbox = createOutbox('s1');
+  outbox.add(prompt('p1'));
+  const inBrowser = () => JSON.parse(localStorage.getItem('viewer.outbox.s1') ?? '[]').map((/** @type {{ id: string }} */ { id }) => id);
+  const full = t.mock.method(Object.getPrototypeOf(localStorage), 'setItem', () => {
+    throw new Error('QuotaExceededError');
+  });
+
+  const seen = [[outbox.isKept(), lineOf(outbox), inBrowser()]];
+  outbox.add(prompt('p2'));
+  seen.push([outbox.isKept(), lineOf(outbox), inBrowser()]);
+  full.mock.restore();
+  outbox.leave('p1');
+  seen.push([outbox.isKept(), lineOf(outbox), inBrowser()]);
+
+  assert.deepEqual(seen, [
+    [true, [['p1'], 'p1'], ['p1']],
+    [false, [['p1', 'p2'], 'p1'], ['p1']],
+    [true, [['p2'], 'p2'], ['p2']],
+  ]);
+});
+
+// for the page to send those of sessions not open too; other things the browser keeps are not taken for them
+test('The sessions with prompts in their lines are told by what the browser keeps, none where it keeps nothing', () => {
+  for (const session of ['s1', 's2']) createOutbox(session).add(prompt('p1'));
+  localStorage.setItem('viewer.draft.s3', 'Half a prompt');
+
+  const sessions = waitingSessions();
+  const refuse = () => {
+    throw new Error('SecurityError');
   };
+  Object.assign(globalThis, { localStorage: new Proxy({}, { ownKeys: refuse }) });
 
-  await assert.rejects(browserLocks().ifFree('viewer.outbox.s1', work), /no room/);
-
-  assert.equal(times, 1);
+  assert.deepEqual([sessions, waitingSessions()], [['s1', 's2'], []]);
 });

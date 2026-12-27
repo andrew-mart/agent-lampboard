@@ -1,92 +1,73 @@
 // @ts-check
-// A prompt sent to the viewer for the terminal of its session: its pictures first, a chunk at a time, going on from where an
-// earlier try stopped, then the prompt with their names. The viewer types a prompt once under its id however often it is
-// sent, and answers each time how that went (server/told-once.js).
+// A prompt told to the viewer for the terminal of its session, and one taken back from it. The viewer types a prompt once under
+// its id however often it is told of it, and answers each time how that went (server/told-once.js). Its pictures go up ahead of it,
+// a chunk at a time, going on from where an earlier try stopped.
 import { outcomeMessage, parseOutcome } from '../model/composer.js';
 import { uploadImages } from '../model/image-upload.js';
 import { isRecord, text as textOf } from '../model/narrow.js';
-import { askViewer, msPerCharacter } from './ask-viewer.js';
+import { msPerCharacter } from './ask-viewer.js';
 import { sendUploadChunk } from './upload-chunk.js';
 
+/** @typedef {import('../model/box-state.js').AttachedImage} AttachedImage */
+
 /**
- * @typedef {object} Words — of a prompt, and the way they go
- * @property {string} id
- * @property {string} text
- * @property {true} [now] - past the agent's queue, into its turn under way
- * @property {true} [throughFile] - put in a file by the viewer, the agent told to read it there
- * @property {false} [phrase] - not counted among the phrases sent most
- */
-/**
- * @typedef {import('../model/box-state.js').AttachedImage} AttachedImage
- * @typedef {Words & { images: readonly AttachedImage[] }} Prompt
+ * What the viewer is told of a prompt.
+ * @typedef {Pick<import('../model/box-state.js').Waiting, 'id' | 'text' | 'uploads'> & {
+ *   how?: import('../model/box-state.js').How,
+ *   phrase?: false,
+ * }} ToldPrompt — phrase: not counted among the phrases sent most
  */
 
 /**
- * How a prompt went: the terminal took it; it was refused, and why — isAsking:
- * the agent asks something first; or the viewer did not answer, and nobody knows.
- * @typedef {{ kind: 'taken' } | { kind: 'refused', why: string, isAsking?: boolean } | { kind: 'unanswered' }} Sent
+ * How a prompt went. The terminal took it; or it was refused, and why; or it is back: it was refused before, or taken back into a box.
+ * Refused or back, nothing is typed under its id any more. Or the viewer did not answer, and nobody knows.
+ * @typedef {{ kind: 'taken' } | Refused | { kind: 'back' } | { kind: 'unanswered' }} Sent
+ * @typedef {{ kind: 'refused', why: string, isAsking?: boolean, missing?: readonly string[] }} Refused — isAsking: the agent asks
+ *   something first; missing: the viewer has these of its pictures no longer
+ * @typedef {{ kind: 'stopped', why: string }} Stopped — by what stands in front of the viewer, which knows nothing of the prompt
  */
 
 /** @typedef {(images: readonly AttachedImage[], progress: import('../model/image-upload.js').UploadProgress) => void} OnUpload */
 
 /**
- * How long an answer is waited for before the prompt is sent once more, and how often it is sent: a phone loses requests
- * under way as its browser is put away, and nothing comes of one, not even that it failed. A terminal slower than that
- * loses nothing: the second request waits for the first to be typed.
+ * How long an answer is waited for before the viewer is told once more, and how often it is: a phone loses requests under way as its
+ * browser is put away, and nothing comes of one, not even that it failed. A terminal slower than that loses nothing: the second
+ * request waits for what the first one does.
  */
 const answerMs = 30_000;
 const triesAtMost = 2;
-/**
- * One with pictures, which the browser cannot keep to ask about later, is asked about while the viewer is in reach, so often at
- * most: its terminal may be busy for minutes with a side question of another device, and is given the prompt after it.
- */
-const asksWithPictures = 5;
-/**
- * The viewer is in reach if it answers one of so many looks, so far apart: a phone has lost the link as its browser is looked
- * at again, and has it back in a moment.
- */
-const looksAtMost = 4;
-const lookAgainMs = 3000;
-const lookMs = 5000;
-
-/** The pictures the viewer has cleaned up since they were uploaded go up once more, and then the reader is asked. */
-const uploadsAtMost = 2;
 
 /**
- * A prompt of words alone.
+ * Another request for the same one may be on its way, an earlier one or another tab's: a refusal stands for that one too.
  * @param {string} session
- * @param {Words} words
+ * @param {ToldPrompt} prompt
  * @returns {Promise<Sent>}
  */
-export async function sendWords(session, words) {
-  return sentBy(await post(session, words));
+export async function sendPrompt(session, { id, text, uploads, how, phrase }) {
+  const sent = await tell('/api/send', { session, id, text, uploads, ...how, phrase, refusalStands: true });
+  if (sent.kind !== 'stopped') return sent;
+  const back = await takePromptBack(session, id);
+  return back.kind === 'back' ? { kind: 'refused', why: sent.why } : back;
 }
 
 /**
- * A prompt with pictures.
- * @param {string} session
- * @param {Prompt} prompt
- * @param {{ signal: AbortSignal, onUpload: OnUpload }} upload — signal: it is given up; onUpload: told as it goes
- * @returns {Promise<{ sent: Sent, images: readonly AttachedImage[] }>} — images: with what the viewer has of each now
+ * A prompt that the viewer was told of taken back: it answers that nothing is typed under the id from then on, or that it was.
+ * @param {string} session @param {string} id
+ * @returns {Promise<Sent>}
  */
-export async function sendWithPictures(session, { images, ...words }, { signal, onUpload }) {
-  let going = images;
-  for (let uploads = 1; uploads <= uploadsAtMost; uploads += 1) {
-    const { outcome, images: now } = await upload(going, { signal, onUpload });
-    if (!outcome.ok) return { sent: { kind: 'refused', why: uploadFailureMessage(outcome) }, images: now };
-    const answer = await postPictured(session, { ...words, uploads: outcome.names });
-    const missing = missingUploadsIn(answer);
-    if (missing.size === 0) return { sent: sentBy(answer), images: now };
-    going = now.map((image) => (image.uploaded !== undefined && missing.has(image.uploaded) ? { ...image, uploaded: undefined } : image));
-  }
-  return { sent: { kind: 'refused', why: 'Some uploaded images were missing on the server — press Send to upload them again.' }, images: going };
+export async function takePromptBack(session, id) {
+  const back = await tell('/api/send/back', { session, id });
+  return back.kind === 'stopped' ? { kind: 'unanswered' } : back;
 }
 
 /**
+ * The pictures of a prompt put up ahead of it.
  * @param {readonly AttachedImage[]} images
- * @param {{ signal: AbortSignal, onUpload: OnUpload }} how
+ * @param {{ signal: AbortSignal, onUpload: OnUpload }} how — signal: it is given up; onUpload: told as it goes
+ * @returns {Promise<{ images: readonly AttachedImage[] } & ({ ok: true, names: readonly string[] } | { ok: false, why: string })>} —
+ *   images: with what the viewer has of each now; names: as it has them
  */
-async function upload(images, { signal, onUpload }) {
+export async function putUp(images, { signal, onUpload }) {
   let now = images;
   /** @param {number} at @param {Partial<AttachedImage>} change */
   const note = (at, change) => {
@@ -99,7 +80,7 @@ async function upload(images, { signal, onUpload }) {
     onUploaded: (at, name) => note(at, { uploaded: name, partial: undefined }),
     onPartial: (at, partial) => note(at, { partial }),
   });
-  return { outcome, images: now };
+  return outcome.ok ? { ok: true, names: outcome.names, images: now } : { ok: false, why: uploadFailureMessage(outcome), images: now };
 }
 
 /**
@@ -111,53 +92,30 @@ async function upload(images, { signal, onUpload }) {
  * @property {boolean} isViewers — its own, not of a login or a proxy in front of it
  */
 
-/** @typedef {Words & { uploads?: readonly string[] }} Payload */
-
 /**
- * @param {string} session
- * @param {Payload} payload
- * @returns {Promise<Answer | undefined>} — none: the viewer is out of reach
- */
-async function postPictured(session, payload) {
-  for (let asks = 1; ; asks += 1) {
-    const answer = await post(session, payload);
-    if (sentBy(answer).kind !== 'unanswered' || asks === asksWithPictures || !(await isInReach(session))) return answer;
-  }
-}
-
-/** @param {string} session */
-async function isInReach(session) {
-  for (let looks = 1; ; looks += 1) {
-    if (isRecord(await askViewer('/api/live', { session }, { withinMs: lookMs }))) return true;
-    if (looks === looksAtMost) return false;
-    await new Promise((done) => setTimeout(done, lookAgainMs));
-  }
-}
-
-/**
- * Asked by a fetch of its own: a refusal in plain words is told from no answer by its status. Taken for none, the prompt
+ * Told by a fetch of its own: a refusal in plain words is told from no answer by its status. Taken for none, the prompt
  * would wait and be sent again and again.
- * @param {string} session
- * @param {Payload} payload
- * @returns {Promise<Answer | undefined>} — none: the viewer is out of reach
+ * @param {string} address
+ * @param {object} what
+ * @returns {Promise<Sent | Stopped>}
  */
-async function post(session, payload) {
-  const body = JSON.stringify({ session, ...payload });
+async function tell(address, what) {
+  const body = JSON.stringify(what);
   for (let tries = 1; tries <= triesAtMost; tries += 1) {
-    const answer = await postOnce(body);
-    if (answer !== 'lost') return answer;
+    const answer = await tellOnce(address, body);
+    if (answer !== 'lost') return sentBy(answer);
   }
-  return undefined;
+  return { kind: 'unanswered' };
 }
 
-/** @param {string} body @returns {Promise<Answer | undefined | 'lost'>} */
-async function postOnce(body) {
+/** @param {string} address @param {string} body @returns {Promise<Answer | undefined | 'lost'>} — none: the viewer is out of reach */
+async function tellOnce(address, body) {
   const givingUp = new AbortController();
   // a slow line is minutes at a long one
   const timer = setTimeout(() => givingUp.abort(), answerMs + body.length * msPerCharacter);
   try {
     const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1' };
-    const response = await fetch('/api/send', { method: 'POST', headers, body, signal: givingUp.signal });
+    const response = await fetch(address, { method: 'POST', headers, body, signal: givingUp.signal });
     const words = await response.text();
     const json = jsonIn(words);
     const isViewers = response.headers.has('X-Viewer-Build') || (isRecord(json) && json.ok === false);
@@ -178,25 +136,21 @@ function jsonIn(words) {
   }
 }
 
-/** @param {Answer | undefined} answer @returns {ReadonlySet<string>} */
-function missingUploadsIn(answer) {
-  const { json } = answer ?? {};
-  const missing = isRecord(json) && json.error === 'missing-uploads' && Array.isArray(json.missing) ? json.missing : [];
-  return new Set(missing.filter((name) => typeof name === 'string'));
-}
-
-/** @param {Answer | undefined} answer @returns {Sent} */
+/** @param {Answer | undefined} answer @returns {Sent | Stopped} */
 function sentBy(answer) {
   if (answer === undefined) return { kind: 'unanswered' };
   const { status, words, json, isViewers } = answer;
   const outcome = parseOutcome(json);
-  if (outcome?.ok) return { kind: 'taken' };
+  if (outcome?.ok) return { kind: 'isBack' in outcome ? 'back' : 'taken' };
   if (outcome !== undefined) return { kind: 'refused', why: outcomeMessage(outcome), isAsking: outcome.error === 'asking' };
   // the viewer failed, or what stands in front of it did not reach it, or asks who the reader is, as a login does
   const isNoAnswer = status >= 500 || status === 401 || (status < 400 && !isViewers);
   if (isNoAnswer) return { kind: 'unanswered' };
   // it lets the page ask everything else: it minds this prompt
-  if (!isViewers) return { kind: 'refused', why: `Something in front of the viewer did not let it through (HTTP ${status}).` };
+  if (!isViewers) return { kind: 'stopped', why: `Something in front of the viewer did not let it through (HTTP ${status}).` };
+  if (isRecord(json) && json.error === 'missing-uploads' && Array.isArray(json.missing)) {
+    return { kind: 'refused', why: 'The viewer has some of its images no longer: take it back, and attach them again.', missing: json.missing.filter((name) => typeof name === 'string') };
+  }
   const why = isRecord(json) ? (textOf(json.message) ?? textOf(json.error)) : words.trim();
   if (why !== undefined && why !== '') return { kind: 'refused', why };
   return status < 400 ? { kind: 'unanswered' } : { kind: 'refused', why: `The viewer refused it (HTTP ${status}).` };

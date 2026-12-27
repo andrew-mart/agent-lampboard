@@ -7,7 +7,7 @@ import { askerNames, clearInputMessage, noAnswer, parseClearInput, parseStopOutc
 import { parseDialogReply } from '../model/dialog.js';
 import { newId } from '../model/new-id.js';
 import { tellHerdr, tellViewer } from './ask-viewer.js';
-import { sendWords } from './send-prompt.js';
+import { sendPrompt } from './send-prompt.js';
 
 /**
  * How long the box is held: a phone loses requests under way as its browser is put away, and nothing comes of one, not even
@@ -101,7 +101,7 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
       // not only while the terminal takes prompts: the menu may be open already
       if (!held().terminal.isReachable || isBusy(held()) || isAskedAside(held())) return false;
       set({ isDriving: true });
-      const sent = await sendWords(session, { id: newId(), text: command, phrase: false });
+      const sent = await sendPrompt(session, { id: newId(), text: command, phrase: false });
       set({ isDriving: false, notice: undefined });
       if (sent.kind === 'taken') await look();
       else say(sent.kind === 'refused' ? sent.why : noAnswer, 'error');
@@ -138,7 +138,7 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
      */
     resumeIn(runningNow) {
       say('Sending /resume to its tab…', 'busy');
-      void drive('isReopening', sendWords(runningNow, { id: newId(), text: `/resume ${session}` }), (sent) => {
+      void drive('isReopening', sendPrompt(runningNow, { id: newId(), text: `/resume ${session}` }), (sent) => {
         if (sent.kind === 'taken') say('Sent — Claude Code goes back to this conversation in its tab, once its turn is over if it is working.', 'ok');
         else say('Its tab did not take /resume — open the conversation in a new tab instead.', 'error');
         lookAsItStarts();
