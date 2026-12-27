@@ -4,13 +4,11 @@
 import { findAgyModel, parseAgyEffort, parseAgyModelsReply, pickAgyEffort, pickAgyModel } from '../model/agy-models.js';
 import { codexPickerModels } from '../model/codex-models.js';
 import { placeOf } from '../model/herdr.js';
-import { newId } from '../model/new-id.js';
 import { modelName } from '../model/session-facts.js';
 import { askViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { alongBar } from './placing.js';
-import { sendWords } from './send-prompt.js';
 
 /**
  * @typedef {object} PickerHooks
@@ -30,21 +28,15 @@ import { sendWords } from './send-prompt.js';
 
 /**
  * @param {string} id
- * @param {PickerHooks & { agent: import('../model/composer.js').Agent, openModels: () => Promise<boolean> }} options —
- *   openModels: has Claude Code open its menu, whether it did
+ * @param {PickerHooks & { agent: import('../model/composer.js').Agent, typeCommand: (command: string) => Promise<boolean> }} options —
+ *   typeCommand: a command typed into the session's terminal, whether that took it
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {ModelPicker}
  */
-export function createSessionModelPicker(id, { agent, openModels, onActiveChange, onOpen }, overlays) {
-  if (agent === 'claude') return claudePicker(id, { openModels, onActiveChange, onOpen }, overlays);
-  const hooks = { set: (/** @type {string} */ args) => typed(id, `/model ${args}`), onActiveChange, onOpen };
+export function createSessionModelPicker(id, { agent, typeCommand, onActiveChange, onOpen }, overlays) {
+  if (agent === 'claude') return claudePicker(id, { openModels: () => typeCommand('/model'), onActiveChange, onOpen }, overlays);
+  const hooks = { set: (/** @type {string} */ args) => typeCommand(`/model ${args}`), onActiveChange, onOpen };
   return agent === 'agy' ? agyPicker(id, hooks, overlays) : codexPicker(id, hooks, overlays);
-}
-
-/** A command typed into the session's terminal, no phrase of its user's. @param {string} id @param {string} command */
-async function typed(id, command) {
-  const sent = await sendWords(id, { id: newId(), text: command, phrase: false });
-  return sent.kind === 'taken';
 }
 
 /** @typedef {PickerHooks & { set: (args: string) => Promise<boolean> }} CatalogHooks — set: /model typed with these, whether it was taken */

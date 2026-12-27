@@ -7,6 +7,7 @@ import { parseComputersNow } from './model/computers.js';
 import { openedAt, placeOf, sideLinks } from './model/herdr.js';
 import { whereItRan } from './model/history.js';
 import { parseMachine } from './model/machine.js';
+import { newId } from './model/new-id.js';
 import { folderOf, whereItRuns } from './model/opened.js';
 import { projectOfFile } from './model/project.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
@@ -53,6 +54,7 @@ import { createPromptBoxes } from './view/prompt-box.js';
 import { recall, remember } from './view/remembered.js';
 import { revalidatedPoll } from './view/revalidated-polls.js';
 import { createRewindDialog } from './view/rewind-dialog.js';
+import { sendWords } from './view/send-prompt.js';
 import { createDesks } from './view/session-desk.js';
 import { createSessionRelay } from './view/session-relay.js';
 import { mountSession, openSubagentTranscript } from './view/session-view.js';
@@ -404,7 +406,8 @@ function openSession(id) {
   followedTo = undefined;
   const head = heads.overSession(id, {
     feed,
-    openModels: box.openModels,
+    // by /model Claude Code opens a menu of its own, which the box shows
+    typeCommand: agent === 'claude' ? box.openModels : (command) => typeCommand(id, command),
     openers: [composer.clearCli, composer.voiceOptions].filter((button) => button !== undefined),
   });
   const tasks = createTasksView({
@@ -466,6 +469,12 @@ function openSession(id) {
     },
   };
   state.change({ shown: { kind: 'session', id, agent } });
+}
+
+/** A command typed into a session's terminal past its box, no phrase of its user's; whether that took it. @param {string} id @param {string} command */
+async function typeCommand(id, command) {
+  const sent = await sendWords(id, { id: newId(), text: command, phrase: false });
+  return sent.kind === 'taken';
 }
 
 /** The terminal of a herdr pane — a shell, nvim, another agent — in place of a session. @param {string} id */

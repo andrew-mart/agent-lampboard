@@ -34,7 +34,7 @@ import { branchOf, changesOf, projectAt } from './viewer-files.js';
  * The session shown, as far as its head has to do with it.
  * @typedef {object} HeadedSession
  * @property {Pick<import('./feed-column.js').Feed, 'scroller' | 'agent'> & { view: Pick<import('./session-view.js').MountedSession, 'keepPlace'> }} feed
- * @property {() => Promise<boolean>} openModels — has Claude Code open its menu of models, whether it did
+ * @property {(command: string) => Promise<boolean>} typeCommand — a command typed into its terminal, whether that took it
  * @property {readonly HTMLButtonElement[]} openers — buttons of the session's box used rarely, for the view menu
  */
 
@@ -99,7 +99,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
      * @param {string} id
      * @param {HeadedSession} session
      */
-    overSession(id, { feed, openModels, openers }) {
+    overSession(id, { feed, typeCommand, openers }) {
       /** @type {Opened} */
       const opened = { kind: 'session', id };
       const folder = () => folderOf(opened, state.now());
@@ -121,7 +121,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
         ...buttons.parts,
         chips: sides.chips,
         details: [tablesRow(id, feed), restart.row, system.row],
-        openModels,
+        typeCommand,
       }, overlays);
       const watches = [
         buttons.letGo,

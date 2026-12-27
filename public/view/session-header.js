@@ -41,7 +41,7 @@ import { createSessionModelPicker } from './session-model-picker.js';
  * @property {import('../model/composer.js').Agent} agent — whose session it is
  * @property {SessionPlace} place
  * @property {readonly HTMLElement[]} chips — the page's own among the facts, first: in view on a phone too
- * @property {() => Promise<boolean>} openModels — has Claude Code open its menu of models, whether it did
+ * @property {(command: string) => Promise<boolean>} typeCommand — a command typed into its terminal, whether that took it
  */
 
 /**
@@ -172,7 +172,7 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
  * @param {HeaderParts & OfSession} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createSessionHeader({ sessionId, agent, place, currentBranch, leading, navigation, folds, tools, rare, rareOpeners, chips, details: ownRows, openModels }, overlays) {
+export function createSessionHeader({ sessionId, agent, place, currentBranch, leading, navigation, folds, tools, rare, rareOpeners, chips, details: ownRows, typeCommand }, overlays) {
   /** @type {SessionMeta} */
   let meta = {};
   let where = place;
@@ -192,7 +192,7 @@ export function createSessionHeader({ sessionId, agent, place, currentBranch, le
   // in place of the chip that only names the model, while the agent runs
   const modelPicker = createSessionModelPicker(sessionId, {
     agent,
-    openModels,
+    typeCommand,
     onActiveChange: () => render(),
     onOpen: () => {
       frame.closeDetails();

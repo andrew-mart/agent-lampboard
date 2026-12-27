@@ -30,7 +30,7 @@ const bare = () => ({ currentBranch: async () => undefined, leading: window.docu
  * @param {Partial<Parameters<typeof createSessionHeader>[0]>} [parts]
  */
 function headerOf(t, parts = {}) {
-  const header = createSessionHeader({ sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb', agent: 'claude', place: { title: undefined, cwd: undefined }, ...bare(), chips: [], openModels: async () => true, ...parts }, page.overlays);
+  const header = createSessionHeader({ sessionId: '675eea90-5475-430f-ad4a-86e0de5c27cb', agent: 'claude', place: { title: undefined, cwd: undefined }, ...bare(), chips: [], typeCommand: async () => true, ...parts }, page.overlays);
   t.after(header.dispose);
   return header;
 }

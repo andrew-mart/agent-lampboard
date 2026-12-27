@@ -88,8 +88,8 @@ function headsOf(t) {
     change();
   };
   const over = {
-    'a session': () => heads.overSession(id, { feed: { scroller, agent: 'claude', view: { keepPlace } }, openModels: async () => true, openers: [Object.assign(window.document.createElement('button'), { title: 'Clear the terminal' })] }),
-    'another session': () => heads.overSession('7a0e', { feed: { scroller, agent: 'claude', view: { keepPlace } }, openModels: async () => true, openers: [] }),
+    'a session': () => heads.overSession(id, { feed: { scroller, agent: 'claude', view: { keepPlace } }, typeCommand: async () => true, openers: [Object.assign(window.document.createElement('button'), { title: 'Clear the terminal' })] }),
+    'another session': () => heads.overSession('7a0e', { feed: { scroller, agent: 'claude', view: { keepPlace } }, typeCommand: async () => true, openers: [] }),
     'a terminal': () => heads.overTerminal('w2:p2'),
   };
   return {

@@ -55,10 +55,10 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
  * The picker in the head over a session of an agent, which runs in herdr.
  * @param {import('node:test').TestContext} t
  * @param {'claude' | 'codex' | 'agy'} agent
- * @param {{ takes?: (command: string) => Promise<boolean>, openModels?: () => Promise<boolean> }} [terminal] - whether it takes
- *   what is typed into it, and whether Claude Code opens its menu there: they do, unless told
+ * @param {{ takes?: (command: string) => Promise<boolean> }} [terminal] - whether it takes a command typed into it: it does,
+ *   unless told
  */
-function pickerOver(t, agent, { takes = async () => true, openModels = async () => true } = {}) {
+function pickerOver(t, agent, { takes = async () => true } = {}) {
   /** What was typed into the terminal. @type {string[]} */
   const typed = [];
   /** What the viewer was asked for. @type {string[]} */
@@ -66,16 +66,19 @@ function pickerOver(t, agent, { takes = async () => true, openModels = async () 
   /** What the head was told of the picker. @type {string[]} */
   const told = [];
   const { fetch } = globalThis;
-  globalThis.fetch = async (address, init) => {
-    if (init?.method !== 'POST') {
-      loaded.push(String(address));
-      return Response.json({ models: catalogs[agent] });
-    }
-    const { text } = JSON.parse(String(init.body));
-    typed.push(text);
-    return Response.json((await takes(text)) ? { ok: true, pane: 'w2:p1' } : { ok: false, error: 'not-taken' });
+  globalThis.fetch = async (address) => {
+    loaded.push(String(address));
+    return Response.json({ models: catalogs[agent] });
   };
-  const picker = createSessionModelPicker(session, { agent, openModels, onActiveChange: () => void told.push('active changed'), onOpen: () => void told.push('opened') }, page.overlays);
+  const picker = createSessionModelPicker(session, {
+    agent,
+    typeCommand(command) {
+      typed.push(command);
+      return takes(command);
+    },
+    onActiveChange: () => void told.push('active changed'),
+    onOpen: () => void told.push('opened'),
+  }, page.overlays);
   const host = window.document.createElement('header');
   host.append(picker.trigger, picker.panel);
   window.document.body.append(host);
@@ -204,9 +207,8 @@ test('The models stay open at a press among them, and close at a press elsewhere
   );
 });
 
-test('The model of a session of Claude Code is chosen in the menu it opens in its terminal: nothing is typed by the page, and no list is asked for', async (t) => {
-  let opened = 0;
-  const over = pickerOver(t, 'claude', { openModels: async () => ((opened += 1), true) });
+test('The model of a session of Claude Code is chosen in the menu that /model opens in its terminal: no list is asked for', async (t) => {
+  const over = pickerOver(t, 'claude');
   const named = [over.trigger()];
   over.picker.showCurrent('claude-sonnet-5-6', 'high');
   named.push(over.trigger());
@@ -216,16 +218,16 @@ test('The model of a session of Claude Code is chosen in the menu it opens in it
   await settled();
   over.picker.show({ herdr: false, workspaces: [] });
 
-  assert.deepEqual([named, opened, over.typed, over.loaded], [['Model', 'Sonnet 5.6high'], 1, [], []]);
+  assert.deepEqual([named, over.typed, over.loaded], [['Model', 'Sonnet 5.6high'], ['/model'], []]);
   assert.equal(over.picker.trigger.hidden, true);
 });
 
 // While Claude Code opens its models in the terminal the header says so: a press elsewhere leaves the word there, Escape
 // closes it alone, and it goes by itself once they are open
 test('The word that Claude Code opens its models closes on Escape, the agent going on', async (t) => {
-  /** @type {((sent: boolean) => void)[]} */
+  /** @type {((taken: boolean) => void)[]} */
   const answers = [];
-  const { picker } = pickerOver(t, 'claude', { openModels: () => new Promise((resolve) => void answers.push(resolve)) });
+  const { picker } = pickerOver(t, 'claude', { takes: () => new Promise((resolve) => void answers.push(resolve)) });
   const said = () => (picker.panel.hidden ? '' : picker.panel.textContent);
   const before = page.agentStopped();
 
