@@ -38,6 +38,16 @@ test('The session of the address waits for the list to tell whose it is, and is 
   assert.equal(page.viewer.asked('POST /api/feeds/watch').length, 1);
 });
 
+test('The feed of a session of Codex tells in its name what it said on its own, and what it has yet to write down', async (t) => {
+  const instructed = session({ title: 'Asked in Codex', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'codex', said: [{ ...prompt('Read AGENTS.md first'), isMeta: true }] });
+  const page = await openPage(t, { sessions: [instructed], herdr: { shop: { codex: { session: instructed } } } }, { at: `#/${instructed.id}` });
+
+  await page.type('Add a test');
+  await page.key('Enter');
+
+  assert.deepEqual(page.texts('.card.meta summary, .msg.sent .queued'), ['Codex service message', 'Sent — the terminal took it; waiting for Codex to write it down']);
+});
+
 test('A question asked of Codex aside opens the side conversation it is answered in', async (t) => {
   const page = await openPage(t, { sessions: [thread, aside], herdr }, { at: `#/${thread.id}` });
   page.viewer.answers('POST /api/btw', { ok: true, side: aside.id });

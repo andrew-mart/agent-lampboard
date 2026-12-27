@@ -483,6 +483,29 @@ test('A session is gone back to by /resume in the tab it ran in only where it an
   assert.deepEqual(offered, [true, false, false, false]);
 });
 
+test('The field is labelled with the agent it writes to', (t) => {
+  /** @type {readonly Agent[]} */
+  const agents = ['claude', 'codex', 'agy'];
+
+  assert.deepEqual(agents.map((agent) => viewOf(t, { agent }).input.getAttribute('aria-label')), ['Prompt for Claude', 'Prompt for Codex', 'Prompt for agy']);
+});
+
+test('The way back to a session that ended tells which agent resumes it, whatever its tab runs now', (t) => {
+  const tab = { workspace: 'web', tab: 'tests' };
+  const another = { id: 's2', title: 'Coupons', agent: /** @type {const} */ ('claude') };
+  /** @type {ReturnType<import('../test-support/composer.js').ComposerParts['placeOf']>} */
+  let place;
+  const view = viewOf(t, { agent: 'codex', placeOf: () => place });
+  const told = [];
+
+  for (place of [{ ...tab, runningNow: undefined }, { ...tab, runningNow: another }]) {
+    view.drawnAs({}, ended);
+    told.push(view.find('.composer-reopen').title.split('; ')[1]);
+  }
+
+  assert.deepEqual(told, ['Codex resumes the session there', 'Codex resumes the session there']);
+});
+
 test('A session that ended is opened again once at a time', (t) => {
   const view = viewOf(t);
 

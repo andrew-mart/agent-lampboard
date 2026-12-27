@@ -1,13 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseArchiveReply, parseBtwReply, parseClearInput, parseLiveState, parseOutcome, parseStopOutcome, parseTakeBack } from '../public/model/composer.js';
+import {
+  btwMessage,
+  clearInputMessage,
+  outcomeMessage,
+  parseArchiveReply,
+  parseBtwReply,
+  parseClearInput,
+  parseLiveState,
+  parseOutcome,
+  parseStopOutcome,
+  parseTakeBack,
+  stopMessage,
+  takeBackMessage,
+} from '../public/model/composer.js';
 import { parseDialogReply } from '../public/model/dialog.js';
 import { noPane, refusals } from '../public/model/refusals.js';
-import { parseRewindReply } from '../public/model/rewind.js';
+import { parseRewindReply, rewindMessage } from '../public/model/rewind.js';
 import { composerOver } from '../test-support/agents.js';
 
 /**
  * @typedef {import('../public/model/refusals.js').TerminalCommand} TerminalCommand
+ * @typedef {import('../public/model/composer.js').Agent} Agent
  * @typedef {ReturnType<typeof composerOver>} Composer
  */
 
@@ -74,4 +88,35 @@ test('What the viewer did not say is no reply to a command: no answer at all, or
     const none = command === 'answer' ? { ok: false, error: 'send-failed' } : undefined;
     assert.deepEqual([undefined, '<title>Sign in</title>', { error: 'offline' }].map(read[command]), [none, none, none], command);
   }
+});
+
+test('What is said of a refusal names no agent but the session’s own, except where one agent’s sessions alone are refused so', () => {
+  const names = { claude: /Claude/, codex: /Codex/, agy: /\bagy\b|Antigravity/ };
+  const agents = /** @type {readonly Agent[]} */ (Object.keys(names));
+  const others = agents.flatMap((agent) => agents.filter((other) => other !== agent).map((other) => ({ agent, other })));
+  /**
+   * The reasons told in the name of another agent than the session's.
+   * @template {string} Reason
+   * @param {readonly Reason[]} reasons @param {(refused: { ok: false, error: Reason }, agent: Agent) => string} say
+   */
+  const namingAnother = (reasons, say) => reasons.filter((error) => others.some(({ agent, other }) => names[other].test(say({ ok: false, error }, agent))));
+
+  assert.deepEqual(
+    {
+      send: namingAnother(refusals.send, outcomeMessage),
+      interrupt: namingAnother(refusals.interrupt, stopMessage),
+      clearInput: namingAnother(refusals.clearInput, clearInputMessage),
+      takeBackQueue: namingAnother(refusals.takeBackQueue, takeBackMessage),
+      btw: namingAnother(refusals.btw, ({ error }, agent) => btwMessage(error, agent)),
+      rewind: namingAnother(refusals.rewind, rewindMessage),
+    },
+    {
+      send: ['parked', 'subagent', 'side', 'partial-draft', 'not-taken', 'model-unavailable'],
+      interrupt: ['parked'],
+      clearInput: ['parked', 'subagent', 'side'],
+      takeBackQueue: ['parked', 'subagent', 'side', 'queue-changed'],
+      btw: ['parked', 'side-open'],
+      rewind: ['parked', 'subagent'],
+    },
+  );
 });

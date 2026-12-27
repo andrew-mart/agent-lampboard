@@ -2,6 +2,7 @@
 // In the box's place while the session does not run: where it ran, and the ways back to it — in the tab it ran in, which
 // went on with another conversation, or in a new one.
 import { boxOffers } from '../model/box-offers.js';
+import { askerNames } from '../model/composer.js';
 import { h } from './dom.js';
 
 /**
@@ -55,11 +56,11 @@ export function createResumeCard({ agent, reopen, resumeIn }) {
       if (runningNow === undefined) {
         where.textContent = placeName(place);
         inANewOne.textContent = 'Open in herdr';
-        inANewOne.title = 'A tab of the workspace it ran in, named as before; Claude Code resumes the session there';
+        inANewOne.title = `A tab of the workspace it ran in, named as before; ${askerNames[agent]} resumes the session there`;
       } else {
         where.replaceChildren('Its tab went on with ', h('a', { text: runningNow.title, attrs: { href: `#/${runningNow.id}` } }));
         inANewOne.textContent = 'New tab';
-        inANewOne.title = 'A copy of its tab in the workspace; Claude Code resumes the session there';
+        inANewOne.title = `A copy of its tab in the workspace; ${askerNames[agent]} resumes the session there`;
       }
       // typed into the conversation the tab runs now: both must be of the agent whose command it is
       inItsTab.hidden = runningNow === undefined || !boxOffers[agent].takesResume || !boxOffers[runningNow.agent].takesResume;

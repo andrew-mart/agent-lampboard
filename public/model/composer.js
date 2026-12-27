@@ -30,12 +30,9 @@ import { noPane, readRefusal, refusals } from './refusals.js';
  * @typedef {{ ok: true } | Refused<'archiveSide'>} ArchiveReply — the /api/side/archive contract
  */
 
-/** @type {Readonly<Record<Agent, string>>} */
-const agentNames = { claude: 'Claude', codex: 'Codex', agy: 'agy' };
-/**
- * The program that asks in the terminal, by name.
- * @type {Readonly<Record<Agent, string>>}
- */
+/** Whoever works in the session, by name. @type {Readonly<Record<Agent, string>>} */
+export const agentNames = { claude: 'Claude', codex: 'Codex', agy: 'agy' };
+/** The program in the session's terminal, by name. @type {Readonly<Record<Agent, string>>} */
 export const askerNames = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity CLI' };
 /**
  * What opens a closed session again in a terminal.
@@ -172,7 +169,8 @@ export function takeBackMessage(refused, agent) {
  * @returns {string}
  */
 export function stopMessage(outcome, agent) {
-  if (outcome.ok) return outcome.prompt === undefined ? `Esc sent — ${agentNames[agent]} will stop the current turn.` : 'Stopped before Claude started on it — the message is back in the box.';
+  const name = agentNames[agent];
+  if (outcome.ok) return outcome.prompt === undefined ? `Esc sent — ${name} will stop the current turn.` : `Stopped before ${name} started on it — the message is back in the box.`;
   const { error } = outcome;
   if (error === 'box-not-cleared') return 'Stopped. The message went back to the terminal’s input box and could not be moved here.';
   return outcomeMessage({ ok: false, error });
@@ -342,18 +340,19 @@ export function outcomeMessage(outcome) {
 /**
  * Why a side question got no answer; the question stays in the box.
  * @param {import('./refusals.js').Refusal<'btw'>} error
+ * @param {Agent} agent — that was asked
  * @returns {string}
  */
-export function btwMessage(error) {
+export function btwMessage(error, agent) {
   switch (error) {
     case 'empty':
       return 'Write the question after /btw.';
     case 'screen-unreadable':
-      return 'Claude Code shows a menu or a question in the terminal — answer it there first. The question stays in the box.';
+      return `${askerNames[agent]} shows a menu or a question in the terminal — answer it there first. The question stays in the box.`;
     case 'box-not-empty':
       return 'The terminal’s input box holds text — send or clear it there first. The question stays in the box.';
     case 'not-asked':
-      return 'Claude Code did not open the side question: it was left in the terminal’s input box.';
+      return `${askerNames[agent]} did not open the side question. It may be left in the terminal’s input box.`;
     case 'no-answer':
       return 'No answer came within three minutes — the side panel in the terminal was closed.';
     case 'answer-unreadable':

@@ -3,7 +3,7 @@
 // back, its questions answered, the session opened again. The box is held meanwhile, and gets the words that come of it.
 import { boxOffers } from '../model/box-offers.js';
 import { isAsking, isBusy, whatCan } from '../model/box-state.js';
-import { clearInputMessage, noAnswer, parseClearInput, parseOutcome, parseStopOutcome, parseTakeBack, stopMessage, takeBackMessage } from '../model/composer.js';
+import { askerNames, clearInputMessage, noAnswer, parseClearInput, parseOutcome, parseStopOutcome, parseTakeBack, stopMessage, takeBackMessage } from '../model/composer.js';
 import { parseDialogReply } from '../model/dialog.js';
 import { newId } from '../model/new-id.js';
 import { tellHerdr, tellViewer } from './ask-viewer.js';
@@ -125,7 +125,7 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
     reopen() {
       say('Opening in herdr…', 'ok');
       void drive('isReopening', tellHerdr('reopenSession', { session }), (opened) => {
-        if (opened.ok) say('Opened in herdr — Claude Code is resuming the session.', 'ok');
+        if (opened.ok) say(`Opened in herdr — ${askerNames[agent()]} is resuming the session.`, 'ok');
         else say('herdr did not open the session.', 'error');
         lookAsItStarts();
       });
