@@ -24,6 +24,9 @@
  * @property {() => readonly string[]} queued — the prompts it took, at work, for later
  */
 
+/** What a terminal sends for its Delete key: a text of nothing else is that key pressed, so often. */
+const deleteBytes = '\u001b[3~';
+
 const rule = '─'.repeat(50);
 
 /** The answer that opens a line of one's own words, its digit too. */
@@ -115,8 +118,10 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
     async run(args) {
       const [, command, , ...rest] = args;
       if (command === 'read') return { ok: true, json: undefined, text: earlier !== undefined && Date.now() < earlier.until ? earlier.text : screen(open()) };
-      if (command === 'send-keys') return take(counted(rest), () => { for (const key of rest) press(key, open()); });
       const text = rest.join(' ');
+      const isDelete = command === 'send-text' && text.replaceAll(deleteBytes, '') === '';
+      const keys = isDelete ? Array.from({ length: text.length / deleteBytes.length }, () => 'delete') : rest;
+      if (command === 'send-keys' || isDelete) return take(counted(keys), () => { for (const key of keys) press(key, open()); });
       // what comes within the marks of a paste is one, whoever put them there
       const marked = /^\u001b\[200~([^]*?)\u001b\[201~$/.exec(text)?.[1];
       return take(marked ?? text, () => (command === 'paste-text' || marked !== undefined ? paste : type)(marked ?? text, open()));
@@ -276,6 +281,7 @@ function beginning(message) {
  * Claude Code at work, a message waiting to be rewound to. What it asks stands in its box's place.
  * @param {object} [start]
  * @param {string} [start.box]
+ * @param {string} [start.behind] - the rest of what is in the box, behind the cursor: nothing, unless told
  * @param {readonly string[]} [start.queue]
  * @param {string} [start.name] - the session's, as /rename gives it one
  * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript' | 'help'} [start.shows] - question: of its
@@ -287,10 +293,12 @@ function beginning(message) {
  * @param {number} [start.action] - where the cursor is among the actions of the confirmation; the second takes what is typed
  * @param {Trouble} [start.trouble]
  */
-export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', action = 0, trouble } = {}) {
+export function simulatedClaude({ box: draft = '', behind = '', queue: waiting = [], name, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', action = 0, trouble } = {}) {
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
   let box = draft;
+  let rest = behind;
+  const whole = () => box + rest;
   let pasted = false;
   let queue = [...waiting];
   let back = stopped;
@@ -303,7 +311,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   let aside = '';
   /** When Esc was pressed in its box last: soon after, it says that another one empties it. */
   let escapedAt = -Infinity;
-  const isToBeCleared = () => box !== '' && Date.now() - escapedAt < 800;
+  const isToBeCleared = () => whole() !== '' && Date.now() - escapedAt < 800;
   /** Over its box, the files that the last word there may go on as: the list takes an Esc for itself. */
   let listsFiles = false;
   /** Its box under a question, a text having come in as a paste: it has the keys till it is empty. */
@@ -313,8 +321,8 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   const asking = (question) => ['● Working on it', rule, ...question.lines, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
   const listed = ['  ! for shell mode        esc twice to clear input', '  / for commands          shift+tab to cycle modes'];
   const boxShown = () => {
-    if (box === '' && queue.length > 0) return [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'];
-    const drawn = [...(listsFiles ? ['  + garden.md'] : []), ...(isToBeCleared() ? ['  esc again to clear'] : []), ...claudeBox(pasted ? '[Pasted text #1]' : box, name)];
+    if (whole() === '' && queue.length > 0) return [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'];
+    const drawn = [...(listsFiles ? ['  + garden.md'] : []), ...(isToBeCleared() ? ['  esc again to clear'] : []), ...claudeBox(pasted ? '[Pasted text #1]' : whole(), name)];
     return shortcuts ? [...drawn.slice(0, -1), ...listed] : drawn;
   };
   const screens = {
@@ -340,6 +348,8 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   const presses = {
     /** @param {string} key */
     box(key) {
+      if (key === 'delete') rest = rest.slice(1);
+      else if (key !== 'backspace') [box, rest] = [whole(), ''];
       // a \ right before Enter makes a line break of it
       if (key === 'enter' && !pasted && box.endsWith('\\')) {
         box = `${box.slice(0, -1)}\n`;
@@ -426,7 +436,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
       press(key, question) {
         if (question === undefined || underQuestion) presses[view](key);
         else question.press(key);
-        if (box === '') underQuestion = false;
+        if (whole() === '') underQuestion = false;
       },
       type(text, question) {
         if (question === undefined) putInto(text);
@@ -434,7 +444,7 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
         else for (const key of keysIn(text)) question.press(key);
       },
       paste: (text, question) => (question === undefined ? putInto : putUnder)(text),
-      box: () => box,
+      box: whole,
       queued: () => queue,
     },
     trouble,
@@ -445,15 +455,18 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
  * agy at work, a message waiting to be rewound to. What it asks stands in its box's place.
  * @param {object} [start]
  * @param {string} [start.box]
+ * @param {string} [start.behind] - the rest of what is in the box, behind the cursor: nothing, unless told
  * @param {readonly string[]} [start.queue]
  * @param {'box' | 'question'} [start.shows] - question: of its own, answered by the page
  * @param {string} [start.aside] - a side question answered, its answer open over the box
  * @param {Trouble} [start.trouble]
  */
-export function simulatedAgy({ box: draft = '', queue: waiting = [], shows = 'box', aside: asked, trouble } = {}) {
+export function simulatedAgy({ box: draft = '', behind = '', queue: waiting = [], shows = 'box', aside: asked, trouble } = {}) {
   const message = 'Add a price filter';
   const own = createQuestion(['Which page?'], ['Catalogue', 'Checkout']);
   let box = draft;
+  let rest = behind;
+  const whole = () => box + rest;
   let queue = [...waiting];
   /** @type {'box' | 'question' | 'messages'} */
   let view = shows;
@@ -469,12 +482,14 @@ export function simulatedAgy({ box: draft = '', queue: waiting = [], shows = 'bo
     ...queue.map((text, at) => `▸ ${text}${at === queue.length - 1 ? ' (alt+m to send immediately)' : ''}`),
     ...(aside === undefined ? [] : [` ┃ /btw ${aside}`, ' ┃', ' ┃   Yes, it is.', ' ┃ Enter/Esc to dismiss']),
     rule,
-    ...boxLines('>', box),
+    ...boxLines('>', whole()),
     rule,
     ...(view === 'messages' ? messages() : [queue.length > 0 ? '  Press up to edit queued messages' : '? for shortcuts']),
   ];
   /** @param {string} key */
   const pressInBox = (key) => {
+    if (key === 'delete') rest = rest.slice(1);
+    else if (key !== 'backspace') [box, rest] = [whole(), ''];
     if (key === 'enter' && box === '' && aside !== undefined) aside = undefined;
     else if (key === 'enter' && box === '/rewind') view = 'messages';
     else if (key === 'enter' && box.startsWith('/btw ')) aside = box.slice('/btw '.length);
@@ -506,7 +521,7 @@ export function simulatedAgy({ box: draft = '', queue: waiting = [], shows = 'bo
       },
       type: putInto,
       paste: putInto,
-      box: () => box,
+      box: whole,
       queued: () => queue,
     },
     trouble,

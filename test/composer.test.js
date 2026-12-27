@@ -116,16 +116,13 @@ test('Clearing CLI input never sends keys to a Claude side answer over the draft
 });
 
 test('Clearing a Claude CLI draft does not treat the queued-message hint under the cursor as input', async () => {
-  const terminal = queueingClaude({ hint: 'under-cursor' });
+  const terminal = simulatedClaude({ queue: ['Keep queued'] });
   const composer = composerOf(atWork, terminal);
-  await terminal.run(['pane', 'send-text', 'w3D:p1', 'Keep queued']);
-  await terminal.run(['pane', 'send-keys', 'w3D:p1', 'enter']);
-  const before = terminal.pressed.length;
   assert.deepEqual(await composer.clearInput(sessionId), { ok: true, cleared: false });
-  assert.equal(terminal.pressed.length, before);
+  assert.deepEqual(terminal.sent, []);
   await terminal.run(['pane', 'send-text', 'w3D:p1', 'Local draft\nSecond line']);
   assert.deepEqual(await composer.clearInput(sessionId), { ok: true, cleared: true });
-  assert.deepEqual(terminal.left(), { box: '', queue: ['Keep queued'] });
+  assert.deepEqual([terminal.box(), terminal.queued()], ['', ['Keep queued']]);
 });
 
 // A slow terminal takes the draft out of Claude Code's box a few letters at a time: the wait goes on while the box is
