@@ -14,12 +14,17 @@ import { createRetry } from './retry.js';
 
 /** How long the viewer is waited for to take keys: a phone may lose the request under way, and nothing comes of it. */
 const keysTakenMs = 10_000;
+/** How long the browser is waited for to hand the clipboard over: it may ask its reader first. */
+const clipboardMs = 60_000;
 /** An EventSource's readyState once the browser has let go of it for good. */
 const closed = 2;
 const largestFont = 14;
 const smallestFont = 9;
 /** A monospace character's width, of the font size. */
 const charWidth = 0.6;
+/** Why no more keys go to a terminal until its reader has looked at it. */
+const keysLost = 'The last keys may not have reached the terminal, and none go there now: look at it before you type on.';
+const nothingPasted = 'Nothing was pasted: the clipboard holds no words, or the browser keeps it from the page. No keys go to the terminal now: look at it before you type on.';
 /** What a page hears of its reader doing something. */
 const acts = /** @type {const} */ (['keydown', 'pointerdown']);
 
@@ -60,7 +65,7 @@ function mountTerminal({ pane, size }, keys) {
   const letGoOfKeys = keys.watchLoss(() => running?.lookAnew());
   const view = h('div', { className: 'terminal-view' }, [host, h('div', { className: 'terminal-notice', attrs: { role: 'status' } }, [notice.element, keys.notice])]);
   // the terminal, scrolling as it needs, over the keys a phone's keyboard lacks — style.css shows them to a finger only
-  const element = h('div', { className: 'terminal-pane' }, [view, createKeyBar({ send: keys.send, paste: (text) => running?.paste(text), readClipboard: () => navigator.clipboard.readText() })]);
+  const element = h('div', { className: 'terminal-pane' }, [view, createKeyBar({ send: keys.send, paste: keys.paste })]);
   let disposed = false;
   /** The pane's size as last told: the terminal starts at it. */
   let sized = size;
@@ -162,8 +167,6 @@ function startTerminal(Terminal, { pane, size, host, view, say, send }) {
   return {
     focus: () => terminal.focus(),
     lookAnew: screen.follow,
-    /** @param {string} text */
-    paste: (text) => terminal.paste(text),
     /** @param {import('../model/herdr.js').PaneSize} next */
     resize(next) {
       if (next.cols === terminal.cols && next.rows === terminal.rows) return;
@@ -230,15 +233,19 @@ function followPane(pane, { draw, say }) {
  * Keys to the pane in the order typed: while one request is on its way, the keys typed meanwhile wait and go together. All of a
  * page's to a pane go by one, whichever terminal of that pane was shown as they were typed.
  *
+ * Paste has its place among them as it is pressed. The browser hands the clipboard over a moment later, or once its reader has
+ * allowed it, and an Enter pressed meanwhile is for what is pasted, not for the line that stands there.
+ *
  * Once some are lost, none go any more, those that waited neither, until their reader says that they have looked at the
  * terminal. The rest of a command, its beginning gone, is another command: "rm -rf *" in place of "cd old && rm -rf *". No
- * pause in the typing is taken for a look, for commands are typed with pauses.
+ * pause in the typing is taken for a look, for commands are typed with pauses. So it is too once Paste has given nothing.
  *
  * A request given up may come to the viewer all the same, held up on the way. Each tells its turn, by which the viewer knows
  * one that comes after a later one, and types none of it (server/terminal.js).
  * @typedef {object} KeySender
- * @property {HTMLElement} notice — says that some are lost, with a button to type on
+ * @property {HTMLElement} notice — says why none go any more, with a button to type on
  * @property {(keys: string) => void} send — what the terminal produced: text, Enter as \r, arrows as escape sequences
+ * @property {() => void} paste — sends what the clipboard holds
  * @property {(onLost: () => void) => () => void} watchLoss — the terminal shown now is told once some may be lost: its reader is to
  *   look at it. Returned: what lets go of it
  *
@@ -250,43 +257,67 @@ function createKeySender(pane) {
   let tellLoss;
   const typist = newId();
   let turn = 0;
-  /** Typed while a request is on its way. */
-  let waiting = '';
-  let isTelling = false;
+  /**
+   * What waits for its turn, in order: the keys typed one after another, together, and what the clipboard is to give; undefined,
+   * if it gives nothing.
+   * @type {(string | Promise<string | undefined>)[]}
+   */
+  let waiting = [];
+  let isSending = false;
   let areLost = false;
-  /** @param {string} keys — none: the viewer is to know that whatever has not come by now comes too late */
-  const tell = async (keys) => {
-    isTelling = true;
-    turn += 1;
-    const answer = await tellViewer('/api/pane/input', { pane, data: keys, typist, turn }, { withinMs: keysTakenMs });
-    isTelling = false;
-    const next = waiting;
-    waiting = '';
-    if (refusalIn(answer) === undefined) {
-      if (next !== '') void tell(next);
-      return;
-    }
+
+  const words = h('span');
+  const typeOn = h('button', { className: 'terminal-type-on', text: 'Type on', attrs: { type: 'button' } });
+  const notice = h('div', { attrs: { hidden: '' } }, [words, typeOn]);
+  /** @param {string} why */
+  const lose = (why) => {
+    waiting = [];
     areLost = true;
+    words.textContent = why;
     notice.hidden = false;
     tellLoss?.();
   };
+  /** @param {string} data @returns {Promise<boolean>} — whether the viewer has typed it */
+  const tell = async (data) => {
+    turn += 1;
+    const answer = await tellViewer('/api/pane/input', { pane, data, typist, turn }, { withinMs: keysTakenMs });
+    return refusalIn(answer) === undefined;
+  };
+  /** Sends what waits, one after another, until nothing does. */
+  const sendOn = async () => {
+    if (isSending) return;
+    isSending = true;
+    for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+      const data = await next;
+      if (data === undefined) lose(nothingPasted);
+      else if (!(await tell(data))) lose(keysLost);
+    }
+    isSending = false;
+  };
 
-  const typeOn = h('button', { className: 'terminal-type-on', text: 'Type on', attrs: { type: 'button' } });
   // pressed, it takes no focus: the cursor stays in the terminal, on a phone the keyboard stays up
   typeOn.addEventListener('mousedown', (event) => event.preventDefault());
   typeOn.addEventListener('click', () => {
     areLost = false;
     notice.hidden = true;
-    void tell('');
+    // with no keys: the viewer is to know that whatever has not come by now comes too late
+    waiting.push('');
+    void sendOn();
   });
-  const words = h('span', { text: 'The last keys may not have reached the terminal, and none go there now: look at it before you type on.' });
-  const notice = h('div', { attrs: { hidden: '' } }, [words, typeOn]);
   return {
     notice,
     send(keys) {
       if (areLost) return;
-      if (isTelling) waiting += keys;
-      else void tell(keys);
+      const last = waiting.at(-1);
+      if (typeof last === 'string') waiting[waiting.length - 1] = last + keys;
+      else waiting.push(keys);
+      void sendOn();
+    },
+    paste() {
+      if (areLost) return;
+      // asked for now, not in its turn: Safari and Firefox let a page read it only right after a press
+      waiting.push(readClipboard());
+      void sendOn();
     },
     watchLoss(onLost) {
       tellLoss = onLost;
@@ -295,4 +326,20 @@ function createKeySender(pane) {
       };
     },
   };
+}
+
+/**
+ * The words the clipboard holds, as a terminal takes them pasted: its lines end as Enter ends one.
+ * @returns {Promise<string | undefined>} — undefined: there are none, or the browser keeps them from the page
+ */
+async function readClipboard() {
+  /** @type {Promise<undefined>} */
+  const tooLate = new Promise((resolve) => setTimeout(() => resolve(undefined), clipboardMs));
+  try {
+    const words = await Promise.race([navigator.clipboard.readText(), tooLate]);
+    return words === '' ? undefined : words?.replace(/\r?\n/g, '\r');
+  } catch {
+    // refused; and a page that is not secure has no clipboard
+    return undefined;
+  }
 }

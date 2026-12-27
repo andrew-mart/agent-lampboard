@@ -42,6 +42,11 @@ const typesKeys = async (page, keys, everyMs) => {
   }
 };
 
+/** What the browser has for a page that asks for the clipboard. @param {{ readText: () => Promise<string> } | undefined} clipboard */
+const browserHas = (clipboard) => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
+/** A clipboard handed over three seconds after it was asked for: the browser may ask its reader first. @param {string} words */
+const comesLate = (words) => ({ readText: () => new Promise((resolve) => setTimeout(() => resolve(words), 3000)) });
+
 // The rest of a command, its beginning gone, is another command: "rm *" in place of "cd old && rm *". A pause is no sign that
 // its reader has looked: at a phone they look at the keys, and a command read from elsewhere is typed with many
 for (const { how, becomes } of [
@@ -66,19 +71,27 @@ for (const { how, becomes } of [
   });
 }
 
-test('A key lost, those under the terminal go nowhere either', async (t) => {
+test('A key lost, those under the terminal go nowhere either, nor is the browser asked for its clipboard', async (t) => {
   const page = await openedAtTerminal(t, 'phone');
+  let timesAsked = 0;
+  browserHas({
+    async readText() {
+      timesAsked += 1;
+      return 'rm -rf *';
+    },
+  });
   losesNextKeys(page.viewer);
   await page.press('Esc');
   await page.passes(11_000);
 
   await page.press('Up');
+  await page.press('Paste');
   await page.press('Enter');
-  const lost = told(page);
+  const lost = [told(page), timesAsked];
   await page.press('Type on');
   await page.press('Down');
 
-  assert.deepEqual([lost, toldSince(page, 1)], [['\u001b'], '\u001b[B']);
+  assert.deepEqual([lost, toldSince(page, 1)], [[['\u001b'], 0], '\u001b[B']);
 });
 
 test('A key lost with the viewer out of reach, its reader cannot type on before it is back', async (t) => {
@@ -115,6 +128,60 @@ test('Typed on over a slow line, the keys wait for the viewer to hear that, and 
 
   assert.deepEqual([waiting, told(page)], [['c', ''], ['c', '', 'ls\r']]);
 });
+
+// The Enter would send off the line that stands there
+test('The keys pressed after Paste go to a terminal after what the clipboard holds, however late that comes', async (t) => {
+  const page = await openedAtTerminal(t, 'phone');
+  browserHas(comesLate('npm test\nnpm start'));
+
+  await page.press('Paste');
+  await page.press('Enter');
+  const meanwhile = told(page);
+  await page.passes(3000);
+
+  assert.deepEqual([meanwhile, told(page)], [[], ['npm test\rnpm start', '\r']]);
+});
+
+test('What is pasted goes to its own terminal, after the keys pressed before it, though that is left meanwhile', async (t) => {
+  const page = await openPage(t, { herdr: { shop: { server, logs: {} } } }, { at: '#/pane/w1:p1', device: 'phone' });
+  browserHas(comesLate('npm test'));
+  page.viewer.hold('POST /api/pane/input');
+
+  await page.press('Ctrl+C');
+  await page.press('Up');
+  await page.press('Paste');
+  await page.press('Enter');
+  await page.press('logs', { in: '.herdr-tab-bar' });
+  await page.passes(3000);
+  await page.viewer.release('POST /api/pane/input');
+
+  const typed = page.viewer.asked('POST /api/pane/input').map(({ body }) => [body.pane, body.data]);
+  assert.deepEqual(typed, ['\u0003', '\u001b[A', 'npm test', '\r'].map((keys) => ['w1:p1', keys]));
+});
+
+const nothingPasted = 'Nothing was pasted: the clipboard holds no words, or the browser keeps it from the page. No keys go to the terminal now: look at it before you type on. Type on';
+for (const { how, clipboard } of [
+  { how: 'the browser keeping the clipboard from the page', clipboard: { readText: () => Promise.reject(new DOMException('Read permission denied.', 'NotAllowedError')) } },
+  { how: 'a page that is not secure having no clipboard', clipboard: undefined },
+  { how: 'the clipboard holding no words', clipboard: { readText: async () => '' } },
+  { how: 'the clipboard not coming for a minute', clipboard: { readText: () => new Promise(() => undefined) } },
+]) {
+  test(`Paste pressed, ${how}, no key pressed after it goes to the terminal until its reader says that they have looked`, async (t) => {
+    const page = await openedAtTerminal(t, 'phone');
+    browserHas(clipboard);
+
+    await page.press('Paste');
+    await page.press('Enter');
+    await page.passes(61_000);
+    await page.press('Enter');
+    const kept = [told(page), terminal(page).says];
+    await page.press('Type on');
+    await page.press('Down');
+
+    assert.deepEqual(kept, [[], nothingPasted]);
+    assert.deepEqual([toldSince(page, 0), terminal(page).says], ['\u001b[B', '']);
+  });
+}
 
 /** The terminal of another tab opened, and this one again. @param {Page} page */
 const leavesAndComesBack = async (page) => {
