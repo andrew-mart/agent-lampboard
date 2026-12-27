@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
-import { boxWith, whatCan } from '../public/model/box-state.js';
+import { boxWith, notHeard, outOfReach, whatCan } from '../public/model/box-state.js';
 import { composerState } from '../public/model/composer.js';
 
 const { window } = new JSDOM('<!doctype html><html><body><input id="search"></body></html>', { url: 'http://localhost/' });
@@ -316,6 +316,18 @@ test('The box of a computer without herdr is not there: its sessions take no pro
   assert.deepEqual(seen, [false, true]);
 });
 
+test('Before the viewer tells of the terminal, and out of its reach, the box is there to be written in, with nothing to stop or to open again', (t) => {
+  const view = viewOf(t);
+  const parts = ['.composer', '.composer-box', '.composer-stop', '.composer-resume'];
+
+  const seen = [notHeard('claude'), outOfReach].map((terminal) => {
+    view.drawnAs({ terminal });
+    return parts.filter((selector) => !view.find(selector).hidden);
+  });
+
+  assert.deepEqual(seen, [['.composer', '.composer-box'], ['.composer', '.composer-box']]);
+});
+
 /** What is offered in the box, by whose session it is and what its terminal does. */
 const offered = /** @type {const} */ ([
   ['claude', idle, []],
@@ -458,12 +470,17 @@ test('A session that ended says where it ran as the page learns it, and offers t
   ]);
 });
 
-test('/resume is not typed for a session of Codex into the conversation of another agent', (t) => {
-  const view = viewOf(t, { agent: 'codex', placeOf: () => ({ workspace: 'web', tab: 'tests', runningNow: { id: 's2', title: 'Coupons', agent: 'claude' } }) });
+test('A session is gone back to by /resume in the tab it ran in only where it and the conversation there are both of Claude Code', (t) => {
+  /** @type {readonly (readonly [Agent, Agent])[]} */
+  const pairs = [['claude', 'claude'], ['claude', 'agy'], ['codex', 'claude'], ['agy', 'agy']];
 
-  view.drawnAs({}, ended);
+  const offered = pairs.map(([agent, now]) => {
+    const view = viewOf(t, { agent, placeOf: () => ({ workspace: 'web', tab: 'tests', runningNow: { id: 's2', title: 'Coupons', agent: now } }) });
+    view.drawnAs({}, ended);
+    return view.composer.element.querySelector('.composer-resume-here:not([hidden])') !== null;
+  });
 
-  assert.equal(view.find('.composer-resume-here').hidden, true);
+  assert.deepEqual(offered, [true, false, false, false]);
 });
 
 test('A session that ended is opened again once at a time', (t) => {
@@ -499,6 +516,12 @@ test('What cannot be done now cannot be pressed', (t) => {
     ['.composer-stop'],
     ['.composer-input', '.composer-send', '.composer-later', '.composer-attach', '.composer-paste', '.composer-clear', '.head-clear-cli', '.composer-through-file'],
   ]);
+});
+
+test('Only the box of a Codex session has a call to begin', (t) => {
+  const has = (/** @type {const} */ (['claude', 'codex', 'agy'])).map((agent) => viewOf(t, { agent }).composer.voiceOptions !== undefined);
+
+  assert.deepEqual(has, [false, true, false]);
 });
 
 test('A call of Codex can be begun while its session runs, and ends with it, not with its box; the screen shown in it goes into the box as a picture', (t) => {
