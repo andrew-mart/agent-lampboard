@@ -7,7 +7,7 @@
 // all of it as long as it is there: a session come back to shows at once what it showed, and a change of one that was left
 // goes on being told.
 import { newId } from '../model/new-id.js';
-import { answerMs, askViewer, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
+import { answerMs, askViewer, isToCome, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { createRetry } from './retry.js';
 
 /** Told on the window of what the viewer does not have, or has at last, its detail an Unsaved. */
@@ -136,12 +136,6 @@ function createHeld(of, { address, session, body = (change) => ({ change }), ref
     },
   });
 }
-
-/**
- * Whether what was told may be done yet, told again: nobody has refused it.
- * @param {string | undefined} refusal — as refusalIn gives it
- */
-const isToCome = (refusal) => refusal === 'no-answer' || refusal === 'viewer-failed';
 
 /**
  * Tells the page what its reader would not know: that changes wait in vain, that one is refused, or is somewhere else.

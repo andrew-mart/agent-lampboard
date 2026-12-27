@@ -59,18 +59,25 @@ test('A mark stands as marks asked for before it come, until the viewer tells th
   assert.deepEqual([stands, marks()], [{ [pane]: 5 }, {}]);
 });
 
-test('A mark the viewer does not answer stands, and is told again with each look until it does', async () => {
-  const { kept, marks, looks, told, waiting } = lampsKept();
+for (const { how, goes } of [
+  { how: 'does not answer', goes: (/** @type {ReturnType<ReturnType<typeof lampsKept>['told']>} */ mark) => mark.fail() },
+  { how: 'fails at', goes: (/** @type {ReturnType<ReturnType<typeof lampsKept>['told']>} */ mark) => mark.answer(undefined, 500) },
+]) {
+  test(`A mark the viewer ${how} stands, and is told again with each look until the viewer has it`, async () => {
+    const { kept, marks, looks, told, waiting } = lampsKept();
 
-  kept.change({ pane, count: 5 });
-  await told().fail();
-  const meanwhile = waiting();
-  await looks({});
-  await told().answer({ ok: true });
-  await looks({ [pane]: 5 });
+    kept.change({ pane, count: 5 });
+    await goes(told());
+    const meanwhile = waiting();
+    await looks({});
+    await goes(told());
+    await looks({});
+    await told().answer({ ok: true });
+    await looks({ [pane]: 5 });
 
-  assert.deepEqual([meanwhile, waiting(), marks()], [[], [], { [pane]: 5 }]);
-});
+    assert.deepEqual([meanwhile, waiting(), marks()], [[], [], { [pane]: 5 }]);
+  });
+}
 
 // Told together, the viewer could make them in any order
 test('An agent kept lit and let go of at once is told so in that order', async () => {
