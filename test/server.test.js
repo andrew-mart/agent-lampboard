@@ -1152,6 +1152,19 @@ test('A socket asked for and let go of ends nothing but itself', async (t) => {
   assert.equal((await fetch(`${base}/api/health`)).status, 200);
 });
 
+// Any site's page may name an address of the viewer's in a <script>, and read what the script leaves behind. What lies beside a
+// document is asked for by a page of no origin, the document in its sandbox
+test('A page of another site is handed nothing of the viewer\'s to run or to show, but what lies beside a document', async (t) => {
+  const { base, root } = await withServer(t);
+  const path = join(root, 'config.js');
+  await writeFile(path, 'module.exports = {};\n');
+  const addresses = ['/', '/app.js', '/api/sessions', `/api/file?path=${encodeURIComponent(path)}`, `/api/file/download?path=${encodeURIComponent(path)}`, '/api/file/image?path=/none.png', `/api/folder/download?path=${encodeURIComponent(root)}`, folderAddress(path, 'off')];
+
+  const policies = await Promise.all(addresses.map(async (address) => (await fetch(base + address)).headers.get('cross-origin-resource-policy')));
+
+  assert.deepEqual(policies, [...addresses.slice(0, -1).map(() => 'same-origin'), null]);
+});
+
 // Behind a tunnel (Cloudflare Tunnel, say) the page is opened at a public address: its requests carry that Host and Origin
 test('server_Should_ServePageOpenedAtPublicAddress_And_TakeItsPrompts', async (t) => {
   const { port, calls } = await withServer(t, { publicAddresses: [{ origin: 'https://viewer.example.com', host: 'viewer.example.com' }] });

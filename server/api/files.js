@@ -348,6 +348,9 @@ function folderAsked(rest) {
  * inside its folder. A page comes in a sandbox — also when opened by its address in a tab of its own — that runs no script;
  * with ?scripts=1 it runs them, in an origin of its own: then it cannot reach the viewer's page or read what the viewer
  * sends — nor can the viewer's page read it, so a script at its end tells the panel its height and its scroll.
+ *
+ * From there it asks for what lies beside it as another site's page would, so this address alone answers those too (../app.js):
+ * one that the browser lets reach the viewer, and that knows a path, can run the script there as its own, or show the picture.
  * @param {Asked} asked — ?scripts=1
  * @param {string} folder
  * @param {string} inside

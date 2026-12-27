@@ -51,6 +51,8 @@ import { createToldOnce } from './told-once.js';
 
 /** A body larger than this is not a change told by a page but something else. */
 const maxBodyBytes = 256 * 1024;
+/** /api/folder/<the document's folder>/<path from it> */
+const besideDocument = /^\/api\/folder\/[^/]*\//;
 
 /**
  * @param {ServerParts} parts
@@ -127,6 +129,9 @@ export async function startServer({ host, port, publicAddresses, palette, comput
     // An open page compares this with the build it was loaded from and offers to reload after an update.
     response.setHeader('X-Viewer-Build', page.build);
     const url = new URL(request.url ?? '/', 'http://localhost');
+    // Any site's page may name an address here in a <script> or an <img>, though it can read no answer: the browser hands it
+    // none but what lies beside a document, which the document in its sandbox asks for as a page of no origin (api/files.js).
+    if (!besideDocument.test(url.pathname)) response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     const known = answers.any(url.pathname);
     if (known !== undefined) return known.answer({ url, rest: known.rest, request, response });
     if (request.method === 'GET') return answerQuestion(url, request, response);
