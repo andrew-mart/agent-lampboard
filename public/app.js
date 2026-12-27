@@ -471,7 +471,7 @@ function openSession(id) {
   state.change({ shown: { kind: 'session', id, agent } });
 }
 
-const terminals = createTerminals();
+const terminals = createTerminals({ mayTakeCursor: address.mayTakeCursor });
 /** The terminal of a herdr pane — a shell, nvim, another agent — in place of a session. @param {string} id */
 function openTerminal(id) {
   if (terminal?.id === id) return;
