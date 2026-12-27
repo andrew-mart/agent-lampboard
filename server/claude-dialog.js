@@ -446,6 +446,25 @@ function beginningOf(lines, top) {
   return lines.findLastIndex((line, at) => at < top && ownEdge.test(line)) + 1;
 }
 
+/** The row under the cursor, up to the words on it. */
+const beforeWords = /^\s*❯\s+(?:\d+\.\s+)?(?:\[[ ✔]\]\s+)?/;
+/** What stands under one's own words on their line: how much is out of view, the row that goes on, a rule, or a plan's key for them. */
+const underWords = /^\s*(?:↑ \d+ more lines?\b|(?:Next|Submit)\s*$|[─▔]{4,}\s*$|shift\+tab to approve\b)/i;
+
+/**
+ * One's own words where they are typed, as many of them as are in view though their question may not be: from the row under the cursor
+ * or, that one out of view as well, from the screen's first line, down to what stands under them, or to its last.
+ * @param {string} screen
+ */
+function ownWordsIn(screen) {
+  const lines = screen.split('\n');
+  const { end } = endOf(lines);
+  const from = Math.max(0, lines.findLastIndex((line) => cursorRow.test(line)));
+  const [first = '', ...rest] = lines.slice(from, end === -1 ? undefined : end);
+  const under = rest.findIndex((line) => underWords.test(line));
+  return [first.replace(beforeWords, ''), ...rest.slice(0, under === -1 ? undefined : under)].join('\n');
+}
+
 /** Claude Code's prompt box, or what it asks in the box's place. @type {import('./agent-terminal.js').PromptBox} */
 export const claudeBox = {
   textIn: shownInBox,
@@ -453,6 +472,7 @@ export const claudeBox = {
   dialogOf: choiceDialog,
   // the transcript asks nothing, but takes the keys all the same
   asks: (screen) => choiceDialog(screen) !== undefined || (shownInBox(screen) === undefined && (endsInDialogKeys(screen) || showsTranscript(screen))),
+  ownWordsIn,
 };
 
 /** @param {string} line */

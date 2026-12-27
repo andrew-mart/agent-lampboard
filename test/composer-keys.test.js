@@ -881,20 +881,62 @@ test('A draft being typed in the terminal is not cleared', async () => {
   assert.deepEqual({ outcome: await composer.clearInput(session), left: terminal.box() }, { outcome: { ok: false, error: 'input-changed' }, left: 'Half a thought' });
 });
 
-// Long words in an answer of one's own push the question off a small screen: they are entered all the same, standing where
-// they were typed. Words in the prompt box are not: the question went meanwhile, and Enter would send them as a prompt
-test('Own words are entered though the question is out of view, not from the prompt box', async () => {
-  const words = 'Purple, as the old one was';
-  const answeredWhile = async (/** @type {readonly string[]} */ shown) => {
-    const terminal = simulatedClaude({ shows: 'question' });
-    const composer = claudeIs('busy')(showing(terminal, ({ sent }) => (sent === 2 ? shown : undefined)));
-    return { outcome: await answering('Type something', words)(composer), sent: terminal.sent };
-  };
+// Long words in an answer of one's own push the question off a small screen. They are sent all the same while they stand where they were
+// typed, all that there is on the screen of them: down to the keys, or cut by the screen's end, as a plan's are
+test('Own words are sent though they push the question out of view', async () => {
+  const words = 'Water the bed by the wall before the sun is over the roof, and then the pots';
+  const rows = ['Water the bed by the wall', 'before the sun is over', 'the roof, and then the pots'];
+  const [first = '', ...rest] = rows;
+  const claudeAsks = (/** @type {readonly string[]} */ answers) => ['────────', '  Ask · Beds', '', '  What first?', ...answers, '', '  ↑/↓ to navigate · enter to select · esc to cancel'];
+  const one = claudeAsks(['    1. The beds', '  ❯ 2. Type something else']);
+  const several = claudeAsks(['    1. [ ] The beds', '  ❯ 2. [ ] Type something else', '       Submit']);
+  const plan = ['▔▔▔▔▔▔▔▔', '   Ready to code?', '   Water the beds', '  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', '   ❯ 2. Tell Claude what to change', '        shift+tab to approve with this feedback', '', '   esc to cancel'];
+  const agyAsks = ['Question', '────────', '', 'Question 1/1: What first?', '', '  1. The beds', '> 2. Write-in...', '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'];
+  const [ofClaude, ofAgy] = [() => simulatedClaude({ shows: 'question' }), () => simulatedAgy({ shows: 'question' })];
+  /** @type {readonly { what: string, starts: () => SimulatedAgent, over: (agent: SimulatedAgent) => Composer, asked: readonly string[], typed: readonly string[], key?: string }[]} */
+  const shown = [
+    { what: 'Claude Code', starts: ofClaude, over: claudeIs('busy'), asked: one, typed: [`  ❯ 2. ${first}`, ...rest.map((row) => `       ${row}`), ' ↑ 4 more lines · +1 more option', '  enter to submit · ctrl+g to edit in VS Code · esc to', '  cancel'] },
+    { what: 'Claude Code, their beginning out of view', starts: ofClaude, over: claudeIs('busy'), asked: one, typed: [...rest.map((row) => `       ${row}`), ' ↑ 5 more lines · +1 more option', '  enter to submit · esc to cancel'] },
+    { what: 'Claude Code, among answers to tick', starts: ofClaude, over: claudeIs('busy'), asked: several, typed: [...rest.map((row) => `           ${row}`), '       Submit', ' ↑ 5 more lines · +1 more option · Option 2 selected', '  enter to confirm · esc to cancel'], key: 'up' },
+    { what: 'Claude Code 2.1.296', starts: ofClaude, over: claudeIs('busy'), asked: one, typed: [...rest.map((row) => `     ${row}`), '────────', '  3. Chat about this', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'] },
+    { what: 'Claude Code, a plan', starts: ofClaude, over: claudeIs('busy'), asked: plan, typed: ['▔▔▔▔▔▔▔▔', '   Ready to code?       ↓', '  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', `   ❯ 2. ${first}`, `        ${rest[0]}`] },
+    { what: 'agy', starts: ofAgy, over: agyIs('busy'), asked: agyAsks, typed: ['  Your answer:', ...rows.map((row) => `  ${row}`), '', '  enter Submit · esc Back', 'esc to cancel'] },
+    { what: 'agy, their beginning out of view', starts: ofAgy, over: agyIs('busy'), asked: agyAsks, typed: [...rest.map((row) => `  ${row}`), '', '  enter Submit · esc Back', 'esc to cancel'] },
+  ];
+  const outcomes = await Promise.all(shown.map(async ({ what, starts, over, asked, typed }) => {
+    const terminal = starts();
+    const composer = over(showing(terminal, ({ sent }) => (sent === 0 ? asked : typed)));
+    const line = (await askedIn(composer))?.options.find(({ takesWords }) => takesWords)?.label ?? 'none';
+    return { what, outcome: await answering(line, words)(composer), sent: terminal.sent };
+  }));
 
-  assert.deepEqual(
-    [await answeredWhile([`     ${words}`, ' ↑ 11 more lines · +2 more options', '  enter to submit · esc to cancel']), await answeredWhile(['────────', `❯ ${words}`, '────────'])],
-    [{ outcome: { ok: true }, sent: ['3', words, 'enter'] }, { outcome: { ok: false, error: 'no-dialog' }, sent: ['3', words] }],
-  );
+  assert.deepEqual(outcomes, shown.map(({ what, key = 'enter' }) => ({ what, outcome: { ok: true }, sent: [words, key] })));
+});
+
+// The question may be answered in the terminal right after the words, and the agent go on: back at its prompt box, or asking the next
+// thing, which may have the same words among its answers, or be too tall for the screen with but the row under its cursor in view
+test('The key that sends own words is not pressed once the question they answer is gone', async () => {
+  const claudeRow = ['────────', '  Ask · Beds', '', '  Water them?', '    1. Yes, all of them', '  ❯ 2. Type something else', '', '  enter to submit · esc to cancel'];
+  const agyRow = ['Question', '────────', '', 'Question 1/1: Water them?', '', '  1. Yes', '> 2. Write-in...', '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'];
+  const codexRow = ['', '  Water them?', '', '  Type your answer', '', '  enter submit   ^] skip   shift+→ main prompt'];
+  /** @type {readonly { agent: Agent, asked: readonly string[], words: string, next: readonly string[] }[]} */
+  const gone = [
+    { agent: 'Claude Code', asked: claudeRow, words: 'No, let them be until the evening', next: ['────────', '❯ No, let them be until the evening', '────────'] },
+    { agent: 'Claude Code', asked: claudeRow, words: 'No', next: ['────────', ' Bash command', ' rm -rf garden', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' tab to amend · esc to cancel'] },
+    { agent: 'Claude Code', asked: claudeRow, words: 'Yes', next: [' rm -rf garden', '╌╌╌╌╌╌╌╌', ' Do you want to proceed?', ' ❯ 1. Yes', ' ↑ 3 more lines', ' esc to cancel'] },
+    { agent: 'Claude Code', asked: claudeRow, words: 'No, let them be until the evening', next: [' Water the beds by the wall?', ' ❯ 1. Yes', '   2. No, let them be until the evening', ' ↑ 3 more lines', ' esc to cancel'] },
+    { agent: 'agy', asked: agyRow, words: 'No', next: ['────────', 'Run command?', '  rm -rf garden', '', '> Yes', '  No', '', '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command', 'esc to cancel'] },
+    { agent: 'agy', asked: agyRow, words: 'No', next: ['  2. No', '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'] },
+    { agent: 'Codex', asked: codexRow, words: 'No', next: ['  Would you like to run the following command?', '', '  $ rm -rf garden', '', '› 1. Yes, proceed (y)', '  2. No, and tell Codex what to do differently (esc)', '', '  Press enter to confirm or esc to cancel'] },
+  ];
+  const outcomes = await Promise.all(gone.map(async ({ agent, asked, words, next }) => {
+    const terminal = atWork[agent].starts();
+    const composer = atWork[agent].over(showing(terminal, ({ sent }) => (sent === 0 ? asked : next)));
+    const line = (await askedIn(composer))?.options.find(({ takesWords }) => takesWords)?.label ?? 'none';
+    return { outcome: await answering(line, words)(composer), sent: terminal.sent };
+  }));
+
+  assert.deepEqual(outcomes, gone.map(({ words }) => ({ outcome: { ok: false, error: 'no-dialog' }, sent: [words] })));
 });
 
 // The digit of "Type something" opens a line for the words: Claude Code draws it first, and takes none before

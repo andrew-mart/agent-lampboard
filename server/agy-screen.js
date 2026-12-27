@@ -226,12 +226,25 @@ function pickOf({ label, checked }) {
   return label === writeIn ? ['enter', 'words', 'enter'] : ['enter'];
 }
 
+/**
+ * One's own words in the line open for them, as many of them as are in view: down to the keys, from right under "Your answer:" or, that one
+ * out of view, from the screen's first line.
+ * @param {string} screen
+ */
+function ownWordsIn(screen) {
+  const lines = screen.split('\n');
+  const keys = lines.findLastIndex((line) => writeInKeys.test(line));
+  const over = lines.findLastIndex((line, at) => at < keys && line.trim() === 'Your answer:');
+  return keys === -1 ? undefined : lines.slice(over + 1, keys).join('\n');
+}
+
 /** agy's prompt box, or what it asks in the box's place. @type {import('./agent-terminal.js').PromptBox} */
 export const agyBox = {
   textIn: agyInputBox,
   isCutAbove: () => false,
   dialogOf: agyDialog,
   asks: (screen) => agyDialog(screen) !== undefined || (agyInputBox(screen) === undefined && screen.trimEnd().split('\n').slice(-footerLines).some(takesKeys)),
+  ownWordsIn,
 };
 
 /**

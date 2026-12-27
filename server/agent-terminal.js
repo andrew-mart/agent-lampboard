@@ -21,6 +21,8 @@ import { succeeded } from './herdr.js';
  *   there instead
  * @property {(screen: string) => boolean} asks — whether it asks anything there, a question too tall for the screen to be read
  *   included
+ * @property {(screen: string) => string | undefined} [ownWordsIn] - what is typed on the line for one's own words, as much of it as is
+ *   in view, where long ones push the question over them off a small screen
  *
  * @typedef {Terminal & { pane: string, box: PromptBox, status: () => Promise<string | undefined> }} AgentTerminal — with the
  *   agent's prompt box, to type into; status: what the agent does there now, as it tells itself (busy, idle); none: it has the
