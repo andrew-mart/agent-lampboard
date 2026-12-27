@@ -354,16 +354,21 @@ test('A note of a desk that was left is put on another one only once what was wr
   assert.deepEqual([meanwhile, desk, viewer.waiting()], [['POST /api/notes'], release, ['POST /api/notes/move']]);
 });
 
-// Its steps are those of the desk shown: undone at another one, a note removed would come back there
-test('The history is asked for of the desk that is shown, and a step of it is undone there', async (t) => {
-  const { release } = desksOf(t);
-  const { store, viewer, nextMade } = await storeOver(t, [note('# Plan', '1')]);
-
-  void store.history();
+// At another one a note that was removed would come back there
+test('The history is that of the desk shown, and a step of it is undone there, though the session has gone on to another one', async (t) => {
+  const { release, ideas } = desksOf(t);
+  const { store, viewer } = await storeOver(t, [note('# Plan', '1')]);
+  const reading = store.history();
   const asked = viewer.next('GET /api/notes/history');
-  store.undo({ id: 's1', at: '2026-10-27T10:00:00.000Z', action: 'remove', before: note('# Rent', '2'), after: undefined });
+  await asked.answer([{ id: 's1', at: '2026-10-27T10:00:00.000Z', action: 'remove', before: note('# Rent', '2') }]);
+  const [removal] = (await reading) ?? [];
+  assert.ok(removal !== undefined);
+  store.reload(ideas);
 
-  assert.deepEqual([asked.query, (await nextMade()).desk], [{ session: t.name, desk: release }, release]);
+  store.undo(removal);
+
+  const { desk, change } = viewer.next('POST /api/notes').body;
+  assert.deepEqual([asked.query, desk, change], [{ session: t.name, desk: release }, release, { action: 'put', note: note('# Rent', '2') }]);
 });
 
 test('Of a note on two desks, what waits to be told for the one is not lost in what is told for the other', async (t) => {

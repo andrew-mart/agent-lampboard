@@ -72,6 +72,8 @@ export function createNotesStore(sessionId, onChange, onDesk) {
   const deskOf = (id) => (notes.now().some((note) => note.id === id) ? notes.name() : (lastDesks.get(id) ?? notes.name()));
   /** @param {Exclude<NoteChange, { note: Note }>} made */
   const change = (made) => notes.change(made, { name: deskOf(made.id) });
+  /** The desk of each step of a history that was read. @type {WeakMap<NoteStep, string | undefined>} */
+  const stepDesks = new WeakMap();
   return {
     /** The notes as they stand now, as far as the page knows. */
     now: notes.now,
@@ -136,14 +138,18 @@ export function createNotesStore(sessionId, onChange, onDesk) {
       if (error === undefined) return 'moved';
       return error === 'no-answer' || error === 'viewer-failed' ? error : 'refused';
     },
-    /** A step of the history undone: its note as it was before it. @param {NoteStep} step */
+    /** A step of the history undone at the desk that it is of: its note as it was before it. @param {NoteStep} step */
     undo(step) {
-      void notes.change(undoStep(step));
+      void notes.change(undoStep(step), { name: stepDesks.get(step) });
     },
     /** @returns {Promise<readonly NoteStep[] | undefined>} — the desk's changes, the latest first; none if the server did not answer */
     async history() {
-      const steps = await askViewer('/api/notes/history', { session: sessionId, desk: notes.name() }, { withinMs: answerMs });
-      return refusalIn(steps, Array.isArray) === undefined ? parseSteps(steps) : undefined;
+      const desk = notes.name();
+      const answer = await askViewer('/api/notes/history', { session: sessionId, desk }, { withinMs: answerMs });
+      if (refusalIn(answer, Array.isArray) !== undefined) return undefined;
+      const steps = parseSteps(answer);
+      for (const step of steps) stepDesks.set(step, desk);
+      return steps;
     },
     dispose: notes.dispose,
   };
