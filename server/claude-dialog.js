@@ -30,7 +30,7 @@ const escBack = /Esc to (?:go )?back/i;
 const previewFrame = /(?<=\s{3})[┌│└]/;
 /** A numbered answer: under the cursor ❯, or at the edge beyond which there are more, ↑ or ↓; with its box, in a question of several. */
 const optionLine = /^\s*(?:(❯)|[↑↓])?\s*(\d+)\.\s+(?:\[([ ✔])\]\s+)?(.*\S)\s*$/;
-/** How many of a question's answers are out of view, over those in it and under them. */
+/** How many of a question's answers are out of view, over those in it and under them together. */
 const optionsOutOfView = /^\s*\+(\d+) more options?\b/;
 /** The line over a question of AskUserQuestion: what it is about, in Claude Code 2.1.358 after "Ask", before that after a box. */
 const questionHead = /^(?:Ask|←|[☐☒✔])\s/;
@@ -87,21 +87,19 @@ function numberedDialog(screen) {
   const { end, keys } = endOf(lines);
   const top = end < 0 ? -1 : topOf(lines, end);
   if (top < 0) return undefined;
-  const { said, answers, first, outOfView, under, isBesidePreviews } = rowsIn(lines.slice(top + 1, end));
-  if (answers.length === 0) return undefined;
+  const { over, said, list, under, isBesidePreviews } = rowsIn(lines.slice(top + 1, end));
+  if (list.length === 0) return undefined;
   const isOneOfSeveral = said.some((line) => questionTabs.test(line));
-  const above = rowsOver(answers);
-  const list = wholeList(answers, { above, below: Math.max(0, outOfView - above) });
-  const hasLine = hasLineForWords(said, answers);
+  const hasLine = hasLineForWords(said, list);
   const line = hasLine ? list.length - 1 : Number.POSITIVE_INFINITY;
   const rows = [...list, ...under];
   const takesDigits = !isBesidePreviews && said[0] !== 'Switch model?' && (hasLine || offWords.test(keys));
-  const { options, ways } = answers.some((answer) => answer.checked !== undefined)
+  const { options, ways } = list.some((answer) => answer.checked !== undefined)
     ? tickedAnswers(rows, { line, isOneOfSeveral })
     : pickedAnswers(rows, { line, isOneOfSeveral, takesDigits });
   return {
     lines: said,
-    question: isOneOfSeveral ? said.at(-1) : lines.slice(beginningOf(lines, top), top + 1 + first).join('\n'),
+    question: isOneOfSeveral ? said.at(-1) : [...lines.slice(beginningOf(lines, top), top + 1), ...over].join('\n'),
     options,
     rows,
     ways: [...toRowsOutOfView(rows, list.length), ...ways, wayOut(keys)],
@@ -109,9 +107,9 @@ function numberedDialog(screen) {
 }
 
 /**
- * What stands between a dialog's edge and its end: what it says; its answers, the line of the first, and how many are out of view; the rows
- * under them — the one that goes on from a question of several, which has no number, and what a rule sets apart; and whether they are
- * drawn beside previews.
+ * What stands between a dialog's edge and its end: the lines over its answers, and what they say; the list of its answers, those out of view
+ * among them; the rows under them — the one that goes on from a question of several, which has no number, and what a rule sets apart; and
+ * whether they are drawn beside previews.
  * @param {readonly string[]} body
  */
 function rowsIn(body) {
@@ -123,13 +121,14 @@ function rowsIn(body) {
   let end;
   /** Once there is a rule under the answers, what comes unnumbered after it ("Chat about this" beside previews) is no answer. */
   let isRuled = false;
-  const isAnswer = answersAmong(body);
-  const boxColumn = body.find((line) => isAnswer(line) && hasBox(line))?.indexOf('[') ?? -1;
-  // answers drawn beside previews: the column the previews' frame starts in, which no description reaches
-  const frames = body.flatMap((line) => (isAnswer(line) && previewFrame.test(line) ? [line.search(previewFrame)] : []));
-  const previewColumn = Math.min(Number.POSITIVE_INFINITY, ...frames);
   const outOfView = body.map((line) => Number(optionsOutOfView.exec(line)?.[1] ?? 0)).find((count) => count > 0) ?? 0;
-  for (const line of body.filter((line) => !optionsOutOfView.test(line))) {
+  const { inView, below } = rowsInView(body.filter((line) => !optionsOutOfView.test(line)));
+  const isAnswer = answersAmong(inView);
+  const boxColumn = inView.find((line) => isAnswer(line) && hasBox(line))?.indexOf('[') ?? -1;
+  // answers drawn beside previews: the column the previews' frame starts in, which no description reaches
+  const frames = inView.flatMap((line) => (isAnswer(line) && previewFrame.test(line) ? [line.search(previewFrame)] : []));
+  const previewColumn = Math.min(Number.POSITIVE_INFINITY, ...frames);
+  for (const line of inView) {
     const text = line.trim();
     const option = isAnswer(line) ? optionLine.exec(line) : null;
     const onward = rowGoingOn(line, boxColumn);
@@ -144,12 +143,14 @@ function rowsIn(body) {
     // a line far in is the previews' column — their frame, the note on notes — not a description
     else if (!isRuled && indentOf(line) < previewColumn) rows[rows.length - 1] = { ...last, detail: last.detail === undefined ? text : `${last.detail} ${text}` };
   }
+  const answers = rows.slice(0, end);
+  const above = rowsOver(answers);
   return {
+    over: inView.slice(0, inView.findIndex(isAnswer)),
     said,
-    answers: rows.slice(0, end),
-    first: body.findIndex(isAnswer),
-    outOfView,
-    under: end === undefined ? [] : rows.slice(end),
+    // one line tells of all that are out of view, or one of those over the others and one of those under them
+    list: answers.length === 0 ? [] : wholeList(answers, { above, below: below + Math.max(0, outOfView - above) }),
+    under: rows.slice(answers.length),
     isBesidePreviews: frames.length > 0,
   };
 }
@@ -171,10 +172,10 @@ function answersAmong(body) {
  * Whether the last answer is the line for one's own words, as it is in a question, and in what to do with a plan. With the cursor
  * there, or under it, digits are typed into the words or do nothing, and so are ← and →: the arrows ↑ and ↓ go off it first.
  * @param {readonly string[]} said
- * @param {readonly ScreenOption[]} answers
+ * @param {readonly ScreenOption[]} list
  */
-function hasLineForWords(said, answers) {
-  const { label = '', detail = '' } = answers.at(-1) ?? {};
+function hasLineForWords(said, list) {
+  const { label = '', detail = '' } = list.at(-1) ?? {};
   return questionHead.test(said[0] ?? '') || emptyLine.test(label) || isEmptyPlanLine({ label, detail }) || feedbackKey.test(detail);
 }
 

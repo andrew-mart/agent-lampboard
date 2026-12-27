@@ -229,6 +229,34 @@ test('choiceDialog_Should_ReadTheAnswersInView_InLowTerminal', () => {
   });
 });
 
+// Where answers take several lines each, a line over those in view tells how many more there are, and one under them
+test('The lines that tell of answers out of view are no part of the question, nor of an answer', () => {
+  const asked = [
+    rule,
+    '  Ask · Week',
+    '',
+    '  │ Which of these should I do',
+    '  │ this week?',
+    '    ↑ 1 more',
+    '    2. [ ] Lay the new pipe along the',
+    '           fence',
+    '  ❯ 3. [ ] Water by hand',
+    '    ↓ 2 more',
+    '       Submit',
+    '',
+    '  space to toggle · esc to cancel',
+  ];
+
+  assert.deepEqual(read(asked.join('\n')), {
+    lines: ['Ask · Week', 'Which of these should I do', 'this week?'],
+    options: [
+      { number: '2', label: 'Lay the new pipe along the', detail: 'fence', checked: false, current: false },
+      { number: '3', label: 'Water by hand', checked: false, current: true },
+    ],
+    ways: ['↑ 1 more', '↓ 2 more', 'Submit', 'Cancel (Esc)'],
+  });
+});
+
 // Claude Code of later versions draws the question under its header — "Ask · …" — with a bar beside its lines, and
 // writes its footer in lower case: the page reads it as it read the earlier one
 test('choiceDialog_Should_ReadQuestion_DrawnUnderItsHeader_WithFooterInLowerCase', () => {

@@ -262,6 +262,23 @@ const lowList = (rows, { room, cursor }, sent) => {
   ];
 };
 
+/**
+ * The same where each answer takes several lines: how many are out of view over the others, and under them, stands in a line of its own for
+ * either.
+ * @param {{ header: string, answers: readonly string[], onward?: string, room: number, cursor: number }} question
+ * @returns {Drawn}
+ */
+const lowQuestionOfLongAnswers = ({ header, answers, onward, room, cursor }) => (sent) => [
+  rule,
+  `  ${header}`,
+  '',
+  '  Which of these should I do this week?',
+  ...lowList(answers.map((answer, at) => `${at + 1}. ${answer}`), { room, cursor }, sent).flatMap((row) => (/ more$/.test(row) ? [row] : [row, '           and take the old hose', '           off its hook by the door'])),
+  ...(onward === undefined ? [] : [`  ${inView({ count: answers.length, room, cursor }, sent).at === answers.length ? '❯' : ' '}    ${onward}`]),
+  '',
+  '  ↑/↓ to navigate · space to toggle · esc to cancel',
+];
+
 /** A question of one answer as 2.1.296 draws it, one more choice apart from them. @param {{ cursor: string }} at — the row it is on */
 const colourAndChat = ({ cursor }) => [
   rule,
@@ -852,6 +869,31 @@ const questions = [
     agent: 'claude',
     screen: lowQuestion({ header: 'Ask  Colour   When   Submit', answers: ['Red', 'Green', 'Blue', 'Type something else'], room: 1, cursor: 3 }),
     keys: { Answer: '"Purple" enter', '↑ 3 more': 'up', '← Previous': 'up up up left', 'Next →': 'up up up right', 'Cancel (Esc)': 'esc' },
+  },
+  // answers that take several lines each: the lines that tell how many are out of view are no part of the question, nor of an answer
+  {
+    what: 'Claude Code: several long answers in a low terminal, one in view, the cursor on it',
+    agent: 'claude',
+    screen: lowQuestionOfLongAnswers({ header: 'Ask · Week', answers: ['[ ] Mend the tap', '[ ] Lay the pipe', '[ ] Type something else'], onward: 'Submit', room: 1, cursor: 0 }),
+    keys: { '☐ Mend the tap': '1', '↓ 2 more': 'down', Submit: 'down down down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: several long answers in a low terminal, more of them over those in view and under them',
+    agent: 'claude',
+    screen: lowQuestionOfLongAnswers({
+      header: 'Ask  Week   When   Submit',
+      answers: ['[ ] Mend the tap', '[✔] Lay the pipe', '[ ] Water by hand', '[ ] Ask the neighbour', '[ ] Type something else'],
+      onward: 'Next',
+      room: 2,
+      cursor: 3,
+    }),
+    keys: { '☐ Water by hand': '3', '☐ Ask the neighbour': '4', '↑ 2 more': 'up up up', '↓ 1 more': 'down', '← Previous': 'left', 'Next →': 'right', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: one of several long answers in a low terminal, the cursor on the line for one’s own words',
+    agent: 'claude',
+    screen: lowQuestionOfLongAnswers({ header: 'Ask · Week', answers: ['Mend the tap', 'Lay the pipe', 'Water by hand', 'Type something else'], room: 2, cursor: 3 }),
+    keys: { 'Water by hand': 'up enter', Answer: '"Purple" enter', '↑ 2 more': 'up up up', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: the review of the answers',
