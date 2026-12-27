@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs, { mkdir, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createPageFiles } from '../server/page-files.js';
 import { tempDir } from '../test-support/temp-dir.js';
 
@@ -54,9 +55,14 @@ function updatePackages(t, name) {
   });
 }
 
+/**
+ * The scripts that file-views loads as it goes. It gives nobody the list of them, so they are read out of its module: one more in
+ * another version of it, which the viewer does not know of, would be refused, and the views that need it draw nothing.
+ */
+const ofFileViews = [...(await readFile(fileURLToPath(import.meta.resolve('file-views/server')), 'utf8')).matchAll(/^ +\['([^']+\.m?js)', /gm)].map(([, name = '']) => name);
 /** What the page loads from the packages as it goes, and runs. */
 const late = [
-  ...['mermaid.js', 'jszip.js', 'docx-preview.js', 'pako.js', 'utif.js', 'pdfjs/pdf.mjs', 'pdfjs/pdf.worker.mjs', 'pdfjs/wasm/openjpeg.wasm', 'pdfjs/wasm/openjpeg_nowasm_fallback.js', 'pdfjs/wasm/jbig2.wasm', 'pdfjs/wasm/qcms_bg.wasm'].map((name) => `/vendor/file-views/${name}`),
+  ...[...ofFileViews, 'pdfjs/wasm/openjpeg.wasm', 'pdfjs/wasm/openjpeg_nowasm_fallback.js', 'pdfjs/wasm/jbig2.wasm', 'pdfjs/wasm/qcms_bg.wasm'].map((name) => `/vendor/file-views/${name}`),
   // dockerfile.js has it imported from beside it
   '/vendor/cm/@codemirror/legacy-modes/mode/simple-mode.js',
 ];
@@ -72,6 +78,7 @@ test('What runs in the page is of the packages that the viewer was started with,
   updatePackages(t);
   const after = await all();
 
+  assert.ok(ofFileViews.includes('mermaid.js') && ofFileViews.includes('pdfjs/pdf.worker.mjs'), 'its list is read otherwise now');
   assert.deepEqual(late.filter((_, n) => typeof before[n] !== 'string'), [], 'not given at all');
   assert.deepEqual(late.filter((_, n) => after[n] !== before[n]), [], 'of another version');
 });
