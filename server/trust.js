@@ -47,7 +47,7 @@ export async function acceptTrust(herdr, pane, { looks, stepMs }) {
     }
     if (dialog?.cursor === 'no') await herdr(['pane', 'send-keys', pane, 'down']);
     else if (atWork.test(screen)) return 'not-asked';
-    await delay(stepMs);
+    await delay(stepMs, undefined, { ref: false });
   }
   return 'gave-up';
 }
