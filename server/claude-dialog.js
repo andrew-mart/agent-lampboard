@@ -31,7 +31,7 @@ const previewFrame = /(?<=\s{3})[┌│└]/;
 /** A numbered answer: under the cursor ❯, or at the edge beyond which there are more, ↑ or ↓; with its box, in a question of several. */
 const optionLine = /^\s*(?:(❯)|[↑↓])?\s*(\d+)\.\s+(?:\[([ ✔])\]\s+)?(.*\S)\s*$/;
 /** How many of a question's answers are out of view, over those in it and under them. */
-const optionsOutOfView = /^\s*\+(\d+) more options?\s*$/;
+const optionsOutOfView = /^\s*\+(\d+) more options?\b/;
 /** The line over a question of AskUserQuestion: what it is about, in Claude Code 2.1.358 after "Ask", before that after a box. */
 const questionHead = /^(?:Ask|←|[☐☒✔])\s/;
 /** The same with the tabs of several: between ← and →, or after "Ask" and a gap. */

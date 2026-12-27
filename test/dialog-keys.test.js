@@ -215,7 +215,7 @@ const lowQuestion = ({ header, answers, onward, room, cursor }) => (sent) => {
     '  Which beds need water?',
     ...rows,
     ...(onward === undefined ? [] : [`  ${at === answers.length ? '❯' : ' '}    ${onward}`]),
-    `  +${answers.length - room} more options`,
+    `  +${answers.length - room} more options${answers.at(-1) === '[✔] Moist' && below > 0 ? ` · Option ${answers.length} selected` : ''}`,
     '  ↑/↓ to navigate · space to toggle · esc to cancel',
   ];
 };
@@ -645,17 +645,16 @@ const questions = [
       'Cancel (Esc)': 'esc',
     },
   },
-  // one that is ticked may be out of view: the way to send them is offered all the same
+  // one that is ticked may be out of view, and is told of only if it is one's own words: the way to send them is offered all the same
   {
-    what: 'Claude Code: several answers in a low terminal, none of those in view ticked',
+    what: 'Claude Code: several answers in a low terminal, one’s own words ticked and out of view',
     agent: 'claude',
-    screen: lowQuestion({ header: 'Ask · Beds', answers: ['[✔] Sunny', '[ ] Shady', '[ ] Dry', '[ ] Low', '[ ] Type something else'], onward: 'Submit', room: 2, cursor: 3 }),
+    screen: lowQuestion({ header: 'Ask · Beds', answers: ['[ ] Sunny', '[ ] Shady', '[ ] Dry', '[ ] Low', '[✔] Moist'], onward: 'Submit', room: 2, cursor: 0 }),
     keys: {
-      '☐ Dry': '3',
-      '☐ Low': '4',
-      '↑ 2 more': 'up up up',
-      '↓ 1 more': 'down',
-      Submit: 'down down enter',
+      '☐ Sunny': '1',
+      '☐ Shady': '2',
+      '↓ 3 more': 'down down down',
+      Submit: 'down down down down down enter',
       'Cancel (Esc)': 'esc',
     },
   },
