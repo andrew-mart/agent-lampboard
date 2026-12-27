@@ -31,18 +31,21 @@ test('An answer seen has its lamp out in the table of the open tabs too', async 
   assert.deepEqual([unseen, ready()], [1, 0]);
 });
 
-// The chime listens to herdr out of sight: the page has the answer already as its reader comes back to it
-test('An answer that came with the page out of sight, the chime on, is seen once the page is come back to', async (t) => {
-  const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout, status: 'working' } } } }, { at: `#/${checkout.id}` });
-  await page.goesOutOfSight();
-  await page.viewer.tab('tests', { status: 'done' });
-  const [away, toldAway] = [page.lamp(checkout), page.viewer.asked('POST /api/seen').length];
+// The chime listens to herdr out of sight: the page has the answer already as its reader comes to it
+for (const isBehindOthers of [false, true]) {
+  test(`An answer that came with the page ${isBehindOthers ? 'behind other tabs since it was opened' : 'out of sight'}, the chime on, is seen once the page is come to`, async (t) => {
+    const working = { shop: { tests: { session: checkout, status: /** @type {const} */ ('working') } } };
+    const page = await openPage(t, { sessions: [checkout], herdr: working }, { at: `#/${checkout.id}`, isBehindOthers });
+    if (!isBehindOthers) await page.goesOutOfSight();
+    await page.viewer.tab('tests', { status: 'done' });
+    const [away, toldAway] = [page.lamp(checkout), page.viewer.asked('POST /api/seen').length];
 
-  await page.comesIntoSight();
+    await page.comesIntoSight();
 
-  assert.deepEqual([away, toldAway], ['ready', 0]);
-  assert.deepEqual([page.lamp(checkout), page.viewer.asked('POST /api/seen').length], ['idle', 1]);
-});
+    assert.deepEqual([away, toldAway], ['ready', 0]);
+    assert.deepEqual([page.lamp(checkout), page.viewer.asked('POST /api/seen').length], ['idle', 1]);
+  });
+}
 
 test('An answer the viewer could not be told of is seen all the same, over a reload too', async (t) => {
   const page = await openPage(t, knows, { at: `#/${icons.id}` });

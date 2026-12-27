@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
 import { answer, prompt, session } from '../test-support/memory-viewer.js';
+import { icons } from '../test-support/sessions.js';
 
 /** A conversation with Codex, and one it was asked aside in: a session of its own. */
 const thread = session({ title: 'Asked in Codex', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'codex' });
@@ -96,6 +97,19 @@ test('The chip that leads to a side conversation has the name the list gives it 
   await page.passes(60_000);
 
   assert.deepEqual(page.texts('.fact-going'), ['Side · Which clock?']);
+});
+
+test('A call with Codex goes on over another tab, named there by its own and its lamp lit, until its agent quits', async (t) => {
+  const page = await openPage(t, { sessions: [thread, icons], herdr: { ...herdr, site: { icons: { session: icons } } } }, { at: `#/${thread.id}` });
+  const onCall = () => [page.texts('.voice-origin'), page.texts('.herdr-tab [data-voice="live"]').length];
+  const before = onCall();
+
+  await page.press('Start voice mode');
+  await page.open(icons);
+  const elsewhere = onCall();
+  await page.viewer.tab('codex', { session: undefined, agent: undefined });
+
+  assert.deepEqual([before, elsewhere, onCall()], [[[], 0], [['shop · codex'], 1], [[], 0]]);
 });
 
 /** What each agent tells of its models, and the command by which one is chosen in its terminal. */

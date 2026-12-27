@@ -43,6 +43,23 @@ test('On a phone a swipe over the feed goes to the tab beside, a session or a te
   assert.deepEqual(page.feed(), ['Draw the icons', 'Which size?']);
 });
 
+test('On a phone what is written in a session waits while a finger draws it aside: nothing holds the page up under it', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+  /** @type {readonly string[]} */
+  let underFinger = [];
+
+  await page.swipe('left', {
+    async meanwhile() {
+      await page.viewer.writes(checkout, answer('Fixed.'));
+      underFinger = page.feed();
+    },
+  });
+  await page.swipe('right');
+
+  assert.deepEqual(underFinger, ['Why is it flaky?', 'It waits for a real clock.']);
+  assert.deepEqual(page.feed(), ['Why is it flaky?', 'It waits for a real clock.', 'Fixed.']);
+});
+
 test('On a phone a long list shows its first part, the rest as asked for', async (t) => {
   const sessions = Array.from({ length: 200 }, (_, at) => session({ title: `Session ${at}`, cwd: '/home/ann/shop', minutesAgo: at }));
   const page = await openPage(t, { sessions }, { device: 'phone' });
@@ -97,6 +114,16 @@ test('On a phone a swipe from the left edge slides the list in, one from the rig
   await page.swipe('left', { from: 'edge' });
 
   assert.deepEqual([fromLeft, chosen, page.drawer()], ['sessions', undefined, 'outline']);
+});
+
+test('On a phone nothing slides in over the list: it has the screen, the session it was gone back to from behind it', async (t) => {
+  const page = await openPage(t, knows, { device: 'phone' });
+  await page.open(checkout);
+  await page.back();
+
+  await page.swipe('right', { from: 'edge' });
+
+  assert.deepEqual([page.view(), page.drawer()], ['list', undefined]);
 });
 
 test('A swipe from an edge of a wide screen slides nothing in', async (t) => {
@@ -209,6 +236,14 @@ test('On a phone what is opened from the outline beside the feed shows, the outl
 
   assert.deepEqual(shown, [['Freeze on Friday', undefined], ['CHANGELOG.md', undefined], ['Files', undefined], ['Notes history', undefined]]);
 });
+
+for (const device of /** @type {const} */ (['phone', 'computer'])) {
+  test(`On a ${device} the page ${device === 'phone' ? 'keeps its scale' : 'is zoomed'} as two fingers are drawn over it`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}`, device });
+
+    assert.equal(page.pinch(), device === 'computer');
+  });
+}
 
 test('In the home-screen app of a phone a session takes the place of the one before, none left to go back to', async (t) => {
   const page = await openPage(t, knows, { device: 'home-screen app' });

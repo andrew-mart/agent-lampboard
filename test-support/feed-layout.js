@@ -1,9 +1,11 @@
 // The feeds of a page under test laid out: jsdom lays nothing out. The messages of a feed stand one under another, each as
-// high, three of them fill the screen, and the feed scrolls no further than its last one. A feed put out of sight is not
-// laid out (style.css: .scroller.parked) and loses its place — but for those a phone has laid out beside the one shown.
+// high, three of them fill the screen — six at full width, where words take fewer lines — and the feed scrolls no further
+// than its last one. A feed put out of sight is not laid out (style.css: .scroller.parked) and loses its place — but for
+// those a phone has laid out beside the one shown.
 
-const messagePx = 100;
 const screenPx = 300;
+/** @param {Element} feed */
+const messagePxIn = (feed) => (feed.ownerDocument.documentElement.dataset.width === 'full' ? 50 : 100);
 
 /** @param {Element} element */
 const isFeed = (element) => element.classList.contains('scroller');
@@ -12,7 +14,7 @@ const isLaidOut = (feed) => feed.matches(':not(.parked), .beside, .peeking');
 /** @param {Element} feed */
 const messagesOf = (feed) => [...feed.querySelectorAll('[data-anchor]')];
 
-/** Gives the elements of a page's window the measures of a feed: nothing else on the page has any. @param {import('jsdom').DOMWindow} window */
+/** Gives the elements of a page's window the places and measures of a feed: nothing else on the page has any. @param {import('jsdom').DOMWindow} window */
 export function layOutFeeds(window) {
   /** How far down each feed is scrolled, px. @type {WeakMap<Element, number>} */
   const scrolled = new WeakMap();
@@ -30,7 +32,7 @@ export function layOutFeeds(window) {
       /** @this {Element} */
       get() {
         if (!isFeed(this)) return 0;
-        return isLaidOut(this) ? Math.max(screenPx, messagePx * messagesOf(this).length) : screenPx;
+        return isLaidOut(this) ? Math.max(screenPx, messagePxIn(this) * messagesOf(this).length) : screenPx;
       },
     },
     scrollTop: {
@@ -58,8 +60,15 @@ export function layOutFeeds(window) {
       value() {
         const feed = this.closest('.scroller');
         const at = feed === null || !isLaidOut(feed) ? -1 : messagesOf(feed).indexOf(this);
-        return feed === null || at === -1 ? new window.DOMRect() : new window.DOMRect(0, messagePx * at - feed.scrollTop, 600, messagePx);
+        if (feed === null || at === -1) return new window.DOMRect();
+        const height = messagePxIn(feed);
+        return new window.DOMRect(0, height * at - feed.scrollTop, 600, height);
       },
     },
   });
+  window.document.elementFromPoint = (_, down) => {
+    const feed = window.document.querySelector('.scroller:not(.parked)');
+    const at = feed === null ? -1 : Math.floor((feed.scrollTop + down) / messagePxIn(feed));
+    return feed === null ? null : (messagesOf(feed)[at] ?? null);
+  };
 }

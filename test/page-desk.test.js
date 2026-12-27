@@ -742,6 +742,19 @@ test('The other editor of the notes takes its place over a note in the side pane
   assert.deepEqual(editors(page)[1], { live: 0, blocks: 1 });
 });
 
+test('The other editor of the notes takes its place in a markdown file being edited too, the words in it kept', async (t) => {
+  const page = await openPage(t, { ...knows, files: { '/home/ann/shop/README.md': 'A shop.' } }, { at: `#/${checkout.id}` });
+  await page.press("The project's files");
+  await page.press('README.md');
+  await page.press('Edit the file here');
+  const before = editors(page)[1];
+
+  await page.press(toBlocks, { in: '.session-head' });
+
+  assert.deepEqual([before, editors(page)[1]], [{ live: 1, blocks: 0 }, { live: 0, blocks: 1 }]);
+  assert.deepEqual(page.texts('.file-panel .milkdown p'), ['A shop.']);
+});
+
 test("A note is saved to a file in the session's folder, named as the note is; one there is replaced once its user says so", async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.press('Freeze on Friday');

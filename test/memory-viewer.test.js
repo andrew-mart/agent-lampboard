@@ -73,6 +73,7 @@ const questions = [
   ['GET /api/tabs/memory'],
   ['GET /api/system/processes', { by: 'cpu' }],
   ['GET /api/system/processes'],
+  ['POST /api/diagnostics', { seconds: 15 }],
   ['POST /api/send', { ...nowhere, text: 'Go on' }],
   ['POST /api/interrupt', nowhere],
   ['POST /api/queue/back', nowhere],

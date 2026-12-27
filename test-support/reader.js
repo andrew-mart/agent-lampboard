@@ -74,8 +74,9 @@ export function createReader({ window: windowNow, device, settled, passes }) {
   /**
    * A finger drawn over the screen and lifted: what it moves is drawn under it before, and slides the rest of the way after.
    * @param {Element} target @param {readonly [x: number, y: number]} from @param {readonly [x: number, y: number]} to
+   * @param {() => Promise<void>} [meanwhile] - what comes to pass before the finger is lifted
    */
-  const stroke = async (target, from, to) => {
+  const stroke = async (target, from, to, meanwhile) => {
     const { Event } = windowNow();
     /** @param {string} type @param {readonly [x: number, y: number]} at */
     const touch = (type, [clientX, clientY]) => {
@@ -86,6 +87,7 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     touch('touchstart', from);
     touch('touchmove', to);
     await settled();
+    await meanwhile?.();
     touch('touchend', to);
     await passes(300);
   };
@@ -172,6 +174,29 @@ export function createReader({ window: windowNow, device, settled, passes }) {
       feed.scrollTop += there.getBoundingClientRect().top;
       await settled();
     },
+    /**
+     * A message of the feed selected and copied with Ctrl+C, or with Shift held too.
+     * @param {string} message @param {{ withShift?: boolean }} [how]
+     * @returns {Promise<string | undefined>} — what the page has copied, none if it left that to the browser: the message as it
+     *   shows
+     */
+    async copy(message, { withShift = false } = {}) {
+      const { document, Event, KeyboardEvent } = windowNow();
+      const there = shown('.scroller [data-anchor]').find((one) => textOf(one) === message);
+      if (there === undefined) throw new Error(`The feed has no message "${message}"`);
+      document.getSelection()?.selectAllChildren(there);
+      /** @type {Map<string, string>} */
+      const copied = new Map();
+      // the browser's own copy, which a page may run too
+      document.execCommand = () => {
+        const event = Object.assign(new Event('copy', { bubbles: true, cancelable: true }), { clipboardData: { setData: (/** @type {string} */ type, /** @type {string} */ words) => copied.set(type, words) } });
+        return there.dispatchEvent(event);
+      };
+      const { held: _, ...pressed } = keyOf(withShift ? 'Ctrl+Shift+C' : 'Ctrl+C');
+      if (there.dispatchEvent(new KeyboardEvent('keydown', { ...pressed, bubbles: true, cancelable: true }))) document.execCommand('copy');
+      await settled();
+      return copied.get('text/plain');
+    },
     /** A key pressed and let go of, where the cursor is: "Enter", "F2", "Ctrl+Q". @param {string} name */
     async key(name) {
       const { document, Event, KeyboardEvent, HTMLDialogElement } = windowNow();
@@ -199,15 +224,23 @@ export function createReader({ window: windowNow, device, settled, passes }) {
     },
     /**
      * What the page shows drawn aside by a finger until it goes, or a swipe in from the edge of the screen.
-     * @param {'left' | 'right'} way @param {{ from?: 'edge' | 'middle' }} [how]
+     * @param {'left' | 'right'} way
+     * @param {{ from?: 'edge' | 'middle', meanwhile?: () => Promise<void> }} [how] - meanwhile: what comes to pass before the
+     *   finger is lifted
      */
-    async swipe(way, { from = 'middle' } = {}) {
+    async swipe(way, { from = 'middle', meanwhile } = {}) {
       const { innerWidth } = windowNow();
       const [target] = shown('.feed-column > .scroller > *, .feed-column > .terminal-pane');
       if (target === undefined) throw new Error('The page shows nothing to swipe');
       const inset = from === 'edge' ? 10 : 100;
       const [start, end] = way === 'left' ? [innerWidth - inset, 100] : [inset, innerWidth - 100];
-      await stroke(target, [start, 200], [end, 200]);
+      await stroke(target, [start, 200], [end, 200], meanwhile);
+    },
+    /** Two fingers drawn over the page. @returns {boolean} — whether the browser is left to zoom it by them */
+    pinch() {
+      const { document, Event } = windowNow();
+      const fingers = [{ clientX: 100, clientY: 200 }, { clientX: 200, clientY: 300 }];
+      return document.body.dispatchEvent(Object.assign(new Event('touchmove', { bubbles: true, cancelable: true }), { touches: fingers }));
     },
     /** The side panel, a sheet over a phone's screen, pulled down by its top. */
     async pullDown() {

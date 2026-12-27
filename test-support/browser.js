@@ -1,6 +1,7 @@
 // The browser a page under test is opened in: what a browser has and jsdom lacks, as much of it as the page asks for, and
 // what it keeps from one page to the next — its storage, its databases, its caches.
 import { layOutFeeds } from './feed-layout.js';
+import { giveVoice } from './voice-line.js';
 
 const nothing = () => undefined;
 /** What a media query's answer is asked besides whether it holds: a page under test keeps its screen. */
@@ -104,9 +105,11 @@ export function createBrowser(device, kept = {}) {
       Object.defineProperty(window.navigator, 'serviceWorker', { value: { register: async () => undefined, ready: Promise.resolve() } });
       const loaded = files.map((path) => ({ name: new URL(path, window.location.href).href }));
       const openedAt = now();
-      Object.defineProperty(window, 'performance', { value: { now: () => now() - openedAt, getEntriesByType: () => loaded } });
+      const measured = { now: () => now() - openedAt, getEntriesByType: (/** @type {string} */ type) => (type === 'resource' ? loaded : []) };
+      Object.defineProperty(window, 'performance', { value: { ...measured, setResourceTimingBufferSize: nothing, clearResourceTimings: nothing } });
       if (device === 'home-screen app') Object.defineProperty(window.navigator, 'standalone', { value: true });
       layOutFeeds(window);
+      giveVoice(window);
       Object.assign(window.Element.prototype, { scrollIntoView: nothing, setPointerCapture: nothing });
       Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new window.DOMRect() });
       // a dialog takes the cursor as it opens and gives it back as it closes; the page behind it is not held back

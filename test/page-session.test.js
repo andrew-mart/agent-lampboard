@@ -119,6 +119,17 @@ test('A session come back to stands at the message its reader left it at, or at 
   ]);
 });
 
+test('Shown at full width, a conversation stays at the message its reader is at', async (t) => {
+  const page = await openPage(t, { sessions: [questions] }, { at: `#/${questions.id}` });
+  await page.scrollTo('Question 1');
+  const before = page.inSight();
+
+  await page.press('Show the conversation at full width');
+
+  assert.deepEqual([before.at(0), page.inSight().at(0)], ['Question 1', 'Question 1']);
+  assert.ok(page.inSight().length > before.length, 'no more of it in sight');
+});
+
 test('A session read before can be read with the viewer out of reach, the page opened anew', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons] });
   await page.open(checkout);
@@ -202,11 +213,13 @@ test('A session rewound to a prompt goes on from before it, the prompt back in t
   await page.key('Escape');
   const left = [...shows(), page.texts('.rewind-dialog')];
   await page.press('Rewind to before this message', { of: 'Then use a fake one' });
+  const looks = page.viewer.asked('GET /api/live').length;
   await page.press('Restore conversation');
 
   assert.deepEqual([atHand, left], [['Never mind'], [...before, []]]);
   assert.deepEqual(shows(), [['Why is it flaky?', 'It waits for a real clock.'], ['Why is it flaky?'], 'Then use a fake one']);
   assert.match(page.texts('.composer-status').join(), /Rewound/);
+  assert.equal(page.viewer.asked('GET /api/live').length, looks + 1, 'the box did not look at once what its terminal is at');
 });
 
 test('The session left longest ago is followed no longer once the page keeps no more, and asked for anew as it is come back to', async (t) => {
@@ -217,6 +230,9 @@ test('The session left longest ago is followed no longer once the page keeps no 
   const [first, second] = sessions;
   assert.ok(first && second);
   const followed = [feeds('watch') - feeds('unwatch')];
+  const flagsAsked = page.viewer.asked('GET /api/bookmarks').length;
+  await page.isComeBackTo();
+  const goingOn = page.viewer.asked('GET /api/bookmarks').slice(flagsAsked).map(({ query }) => query.session);
 
   for (const one of [second, first]) {
     const before = feeds('watch');
@@ -225,6 +241,8 @@ test('The session left longest ago is followed no longer once the page keeps no 
   }
 
   assert.deepEqual(followed, [21, 0, 1], 'the one shown and twenty; the second goes on still, the first does not');
+  assert.deepEqual(new Set(goingOn), new Set(sessions.slice(1).map(({ id }) => id)), 'whose flags are asked for as the page is come back to');
+  assert.equal(document.querySelectorAll('.scroller').length, 21, 'feeds on the page');
   assert.deepEqual(page.feed(), ['Said in 0']);
 });
 

@@ -74,6 +74,17 @@ test('A message flagged while the flags of its session are on their way stays fl
   assert.deepEqual([pressed, flagged()], [['Why is it flaky?'], ['Why is it flaky?']]);
 });
 
+test('A part of an answer is copied as it was written by Ctrl+Shift+C, and by Ctrl+C once its reader has it so', async (t) => {
+  const told = session({ title: 'Raise the limits', cwd: '/home/ann/shop', minutesAgo: 1, said: [answer('Use **sixty** a minute')] });
+  const page = await openPage(t, { sessions: [told] }, { at: `#/${told.id}` });
+  const copies = async () => [await page.copy('Use sixty a minute'), await page.copy('Use sixty a minute', { withShift: true })];
+  const before = await copies();
+
+  await page.press('Ctrl+C copies selections as markdown, as Ctrl+Shift+C does');
+
+  assert.deepEqual([before, await copies()], [[undefined, 'Use **sixty** a minute'], ['Use **sixty** a minute', 'Use **sixty** a minute']]);
+});
+
 test('The outline marks the prompt being read', async (t) => {
   const page = await openPage(t, { sessions: [questions] }, { at: `#/${questions.id}` });
 

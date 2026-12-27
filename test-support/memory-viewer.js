@@ -95,6 +95,7 @@ const nothingToTell = {
   'GET /api/usage/agy': () => ({}),
   'GET /api/codex/models': () => ({ models: [] }),
   'GET /api/agy/models': () => ({ models: [] }),
+  'POST /api/diagnostics': () => ({ ok: true }),
   'GET /vendor/file-icons/theme.json': () => ({ file: 'file', folder: 'folder', folderExpanded: 'folder-open' }),
   'GET /vendor/lucide/tags.json': () => ({ wallet: ['money', 'finance'] }),
   'GET /vendor/lucide/sprite.svg': () => 'no drawing',
