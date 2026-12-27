@@ -109,13 +109,14 @@ function parsePrompt(item) {
   const [id, words, at, refused] = [item.id, item.text, item.at, item.refused].map(text);
   if (id === undefined || words === undefined || at === undefined) return undefined;
   const { told, uploads, picturesToCome, how } = item;
+  const postponed = isRecord(told) ? text(told.postponed) : undefined;
   return {
     id,
     text: words,
     at,
     how: howOf(how),
     ...(refused === undefined ? {} : { refused }),
-    ...(isRecord(told) ? { told: { lastInFeed: text(told.lastInFeed) } } : {}),
+    ...(isRecord(told) ? { told: { lastInFeed: text(told.lastInFeed), ...(postponed === undefined ? {} : { postponed }) } } : {}),
     ...(Array.isArray(uploads) ? { uploads: uploads.filter((name) => typeof name === 'string') } : {}),
     ...(picturesToCome === true ? { picturesToCome } : {}),
   };

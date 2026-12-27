@@ -120,7 +120,7 @@ test('A page opened anew has all that is known of a prompt, but for what is of n
   const outbox = createOutbox('s1');
   const whole = prompt('p1', { how: { now: true, throughFile: true }, uploads: ['shot.png'], told: { lastInFeed: 'u1' } });
   outbox.add(whole);
-  outbox.add(prompt('p2', { told: { lastInFeed: undefined }, picturesToCome: true }));
+  outbox.add(prompt('p2', { told: { lastInFeed: undefined, postponed: 'A menu is open.' }, picturesToCome: true }));
 
   const reopened = createOutbox('s1').all();
   const [kept] = JSON.parse(localStorage.getItem('viewer.outbox.s1') ?? '');
@@ -129,7 +129,7 @@ test('A page opened anew has all that is known of a prompt, but for what is of n
   const amongOthers = createOutbox('s1').all();
   localStorage.setItem('viewer.outbox.s1', '{"p1": {}}');
 
-  assert.deepEqual(reopened, [{ ...whole, after: undefined }, { ...prompt('p2', { told: { lastInFeed: undefined }, picturesToCome: true }), after: 'p1' }]);
+  assert.deepEqual(reopened, [{ ...whole, after: undefined }, { ...prompt('p2', { told: { lastInFeed: undefined, postponed: 'A menu is open.' }, picturesToCome: true }), after: 'p1' }]);
   assert.deepEqual(amongOthers, [{ ...whole, after: undefined }, { id: 'p3', text: 'Odd', at, how: {}, after: undefined }]);
   assert.deepEqual(createOutbox('s1').all(), []);
 });

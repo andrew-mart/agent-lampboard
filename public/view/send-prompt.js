@@ -15,7 +15,9 @@ import { sendUploadChunk } from './upload-chunk.js';
  * @typedef {Pick<import('../model/box-state.js').Waiting, 'id' | 'text' | 'uploads'> & {
  *   how?: import('../model/box-state.js').How,
  *   phrase?: false,
- * }} ToldPrompt — phrase: not counted among the phrases sent most
+ *   waits?: boolean,
+ * }} ToldPrompt — phrase: not counted among the phrases sent most; waits: refused because the agent asks something, it is told again
+ *   under its id, which is not spent then
  */
 
 /**
@@ -43,8 +45,8 @@ const triesAtMost = 2;
  * @param {ToldPrompt} prompt
  * @returns {Promise<Sent>}
  */
-export async function sendPrompt(session, { id, text, uploads, how, phrase }) {
-  const sent = await tell('/api/send', { session, id, text, uploads, ...how, phrase, refusalStands: true });
+export async function sendPrompt(session, { id, text, uploads, how, phrase, waits }) {
+  const sent = await tell('/api/send', { session, id, text, uploads, ...how, phrase, waits, refusalStands: true });
   if (sent.kind !== 'stopped') return sent;
   const back = await takePromptBack(session, id);
   return back.kind === 'back' ? { kind: 'refused', why: sent.why } : back;

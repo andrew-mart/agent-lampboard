@@ -478,6 +478,23 @@ test('A prompt taken back is not typed any more under its id, whether it was tol
   assert.equal(unnamed.status, 400);
 });
 
+// a menu may stay open in the terminal for a night, and the ids of the prompts typed before are few enough
+test('A prompt that waits is told of again and again while its agent asks something, and goes under its id at last; no other one refused so does', async (t) => {
+  /** @type {import('../server/composer.js').SendOutcome} */
+  let outcome = { ok: false, error: 'asking' };
+  const { port, root } = await withServer(t, { terminal: { send: async () => outcome } });
+  /** @param {object} told */
+  const tell = async (told) => JSON.parse((await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: 'Go on', refusalStands: true, ...told }))).body);
+
+  const whileAsking = [await tell({ id: 'p-1', waits: true }), await tell({ id: 'p-1', waits: true }), await tell({ id: 'p-2' })];
+  outcome = { ok: true, pane: 'w3D:p1' };
+  const answered = [await tell({ id: 'p-1', waits: true }), await tell({ id: 'p-2' })];
+
+  const asking = { ok: false, error: 'asking' };
+  assert.deepEqual([whileAsking, answered], [[asking, asking, asking], [outcome, { ok: true, isBack: true }]]);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(join(root, 'prompts-sent.json'), 'utf8'))), [`${sessionId} p-2`, `${sessionId} p-1`]);
+});
+
 test('A prompt taken back while it is being typed is told as it went; refused just then, it is not typed any more', async (t) => {
   /** @type {readonly import('../server/composer.js').SendOutcome[]} */
   const outcomes = [{ ok: true, pane: 'w3D:p1' }, { ok: false, error: 'not-typed' }];

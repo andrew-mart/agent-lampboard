@@ -250,9 +250,10 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
   });
   /** One sent again under its id, the answer to it lost on the way, is typed once. */
   const send = ofSession((session, asked) => {
-    const { id, refusalStands } = asked.body;
+    const { id, refusalStands, waits } = asked.body;
     const answer = outcomes.get(keyOf(session, id)) ?? type(asked);
-    if (refusalStands === true && isRecord(answer) && answer.ok === false) outcomes.set(keyOf(session, id), isBack);
+    const isSpent = isRecord(answer) && answer.ok === false && !(waits === true && answer.error === 'asking');
+    if (refusalStands === true && isSpent) outcomes.set(keyOf(session, id), isBack);
     return answer;
   });
   const giveBack = ofSession((session, { body: { id } }) => {

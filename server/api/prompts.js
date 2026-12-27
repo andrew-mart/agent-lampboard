@@ -107,8 +107,9 @@ export function promptAddresses({ composer, transcripts, state }) {
   }
 
   /**
-   * @param {ToldOfSession} told — { text, images?, uploads?, throughFile?, now?, phrase?, id?, refusalStands? }; refusalStands: one
-   *   refused is not typed under its id any more, though it is told again
+   * @param {ToldOfSession} told — { text, images?, uploads?, throughFile?, now?, phrase?, id?, refusalStands?, waits? }; refusalStands:
+   *   one refused is not typed under its id any more, though it is told again; waits: unless the agent asks something first — it is told
+   *   again at each look till then, and each id let go of would take the place of one that was typed
    */
   async function takePrompt({ session, body, response }) {
     const fields = fieldsOf(body);
@@ -134,7 +135,8 @@ export function promptAddresses({ composer, transcripts, state }) {
     const id = text(fields.id);
     if (id === undefined) return sendJson(response, await send());
     const outcome = await promptsSent.once(session, id, send);
-    if (outcome.ok || fields.refusalStands !== true) return sendJson(response, outcome);
+    const goesAgain = fields.waits === true && !outcome.ok && outcome.error === 'asking';
+    if (outcome.ok || fields.refusalStands !== true || goesAgain) return sendJson(response, outcome);
     const since = await letGoOf(session, id);
     return sendJson(response, 'isBack' in since ? outcome : since);
   }

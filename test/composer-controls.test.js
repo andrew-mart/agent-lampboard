@@ -382,6 +382,7 @@ test('One that waits says how it stands: refused, it can be sent again; on its w
       { ...inLine, id: 'p3', refused: 'The session is no longer running.' },
       { ...inLine, id: 'p4', after: 'p0' },
       { ...inLine, id: 'p5', told: { lastInFeed: undefined } },
+      { ...inLine, id: 'p6', told: { lastInFeed: undefined, postponed: 'A menu is open in the terminal.' } },
     ],
   });
 
@@ -396,6 +397,7 @@ test('One that waits says how it stands: refused, it can be sent again; on its w
     ['The session is no longer running.', ['Send again', 'Back to the box'], true],
     ['Waits to be sent', ['Back to the box'], false],
     ['Sent, and not answered yet', ['Back to the box'], false],
+    ['A menu is open in the terminal.', ['Back to the box'], false],
   ]);
   assert.equal(view.find('.composer-waiting').hidden, false);
 });
