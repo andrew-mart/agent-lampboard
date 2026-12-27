@@ -56,11 +56,15 @@ for (const { what, label, typed, given } of /** @type {readonly { what: string, 
   { what: 'its icon, its id and its words, in this order', label: '2', typed: { icon: '🐞', hasId: true, words: ' release ' }, given: '🐞 7d4e1b20 release' },
   { what: 'its id alone', label: '2', typed: { hasId: true }, given: '7d4e1b20' },
   { what: 'its icon alone', label: '2', typed: { icon: '🐞' }, given: '🐞' },
+  { what: 'an emoji typed ahead of its words as its icon', label: '2', typed: { hasId: true, words: ' 🚀 launch' }, given: '🚀 7d4e1b20 launch' },
+  { what: 'an emoji typed ahead of its words after the icon it has', label: '🐞 release', typed: { words: '🚀 launch' }, given: '🐞 🚀 launch' },
   { what: 'its words with the id taken away', label: '7d4e1b20 release', typed: { hasId: false }, given: 'release' },
   { what: 'the name with another icon', label: '🐞 7d4e1b20 release', typed: { icon: '🧪' }, given: '🧪 7d4e1b20 release' },
   { what: 'nothing, when nothing is left of its name', label: '🐞 release', typed: { icon: undefined, words: ' ' }, given: undefined },
   { what: 'nothing, when its name is as it was', label: '🐞 7d4e1b20 release', typed: {}, given: undefined },
   { what: 'nothing, when it is only spaced otherwise', label: '🐞release', typed: { words: ' release ' }, given: undefined },
+  { what: 'nothing, when more space stands between its words', label: 'two words', typed: { words: 'two   words' }, given: undefined },
+  { what: 'nothing, when an emoji after its id is left there', label: '7d4e1b20 🚀 launch', typed: {}, given: undefined },
 ])) {
   test(`What a tab is named by its parts as typed: ${what}`, () => {
     const { workspace, tab } = secondTab(label);

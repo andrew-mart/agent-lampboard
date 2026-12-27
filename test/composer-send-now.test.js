@@ -4,8 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, sessionStorage: window.sessionStorage, HTMLElement: window.HTMLElement, File: window.File });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -13,7 +12,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 /**
  * The box of a session in a herdr pane, its agent busy in it or not; what the page asked the viewer to send.
  * @param {'busy' | 'idle'} status
- * @param {(box: HTMLTextAreaElement, composer: ReturnType<typeof createComposer>) => void} act
+ * @param {(box: HTMLTextAreaElement, composer: ReturnType<typeof openComposer>) => void} act
  * @param {import('../public/model/composer.js').Agent} [agent]
  * @returns {Promise<{ sent: unknown[], onSent: string[], button: boolean, disabledInitially: boolean | undefined }>} — button: the send-now button is shown
  */
@@ -30,7 +29,7 @@ async function sendWhile(status, act, agent = 'claude') {
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const composer = createComposer(sessionId, { agent, focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: (text) => onSent.push(text), onDialog: () => undefined });
+  const composer = openComposer(sessionId, { agent, onSent: (text) => onSent.push(text) });
   window.document.body.append(composer.element);
   await settle();
   const box = composer.element.querySelector('.composer-input');
@@ -58,7 +57,7 @@ const ctrlEnter = (text) => (box) => {
 // has no button of its own for it
 test('composer_Should_SendNowPastQueue_WhileClaudeWorks', async () => {
   const busyKeys = await sendWhile('busy', ctrlEnter('Stop and check the logs'));
-  const busyQueue = await sendWhile('busy', (box, composer) => composer.sendQueue());
+  const busyQueue = await sendWhile('busy', (box, composer) => composer.box.sendQueue());
   const idleKeys = await sendWhile('idle', ctrlEnter('Go on'));
 
   assert.deepEqual(
@@ -107,10 +106,10 @@ test('composer_Should_IgnoreStaleOutOfOrderLiveReply_So_GoneDialogNeverReappears
   /** @type {((response: Response) => void) | undefined} */
   let resolveStale;
   const staleDialog = {
+    id: 'rewind',
     lines: ['Rewind Conversation', 'A message picked rewinds at once.'],
-    options: [{ key: '', label: 'Run the tests', detail: '(just now)', checked: undefined, current: true }],
-    tabs: false,
-    previews: true,
+    options: [{ label: 'Run the tests', detail: '(just now)', current: true }],
+    ways: [{ label: 'Cancel (Esc)', leaves: true }],
   };
   Object.assign(globalThis, {
     matchMedia: () => ({ matches: false }),
@@ -126,7 +125,7 @@ test('composer_Should_IgnoreStaleOutOfOrderLiveReply_So_GoneDialogNeverReappears
     },
   });
 
-  const composer = createComposer(sessionId, { agent: 'agy', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId, { agent: 'agy' });
   window.document.body.append(composer.element);
   t.after(() => {
     composer.dispose();
@@ -135,7 +134,7 @@ test('composer_Should_IgnoreStaleOutOfOrderLiveReply_So_GoneDialogNeverReappears
   await settle();
 
   // Trigger stale slow poll (#2), then a concurrent direct refreshLive (#3, e.g. on online/after action) that settles first with no dialog
-  composer.pokeLive();
+  composer.box.poke();
   await settle();
   window.dispatchEvent(new window.Event('online'));
   await settle();

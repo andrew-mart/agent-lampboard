@@ -9,8 +9,11 @@ const server = { screen: '$ npm start' };
  * @param {import('node:test').TestContext} t @param {import('../test-support/browser.js').Device} [device]
  */
 const openedAtTerminal = (t, device = 'computer') => openPage(t, { herdr: { shop: { server } } }, { at: '#/pane/w1:p1', device });
-/** The keys the pane was told, a request each. @param {Awaited<ReturnType<typeof openPage>>} page */
-const told = (page) => page.viewer.asked('POST /api/pane/input').map(({ body }) => body);
+/** @typedef {Awaited<ReturnType<typeof openPage>>} Page */
+/** The keys the pane was told, by the request: one with none tells the viewer to go on. @param {Page} page */
+const told = (page) => page.viewer.asked('POST /api/pane/input').map(({ body }) => String(body.data));
+/** Those it was told since, all together. @param {Page} page @param {number} from — the requests before that */
+const toldSince = (page, from) => told(page).slice(from).join('');
 
 test('The keys pressed while others are on their way to a terminal wait for them and go together, in their order', async (t) => {
   const page = await openedAtTerminal(t);
@@ -22,34 +25,121 @@ test('The keys pressed while others are on their way to a terminal wait for them
   const meanwhile = told(page);
   await page.viewer.release('POST /api/pane/input');
 
-  assert.deepEqual(meanwhile, [{ pane: 'w1:p1', data: '\u001b' }]);
-  assert.deepEqual(told(page), [...meanwhile, { pane: 'w1:p1', data: '\u001b[A\r' }]);
+  assert.deepEqual([meanwhile, told(page)], [['\u001b'], ['\u001b', '\u001b[A\r']]);
 });
 
-/** What the terminal shows, and what is said under it. @param {Awaited<ReturnType<typeof openPage>>} page */
-const terminal = (page) => ({ screen: page.texts('.xterm-rows').join(), says: page.texts('.terminal-notice').join() });
+/** What the terminal shows, and what is said under it. @param {Page} page */
+const terminal = (page) => ({ screen: page.texts('.xterm-rows').join(), says: page.texts('.terminal-notice > div').join() });
 const isStill = 'The viewer is out of reach: the terminal stands still until it is back.';
-const isUnsure = 'The last keys may not have reached the terminal: look before you go on.';
+const areLost = 'The last keys may not have reached the terminal, and none go there now: look at it before you type on. Type on';
+/** The first request with keys goes, and nothing ever comes of it: so a phone loses one under way. @param {Page['viewer']} viewer */
+const losesNextKeys = (viewer) => viewer.hold('POST /api/pane/input', { times: 1 });
+/** Keys typed one by one, a finger looking for each. @param {Page} page @param {readonly string[]} keys @param {number} everyMs */
+const typesKeys = async (page, keys, everyMs) => {
+  for (const key of keys) {
+    await page.key(key);
+    await page.passes(everyMs);
+  }
+};
 
-// Without the key before them they would say something else: "s" and Enter in place of "ls" and Enter
+// The rest of a command, its beginning gone, is another command: "rm *" in place of "cd old && rm *". A pause is no sign that
+// its reader has looked: at a phone they look at the keys, and a command read from elsewhere is typed with many
 for (const { how, becomes } of [
-  // a phone loses requests under way as its browser is put away: such a one neither ends nor fails
-  { how: 'its request lost under way', becomes: (/** @type {Awaited<ReturnType<typeof openPage>>['viewer']} */ viewer) => viewer.hold('POST /api/pane/input', { times: 1 }) },
-  { how: 'its terminal not taking it', becomes: (/** @type {Awaited<ReturnType<typeof openPage>>['viewer']} */ viewer) => viewer.answers('POST /api/pane/input', { ok: false, error: 'herdr-missing' }, { times: 1 }) },
+  { how: 'its request lost under way', becomes: losesNextKeys },
+  { how: 'its terminal not taking it', becomes: (/** @type {Page['viewer']} */ viewer) => viewer.answers('POST /api/pane/input', { ok: false, error: 'herdr-missing' }, { times: 1 }) },
+  { how: 'the viewer failing at it', becomes: (/** @type {Page['viewer']} */ viewer) => viewer.answers('POST /api/pane/input', undefined, { status: 500, times: 1 }) },
 ]) {
-  test(`A key lost, ${how}, those that waited for it are dropped too, which is said; the ones pressed after go`, async (t) => {
+  test(`A key lost, ${how}, none typed after it goes to the terminal, however long after, until its reader says that they have looked`, async (t) => {
     const page = await openedAtTerminal(t);
     becomes(page.viewer);
-    await Promise.all([page.press('Esc'), page.press('Enter')]);
 
-    await page.passes(11_000);
-    const lost = [told(page).map(({ data }) => data), terminal(page).says];
-    await page.press('Up');
+    await typesKeys(page, ['c', 'd', 'Enter', 'r', 'm', 'Enter'], 3000);
+    const typedOn = [told(page), terminal(page).says];
+    await page.passes(600_000);
+    await typesKeys(page, ['r', 'm', 'Enter'], 0);
+    const muchLater = [told(page), terminal(page).says];
+    await page.press('Type on');
+    await typesKeys(page, ['l', 's', 'Enter'], 0);
 
-    assert.deepEqual(lost, [['\u001b'], isUnsure]);
-    assert.deepEqual([told(page).map(({ data }) => data), terminal(page).says], [['\u001b', '\u001b[A'], '']);
+    assert.deepEqual([typedOn, muchLater], Array(2).fill([['c'], areLost]));
+    assert.deepEqual([toldSince(page, 1), terminal(page).says], ['ls\r', '']);
   });
 }
+
+test('A key lost, those under the terminal go nowhere either', async (t) => {
+  const page = await openedAtTerminal(t, 'phone');
+  losesNextKeys(page.viewer);
+  await page.press('Esc');
+  await page.passes(11_000);
+
+  await page.press('Up');
+  await page.press('Enter');
+  const lost = told(page);
+  await page.press('Type on');
+  await page.press('Down');
+
+  assert.deepEqual([lost, toldSince(page, 1)], [['\u001b'], '\u001b[B']);
+});
+
+test('A key lost with the viewer out of reach, its reader cannot type on before it is back', async (t) => {
+  const page = await openedAtTerminal(t);
+  await page.viewer.leaves();
+  await typesKeys(page, ['c', 'd', 'Enter'], 0);
+  const away = terminal(page).says;
+
+  await page.press('Type on');
+  await typesKeys(page, ['r', 'm', 'Enter'], 0);
+  const stillAway = terminal(page).says;
+  await page.viewer.comesBack();
+  await page.passes(60_000);
+  const back = [told(page), terminal(page).says];
+  await page.press('Type on');
+  await typesKeys(page, ['l', 's', 'Enter'], 0);
+
+  assert.deepEqual([away, stillAway], Array(2).fill(`${isStill},${areLost}`));
+  assert.deepEqual(back, [[], areLost]);
+  assert.deepEqual([toldSince(page, 0), terminal(page).says], ['ls\r', '']);
+});
+
+// The first of them would be lost otherwise, and the rest say something else once more
+test('Typed on over a slow line, the keys wait for the viewer to hear that, and go together', async (t) => {
+  const page = await openedAtTerminal(t);
+  losesNextKeys(page.viewer);
+  await typesKeys(page, ['c', 'd'], 6000);
+  losesNextKeys(page.viewer);
+  await page.press('Type on');
+  await typesKeys(page, ['l', 's', 'Enter'], 0);
+  const waiting = told(page);
+
+  await page.viewer.release('POST /api/pane/input');
+
+  assert.deepEqual([waiting, told(page)], [['c', ''], ['c', '', 'ls\r']]);
+});
+
+// What it shows may be old: the line that lost the key may have lost its stream as well, unnoticed
+test('A key lost, the terminal shows its screen anew for its reader to look at', async (t) => {
+  const page = await openedAtTerminal(t);
+  page.viewer.dropsStreams();
+  await page.viewer.tab('server', { screen: '$ npm start ready' });
+  losesNextKeys(page.viewer);
+
+  await typesKeys(page, ['c'], 11_000);
+
+  assert.deepEqual(terminal(page), { screen: '$ npm start ready', says: areLost });
+});
+
+// By that the viewer refuses the ones given up that come all the same, after those typed since
+test('Each request with keys says where it stands among those of its terminal', async (t) => {
+  const page = await openPage(t, { herdr: { shop: { server, logs: {} } } }, { at: '#/pane/w1:p1' });
+
+  await typesKeys(page, ['l', 's'], 0);
+  await page.press('logs', { in: '.herdr-tab-bar' });
+  await typesKeys(page, ['w'], 0);
+
+  const orders = page.viewer.asked('POST /api/pane/input').map(({ body: { typist, turn } }) => ({ typist: String(typist), turn }));
+  assert.deepEqual(orders.map(({ turn }) => turn), [1, 2, 1]);
+  assert.equal(new Set(orders.map(({ typist }) => typist)).size, 2);
+});
 
 for (const { how, isBehindProxy } of [
   { how: 'Its viewer out of reach', isBehindProxy: false },
@@ -122,13 +212,18 @@ test('A terminal on a phone shows what is on its screen now as the browser is co
   assert.deepEqual(page.viewer.streams().sort(), ['/api/feeds', '/api/pane/stream']);
 });
 
-test('A terminal left is followed no more, its viewer back or not', async (t) => {
+test('A terminal left is followed no more, its viewer back or not, a key of it lost or not', async (t) => {
   const page = await openPage(t, { herdr: { shop: { server, logs: {} } } }, { at: '#/pane/w1:p1' });
-  await page.viewer.leaves({ isBehindProxy: true });
+  losesNextKeys(page.viewer);
+  await page.key('l');
   await page.press('logs', { in: '.herdr-tab-bar' });
+  await page.passes(11_000);
+  const lost = page.viewer.streams().sort();
+  await page.viewer.leaves({ isBehindProxy: true });
+  await page.press('server', { in: '.herdr-tab-bar' });
 
   await page.viewer.comesBack();
   await page.passes(60_000);
 
-  assert.deepEqual(page.viewer.streams().sort(), ['/api/feeds', '/api/pane/stream']);
+  assert.deepEqual([lost, page.viewer.streams().sort()], Array(2).fill(['/api/feeds', '/api/pane/stream']));
 });

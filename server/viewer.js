@@ -18,6 +18,7 @@ import { csharpKind, typescriptKind } from './language-kinds.js';
 import { createLanguageServers, hasWorkedIn } from './language-servers.js';
 import { createTabMemory } from './tab-memory.js';
 import { createTerminals } from './terminal.js';
+import { createTurnsByPlace } from './turns.js';
 import { createLocalVsCode } from './vscode.js';
 
 /**
@@ -83,7 +84,9 @@ export async function startViewer({
   // herdr's view is made of the agents, and Codex asks it in turn where a session was seen
   const seenIn = (/** @type {string} */ session) => herdrView.seenIn(session);
   const { agents, sessions, transcripts } = await createAgents(agentSettings, { herdr, seenIn, state, computer, restart });
-  const herdrView = createHerdrView({ herdr, agents, state, sessions, refreshMs: herdrRefreshMs, restart });
+  // a session is ended, or started again, in its turn with what the page types into it
+  const turns = createTurnsByPlace();
+  const herdrView = createHerdrView({ herdr, agents, state, sessions, refreshMs: herdrRefreshMs, restart, turns });
 
   const deskFiles = createDeskFiles();
   const desks = createDesks({ registry: state.at('desks.json'), files: deskFiles, limit: 200, place: deskPlaceIn({ sessions, herdrView }) });
@@ -108,7 +111,7 @@ export async function startViewer({
     agents,
     transcripts,
     herdrView,
-    composer: createComposer({ herdr, find: herdrView.find, agents }),
+    composer: createComposer({ herdr, find: herdrView.find, agents, turns }),
     terminals: createTerminals({ io: paneIoOf(herdr), ...(isQuick ? terminalPace.bySocket : terminalPace.byProgram), quickForMs: terminalPace.quickForMs }),
     tabMemory: createTabMemory({ herdr, sample: computer.processTree }),
     desks,

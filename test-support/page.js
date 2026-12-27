@@ -153,6 +153,13 @@ export async function openPage(t, knows, { at = '', device = 'computer', kept = 
       window.dispatchEvent(new window.Event('focus'));
       await settled();
     },
+    /** Another window of the browser stores something, and this one is told so. @param {string} key @param {string} value */
+    async anotherWindowStores(key, value) {
+      const { window } = opened;
+      window.localStorage.setItem(key, value);
+      window.dispatchEvent(new window.StorageEvent('storage', { key, newValue: value }));
+      await settled();
+    },
     /** How many sounds the page has made. */
     sounds: browser.sounds,
     /** The addresses it opened in other tabs of the browser. */

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codexUsageIn, createCodexReading } from '../server/codex.js';
+import { interpretEntry } from '../public/model/entry.js';
+import { codexPromptsIn, codexUsageIn, createCodexReading } from '../server/codex.js';
 
 const at = (/** @type {number} */ second) => `2026-10-13T17:01:${String(second).padStart(2, '0')}.000Z`;
 const meta = { timestamp: at(0), ordinal: 0, type: 'session_meta', payload: { id: '01a13634-a2b7-7c90-ae35-9f11f984db97', cwd: 'D:\\dev\\shop', originator: 'codex-tui', source: 'cli', git: { branch: 'feat/limits' } } };
@@ -78,6 +79,28 @@ test('codexReading_Should_MarkTurnEndWithItsDuration_And_TurnStopped', () => {
       { type: 'user', subtype: undefined, durationMs: undefined, message: { role: 'user', content: '[Request interrupted by user]' } },
     ],
   );
+});
+
+// What is typed in Codex's box with a ! ahead runs in the shell, and is no prompt: the feed shows the command, and what it printed,
+// as Claude Code's
+test('codexReading_Should_TellCommandTypedForTheShell_AndWhatItPrinted', () => {
+  const ran = (/** @type {number} */ ordinal, /** @type {string} */ command, /** @type {number} */ code, /** @type {string} */ output) =>
+    message(ordinal, 'user', `<user_shell_command>\n<command>\n${command}\n</command>\n<result>\nExit code: ${code}\nDuration: 0.0205 seconds\nOutput:\n${output}\n</result>\n</user_shell_command>`);
+  const records = read([meta, ran(2, 'echo one\necho two', 0, 'one\ntwo\n'), ran(3, 'ls nowhere', 2, "ls: cannot access 'nowhere'\n"), ran(4, 'true', 0, '')]);
+  /** @param {import('../public/model/entry.js').DisplayEvent} event */
+  const shown = (event) => {
+    if (event.kind === 'command') return event.text;
+    return event.kind === 'command-output' ? { printed: event.text, isError: event.isError } : event.kind;
+  };
+
+  assert.deepEqual(records.flatMap((record) => interpretEntry(record)).map(shown), [
+    '! echo one\necho two',
+    { printed: 'one\ntwo', isError: false },
+    '! ls nowhere',
+    { printed: "ls: cannot access 'nowhere'", isError: true },
+    '! true',
+  ]);
+  assert.equal(new Set(records.map(({ uuid }) => uuid)).size, records.length);
 });
 
 // A record read alone — a command's whole output, asked for when its row opens — is the same record as read in turn
@@ -204,6 +227,20 @@ test('A realtime handoff does not repeat a spoken prompt as raw XML in the feed'
   const handoff = '<realtime_delegation>\n<input>Look it up</input>\n<transcript_delta>user: Look it up</transcript_delta>\n</realtime_delegation>';
   const [delegation, ordinary] = read([meta, message(1, 'user', handoff), message(2, 'user', 'Explain <realtime_delegation>')]);
   assert.deepEqual([delegation?.isMeta, ordinary?.isMeta], [true, undefined]);
+});
+
+// What Codex tells itself as the user — its instructions, where it runs — is no prompt of the user's
+test('codexPromptsIn_Should_TellThePromptsOfTheUsers', () => {
+  const said = [
+    message(1, 'user', 'Water the beans'),
+    message(2, 'assistant', 'Done.'),
+    message(3, 'user', 'Prune the roses\nand the quince'),
+    message(4, 'user', '<environment_context>\n  <cwd>/home/ann/garden</cwd>\n</environment_context>'),
+    message(5, 'assistant', 'She said "role":"user"'),
+    message(6, 'developer', '<turn_aborted>\nThe previous turn was interrupted on purpose.\n</turn_aborted>'),
+  ].map((record) => JSON.stringify(record));
+
+  assert.deepEqual([codexPromptsIn(said), codexPromptsIn(['', '{"type":"response_item","payload":{"role":"user"'])], [['Water the beans', 'Prune the roses\nand the quince'], []]);
 });
 
 /** @param {unknown} rateLimits @param {string} timestamp */

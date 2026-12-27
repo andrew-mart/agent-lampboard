@@ -1,15 +1,17 @@
 // @ts-check
 // A note's editor, whichever does the editing (note-editor-cm.js): its markdown shown as it reads — or as its source,
-// the fallback — always there to be typed in. What is typed is saved a second after the typing stops, and at once when
+// the fallback — always there to be typed in. What is typed is saved as it goes (save-as-typed.js), and at once when
 // the note is left or let go of. The note coming again — changed on another device — shows its text unless it is being
-// typed in: what is typed is not taken away. Shown the other way — or another editor chosen — the editor is made anew
-// with the text as it stands. Its ↶ and ↷ — wherever the note's buttons are — undo what was typed and do it again, as
-// Ctrl+Z and Ctrl+Shift+Z do.
+// typed in: what is typed is not taken away, and what came shows once the note is left. Shown the other way — or another
+// editor chosen — the editor is made anew with the text as it stands. Its ↶ and ↷ — wherever the note's buttons are —
+// undo what was typed and do it again, as Ctrl+Z and Ctrl+Shift+Z do.
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { renderMarkdown } from './markdown.js';
+import { saveAsTyped } from './save-as-typed.js';
 
 /**
+ * @typedef {import('./save-as-typed.js').Written} Written
  * @typedef {'preview' | 'source'} NoteShownAs — preview: as it reads, its marks giving way where the cursor is; source:
  *   its markdown as typed
  * @typedef {{ path: string, line: number | undefined } | { href: string }} OpenTarget — a file's path in the note, or a
@@ -19,30 +21,37 @@ import { renderMarkdown } from './markdown.js';
  *   — undo, redo: what was typed undone, done again; canUndo, canRedo: whether there is something to
  * @typedef {(host: HTMLElement, options: MountOptions) => Promise<MountedEditor>} MountEditor — the editor itself, made
  *   in host
- * @typedef {{ element: HTMLElement, buttons: { undo: HTMLButtonElement, redo: HTMLButtonElement }, text: () => string, show: (text: string) => void, focus: () => void, shown: () => NoteShownAs, setShown: (shown: NoteShownAs) => void, remake: () => void, dispose: () => void }} NoteEditor
- *   — buttons: ↶ and ↷, for where the note's buttons are; show: the note's text as it came again; remake: the editor made anew — another one chosen in the settings;
- *   dispose: let go of, what was typed saved
+ * @typedef {object} NoteEditor
+ * @property {HTMLElement} element
+ * @property {{ undo: HTMLButtonElement, redo: HTMLButtonElement }} buttons — ↶ and ↷, for where the note's buttons are
+ * @property {() => string} text — as typed by now, saved or not yet
+ * @property {(text: string) => void} show — the note's text as it came again
+ * @property {() => void} save — what was typed saved now: the note is about to leave its desk, and is gone from it a second
+ *   later
+ * @property {() => void} focus
+ * @property {() => NoteShownAs} shown
+ * @property {(shown: NoteShownAs) => void} setShown
+ * @property {() => void} remake — the editor made anew, another one chosen in the settings
+ * @property {() => void} dispose — let go of, what was typed saved
  */
 
-/** How long after the last key what is typed is saved. */
-const saveAfter = 1000;
-
 /**
- * @param {{ text: string, shown: NoteShownAs, placeholder: string, save: (text: string) => void, onOpen: (target: OpenTarget) => void, mount: MountEditor }} source
- *   — save: what is typed, as it stands; onOpen: a link Ctrl+clicked
+ * @param {{ text: string, shown: NoteShownAs, placeholder: string, save: (written: Written) => void, onOpen: (target: OpenTarget) => void, mount: MountEditor }} source
+ *   — onOpen: a link Ctrl+clicked
  * @returns {NoteEditor}
  */
 export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount }) {
   // what the note says while the editor is being made: as it reads, not to jump when the editor comes
   const element = h('div', { className: 'note-editor' }, [h('div', { className: 'md note-editor-waiting' }, [renderMarkdown(text)])]);
-  /** The text as typed, and as last saved: they differ while a save waits. */
-  let latest = text;
-  let saved = text;
+  /** What the note says, as it came last or was saved here. */
+  let noteSays = text;
+  const words = saveAsTyped(text, (written) => {
+    noteSays = written.text;
+    save(written);
+  });
   let shownAs = shown;
   /** @type {MountedEditor | undefined} */
   let mounted;
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let waiting;
   let wantsFocus = false;
   let disposed = false;
   /** Each making of the editor after the one before it: shown the other way while it is made, it is made after. */
@@ -57,19 +66,21 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
   };
   showPressable();
 
-  const flush = () => {
-    clearTimeout(waiting);
-    waiting = undefined;
-    if (latest === saved) return;
-    saved = latest;
-    save(latest);
-  };
   /** @param {string} next */
   const changed = (next) => {
-    latest = next;
-    clearTimeout(waiting);
-    waiting = setTimeout(flush, saveAfter);
+    words.typed(next);
     showPressable();
+  };
+  /** The note as it is, unless it is being typed in. */
+  const showNote = () => {
+    if (mounted?.hasFocus() === true || !words.isSaved() || noteSays === words.now()) return;
+    words.cameAs(noteSays);
+    mounted?.replace(noteSays);
+    showPressable();
+  };
+  const left = () => {
+    words.saveNow();
+    showNote();
   };
   /**
    * What was typed undone, or done again, and what the note then says saved as what is typed is: the editor may not tell
@@ -89,7 +100,7 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     made = made.then(async () => {
       if (disposed) return;
       const host = h('div', { className: `note-editor-host ${shownAs}` });
-      const editor = await mount(host, { text: latest, shown: shownAs, placeholder, onChange: changed, onBlur: flush, onOpen });
+      const editor = await mount(host, { text: words.now(), shown: shownAs, placeholder, onChange: changed, onBlur: left, onOpen });
       if (disposed) {
         editor.destroy();
         return;
@@ -104,7 +115,7 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
   makeEditor();
   /** The editor made anew, what was typed saved first, the cursor kept in it if it was. */
   const remake = () => {
-    flush();
+    words.saveNow();
     wantsFocus = mounted?.hasFocus() ?? wantsFocus;
     mounted?.destroy();
     mounted = undefined;
@@ -115,18 +126,15 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     element,
     buttons: { undo, redo },
     show(next) {
-      if (mounted?.hasFocus() === true || latest !== saved || next === latest) return;
-      latest = next;
-      saved = next;
-      mounted?.replace(next);
-      showPressable();
+      noteSays = next;
+      showNote();
     },
+    save: words.saveNow,
     focus() {
       if (mounted === undefined) wantsFocus = true;
       else mounted.focus();
     },
-    // the note as typed now, saved or not yet
-    text: () => latest,
+    text: words.now,
     shown: () => shownAs,
     setShown(next) {
       if (next === shownAs) return;
@@ -135,7 +143,7 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     },
     remake,
     dispose() {
-      flush();
+      words.saveNow();
       disposed = true;
       mounted?.destroy();
       mounted = undefined;

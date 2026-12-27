@@ -2,8 +2,6 @@
 // The tabs of the workspace of what the page shows, above it, to switch between; the open one to name, to close, and more.
 import { agentPaneOf, placeAmongAll, placeOf, tabTarget, workspaceName } from '../model/herdr.js';
 import { groupLamp } from '../model/lamps.js';
-import { iconsAtHand } from '../model/recent-icons.js';
-import { tabIcons } from '../model/tab-icon.js';
 import { tabName, tabNaming } from '../model/tab-name.js';
 import { workspaceHue } from '../model/workspace-color.js';
 import { askToClose } from './ask-to-close.js';
@@ -12,7 +10,7 @@ import { ontoOtherWorkspace } from './drag-onto-workspace.js';
 import { allowDragging } from './drag-order.js';
 import { keepTitle, lampOf, voiceLamp } from './herdr-lamps.js';
 import { askName, idToggle, pickWorkspaceIcon } from './herdr-naming.js';
-import { createIconPicker, openIconPalette } from './icon-picker.js';
+import { createIconPicker, forTab, openIconPalette } from './icon-picker.js';
 import { emojiIcon, icon } from './icons.js';
 import { createNewTabForm } from './new-tab-form.js';
 import { alongBar } from './placing.js';
@@ -24,9 +22,15 @@ import { workspaceIconOf } from './workspace-icon.js';
  * @property {import('../model/herdr-commands.js').CarryOut} carryOut — resolves once the page shows the change
  * @property {(target: string) => void} open — goes to a page address
  * @property {import('./folder-offers.js').Folders} folders
- * @property {import('./icon-picker.js').Icons} icons
- * @property {import('./herdr-lamps.js').KeptLamps} keptLamps
+ * @property {import('./icon-picker.js').Icons['lucideTags']} lucideTags
+ * @property {(pane: import('../model/herdr.js').HerdrPane) => void} toggleKept — its agent's lamp is kept lit to come back to, or
+ *   let go out
  * @property {HTMLElement} corner — what stands at the bar's right end, after the tabs: how busy the computer is
+ */
+
+/**
+ * What the bar is drawn from (page-state.js).
+ * @typedef {Pick<import('./page-state.js').PageNow, 'lit' | 'opened' | 'seen'>} TabBarNow
  */
 
 /**
@@ -50,7 +54,7 @@ function tabContent(tab) {
  * @param {TabBarParts} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner }, overlays) {
+export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, corner }, overlays) {
   /** How long each tab has been at work: its robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   const element = h('nav', { className: 'herdr-tab-bar', attrs: { 'aria-label': 'herdr tabs', hidden: '' } });
@@ -67,10 +71,15 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
     { passive: false },
   );
   let shown = '';
-  /** What the bar was given last: shown once naming or closing is over. */
-  /** @type {{ layout: import('../model/herdr.js').HerdrLayout, opened: import('../model/herdr.js').Opened | undefined, seen: import('../model/lamps.js').SeenPanes } | undefined} */
+  /** What the bar was given last: shown once naming or closing is over. @type {TabBarNow | undefined} */
   let given;
-  /** While the open tab is being named or closed the bar stays as it is: a look at herdr every few seconds would undo the typing. */
+  /** The icons at hand first are those herdr's layout tells. @returns {import('./icon-picker.js').Icons} */
+  const iconsNow = () => ({ recent: given?.lit.recentIcons ?? [], lucideTags });
+  /**
+   * While the open tab is being named or closed the bar stays as it is: a look at herdr every few seconds would undo the typing.
+   * So it does while herdr is at what was asked for here, and nothing else is started meanwhile: it would be gone once herdr has
+   * answered.
+   */
   let busy = false;
   /** The open tab as drawn last. */
   /** @type {{ chip: HTMLElement, workspace: import('../model/herdr.js').HerdrWorkspace, tab: import('../model/herdr.js').HerdrTab } | undefined} */
@@ -89,11 +98,6 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
   };
 
   /**
-   * The popup as herdr is at what one of its buttons asks: a press elsewhere leaves it open meanwhile, for it tells when
-   * that came to nothing (tellFailed).
-   */
-  const waitInPopup = () => openPopup({ closesOn: 'escape' });
-  /**
    * Said under the open tab's buttons that one of them came to nothing, while they are still those it was pressed among.
    * @param {HTMLElement} button
    * @param {string} words
@@ -102,9 +106,12 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
     if (!popup.contains(button)) return;
     popup.querySelector('.herdr-tab-failed')?.remove();
     popup.append(h('span', { className: 'herdr-tab-failed', text: words }));
-    if (!popup.hidden) openPopup({ closesOn: 'press' });
   };
 
+  /** Drawn as herdr was told last. */
+  const drawAgain = () => {
+    if (given !== undefined) bar.show(given);
+  };
   /**
    * The bar follows herdr again: drawn anew only for what changed meanwhile. What was pressed as something closed may be in
    * it, and has its click first: the bar drawn anew has it no more.
@@ -112,8 +119,8 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
    */
   const goOn = (by) => {
     busy = false;
-    if (by === 'press') window.setTimeout(bar.refresh);
-    else bar.refresh();
+    if (by === 'press') window.setTimeout(drawAgain);
+    else drawAgain();
   };
   /** The bar drawn anew whatever herdr has now: what took the place of the popup's buttons has ended. */
   const redraw = () => {
@@ -157,30 +164,31 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
     button.addEventListener('click', () => {
       if (busy) return;
       busy = true;
-      pickWorkspaceIcon(button, workspace, { carryOut, icons, onDone: finish, onAway: goOn }, overlays);
+      pickWorkspaceIcon(button, workspace, { carryOut, icons: iconsNow(), onDone: finish, onAway: goOn }, overlays);
     });
     return [button];
   };
 
   /**
    * The open tab's agent's lamp kept lit to come back to later — as the session's row in the sidebar keeps it — or,
-   * pressed while lit, let go out.
+   * pressed while lit, let go out. It tells so by itself: held, the bar is not drawn anew with it.
    * @param {import('../model/herdr.js').HerdrPane} pane — the tab's agent's
    * @returns {HTMLButtonElement}
    */
   const keepButton = (pane) => {
+    let isLit = pane.kept === true;
     const name = h('span', { className: 'herdr-tab-item-name' });
     const button = h('button', { className: 'herdr-tab-item herdr-tab-keep', attrs: { type: 'button', role: 'menuitem' } }, [icon('later'), name, h('kbd', { className: 'herdr-tab-item-key', text: 'Ctrl+Q' })]);
     const show = () => {
-      const lit = keptLamps.isLit(pane);
-      button.title = keepTitle(lit);
+      button.title = keepTitle(isLit);
       button.setAttribute('aria-label', button.title);
-      button.setAttribute('aria-pressed', String(lit));
-      name.textContent = lit ? 'Let its lamp go out' : 'Keep its lamp lit';
+      button.setAttribute('aria-pressed', String(isLit));
+      name.textContent = isLit ? 'Let its lamp go out' : 'Keep its lamp lit';
     };
     show();
     button.addEventListener('click', () => {
-      keptLamps.toggle(pane);
+      toggleKept(pane);
+      isLit = !isLit;
       show();
     });
     return button;
@@ -206,11 +214,12 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
    * @param {import('../model/herdr.js').HerdrTab} tab
    */
   const startNaming = (workspace, tab) => {
+    if (busy) return;
     busy = true;
     const naming = tabNaming(workspace, tab);
     const box = h('input', { className: 'herdr-tab-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Tab name', 'aria-label': `Name of tab ${tab.label}` } });
     box.value = naming.now.words;
-    const picker = createIconPicker(naming.now.icon, box, { icons: iconsAtHand(icons.recent(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
+    const picker = createIconPicker(naming.now.icon, box, forTab(iconsNow()), overlays);
     const id = idToggle(naming, 'herdr-tab-id-prefix');
     popup.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...id.elements, box]));
     openPopup({ closesOn: 'click', onClose: redraw });
@@ -231,9 +240,10 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
    * @param {readonly import('../model/herdr.js').HerdrTab[]} tabs — the tabs in the bar: the page goes to the one beside it
    */
   const startClosing = (item, tab, tabs) => {
+    if (busy) return;
+    busy = true;
     const at = tabs.findIndex((known) => known.id === tab.id);
     const neighbour = tabs[at + 1] ?? tabs[at - 1];
-    busy = true;
     // the item asks in its own row: Close — the title tells what that stops — or Keep
     const yes = h('button', { className: 'herdr-tab-confirm-close', text: 'Close', title: 'Close the tab: what runs in it stops', attrs: { type: 'button' } });
     const no = h('button', { className: 'herdr-tab-confirm-cancel', text: 'Keep', title: 'Keep the tab (Esc)', attrs: { type: 'button' } });
@@ -250,7 +260,6 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
         if (target !== undefined) open(target);
       },
       onRefused: () => {
-        overlays.open(asking, { closesOn: 'click' });
         question.classList.add('failed');
         question.textContent = 'herdr did not close the tab.';
       },
@@ -267,10 +276,10 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
    * @param {import('../model/herdr.js').HerdrTab} tab
    */
   const startDuplicating = (button, tab) => {
+    if (busy) return;
     busy = true;
     button.disabled = true;
-    waitInPopup();
-    void carryOut('duplicateTab', { tab: tab.id }).then((outcome) => {
+    void overlays.keepOpen(popup, carryOut('duplicateTab', { tab: tab.id })).then((outcome) => {
       if (outcome.ok) {
         finish();
         open(outcome.target);
@@ -294,16 +303,13 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
     if (busy) return;
     busy = true;
     const naming = tabNaming(workspace, tab);
-    openIconPalette({
+    openIconPalette(forTab(iconsNow()), {
       from: button,
       hue: String(workspaceHue(workspace.label)),
-      icons: iconsAtHand(icons.recent(), tabIcons),
-      lucide: undefined,
       onChoose: (chosen) => {
         const label = naming.labelFor({ ...naming.now, icon: chosen });
         if (label === undefined) return finish();
-        waitInPopup();
-        void carryOut('renameTab', { tab: tab.id, label }).then((outcome) => {
+        void overlays.keepOpen(popup, carryOut('renameTab', { tab: tab.id, label })).then((outcome) => {
           if (outcome.ok) return finish();
           busy = false;
           tellFailed(button, 'herdr did not change the icon.');
@@ -320,7 +326,7 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
   const startAdding = (beside) => {
     if (busy || openTab === undefined) return;
     busy = true;
-    const form = createNewTabForm({ within: popup, beside, installed: given?.layout ?? {}, carryOut, folders, icons, open }, overlays);
+    const form = createNewTabForm({ within: popup, beside, installed: given?.lit ?? {}, carryOut, folders, icons: iconsNow(), open }, overlays);
     popup.replaceChildren(form.element);
     openPopup({ closesOn: 'click', onClose: redraw });
     form.focus();
@@ -410,15 +416,12 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
 
   const bar = {
     element,
-    /**
-     * @param {import('../model/herdr.js').HerdrLayout} layout
-     * @param {import('../model/herdr.js').Opened | undefined} opened
-     * @param {import('../model/lamps.js').SeenPanes} seen — the answers seen, the lamps out
-     */
-    render(layout, opened, seen) {
-      given = { layout, opened, seen };
+    /** Drawn anew only for what is another. @param {TabBarNow} now */
+    show(now) {
+      given = now;
       if (busy) return;
-      const place = opened === undefined ? undefined : placeOf(layout, opened);
+      const { lit, opened, seen } = now;
+      const place = opened === undefined ? undefined : placeOf(lit, opened);
       const look = JSON.stringify([place?.workspace, place?.tab.id, [...seen]]);
       if (look === shown) return;
       shown = look;
@@ -455,7 +458,7 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
     },
     /** Names the open tab, as its ✎ does — F2 on the page; while a tab is being named, closed or dragged, nothing. */
     nameOpenTab() {
-      if (!busy && openTab !== undefined) startNaming(openTab.workspace, openTab.tab);
+      if (openTab !== undefined) startNaming(openTab.workspace, openTab.tab);
     },
     /**
      * Opens a new tab's form beside the open tab, as "+" does — Alt+T on the page; while a tab is being named, added,
@@ -463,10 +466,6 @@ export function createTabBar({ carryOut, open, folders, icons, keptLamps, corner
      */
     addTabBeside() {
       if (openTab !== undefined) startAdding(openTab.tab);
-    },
-    /** Drawn again as herdr was told last: what the open tab goes on with comes with the session list and its history. */
-    refresh() {
-      if (given !== undefined) bar.render(given.layout, given.opened, given.seen);
     },
   };
   return bar;

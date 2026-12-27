@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { lockForReading, lockForReplacing } from '../test-support/file-system.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import { parseHerdrLayout, runningSessionFolder } from '../public/model/herdr.js';
-import { groupLamp, paneLamp, seeOpened } from '../public/model/lamps.js';
+import { answersSeen, groupLamp, paneLamp, withMark } from '../public/model/lamps.js';
 import { createCodexThreads } from '../server/codex-live.js';
 import { createSessionIndex } from '../server/sessions.js';
 import { agyStartedId } from '../server/agy-live.js';
@@ -723,6 +723,22 @@ test('moveTab_Should_MoveTabInHerdr_And_ShowOrderAtOnce', async () => {
   assert.deepEqual({ outcome, changes: herdr.changes, names: tabNames(await view.layout()) }, { outcome: { ok: true }, changes: ['tab move w2:t1 2'], names: ['tests', '1'] });
 });
 
+// Some of a command the viewer keeps itself, once herdr has done its part
+test('A tab renamed shows its new name at the next look, though the viewer had no room to keep the icon put on it', async () => {
+  const state = stateIn(tempDir('ccw-full-disk-'));
+  const use = async () => {
+    throw new Error('no space left on the disk');
+  };
+  const view = viewOf({ herdr: tabsHerdr().run, refreshMs: 60_000, state: { ...state, recentIcons: { ...state.recentIcons, use } } });
+  const name = async () => (await view.layout()).workspaces[0]?.tabs[0]?.label;
+  const before = await name();
+
+  await assert.rejects(view.carryOut('renameTab', { tab: 'w2:t1', label: '🚀 launch' }), /no space left/);
+
+  assert.notEqual(before, '🚀 launch');
+  assert.equal(await name(), '🚀 launch');
+});
+
 // A workspace dragged in the sidebar moves among the others in herdr, so it stands there on every device
 test('moveWorkspace_Should_MoveWorkspaceInHerdr', async () => {
   const herdr = tabsHerdr();
@@ -747,7 +763,7 @@ test('groups_Should_ComeWithLayout_AsWorkspacesArePutInThem', async () => {
   const made = await told();
   outcomes.push(await view.carryOut('moveGroup', { group: 'Work', before: 'Side projects' }));
   const [moved] = await told();
-  outcomes.push(await view.carryOut('renameGroup', { group: 'Side projects', name: 'Home' }), await view.carryOut('renameGroup', { group: 'Home', name: ' ' }), await view.carryOut('groupWorkspace', { workspace: 'w3', group: null }));
+  outcomes.push(await view.carryOut('renameGroup', { group: 'Side projects', name: ' Home ' }), await view.carryOut('renameGroup', { group: 'Home', name: ' ' }), await view.carryOut('groupWorkspace', { workspace: 'w3', group: null }));
 
   assert.deepEqual(
     { none, made, moved, now: await told() },
@@ -1012,13 +1028,23 @@ test('history_Should_StayTheSame_WhileNothingChanges', async () => {
  * @param {ReturnType<typeof tabsHerdr>} herdr
  * @param {Record<string, Partial<import('../public/model/history.js').Place>>} closed
  * @param {readonly import('../server/codex-live.js').LiveThread[]} [threads]
- * @param {import('../server/herdr-view.js').KnownSessions} [sessions] - none is listed unless told
+ * @param {{ sessions?: import('../server/herdr-view.js').KnownSessions, lastPrompts?: Readonly<Record<string, string>> }} [known] -
+ *   sessions: none is listed unless told; lastPrompts: of the threads
  */
-async function viewWithHistory(herdr, closed, threads = [], sessions = sessionsOf()) {
+async function viewWithHistory(herdr, closed, threads = [], { sessions = sessionsOf(), lastPrompts = {} } = {}) {
   const folder = tempDir('ccw-workspaces-');
   const kept = Object.fromEntries(Object.entries(closed).map(([session, place]) => [session, { earlierTabs: [], open: false, firstSeen: 1, lastSeen: 2, ...place }]));
   await writeFile(join(folder, 'workspaces.json'), JSON.stringify(kept));
-  return viewOf({ herdr: herdr.run, codexThreads: async () => threads, sessions, dir: folder, refreshMs: 60_000, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo' });
+  return viewOf({
+    herdr: herdr.run,
+    codexThreads: async () => threads,
+    codexPrompts: { last: async (thread) => lastPrompts[thread], has: async () => false },
+    sessions,
+    dir: folder,
+    refreshMs: 60_000,
+    claudeCommand: 'claude-fast',
+    codexCommand: 'codex-yolo',
+  });
 }
 
 /** A session that ran before. */
@@ -1028,7 +1054,7 @@ const closed = 'c105ed00-1111-4222-8333-944455556609';
 // it; the page stays on its feed
 test('reopen_Should_OpenSessionInItsWorkspace_InTabNamedAsBefore', async () => {
   const herdr = tabsHerdr();
-  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'checkout fix', folder: 'D:/web' } }, [], sessionsOf({ id: closed, cwd: 'D:/elsewhere' }));
+  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'checkout fix', folder: 'D:/web' } }, [], { sessions: sessionsOf({ id: closed, cwd: 'D:/elsewhere' }) });
 
   const outcome = await view.carryOut('reopenSession', { session: closed });
 
@@ -1053,7 +1079,7 @@ test('reopen_Should_NameNewTabAsCopy_When_TabItRanInIsStillOpen', async () => {
 // session opens where it ran, Codex resuming it
 test('createTab_And_reopen_Should_StartCodexWithItsCommand_AndResumeCodexSession', async () => {
   const herdr = tabsHerdr();
-  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'limits', folder: 'D:/web' } }, [], sessionsOf({ id: closed, agent: 'codex' }));
+  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'web', tab: 'limits', folder: 'D:/web' } }, [], { sessions: sessionsOf({ id: closed, agent: 'codex' }) });
   await view.layout();
 
   const outcomes = [await view.carryOut('createTab', { tab: 'w2:t1', start: 'codex' }), await view.carryOut('reopenSession', { session: closed })];
@@ -1180,7 +1206,7 @@ test('reopen_Should_OpenWorkspaceAgain_When_ItIsGone', async () => {
   const neverSeen = '0e5e2a10-1111-4222-8333-944455556607';
   const herdr = tabsHerdr();
   const sessions = sessionsOf({ id: closed, cwd: 'D:/dev/billing' }, { id: neverSeen, cwd: 'D:/dev/reports' });
-  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'billing' } }, [], sessions);
+  const view = await viewWithHistory(herdr, { [closed]: { workspace: 'billing' } }, [], { sessions });
 
   const outcomes = [await view.carryOut('reopenSession', { session: closed }), await view.carryOut('reopenSession', { session: neverSeen })];
 
@@ -2126,9 +2152,10 @@ test('The files button for a fresh Codex session uses its own pane even in a spl
 });
 
 test('A Codex tab keeps its feed when the thread moves into a worktree and the shell stays in the original folder', async () => {
-  const herdr = tabsHerdr({ panes: [
-    { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term_shop', cwd: 'D:/shop', agent: 'codex', terminal_title_stripped: 'List orders | shop', pid: 301 },
-  ] });
+  const herdr = tabsHerdr({
+    panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term_shop', cwd: 'D:/shop', agent: 'codex', terminal_title_stripped: 'List orders | shop', pid: 301 }],
+    screens: ['› Sort them by day\n\n• Done.\n\n› Ask Codex to do anything\n'],
+  });
   const view = await viewWithHistory(herdr, {
     older: { workspace: 'web', terminal: 'term_shop' },
     other: { workspace: 'web', terminal: 'term_other' },
@@ -2137,7 +2164,7 @@ test('A Codex tab keeps its feed when the thread moves into a worktree and the s
     { id: 'older', cwd: 'C:/worktrees/old/shop', name: 'List', activeAt: 1 },
     { id: 'other', cwd: 'C:/worktrees/other/shop', name: 'List orders', activeAt: 2 },
     { id: 'orders', cwd: 'C:/worktrees/new/shop', name: 'List orders', activeAt: 3 },
-  ]);
+  ], { lastPrompts: { orders: 'Sort them by day', other: 'List the orders' } });
 
   const layout = await view.layout();
   assert.equal(layout.workspaces[0]?.tabs[0]?.panes[0]?.session, 'orders');
@@ -2246,7 +2273,7 @@ test('A finished Codex answer lights its pane, tab and workspace even when Herdr
   await event('task_started', 1);
   await event('task_complete', 2);
   assert.deepEqual(await lamps(), ['ready', 'ready', 'ready']);
-  seen = seeOpened(await layout(), { kind: 'session', id: running }, seen);
+  seen = answersSeen(await layout(), { kind: 'session', id: running }, seen).reduce(withMark, seen);
   assert.deepEqual(await lamps(), ['idle', 'idle', 'idle']);
 
   await event('task_started', 3);

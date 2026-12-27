@@ -35,6 +35,7 @@ const saveRefusals = {
   'read-only': 'Not saved: the viewer may not write this file.',
   'too-large': 'Not saved: the text is larger than 20 MB.',
   'not-found': 'Not saved: the file is gone — deleted or renamed.',
+  'viewer-failed': 'Not saved: the viewer could not write it, its log says why.',
 };
 
 /**

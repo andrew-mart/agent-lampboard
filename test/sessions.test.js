@@ -758,6 +758,33 @@ test('codexUsageAndCompletion_Should_BeThoseOfTheFileTheSessionGoesOnIn', async 
   assert.deepEqual([usage?.fiveHour?.percent, (await index.summaryOf(id))?.completedAt], [30, Date.parse('2026-10-14T10:06:01.000Z')]);
 });
 
+// The file of a fork has what was said in it alone. Before the first prompt there its conversation is that of the thread it goes on
+// from, up to where it was forked, whatever was said in that one since
+test('codexPrompts_Should_TellWhatWasSaidInAThread_WhatAForkWasMadeWithIncluded', async () => {
+  const codexRoot = tempDir('csv-codex-');
+  const [first, fork] = ['01a2b4b1-1f27-71d2-9b76-82d0833b7fb1', '01a2b4b1-3145-70d0-bd3d-a23442e67f19'];
+  const day = join(codexRoot, '2026', '12', '27');
+  await mkdir(day, { recursive: true });
+  const text = (/** @type {readonly unknown[]} */ records) => records.map((record) => `${line(record)}\n`).join('');
+  const meta = (/** @type {string} */ id, /** @type {object} */ more = {}) => ({ timestamp: at, type: 'session_meta', payload: { id, cwd: '/home/ann/garden', source: 'cli', ...more } });
+  const prompt = (/** @type {string} */ said) => ({ timestamp: at, type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: said }] } });
+  const forked = text([meta(first), prompt('Water the beans')]);
+  await writeFile(join(day, `rollout-2026-12-27T04-30-36-${first}.jsonl`), forked + text([prompt('Prune the roses')]));
+  const itsFile = join(day, `rollout-2026-12-27T04-30-41-${fork}.jsonl`);
+  await writeFile(itsFile, text([meta(fork, { forked_from_id: first, history_base: { thread_id: first, end_byte_offset: Buffer.byteLength(forked) } })]));
+  const index = createSessionIndex(tempDir('csv-'), { summaryBudgetMs: 1000, missRetryMs: 0, codexRoot });
+
+  const { last, has } = index.codexPrompts;
+  const before = [await last(first), await last(fork)];
+  await appendFile(itsFile, text([prompt('Dig the bed')]));
+  const hasIt = (/** @type {string} */ said) => has(fork, (one) => one === said);
+
+  assert.deepEqual(
+    { before, after: await last(fork), has: [await hasIt('Water the beans'), await hasIt('Prune the roses')], unknown: await last('01a2b4b1-0000-7000-8000-000000000000') },
+    { before: ['Prune the roses', 'Water the beans'], after: 'Dig the bed', has: [true, false], unknown: undefined },
+  );
+});
+
 // The model of a session's last answer is found however much follows the answer: service records, a screenshot of more than a
 // megabyte. It is read anew once the transcript grows. Another agent's session tells no model of Claude Code's
 test('claudeModelOf_Should_KeepLatestRealModel_WhenServiceRecordsFollow_AndRefreshWhenItChanges', async () => {

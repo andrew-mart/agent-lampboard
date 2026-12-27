@@ -33,19 +33,13 @@ const launchers = /** @type {const} */ (['as-it-ran', 'claude', 'claude-gpt']);
  *   those herdr told no new id of
  */
 
-/** What a reader gives for what it cannot read: the command is refused, in these words or in its own. */
-class Unread {
-  /** @param {string} [words] */
-  constructor(words) {
-    this.words = words;
-  }
-}
-const unread = new Unread();
+/** What a reader gives for what it cannot read: the command is refused. */
+const unread = Symbol('unread');
 
 /**
  * Reads a part of a command as it comes from outside.
  * @template Part
- * @typedef {(told: unknown) => Part | Unread} Reader
+ * @typedef {(told: unknown) => Part | typeof unread} Reader
  */
 
 /** @type {Reader<string>} */
@@ -58,18 +52,8 @@ const like = (pattern) => (told) => (typeof told === 'string' && pattern.test(to
 const oneOf = (ones) => (told) => ones.find((one) => one === told) ?? unread;
 /** One that may be none: null tells so. @template Part @param {Reader<Part>} read @returns {Reader<Part | null>} */
 const orNull = (read) => (told) => (told === null ? null : read(told));
-/**
- * One that may be left out: what it is then, and when it cannot be read.
- * @template Part
- * @template {string | boolean | undefined} Otherwise
- * @param {Reader<Part>} read
- * @param {Otherwise} otherwise
- * @returns {Reader<Part | Otherwise>}
- */
-const orElse = (read, otherwise) => (told) => {
-  const part = read(told);
-  return part instanceof Unread ? otherwise : part;
-};
+/** One that may be left out. @template Part @param {Reader<Part>} read @returns {Reader<Part | undefined>} */
+const optional = (read) => (told) => (told === undefined ? undefined : read(told));
 
 /** An id of herdr's: a tab's, a pane's, a workspace's — w2:t1, w3D:pK, w2. */
 const herdrId = like(/^[\w:-]{1,40}$/);
@@ -85,14 +69,10 @@ const icon = (told) => {
   const known = typeof told === 'string' ? parseIcon(told) : undefined;
   return known === undefined ? unread : iconValue(known);
 };
-/**
- * Where an agy session compacts from now on; null: where agy has it; left out: where it did. It is typed into a shell, so
- * nothing but a threshold passes.
- * @type {Reader<string | null | undefined>}
- */
-const compactAt = (told) => (told === undefined || told === null ? told : (compactAtOf(told) ?? new Unread('Bad threshold to compact at')));
+/** Where agy compacts a conversation. It is typed into a shell, so nothing but a threshold passes. @type {Reader<string>} */
+const threshold = (told) => compactAtOf(told) ?? unread;
 
-/** @template {Reader<unknown>} One @typedef {Exclude<ReturnType<One>, Unread>} Read */
+/** @template {Reader<unknown>} One @typedef {Exclude<ReturnType<One>, typeof unread>} Read */
 /**
  * The parts of a command as read; one that may be undefined may be left out.
  * @template {Readonly<Record<string, Reader<unknown>>>} Readers
@@ -104,16 +84,15 @@ const compactAt = (told) => (told === undefined || told === null ? told : (compa
  * @template Reply
  * @param {Readers} readers — of its parts, by their names
  * @param {(json: unknown) => Reply} reply — reads what the viewer replies
- * @param {string} [refusal] - said when a part cannot be read
  */
-const command = (readers, reply, refusal) => ({
+const command = (readers, reply) => ({
   /** @param {unknown} told @returns {{ parts: PartsRead<Readers> } | { refusal: string }} */
   read(told) {
     /** @type {Record<string, unknown>} */
     const parts = {};
     for (const [name, read] of Object.entries(readers)) {
       const part = read(isRecord(told) ? told[name] : undefined);
-      if (part instanceof Unread) return { refusal: part.words ?? refusal ?? `Bad ${name}` };
+      if (part === unread) return { refusal: `Bad ${name}` };
       parts[name] = part;
     }
     // each part is what its own reader gave: that is lost to the type checker in a loop over their names
@@ -124,51 +103,51 @@ const command = (readers, reply, refusal) => ({
 
 const commands = {
   // label: the whole name, its icon — an emoji — and its session's id ahead where it has them
-  renameTab: command({ tab: herdrId, label: text }, done, 'Bad tab name'),
-  closeTab: command({ tab: herdrId }, done, 'Bad tab'),
+  renameTab: command({ tab: herdrId, label: text }, done),
+  closeTab: command({ tab: herdrId }, done),
   // herdr itself goes to the tab, its workspace with it
-  focusTab: command({ tab: herdrId }, done, 'Bad tab'),
+  focusTab: command({ tab: herdrId }, done),
   // among the tabs of its workspace
-  moveTab: command({ tab: herdrId, place }, done, 'Bad tab place'),
-  moveTabToWorkspace: command({ tab: herdrId, workspace: workspaceId }, tabMoved, 'Bad tab or workspace'),
-  setTabLamps: command({ tab: herdrId, lamps: oneOf(/** @type {const} */ (['on', 'off'])) }, done, 'Bad tab lamps'),
+  moveTab: command({ tab: herdrId, place }, done),
+  moveTabToWorkspace: command({ tab: herdrId, workspace: workspaceId }, tabMoved),
+  setTabLamps: command({ tab: herdrId, lamps: oneOf(/** @type {const} */ (['on', 'off'])) }, done),
   // beside a tab, in its folder unless another is told; with no label herdr numbers it
-  createTab: command({ tab: herdrId, start: oneOf(tabStarts), label: orElse(text, undefined), folder: orElse(text, undefined) }, newTab, 'Bad new tab'),
+  createTab: command({ tab: herdrId, start: oneOf(tabStarts), label: optional(text), folder: optional(text) }, newTab),
   // its session forked into the copy
-  duplicateTab: command({ tab: herdrId }, newTab, 'Bad tab'),
+  duplicateTab: command({ tab: herdrId }, newTab),
   // one with nothing running in it goes on with its conversation
-  continueTab: command({ tab: herdrId }, done, 'Bad tab'),
+  continueTab: command({ tab: herdrId }, done),
 
   // create: its folder too, when it is not there
-  createWorkspace: command({ label: text, folder: text, start: oneOf(tabStarts), create: orElse(flag, false) }, newWorkspace, 'Bad new workspace'),
-  renameWorkspace: command({ workspace: herdrId, label: text }, done, 'Bad workspace name'),
+  createWorkspace: command({ label: text, folder: text, start: oneOf(tabStarts), create: flag }, newWorkspace),
+  renameWorkspace: command({ workspace: herdrId, label: text }, done),
   // one that its name cannot hold; null: at random again
-  setWorkspaceIcon: command({ workspace: herdrId, icon: orNull(icon) }, done, 'Bad workspace icon'),
-  closeWorkspace: command({ workspace: herdrId }, done, 'Bad workspace'),
-  moveWorkspace: command({ workspace: herdrId, place }, done, 'Bad workspace place'),
+  setWorkspaceIcon: command({ workspace: herdrId, icon: orNull(icon) }, done),
+  closeWorkspace: command({ workspace: herdrId }, done),
+  moveWorkspace: command({ workspace: herdrId, place }, done),
   // out of the page's list, open as it is
-  hideWorkspace: command({ workspace: herdrId }, done, 'Bad workspace'),
-  showWorkspace: command({ workspace: herdrId }, done, 'Bad workspace'),
+  hideWorkspace: command({ workspace: herdrId }, done),
+  showWorkspace: command({ workspace: herdrId }, done),
   // a group that is not there is made; null: in none
-  groupWorkspace: command({ workspace: herdrId, group: orNull(groupName) }, done, 'Bad workspace group'),
-  renameGroup: command({ group: groupName, name: groupName }, done, 'Bad group name'),
+  groupWorkspace: command({ workspace: herdrId, group: orNull(groupName) }, done),
+  renameGroup: command({ group: groupName, name: groupName }, done),
   // null: after them all
-  moveGroup: command({ group: groupName, before: orNull(groupName) }, done, 'Bad group place'),
+  moveGroup: command({ group: groupName, before: orNull(groupName) }, done),
 
   // out of the page's list until its agent changes state
-  hidePane: command({ pane: herdrId }, done, 'Bad pane'),
+  hidePane: command({ pane: herdrId }, done),
   showHiddenPanes: command({}, done),
 
-  // its agent ends in its tab and starts again there; variables: the viewer's own set ahead of it, or none
+  // its agent ends in its tab and starts again there; variables: the viewer's own set ahead of it, or none; compactAt: from now
+  // on, for agy — null: where agy has it; left out: where it did
   restartSession: command(
-    { session: sessionId, variables: orElse(oneOf(/** @type {const} */ (['given', 'none'])), 'given'), launcher: orElse(oneOf(launchers), 'as-it-ran'), compactAt },
+    { session: sessionId, variables: oneOf(/** @type {const} */ (['given', 'none'])), launcher: oneOf(launchers), compactAt: optional(orNull(threshold)) },
     done,
-    'Bad session id',
   ),
   // its agent ends, the tab left at its shell
-  exitSession: command({ session: sessionId }, done, 'Bad session id'),
+  exitSession: command({ session: sessionId }, done),
   // one closed goes on where it ran
-  reopenSession: command({ session: sessionId }, newTab, 'Bad session id'),
+  reopenSession: command({ session: sessionId }, newTab),
 };
 
 /** @typedef {keyof typeof commands} CommandName */

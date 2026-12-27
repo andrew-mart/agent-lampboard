@@ -39,3 +39,20 @@ test('A prompt is typed once under its id, and again once refused', async () => 
     },
   );
 });
+
+// Its disk was full for a moment: the page tells it again under the same id, and it is made then
+test('What fails under an id is let go of, and done when it is told again', async () => {
+  const changes = createToldOnce(10);
+  /** @type {(() => Promise<{ ok: boolean }>)[]} */
+  const ways = [
+    async () => {
+      throw new Error('No space left');
+    },
+    async () => ({ ok: true }),
+  ];
+  const tell = () => changes.once('s1', 'c1', () => ways.shift()?.() ?? Promise.reject(new Error('Done twice')));
+
+  await assert.rejects(tell, /No space left/);
+
+  assert.deepEqual([await tell(), await tell()], [{ ok: true }, { ok: true }]);
+});

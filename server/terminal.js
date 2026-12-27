@@ -7,13 +7,19 @@
 // socket, or its program — is the PaneIo given.
 
 /**
- * @typedef {{ ok: true } | { ok: false, error: 'herdr-missing' | 'gone' }} TypeOutcome — gone: the pane closed, or
- *   herdr does not answer
+ * @typedef {{ ok: true } | { ok: false, error: 'herdr-missing' | 'gone' }} Typed — gone: the pane closed, or herdr does not
+ *   answer
+ * @typedef {Typed | { ok: false, error: 'overtaken' }} TypeOutcome — overtaken: later keys of the same terminal came before
+ * @typedef {{ typist: string, turn: number }} KeysTurn — where keys stand among those typed in one terminal of a page;
+ *   typist: that terminal, by a name of its own; turn: counted from 1
  * @typedef {{ ok: true, text: string } | { ok: false, missing: boolean }} ScreenRead — missing: herdr is not installed
- * @typedef {{ read: (pane: string) => Promise<ScreenRead>, type: (pane: string, text: string) => Promise<TypeOutcome> }} PaneIo
+ * @typedef {{ read: (pane: string) => Promise<ScreenRead>, type: (pane: string, text: string) => Promise<Typed> }} PaneIo
  */
 
 /** @typedef {ReturnType<typeof createTerminals>} Terminals */
+
+/** How many of the terminals typed in last are known by the turn of their keys. */
+const knownTypists = 200;
 
 /**
  * @param {{ io: PaneIo, quickMs: number, slowMs: number, quickForMs: number }} deps — the screen is read every quickMs
@@ -24,11 +30,30 @@ export function createTerminals({ io, quickMs, slowMs, quickForMs }) {
   /** @type {Map<string, number>} */
   const lively = new Map();
   /** The keys waiting for a send to the pane to finish, and that send's outcome. */
-  /** @type {Map<string, { waiting: string, flight: Promise<TypeOutcome> }>} */
+  /** @type {Map<string, { waiting: string, flight: Promise<Typed> }>} */
   const outboxes = new Map();
   /** The streams of each pane waiting for their next read: keys typed into the pane wake them. */
   /** @type {Map<string, Set<() => void>>} */
   const sleepers = new Map();
+  /** The turn of the last keys of each typist, the one that typed last at the end. @type {Map<string, number>} */
+  const turns = new Map();
+
+  /**
+   * Keys take their turn, unless later ones of the same typist have come before. A page gives a request up when no answer
+   * comes, and the request may come all the same, held up on the way, after what was typed since.
+   * @param {KeysTurn} keys
+   * @returns {boolean} — whether they are in time
+   */
+  const takeTurn = ({ typist, turn }) => {
+    if (turn <= (turns.get(typist) ?? 0)) return false;
+    turns.delete(typist);
+    turns.set(typist, turn);
+    for (const old of turns.keys()) {
+      if (turns.size <= knownTypists) break;
+      turns.delete(old);
+    }
+    return true;
+  };
 
   /**
    * Waits ms — less if the signal is aborted, or keys are typed into the pane meanwhile.
@@ -57,10 +82,10 @@ export function createTerminals({ io, quickMs, slowMs, quickForMs }) {
    * wakes the pane's streams: the screen with the keys in it is read at once.
    * @param {string} pane
    * @param {{ waiting: string }} outbox
-   * @returns {Promise<TypeOutcome>}
+   * @returns {Promise<Typed>}
    */
   const flush = async (pane, outbox) => {
-    /** @type {TypeOutcome} */
+    /** @type {Typed} */
     let outcome = { ok: true };
     while (outbox.waiting !== '' && outcome.ok) {
       const text = outbox.waiting;
@@ -101,9 +126,11 @@ export function createTerminals({ io, quickMs, slowMs, quickForMs }) {
     /**
      * @param {string} pane
      * @param {string} data — what the page's terminal produced
+     * @param {KeysTurn} [order] - as the page tells it; one loaded before it told that does not
      * @returns {Promise<TypeOutcome>} — of the send that took these keys
      */
-    type(pane, data) {
+    async type(pane, data, order) {
+      if (order !== undefined && !takeTurn(order)) return { ok: false, error: 'overtaken' };
       lively.set(pane, Date.now());
       // a NUL cannot go in a program's arguments, and no terminal program needs it from the page
       const keys = data.replaceAll('\0', '');
@@ -113,7 +140,7 @@ export function createTerminals({ io, quickMs, slowMs, quickForMs }) {
         return pending.flight;
       }
       // In the map before the send starts: the keys typed while it is on its way join this outbox.
-      const outbox = { waiting: keys, flight: Promise.resolve(/** @type {TypeOutcome} */ ({ ok: true })) };
+      const outbox = { waiting: keys, flight: Promise.resolve(/** @type {Typed} */ ({ ok: true })) };
       outboxes.set(pane, outbox);
       outbox.flight = flush(pane, outbox);
       return outbox.flight;

@@ -2,11 +2,10 @@
 // Names typed for herdr's tabs, workspaces and groups, and icons picked for its workspaces: from the sidebar and from the tab
 // bar alike. What a tab's name is made of is told in model/tab-name.js.
 import { parseIcon } from '../model/icon-choice.js';
-import { iconsAtHand } from '../model/recent-icons.js';
-import { labelWithIcon, splitTabIcon, workspaceIcons } from '../model/tab-icon.js';
+import { labelWithIcon, splitTabIcon } from '../model/tab-icon.js';
 import { workspaceHue } from '../model/workspace-color.js';
 import { h } from './dom.js';
-import { openIconPalette } from './icon-picker.js';
+import { forWorkspace, openIconPalette } from './icon-picker.js';
 
 /**
  * What a name is asked with (askName).
@@ -32,12 +31,10 @@ export function askName(box, { within, send, refused }, overlays) {
     const sent = send();
     if (sent === undefined) return close();
     box.disabled = true;
-    overlays.open(within, { closesOn: 'escape' });
-    void sent.then(({ ok }) => {
+    void overlays.keepOpen(within, sent).then(({ ok }) => {
       if (ok) return close();
       // left meanwhile, there is no one to tell
       if (!box.isConnected) return;
-      overlays.open(within, { closesOn: 'click' });
       box.classList.add('failed');
       box.title = refused;
       box.disabled = false;
@@ -110,12 +107,5 @@ export function pickWorkspaceIcon(from, workspace, { carryOut, icons, onDone, on
     await nameWorkspace(carryOut, workspace, splitTabIcon(workspace.label).name, { icon });
     onDone();
   };
-  openIconPalette({
-    from,
-    hue: String(workspaceHue(workspace.label)),
-    icons: iconsAtHand(icons.recent(), workspaceIcons),
-    lucide: { tags: icons.lucideTags },
-    onChoose: (icon) => void mark(icon),
-    onAway,
-  }, overlays);
+  openIconPalette(forWorkspace(icons), { from, hue: String(workspaceHue(workspace.label)), onChoose: (icon) => void mark(icon), onAway }, overlays);
 }

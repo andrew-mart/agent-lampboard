@@ -143,6 +143,19 @@ export function createReader({ window: windowNow, device, settled, passes }) {
       } else throw new Error('The cursor is in no field');
       await settled();
     },
+    /**
+     * Pictures picked for the prompt's box, as the browser's own dialog for files gives them to the page.
+     * @param {readonly string[]} names @param {{ readFor?: number }} [how] - readFor: the browser takes so long to read each, ms
+     */
+    async attach(names, { readFor = 0 } = {}) {
+      const { document, File, Event } = windowNow();
+      const input = document.querySelector('.composer input[type="file"]');
+      if (input === null) throw new Error('The page shows no prompt box');
+      const files = names.map((name) => Object.assign(new File([name], name, { type: 'image/png' }), { readFor }));
+      Object.defineProperty(input, 'files', { configurable: true, value: files });
+      input.dispatchEvent(new Event('change'));
+      await settled();
+    },
     /** The feed scrolled until a message is at its top. @param {string} message */
     async scrollTo(message) {
       const [feed] = shown('.scroller');
@@ -243,7 +256,7 @@ function keyOf(name) {
   const held = name.replaceAll('Ctrl', 'Control').split('+');
   const last = held.pop() ?? '';
   const how = { held, ctrlKey: held.includes('Control'), altKey: held.includes('Alt'), shiftKey: held.includes('Shift') };
-  if (last.length === 1) return { ...how, key: last.toLowerCase(), code: `Key${last}`, keyCode: last.charCodeAt(0) };
+  if (last.length === 1) return { ...how, key: last.toLowerCase(), code: `Key${last}`, keyCode: last.toUpperCase().charCodeAt(0) };
   return { ...how, key: last, code: last, keyCode: keyCodes[last] ?? 0 };
 }
 

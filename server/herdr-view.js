@@ -66,7 +66,7 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  * @typedef {object} TabAgentDeps
  * @property {import('./composer.js').RunHerdr} herdr
  * @property {import('./viewer-state.js').ViewerState} state
- * @property {Pick<import('./sessions.js').SessionIndex, 'find' | 'claudeModelOf'>} sessions
+ * @property {Pick<import('./sessions.js').SessionIndex, 'find' | 'claudeModelOf' | 'codexPrompts'>} sessions
  * @property {Restarting} restart
  * @property {(pane: string) => void} trustFolder — the question whether to trust the folder answered yes, if it is asked
  */
@@ -101,12 +101,13 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  * @property {number} refreshMs — herdr is asked at most this often
  * @property {KnownSessions} sessions — tells the sessions that the viewer lists
  * @property {Restarting} restart — tells how a session is restarted where it runs
+ * @property {import('./turns.js').TurnsByPlace} turns — are shared with what the page types into the sessions (composer.js)
  */
 
 /** @typedef {ReturnType<typeof createHerdrView>} HerdrView */
 
 /** @param {HerdrViewParts} parts */
-export function createHerdrView({ herdr, agents: entries, state, refreshMs, sessions, restart }) {
+export function createHerdrView({ herdr, agents: entries, state, refreshMs, sessions, restart, turns }) {
   /** @type {{ count: number, reply: SessionWorkspaces } | undefined} */
   let lastWorkspaces;
   /** The last look at herdr; its view: none without herdr. @type {{ at: number, view: Promise<HerdrShown | undefined> } | undefined} */
@@ -163,27 +164,17 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
     };
   };
 
-  /**
-   * After a tab is renamed or closed the next look at herdr is a fresh one: the page shows the change at once.
-   * @param {import('./composer.js').HerdrReply} reply
-   * @returns {import('../public/model/herdr-commands.js').Done}
-   */
-  const changed = (reply) => {
-    if (!succeeded(reply)) return { ok: false, error: 'failed' };
-    latest = undefined;
-    return { ok: true };
-  };
+  /** @param {import('./composer.js').HerdrReply} reply @returns {import('../public/model/herdr-commands.js').Done} */
+  const changed = (reply) => (succeeded(reply) ? { ok: true } : { ok: false, error: 'failed' });
 
   /**
-   * A tab or a workspace opened, for the page to see at its next look.
-   * @param {readonly string[]} args — herdr's command
+   * @param {readonly string[]} args — herdr's command that opens a tab or a workspace
    * @returns {Promise<{ pane: string, tab: string | undefined } | undefined>} — none: herdr did not open it
    */
   const opened = async (...args) => {
     const reply = await herdr(args);
     const pane = succeeded(reply) ? rootPaneOf(reply.json) : undefined;
     if (!succeeded(reply) || pane === undefined) return undefined;
-    latest = undefined;
     return { pane, tab: tabOf(reply.json) };
   };
 
@@ -283,26 +274,37 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
   };
 
   /**
+   * Ends a session's agent, or more, in its turn with what the page types into the session: the rest of a prompt would go to the
+   * shell. It does not wait for long: a side question may be answered for minutes, and an agent that hangs is to be ended.
+   * @param {string} session
+   * @param {(place: import('./session-panes.js').SessionPlace) => Promise<boolean>} work
+   * @returns {Promise<boolean>} — false for a session whose agent runs in no pane, too
+   */
+  const inItsTurn = (session, work) => {
+    const inItsPane = async () => {
+      const place = await ownPlace(session);
+      return place !== undefined && turns.take(place.pane, () => work(place), patienceMs);
+    };
+    return turns.take(session, inItsPane, patienceMs);
+  };
+
+  /**
    * A session ended where it runs and started again there; not ended when there is nothing to start it with.
-   * @param {string} sessionId
+   * @param {import('./session-panes.js').SessionPlace} place
    * @param {'given' | 'none'} variables
    * @param {import('../public/model/herdr-commands.js').RestartLauncher} launcher
    * @returns {Promise<boolean>}
    */
-  const restartInItsTab = async (sessionId, variables, launcher) => {
-    const place = await ownPlace(sessionId);
-    if (place === undefined) return false;
+  const restartInItsTab = async (place, variables, launcher) => {
     const agent = agentNamed(place.agent);
     if (agent === undefined || (launcher !== 'as-it-ran' && !agent.launchers.includes(launcher))) return false;
     const start = await agent.startOf({
-      goOn: { session: sessionId, as: 'resume' },
+      goOn: { session: place.session, as: 'resume' },
       launcher,
       variables: variables === 'given' ? restart.env : [],
     });
     if (start === undefined) return false;
-    const started = (await agent.end(place.pane, sessionId)) && (await startIn(place.pane, start));
-    latest = undefined;
-    return started;
+    return (await agent.end(place.pane, place.session)) && (await startIn(place.pane, start));
   };
 
   /**
@@ -400,15 +402,13 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       const place = view.snapshot.tabs.filter((known) => known.workspaceId === tab.workspaceId).findIndex((known) => known.id === tabId);
       const named = tab.label !== String(place + 1);
       const moved = await herdr(['pane', 'move', first.paneId, '--new-tab', '--workspace', workspaceId, ...(named ? ['--label', tab.label] : []), '--no-focus']);
-      latest = undefined;
       const told = succeeded(moved) ? moved.json : undefined;
       const created = createdTabOf(told);
       if (created === undefined) return { ok: false, error: 'failed' };
-      // its lamps stay off under the id herdr gives it there; a look at herdr meanwhile had them on
+      // its lamps stay off under the id herdr gives it there
       if (view.unlitTabs.has(tabId)) {
         // the log tells when they cannot be kept off, and the tab's other panes are still to be moved
         await state.unlitTabs.add(created).catch(() => undefined);
-        latest = undefined;
       }
       const panes = [...paneMovedOf(first.paneId, told)];
       for (const pane of rest) {
@@ -423,7 +423,6 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       const view = await currentView();
       if (view?.snapshot.tabs.some((known) => known.id === tab) !== true) return { ok: false, error: 'failed' };
       await (lamps === 'off' ? state.unlitTabs.add(tab) : state.unlitTabs.delete(tab));
-      latest = undefined;
       return { ok: true };
     },
     /**
@@ -500,7 +499,6 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       const started = await startOnce(session, `gone on with in ${tabId}`, async () => {
         if (await isOpen(session)) return false;
         for (const one of panes) if ((await paneShell(herdr, one.paneId).isAtPrompt()) !== true) return false;
-        latest = undefined;
         const start = await goingOn(agentNamed(whose), { session, as: 'resume' });
         return start !== undefined && startIn(pane.paneId, start);
       });
@@ -541,7 +539,6 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       if (folder === undefined) return { ok: false, error: 'failed' };
       await state.workspaceIcons.setIcon(folder, icon ?? undefined);
       if (icon !== null) await state.recentIcons.use(icon);
-      latest = undefined;
       return { ok: true };
     },
     /** Closes a workspace with its tabs: what runs in them stops — Claude Code sessions can be resumed, their transcripts stay. */
@@ -556,14 +553,12 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
     async hideWorkspace({ workspace }) {
       if (!(await isWorkspaceThere(workspace))) return { ok: false, error: 'failed' };
       await state.hiddenWorkspaces.add(workspace);
-      latest = undefined;
       return { ok: true };
     },
     /** Shows a hidden workspace in the page's list again. */
     async showWorkspace({ workspace }) {
       if (!(await isWorkspaceThere(workspace))) return { ok: false, error: 'failed' };
       await state.hiddenWorkspaces.delete(workspace);
-      latest = undefined;
       return { ok: true };
     },
     /** Puts a workspace in a group of the page's list, made if it is not there, or in none. */
@@ -572,7 +567,6 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       if (name === '') return { ok: false, error: 'empty' };
       if (!(await isWorkspaceThere(workspace))) return { ok: false, error: 'failed' };
       await state.workspaceGroups.put(workspace, name);
-      latest = undefined;
       return { ok: true };
     },
     /** Renames a group of the page's list; given the name of another one, it joins that one. */
@@ -580,13 +574,11 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       const renamed = onOneLine(name);
       if (renamed === '') return { ok: false, error: 'empty' };
       await state.workspaceGroups.rename(group, renamed);
-      latest = undefined;
       return { ok: true };
     },
     /** Moves a group of the page's list among the others. */
     async moveGroup({ group, before }) {
       await state.workspaceGroups.move(group, before ?? undefined);
-      latest = undefined;
       return { ok: true };
     },
 
@@ -596,13 +588,11 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       const pane = view?.snapshot.panes.find((one) => one.paneId === paneId);
       if (pane === undefined) return { ok: false, error: 'failed' };
       await state.hiddenPanes.set(pane.paneId, pane.activity ?? null);
-      latest = undefined;
       return { ok: true };
     },
     /** Shows every pane hidden again, before its agent changes state. */
     async showHiddenPanes() {
       await state.hiddenPanes.clear();
-      latest = undefined;
       return { ok: true };
     },
 
@@ -616,7 +606,7 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
      */
     async restartSession({ session, variables, launcher, compactAt }) {
       if (compactAt !== undefined) await state.agyCompact.set(session, compactAt ?? undefined);
-      const started = await startOnce(session, `restarted, ${variables} ${launcher}`, () => restartInItsTab(session, variables, launcher));
+      const started = await startOnce(session, `restarted, ${variables} ${launcher}`, () => inItsTurn(session, (place) => restartInItsTab(place, variables, launcher)));
       return started ? { ok: true } : { ok: false, error: 'failed' };
     },
     /**
@@ -625,11 +615,10 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
      * not touched.
      */
     async exitSession({ session }) {
-      const place = await ownPlace(session);
-      if (place === undefined) return { ok: false, error: 'failed' };
-      const program = agentNamed(place.agent)?.program;
-      const ended = await paneShell(herdr, place.pane).clear((pid) => restart.endProcess(pid, program));
-      latest = undefined;
+      const ended = await inItsTurn(session, (place) => {
+        const program = agentNamed(place.agent)?.program;
+        return paneShell(herdr, place.pane).clear((pid) => restart.endProcess(pid, program));
+      });
       return ended ? { ok: true } : { ok: false, error: 'failed' };
     },
     /**
@@ -665,10 +654,16 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       return lastWorkspaces.reply;
     },
     /**
-     * Carries out a command of the page's.
+     * Carries out a command of the page's. Whatever came of it, the next look at herdr is a fresh one: the page looks at once.
      * @type {import('../public/model/herdr-commands.js').CarryOut}
      */
-    carryOut: (name, parts) => commands[name](parts),
+    async carryOut(name, parts) {
+      try {
+        return await commands[name](parts);
+      } finally {
+        latest = undefined;
+      }
+    },
     /**
      * Where the sessions ran in herdr, the ones closed since included. An open session's place leaves out when it was
      * last seen — it is seen now: the reply stays the same while nothing changes, and the page's poll of it comes back
@@ -962,6 +957,9 @@ function tabOf(json) {
 function folderName(folder) {
   return folder.split(/[\\/]/).filter((part) => part !== '').at(-1);
 }
+
+/** How long a session that is quit or restarted waits for what the page types into it, and for its pane. */
+const patienceMs = 5000;
 
 /** The looks for a session just started to show in its pane: some seconds go by till then on a slow computer. */
 const shownLooks = 40;

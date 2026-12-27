@@ -2,12 +2,11 @@
 // The form of a new tab beside the open one: its name, with an icon of its own, the folder it opens in, and what it starts
 // with.
 import { systemFolder } from '../model/folders.js';
-import { iconsAtHand } from '../model/recent-icons.js';
-import { labelWithIcon, tabIcons } from '../model/tab-icon.js';
+import { labelWithIcon } from '../model/tab-icon.js';
 import { h } from './dom.js';
 import { folderExample, offerFolders } from './folder-offers.js';
 import { drawnButton, iconButton } from './icon-button.js';
-import { createIconPicker } from './icon-picker.js';
+import { createIconPicker, forTab } from './icon-picker.js';
 import { icon } from './icons.js';
 import { underButton } from './placing.js';
 import { startButtons } from './start-buttons.js';
@@ -27,7 +26,7 @@ import { startButtons } from './start-buttons.js';
  */
 export function createNewTabForm({ within, beside, installed, carryOut, folders, icons, open }, overlays) {
   const name = h('input', { className: 'herdr-tab-name herdr-tab-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'New tab name', 'aria-label': 'Name of the new tab' } });
-  const picker = createIconPicker(undefined, name, { icons: iconsAtHand(icons.recent(), tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
+  const picker = createIconPicker(undefined, name, forTab(icons), overlays);
   const folder = createFolderChoice({ beside: beside.folder, folders, onDropped: () => name.focus(), onEnter: () => void add('claude') }, overlays);
   const cancel = iconButton('herdr-tab-new-cancel', 'cross', 'Cancel (Esc)');
   const message = h('span', { className: 'herdr-tab-new-failed', attrs: { hidden: '' } });
@@ -40,11 +39,10 @@ export function createNewTabForm({ within, beside, installed, carryOut, folders,
     message,
   ]);
   let isSending = false;
-  /** @param {boolean} now — while herdr opens the tab a click elsewhere leaves the form open: it may tell why not */
+  /** @param {boolean} now */
   const markSending = (now) => {
     isSending = now;
     for (const button of element.querySelectorAll('button')) button.disabled = now;
-    overlays.open(within, { closesOn: now ? 'escape' : 'click' });
   };
   /** @param {import('../model/herdr-commands.js').TabStart} start */
   const add = async (start) => {
@@ -55,7 +53,7 @@ export function createNewTabForm({ within, beside, installed, carryOut, folders,
     const label = labelWithIcon(picker.icon(), name.value.replace(/\s+/g, ' '));
     const typed = folder.typed();
     const written = typed === undefined ? undefined : systemFolder(typed, folders.separator());
-    const outcome = await carryOut('createTab', { tab: beside.id, start, label: label === '' ? undefined : label, folder: written });
+    const outcome = await overlays.keepOpen(within, carryOut('createTab', { tab: beside.id, start, label: label === '' ? undefined : label, folder: written }));
     if (outcome.ok) {
       if (written !== undefined) folders.remember(written);
       overlays.close(within);

@@ -8,12 +8,11 @@ Object.assign(globalThis, { window, document: window.document, HTMLElement: wind
   fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })),
 });
 const { createVoiceDock } = await import('../public/view/voice.js');
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const settled = () => new Promise((done) => setTimeout(done, 20));
 
-/** @param {import('node:test').TestContext} t @param {() => void} [onChange] */
+/** @param {import('node:test').TestContext} t @param {(calls: import('../public/model/lamps.js').Calls) => void} [onChange] */
 function browser(t, onChange) {
   /** @type {Map<string, {enabled: boolean, stopped: boolean}>} */
   const tracks = new Map();
@@ -64,16 +63,15 @@ function browser(t, onChange) {
   }
   Object.assign(window, { WebSocket: Signal, RTCPeerConnection: Peer });
   const voices = createVoiceDock(undefined, onChange);
-  const asides = createAsideStore();
   window.document.body.append(voices.element);
-  /** @type {ReturnType<typeof createComposer> | undefined} */
+  /** @type {ReturnType<typeof openComposer> | undefined} */
   let view;
   /** @param {string} id */
   const visit = async (id) => {
     view?.element.remove();
     view?.voiceOptions?.remove();
     view?.dispose();
-    view = createComposer(id, { voices, agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides, onSent: () => undefined, onDialog: () => undefined });
+    view = openComposer(id, { voices, agent: 'codex' });
     // the options are the session header's: in its menu
     window.document.body.append(view.element, ...(view.voiceOptions === undefined ? [] : [view.voiceOptions]));
     await settled();
@@ -473,16 +471,10 @@ test('Closing the originating terminal releases a background voice call while an
 });
 
 test('Voice lamps update immediately on connecting, switching the microphone, muting and ending each call', async (t) => {
-  /** @type {import('../public/model/herdr.js').HerdrLayout} */
-  const layout = { herdr: true, workspaces: [{ id: 'w1', number: 1, label: 'Web', status: 'idle', activeTab: 'first',
-    tabs: ['first', 'second'].map((id, index) => ({ id, number: index + 1, label: id, status: 'idle', panes: [
-      { id, agent: 'codex', session: id, title: id, status: 'idle', size: undefined, activity: undefined },
-    ] })),
-  }] };
   /** @type {(string | undefined)[]} */
   let seen = [];
-  const { voices, visit, press } = browser(t, () => {
-    seen = voices.withLamps(layout).workspaces.flatMap((workspace) => workspace.tabs.flatMap((tab) => tab.panes.map((pane) => pane.voice)));
+  const { voices, visit, press } = browser(t, (calls) => {
+    seen = ['first', 'second'].map((session) => calls.get(session));
   });
   await visit('first');
   await press('Start voice mode');

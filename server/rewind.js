@@ -4,12 +4,14 @@
 // nothing is restored.
 import { settleOn, squash, stepMs } from './agent-terminal.js';
 import { countedEntries, latestPrompt, promptText } from './branch.js';
-import { inputBox } from './claude-screen.js';
+import { inputBox, rowsInView } from './claude-screen.js';
+import { byArrows, byDigits, cancelling, goingBack, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { boxHolds, enterCommand } from './prompt-box.js';
 
 /**
  * @typedef {'both' | 'conversation' | 'code' | 'summarize-from' | 'summarize-up-to'} RewindAction
  * @typedef {import('./agent-terminal.js').Terminal} Terminal
+ * @typedef {import('./dialog-steps.js').TerminalDialog} TerminalDialog
  * @typedef {'screen-unreadable' | 'box-not-cleared' | 'menu-not-shown' | 'message-not-found' | 'no-code-changes' | 'option-not-found' | 'not-finished'} RewindRefusal
  * @typedef {{ ok: true, restoredPrompt: boolean } | { ok: false, error: RewindRefusal }} RewindOutcome
  *
@@ -169,6 +171,8 @@ const listKeys = /Enter to continue · Esc to cancel/i;
 const confirmKeys = /^enter to confirm · esc to go back$/;
 /** An action of the confirmation: its digit — the cursor ❯ on the one chosen, ↓ on the last shown of more. */
 const actionLine = /^\s*([❯↓])?\s*(\d)\.\s+(.*\S)\s*$/;
+/** What stands behind a summary under the cursor, where one's own words can be typed. */
+const contextHint = /: add context \(optional\)$/;
 
 /**
  * Claude Code's /rewind — typed in the page's box, it opens in the terminal — as the page shows it and answers it: the
@@ -176,7 +180,7 @@ const actionLine = /^\s*([❯↓])?\s*(\d)\.\s+(.*\S)\s*$/;
  * opening one; or the confirmation of one, its actions picked by digit, Esc back to the messages. None for any other
  * screen, nor for the narrow list of earlier Claude Code, its messages not set apart by blank lines.
  * @param {string} screen
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 export function rewindDialog(screen) {
   const lines = screen.split('\n');
@@ -189,36 +193,42 @@ export function rewindDialog(screen) {
 /**
  * /rewind with nothing to rewind to — a conversation summarized up to its last message — says so, to be left with Esc.
  * @param {readonly string[]} panel — the menu's lines under its title
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 function nothingDialog(panel) {
   const said = panel.find((line) => /^\s*Nothing to rewind to/.test(line));
-  return said === undefined || !panel.some((line) => /^\s*esc to cancel\s*$/i.test(line)) ? undefined : { lines: ['Rewind', said.trim()], options: [], tabs: false, previews: false, goesBack: true };
+  const isLeftWithEsc = panel.some((line) => /^\s*esc to cancel\s*$/i.test(line));
+  return said === undefined || !isLeftWithEsc ? undefined : { lines: ['Rewind', said.trim()], options: [], ways: [goingBack] };
 }
 
 /**
  * The list of messages: the lines over them, then each message a block of its own — its words, the cursor on the one
  * chosen, and under them what rewinding it does to the code.
  * @param {readonly string[]} panel — the menu's lines under its title
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 function messagesDialog(panel) {
   const head = panel.findIndex((line) => line.includes(listMarker));
   const keys = panel.findLastIndex((line) => listKeys.test(line));
   if (head === -1 || keys < head) return undefined;
-  const [said = [], ...messages] = blocksOf(panel.slice(head, keys));
+  const { inView, above, below } = rowsInView(panel.slice(head, keys));
+  const [said = [], ...messages] = blocksOf(inView);
   const options = messages.map(([first = '', ...under]) => {
     const words = first.trim();
-    return { key: '', label: words.replace(/^❯\s+/, ''), detail: under.length === 0 ? undefined : under.map((line) => line.trim()).join(' '), checked: undefined, current: words.startsWith('❯') };
+    const detail = under.length === 0 ? undefined : under.map((line) => line.trim()).join(' ');
+    return { label: words.replace(/^❯\s+/, ''), detail, current: words.startsWith('❯') };
   });
-  return options.length === 0 ? undefined : { lines: ['Rewind', said.map((line) => line.trim()).join(' ')], options, tabs: false, previews: true };
+  if (options.length === 0) return undefined;
+  const rows = wholeList(options, { above, below });
+  return { lines: ['Rewind', said.map((line) => line.trim()).join(' ')], options: byArrows(options), rows, ways: [...toRowsOutOfView(rows), cancelling] };
 }
 
 /**
  * The confirmation of a message: what it says — the message and how long ago it was sent, each in its frame │, what
- * rewinding does — the actions, numbered, and what it warns of under them.
+ * rewinding does — the actions, numbered, and what it warns of under them. A digit picks its action, but with the cursor on a
+ * summary, which takes words of one's own: it would be one of them.
  * @param {readonly string[]} panel — the menu's lines under its title
- * @returns {import('../public/model/dialog.js').Dialog | undefined}
+ * @returns {TerminalDialog | undefined}
  */
 function confirmationDialog(panel) {
   const opening = panel.findIndex((line) => line.search(confirmOpening) !== -1);
@@ -228,9 +238,18 @@ function confirmationDialog(panel) {
   while (actionLine.test(panel[last + 1] ?? '')) last++;
   const options = panel.slice(first, last + 1).flatMap((line) => {
     const action = actionLine.exec(line);
-    return action === null ? [] : [{ key: action[2] ?? '', label: action[3] ?? '', detail: undefined, checked: undefined, current: action[1] === '❯' }];
+    return action === null ? [] : [{ number: action[2], label: (action[3] ?? '').replace(contextHint, ''), current: action[1] === '❯' }];
   });
-  return { lines: ['Rewind', ...framedJoined(panel.slice(opening, first)), ...panel.slice(last + 1).map((line) => line.trim()).filter((line) => line !== '' && !confirmKeys.test(line))], options, tabs: false, previews: false, goesBack: true };
+  const isOnSummary = options.some(({ label, current }) => current && label.startsWith('Summarize'));
+  const warned = panel.slice(last + 1).map((line) => line.trim()).filter((line) => line !== '' && !confirmKeys.test(line));
+  const over = panel.slice(opening, first);
+  return {
+    lines: ['Rewind', ...framedJoined(over), ...warned],
+    // what the action under the cursor does is told under the message
+    question: over.slice(0, over.findLastIndex((line) => line.trim().startsWith('│')) + 1).join('\n'),
+    options: isOnSummary ? byArrows(options) : byDigits(options),
+    ways: [goingBack],
+  };
 }
 
 /**
@@ -316,15 +335,14 @@ export async function driveRewind(terminal, { stepsUp, prompt, sentAt, now, acti
 }
 
 /**
- * The action these keys pick, answering the rewind's confirmation on this screen — from the page's card — if it puts
- * the message back into Claude Code's box: its conversation restored, or summarized from it; none for any other.
+ * The action with this number in the rewind's confirmation on this screen — picked on the page's card — if it puts the message
+ * back into Claude Code's box: its conversation restored, or summarized from it; none for any other.
  * @param {string} screen
- * @param {readonly import('../public/model/dialog.js').DialogStep[]} steps
+ * @param {string | undefined} number
  * @returns {RewindAction | undefined}
  */
-export function messagePutBackBy(screen, steps) {
-  const [step, ...more] = steps;
-  return step === undefined || more.length > 0 || !('key' in step) ? undefined : [...restoresPrompt].find((action) => optionKey(screen, action) === step.key);
+export function messagePutBackBy(screen, number) {
+  return number === undefined ? undefined : [...restoresPrompt].find((action) => optionKey(screen, action) === number);
 }
 
 /**
@@ -339,14 +357,22 @@ export async function isPutBack(terminal, prompt, action) {
   return (await settleOn(terminal, (screen) => boxHolds(terminal.box, screen, prompt), looks)) !== undefined;
 }
 
+/** What Claude Code says over its box, for a second at most, once another Esc empties it. */
+const clearedByNext = /\besc again to clear\b/i;
+
 /**
- * Empties Claude Code's box by Esc, twice. The text stays in the terminal's history (Up).
+ * Empties Claude Code's box by Esc, twice. The text stays in the terminal's history (Up). A text that ends in a file, or in what
+ * a command begins with, may have a list of them open, which takes the first one: another goes then, as Claude Code asks for it.
  * @param {Terminal} terminal
  * @returns {Promise<boolean>} Whether it is empty.
  */
 export async function clearBox(terminal) {
+  /** @param {string} screen */
+  const isEmpty = (screen) => inputBox(screen) === '';
   await terminal.keys('esc', 'esc');
-  return (await settleOn(terminal, (next) => inputBox(next) === '')) !== undefined;
+  const after = await settleOn(terminal, (screen) => isEmpty(screen) || clearedByNext.test(screen));
+  if (after === undefined || isEmpty(after)) return after !== undefined;
+  return (await terminal.keys('esc')) && (await settleOn(terminal, isEmpty)) !== undefined;
 }
 
 /**

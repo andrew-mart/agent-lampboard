@@ -3,33 +3,13 @@
 // transcript's entries chained one on another — where each is in its file and its uuid — to tell a copy's place in the
 // transcript; and the count of entries the page should hold with the last few of them hashed, to tell that it holds
 // them. What does not match is read anew from the session's start.
+import { hash53 } from './hash.js';
 
 /** How many of a feed's latest entries its check covers. */
 export const checkedEntries = 16;
 
 /** The chain before the first entry. */
 export const chainStart = '0';
-
-/**
- * A 53-bit hash of the text, from a seed (cyrb53, public domain).
- * @param {string} text
- * @param {number} seed
- * @returns {number}
- */
-function hash53(text, seed) {
-  let h1 = 0xdeadbeef ^ seed;
-  let h2 = 0x41c6ce57 ^ seed;
-  for (let at = 0; at < text.length; at++) {
-    const code = text.charCodeAt(at);
-    h1 = Math.imul(h1 ^ code, 2654435761);
-    h2 = Math.imul(h2 ^ code, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
-  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
-  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
-}
 
 /**
  * The chain with one more entry of the transcript on it.

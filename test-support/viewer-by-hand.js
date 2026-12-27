@@ -7,7 +7,8 @@
  * @property {Readonly<Record<string, string>>} query
  * @property {Readonly<Record<string, unknown>>} body
  * @property {string | null} changeId — the id a change is told under
- * @property {(json: unknown, status?: number) => Promise<void>} answer — returns once the page has done with it
+ * @property {(answer: unknown, status?: number) => Promise<void>} answer — by the viewer itself: JSON, the bytes of a file,
+ *   or undefined, nothing at all; returns once the page has done with it
  * @property {() => Promise<void>} fail — no answer comes: the viewer is out of reach
  */
 
@@ -43,8 +44,10 @@ export function createViewerByHand() {
         query: Object.fromEntries(searchParams),
         body: typeof body === 'string' ? JSON.parse(body) : {},
         changeId: new Headers(headers).get('X-Viewer-Change'),
-        async answer(json, status = 200) {
-          resolve(Response.json(json, { status }));
+        async answer(answer, status = 200) {
+          const how = { status, headers: { 'X-Viewer-Build': 'by hand' } };
+          if (answer === undefined) resolve(new Response(null, how));
+          else resolve(answer instanceof Blob ? new Response(answer, how) : Response.json(answer, how));
           await settled();
         },
         async fail() {

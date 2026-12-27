@@ -4,14 +4,13 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, File: window.File, Blob: window.Blob, FileReader: window.FileReader });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '7a1c3e50-5555-4666-8777-988899990000';
 const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 /** The box of the session, as a page opens it. */
-const opened = () => createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+const opened = () => openComposer(sessionId);
 
 // The clear button empties the box — a long text gone at a press, where a phone has no Ctrl+A — and its draft with it:
 // the box opened again stays empty
@@ -101,7 +100,7 @@ test('The Clear CLI input menu action targets the open session once and preserve
 test('Opening Claude models loads the native choices at once without sending or clearing the browser draft', async (t) => {
   /** @type {unknown[]} */
   const posts = [];
-  const menu = { lines: ['Select model'], sessionOnly: true, options: [{ key: '1', label: 'Opus', current: true }], previews: true, tabs: false };
+  const menu = { id: 'models', lines: ['Select model'], sessionOnly: true, options: [{ number: '1', label: 'Opus', current: true }], ways: [{ label: 'Cancel', leaves: true }] };
   Object.assign(globalThis, {
     matchMedia: () => ({ matches: false }),
     requestAnimationFrame: (/** @type {() => void} */ callback) => setTimeout(callback, 0),
@@ -121,7 +120,7 @@ test('Opening Claude models loads the native choices at once without sending or 
   assert.ok(box instanceof window.HTMLTextAreaElement);
   box.value = 'Draft';
   box.dispatchEvent(new window.Event('input', { bubbles: true }));
-  assert.equal(await composer.openClaudeModels?.(), true);
+  assert.equal(await composer.box.openModels(), true);
   assert.deepEqual(posts, [{ path: '/api/send', session: sessionId, text: '/model', phrase: false }]);
   assert.equal(composer.element.querySelector('.dialog-option-label')?.textContent, 'Opus');
   assert.equal(box.value, 'Draft');
@@ -135,7 +134,7 @@ test('Voice is offered beside the prompt only in Codex and never captures audio 
     fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })),
   });
   Object.defineProperty(window.navigator, 'mediaDevices', { value: { getUserMedia: () => { captures++; } }, configurable: true });
-  const codex = createComposer(sessionId, { agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const codex = openComposer(sessionId, { agent: 'codex' });
   const claude = opened();
   t.after(() => { codex.dispose(); claude.dispose(); });
   await settled();
@@ -154,7 +153,7 @@ test('Leaving the Codex session while the browser asks for permission stops a la
     fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })),
   });
   Object.defineProperty(window.navigator, 'mediaDevices', { value: { getUserMedia: async () => { captures++; await settled(); return local; } }, configurable: true });
-  const view = createComposer(sessionId, { agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const view = openComposer(sessionId, { agent: 'codex' });
   await settled();
   const mic = view.element.querySelector('[aria-label="Start voice mode"]');
   assert.ok(mic instanceof window.HTMLButtonElement);
@@ -200,7 +199,7 @@ test('Voice waits for Codex readiness before enabling the microphone, supports m
   }
   Object.assign(window, { RTCPeerConnection: Peer, WebSocket: Signal });
   Object.assign(globalThis, { matchMedia: () => ({ matches: false }), fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })) });
-  const view = createComposer(sessionId, { agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const view = openComposer(sessionId, { agent: 'codex' });
   t.after(() => view.dispose());
   const press = (/** @type {string} */ label) => {
     const target = view.element.querySelector(`[aria-label="${label}"]`);

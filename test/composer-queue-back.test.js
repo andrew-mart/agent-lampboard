@@ -4,8 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, sessionStorage: window.sessionStorage, HTMLElement: window.HTMLElement, File: window.File, requestAnimationFrame: (/** @type {FrameRequestCallback} */ draw) => setTimeout(draw, 0) });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -32,7 +31,7 @@ async function takeBack(answer, agent = 'agy', action = 'click') {
       return new Response(JSON.stringify({ state: 'live', status: 'busy', pane: 'w2:p1', queued: ['Use no_proxy', 'Also save JSON'] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const composer = createComposer(sessionId, { agent, focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId, { agent });
   window.document.body.append(composer.element);
   try {
     await settle();
@@ -71,7 +70,7 @@ test('Checking an unchanged queue keeps keyboard focus on Edit and a changed que
       return new Response(JSON.stringify({ state: 'live', status: 'busy', pane: 'w2:p1', queued }));
     },
   });
-  const composer = createComposer(sessionId, { agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId, { agent: 'codex' });
   window.document.body.append(composer.element);
   t.after(() => { composer.dispose(); composer.element.remove(); });
   await settle();
@@ -79,17 +78,17 @@ test('Checking an unchanged queue keeps keyboard focus on Edit and a changed que
   assert.ok(edit instanceof window.HTMLButtonElement);
   edit.focus();
   const before = replies;
-  composer.pokeLive();
+  composer.box.poke();
   await settle();
   assert.ok(replies > before);
   assert.equal(document.activeElement === edit, true, 'the focused Edit button was replaced');
 
   queued = ['Updated', 'Second'];
-  composer.pokeLive();
+  composer.box.poke();
   await settle();
   assert.equal(composer.element.querySelector('.composer-queued-text')?.textContent, 'Updated');
   queued = [];
-  composer.pokeLive();
+  composer.box.poke();
   await settle();
   assert.equal(composer.element.querySelector('.composer-queued-edit'), null);
 });

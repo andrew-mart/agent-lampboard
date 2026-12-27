@@ -1,0 +1,152 @@
+// @ts-check
+// The field a prompt is written in: as tall as its words, folded to a few lines when asked. A prompt sent from it stands
+// there until the terminal has it, though the box does not hold it any more: what is typed meanwhile is told from it.
+import { oneAfterAnother } from '../model/composer.js';
+import { h } from './dom.js';
+import { icon } from './icons.js';
+
+/** A field taller than this — about three lines — can be folded to it, px. */
+const foldedHeightPx = 80;
+
+/**
+ * @param {{ placeholder: string, isTouch: boolean, onType: (text: string) => void }} parts — isTouch: a phone, whose keyboard
+ *   would cover the feed; onType: told the words the box is to hold as the reader writes
+ */
+export function createPromptField({ placeholder, isTouch, onType }) {
+  // two lines at least: room for what is typed
+  const input = h('textarea', { className: 'composer-input', attrs: { rows: '2', 'aria-label': 'Prompt for Claude', placeholder } });
+  // a long text pasted in need not cover the conversation
+  const fold = h('button', { className: 'icon-button composer-fold', attrs: { type: 'button', hidden: '' } });
+  let isFolded = false;
+  const showFold = () => {
+    const isTall = input.scrollHeight > foldedHeightPx;
+    if (!isTall) isFolded = false;
+    fold.hidden = !isTall;
+    input.form?.classList.toggle('folded', isFolded);
+    fold.title = isFolded ? 'Unfold the box' : 'Fold the box to a few lines, to read the conversation';
+    fold.setAttribute('aria-label', fold.title);
+    fold.replaceChildren(icon(isFolded ? 'unfold' : 'fold'));
+  };
+  fold.addEventListener('click', () => {
+    isFolded = !isFolded;
+    showFold();
+  });
+  const fit = () => {
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+    showFold();
+  };
+
+  /** The words as the box holds them; none before it was shown. @type {string | undefined} */
+  let known;
+  let wasSending = false;
+  /** The prompt sent from here that stands here still. @type {Standing | undefined} */
+  let standing;
+  /** The words of the reader in the field: all but that prompt. */
+  const ownWords = () => (standing === undefined ? input.value : wordsAround(standing, input.value));
+
+  const typed = () => {
+    standing &&= afterTyping(standing, { words: input.value, caret: input.selectionStart });
+    known = ownWords();
+    fit();
+    onType(known);
+  };
+  input.addEventListener('input', typed);
+
+  /** @param {string} text @param {string} before — the words the box held till now */
+  const write = (text, before) => {
+    // the cursor stays in the words it is in: others come before them — or after them, asked for, to go on with
+    const isCursorHere = document.activeElement === input;
+    const isAfter = text.startsWith(before.trimEnd());
+    const fromEnd = isAfter ? 0 : input.value.length - input.selectionEnd;
+    input.value = text;
+    const at = Math.max(0, text.length - fromEnd);
+    if (isCursorHere) input.setSelectionRange(at, at);
+    fit();
+  };
+
+  return {
+    input,
+    fold,
+    /** Whether a prompt sent from here stands here still: its pictures do too. */
+    isStanding: () => standing !== undefined,
+    /** @param {{ text: string, sending: object | undefined }} box — sending: a prompt sent from here is on its way */
+    show({ text, sending }) {
+      const before = known;
+      const isBegun = sending !== undefined && !wasSending;
+      known = text;
+      wasSending = sending !== undefined;
+      if (before === undefined) {
+        input.value = text;
+        // an empty field has the height of its lines already: measuring it would make the browser lay out the whole page
+        if (text !== '') requestAnimationFrame(fit);
+        return;
+      }
+      if (isBegun) {
+        standing = standingIn(input.value);
+        // what is typed next is another prompt's: it comes after this one, not among its words
+        if (document.activeElement === input) input.setSelectionRange(input.value.length, input.value.length);
+      }
+      const wasStanding = standing !== undefined;
+      if (sending !== undefined && ownWords() === text) return;
+      standing = undefined;
+      if ((!wasStanding && text === before) || text === input.value) return;
+      write(text, before);
+      // the reader goes on with words that came — unless they are writing somewhere else
+      if (text !== '' && !isTouch && !isOtherField(document.activeElement, input)) input.focus();
+    },
+    /**
+     * The words changed by a button the reader pressed, the cursor put in them.
+     * @param {{ text: string, at: number }} put
+     */
+    put({ text, at }) {
+      input.value = text;
+      input.focus();
+      input.setSelectionRange(at, at);
+      typed();
+    },
+  };
+}
+
+/**
+ * A prompt that stands in the field until the terminal has it, though the box does not hold it any more.
+ * @typedef {object} Standing
+ * @property {string} text
+ * @property {number | undefined} at — where among the words of the field it begins; none: the reader has changed it, and all of
+ *   the field is theirs
+ * @property {number} fieldLength — how long the words of the field were then
+ */
+
+/** @param {string} words — of the field, as the prompt is sent @returns {Standing} */
+function standingIn(words) {
+  return { text: words.trim(), at: words.length - words.trimStart().length, fieldLength: words.length };
+}
+
+/**
+ * Something was typed or deleted in the field: before the prompt, it moves it along; among its words, it is another text.
+ * @param {Standing} standing
+ * @param {{ words: string, caret: number }} field — as it is now: the cursor stands after what was typed
+ * @returns {Standing}
+ */
+function afterTyping({ text, at, fieldLength }, { words, caret }) {
+  const grownBy = words.length - fieldLength;
+  if (at === undefined) return { text, at, fieldLength: words.length };
+  const isBefore = caret - Math.max(0, grownBy) <= at;
+  const now = isBefore ? at + grownBy : at;
+  const isWhole = now >= 0 && words.startsWith(text, now);
+  return { text, at: isWhole ? now : undefined, fieldLength: words.length };
+}
+
+/** The words before the prompt and after it, one after another. @param {Standing} standing @param {string} words — of the field */
+function wordsAround({ text, at }, words) {
+  return at === undefined ? words : oneAfterAnother(words.slice(0, at), words.slice(at + text.length).trimStart());
+}
+
+/**
+ * A field the reader may be writing in, other than the box: the session search, for one.
+ * @param {Element | null} element
+ * @param {HTMLTextAreaElement} box
+ */
+export function isOtherField(element, box) {
+  return element instanceof HTMLElement && element !== box && (element.isContentEditable || element.matches('input, textarea, select'));
+}

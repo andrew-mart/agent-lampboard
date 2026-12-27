@@ -2,16 +2,20 @@
 // Codex in herdr's tabs: which thread each pane runs (codex-live.js), whether it is at work or done though herdr has it at
 // rest, and how a thread is started, gone on with and ended there.
 import { setTimeout as delay } from 'node:timers/promises';
-import { codexPanes } from './codex-live.js';
+import { codexPanes, threadInFront } from './codex-live.js';
 import { showsWorking } from './codex-screen.js';
 import { foregroundArguments, paneTitle, succeeded, terminalOf } from './herdr.js';
 import { paneShell, shellLooks, shellStepMs } from './pane-shell.js';
 
 /**
+ * @typedef {import('./herdr.js').Pane} Pane
  * @typedef {import('./codex-live.js').LiveThread} LiveThread
  */
 
 const program = 'codex';
+
+/** How much of a terminal is read for its last prompt: all that herdr gives. */
+const mostLines = 1000;
 
 /**
  * @param {object} codex
@@ -20,7 +24,7 @@ const program = 'codex';
  * @param {import('./herdr-view.js').TabAgentDeps} deps
  * @returns {import('./herdr-view.js').TabAgent}
  */
-export function codexInTabs({ command, threads }, { herdr, state, restart }) {
+export function codexInTabs({ command, threads }, { herdr, state, sessions: { codexPrompts }, restart }) {
   /**
    * When the page started Codex in a terminal, ms: before its first message Codex's thread names no folder, and the pane runs
    * the first one made after it started (codex-live.js).
@@ -47,6 +51,28 @@ export function codexInTabs({ command, threads }, { herdr, state, restart }) {
       found.set(pane.paneId, at);
     }
     return found;
+  }
+
+  /** The panes at the last look, and what was known of the Codex in each. @type {{ panes: readonly Pane[], started: ReadonlyMap<string, number>, resumed: ReadonlyMap<string, string> }} */
+  let last = { panes: [], started: new Map(), resumed: new Map() };
+
+  /**
+   * Which thread each pane runs. Where its title names several that may be in front there, its terminal is asked.
+   * @param {readonly Pane[]} panes
+   */
+  async function threadsIn(panes) {
+    const open = await threads();
+    const known = { started: last.started, resumed: last.resumed, history: await state.history.all() };
+    const { sessions, doubtful } = codexPanes(panes, open, known);
+    if (doubtful.length === 0) return { open, sessions };
+    /** @type {Map<string, string>} */
+    const inFront = new Map();
+    await Promise.all(doubtful.map(async ({ pane, threads: possible }) => {
+      const lately = await herdr(['pane', 'read', pane.paneId, '--source', 'recent', '--lines', String(mostLines), '--format', 'text']);
+      const shown = lately.ok ? await threadInFront(lately.text, possible, codexPrompts) : undefined;
+      if (shown !== undefined) inFront.set(pane.paneId, shown);
+    }));
+    return { open, sessions: codexPanes(panes, open, { ...known, inFront }).sessions };
   }
 
   /**
@@ -76,18 +102,22 @@ export function codexInTabs({ command, threads }, { herdr, state, restart }) {
         const thread = resumedBy(foregroundArguments((await fronts.of(pane))?.info));
         if (thread !== undefined) resumed.set(pane.paneId, thread);
       }
+      last = { panes, started, resumed };
       // Codex's threads are looked at only while a pane runs Codex
-      const open = codexOnes.length > 0 ? await threads() : [];
-      const sessions = open.length > 0 ? codexPanes(panes, open, { started, resumed, history: await state.history.all() }) : new Map();
+      const { open, sessions } = codexOnes.length > 0 ? await threadsIn(panes) : { open: [], sessions: new Map() };
       const atRest = codexOnes.filter((pane) => pane.status !== 'working' && pane.status !== 'blocked').map((pane) => pane.paneId);
       return { sessions, sides: sidesIn(sessions, open), working: await workingAmong(atRest), done: doneAmong(atRest, sessions, open) };
     },
     // a closed thread may leave its lock behind, which only Windows tells from one held (codex-live.js lockHeld)
     tellsWhatIsOpen: false,
-    // its terminal's title names the thread its keys go to: after /new or /resume that is another one, the old one's lock held on
-    async stillIn(_, pane) {
+    // after /new, /fork or /resume its keys go to another thread, the old one's lock held on: its terminal's title tells, or what
+    // the terminal shows
+    async stillIn(session, pane) {
       const now = await herdr(['pane', 'get', pane.paneId]);
-      return succeeded(now) && paneTitle(now.json) === pane.title ? {} : undefined;
+      if (!succeeded(now)) return undefined;
+      const { open, sessions } = await threadsIn(last.panes.map((one) => (one.paneId === pane.paneId ? { ...one, title: paneTitle(now.json) } : one)));
+      const thread = open.find(({ id }) => id === session)?.side ?? session;
+      return sessions.get(pane.paneId) === thread ? {} : undefined;
     },
     open: async (session) => ((await threads()).some((thread) => thread.id === session) ? {} : undefined),
     async startOf({ goOn }) {

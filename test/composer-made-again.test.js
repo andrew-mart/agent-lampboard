@@ -4,10 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, sessionStorage: window.sessionStorage, HTMLElement: window.HTMLElement, File: window.File, Blob: window.Blob });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
-const { createAttachmentStore } = await import('../public/view/attachment-store.js');
-const { createSendingStore } = await import('../public/view/sending-store.js');
+const { boxesOfPage, openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -40,23 +37,23 @@ async function madeAgainWhileSending(answer) {
   const held = new Promise((resolve) => {
     release = () => resolve(undefined);
   });
+  /** @type {Record<string, unknown>} */
+  const answers = { '/api/send': answer, '/api/upload': { ok: true, name: 'shot-1.png' } };
   Object.assign(globalThis, {
     matchMedia: () => ({ matches: false }),
     requestAnimationFrame: (/** @type {() => void} */ callback) => setTimeout(callback, 0),
+    createImageBitmap: async () => ({ width: 8, height: 8, close: () => undefined }),
     fetch: async (/** @type {string} */ path) => {
       if (path === '/api/send') await held;
-      const body = path === '/api/send' ? answer : { state: 'live', status: 'idle', pane: 'w1:p1' };
-      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify(answers[path] ?? { state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
   localStorage.clear();
-  const attached = createAttachmentStore();
-  attached.set(sessionId, [{ mediaType: 'image/png', blob: new window.Blob(['png bytes'], { type: 'image/png' }), uploaded: 'shot-1.png', partial: undefined }]);
-  const onTheWay = createSendingStore();
   /** @type {string[]} */
   const sent = [];
+  const boxes = boxesOfPage({ onSent: (text) => sent.push(text) });
   const make = () => {
-    const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), attached, onTheWay, onSent: (text) => sent.push(text), onDialog: () => undefined });
+    const composer = openComposer(sessionId, { boxes });
     window.document.body.append(composer.element);
     return composer;
   };
@@ -64,6 +61,7 @@ async function madeAgainWhileSending(answer) {
   await settle();
   const box = first.element.querySelector('.composer-input');
   assert.ok(box instanceof window.HTMLTextAreaElement);
+  await first.box.attach([new window.File(['png bytes'], 'shot.png', { type: 'image/png' })]);
   box.value = 'Check the limits';
   box.dispatchEvent(new window.Event('input', { bubbles: true }));
   box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));

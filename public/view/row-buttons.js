@@ -15,7 +15,7 @@ import { iconButton } from './icon-button.js';
  *   puts its name into a box, to be typed over: what stands beside the box, and what sends the name
  * @property {() => Promise<{ ok: boolean }>} close
  * @property {Hiding} [hiding] - none: it is not hidden from the list
- * @property {{ isLit: () => boolean, toggle: () => void }} [keep] - its agent's lamp is kept lit; none: a row of no one agent
+ * @property {{ isLit: boolean, toggle: () => void }} [keep] - its agent's lamp is kept lit; none: a row of no one agent
  * @property {Grouping} [grouping] - none: it is in no groups, a session
  */
 
@@ -145,9 +145,8 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
   };
   /** Its lamp stays lit to come back to, until the mark is taken off or the agent changes state. @param {HTMLElement} dressed @param {NonNullable<RowSubject['keep']>} keep */
   const keepButton = (dressed, keep) => {
-    const isLit = keep.isLit();
-    const button = iconButton('herdr-row-keep', 'later', keepTitle(isLit));
-    button.setAttribute('aria-pressed', String(isLit));
+    const button = iconButton('herdr-row-keep', 'later', keepTitle(keep.isLit));
+    button.setAttribute('aria-pressed', String(keep.isLit));
     button.addEventListener('click', () => {
       keep.toggle();
       overlays.close(dressed);

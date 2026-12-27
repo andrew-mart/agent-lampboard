@@ -2,7 +2,7 @@ import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { composerOver as createComposer } from '../test-support/agents.js';
-import { dialogPrint } from '../public/model/dialog.js';
+import { pressing } from '../test-support/dialogs.js';
 import { inPane } from '../test-support/session-place.js';
 
 const thread = '01a292aa-45b0-73c3-a69b-ba3e41adc40a';
@@ -197,7 +197,7 @@ test('Every command keeps out of the other column when Codexs keys do not come o
     kept((composer) => composer.sendNow(thread, '')),
     kept((composer) => composer.takeBackQueue(thread)),
     kept((composer) => composer.clearInput(thread)),
-    kept((composer) => composer.answer(thread, [{ key: 'enter' }], '', async () => [])),
+    kept((composer) => composer.answer(thread, { dialog: 'gone', pressed: { option: 0 }, words: '' }, async () => [])),
     kept((composer) => composer.interrupt(thread)),
     kept((composer) => composer.rewind(thread, { stepsUp: 1, prompt: 'Name the vegetable', sentAt: undefined, action: 'conversation' })),
   ]);
@@ -277,7 +277,7 @@ test('answer_Should_GoToTheThreadThatAsks_ThoughTheKeysAreAtItsSideConversation'
   await terminal.run(['pane', 'send-keys', 'w4:p1', 'ctrl+/']);
   terminal.boxes.side = 'Half a thought';
 
-  const outcome = await composer.answer(thread, [{ key: 'enter' }], live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : '', async () => []);
+  const outcome = await composer.answer(thread, pressing(live.state === 'live' ? live.dialog : undefined, 'The sunny one'), async () => []);
 
   assert.deepEqual({ outcome, side: { box: terminal.boxes.side, sent: terminal.sent.side } }, { outcome: { ok: true }, side: { box: 'Half a thought', sent: [] } });
 });

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inputBox } from '../server/claude-screen.js';
-import { claudeBox } from '../server/dialog.js';
+import { claudeBox } from '../server/claude-dialog.js';
 import { confirmedMessage, driveRewind, optionKey, rewindTarget } from '../server/rewind.js';
 import { entriesOf } from '../test-support/transcripts.js';
 
@@ -231,6 +231,7 @@ function fakeClaude(prompts, typed = '') {
     terminal: {
       pane: 'w3:p1',
       box: claudeBox,
+      status: async () => 'idle',
       read: async () => screen(),
       wait: async () => undefined,
       text: async (/** @type {string} */ text) => {

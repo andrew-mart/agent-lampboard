@@ -17,6 +17,7 @@ import { computersByRequest } from './computers.js';
 import { fieldsOf, parseJson, readBody, refuse, refuseSocket, refuseStranger } from './http.js';
 import { isSessionId } from './ids.js';
 import { createPageFiles } from './page-files.js';
+import { isTrouble } from './state-file.js';
 import { createToldOnce } from './told-once.js';
 
 /**
@@ -93,7 +94,7 @@ export async function startServer({ host, port, publicAddresses, palette, comput
 
   const server = http.createServer((request, response) => {
     answer(request, response).catch((error) => {
-      console.error(`${request.method} ${request.url} failed`, error);
+      if (!isTrouble(error)) console.error(`${request.method} ${request.url} failed`, error);
       if (!response.headersSent) response.writeHead(500).end();
       else response.end();
     });

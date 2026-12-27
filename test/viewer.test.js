@@ -275,6 +275,32 @@ test('A session restarted from the page goes on in its tab, its agent ended firs
   );
 });
 
+// What is left of the prompt would go to the shell, which runs it
+test('A session quit from one page has the prompt whole that another sends at that moment', async (t) => {
+  const home = await newHome();
+  const herdr = simulatedHerdr();
+  const tab = herdr.open('w1', beans);
+  const its = tab.runs?.terminal;
+  await keptByClaude(home, beans.id, tab.runs?.pid ?? 0);
+  const endProcess = async (/** @type {number} */ pid) => (herdr.end(pid), true);
+  /** @type {Promise<{ ok: boolean }> | undefined} */
+  let quit;
+  /** @type {import('../server/composer.js').RunHerdr} */
+  const run = async (args) => {
+    if (args[1] === 'send-text' && quit === undefined) {
+      quit = tell('/api/herdr/exitSession', { session: beans.id });
+      await delay(200);
+    }
+    return herdr.run(args);
+  };
+  const { ask, tell } = pageOf(await startViewerIn(t, home, { herdr: { run, isQuick: true }, computer: { ...computer, endProcess } }));
+  await ask('/api/herdr');
+
+  const sent = await tell('/api/send', { session: beans.id, text: 'Water it' });
+
+  assert.deepEqual({ sent: sent.ok, quit: await quit, its: its?.sent, shell: tab.typed }, { sent: true, quit: { ok: true }, its: ['Water it', 'enter'], shell: [] });
+});
+
 test('A page is told of the computer that the viewer was given: how busy it is, and what the processes of a tab hold', async (t) => {
   const herdr = simulatedHerdr();
   const tab = herdr.open('w1', beans);

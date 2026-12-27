@@ -33,14 +33,15 @@ function noteOpen() {
     buttons: { undo: Object.assign(window.document.createElement('button'), { className: 'note-undo' }), redo: Object.assign(window.document.createElement('button'), { className: 'note-redo' }) },
     /** @type {string[]} */
     shownTexts: [],
-    /** @type {((text: string) => void) | undefined} */
-    save: undefined,
+    /** What is typed in it, as it tells it. @type {(text: string) => void} */
+    type: () => undefined,
     focused: false,
     disposed: false,
     // the note's text as typed now
     text: () => '# Plan\n- **check** the build\n- ship it',
     /** @param {string} text */
     show: (text) => void editor.shownTexts.push(text),
+    save: () => undefined,
     focus: () => void (editor.focused = true),
     remake: () => undefined,
     shown: () => shownAs,
@@ -77,7 +78,7 @@ function noteOpen() {
       },
     },
     note: () => kept.now,
-    edit: (id, text) => void asked.push(['edit', id, text]),
+    edit: (id, { text, over }) => void asked.push(['edit', id, text, over]),
     rename: (id, name) => void asked.push(['rename', id, name]),
     remove: (id) => void asked.push(['remove', id]),
     leave: () => void asked.push(['leave']),
@@ -91,7 +92,7 @@ function noteOpen() {
     },
     editorOf: ({ text, save }) => {
       editor.element.textContent = text;
-      editor.save = save;
+      editor.type = (typed) => save({ text: typed, over: text });
       return editor;
     },
   }, page.overlays);
@@ -116,9 +117,9 @@ function noteOpen() {
 test('notePanel_Should_ShowNoteInItsEditor_SavingWhatIsTyped', () => {
   const { panel, asked, editor } = noteOpen();
 
-  editor.save?.('# Plan\n- check the build and the deploy');
+  editor.type('# Plan\n- check the build and the deploy');
 
-  assert.deepEqual({ title: panel.name(), shown: editor.element.textContent, asked }, { title: 'Plan', shown: plan.text, asked: [['edit', 'n3', '# Plan\n- check the build and the deploy']] });
+  assert.deepEqual({ title: panel.name(), shown: editor.element.textContent, asked }, { title: 'Plan', shown: plan.text, asked: [['edit', 'n3', '# Plan\n- check the build and the deploy', plan.text]] });
 });
 
 // The note is named in a field above it: its first line there, while it has no name; the name is saved a second after
@@ -146,6 +147,16 @@ test('notePanel_Should_NameNoteInFieldAboveIt_SavedAsItIsTyped', (t) => {
   );
 });
 
+test('The page closed less than a second after the last key of a name, its user is asked, and the name is saved meanwhile', () => {
+  const { asked, field } = noteOpen();
+  const isAsked = () => !window.dispatchEvent(new window.Event('beforeunload', { cancelable: true }));
+
+  field().value = 'Week plan';
+  field().dispatchEvent(new window.Event('input', { bubbles: true }));
+
+  assert.deepEqual([isAsked(), asked, isAsked()], [true, [['rename', 'n3', 'Week plan']], false]);
+});
+
 // While the note has no name, the field holds its first line — its first heading, as a note mostly starts — as the name,
 // following it as the note is typed or comes again, and the first line left as it stands saves no name; a name typed over
 // it is the note's own, the first line changing under it; the field emptied gives the note no name, its first line back
@@ -160,14 +171,14 @@ test('notePanel_Should_FillNameWithFirstLine_FollowingItUntilNamedByHand', async
     return field().value;
   };
 
-  editor.save?.('# Release plan\n- check the build');
+  editor.type('# Release plan\n- check the build');
   const typedInNote = field().value;
   kept.now = { ...plan, text: '## Release on **Friday**' };
   await panel.reload();
   const cameAgain = field().value;
   const leftAsItStands = type('Release on Friday');
   const named = type('Friday');
-  editor.save?.('# Release moved to Monday');
+  editor.type('# Release moved to Monday');
   const namedThen = field().value;
   const emptied = type('');
 
@@ -204,6 +215,21 @@ test('notePanel_Should_ShowNoteAsItCameAgain_AndLeaveItOnceItIsGone', async () =
     { shown: editor.shownTexts, named, title: panel.name(), left: asked.filter(([what]) => what === 'leave').length, letGo: editor.disposed, buttons: panel.actions.children.length },
     { shown: ['# Plan from the phone'], named: 'Phone plan', title: 'Note', left: 1, letGo: true, buttons: 0 },
   );
+});
+
+test('A name being typed stays as the note comes again under another, and is saved', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { panel, kept, asked, field } = noteOpen();
+  field().focus();
+  // the space before its next word too
+  field().value = 'Week ';
+  field().dispatchEvent(new window.Event('input', { bubbles: true }));
+
+  kept.now = { ...plan, name: 'Phone plan' };
+  await panel.reload();
+  t.mock.timers.tick(1000);
+
+  assert.deepEqual([field().value, asked], ['Week ', [['rename', 'n3', 'Week']]]);
 });
 
 // The note's buttons are its own, for the side panel's head beside ↻ and ×: its editor's ↶ and ↷, the notes' editor

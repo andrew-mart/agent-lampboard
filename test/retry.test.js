@@ -4,9 +4,9 @@ import { createRetry } from '../public/view/retry.js';
 
 /**
  * Something that came to nothing at 0 s, and does so again each time it is tried; when it was tried, s.
- * @param {import('node:test').TestContext} t
+ * @param {import('node:test').TestContext} t @param {Parameters<typeof createRetry>[1]} [how]
  */
-function failing(t) {
+function failing(t, how) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   // of the page it needs whether it is in sight, and whether the network is there; another one for each test
   const sight = Object.assign(new EventTarget(), { visibilityState: 'visible' });
@@ -17,7 +17,7 @@ function failing(t) {
   const retry = createRetry(() => {
     triedAt.push(seconds);
     retry.later();
-  });
+  }, how);
   retry.later();
   /** @param {number} time */
   const untilAt = (time) => {
@@ -34,21 +34,22 @@ function failing(t) {
   return { retry, triedAt, untilAt, becomes };
 }
 
-test('What comes to nothing is tried again soon, then every 5 s, for whoever looks at the page', (t) => {
+test('What comes to nothing is tried again soon, and then ever more seldom, twice a minute in the end', (t) => {
   const { triedAt, untilAt } = failing(t);
-
-  untilAt(26);
-
-  assert.deepEqual(triedAt, [2, 6, 11, 16, 21, 26]);
-});
-
-test('Out of sight it is tried ever more seldom, twice a minute in the end', (t) => {
-  const { triedAt, untilAt, becomes } = failing(t);
-  becomes('hidden');
 
   untilAt(130);
 
   assert.deepEqual(triedAt, [2, 6, 14, 30, 60, 90, 120]);
+});
+
+test('What whoever looks at the page waits for is tried as often as told, and out of sight as seldom as anything', (t) => {
+  const { triedAt, untilAt, becomes } = failing(t, { inSightMs: 5000 });
+
+  untilAt(23);
+  becomes('hidden');
+  untilAt(120);
+
+  assert.deepEqual(triedAt, [2, 6, 11, 16, 21, 26, 56, 86, 116]);
 });
 
 /** @type {[string, (page: ReturnType<typeof failing>) => void][]} */

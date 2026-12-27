@@ -113,7 +113,7 @@ test('Escape closes what is under the pin and leaves the panel open', async () =
 
   assert.deepEqual(
     { choice, escaped, pressedAgain, refused, refusalEscaped, pressedOutside: under(), pageHadToAct: page.agentStopped() },
-    { choice: ['To the deskTo this session'], escaped: [], pressedAgain: [], refused: ['The viewer did not answer.'], refusalEscaped: [], pressedOutside: [], pageHadToAct: 0 },
+    { choice: ['To the deskTo this session'], escaped: [], pressedAgain: [], refused: ['The viewer did not pin it.'], refusalEscaped: [], pressedOutside: [], pageHadToAct: 0 },
   );
 });
 
@@ -134,7 +134,7 @@ test('The choice of where to pin a file goes as the file is pinned elsewhere', (
   assert.deepEqual([opened, isOpen()], [true, false]);
 });
 
-// A pin the viewer refuses — no file at the path any more — or does not answer says why by the 📌; one made says nothing
+// A pin the viewer refuses — no file at the path any more, or for some other reason — says why by the 📌; one made says nothing
 test('pinButton_Should_SayWhyFileWasNotPinned', async () => {
   /** @type {import('../public/view/pins-store.js').PinOutcome} */
   let outcome = 'not-found';
@@ -155,9 +155,9 @@ test('pinButton_Should_SayWhyFileWasNotPinned', async () => {
 
   const refused = await pinned();
   outcome = 'failed';
-  const unanswered = await pinned();
+  const unexplained = await pinned();
   outcome = 'pinned';
   const made = await pinned();
 
-  assert.deepEqual({ refused, unanswered, made }, { refused: 'Nothing there: no file or folder.', unanswered: 'The viewer did not answer.', made: '' });
+  assert.deepEqual({ refused, unexplained, made }, { refused: 'Nothing there: no file or folder.', unexplained: 'The viewer did not pin it.', made: '' });
 });

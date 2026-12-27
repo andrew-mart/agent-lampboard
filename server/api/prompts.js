@@ -3,7 +3,7 @@
 // question of the agent's answered, the conversation rewound, a side question asked; and what the terminal shows for the box.
 import { setTimeout as delay } from 'node:timers/promises';
 import { withAttachedImages } from '../../public/model/attachments.js';
-import { parseSteps } from '../../public/model/dialog.js';
+import { parseDialogAnswer } from '../../public/model/dialog.js';
 import { text } from '../../public/model/narrow.js';
 import { stoppedPrompt, unansweredPrompt } from '../branch.js';
 import { fieldsOf, readBody, refuse, sendJson, sendPicture } from '../http.js';
@@ -212,15 +212,13 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
 
   /**
    * What the agent asks answered by keys.
-   * @param {ToldOfSession} told — { steps, shown }, shown: the question as the page showed it: the keys go only while the
-   *   terminal shows the same
+   * @param {ToldOfSession} told — { dialog, pressed, words } (public/model/dialog.js: DialogAnswer)
    */
   async function answer({ session, body, response }) {
-    const { steps: asked, shown } = fieldsOf(body);
-    const steps = parseSteps(asked);
-    if (steps === undefined || typeof shown !== 'string') return refuse(response, 400, 'Bad answer');
+    const given = parseDialogAnswer(body);
+    if (given === undefined) return refuse(response, 400, 'Bad answer');
     // the answer to /rewind, typed in the page's box, puts a message back: the page gets it whole, from the transcript
-    const outcome = await composer.answer(session, steps, shown, async () => menuMessages(await conversationOf(session)));
+    const outcome = await composer.answer(session, given, async () => menuMessages(await conversationOf(session)));
     if (!outcome.ok) return sendJson(response, outcome);
     if (outcome.rewind !== undefined) await transcripts.of(session).noteRewind(outcome.rewind);
     return sendJson(response, { ok: true, prompt: outcome.prompt });

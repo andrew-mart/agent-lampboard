@@ -8,7 +8,7 @@ import { addressAfterMove } from '../model/herdr.js';
  * @param {object} parts
  * @param {import('../model/herdr-commands.js').CarryOut} parts.carryOut
  * @param {(target: string) => void} parts.open - goes to a page address
- * @param {() => { layout: import('../model/herdr.js').HerdrLayout, opened: import('../model/herdr.js').Opened | undefined } | undefined} parts.given -
+ * @param {() => { lit: import('../model/herdr.js').HerdrLayout, opened: import('../model/herdr.js').Opened | undefined } | undefined} parts.given -
  *   what the list was given last
  * @param {() => void} parts.done - the list drawn again once it is over
  * @returns {import('./drag-order.js').Onto}
@@ -27,7 +27,7 @@ export function ontoOtherWorkspace({ carryOut, open, given, done }) {
       return row instanceof window.HTMLElement ? row : undefined;
     },
     takes: (tabId, row) => {
-      const own = given()?.layout.workspaces.find((workspace) => workspace.tabs.some((tab) => tab.id === tabId));
+      const own = given()?.lit.workspaces.find((workspace) => workspace.tabs.some((tab) => tab.id === tabId));
       return row.dataset.workspace === own?.id ? undefined : row.dataset.workspace;
     },
     onDrop: (tab, workspace) => void move(tab, workspace),

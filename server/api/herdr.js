@@ -95,11 +95,12 @@ export function herdrAddresses({ herdrView, sessions, transcripts, terminals, ta
     events.end();
   }
 
-  /** Keys from the page's terminal, typed into a pane. @param {Told} told — { pane, data } */
+  /** Keys from the page's terminal, typed into a pane. @param {Told} told — { pane, data, typist, turn } (terminal.js: KeysTurn) */
   async function typeIntoPane({ body, response }) {
-    const { pane, data } = fieldsOf(body);
+    const { pane, data, typist, turn } = fieldsOf(body);
     if (!isPaneId(pane) || typeof data !== 'string') return refuse(response, 400, 'Bad pane input');
-    return sendJson(response, await terminals.type(pane, data));
+    const order = typeof typist === 'string' && typeof turn === 'number' ? { typist, turn } : undefined;
+    return sendJson(response, await terminals.type(pane, data, order));
   }
 }
 

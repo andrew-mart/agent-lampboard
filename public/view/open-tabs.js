@@ -6,14 +6,26 @@
 import { formatAgo, formatBytes, formatMoment } from '../model/format.js';
 import { openTabGroups } from '../model/open-tabs.js';
 import { h } from './dom.js';
+import { paneFacts } from './herdr-sidebar.js';
 import { icon } from './icons.js';
+import { keepRows, putRows } from './kept-rows.js';
 
 /**
  * @typedef {import('../model/open-tabs.js').OpenTab} OpenTab
+ * @typedef {import('../model/open-tabs.js').TabGroup} TabGroup
  * @typedef {ReadonlyMap<string, number>} TabMemory — bytes by the tab's id
  */
 
-/** @type {Readonly<Record<import('../model/open-tabs.js').TabGroup, { name: string, about: string }>>} */
+/**
+ * What stands in a tab's row: another of it, and the row is made anew.
+ * @typedef {object} TabFacts
+ * @property {import('./herdr-sidebar.js').PaneFacts} about
+ * @property {string} ending — how its agent's last answer ends, "" for none
+ * @property {string} folder
+ * @property {string | undefined} target
+ */
+
+/** @type {Readonly<Record<TabGroup, { name: string, about: string }>>} */
 const groupWords = {
   quiet: { name: 'Can be closed', about: 'Quiet for two days or more, nothing asked of you' },
   asked: { name: 'Waiting for your answer', about: 'Quiet for two days or more after a question' },
@@ -22,14 +34,27 @@ const groupWords = {
 };
 
 /**
- * @param {{ layout: () => import('../model/herdr.js').HerdrLayout, sessions: () => ReadonlyMap<string, import('../model/open-tabs.js').KnownSession>, seen: () => import('../model/lamps.js').SeenPanes, readEndings: () => Promise<ReadonlyMap<string, import('../model/open-tabs.js').Ending> | undefined>, readMemory: () => Promise<TabMemory | undefined>, now: () => number, rowOf: (tab: OpenTab) => HTMLElement, open: (target: string) => void }} source
- *   — layout: herdr's, its lamps as the page lights them; readEndings, readMemory: asked each time the summary opens,
- *   none when the viewer does not tell; rowOf: a tab as the sidebar draws it; open: goes to a page address
- * @param {import('./overlays.js').Overlays} overlays
- * @returns {{ button: HTMLButtonElement, element: HTMLElement, refresh: () => void }} — button: for the sidebar's head;
- *   element: for the page's body; refresh: drawn again, while it is open, for what herdr shows now
+ * What the summary is of.
+ * @typedef {object} TabsNow
+ * @property {import('../model/herdr.js').HerdrLayout} lit — herdr's, its lamps as the page lights them
+ * @property {readonly (import('../model/open-tabs.js').KnownSession & { id: string })[]} sessions
+ * @property {import('../model/lamps.js').SeenPanes} seen
  */
-export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory, now, rowOf, open }, overlays) {
+
+/**
+ * @param {{
+ *   readEndings: () => Promise<ReadonlyMap<string, import('../model/open-tabs.js').Ending> | undefined>,
+ *   readMemory: () => Promise<TabMemory | undefined>,
+ *   now: () => number,
+ *   rowOf: (facts: import('./herdr-sidebar.js').PaneFacts) => HTMLElement,
+ *   open: (target: string) => void,
+ * }} source — readEndings, readMemory: asked each time the summary opens, none when the viewer does not tell; rowOf: a tab as
+ *   the sidebar draws it; open: goes to a page address
+ * @param {import('./overlays.js').Overlays} overlays
+ * @returns {{ button: HTMLButtonElement, element: HTMLElement, show: (now: TabsNow) => void }} — button: for the sidebar's
+ *   head; element: for the page's body; show: what it is of now, drawn again while it is open
+ */
+export function createOpenTabs({ readEndings, readMemory, now, rowOf, open }, overlays) {
   const button = h('button', { className: 'icon-button open-tabs-open', title: 'Sum up the open tabs', attrs: { type: 'button', 'aria-label': 'Sum up the open tabs' } }, [icon('table')]);
   const total = h('span', { className: 'open-tabs-total' });
   const closing = h('button', { className: 'icon-button open-tabs-close', title: 'Close (Esc)', attrs: { type: 'button', 'aria-label': 'Close' } }, [icon('cross')]);
@@ -40,13 +65,15 @@ export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory
   /** What the viewer told since the summary was opened: none — not yet; memory: counting while it is asked for. */
   /** @type {{ endings: ReadonlyMap<string, import('../model/open-tabs.js').Ending>, memory: TabMemory | 'counting' } | undefined} */
   let told;
+  /** @type {TabsNow} */
+  let given = { lit: { herdr: false, workspaces: [] }, sessions: [], seen: new Map() };
   let turn = 0;
-  let drawn = '';
+  const heading = h('thead', {}, [h('tr', {}, ['Tab', 'Folder', 'Active', 'Memory'].map((text) => h('th', { text, attrs: { scope: 'col' } })))]);
+  const table = h('table', { className: 'open-tabs-table' });
 
   const putAway = () => overlays.close(element);
-  const show = async () => {
+  const openSummary = async () => {
     const asked = ++turn;
-    drawn = '';
     total.textContent = '';
     body.replaceChildren(h('div', { className: 'open-tabs-waiting', text: 'Looking through the open tabs…' }));
     overlays.open(element, {
@@ -69,41 +96,46 @@ export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory
     draw();
   };
 
+  // an agent at work writes every few seconds: what shows as it did stays as it is, the focus in it, the words selected
   const draw = () => {
     if (told === undefined) return;
     const { endings, memory } = told;
-    const groups = openTabGroups(layout(), { sessions: sessions(), endings, seen: seen(), now: now() });
-    const look = JSON.stringify([groups, memory === 'counting' ? memory : [...memory]]);
-    if (look === drawn) return;
-    drawn = look;
+    const { lit, sessions, seen } = given;
+    const groups = openTabGroups(lit, { sessions: new Map(sessions.map((session) => [session.id, session])), endings, seen, now: now() });
     const tabs = groups.flatMap((group) => group.tabs);
-    total.textContent = [`${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}`, memoryOf(tabs, memory)].filter((part) => part !== '').join(' · ');
-    const heads = ['Tab', 'Folder', 'Active', 'Memory'].map((text) => h('th', { text, attrs: { scope: 'col' } }));
-    body.replaceChildren(h('table', { className: 'open-tabs-table' }, [h('thead', {}, [h('tr', {}, heads)]), ...groups.map(({ group, tabs: own }) => groupRows(group, own, memory))]));
+    total.textContent = withMemory(`${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}`, tabs, memory);
+    const parts = groups.map(({ group, tabs: own }) => {
+      const part = partOf(group, { group });
+      putRows(part, [headOf(group, { group, count: withMemory(String(own.length), own, memory) }), ...own.map((tab) => rowNow(tab, memory))]);
+      return part;
+    });
+    putRows(table, [heading, ...parts]);
+    putRows(body, [table]);
   };
 
-  /**
-   * @param {import('../model/open-tabs.js').TabGroup} group
-   * @param {readonly OpenTab[]} tabs
-   * @param {TabMemory | 'counting'} memory
-   */
-  const groupRows = (group, tabs, memory) => {
+  const partOf = keepRows((/** @type {{ group: TabGroup }} */ { group }) => h('tbody', { className: 'open-tabs-group', attrs: { 'data-group': group } }));
+  const headOf = keepRows((/** @type {{ group: TabGroup, count: string }} */ { group, count }) => {
     const { name, about } = groupWords[group];
-    const count = [String(tabs.length), memoryOf(tabs, memory)].filter((part) => part !== '').join(' · ');
-    const head = h('th', { title: about, attrs: { colspan: '4', scope: 'rowgroup' } }, [h('span', { className: 'open-tabs-group-name', text: name }), h('span', { className: 'open-tabs-group-count', text: count })]);
-    return h('tbody', { className: 'open-tabs-group', attrs: { 'data-group': group } }, [h('tr', {}, [head]), ...tabs.map((tab) => tabRow(tab, memory))]);
-  };
+    return h('tr', {}, [h('th', { title: about, attrs: { colspan: '4', scope: 'rowgroup' } }, [h('span', { className: 'open-tabs-group-name', text: name }), h('span', { className: 'open-tabs-group-count', text: count })])]);
+  });
 
+  /** A tab's row as it is, with what goes on in it: how long ago its agent was at work, and its memory once it is counted. */
   /** @param {OpenTab} tab @param {TabMemory | 'counting'} memory */
-  const tabRow = (tab, memory) => {
-    const { target, activeAt, ending } = tab;
-    const about = [rowOf(tab), ...(ending === undefined || ending.words === '' ? [] : [h('span', { className: 'open-tabs-ending', text: ending.words, title: ending.words })])];
-    const folder = tab.tab.folder ?? '';
+  const rowNow = (tab, memory) => {
+    const { activeAt } = tab;
+    const row = rowOfTab(tab.tab.id, { about: paneFacts(tab, given.seen), ending: tab.ending?.words ?? '', folder: tab.tab.folder ?? '', target: tab.target });
+    const [ago, moment] = activeAt === undefined ? ['', ''] : [formatAgo(activeAt, now()), formatMoment(new Date(activeAt))];
+    tell(row, '.open-tabs-active', ago, moment);
+    tell(row, '.open-tabs-memory', memory === 'counting' ? '…' : memoryOf([tab], memory));
+    return row;
+  };
+  const rowOfTab = keepRows((/** @type {TabFacts} */ { about, ending, folder, target }) => {
+    const what = [rowOf(about), ...(ending === '' ? [] : [h('span', { className: 'open-tabs-ending', text: ending, title: ending })])];
     const row = h('tr', { className: 'open-tabs-row' }, [
-      h('td', { className: 'open-tabs-about' }, [target === undefined ? h('span', {}, about) : h('a', { attrs: { href: target } }, about)]),
+      h('td', { className: 'open-tabs-about' }, [target === undefined ? h('span', {}, what) : h('a', { attrs: { href: target } }, what)]),
       h('td', { className: 'open-tabs-folder', text: folder, title: folder }),
-      h('td', { className: 'open-tabs-active', text: activeAt === undefined ? '' : formatAgo(activeAt, now()), title: activeAt === undefined ? '' : formatMoment(new Date(activeAt)) }),
-      h('td', { className: 'open-tabs-memory', text: memory === 'counting' ? '…' : memoryOf([tab], memory) }),
+      h('td', { className: 'open-tabs-active' }),
+      h('td', { className: 'open-tabs-memory' }),
     ]);
     row.addEventListener('click', (event) => {
       // a link opened in a window of its own goes its own way
@@ -113,11 +145,18 @@ export function createOpenTabs({ layout, sessions, seen, readEndings, readMemory
       open(target);
     });
     return row;
-  };
+  });
 
-  button.addEventListener('click', () => void show());
+  button.addEventListener('click', () => void openSummary());
   closing.addEventListener('click', putAway);
-  return { button, element, refresh: draw };
+  return {
+    button,
+    element,
+    show(next) {
+      given = next;
+      draw();
+    },
+  };
 }
 
 /**
@@ -130,4 +169,28 @@ function memoryOf(tabs, memory) {
   if (memory === 'counting') return '';
   const bytes = tabs.flatMap(({ tab }) => memory.get(tab.id) ?? []);
   return bytes.length === 0 ? '' : formatBytes(bytes.reduce((sum, one) => sum + one, 0));
+}
+
+/**
+ * @param {string} words
+ * @param {readonly OpenTab[]} tabs
+ * @param {TabMemory | 'counting'} memory
+ * @returns {string} — "3 tabs · 2 GB"
+ */
+function withMemory(words, tabs, memory) {
+  return [words, memoryOf(tabs, memory)].filter((part) => part !== '').join(' · ');
+}
+
+/**
+ * Told in a cell of a row that stays as it is.
+ * @param {HTMLElement} row
+ * @param {string} selector
+ * @param {string} text
+ * @param {string} [title]
+ */
+function tell(row, selector, text, title = '') {
+  const cell = row.querySelector(selector);
+  if (!(cell instanceof window.HTMLElement)) return;
+  if (cell.textContent !== text) cell.textContent = text;
+  if (cell.title !== title) cell.title = title;
 }
