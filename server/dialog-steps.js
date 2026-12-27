@@ -25,6 +25,8 @@
  * @property {{ levels: readonly TerminalLevel[], about?: string | undefined } | undefined} [effort]
  * @property {readonly TerminalWay[]} ways
  * @property {boolean} [sessionOnly]
+ * @property {number | undefined} [since] - when the agent began to wait for an answer, in ms, where it tells that: a question drawn as the
+ *   one before it has another time
  */
 
 /** The arrows a list is gone along with. @typedef {readonly [back: Key, ahead: Key]} Direction */

@@ -21,8 +21,9 @@ import { driveStop } from './stop.js';
  * A text is typed: of one pasted, longer than three lines, the model is told it was pasted, and a picture's path pasted
  * turns into the picture. A \ right before Enter is taken for a line break: a space parts the last one of a text from it.
  * @param {import('./agent-terminal.js').PaneTerminal} pane
+ * @param {number | undefined} waitingSince — when it began to wait for an answer, if it waits for one and tells since when
  */
-function claudeTerminal(pane) {
+function claudeTerminal(pane, waitingSince) {
   return {
     ...pane,
     async read() {
@@ -36,7 +37,14 @@ function claudeTerminal(pane) {
       const whole = text.endsWith('\\') ? `${text} ` : text;
       return holdsKeys(text) ? pane.paste(whole) : pane.type(whole);
     },
-    box: claudeBox,
+    box: {
+      ...claudeBox,
+      /** @param {string} screen */
+      dialogOf(screen) {
+        const asked = choiceDialog(screen);
+        return asked === undefined ? undefined : { ...asked, since: waitingSince };
+      },
+    },
   };
 }
 
@@ -58,14 +66,14 @@ function takesKeysOn(screen) {
 }
 
 /** @type {import('./composer.js').ComposedAgent} */
-export function claudeSession(pane, { status }) {
-  const terminal = claudeTerminal(pane);
+export function claudeSession(pane, { status, statusSince }) {
+  const terminal = claudeTerminal(pane, status === 'waiting' ? statusSince : undefined);
   return {
     pane: terminal.pane,
     async look() {
       const screen = await terminal.read();
       // its queue is in its transcript, and shows in the page's feed
-      return { status, dialog: screen === undefined ? undefined : choiceDialog(screen), queued: [] };
+      return { status, dialog: screen === undefined ? undefined : terminal.box.dialogOf(screen), queued: [] };
     },
     send: (prompt) => (prompt === '/model' ? openPicker(terminal) : sendPrompt(terminal, prompt)),
     sendNow: (prompt) => sendNow(terminal, prompt),

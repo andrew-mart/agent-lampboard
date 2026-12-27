@@ -23,6 +23,7 @@ import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, suc
  * @property {AgentName} agent
  * @property {string} pane
  * @property {string} status — busy, idle; or as Claude Code has it
+ * @property {number | undefined} [statusSince] - since when, in ms, where its agent tells that
  * @property {'side'} [column] - its column of the terminal, for a side conversation Codex draws beside the thread it forks
  * @property {string} [side] - the side conversation open beside it
  *
@@ -42,9 +43,9 @@ import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, suc
  * @property {(session: string) => Promise<OpenSession | undefined>} open — a session as the agent has it open now, in a pane
  *   or not
  *
- * @typedef {{ status?: string, pid?: number, isParked?: boolean }} OpenSession — what an agent itself keeps of a session it has
- *   open, each left out by one that does not keep it: what it does there, its process, and whether it moved the session to
- *   the background, its terminal showing another now
+ * @typedef {{ status?: string, statusSince?: number | undefined, pid?: number, isParked?: boolean }} OpenSession — what an agent itself
+ *   keeps of a session it has open, each left out by one that does not keep it: what it does there, and since when, its process,
+ *   and whether it moved the session to the background, its terminal showing another now
  */
 
 /**
@@ -144,6 +145,7 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
       agent: agent.name,
       pane: now.pane,
       status: open.status ?? (isWorking ? 'busy' : 'idle'),
+      ...(open.statusSince === undefined ? {} : { statusSince: open.statusSince }),
       ...(besideThread === undefined ? {} : { column: 'side' }),
       ...(side === undefined || side === session ? {} : { side }),
     };

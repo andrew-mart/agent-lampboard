@@ -16,6 +16,7 @@ import { isRecord, text } from '../public/model/narrow.js';
  *   another one (/resume, /clear).
  * @property {string | undefined} cwd The session's folder.
  * @property {string} status
+ * @property {number | undefined} statusSince Since when it has that status, in ms.
  * @property {number} updatedAt
  * @property {boolean} isParked Claude Code moved it to the background, where it goes on under another id. The process's
  *   terminal shows the agents view then, or whatever session was opened from it (2.1.358, by ← in its empty box).
@@ -88,10 +89,11 @@ function parseRecord(raw) {
   if (!isRecord(raw) || raw.kind !== 'interactive' || typeof raw.pid !== 'number') return undefined;
   const sessionId = text(raw.sessionId);
   const status = text(raw.status);
+  const statusSince = typeof raw.statusUpdatedAt === 'number' ? raw.statusUpdatedAt : undefined;
   const updatedAt = typeof raw.updatedAt === 'number' ? raw.updatedAt : 0;
   const startedAt = typeof raw.startedAt === 'number' ? raw.startedAt : undefined;
   const openSince = typeof raw.sessionSince === 'number' ? raw.sessionSince : startedAt;
-  return sessionId === undefined || status === undefined ? undefined : { pid: raw.pid, startedAt, sessionId, openSince, cwd: text(raw.cwd), status, updatedAt, isParked: typeof raw.parkedJobId === 'string' };
+  return sessionId === undefined || status === undefined ? undefined : { pid: raw.pid, startedAt, sessionId, openSince, cwd: text(raw.cwd), status, statusSince, updatedAt, isParked: typeof raw.parkedJobId === 'string' };
 }
 
 /**

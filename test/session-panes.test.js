@@ -44,8 +44,10 @@ const agents = [
  * @param {readonly Session[]} [viewer.elsewhere] - the sessions the agents have open outside herdr
  * @param {import('../test-support/agents.js').ToldOfTabs['codexThreads']} [viewer.codexThreads] - told by a test itself
  * @param {import('../test-support/agents.js').ToldOfTabs['agyRuns']} [viewer.agyRuns] - likewise
+ * @param {() => { status: string, statusUpdatedAt?: number }} [viewer.claudeIs] - what Claude Code's record tells that it does: it is at
+ *   rest, unless told
  */
-function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agyRuns } = {}) {
+function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agyRuns, claudeIs = () => ({ status: 'idle' }) } = {}) {
   /**
    * The sessions an agent has open, each with its process, the first started first. Codex holds on to those it went on from.
    * @param {Session['agent']} agent
@@ -65,7 +67,7 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
   const view = herdrViewOver({
     herdr: herdr.run,
     turns,
-    readRecords: async () => open('claude').map(({ pid, id, isParked }) => ({ pid, startedAt: pid, sessionId: id, kind: 'interactive', status: 'idle', updatedAt: pid, ...(isParked ? { parkedJobId: '9e46a9be' } : {}) })),
+    readRecords: async () => open('claude').map(({ pid, id, isParked }) => ({ pid, startedAt: pid, sessionId: id, kind: 'interactive', ...claudeIs(), updatedAt: pid, ...(isParked ? { parkedJobId: '9e46a9be' } : {}) })),
     codexPrompts: { last: async (id) => promptsOf(id).at(-1), has: async (id, isIt) => promptsOf(id).some(isIt) },
     codexThreads: codexThreads ?? (async () => open('codex').map(({ id, title }) => ({ id, cwd: '/home/ann/garden', name: title.replace(' | garden', ''), activeAt: 1 }))),
     agyRuns: agyRuns ?? (async () => open('agy').map(({ pid, id }) => ({ serverPid: pid, startedAt: pid, folder: '/home/ann/shed', conversation: id, print: false, ended: false }))),
@@ -365,6 +367,30 @@ for (const { beans, apples } of agents) {
     );
   });
 }
+
+// Two questions of Claude Code's may be drawn alike: of a long plan a low terminal shows but the beginning. Its record tells since when it
+// waits for an answer, which is another time for the second. While it waits for none, that time is no part of what it shows
+test('Claude Code: an answer is not given to the next question, though it is drawn as the one before', async () => {
+  const answered = async (/** @type {'question' | 'models'} */ shows, /** @type {string} */ name, /** @type {string} */ status) => {
+    const herdr = simulatedHerdr();
+    const tab = herdr.open('w1', { ...agents[0].beans, starts: () => simulatedClaude({ shows }) });
+    let statusUpdatedAt = 1;
+    const { composer } = viewerOver(herdr, { claudeIs: () => ({ status, statusUpdatedAt }) });
+    const answer = async () => {
+      const live = await composer.liveState(beansId);
+      return pressing(live.state === 'live' ? live.dialog : undefined, name);
+    };
+    const early = await answer();
+    statusUpdatedAt = 2;
+    const late = await composer.answer(beansId, early, async () => []);
+    return [late, late.ok ? 'taken' : await composer.answer(beansId, await answer(), async () => []), sentTo(tab)];
+  };
+
+  assert.deepEqual(
+    [await answered('question', 'Green', 'waiting'), await answered('models', 'Opus', 'idle')],
+    [[{ ok: false, error: 'no-dialog' }, { ok: true }, ['2']], [{ ok: true }, 'taken', ['down', 's']]],
+  );
+});
 
 // herdr not installed is told of every session; one that does not answer, or answers with an error — its server newer than
 // its program — only of a session that is open, as one in no pane of herdr's
