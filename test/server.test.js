@@ -700,9 +700,11 @@ test('taskOutput_Should_ReadCommandOutputOnFromWherePageStopped', async (t) => {
   assert.deepEqual([first, next, other.status], [{ text: 'compiling\n', from: 0, size: 10 }, { text: 'ready on :3000\n', from: 10, size: 25 }, 404]);
 });
 
-// agy's subagent is a conversation of its own, and the session list leaves it out once agy tells whose it is. The parent rests
-// until the report comes. It is shown at work while the subagent writes, and its task tells when the subagent wrote last
-test('herdr_Should_ShowAgyAtWork_While_TheSubagentItWaitsForWrites', async (t) => {
+/**
+ * Has an agy that asked a subagent for a review of the cart, and waits for its report. The subagent is a conversation of its own,
+ * and the session list leaves it out once agy tells whose it is.
+ */
+async function agyWithSubagent() {
   const [parent, subagent] = ['9342f993-b892-4839-845d-ce2d261b092e', '5f0c2b7e-1111-4222-8333-944455556666'];
   const folder = 'file:///D:/dev/shop';
   const home = await agyHome({
@@ -712,12 +714,19 @@ test('herdr_Should_ShowAgyAtWork_While_TheSubagentItWaitsForWrites', async (t) =
     ],
     typedIn: [parent],
   });
-  /** @param {readonly Record<string, unknown>[]} steps */
+  /** Writes the parent's next steps. @param {readonly Record<string, unknown>[]} steps */
   const write = (steps) => appendFile(agyTranscript(home, parent), steps.map((step) => `${JSON.stringify({ status: 'DONE', created_at: '2026-11-10T06:35:01Z', ...step })}\n`).join(''));
   await write([
     { step_index: 1, type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'invoke_subagent', args: { Prompt: 'Review the cart', Role: 'Cart reviewer', TypeName: 'research' } }] },
     { step_index: 2, type: 'GENERIC', content: `Created the following subagent:\n{\n  "conversationId": "${subagent}"\n}\n` },
   ]);
+  return { home, parent, subagent, write };
+}
+
+// The parent rests until the subagent's report comes. It is shown at work while the subagent writes, and its task tells when the
+// subagent wrote last
+test('herdr_Should_ShowAgyAtWork_While_TheSubagentItWaitsForWrites', async (t) => {
+  const { home, parent, subagent, write } = await agyWithSubagent();
   const { base } = await withServer(t, { agy: home, resting: parent });
   const read = async (/** @type {string} */ path) => (await fetch(base + path)).json();
   const shown = async () => (await read('/api/herdr')).workspaces[0].tabs[0].panes[0].status;
@@ -728,6 +737,19 @@ test('herdr_Should_ShowAgyAtWork_While_TheSubagentItWaitsForWrites', async (t) =
   const reported = await shown();
 
   assert.deepEqual({ lastActiveAt: task.lastActiveAt, waiting, reported }, { lastActiveAt: (await stat(agyTranscript(home, subagent))).mtime.toISOString(), waiting: 'working', reported: 'done' });
+});
+
+// The row of the call that set agy's subagent going opens the subagent's own conversation, as the row of one of Claude Code's does
+test('subagents_Should_OpenFromTheFeedOfAgy_ByTheCallsThatSetThemGoing', async (t) => {
+  const { home, parent, subagent } = await agyWithSubagent();
+  const { base } = await withServer(t, { agy: home });
+
+  const subagents = await (await fetch(`${base}/api/subagents?session=${parent}`)).json();
+  const feed = await (await openStream(base, t, `&agent=${subagent}`, parent))();
+  const entry = await fetch(`${base}/api/entry?session=${parent}&agent=${subagent}&at=0`);
+
+  assert.deepEqual(subagents, [{ agentId: subagent, toolUseId: 'agy-1-0', agentType: 'research', description: 'Cart reviewer' }]);
+  assert.deepEqual([uuids(feed), (await entry.json()).message], [['agy-0'], { role: 'user', content: 'Review the cart' }]);
 });
 
 // The page tells whether it is opened on the viewer's own computer: it asks the viewer at 127.0.0.1 which instance

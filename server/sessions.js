@@ -13,6 +13,7 @@ import { createAttempts } from './attempts.js';
 import { claudeAnswerIn } from './claude-model.js';
 import { codexForkedFrom, codexGoesOnFrom, codexPromptsIn, codexTurnIn, codexUsageIn } from './codex.js';
 import { formats } from './formats.js';
+import { isSubagentId } from './ids.js';
 import { openJoined, whileUnchanged } from './joined.js';
 import { isRecord, text } from '../public/model/narrow.js';
 import { lookBack, parseLine, readLineAt, tailsOf } from './tail.js';
@@ -38,7 +39,6 @@ import { lookBack, parseLine, readLineAt, tailsOf } from './tail.js';
 const sessionFileName = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 /** A Codex session's file: the session's id is the first one in its name — a file the session goes on in names its own after it. */
 const codexFileName = /^rollout-.*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f-]{36})?\.jsonl$/i;
-const subagentId = /^[\w-]{1,64}$/;
 const headBytes = 256 * 1024;
 const summaryBatch = 16;
 const recentMs = 24 * 60 * 60 * 1000;
@@ -363,7 +363,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
    */
   async function findSubagent(file, agentId) {
     // the id comes from a transcript and may be anything, so it must not lead out of the folder
-    if (!subagentId.test(agentId)) return undefined;
+    if (!isSubagentId(agentId)) return undefined;
     const path = file.agent === 'agy' ? agy?.transcriptPath(agentId) : join(subagentsFolder(file), `agent-${agentId}.jsonl`);
     return path !== undefined && (await exists(path)) ? { agent: file.agent, parts: [{ path, end: undefined }] } : undefined;
   }

@@ -12,6 +12,15 @@ export function isSessionId(id) {
 }
 
 /**
+ * A subagent's: of letters and digits, as Claude Code makes them, or the id of agy's conversation that it is.
+ * @param {unknown} id
+ * @returns {id is string}
+ */
+export function isSubagentId(id) {
+  return typeof id === 'string' && /^[0-9a-z-]{1,64}$/i.test(id);
+}
+
+/**
  * A pane's, as herdr makes them: w2:p1, w3D:pK.
  * @param {unknown} id
  * @returns {id is string}

@@ -24,6 +24,7 @@ const keptRead = 8;
  * @typedef {import('./joined.js').TranscriptFile} TranscriptFile
  * @typedef {import('./transcript-cache.js').CachedEntry} CachedEntry
  * @typedef {import('./sessions.js').SessionIndex} SessionIndex
+ * @typedef {import('./sessions.js').SubagentInfo} SubagentInfo
  *
  * What a transcript holds.
  * @typedef {object} Conversation
@@ -216,10 +217,14 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
       return {
         ...reader,
 
-        /** Lists the subagents of the conversation that the session's feed shows. */
+        /**
+         * Lists the subagents of the conversation that the session's feed shows, each with the call that set it going.
+         * @returns {Promise<readonly SubagentInfo[]>}
+         */
         async subagents() {
           const file = await shownBy(session);
-          return file === undefined ? [] : index.subagents(file);
+          if (file === undefined) return [];
+          return formats[file.agent].namesSubagents ? subagentsIn((await tasksIn(file)) ?? []) : index.subagents(file);
         },
 
         /** Lists the background tasks of the session itself. A fork has none before its first message. */
@@ -321,6 +326,15 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
       return readerOf(locate, 'subagent', async () => undefined);
     },
   };
+}
+
+/**
+ * Tells the subagents that a session's tasks name.
+ * @param {readonly import('./tasks.js').Task[]} tasks
+ * @returns {SubagentInfo[]}
+ */
+function subagentsIn(tasks) {
+  return tasks.flatMap(({ kind, id, taskId, title, detail }) => (kind === 'agent' && taskId !== undefined ? [{ agentId: taskId, toolUseId: id, agentType: detail, description: title }] : []));
 }
 
 /**
