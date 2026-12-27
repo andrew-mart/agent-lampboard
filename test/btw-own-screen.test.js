@@ -258,10 +258,13 @@ const quoted = ['  /btw is this bed too dry?', '', '    Water it.', '', '  c to 
 test('Without the alternate screen: what the conversation ends with is not taken for a panel', async () => {
   const inOneColour = quoted.map((line) => line.replace(/\S.*/, (words) => `\u001b[38;2;177;185;249m${words}\u001b[0m`));
   const wordByWord = quoted.map((line) => line.replace(/\S+/g, (word) => `\u001b[38;5;1m${word}\u001b[0m`));
+  // as Python: "is" is a word of the language
+  const oneWord = quoted.map((line) => line.replace(/\bis\b/, (word) => `\u001b[38;5;12m${word}\u001b[0m`));
   const ends = [
     ['● It looks like this:', '', ...quoted],
     ['● It looks like this:', '', ...inOneColour],
     ['● It looks like this:', '', ...wordByWord],
+    ['● It looks like this:', '', ...oneWord],
     ['● Its box, with a line under it:', '', '  ──────────', '  ❯ half a thought', '  ──────────', '    a hint', '  esc to close'],
     ['● Three keys:', '    c copies the answer', '  c to copy · f to fork · esc to close'],
     ['● So it goes on:', '', ...Array(30).fill('  Rake the paths.'), '', '  c to copy · f to fork · esc to close'],

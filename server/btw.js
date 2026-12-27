@@ -289,15 +289,17 @@ export function withoutBoxUnderPanel(screen) {
 }
 
 /**
- * Whether the panel is one that Claude quotes. That is plain, or has the colour of code, as a whole or word by word. In Claude Code's
- * own the command stands out from the question and, where these are scrolled off, the keys from the answer.
+ * Whether the panel is one that Claude quotes. That is plain, or has the colours of code, as a whole, word by word or in some words alone.
+ * In Claude Code's own the command stands out from the question, which is drawn as the keys are, and where these two are scrolled off,
+ * the keys stand out from the answer.
  * @param {readonly string[]} drawn — the lines down to its keys, with their escape sequences
  * @param {PanelInView} panel
  */
 function isQuoted(drawn, { echoAt, end, keysAt }) {
   if (echoAt === undefined) return end > 0 && styleOf(drawn[keysAt] ?? '') === styleOf(drawn[end - 1] ?? '');
   const [command = '', question = ''] = (drawn[echoAt] ?? '').split(/(?<=\/btw)/);
-  return styleOf(question, styleOf(command)) === styleOf(command);
+  const asked = styleOf(question, styleOf(command));
+  return asked === styleOf(command) || asked !== styleOf(drawn[keysAt] ?? '');
 }
 
 /**
