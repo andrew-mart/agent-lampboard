@@ -5,9 +5,8 @@ import { withoutOutside } from '../model/folder-filter.js';
 import { everyGroup, withGroupHidden } from '../model/group-filter.js';
 import { onOneLine, placeOf, searchLayout, sessionsByActivity, tabTarget, workspaceName, workspacesShown } from '../model/herdr.js';
 import { groupLamp, paneLamp } from '../model/lamps.js';
-import { iconsAtHand } from '../model/recent-icons.js';
 import { workspaceTab } from '../model/recent-tabs.js';
-import { labelWithIcon, workspaceIcons } from '../model/tab-icon.js';
+import { labelWithIcon } from '../model/tab-icon.js';
 import { tabName, tabNaming } from '../model/tab-name.js';
 import { groupDroppedBefore, groupedItems, workspaceDropped } from '../model/workspace-groups.js';
 import { h, link } from './dom.js';
@@ -16,7 +15,7 @@ import { allowDragging } from './drag-order.js';
 import { lampOf, voiceLamp } from './herdr-lamps.js';
 import { askName, idToggle, nameWorkspace, pickWorkspaceIcon } from './herdr-naming.js';
 import { iconButton } from './icon-button.js';
-import { createIconPicker } from './icon-picker.js';
+import { createIconPicker, forWorkspace } from './icon-picker.js';
 import { icon } from './icons.js';
 import { createNewWorkspaceForm } from './new-workspace-form.js';
 import { createRowButtons } from './row-buttons.js';
@@ -228,7 +227,7 @@ export function createHerdrSidebar(element, { carryOut, open, folders, lucideTag
    */
   const workspaceNaming = (workspace) => (box) => {
     box.value = workspaceName(workspace);
-    const picker = createIconPicker(workspace.icon, box, { icons: iconsAtHand(iconsNow().recent, workspaceIcons), title: 'Icon of the workspace', lucide: { tags: lucideTags } }, overlays);
+    const picker = createIconPicker(workspace.icon, box, forWorkspace(iconsNow()), overlays);
     return { beside: [picker.element], send: () => (box.value.trim() === '' ? undefined : nameWorkspace(carryOut, workspace, box.value, picker.picked())) };
   };
   /**

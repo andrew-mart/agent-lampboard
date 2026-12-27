@@ -24,6 +24,25 @@ test('The icons used last are at hand first, the latest ahead', () => {
   assert.deepEqual({ workspace: atHand(element), tab: atHand(bar.element) }, { workspace: ['🍉', '🦊', '🐙'], tab: ['🍉', '🦊', '🚀'] });
 });
 
+// A tab's icon stands in its name in herdr, which holds no other
+test("A tab's icon is picked among emoji alone, a workspace's among Lucide's icons too", () => {
+  /** What a view's button of the icons is called, and the kinds of them it opens. @param {HTMLElement} view */
+  const offeredIn = (view) => {
+    pressIn(view, '.herdr-icon-picker > button');
+    return [view.querySelector('.herdr-icon-picker > button')?.getAttribute('aria-label'), [...view.querySelectorAll('.herdr-icon-tab')].map((kind) => kind.textContent)];
+  };
+  const { bar } = barAboveSession();
+  bar.addTabBeside();
+  const tab = offeredIn(bar.element);
+  const { element, sidebar } = changingSidebar();
+  sidebar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
+  clickOn(element, '.herdr-workspace.selected');
+  pressIn(element, '.herdr-row-rename');
+  const workspace = offeredIn(element);
+
+  assert.deepEqual({ tab, workspace }, { tab: ['Icon of the tab', []], workspace: ['Icon of the workspace', ['Emoji', 'Icons']] });
+});
+
 // A workspace's icon is picked by hand as it is named: kept ahead of its name in herdr
 test("An emoji picked beside a workspace's name goes ahead of the name in herdr", async () => {
   const { element, sidebar, asked } = changingSidebar();

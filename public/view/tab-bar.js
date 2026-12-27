@@ -2,8 +2,6 @@
 // The tabs of the workspace of what the page shows, above it, to switch between; the open one to name, to close, and more.
 import { agentPaneOf, placeAmongAll, placeOf, tabTarget, workspaceName } from '../model/herdr.js';
 import { groupLamp } from '../model/lamps.js';
-import { iconsAtHand } from '../model/recent-icons.js';
-import { tabIcons } from '../model/tab-icon.js';
 import { tabName, tabNaming } from '../model/tab-name.js';
 import { workspaceHue } from '../model/workspace-color.js';
 import { askToClose } from './ask-to-close.js';
@@ -12,7 +10,7 @@ import { ontoOtherWorkspace } from './drag-onto-workspace.js';
 import { allowDragging } from './drag-order.js';
 import { keepTitle, lampOf, voiceLamp } from './herdr-lamps.js';
 import { askName, idToggle, pickWorkspaceIcon } from './herdr-naming.js';
-import { createIconPicker, openIconPalette } from './icon-picker.js';
+import { createIconPicker, forTab, openIconPalette } from './icon-picker.js';
 import { emojiIcon, icon } from './icons.js';
 import { createNewTabForm } from './new-tab-form.js';
 import { alongBar } from './placing.js';
@@ -222,7 +220,7 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
     const naming = tabNaming(workspace, tab);
     const box = h('input', { className: 'herdr-tab-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Tab name', 'aria-label': `Name of tab ${tab.label}` } });
     box.value = naming.now.words;
-    const picker = createIconPicker(naming.now.icon, box, { icons: iconsAtHand(iconsNow().recent, tabIcons), title: 'Icon of the tab', lucide: undefined }, overlays);
+    const picker = createIconPicker(naming.now.icon, box, forTab(iconsNow()), overlays);
     const id = idToggle(naming, 'herdr-tab-id-prefix');
     popup.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...id.elements, box]));
     openPopup({ closesOn: 'click', onClose: redraw });
@@ -306,11 +304,9 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
     if (busy) return;
     busy = true;
     const naming = tabNaming(workspace, tab);
-    openIconPalette({
+    openIconPalette(forTab(iconsNow()), {
       from: button,
       hue: String(workspaceHue(workspace.label)),
-      icons: iconsAtHand(iconsNow().recent, tabIcons),
-      lucide: undefined,
       onChoose: (chosen) => {
         const label = naming.labelFor({ ...naming.now, icon: chosen });
         if (label === undefined) return finish();
