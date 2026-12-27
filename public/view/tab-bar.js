@@ -98,11 +98,6 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
   };
 
   /**
-   * The popup as herdr is at what one of its buttons asks: a press elsewhere leaves it open meanwhile, for it tells when
-   * that came to nothing (tellFailed).
-   */
-  const waitInPopup = () => openPopup({ closesOn: 'escape' });
-  /**
    * Said under the open tab's buttons that one of them came to nothing, while they are still those it was pressed among.
    * @param {HTMLElement} button
    * @param {string} words
@@ -111,7 +106,6 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
     if (!popup.contains(button)) return;
     popup.querySelector('.herdr-tab-failed')?.remove();
     popup.append(h('span', { className: 'herdr-tab-failed', text: words }));
-    if (!popup.hidden) openPopup({ closesOn: 'press' });
   };
 
   /** Drawn as herdr was told last. */
@@ -266,7 +260,6 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
         if (target !== undefined) open(target);
       },
       onRefused: () => {
-        overlays.open(asking, { closesOn: 'click' });
         question.classList.add('failed');
         question.textContent = 'herdr did not close the tab.';
       },
@@ -286,8 +279,7 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
     if (busy) return;
     busy = true;
     button.disabled = true;
-    waitInPopup();
-    void carryOut('duplicateTab', { tab: tab.id }).then((outcome) => {
+    void overlays.keepOpen(popup, carryOut('duplicateTab', { tab: tab.id })).then((outcome) => {
       if (outcome.ok) {
         finish();
         open(outcome.target);
@@ -317,8 +309,7 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
       onChoose: (chosen) => {
         const label = naming.labelFor({ ...naming.now, icon: chosen });
         if (label === undefined) return finish();
-        waitInPopup();
-        void carryOut('renameTab', { tab: tab.id, label }).then((outcome) => {
+        void overlays.keepOpen(popup, carryOut('renameTab', { tab: tab.id, label })).then((outcome) => {
           if (outcome.ok) return finish();
           busy = false;
           tellFailed(button, 'herdr did not change the icon.');

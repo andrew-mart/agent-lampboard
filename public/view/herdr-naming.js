@@ -31,12 +31,10 @@ export function askName(box, { within, send, refused }, overlays) {
     const sent = send();
     if (sent === undefined) return close();
     box.disabled = true;
-    overlays.open(within, { closesOn: 'escape' });
-    void sent.then(({ ok }) => {
+    void overlays.keepOpen(within, sent).then(({ ok }) => {
       if (ok) return close();
       // left meanwhile, there is no one to tell
       if (!box.isConnected) return;
-      overlays.open(within, { closesOn: 'click' });
       box.classList.add('failed');
       box.title = refused;
       box.disabled = false;

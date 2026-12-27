@@ -39,11 +39,10 @@ export function createNewTabForm({ within, beside, installed, carryOut, folders,
     message,
   ]);
   let isSending = false;
-  /** @param {boolean} now — while herdr opens the tab a click elsewhere leaves the form open: it may tell why not */
+  /** @param {boolean} now */
   const markSending = (now) => {
     isSending = now;
     for (const button of element.querySelectorAll('button')) button.disabled = now;
-    overlays.open(within, { closesOn: now ? 'escape' : 'click' });
   };
   /** @param {import('../model/herdr-commands.js').TabStart} start */
   const add = async (start) => {
@@ -54,7 +53,7 @@ export function createNewTabForm({ within, beside, installed, carryOut, folders,
     const label = labelWithIcon(picker.icon(), name.value.replace(/\s+/g, ' '));
     const typed = folder.typed();
     const written = typed === undefined ? undefined : systemFolder(typed, folders.separator());
-    const outcome = await carryOut('createTab', { tab: beside.id, start, label: label === '' ? undefined : label, folder: written });
+    const outcome = await overlays.keepOpen(within, carryOut('createTab', { tab: beside.id, start, label: label === '' ? undefined : label, folder: written }));
     if (outcome.ok) {
       if (written !== undefined) folders.remember(written);
       overlays.close(within);
