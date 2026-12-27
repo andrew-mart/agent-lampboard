@@ -9,6 +9,7 @@ import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType } from '@codemirror/view';
 import { findFileRefs } from '../model/file-ref.js';
+import { isEnterMeant } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 
 /**
@@ -236,7 +237,7 @@ class TableWidget extends WidgetType {
         });
       };
       box.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') {
+        if (isEnterMeant(event)) {
           event.preventDefault();
           keep(undefined);
         } else if (event.key === 'Tab') {

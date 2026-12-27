@@ -61,7 +61,7 @@ import { createSystemMeters } from './view/system-meters.js';
 import { createTabBar } from './view/tab-bar.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
 import { createTasksView } from './view/tasks-view.js';
-import { mountTerminal } from './view/terminal-view.js';
+import { createTerminals } from './view/terminal-view.js';
 import { createUsageRows } from './view/usage-rows.js';
 import { browsed, browsedProjectAt, projectAt } from './view/viewer-files.js';
 import { createVoiceDock } from './view/voice.js';
@@ -471,12 +471,13 @@ function openSession(id) {
   state.change({ shown: { kind: 'session', id, agent } });
 }
 
+const terminals = createTerminals();
 /** The terminal of a herdr pane — a shell, nvim, another agent — in place of a session. @param {string} id */
 function openTerminal(id) {
   if (terminal?.id === id) return;
   leave();
   const pane = () => placeOf(state.now().layout, { kind: 'pane', id })?.pane;
-  const view = mountTerminal({ pane: id, size: pane()?.size });
+  const view = terminals.mount({ pane: id, size: pane()?.size });
   const head = heads.overTerminal(id);
   column.showTerminal(view.element, head.element);
   // one opened before the page heard from herdr has its size only then

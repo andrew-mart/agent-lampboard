@@ -4,7 +4,7 @@
 import { parseIcon } from '../model/icon-choice.js';
 import { labelWithIcon, splitTabIcon } from '../model/tab-icon.js';
 import { workspaceHue } from '../model/workspace-color.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { forWorkspace, openIconPalette } from './icon-picker.js';
 
 /**
@@ -26,7 +26,7 @@ import { forWorkspace, openIconPalette } from './icon-picker.js';
 export function askName(box, { within, send, refused }, overlays) {
   const close = () => overlays.close(within);
   box.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' || box.disabled) return;
+    if (!isEnterMeant(event) || box.disabled) return;
     event.preventDefault();
     const sent = send();
     if (sent === undefined) return close();

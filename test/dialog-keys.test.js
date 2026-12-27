@@ -78,6 +78,7 @@ async function keysOfEachButton(agent, drawn) {
   /** What came of the last answer. @type {Promise<import('../public/model/dialog.js').DialogReply> | undefined} */
   let answered;
   const { element, show } = createDialogCard({
+    session,
     asker: agent,
     answer(answer) {
       const taken = parseDialogAnswer(overTheWire(answer));

@@ -2,7 +2,7 @@
 // The form of a new workspace: the folder it opens in, its name, which follows the folder until another is typed, and what
 // it starts with.
 import { systemFolder, workspaceNameOf } from '../model/folders.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { folderExample, offerFolders } from './folder-offers.js';
 import { iconButton } from './icon-button.js';
 import { startButtons } from './start-buttons.js';
@@ -86,7 +86,7 @@ export function createNewWorkspaceForm({ within, installed, carryOut, folders, w
   const element = h('div', { className: 'herdr-new-workspace' }, [folder, choices, name, h('div', { className: 'herdr-new-actions' }, [...starts, cancel]), error, create]);
   // Enter starts Claude Code there
   element.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && event.target instanceof window.HTMLInputElement) void submit('claude', { createsFolder: false });
+    if (isEnterMeant(event) && event.target instanceof window.HTMLInputElement) void submit('claude', { createsFolder: false });
   });
   return { element, focus: () => folder.focus() };
 }

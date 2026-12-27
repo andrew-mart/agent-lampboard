@@ -15,7 +15,7 @@
 // pressed again, by name; the page keeps the choice.
 import { formatBytes } from '../model/format.js';
 import { builtFolders, pathFrom } from '../model/project.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
 
 /**
@@ -260,7 +260,7 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
     new Promise((answer) => {
       const field = h('input', { className: 'project-transfer-name', attrs: { type: 'text', value: name, 'aria-label': `A name to upload ${name} under`, autocomplete: 'off', spellcheck: 'false' } });
       field.addEventListener('keydown', (event) => {
-        if (event.key !== 'Enter') return;
+        if (!isEnterMeant(event)) return;
         event.preventDefault();
         upload.click();
       });
@@ -498,7 +498,7 @@ export function createProjectView({ root, listFolder, search, lookUp, openFile, 
     typing = setTimeout(() => void runSearch(), typingMs);
   });
   field.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') void runSearch();
+    if (isEnterMeant(event)) void runSearch();
   });
   for (const button of [caseToggle, wordToggle, patternToggle]) {
     button.addEventListener('click', () => {

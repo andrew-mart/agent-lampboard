@@ -7,7 +7,7 @@
 // is typed — a file there already written over only once "Replace it" says so. The notes coming again — another device's change — show the note as it is now;
 // what is being typed stays. A note removed — here or elsewhere — is left at once.
 import { nameInList } from './desk-view.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
 import { noteName, noteTitle } from '../model/notes.js';
 import { saveAsTyped } from './save-as-typed.js';
@@ -93,7 +93,7 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
     showName();
   });
   field.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter') return;
+    if (!isEnterMeant(event)) return;
     // the name given, on to what the note says
     event.preventDefault();
     ownName.saveNow();
@@ -140,7 +140,7 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
     saving.addEventListener('click', () => write(false));
     leaving.addEventListener('click', () => overlays.close(filing));
     path.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter') return;
+      if (!isEnterMeant(event)) return;
       event.preventDefault();
       write(false);
     });

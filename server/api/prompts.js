@@ -41,9 +41,6 @@ const cutPace = { pollMs: 250, giveUpMs: 15 * 60_000 };
 /** How often a reply that is waited for shows that it is still coming. */
 const keepAliveMs = 15_000;
 
-/** In the id of a question shown in part, ahead of when the transcript was written to last. */
-const writtenAtMark = '@';
-
 /** @type {readonly import('../rewind.js').RewindAction[]} */
 const rewindActions = ['both', 'conversation', 'code', 'summarize-from', 'summarize-up-to'];
 
@@ -96,26 +93,9 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
     },
   };
 
-  /**
-   * The id of a question that the terminal shows a part of alone, which the next one may be alike in. The agent writes nothing into the
-   * transcript while it waits for an answer: when it last did tells the two apart.
-   * @param {string} session
-   * @param {string} id — of that part
-   */
-  async function idOfPart(session, id) {
-    return `${id}${writtenAtMark}${String(await transcripts.of(session).writtenAt())}`;
-  }
-
-  /** What the session's terminal shows, a question in it told from the next one. @param {string} session */
-  async function liveOf(session) {
-    const live = await composer.liveState(session);
-    if (live.state !== 'live' || live.dialog?.isPart !== true) return live;
-    return { ...live, dialog: { ...live.dialog, id: await idOfPart(session, live.dialog.id) } };
-  }
-
   /** What the session's terminal shows, and the prompt that its agent got cut short, whole. @param {Asked & import('../http.js').OfSession} asked */
   async function sendLive({ session, response }) {
-    const live = await liveOf(session);
+    const live = await composer.liveState(session);
     const held = cuts.held(session);
     return sendJson(response, held === undefined ? live : { ...live, cut: { text: held.text, lost: held.cut.lost, after: held.cut.after } });
   }
@@ -228,10 +208,8 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
   async function answer({ session, body, response }) {
     const given = parseDialogAnswer(body);
     if (given === undefined) return refuse(response, 400, 'Bad answer');
-    const [dialog = '', writtenAt] = given.dialog.split(writtenAtMark);
-    if (writtenAt !== undefined && given.dialog !== (await idOfPart(session, dialog))) return sendJson(response, { ok: false, error: 'no-dialog' });
     // the answer to /rewind, typed in the page's box, puts a message back: the page gets it whole, from the transcript
-    const outcome = await composer.answer(session, { ...given, dialog }, async () => menuMessages(await conversationOf(session)));
+    const outcome = await composer.answer(session, given, async () => menuMessages(await conversationOf(session)));
     if (!outcome.ok) return sendJson(response, outcome);
     if (outcome.rewind !== undefined) await transcripts.of(session).noteRewind(outcome.rewind);
     return sendJson(response, { ok: true, prompt: outcome.prompt });

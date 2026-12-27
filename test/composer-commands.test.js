@@ -44,8 +44,8 @@ async function boxWithCommands(t) {
     box.dispatchEvent(new window.Event('input', { bubbles: true }));
     await settle();
   };
-  /** @param {string} key */
-  const press = (key) => box.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  /** @param {string} key @param {KeyboardEventInit} [how] */
+  const press = (key, how) => box.dispatchEvent(new window.KeyboardEvent('keydown', { key, ...how, bubbles: true, cancelable: true }));
   const menu = () => {
     const list = composer.element.querySelector('.command-menu');
     return list instanceof window.HTMLElement && !list.hidden ? [...list.querySelectorAll('.command-name')].map((name) => name.textContent) : [];
@@ -62,6 +62,9 @@ test('composer_Should_OfferCommandsWhileOneIsTyped_AndPutThePickedOneInTheBox', 
   await type('/co');
   const shown = menu();
   press('ArrowDown');
+  // one that ends a word being composed picks nothing yet
+  press('Enter', { keyCode: 229, isComposing: true });
+  const composed = menu();
   press('Enter');
   const picked = { text: box.value, menu: menu() };
   await type('/co');
@@ -76,8 +79,8 @@ test('composer_Should_OfferCommandsWhileOneIsTyped_AndPutThePickedOneInTheBox', 
   const further = menu();
 
   assert.deepEqual(
-    { shown, picked, escaped, clicked, further, posted },
-    { shown: ['/config', '/compact'], picked: { text: '/compact ', menu: [] }, escaped: [], clicked: '/tdd ', further: [], posted: [] },
+    { shown, composed, picked, escaped, clicked, further, posted },
+    { shown: ['/config', '/compact'], composed: shown, picked: { text: '/compact ', menu: [] }, escaped: [], clicked: '/tdd ', further: [], posted: [] },
   );
 });
 

@@ -1,8 +1,8 @@
 // @ts-check
 // Keys a phone's keyboard lacks, under a terminal on the page: Esc, Tab, the arrows, Enter and Ctrl+C — what a terminal
 // program's menus and questions are answered with, Claude Code asking whether to trust a folder among them. Each goes
-// as the terminal sends its own key. The clipboard's key pastes what the clipboard holds, as a paste in the terminal
-// goes: a long press on a phone may bring up no menu to paste from.
+// as the terminal sends its own key. One more pastes what the clipboard holds: a long press on a phone may bring up no menu to
+// paste from.
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -19,17 +19,13 @@ const keys = [
 ];
 
 /**
- * @param {{ send: (data: string) => void, paste: (text: string) => void, readClipboard: () => Promise<string> }} actions —
- *   send: a key, to the terminal's pane; paste: words pasted into the terminal; readClipboard: what the clipboard holds,
- *   refused where the browser keeps it closed
+ * @param {{ send: (data: string) => void, paste: () => void }} actions — send: a key, to the terminal's pane; paste: what the
+ *   clipboard holds, there too
  * @returns {HTMLElement}
  */
-export function createKeyBar({ send, paste, readClipboard }) {
+export function createKeyBar({ send, paste }) {
   const pasting = h('button', { className: 'terminal-key terminal-paste', title: 'Paste', attrs: { type: 'button', 'aria-label': 'Paste' } }, [icon('paste')]);
-  pasting.addEventListener('click', () => {
-    // a clipboard the browser keeps closed pastes nothing
-    void readClipboard().then(paste, () => undefined);
-  });
+  pasting.addEventListener('click', () => paste());
   const all = [
     ...keys.map(({ label, name, data }) => {
       const key = h('button', { className: 'terminal-key', text: label, attrs: { type: 'button', 'aria-label': name } });

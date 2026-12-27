@@ -15,7 +15,7 @@ import { agyHome, agyTranscript } from '../test-support/agy-home.js';
 import { freePort } from '../test-support/free-port.js';
 import { programOf } from '../test-support/program.js';
 import { idleComputer, put, startViewerIn } from '../test-support/real-viewer.js';
-import { simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
+import { showing, simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 import { simulatedHerdr } from '../test-support/simulated-herdr.js';
 import { tempDir } from '../test-support/temp-dir.js';
 
@@ -51,7 +51,13 @@ const keptByAgy = (home, pid, ...more) =>
 async function keptByCodex(home, { id, title }, ...records) {
   await put(join(home, `codex/thread-writer-locks/${id}.lock`), '');
   await putLines(home, 'codex/session_index.jsonl', { id, thread_name: title.replace(' | garden', '') });
-  await putLines(home, `codex/sessions/2026/11/09/rollout-2026-11-09T09-00-00-${id}.jsonl`, { type: 'session_meta', payload: { id, cwd: garden, source: 'cli' } }, ...records);
+  await writtenByCodex(home, `09-00-00-${id}`, { type: 'session_meta', payload: { id, cwd: garden, source: 'cli' } }, ...records);
+}
+/** More lines in a file of Codex's. @param {string} home @param {string} name - when its thread began it, and the thread's id @param {...object} records */
+async function writtenByCodex(home, name, ...records) {
+  const day = join(home, 'codex/sessions/2026/11/09');
+  await mkdir(day, { recursive: true });
+  await appendFile(join(day, `rollout-2026-11-09T${name}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(''));
 }
 /** An entry's id. @param {{ uuid: string }} entry */
 const uuidOf = ({ uuid }) => uuid;
@@ -121,6 +127,27 @@ test('A prompt goes from the page into the pane of its session, whichever agent 
   assert.deepEqual(replies, tabs.map(({ pane }) => ({ ok: true, pane })));
   assert.deepEqual(tabs.map(({ runs }) => runs?.terminal.sent), [['Water it', 'enter'], ['Water it', 'alt+m'], ['Water it', 'enter']]);
 });
+
+// Of a long command Codex shows the beginning, and the next one may look the same. Its thread's file tells the two apart: Codex writes there once
+// a command ran, and nothing while it waits for an answer. A thread goes on in another file once its user edits a prompt
+for (const [how, name] of Object.entries({ 'goes on': `09-00-00-${peas.id}`, 'goes on in another file': `09-05-00-${peas.id}_01a13634-ffff-7c90-ae35-9f11f984db97` })) {
+  test(`An answer to a command that Codex shows a part of is refused once its thread ${how}`, async (t) => {
+    const home = await newHome();
+    const herdr = simulatedHerdr();
+    const command = ['  Would you like to run the following command?', '', "  $ python3 - <<'EOF'", '  import os', '', '  [… 61 lines] ^a view all', '› 1. Yes, proceed (y)', '  2. No (esc)', '', '  Press enter to confirm or esc to cancel'];
+    const tab = herdr.open('w1', { ...peas, starts: () => showing(simulatedCodex(), () => command) });
+    await keptByCodex(home, peas);
+    const { ask, tell } = pageOf(await startViewerIn(t, home, { herdr: { run: herdr.run, isQuick: true }, computer }));
+    const asked = async () => (await ask(`/api/live?session=${peas.id}`)).dialog;
+    const approve = (/** @type {{ id: string }} */ { id }) => tell('/api/dialog', { session: peas.id, dialog: id, pressed: { option: 0 }, words: '' });
+    const [first, again] = [await asked(), await asked()];
+
+    await writtenByCodex(home, name, { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', status: 'completed' } } });
+    const replies = [await approve(first), await approve(await asked())];
+
+    assert.deepEqual({ isSame: first.id === again.id, replies, sent: tab.runs?.terminal.sent }, { isSame: true, replies: [{ ok: false, error: 'no-dialog' }, { ok: true }], sent: ['enter'] });
+  });
+}
 
 // It is started anew with every update. The answers were lost on the way, and the page tells both again under their ids. The agent
 // would do all of it once more, and what the note said before would come back as a note of its own
