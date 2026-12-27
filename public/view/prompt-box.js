@@ -346,6 +346,11 @@ function createPromptBox(session, page) {
 
     /** The reader wrote in the box: its words as they are now. @param {string} text */
     type: (text) => set({ text }),
+    /** Paste was pressed: what it is to give has its place in the box. @returns {() => void} — it is there, or does not come */
+    holdPlace() {
+      set({ pasting: held.pasting + 1 });
+      return () => set({ pasting: held.pasting - 1 });
+    },
     attach,
     /** A picture taken out of the box again: known by its bytes, of which some may be uploaded since. @param {AttachedImage} image */
     detach: ({ blob }) => set({ images: held.images.filter((one) => one.blob !== blob) }),

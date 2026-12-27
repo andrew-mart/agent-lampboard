@@ -18,6 +18,7 @@ function buttonOver(clipboard) {
   /** @type {(string | string[])[]} */
   const got = [];
   const button = createPasteButton({
+    holdPlace: () => () => undefined,
     onWords: (words) => got.push(words),
     onPictures: (pictures) => got.push(pictures.map(({ name, type }) => `${name}, ${type}`)),
     onRefused: (why) => got.push(why),

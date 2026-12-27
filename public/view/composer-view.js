@@ -64,6 +64,7 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
   const phraseBar = createPhraseBar({ ...phrases, put: putAtCursor });
   const pictures = createAttachmentPicker({ add: box.attach, remove: box.detach });
   const paste = createPasteButton({
+    holdPlace: box.holdPlace,
     onWords: (words) => field.put(withPasted(input.value, words, caret(), input.selectionEnd)),
     onPictures: box.attach,
     onRefused: (why) => box.say(why, 'error'),

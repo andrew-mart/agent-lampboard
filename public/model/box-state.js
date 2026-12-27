@@ -69,6 +69,7 @@ export const ways = /** @type {const} */ (['now', 'throughFile']);
  * @property {string} text
  * @property {readonly AttachedImage[]} images
  * @property {{ done: number, total: number } | undefined} reading — the pictures picked and not read yet
+ * @property {number} pasting — how many times Paste was pressed and the clipboard has not come
  * @property {Sending | undefined} sending
  * @property {'arrow' | 'sending' | 'sent'} sign — on the send button; sent: for a moment, once the terminal took a prompt
  * @property {boolean} isDriving — something else is being done in the terminal: one thing at a time
@@ -108,6 +109,7 @@ export function boxWith(text) {
     text,
     images: [],
     reading: undefined,
+    pasting: 0,
     sending: undefined,
     sign: 'arrow',
     isDriving: false,
@@ -162,7 +164,9 @@ export function whatCan(held) {
   const { isReachable, view } = held.terminal;
   // closed once the viewer tells that the session takes no prompt now — asking something, ended — not before it tells
   const isClosed = isReachable && !view.enabled;
-  const isReady = view.enabled && !isAskedAside(held) && held.reading === undefined;
+  // a prompt does not go without what was asked for into it
+  const isPasted = held.pasting === 0;
+  const isReady = view.enabled && !isAskedAside(held) && isPasted && held.reading === undefined;
   const isFree = isReady && !isBusy(held);
   const hasWords = held.text.trim() !== '';
   const isEmpty = !hasWords && held.images.length === 0;
@@ -174,7 +178,7 @@ export function whatCan(held) {
     // out of the viewer's reach the box only sends, to wait
     attach: view.enabled && isReachable && !isBusy(held),
     paste: !isClosed && !isBusy(held),
-    setAside: view.enabled && isReachable && hasWords,
+    setAside: view.enabled && isReachable && isPasted && hasWords,
     sendLater: isFree && isReachable && isEmpty,
     drive: view.enabled && isReachable && !isBusy(held) && !isAskedAside(held),
   };

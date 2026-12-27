@@ -454,3 +454,43 @@ test('A prompt that waited and is refused in plain words is told so, not sent ag
   assert.equal(sent(page).length, 1);
   assert.deepEqual(page.texts('.composer-waiting-row.refused .composer-waiting-text'), ['Run the tests']);
 });
+
+/** What the browser has for a page that asks for the clipboard. @param {{ readText: () => Promise<string> } | undefined} clipboard */
+const browserHas = (clipboard) => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard });
+
+// the browser may ask its reader first
+test('Paste pressed, a prompt does not go before what the clipboard holds is in it, however late that comes', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  browserHas({ readText: () => new Promise((resolve) => setTimeout(() => resolve("last month's totals"), 3000)) });
+  await page.type('Fix ');
+  await page.press('Paste from the clipboard');
+
+  for (const button of ['Send', 'Set aside for later']) await page.press(button);
+  await page.key('Enter');
+  const meanwhile = [sent(page), page.texts('.later-text'), page.box().text];
+  await page.passes(3000);
+  await page.key('Enter');
+
+  assert.deepEqual([meanwhile, sent(page), page.box().text], [[[], [], 'Fix '], [[checkout.id, "Fix last month's totals"]], '']);
+});
+
+for (const { how, clipboard, ms = 0 } of [
+  { how: 'that the browser keeps from the page', clipboard: { readText: () => Promise.reject(new DOMException('Read permission denied.', 'NotAllowedError')) } },
+  { how: 'that a page not secure does not have', clipboard: undefined },
+  { how: 'with no words in it', clipboard: { readText: async () => '' } },
+  { how: 'that does not come for a minute', clipboard: { readText: () => new Promise(() => undefined) }, ms: 60_000 },
+]) {
+  test(`A clipboard ${how} is told of, and the prompt goes without it`, async (t) => {
+    const page = await openPage(t, knows, atCheckout);
+    browserHas(clipboard);
+    await page.type('Run the tests');
+
+    await page.press('Paste from the clipboard');
+    await page.passes(ms);
+    const told = page.texts('.composer-status').join();
+    await page.key('Enter');
+
+    assert.match(told, /clipboard/);
+    assert.deepEqual(sent(page), [[checkout.id, 'Run the tests']]);
+  });
+}
