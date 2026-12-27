@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
+import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 
 // A page opened through a tunnel, at an address of its own, in a browser with a mouse
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://viewer.example.com/' });
@@ -80,4 +81,17 @@ test('editorOpener_Should_FindViewerHere_When_BrowserSendsThisComputersAddressTh
   browser({ name: 'loopback-network', state: () => 'prompt' }, () => true, { route: 'proxy' });
 
   assert.equal(await createEditorOpener(Promise.resolve(viewer)).check(), 'same');
+});
+
+// Windows is asked twice for it, by PowerShell, which may take twenty seconds each time
+test('The editor is waited for as long as the viewer may take to start it, longer than most of what it is told', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const byHand = createViewerByHand();
+  const opening = createEditorOpener(Promise.resolve(viewer)).open('/home/ann/shop/clock.js', 1);
+
+  t.mock.timers.tick(40_000);
+  const meanwhile = byHand.waiting();
+  t.mock.timers.tick(20_000);
+
+  assert.deepEqual([meanwhile, await opening], [['POST /api/open-in-editor'], { ok: false, error: 'no-answer' }]);
 });

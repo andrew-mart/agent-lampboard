@@ -1,6 +1,7 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { browsedProjectAt, foldersIn, foldersThere, projectAt } from '../public/view/viewer-files.js';
+import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 
 Object.assign(globalThis, { location: { origin: 'https://viewer.example' } });
 /** What the viewer answers, by the address asked: out of its reach where there is nothing. @type {Record<string, unknown>} */
@@ -41,6 +42,22 @@ test('A folder opened by its path is listed as the path was looked for, in the o
 
   assert.deepEqual([listing?.ok, asked], [true, ['/api/browse?path=/home/ann&order=modified']]);
   assert.notEqual(project.key, projectAt('/home/ann').key);
+});
+
+// It gives its language server twenty-five seconds, and eight more to a computer that may be asleep
+test('A name is waited for as long as the viewer may take to look it up, longer than most of what it is told', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { fetch } = globalThis;
+  t.after(() => Object.assign(globalThis, { fetch }));
+  const viewer = createViewerByHand();
+  const place = { name: 'now', path: '/home/ann/shop/clock.js', line: 1, column: 1, owner: /** @type {const} */ ('own'), role: /** @type {const} */ ('any'), text: 'now()' };
+  void projectAt('/home/ann/shop').lookUp({ place, intent: 'uses' });
+
+  t.mock.timers.tick(33_000);
+  const meanwhile = viewer.waiting();
+  t.mock.timers.tick(20_000);
+
+  assert.deepEqual([meanwhile, viewer.waiting()], [['POST /api/names'], []]);
 });
 
 test('A file downloads in Safari from the app of a phone, which cannot save it itself', (t) => {

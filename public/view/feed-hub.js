@@ -11,7 +11,7 @@
 // which may be well: a phone loses one under way. The feed is asked for again over the same stream.
 // Over it too the viewer tells what changed of what the page shows (server/changes.js), where the page asked every few
 // seconds whether anything had.
-import { answerMs, isToCome, refusalIn, tellViewer } from './ask-viewer.js';
+import { isToCome, refusalIn, tellViewer } from './ask-viewer.js';
 import { createRetry } from './retry.js';
 
 /**
@@ -64,7 +64,7 @@ export function createBrowserFeedHub({ isApp, openSession }) {
   return createFeedHub({
     page: [...crypto.getRandomValues(new Uint8Array(12))].map((byte) => byte.toString(16).padStart(2, '0')).join(''),
     connect: (url) => new EventSource(url),
-    post: async (path, body) => refusalIn(await tellViewer(path, body, { withinMs: answerMs })),
+    post: async (path, body) => refusalIn(await tellViewer(path, body)),
     ...(isApp ? { foreground: { session: openSession, timeoutMs: 1500 } } : {}),
     onBackInSight(resume, hide) {
       const look = () => (document.visibilityState === 'visible' ? resume() : hide());

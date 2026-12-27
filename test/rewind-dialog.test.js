@@ -99,7 +99,7 @@ test('The rewind chosen is told to the viewer with its session and message; the 
   await viewer.next('POST /api/rewind').answer({ ok: true, prompt: 'Redraw the old map' });
 
   assert.deepEqual(body, { session: 's1', prompt: 'codex-1', action: 'conversation' });
-  assert.deepEqual(unanswered, ['The viewer server did not answer.', [], []]);
+  assert.deepEqual(unanswered, ['The viewer did not answer: the session may be rewound all the same. Look at its terminal before you try again.', [], []]);
   assert.deepEqual([dialog.isOpen(), dialog.done], [false, [['s1', 'Rewound. The message is back in the box — edit it and send.', 'Redraw the old map']]]);
 });
 

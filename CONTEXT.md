@@ -158,7 +158,9 @@ The rest is in `public/view/`:
 - **A key that opened or closed something does nothing more while held down** (`public/view/overlays.js`): the Escape that closed a menu would stop the agent.
   An Enter that ends a composed word sends nothing (`isEnterMeant` in `public/view/dom.js`).
 - **The page asks for no news by a timer while it is out of sight** (`public/view/polling.js`). The viewer tells it over its stream what changed (`topics` in `server/http.js`), and it asks then.
-- **Polls, prompts and changes have a time limit** (`withinMs` in `public/view/ask-viewer.js`). A phone loses requests without an error, and what comes after one would wait for good.
+- **Polls, and whatever the page tells the viewer, have a time limit** (`answerMs` in `public/view/ask-viewer.js`). A phone loses requests without an error, and what comes after one would wait for good.
+  What may take the viewer longer has a longer limit of its own, or says every few seconds that it is under way (`sendOnceDone` in `server/http.js`).
+  A command to herdr that was given up may be done all the same: the page says so, and looks at herdr (`carryOut` in `public/view/herdr-catch-up.js`).
 - **A text of an agent becomes markup only by `renderMarkdown`** (`public/view/markdown.js`), which sanitizes it. Otherwise a script in an answer runs in the page, which can type into terminals.
 - **No test uses the home folder, an agent or the herdr of whoever runs it** (`test-support/home-folder.js`, `test-support/own-agents.js`). Otherwise it works on their files and their account.
 - **The viewer in memory answers as the real one does** (`test/memory-viewer.test.js`). Otherwise the page is tested against answers that it never gets. A new address is added to both.

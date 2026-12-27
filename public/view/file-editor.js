@@ -5,7 +5,7 @@
 // unsaved when the panel shows something else are kept, and come back when the file is edited again. The name at the
 // cursor is looked up in the project: its definition, what implements it, its uses.
 import { isRecord, text } from '../model/narrow.js';
-import { answerMs, refusalIn, tellViewer } from './ask-viewer.js';
+import { refusalIn, tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { createEditedText, editorIsMissing } from './edited-text.js';
 import { icon } from './icons.js';
@@ -330,7 +330,7 @@ function fileRead(path, { text, version }) {
  *   — changed: what the file holds now, when it was written since it was read
  */
 async function writeFile(save) {
-  const answer = await tellViewer('/api/file/save', save, { withinMs: answerMs });
+  const answer = await tellViewer('/api/file/save', save);
   const refusal = refusalIn(answer);
   const file = isRecord(answer) ? answer : {};
   const [content, version] = [text(file.content), text(file.version)];

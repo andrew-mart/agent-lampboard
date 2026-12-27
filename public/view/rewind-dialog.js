@@ -28,6 +28,8 @@ const notes = /** @type {const} */ ({ claude: 'Edits made by shell commands are 
  */
 const onlyChoice = { claude: undefined, codex: 'conversation', agy: 'both' };
 
+const unheard = 'The viewer did not answer: the session may be rewound all the same. Look at its terminal before you try again.';
+
 /**
  * @param {{ onDone: (session: string, rewound: { says: string, prompt: string | undefined }) => void }} hooks — a session was
  *   rewound: the page may show another one by then; says: what its reader is told of it; prompt: the message, back for editing
@@ -70,7 +72,7 @@ export function createRewindDialog({ onDone }, overlays) {
         tell('ok', 'Rewinding in the terminal…');
         const reply = await post(sessionId, prompt.id, action);
         showBusy(false);
-        if (reply?.ok !== true) return tell('error', reply === undefined ? 'The viewer server did not answer.' : rewindMessage(reply, agent));
+        if (reply?.ok !== true) return tell('error', reply === undefined ? unheard : rewindMessage(reply, agent));
         within.close();
         onDone(sessionId, { says: rewindMessage(reply, agent), prompt: reply.prompt });
       };

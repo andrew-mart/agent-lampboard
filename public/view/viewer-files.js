@@ -17,6 +17,12 @@ import { isHomeScreenApp } from './page-address.js';
  */
 
 /**
+ * How long a name is waited for: the viewer gives a language server 25 s of it (server/language-servers.js: lookUp), and another
+ * computer 8 s more to be reached (server/computers.js).
+ */
+const lookUpMs = 40_000;
+
+/**
  * A project: its folders, its text searched, what a file in it imports, its files downloaded and uploaded.
  * @param {string} root — its folder
  * @returns {Project}
@@ -136,7 +142,7 @@ async function searchIn(root, query, file) {
  * @returns {Promise<unknown>} — the reply, none when there was no answer
  */
 async function askLanguageServer({ place: { name, path, line, column }, intent }) {
-  return tellViewer('/api/names', { name, path, line, column, intent });
+  return tellViewer('/api/names', { name, path, line, column, intent }, { withinMs: lookUpMs });
 }
 
 /**

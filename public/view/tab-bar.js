@@ -1,6 +1,7 @@
 // @ts-check
 // The tabs of the workspace of what the page shows, above it, to switch between; the open one to name, to close, and more.
 import { agentPaneOf, placeAmongAll, placeOf, tabTarget, workspaceName } from '../model/herdr.js';
+import { whyNotDone } from '../model/herdr-commands.js';
 import { groupLamp } from '../model/lamps.js';
 import { tabName, tabNaming } from '../model/tab-name.js';
 import { workspaceHue } from '../model/workspace-color.js';
@@ -224,7 +225,7 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
     button.disabled = true;
     void carryOut('setTabLamps', { tab: tab.id, lamps: tab.lamps === 'off' ? 'on' : 'off' }).then((outcome) => {
       button.disabled = false;
-      if (!outcome.ok) tellFailed(button, 'Its lamps stayed as they were.');
+      if (!outcome.ok) tellFailed(button, whyNotDone(outcome, 'Its lamps stayed as they were.'));
     });
   };
 
@@ -280,9 +281,9 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
         if (outcome.ok && target !== undefined) lead(target);
         return outcome;
       },
-      onRefused: () => {
+      onRefused: (outcome) => {
         question.classList.add('failed');
-        question.textContent = 'herdr did not close the tab.';
+        question.textContent = whyNotDone(outcome, 'herdr did not close the tab.');
       },
     });
     yes.focus();
@@ -304,11 +305,11 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
       if (outcome.ok) lead(outcome.target);
       return outcome;
     };
-    waitInMenu(duplicate(), ({ ok }) => {
-      if (ok) return finish();
+    waitInMenu(duplicate(), (outcome) => {
+      if (outcome.ok) return finish();
       busy = false;
       button.disabled = false;
-      tellFailed(button, 'herdr did not open a copy.');
+      tellFailed(button, whyNotDone(outcome, 'herdr did not open a copy.'));
     });
   };
 
@@ -330,10 +331,10 @@ export function createTabBar({ carryOut, address, folders, toggleKept, corner },
       onChoose: (chosen) => {
         const label = naming.labelFor({ ...naming.now, icon: chosen });
         if (label === undefined) return finish();
-        waitInMenu(carryOut('renameTab', { tab: tab.id, label }), ({ ok }) => {
-          if (ok) return finish();
+        waitInMenu(carryOut('renameTab', { tab: tab.id, label }), (outcome) => {
+          if (outcome.ok) return finish();
           busy = false;
-          tellFailed(button, 'herdr did not change the icon.');
+          tellFailed(button, whyNotDone(outcome, 'herdr did not change the icon.'));
         });
       },
       onAway: goOn,

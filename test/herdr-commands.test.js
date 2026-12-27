@@ -149,31 +149,39 @@ test('A threshold to compact at is a threshold, null for agy’s own, or left ou
   assert.deepEqual(readAs('restartSession', 'compactAt', [' 800k ', null, undefined, '800K; rm -rf ~', '', 7]), ['800K', null, undefined, { refusal }, { refusal }, { refusal }]);
 });
 
-// The viewer may be out of reach, or something in front of it answer in its place
-const noReply = [{ ok: true, more: 'x' }, undefined, 'Log in', null, { ok: false, error: 'boom', target: '#/pane/w2:p9' }];
+const failed = { ok: false, error: 'failed' };
+/** Nothing is heard of a command: the viewer is out of reach, or something in front of it answers in its place. */
+const [unheardOf, noAnswer] = [[undefined, 'Log in', null, {}], { ok: false, error: 'no-answer' }];
+/** What each command is told by any reply but its own. @param {import('../public/model/herdr-commands.js').CommandName} name */
+const toldByOthers = (name) => [{ ok: false, error: 'boom', target: '#/pane/w2:p9' }, ...unheardOf].map((json) => readReply(name, json));
+/** The viewer alone says that a command was not done. */
+const notDoneOrUnheardOf = [failed, ...unheardOf.map(() => noAnswer)];
 
-test('A command is done or not, a name left blank told apart; any other reply is one not done', () => {
-  const failed = { ok: false, error: 'failed' };
+test('A command is done or not, a name left blank told apart; one that nothing is heard of may be done', () => {
+  const told = [{ ok: true }, { ok: false, error: 'empty' }];
 
-  assert.deepEqual([{ ok: true }, { ok: false, error: 'empty' }, ...noReply].map((json) => readReply('renameTab', json)), [{ ok: true }, { ok: false, error: 'empty' }, { ok: true }, failed, failed, failed, failed]);
+  assert.deepEqual([...told, { ok: true, more: 'x' }].map((json) => readReply('renameTab', json)), [...told, { ok: true }]);
+  assert.deepEqual(toldByOthers('renameTab'), notDoneOrUnheardOf);
 });
 
 for (const name of /** @type {const} */ (['createTab', 'duplicateTab', 'reopenSession']))
-  test(`${name} replies with the address of the tab, or that its folder is not there; any other reply is a tab not opened`, () => {
-    const [opened, noFolder, failed] = [{ ok: true, target: '#/pane/w2:p9' }, { ok: false, error: 'no-folder' }, { ok: false, error: 'failed' }];
+  test(`${name} replies with the address of the tab, or that its folder is not there; without an address the tab may be open`, () => {
+    const told = [{ ok: true, target: '#/pane/w2:p9' }, { ok: false, error: 'no-folder' }];
 
-    assert.deepEqual([opened, noFolder, { ok: true, target: 7 }, ...noReply].map((json) => readReply(name, json)), [opened, noFolder, ...Array(6).fill(failed)]);
+    assert.deepEqual([...told, { ok: true, target: 7 }].map((json) => readReply(name, json)), [...told, noAnswer]);
+    assert.deepEqual(toldByOthers(name), notDoneOrUnheardOf);
   });
 
 test('createWorkspace replies with the address of the workspace, or why it was not opened', () => {
   const told = [{ ok: true, target: '#/pane/w5:p1' }, { ok: false, error: 'no-folder' }, { ok: false, error: 'not-created' }, { ok: false, error: 'empty' }];
 
-  assert.deepEqual([...told, ...noReply].map((json) => readReply('createWorkspace', json)), [...told, ...Array(5).fill({ ok: false, error: 'failed' })]);
+  assert.deepEqual(told.map((json) => readReply('createWorkspace', json)), told);
+  assert.deepEqual(toldByOthers('createWorkspace'), notDoneOrUnheardOf);
 });
 
 test('moveTabToWorkspace replies with the new ids of its panes, one told without them left out', () => {
-  const [moved, failed] = [{ from: 'w2:p1', to: 'w3:p4' }, { ok: false, error: 'failed' }];
+  const moved = { from: 'w2:p1', to: 'w3:p4' };
 
   assert.deepEqual(readReply('moveTabToWorkspace', { ok: true, panes: [moved, { from: 'w2:p2' }, 'w2:p3', { from: 1, to: 'w3:p5' }] }), { ok: true, panes: [moved] });
-  assert.deepEqual(noReply.map((json) => readReply('moveTabToWorkspace', json)), Array(5).fill(failed));
+  assert.deepEqual(toldByOthers('moveTabToWorkspace'), notDoneOrUnheardOf);
 });
