@@ -161,14 +161,42 @@ function questionFooter(screen) {
   return { previous: footer.includes('prev question'), next: footer.includes('next question') };
 }
 
+/** The key that gives an answer, but for a question asked while Codex works, which is told of otherwise: Esc is no key to leave that. */
+const answeringKey = /\benter to (?:submit|confirm)\b/i;
+
 /**
- * Whether Codex asks something in its plan mode: it tells of the notes to an answer there. Nothing of it is marked as its box is, but the
- * prompt over it is.
- * @param {string} screen
+ * Whether Codex asks something in its box's place: the keys told for it end the screen. Such keys may be told in the conversation, or in a
+ * draft, but the box is under those, or its rule or footer.
+ * @param {readonly string[]} lines
  */
-function asksInPlanMode(screen) {
-  const footer = screen.trimEnd().split('\n').slice(-footerLines).map((line) => line.trim()).join(' ');
-  return / notes \| enter to submit (?:answer|all)\b/.test(footer);
+function endsInAnsweringKeys(lines) {
+  const keys = lines.findLastIndex((line, at) => answeringKey.test(`${line.trim()} ${(lines[at + 1] ?? '').trim()}`));
+  return keys !== -1 && !lines.slice(keys).some((line) => isBoxLine(line) || ruleLine.test(line) || boxFooter.test(line));
+}
+
+/**
+ * Whether it is set in as the conversation is, the row under the cursor too: in its plan mode, or about a tool of an MCP server.
+ * @param {readonly string[]} lines
+ */
+function asksSetIn(lines) {
+  return endsInAnsweringKeys(lines) && lines.findLast((line) => /^ {0,2}› /.test(line))?.startsWith('  ') === true;
+}
+
+/** The keys told under what Codex asks over the conversation. */
+const keysOver = 'enter select · esc back';
+
+/**
+ * What Codex asks over the conversation — whether to give it full access — as it would stand at the screen's edge, without what is left of
+ * the conversation beside it. Its empty box is still drawn under it, but tells of no shortcuts then.
+ * @param {readonly string[]} lines
+ * @returns {string[] | undefined}
+ */
+function askedOver(lines) {
+  const keys = lines.findLastIndex((line) => line.trimEnd().endsWith(keysOver));
+  const edge = (lines[keys] ?? '').indexOf(keysOver) - 2;
+  const under = lines.slice(keys + 1);
+  const isOverEmptyBox = under.includes(promptMark + codexPlaceholder) && !under.some((line) => boxFooter.test(line));
+  return edge > 0 && isOverEmptyBox ? lines.slice(0, keys + 1).map((line) => line.slice(edge)) : undefined;
 }
 
 /** An option of a picker: the chosen one marked ›, the others indented as far. */
@@ -200,9 +228,10 @@ const setIn = /^(?: {2}|\s*$)/;
 export function codexDialog(screen) {
   if (codexInputBox(screen) !== undefined) return undefined;
   const beside = questionFooter(screen);
-  const drawn = screen.split('\n');
-  // a question asked while Codex works, or in its plan mode, is set in, all of it, by two columns; the prompts over it are not
-  const isSetIn = beside !== undefined || asksInPlanMode(screen);
+  const all = screen.split('\n');
+  const drawn = askedOver(all) ?? all;
+  // set in, all of it is so by two columns; the prompts over it are not
+  const isSetIn = beside !== undefined || asksSetIn(drawn);
   const lines = isSetIn ? drawn.map((line) => (line.startsWith('  ') ? line.slice(2) : '')) : drawn;
   const list = beside === undefined ? openLineIn(lines) ?? optionsIn(lines) : optionsIn(lines) ?? typedOver(lines);
   if (list === undefined) return undefined;
@@ -325,8 +354,8 @@ function optionsOf(lines) {
  * @returns {string | undefined}
  */
 export function codexInputBox(screen) {
-  if (questionFooter(screen) !== undefined || asksInPlanMode(screen)) return undefined;
   const lines = screen.split('\n');
+  if (questionFooter(screen) !== undefined || endsInAnsweringKeys(lines) || askedOver(lines) !== undefined) return undefined;
   const top = lines.findLastIndex(isBoxLine);
   if (top === -1) return undefined;
   // Recent Codex draws rules around the box. Blank lines between them belong to a pasted draft.
