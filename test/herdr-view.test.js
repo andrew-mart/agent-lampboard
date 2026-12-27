@@ -1380,8 +1380,8 @@ test('herdrView_Should_ShowAgyPaneAsItsConversation_AndTellWhereAgyRunsIt', asyn
       { tab_id: 'w5:t2', workspace_id: 'w5', number: 2, label: 'maps', agent_status: 'idle' },
     ],
     panes: [
-      { pane_id: 'w5:p1', workspace_id: 'w5', tab_id: 'w5:t1', cwd: 'D:/dev/shop', agent: 'agy', agent_status: 'working', terminal_title_stripped: 'agy', state_change_seq: 4, pid: 201 },
-      { pane_id: 'w5:p2', workspace_id: 'w5', tab_id: 'w5:t2', cwd: 'D:/dev/maps', agent: 'agy', agent_status: 'idle', terminal_title_stripped: 'agy', state_change_seq: 2, pid: 203 },
+      { pane_id: 'w5:p1', workspace_id: 'w5', tab_id: 'w5:t1', cwd: 'D:/dev/shop', agent: 'agy', agent_status: 'working', terminal_title_stripped: 'agy', state_change_seq: 4, pid: 101 },
+      { pane_id: 'w5:p2', workspace_id: 'w5', tab_id: 'w5:t2', cwd: 'D:/dev/maps', agent: 'agy', agent_status: 'idle', terminal_title_stripped: 'agy', state_change_seq: 2, pid: 103 },
     ],
   });
   /** @type {import('../server/agy-live.js').AgyRun} */
@@ -1444,6 +1444,29 @@ test('herdrView_Should_TellAgyPanesOfOneFolderApart_ByTheirProcesses', async () 
     { sessions: layout.workspaces[0]?.tabs.map((tab) => tab.panes[0]?.session), places: [await placeOf(view, filter), await placeOf(view, sort)] },
     { sessions: [filter, sort], places: [{ kind: 'pane', session: filter, agent: 'agy', pane: 'w5:p1', status: 'idle' }, { kind: 'pane', session: sort, agent: 'agy', pane: 'w5:p2', status: 'busy' }] },
   );
+});
+
+// agy writes its log a moment after it started: till then the one run known in the folder may be another's, in a terminal
+// herdr has nothing to do with — what is written to its conversation is not for the pane
+test('An agy pane whose own run is not known yet is not given another run of its folder', async () => {
+  const beans = 'c2da1db1-1271-4baa-aac2-0f4026b2453a';
+  const apples = '9342f993-b892-4839-845d-ce2d261b092e';
+  const herdr = fakeHerdr({
+    workspaces: [{ workspace_id: 'w5', label: 'garden', active_tab_id: 'w5:t1' }],
+    tabs: [{ tab_id: 'w5:t1', workspace_id: 'w5', number: 1, label: 'apples', agent_status: 'idle' }],
+    panes: [{ pane_id: 'w5:p1', workspace_id: 'w5', tab_id: 'w5:t1', cwd: 'D:/dev/garden', agent: 'agy', agent_status: 'idle', pid: 102, state_change_seq: 2 }],
+  });
+  const runs = [{ serverPid: 999, folder: 'D:\\dev\\garden', conversation: beans, print: false, ended: false, startedAt: 1000 }];
+  const view = viewOf({ herdr, agyRuns: async () => runs, agyCommand: 'agy' });
+
+  const before = await placeOf(view, beans);
+  runs.push({ serverPid: 102, folder: 'D:\\dev\\garden', conversation: apples, print: false, ended: false, startedAt: 2000 });
+
+  assert.deepEqual([before, await placeOf(view, apples), await placeOf(view, beans)], [
+    { kind: 'outside-herdr', status: 'idle' },
+    { kind: 'pane', session: apples, agent: 'agy', pane: 'w5:p1', status: 'idle' },
+    { kind: 'outside-herdr', status: 'idle' },
+  ]);
 });
 
 // The program herdr tells in an agy pane, when it is agy, vouches for its process: agy just started is agy's at once,
