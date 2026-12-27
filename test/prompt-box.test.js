@@ -1148,6 +1148,23 @@ test('A prompt that came cut short comes back whole once each time, sent the sam
   assert.equal(page.shown().notice?.text, 'Claude Code got the message without 6 characters after “Check”. The whole message is back in the box.');
 });
 
+test('A prompt that came cut short is in the box once, whichever tabs are told of it, a page loaded anew too; each says so', async (t) => {
+  const page = openPage(t);
+  const cut = { ...idle, cut: { id: 'c1', text: 'Check the totals', lost: 6, after: 'Check' } };
+  await page.open(cut);
+  const beside = openPage(t, { after: page });
+  await beside.open(cut);
+  const [here, there] = [page.shown(), beside.shown()];
+  beside.isGone();
+  const anew = openPage(t, { after: beside });
+
+  await anew.open(cut);
+
+  for (const { text, wasCut, notice } of [here, there, anew.shown()]) {
+    assert.deepEqual([text, wasCut, notice?.tone], ['Check the totals', true, 'error']);
+  }
+});
+
 test('What went wrong is told in the name of the agent whose session it is', async (t) => {
   const page = openPage(t, { agent: 'agy' });
 

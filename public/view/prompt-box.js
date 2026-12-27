@@ -258,6 +258,8 @@ function createPromptBox(session, page) {
 
   /** The one this box took last, by its id: it is told again until the viewer knows that. @type {string | undefined} */
   let cutTaken;
+  /** Where the browser notes the one that any of its tabs put back last: each that is in sight is told of it, and they have one draft. */
+  const cutKey = `viewer.cut-taken.${session}`;
   /**
    * The prompt that the agent got cut short, held whole by the viewer: put back, and the viewer told so, for no other page
    * to put it back too.
@@ -267,7 +269,9 @@ function createPromptBox(session, page) {
     void tellViewer('/api/cut-taken', { session, id });
     if (id === cutTaken) return;
     cutTaken = id;
-    giveBack(text);
+    if (recall(cutKey) === id) catchUp();
+    else giveBack(text);
+    remember(cutKey, id);
     set({ wasCut: true });
     say(promptCutMessage(cut, agent), 'error');
   };
