@@ -56,7 +56,7 @@ import { messagePlaceholder } from './composer.js';
  * @property {boolean} isReopening — the session is being opened again in herdr
  * @property {Notice | undefined} notice
  * @property {boolean} wasCut — the agent got the prompt cut short: it may go again through a file
- * @property {Aside | undefined} aside
+ * @property {Aside | undefined} sideQuestion
  * @property {readonly Aside[]} answered — the side questions answered, the earliest first
  * @property {readonly Waiting[]} waiting — the prompts that go once the viewer answers
  * @property {readonly import('./later.js').LaterPrompt[]} later — those set aside
@@ -95,7 +95,7 @@ export function boxWith(text) {
     isReopening: false,
     notice: undefined,
     wasCut: false,
-    aside: undefined,
+    sideQuestion: undefined,
     answered: [],
     waiting: [],
     later: [],
@@ -135,14 +135,14 @@ export const outOfReach = {
 /** Whether something of the box's is on its way to the terminal. @param {Held} held */
 export const isBusy = (held) => held.sending !== undefined || held.isDriving;
 /** Whether a side question is being answered: the terminal's side panel would take the keys of the next prompt. @param {Held} held */
-export const isAsking = (held) => held.aside !== undefined && held.aside.answer === undefined;
+export const isAskedAside = (held) => held.sideQuestion !== undefined && held.sideQuestion.answer === undefined;
 
 /** @param {Held} held @returns {Can} */
 export function whatCan(held) {
   const { isReachable, view } = held.terminal;
   // closed once the viewer tells that the session takes no prompt now — asking something, ended — not before it tells
   const isClosed = isReachable && !view.enabled;
-  const isFree = view.enabled && !isBusy(held) && !isAsking(held) && held.reading === undefined;
+  const isFree = view.enabled && !isBusy(held) && !isAskedAside(held) && held.reading === undefined;
   const hasWords = held.text.trim() !== '';
   const isEmpty = !hasWords && held.images.length === 0;
   return {
@@ -154,6 +154,6 @@ export function whatCan(held) {
     paste: !isClosed && !isBusy(held),
     setAside: view.enabled && isReachable && hasWords,
     sendLater: isFree && isReachable && isEmpty,
-    drive: view.enabled && isReachable && !isBusy(held) && !isAsking(held),
+    drive: view.enabled && isReachable && !isBusy(held) && !isAskedAside(held),
   };
 }

@@ -107,7 +107,7 @@ const buttons = /** @type {const} */ ([
   ['claude', { later: [prompt] }, idle, '.later-send', ['sendLater', prompt]],
   ['claude', { waiting: [{ ...prompt, refused: 'Not now.' }] }, idle, '.composer-waiting-again', ['sendWaitingAgain', 'p1']],
   ['claude', { waiting: [prompt] }, idle, '.composer-waiting-back', ['takeWaiting', 'p1']],
-  ['claude', { aside: { question: 'Which clock?', answer: 'A real one.' } }, idle, '.side-answer-close', ['closeAside']],
+  ['claude', { sideQuestion: { question: 'Which clock?', answer: 'A real one.' } }, idle, '.side-answer-close', ['closeSideQuestion']],
   ['claude', {}, ended, '.composer-reopen', ['reopen']],
 ]);
 for (const [agent, held, live, selector, asks] of buttons) {
@@ -295,7 +295,7 @@ test('A picture pasted on a phone does not bring its keyboard up', (t) => {
 
 test('What has not changed is not drawn anew: the button under the finger stays', (t) => {
   const view = viewOf(t);
-  const held = { waiting: [prompt], later: [prompt], aside: { question: 'Which clock?', answer: 'A real one.' }, answered: [] };
+  const held = { waiting: [prompt], later: [prompt], sideQuestion: { question: 'Which clock?', answer: 'A real one.' }, answered: [] };
   view.drawnAs(held);
   const parts = () => ['.composer-waiting-back', '.later-into', '.side-answer-text'].map(view.find);
   const before = parts();
@@ -410,9 +410,9 @@ test('Side answers are leafed through from the latest on, the one being answered
   ];
   const steps = [];
 
-  view.drawnAs({ answered: answered.slice(0, 1), aside: answered[0] });
+  view.drawnAs({ answered: answered.slice(0, 1), sideQuestion: answered[0] });
   steps.push(seen());
-  view.drawnAs({ answered, aside: { question: 'And the tests?', answer: undefined } });
+  view.drawnAs({ answered, sideQuestion: { question: 'And the tests?', answer: undefined } });
   steps.push(seen());
   for (let times = 0; times < 2; times += 1) {
     view.press('.side-answer-earlier');
@@ -431,7 +431,7 @@ test('A table that the terminal drew of lines in a side answer is a table again'
   const view = viewOf(t);
   const answer = 'In config.js:\n\n┌──────┬───────┐\n│ Name │ Value │\n├──────┼───────┤\n│ port │ 8080  │\n└──────┴───────┘';
 
-  view.drawnAs({ aside: { question: 'Which port?', answer } });
+  view.drawnAs({ sideQuestion: { question: 'Which port?', answer } });
 
   const cells = [...window.document.querySelectorAll('.side-answer-table tr')].map((row) => [...row.children].map(({ tagName, textContent }) => `${tagName} ${textContent}`));
   assert.deepEqual(cells, [['TH Name', 'TH Value'], ['TD port', 'TD 8080']]);
@@ -441,7 +441,7 @@ test('What the terminal drew of lines in a side answer that is no table is shown
   const view = viewOf(t);
   const box = '┌──────┬──────┐\n│ a │ b │ c │\n└──────┴──────┘';
 
-  view.drawnAs({ aside: { question: 'Which port?', answer: box } });
+  view.drawnAs({ sideQuestion: { question: 'Which port?', answer: box } });
 
   assert.equal(view.find('pre').textContent, box);
 });
@@ -502,7 +502,7 @@ test('What cannot be done now cannot be pressed', (t) => {
   const held = { text: 'Run the tests', queued: ['Then commit'] };
   const seen = [];
 
-  for (const change of [{}, { wasCut: true, sending: { text: 'Go on', images: [], upload: undefined } }, { aside: { question: 'Which clock?', answer: undefined } }, { isStopping: true }]) {
+  for (const change of [{}, { wasCut: true, sending: { text: 'Go on', images: [], upload: undefined } }, { sideQuestion: { question: 'Which clock?', answer: undefined } }, { isStopping: true }]) {
     view.drawnAs({ ...held, ...change }, busy);
     seen.push(disabled());
   }

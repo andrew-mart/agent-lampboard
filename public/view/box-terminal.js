@@ -2,7 +2,7 @@
 // What is done in the terminal of a session from its prompt box, besides sending a prompt: the agent stopped, its queue taken
 // back, its questions answered, the session opened again. The box is held meanwhile, and gets the words that come of it.
 import { boxOffers } from '../model/box-offers.js';
-import { isAsking, isBusy, whatCan } from '../model/box-state.js';
+import { isAskedAside, isBusy, whatCan } from '../model/box-state.js';
 import { clearInputMessage, noAnswer, parseClearInput, parseStopOutcome, parseTakeBack, stopMessage, takeBackMessage } from '../model/composer.js';
 import { parseDialogReply } from '../model/dialog.js';
 import { newId } from '../model/new-id.js';
@@ -99,7 +99,7 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
      */
     async typeCommand(command) {
       // not only while the terminal takes prompts: the menu may be open already
-      if (!held().terminal.isReachable || isBusy(held()) || isAsking(held())) return false;
+      if (!held().terminal.isReachable || isBusy(held()) || isAskedAside(held())) return false;
       set({ isDriving: true });
       const sent = await sendWords(session, { id: newId(), text: command, phrase: false });
       set({ isDriving: false, notice: undefined });

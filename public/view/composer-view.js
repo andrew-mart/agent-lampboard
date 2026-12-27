@@ -94,7 +94,7 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
   const form = h('form', { className: 'composer-box' }, [commandMenu.element, field.fold, pictures.list, input, bar]);
 
   const dialogCard = createDialogCard({ asker: askerNames[agent], answer: box.answerDialog });
-  const sideAnswer = createSideAnswerCard({ close: box.closeAside });
+  const sideAnswer = createSideAnswerCard({ close: box.closeSideQuestion });
   const queued = offers.queue && createQueuedList(offers.queue, { sendNow: box.sendQueue, takeBack: box.takeBackQueue });
   const later = createLaterList({ intoBox: box.takeLater, send: box.sendLater, remove: box.dropLater });
   const waiting = createWaitingList({ sendAgain: box.sendWaitingAgain, takeBack: box.takeWaiting });
@@ -166,7 +166,7 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
       status.textContent = state.notice?.text ?? '';
       status.dataset.tone = state.notice?.tone ?? 'ok';
     }
-    if (isNew('aside', 'answered')) sideAnswer.show(state.aside, state.answered);
+    if (isNew('sideQuestion', 'answered')) sideAnswer.show(state.sideQuestion, state.answered);
     if (isNew('waiting')) waiting.show(state.waiting);
     if (isNew('later')) later.show(state.later);
     if (isNew('terminal')) showFor(terminal.view);

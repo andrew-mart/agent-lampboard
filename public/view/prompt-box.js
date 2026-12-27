@@ -305,7 +305,7 @@ function createPromptBox(session, page) {
     void laterStore?.change({ action: 'remove', id });
   };
 
-  const side = createSideQuestion(session, { onChange: () => set({ aside: side.now(), answered: side.answered() }) });
+  const side = createSideQuestion(session, { onChange: () => set({ sideQuestion: side.now(), answered: side.answered() }) });
   /** @param {string} question — none: the answers so far are shown again */
   const askAside = async (question) => {
     if (question === '') {
@@ -395,7 +395,7 @@ function createPromptBox(session, page) {
         queued: [],
         later: laterStore.now(),
         waiting: lineNow(),
-        aside: side.now(),
+        sideQuestion: side.now(),
         answered: side.answered(),
       });
       // asked by a page before this one, reloaded since: its request went with it
@@ -456,7 +456,7 @@ function createPromptBox(session, page) {
     sendWaitingAgain: (id) => void outbox.sendAgain(id),
     /** One that waits taken back into the box, after what it holds. @param {string} id */
     takeWaiting: (id) => void takeWaiting(id),
-    closeAside: side.close,
+    closeSideQuestion: side.close,
     ...commands,
   };
 }
