@@ -53,8 +53,8 @@ const inUse = '✔';
 const switchKeys = /space to toggle/i;
 /** A key told under a dialog, with what it does there. */
 const keyTold = /(?:\b(?:enter|esc|tab|space|(?:ctrl|shift)\+\w+)|[↑←]\/[↓→]) to\b/i;
-/** All that is told while the cursor is on a row of a permission with words to change, or on one beside it: elsewhere there is a key for a note. */
-const escAlone = /^esc to cancel$/i;
+/** The keys told under a permission while the cursor is on no words to change: Tab opens a note there, or no answer has any. */
+const offWords = /(?<!\+)\btab to\b|\benter to (?:confirm|select)\b/i;
 /** A screen with nothing to choose — a tool opened in /mcp — has this alone under it. */
 const backOnly = /^\s*Esc to go back\s*$/i;
 /** How far from the terminal's edge a line may end and still have been broken there: a word that did not fit. */
@@ -95,7 +95,7 @@ function numberedDialog(screen) {
   const hasLine = hasLineForWords(said, answers);
   const line = hasLine ? list.length - 1 : Number.POSITIVE_INFINITY;
   const rows = [...list, ...under];
-  const takesDigits = !isBesidePreviews && said[0] !== 'Switch model?' && (hasLine || !escAlone.test(keys));
+  const takesDigits = !isBesidePreviews && said[0] !== 'Switch model?' && (hasLine || offWords.test(keys));
   const { options, ways } = answers.some((answer) => answer.checked !== undefined)
     ? tickedAnswers(rows, { line, isOneOfSeveral })
     : pickedAnswers(rows, { line, isOneOfSeveral, takesDigits });

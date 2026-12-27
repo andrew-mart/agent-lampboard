@@ -124,12 +124,13 @@ const edge = '▔'.repeat(60);
 const colourOnLine = (header, line, under) => [rule, `  ${header}`, '', '  Which colour do you prefer?', '    1. Red', '       Warm', '    2. Green', `  ❯ 3. ${line}`, ...under];
 
 /**
- * Claude Code's question whether to run a command, as 2.1.358 draws it with the cursor on a row that has words to change.
- * @param {{ rows: readonly string[], cursor: number }} answers
+ * Claude Code's question whether to run a command, as 2.1.358 draws it.
+ * @param {{ rows: readonly string[], cursor: number, from?: string, keys?: string }} asked — from: the agent that is to run it; keys: told
+ *   under it, as they are while the cursor is on a row that has words to change
  */
-const permission = ({ rows, cursor }) => [
+const permission = ({ rows, cursor, from = '', keys = 'esc to cancel' }) => [
   rule,
-  ' Bash command',
+  ` Bash command${from}`,
   ' Run the tests',
   '',
   '╌'.repeat(60),
@@ -139,8 +140,30 @@ const permission = ({ rows, cursor }) => [
   ' Do you want to proceed?',
   ...rows.map((row, at) => ` ${at === cursor ? '❯' : ' '} ${row}`),
   '',
-  ' esc to cancel',
+  ` ${keys}`,
 ];
+
+/**
+ * The same in a narrow terminal, where the words not to ask about again stand beside their row while the cursor is on it. Only on a plain
+ * yes or no is Tab told, and cut.
+ * @param {number} start — the row the cursor is on at first
+ * @returns {Drawn}
+ */
+const narrowPermission = (start) => (sent) => {
+  const cursor = start + moved(sent, 'down', 'up');
+  const command = cursor === 1 ? ['2. Yes, and don’t   npm te…', '   ask again for:'] : ['2. Yes, and don’t ask', '   again for: npm test *'];
+  const rows = [['1. Yes'], command, ['3. Yes, and switch to auto', '   mode'], ['4. No']];
+  return [
+    '─'.repeat(30),
+    ' Bash command',
+    ' npm test',
+    '',
+    ' Do you want to proceed?',
+    ...rows.flatMap((row, at) => row.map((line, part) => ` ${at === cursor && part === 0 ? '❯' : ' '} ${line}`)),
+    '',
+    cursor === 0 || cursor === 3 ? ' tab to amen… · esc to cancel' : ' esc to cancel',
+  ];
+};
 
 /**
  * Claude Code's plan, and what to do with it, as 2.1.358 draws them.
@@ -475,22 +498,14 @@ const questions = [
   {
     what: 'Claude Code: whether to run a command in a narrow terminal, the cursor under what not to ask about again',
     agent: 'claude',
-    screen: (sent) => {
-      const cursor = 2 + moved(sent, 'down', 'up');
-      const command = cursor === 1 ? ['2. Yes, and don’t   npm te…', '   ask again for:'] : ['2. Yes, and don’t ask', '   again for: npm test *'];
-      const rows = [['1. Yes'], command, ['3. Yes, and switch to auto', '   mode'], ['4. No']];
-      return [
-        '─'.repeat(30),
-        ' Bash command',
-        ' npm test',
-        '',
-        ' Do you want to proceed?',
-        ...rows.flatMap((row, at) => row.map((line, part) => ` ${at === cursor && part === 0 ? '❯' : ' '} ${line}`)),
-        '',
-        ' esc to cancel',
-      ];
-    },
+    screen: narrowPermission(2),
     keys: { Yes: 'up up enter', 'Yes, and don’t ask': 'no-dialog after up', 'Yes, and switch to auto': 'enter', No: 'down enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: whether to run a command in a narrow terminal, the cursor on a plain answer',
+    agent: 'claude',
+    screen: narrowPermission(0),
+    keys: { Yes: '1', 'Yes, and don’t ask': '2', 'Yes, and switch to auto': '3', No: '4', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: whether to run a command, a note to the answer open',
@@ -502,6 +517,53 @@ const questions = [
       No: 'down down enter',
       'Cancel (Esc)': 'esc',
     },
+  },
+  // while agents work in the background the key that stops them is told as well, wherever the cursor is
+  {
+    what: 'Claude Code: whether an agent may run a command, the cursor on what not to ask about again',
+    agent: 'claude',
+    screen: permission({
+      rows: ['1. Yes', '2. Yes, and don’t ask again for: npm test *', '3. Yes, and switch to auto mode', '4. No'],
+      cursor: 1,
+      from: ' · from the general-purpose agent',
+      keys: 'ctrl+x ctrl+k twice to stop background agents · esc to cancel',
+    }),
+    keys: {
+      Yes: 'up enter',
+      'Yes, and don’t ask again for: npm test *': 'enter',
+      'Yes, and switch to auto mode': 'down enter',
+      No: 'down down enter',
+      'Cancel (Esc)': 'esc',
+    },
+  },
+  {
+    what: 'Claude Code: whether an agent may run a command, the cursor on a plain answer',
+    agent: 'claude',
+    screen: permission({
+      rows: ['1. Yes', '2. Yes, and don’t ask again for: npm test *', '3. No'],
+      cursor: 0,
+      from: ' · from the general-purpose agent',
+      keys: 'tab to amend · ctrl+x ctrl+k twice to stop background agents · esc to cancel',
+    }),
+    keys: { Yes: '1', 'Yes, and don’t ask again for: npm test *': '2', No: '3', 'Cancel (Esc)': 'esc' },
+  },
+  // where no answer has words to change, Enter alone is told
+  {
+    what: 'Claude Code: whether to fetch a page',
+    agent: 'claude',
+    screen: [
+      rule,
+      ' Fetch',
+      ' Claude wants to fetch content from example.com',
+      '',
+      ' Do you want to allow Claude to fetch this content?',
+      '   1. Yes',
+      "   2. Yes, and don't ask again for example.com",
+      ' ❯ 3. No, and tell Claude what to do differently',
+      '',
+      ' enter to confirm · esc to cancel',
+    ],
+    keys: { Yes: '1', "Yes, and don't ask again for example.com": '2', 'No, and tell Claude what to do differently': '3', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: one of several questions',
