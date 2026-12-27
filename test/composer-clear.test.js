@@ -12,15 +12,29 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
 /** The box of the session, as a page opens it. */
 const opened = () => openComposer(sessionId);
 
+const idle = { state: 'live', status: 'idle', pane: 'w1:p1' };
+/**
+ * The viewer as the box asks it, with nothing set aside for later.
+ * @param {object} [says]
+ * @param {() => object} [says.live] - of the session's terminal: idle, unless told
+ * @param {(address: string, told: Record<string, unknown>) => object} [says.reply] - to what it is told: that is nothing, unless told
+ */
+function viewerSays({ live = () => idle, reply = (address) => assert.fail(`told of ${address}`) } = {}) {
+  Object.assign(globalThis, {
+    matchMedia: () => ({ matches: false }),
+    // a box opened with a draft waits a frame
+    requestAnimationFrame: (/** @type {() => void} */ callback) => setTimeout(callback, 0),
+    fetch: async (/** @type {string} */ address, /** @type {RequestInit | undefined} */ init) => {
+      if (init?.method === 'POST') return Response.json(reply(address, JSON.parse(String(init.body))));
+      return Response.json(address.startsWith('/api/live') ? live() : []);
+    },
+  });
+}
+
 // The clear button empties the box — a long text gone at a press, where a phone has no Ctrl+A — and its draft with it:
 // the box opened again stays empty
 test('composer_Should_EmptyTheBoxAndItsDraft_When_ClearIsPressed', async (t) => {
-  Object.assign(globalThis, {
-    matchMedia: () => ({ matches: false }),
-    // a box opened with a draft waits a frame: without it a box left with a draft would throw, its poll left running
-    requestAnimationFrame: (/** @type {() => void} */ callback) => setTimeout(callback, 0),
-    fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
-  });
+  viewerSays();
   const composer = opened();
   t.after(() => composer.dispose());
   window.document.body.append(composer.element);
@@ -44,11 +58,7 @@ test('composer_Should_EmptyTheBoxAndItsDraft_When_ClearIsPressed', async (t) => 
 
 // The clear button shows only while the box holds something to clear: an empty box offers none
 test('composer_Should_OfferClear_OnlyWhileTheBoxHoldsText', async (t) => {
-  Object.assign(globalThis, {
-    matchMedia: () => ({ matches: false }),
-    requestAnimationFrame: (/** @type {() => void} */ callback) => setTimeout(callback, 0),
-    fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
-  });
+  viewerSays();
   const composer = opened();
   t.after(() => composer.dispose());
   window.document.body.append(composer.element);
@@ -68,15 +78,11 @@ test('composer_Should_OfferClear_OnlyWhileTheBoxHoldsText', async (t) => {
 test('The Clear CLI input menu action targets the open session once and preserves the browser draft', async (t) => {
   /** @type {unknown[]} */
   const posts = [];
-  Object.assign(globalThis, {
-    matchMedia: () => ({ matches: false }),
-    requestAnimationFrame: (/** @type {() => void} */ callback) => setTimeout(callback, 0),
-    fetch: async (/** @type {string} */ path, /** @type {RequestInit} */ init) => {
-      if (init?.method === 'POST') {
-        posts.push([path, JSON.parse(String(init.body))]);
-        return new Response(JSON.stringify({ ok: true, cleared: true }));
-      }
-      return new Response(JSON.stringify({ state: 'live', status: 'busy', pane: 'w1:p1' }));
+  viewerSays({
+    live: () => ({ ...idle, status: 'busy' }),
+    reply(address, told) {
+      posts.push([address, told]);
+      return { ok: true, cleared: true };
     },
   });
   const composer = opened();
@@ -101,16 +107,11 @@ test('Opening Claude models loads the native choices at once without sending or 
   /** @type {unknown[]} */
   const posts = [];
   const menu = { id: 'models', lines: ['Select model'], sessionOnly: true, options: [{ number: '1', label: 'Opus', current: true }], ways: [{ label: 'Cancel', leaves: true }] };
-  Object.assign(globalThis, {
-    matchMedia: () => ({ matches: false }),
-    requestAnimationFrame: (/** @type {() => void} */ callback) => setTimeout(callback, 0),
-    fetch: async (/** @type {string} */ path, /** @type {RequestInit} */ init) => {
-      if (init?.method === 'POST') {
-        const { session, text, phrase } = JSON.parse(String(init.body));
-        posts.push({ path, session, text, phrase });
-        return new Response(JSON.stringify({ ok: true, pane: 'w1:p1' }));
-      }
-      return new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1', dialog: posts.length ? menu : undefined }));
+  viewerSays({
+    live: () => ({ ...idle, dialog: posts.length > 0 ? menu : undefined }),
+    reply(address, { session, text, phrase }) {
+      posts.push({ address, session, text, phrase });
+      return { ok: true, pane: 'w1:p1' };
     },
   });
   const composer = opened();
@@ -121,7 +122,7 @@ test('Opening Claude models loads the native choices at once without sending or 
   box.value = 'Draft';
   box.dispatchEvent(new window.Event('input', { bubbles: true }));
   assert.equal(await composer.box.typeCommand('/model'), true);
-  assert.deepEqual(posts, [{ path: '/api/send', session: sessionId, text: '/model', phrase: false }]);
+  assert.deepEqual(posts, [{ address: '/api/send', session: sessionId, text: '/model', phrase: false }]);
   assert.equal(composer.element.querySelector('.dialog-option-label')?.textContent, 'Opus');
   assert.equal(box.value, 'Draft');
   assert.equal(localStorage.getItem('viewer.draft.' + sessionId), 'Draft');
@@ -129,10 +130,7 @@ test('Opening Claude models loads the native choices at once without sending or 
 
 test('Voice is offered beside the prompt only in Codex and never captures audio on page load', async (t) => {
   let captures = 0;
-  Object.assign(globalThis, {
-    matchMedia: () => ({ matches: false }),
-    fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })),
-  });
+  viewerSays();
   Object.defineProperty(window.navigator, 'mediaDevices', { value: { getUserMedia: () => { captures++; } }, configurable: true });
   const codex = openComposer(sessionId, { agent: 'codex' });
   const claude = opened();
@@ -148,10 +146,7 @@ test('Leaving the Codex session while the browser asks for permission stops a la
   let captures = 0;
   let stopped = 0;
   const local = { getTracks: () => [{ stop: () => { stopped++; } }] };
-  Object.assign(globalThis, {
-    matchMedia: () => ({ matches: false }),
-    fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })),
-  });
+  viewerSays();
   Object.defineProperty(window.navigator, 'mediaDevices', { value: { getUserMedia: async () => { captures++; await settled(); return local; } }, configurable: true });
   const view = openComposer(sessionId, { agent: 'codex' });
   await settled();
@@ -198,7 +193,7 @@ test('Voice waits for Codex readiness before enabling the microphone, supports m
     close() { log.closed = true; }
   }
   Object.assign(window, { RTCPeerConnection: Peer, WebSocket: Signal });
-  Object.assign(globalThis, { matchMedia: () => ({ matches: false }), fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' })) });
+  viewerSays();
   const view = openComposer(sessionId, { agent: 'codex' });
   t.after(() => view.dispose());
   const press = (/** @type {string} */ label) => {
