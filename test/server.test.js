@@ -596,14 +596,30 @@ test('page_Should_GetALucideIconOnItsOwn_AndNothingElseUnderItsIcons', async (t)
 
 // A page file's tag follows what is in it, not when it was written: an update of the viewer writes every file anew,
 // and a page that kept the file is told it has not changed, by the tag it kept, as long as what is in it has not
-test('A page file is tagged by what is in it alone, under every build', async (t) => {
-  const { port } = await withServer(t);
+test('A page file is tagged by what is in it alone', async (t) => {
+  const { port, build } = await withPage(t);
   const wallet = await readFile(fileURLToPath(import.meta.resolve('lucide-static/icons/wallet.svg')));
 
-  const first = await rawGet(port, '/b/0123abcd/vendor/lucide/icons/wallet.svg', {});
-  const asked = await rawGet(port, '/b/4567cdef/vendor/lucide/icons/wallet.svg', { 'If-None-Match': String(first.headers.etag) });
+  const first = await rawGet(port, `/b/${build}/vendor/lucide/icons/wallet.svg`, {});
+  const asked = await rawGet(port, `/b/${build}/vendor/lucide/icons/wallet.svg`, { 'If-None-Match': String(first.headers.etag) });
 
   assert.deepEqual({ tag: first.headers.etag, statuses: [first.status, asked.status] }, { tag: tagOf(wallet), statuses: [200, 304] });
+});
+
+// A page of the build before is open still, or comes from the browser's store: a file of this build in the place of one of its
+// own would be kept among them, and the page put together of two builds. Not even "not changed" may be said
+test('A file is refused under the address of another build, with the tag of this one too', async (t) => {
+  const { port, build } = await withPage(t);
+  const { headers: { etag: tag } } = await rawGet(port, `/b/${build}/app.js`, {});
+  /** @param {string} path @param {Record<string, string>} [headers] */
+  const ofAnother = async (path, headers = {}) => {
+    const { status, headers: { 'cache-control': kept } } = await rawGet(port, `/b/0123abcd${path}`, headers);
+    return [status, kept];
+  };
+
+  const refused = await Promise.all([ofAnother('/app.js'), ofAnother('/app.js', { 'If-None-Match': String(tag) }), ofAnother('/vendor/marked.js'), ofAnother('/vendor/file-icons/theme.json')]);
+
+  assert.deepEqual(refused, Array(4).fill([404, 'no-store']));
 });
 
 // An answer to a question goes to the session's terminal as the page gives it: to which question, what was pressed there, one's
@@ -1934,6 +1950,12 @@ test('server_Should_AnswerUnchangedPageFileWithNotModified', async (t) => {
 
 /** @param {string} html */
 const buildOf = (html) => /\/b\/([0-9a-f]+)\/app\.js/.exec(html)?.[1];
+
+/** A server, and the build of its page. @param {import('node:test').TestContext} t */
+async function withPage(t) {
+  const { port } = await withServer(t);
+  return { port, build: buildOf((await rawGet(port, '/', {})).body.toString('utf8')) };
+}
 
 test('page_Should_LinkItsFilesUnderCurrentBuildSoNoCacheCanServeOldOnes', async (t) => {
   const { port } = await withServer(t);

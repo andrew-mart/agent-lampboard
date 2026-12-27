@@ -104,8 +104,8 @@ const contentTypes = {
   '.wasm': 'application/wasm',
 };
 
-/** A page file under the build path: /b/<build>/app.js is /app.js of that build. */
-const buildPath = /^\/b\/[0-9a-f]{1,64}(\/.+)$/;
+/** A page file under a build's path: /b/<build>/app.js is /app.js of that build. */
+const buildPath = /^\/b\/([0-9a-f]{1,64})(\/.+)$/;
 
 /**
  * @param {import('../public/model/palettes.js').Palette} palette — the page's colours and tab icon
@@ -147,7 +147,9 @@ export async function createPageFiles(palette) {
     /** An open page compares it with the build it was loaded from, and offers to reload after an update. */
     build,
     /**
-     * Under a build's path a file never changes and may be kept; asked for without one, it is asked about again each time.
+     * Under its build's path a file never changes and may be kept; asked for without one, it is asked about again each time.
+     * Another build's are not here: one of these in the place of one of those would be kept among them, and a page still open
+     * from before an update, or come from the browser's store, be put together of two builds.
      * @param {string} pathname
      * @param {ServerResponse} response
      */
@@ -155,7 +157,11 @@ export async function createPageFiles(palette) {
       if (pathname === '/' || pathname === '/index.html') {
         return sendBody(response, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, Buffer.from(await page()));
       }
-      const built = buildPath.exec(pathname)?.[1];
+      const [, asked, built] = buildPath.exec(pathname) ?? [];
+      if (asked !== undefined && asked !== build) {
+        response.setHeader('Cache-Control', 'no-store');
+        return refuse(response, 404, 'Of another build than the viewer has: open the page anew');
+      }
       const file = built ?? pathname;
       const cacheControl = built === undefined ? 'no-cache' : 'private, max-age=31536000, immutable';
       if (file.startsWith(fileIconsPrefix)) return serveFileIcon(file.slice(fileIconsPrefix.length), response, cacheControl);
