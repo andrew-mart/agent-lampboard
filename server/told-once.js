@@ -27,36 +27,31 @@ import { createStateFile } from './state-file.js';
 export function createToldOnce(file, { what, outcomeOf, limit, startsOver }) {
   /** @type {import('./state-file.js').StateFile<Readonly<Record<string, Outcome>>>} */
   const written = createStateFile(file, { what, empty: {}, parse: (json) => recordOf(json, outcomeOf), startsOver });
-  /** What this viewer was told, being done or done. @type {Map<string, Promise<Outcome>>} */
-  const told = new Map();
+  /** What is being done, and what was done and could not be written down. @type {Map<string, Promise<Outcome>>} */
+  const held = new Map();
 
   /** @param {string} key @param {() => Promise<Outcome>} act */
   const doOnce = async (key, act) => {
-    let isDone = false;
+    let isHeldOn = false;
     try {
       const { [key]: before } = await written.tryRead();
-      const outcome = before ?? (await act());
-      isDone = outcome.ok;
-      if (isDone && before === undefined) {
-        await written.tryChange((others) => Object.fromEntries(Object.entries({ ...others, [key]: outcome }).slice(-limit)));
+      if (before !== undefined) return before;
+      const outcome = await act();
+      if (outcome.ok) {
+        const all = await written.tryChange((others) => Object.fromEntries(Object.entries({ ...others, [key]: outcome }).slice(-limit)));
+        isHeldOn = all === undefined;
       }
       return outcome;
     } finally {
-      if (!isDone) told.delete(key);
+      if (!isHeldOn) held.delete(key);
     }
   };
 
   return {
     once(session, id, act) {
       const key = `${session} ${id}`;
-      const known = told.get(key);
-      if (known !== undefined) return known;
-      const doing = doOnce(key, act);
-      told.set(key, doing);
-      for (const oldest of told.keys()) {
-        if (told.size <= limit) break;
-        told.delete(oldest);
-      }
+      const doing = held.get(key) ?? doOnce(key, act);
+      held.set(key, doing);
       return doing;
     },
   };

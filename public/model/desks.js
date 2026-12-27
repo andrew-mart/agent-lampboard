@@ -4,7 +4,13 @@
 import { isRecord, text } from './narrow.js';
 
 /**
- * @typedef {{ path: string, name: string, folder: string }} DeskRef — a desk's file, its name, the folder it is of
+ * @typedef {object} DeskRef
+ * @property {string} path - its file
+ * @property {string} name
+ * @property {string} folder - the one it is of
+ * @property {string} [trouble] - why it cannot be read, in the words of the viewer's log, which name the file. Its name is
+ *   that of the file then
+ *
  * @typedef {{ current: DeskRef | undefined, offered: readonly DeskRef[] }} DeskState — current: none before the first
  *   note or file pinned makes one
  * @typedef {'no-desk' | 'no-folder' | 'exists' | 'not-found' | 'not-a-folder' | 'not-absolute' | 'unsaved' | 'viewer-failed' | 'failed'} DeskRefusal
@@ -54,5 +60,7 @@ function refOf(value) {
   const path = text(value.path);
   const name = text(value.name);
   const folder = text(value.folder);
-  return path === undefined || name === undefined || folder === undefined ? undefined : { path, name, folder };
+  const trouble = text(value.trouble);
+  if (path === undefined || name === undefined || folder === undefined) return undefined;
+  return trouble === undefined ? { path, name, folder } : { path, name, folder, trouble };
 }

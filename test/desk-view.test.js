@@ -154,10 +154,10 @@ test('Escape closes the desks and nothing else, a press outside leaves them', ()
 test('parseDesk_Should_ReadViewersReplies_LeavingOutWhatItCannotRead', () => {
   assert.deepEqual(
     {
-      state: parseDeskState({ current: null, offered: [orders, { name: 'no path' }] }),
+      state: parseDeskState({ current: null, offered: [orders, { name: 'no path' }, { ...orders, trouble: 'Cannot read it' }] }),
       refused: deskRefusalOf('exists'),
       odd: deskRefusalOf('on fire'),
     },
-    { state: { current: undefined, offered: [orders] }, refused: 'exists', odd: 'failed' },
+    { state: { current: undefined, offered: [orders, { ...orders, trouble: 'Cannot read it' }] }, refused: 'exists', odd: 'failed' },
   );
 });

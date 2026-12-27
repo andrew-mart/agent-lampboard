@@ -67,6 +67,21 @@ test('A prompt typed before the viewer was started anew is not typed again, but 
   assert.deepEqual([replies, typed], [[ok, ok], ['Go on', 'Check it', 'Check it']]);
 });
 
+// The terminal is slow to take it. Those kept are the ones that were typed
+test('A prompt being typed is known by its id however many come after it', async () => {
+  const { typed, open, sending } = promptsSent({ limit: 2 });
+  const sent = open();
+  /** @type {(outcome: SendOutcome) => void} */
+  let isTaken = () => undefined;
+  const slow = sent.once('s1', 'p1', () => new Promise((done) => (isTaken = done)));
+  for (const id of ['p2', 'p3', 'p4']) await sent.once('s1', id, sending(id));
+
+  const again = sent.once('s1', 'p1', sending('Go on'));
+  isTaken(ok);
+
+  assert.deepEqual([await slow, await again, typed], [ok, ok, ['p2', 'p3', 'p4']]);
+});
+
 // Whether it was typed nobody knows then. Rather twice than never
 test('A prompt that the viewer was stopped in the middle of is typed by the next one', async () => {
   const { typed, open, sending } = promptsSent();
