@@ -9,7 +9,7 @@
  */
 const paste = /(?:^|\n{2,3})<pasted_content id="([^"\n]*)">\n([^]*?)\n<\/pasted_content id="\1">(?:\n(?=\n|$))?(?=\n|$)/g;
 /** In the words of others such a tag has a \, for it not to be taken for one of these. */
-const spokenOf = /<\\(?=\/?\s*pasted_content\b)/gi;
+const spokenOf = /<\\(?=\\*\/?\s*pasted_content\b)/gi;
 
 /**
  * A prompt as its user has it: what was pasted on lines of its own, without the tags.
@@ -17,4 +17,12 @@ const spokenOf = /<\\(?=\/?\s*pasted_content\b)/gi;
  */
 export function withoutPasteTags(written) {
   return written.replace(paste, (_, id, words, at) => (at === 0 ? words : `\n${words}`)).replace(spokenOf, '<');
+}
+
+/**
+ * A prompt to another agent, which has no such tags, as Claude Code would write it down: withoutPasteTags gives it back as it is.
+ * @param {string} prompt
+ */
+export function asSpoken(prompt) {
+  return prompt.replace(/<(?=\\*\/?\s*pasted_content\b)/gi, '<\\');
 }

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { interpretEntry } from '../public/model/entry.js';
+import { createAgyReading } from '../server/agy.js';
 import { codexPromptsIn, codexUsageIn, createCodexReading } from '../server/codex.js';
 
 const at = (/** @type {number} */ second) => `2026-10-13T17:01:${String(second).padStart(2, '0')}.000Z`;
@@ -39,6 +40,14 @@ test('codexReading_Should_TellConversationAsClaudeCodeWritesIt', () => {
       { type: 'assistant', isMeta: undefined, message: { id: 'msg_8', role: 'assistant', model: 'gpt-6-astra', content: [{ type: 'text', text: 'The routes are in src/routes/orders.ts.' }] }, uuid: 'codex-8', parentUuid: 'codex-6', cwd: 'D:\\dev\\shop', gitBranch: 'feat/limits' },
     ],
   );
+});
+
+// The tags that Claude Code writes about what was pasted are words like any others in Codex and in agy, a \ in them too
+test('A prompt that quotes the tags of a pasted text shows as it was written in the other agents', () => {
+  const quoting = 'It writes this:\n\n<pasted_content id="0cf2">\none\n</pasted_content id="0cf2">\n\nand <\\pasted_content>, why?';
+  const agys = createAgyReading().translate({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: at(1), content: `<USER_REQUEST>\n${quoting}\n</USER_REQUEST>` });
+
+  assert.deepEqual([...read([meta, context, message(4, 'user', quoting)]), ...agys].flatMap(interpretEntry).flatMap((event) => (event.kind === 'prompt' ? [event.text] : [])), [quoting, quoting]);
 });
 
 // Codex runs commands as a script of tools.exec_command calls: its commands show as a terminal's, with what they

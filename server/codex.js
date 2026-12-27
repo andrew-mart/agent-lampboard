@@ -10,6 +10,7 @@
 import { interpretEntry } from '../public/model/entry.js';
 import { parseSessionStatus } from '../public/model/session-status.js';
 import { isRecord, text } from '../public/model/narrow.js';
+import { asSpoken } from '../public/model/pasted.js';
 import { parseLine } from './tail.js';
 
 /**
@@ -271,7 +272,7 @@ function messageOf(payload, uuid, model) {
     if (command !== undefined) return ranInShell(uuid, command, { output: output.trim(), failed: code !== '0' });
     const handoff = said.startsWith('<realtime_delegation>') && said.includes('<transcript_delta>') && said.trimEnd().endsWith('</realtime_delegation>');
     const context = handoff || contextMarks.some((mark) => said.startsWith(mark));
-    return [{ type: 'user', uuid, ...(context ? { isMeta: /** @type {const} */ (true) } : {}), message: { role: 'user', content: said } }];
+    return [{ type: 'user', uuid, ...(context ? { isMeta: /** @type {const} */ (true) } : {}), message: { role: 'user', content: context ? said : asSpoken(said) } }];
   }
   if (payload.role === 'assistant') {
     const said = partsOf(payload.content, 'output_text').join('\n').replace(memoryCitations, '');

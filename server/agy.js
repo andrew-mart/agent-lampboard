@@ -7,6 +7,7 @@
 // tools it calls, as Claude Code's tools of the same work, with what it took; a tool's output, the calls answered in the
 // order they were made — agy names no call.
 import { isRecord, text } from '../public/model/narrow.js';
+import { asSpoken } from '../public/model/pasted.js';
 import { rewoundEntries } from './branch.js';
 
 /**
@@ -144,7 +145,7 @@ function madeOf(raw, uuid, timestamp, state) {
       /** @type {Made[]} */
       const interrupted = cut.length === 0 ? [] : [{ type: 'user', uuid: `${uuid}-interrupted`, message: { role: 'user', content: '[Request interrupted by user]' } }];
       state.calls = [];
-      return [...cut, ...interrupted, { type: 'user', uuid, message: { role: 'user', content: agyRequestOf(said) } }];
+      return [...cut, ...interrupted, { type: 'user', uuid, message: { role: 'user', content: asSpoken(agyRequestOf(said)) } }];
     }
     case 'PLANNER_RESPONSE': {
       const calls = Array.isArray(raw.tool_calls) ? raw.tool_calls.filter(isRecord) : [];
