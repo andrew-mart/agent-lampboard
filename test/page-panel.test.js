@@ -36,6 +36,33 @@ test('A file shown in the side panel is pinned beside the session by its pin, wh
   assert.deepEqual([pinned, pins()], [[['limits.ts'], true], [[], false]]);
 });
 
+test('Over a terminal a file in the side panel has no pin: there is no session to pin it beside', async (t) => {
+  const page = await openPage(t, { sessions: [limits], herdr: { shop: { tests: { session: limits }, server: { folder: '/home/ann/shop' } } }, files: { '/home/ann/shop/README.md': 'A shop.' } }, { at: `#/${limits.id}` });
+  /** The pin over the file, its files listed from over what the page shows. */
+  const pin = async () => {
+    await page.press("The project's files");
+    await page.press('README.md');
+    return page.texts('.panel-pin-slot').length;
+  };
+  const beside = await pin();
+
+  await page.press('server', { in: '.herdr-tab-bar' });
+
+  assert.deepEqual([beside, await pin()], [1, 0]);
+});
+
+test('A link in a markdown file being edited opens by Ctrl+click, the file a step back', async (t) => {
+  const files = { '/home/ann/shop/README.md': 'See /home/ann/shop/PLAN.txt', '/home/ann/shop/PLAN.txt': 'Freeze on Friday.' };
+  const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
+  await page.press("The project's files");
+  await page.press('README.md');
+  await page.press('Edit the file here');
+
+  await page.follow('/home/ann/shop/PLAN.txt', { in: '.panel-body' });
+
+  assert.deepEqual([page.texts('.panel-name'), page.texts('.panel-back')], [['PLAN.txt'], ['← README.md']]);
+});
+
 test('Escape closes the choice of where to pin a file, and the next one puts the side panel away', async (t) => {
   const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
   await page.press('/home/ann/shop/src/limits.ts:2');

@@ -262,6 +262,19 @@ test('A note put away opens once the notes of its session are read, its card pre
   assert.deepEqual([waiting, page.texts('.panel-name')], [[[], ['Freeze on Friday']], ['Freeze on Friday']]);
 });
 
+test('A note put away opens beside the session shown, if that is at the same desk, though it was opened from another', async (t) => {
+  const another = session({ title: 'Write more tests', cwd: '/home/ann/shop', minutesAgo: 30 });
+  const page = await openPage(t, { ...knows, sessions: [checkout, another] }, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.key('Escape');
+  await page.open(another);
+  await page.reload();
+
+  await page.press('Open Freeze on Friday');
+
+  assert.deepEqual([page.title(), page.texts('.panel-name')], [another.title, ['Freeze on Friday']]);
+});
+
 test('With a desk there, what is written at it does not have the desk read anew', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   const reads = page.viewer.asked('GET /api/desk').length;
@@ -709,6 +722,16 @@ test('The other editor of the notes takes its place in the notes beside the sess
   assert.deepEqual([before, editors(page)], [[live, live], [blocks, blocks]]);
 });
 
+test('The source of a note is shown in the one editor that has it, whichever is chosen for the notes', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.press(toBlocks, { in: '.file-panel' });
+
+  await page.press('Show its markdown as typed', { in: '.file-panel' });
+
+  assert.deepEqual(editors(page)[1], { live: 1, blocks: 0 });
+});
+
 test('The other editor of the notes takes its place over a note in the side panel, though its session was left', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.press('Freeze on Friday');
@@ -740,8 +763,11 @@ test("A note is saved to a file in the session's folder, named as the note is; o
 
 /** A page with a note open that has links in it, in full beside the session or in the side panel. @param {import('node:test').TestContext} t @param {string} how */
 async function openNoteWithLinks(t, how) {
-  const links = 'Links\n\nSee /home/ann/shop/CHANGELOG.md, [the docs](https://example.com/docs), <mailto:ben@example.com> and [the script](javascript:run)';
-  const page = await openPage(t, { sessions: [checkout], desks: [{ ...release, notes: [links] }], files: { '/home/ann/shop/CHANGELOG.md': 'Faster checkout.' } }, { at: `#/${checkout.id}` });
+  const links = 'Links\n\nSee /home/ann/shop/README.md, [the plan](/home/ann/shop/PLAN.md), [the docs](https://example.com/docs), <mailto:ben@example.com> and [the script](javascript:run)';
+  const files = { '/home/ann/shop/README.md': 'A shop.', '/home/ann/shop/PLAN.md': 'Freeze on Friday.', '/home/ann/shop/CHANGELOG.md': 'Faster checkout.' };
+  const page = await openPage(t, { sessions: [checkout], desks: [{ ...release, notes: [links] }], files }, { at: `#/${checkout.id}` });
+  // what the side panel shows already is no way back from a link beside the session
+  await page.press('CHANGELOG.md');
   await page.press(how);
   return page;
 }
@@ -750,13 +776,18 @@ for (const { where, how, place, wayBack } of [
   { where: 'beside the session', how: 'Show the note in full here', place: '.outline', wayBack: [] },
   { where: 'in the side panel', how: 'Links', place: '.file-panel', wayBack: ['← Links'] },
 ]) {
-  test(`A file named in a note ${where} opens in the side panel by Ctrl+click, ${wayBack.length === 0 ? 'nothing behind it' : 'the note a step back'}`, async (t) => {
-    const page = await openNoteWithLinks(t, how);
+  for (const { named, link, says } of [
+    { named: 'by its path', link: '/home/ann/shop/README.md', says: 'A shop.' },
+    { named: 'by a link', link: 'the plan', says: 'Freeze on Friday.' },
+  ]) {
+    test(`A file named ${named} in a note ${where} opens in the side panel by Ctrl+click, ${wayBack.length === 0 ? 'nothing behind it' : 'the note a step back'}`, async (t) => {
+      const page = await openNoteWithLinks(t, how);
 
-    await page.follow('/home/ann/shop/CHANGELOG.md', { in: place });
+      await page.follow(link, { in: place });
 
-    assert.deepEqual([page.texts('.panel-body'), page.texts('.panel-back')], [['Faster checkout.'], wayBack]);
-  });
+      assert.deepEqual([page.texts('.panel-body'), page.texts('.panel-back')], [[says], wayBack]);
+    });
+  }
 }
 
 test('A link in a note opens by Ctrl+click in a tab of its own if it is to a page or a letter, and nowhere else', async (t) => {
@@ -764,7 +795,7 @@ test('A link in a note opens by Ctrl+click in a tab of its own if it is to a pag
 
   for (const link of ['the docs', 'mailto:ben@example.com', 'the script']) await page.follow(link, { in: '.outline' });
 
-  assert.deepEqual([page.openedBeside(), page.texts('.panel-name')], [['https://example.com/docs', 'mailto:ben@example.com'], []]);
+  assert.deepEqual([page.openedBeside(), page.texts('.panel-name')], [['https://example.com/docs', 'mailto:ben@example.com'], ['CHANGELOG.md']]);
 });
 
 test('A file pinned opens in the side panel, a folder pinned with what is in it', async (t) => {
