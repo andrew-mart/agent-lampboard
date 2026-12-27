@@ -238,8 +238,7 @@ function createPromptBox(session, page) {
       say('The viewer did not answer: the prompt waits here and goes once it answers again.', 'busy');
     } else {
       set({ sending: undefined, text: oneAfterAnother(text, held.text), images: [...imagesNow, ...held.images] });
-      if (sent.kind === 'refused') say(sent.why, 'error');
-      else say(hasPictures ? `${noAnswer} The text stays in the box.` : noAnswer, 'error');
+      say(notSentMessage(prompt, sent.kind === 'refused' ? sent.why : noAnswer), 'error');
     }
     void look();
   };
@@ -468,6 +467,13 @@ function createPromptBox(session, page) {
  */
 function isSamePrompt(one, other) {
   return one.text === other.text && one.images.length === other.images.length && one.images.every(({ blob }, at) => blob === other.images[at]?.blob);
+}
+
+/** What is said of a prompt that did not go: why, and what of it is in the box again. @param {Prompt} prompt @param {string} why */
+function notSentMessage({ text, images }, why) {
+  if (text !== '') return `${why} The text stays in the box.`;
+  // of the agent's queue sent on nothing was in the box
+  return images.length === 0 ? why : `${why} The images stay in the box.`;
 }
 
 /** The pictures being read once one more of them is: none, as the last one is. @param {NonNullable<Held['reading']>} reading */

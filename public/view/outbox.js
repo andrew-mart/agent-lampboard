@@ -105,9 +105,7 @@ export function createOutbox(sessionId, { storage, locks, send, onChange }) {
     if (sent.kind === 'taken') remove(one.id);
     // else the viewer is out of reach still, or the agent asks something: they wait on
     else if (sent.kind === 'refused' && !sent.isAsking) {
-      // it is not in the box, so not that it stays there
-      const refused = sent.why.replace(/ The text stays in the box\.$/, '');
-      write(read().map((kept) => (kept.id === one.id ? { ...kept, refused } : kept)));
+      write(read().map((kept) => (kept.id === one.id ? { ...kept, refused: sent.why } : kept)));
     }
     return sent.kind === 'taken';
   };

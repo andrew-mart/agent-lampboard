@@ -12,11 +12,11 @@ const settled = () => new Promise((done) => setImmediate(done));
 /** How a prompt went by what came back: the status, the words, the headers. */
 const answers = /** @type {const} */ ([
   ['the terminal took it', 200, '{"ok":true,"pane":"w1:p1"}', viewers, { kind: 'taken' }],
-  ['the terminal did not take it', 200, '{"ok":false,"error":"offline"}', viewers, { kind: 'refused', why: 'The session is no longer running. The text stays in the box.', isAsking: false }],
-  ['the viewer refuses it in plain words', 413, 'Too long a prompt', viewers, { kind: 'refused', why: 'Too long a prompt The text stays in the box.' }],
-  ['the viewer explains why', 400, '{"ok":false,"error":"bad-uploads","message":"Attach fewer."}', viewers, { kind: 'refused', why: 'Attach fewer. The text stays in the box.' }],
-  ['the viewer refuses it for a reason this page does not know, being older', 200, '{"ok":false,"error":"asleep"}', viewers, { kind: 'refused', why: 'asleep The text stays in the box.' }],
-  ['an older viewer, which marks nothing, refuses it', 400, '{"ok":false,"error":"Bad session id"}', {}, { kind: 'refused', why: 'Bad session id The text stays in the box.' }],
+  ['the terminal did not take it', 200, '{"ok":false,"error":"offline"}', viewers, { kind: 'refused', why: 'The session is no longer running.', isAsking: false }],
+  ['the viewer refuses it in plain words', 413, 'Too long a prompt', viewers, { kind: 'refused', why: 'Too long a prompt' }],
+  ['the viewer explains why', 400, '{"ok":false,"error":"bad-uploads","message":"Attach fewer."}', viewers, { kind: 'refused', why: 'Attach fewer.' }],
+  ['the viewer refuses it for a reason this page does not know, being older', 200, '{"ok":false,"error":"asleep"}', viewers, { kind: 'refused', why: 'asleep' }],
+  ['an older viewer, which marks nothing, refuses it', 400, '{"ok":false,"error":"Bad session id"}', {}, { kind: 'refused', why: 'Bad session id' }],
   ['the viewer refuses it without a word', 403, ' ', viewers, unanswered],
   ['the viewer failed', 500, 'It failed', viewers, unanswered],
   ['a login in front of the viewer asks who it is', 403, page, {}, unanswered],

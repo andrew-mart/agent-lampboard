@@ -22,7 +22,7 @@ import { sendUploadChunk } from './upload-chunk.js';
  */
 
 /**
- * How a prompt went: the terminal took it; it was refused, and why, told as of words that are in the box again — isAsking:
+ * How a prompt went: the terminal took it; it was refused, and why — isAsking:
  * the agent asks something first; or the viewer did not answer, and nobody knows.
  * @typedef {{ kind: 'taken' } | { kind: 'refused', why: string, isAsking?: boolean } | { kind: 'unanswered' }} Sent
  */
@@ -159,7 +159,7 @@ function sentBy(answer) {
   if (outcome !== undefined) return { kind: 'refused', why: outcomeMessage(outcome), isAsking: outcome.error === 'asking' };
   if (status >= 500 || !isViewers) return { kind: 'unanswered' };
   const why = isRecord(json) ? (textOf(json.message) ?? textOf(json.error)) : words.trim();
-  return why === undefined || why === '' ? { kind: 'unanswered' } : { kind: 'refused', why: `${why} The text stays in the box.` };
+  return why === undefined || why === '' ? { kind: 'unanswered' } : { kind: 'refused', why };
 }
 
 /**
@@ -173,11 +173,11 @@ function uploadFailureMessage({ reason, message, done, total, percent }) {
       if (percent > 0) return `Upload cancelled (${percent}% uploaded).`;
       return 'Upload cancelled.';
     case 'refused':
-      return `${message} The text stays in the box.`;
+      return message;
     case 'network':
       if (done > 0) return `Upload interrupted (${done} of ${total} uploaded). Press Send to continue.`;
       if (percent > 0) return `Upload interrupted at ${percent}%. Press Send to continue.`;
-      return 'Could not upload the images — the viewer server did not answer. The text stays in the box.';
+      return 'Could not upload the images — the viewer server did not answer.';
     default:
       throw new Error(`No such failure of an upload: ${JSON.stringify(reason)}`);
   }

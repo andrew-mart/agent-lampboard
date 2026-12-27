@@ -50,7 +50,7 @@ const taken = { kind: 'taken' };
 /** @type {Sent} */
 const unanswered = { kind: 'unanswered' };
 /** @type {Sent} */
-const ended = { kind: 'refused', why: 'The session is no longer running. The text stays in the box.' };
+const ended = { kind: 'refused', why: 'The session is no longer running.' };
 
 // Prompts sent while the viewer is out of reach wait — kept by the browser, so a page opened anew has them — and go in
 // the order sent once it is back, each gone only once the viewer says it went: none is lost while it does not answer

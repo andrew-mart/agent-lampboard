@@ -353,18 +353,29 @@ test('A prompt with a picture sent anew after it was taken is another prompt', a
   assert.notEqual(anew.body.id, first.body.id);
 });
 
-test('What was not answered is said: of a prompt with pictures, that it stays in the box; of the queue sent on, no more than that', async (t) => {
+test('What did not go is told with what of it is in the box: the words, or the pictures alone; of the queue sent on, nothing is', async (t) => {
   const page = openPage(t, { agent: 'codex' });
   await page.open({ ...busy, queued: ['Then commit'] });
+  /** @type {(string | undefined)[]} */
+  const said = [];
 
   page.box.sendQueue();
-  await page.viewer.next('POST /api/send').fail();
-  const ofTheQueue = page.shown().notice?.text;
+  await page.viewer.next('POST /api/send').answer(refused);
+  said.push(page.shown().notice?.text);
+  await page.write('Run the tests');
+  await page.viewer.next('POST /api/send').answer(refused);
+  said.push(page.shown().notice?.text);
+  page.box.type('');
   await page.box.attach([picture('shot.png')]);
-  await page.write('Look at this');
+  await page.send();
   await (await uploaded(page)).fail();
+  said.push(page.shown().notice?.text);
 
-  assert.deepEqual([ofTheQueue, page.shown().notice?.text], ['The viewer server did not answer.', 'The viewer server did not answer. The text stays in the box.']);
+  assert.deepEqual(said, [
+    'The session is no longer running.',
+    'The session is no longer running. The text stays in the box.',
+    'The viewer server did not answer. The images stay in the box.',
+  ]);
 });
 
 test('The pictures of a prompt go on up though its session was left, and it is sent', async (t) => {

@@ -12,10 +12,10 @@ eachInItsOwnBrowser();
 /** What is said of each command by what the viewer answers: in which tone, and a word of it. */
 const outcomes = /** @type {const} */ ([
   ['stop', 'POST /api/interrupt', taken, 'ok', /will stop/],
-  ['stop', 'POST /api/interrupt', refused, 'error', /no longer running/],
+  ['stop', 'POST /api/interrupt', refused, 'error', /no longer running\.$/],
   ['stop', 'POST /api/interrupt', outOfReach, 'error', /did not answer/],
   ['clearTerminal', 'POST /api/input/clear', { ok: true, cleared: true }, 'ok', /cleared/],
-  ['clearTerminal', 'POST /api/input/clear', refused, 'error', /no longer running/],
+  ['clearTerminal', 'POST /api/input/clear', refused, 'error', /no longer running\.$/],
   ['clearTerminal', 'POST /api/input/clear', outOfReach, 'error', /not confirm/],
   ['takeBackQueue', 'POST /api/queue/back', { ok: false, error: 'empty' }, 'error', /Nothing waits/],
   ['takeBackQueue', 'POST /api/queue/back', outOfReach, 'error', /did not answer/],

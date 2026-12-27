@@ -324,35 +324,35 @@ export function outcomeMessage(outcome) {
     case 'empty':
       return 'An empty prompt was not sent.';
     case 'herdr-missing':
-      return 'herdr is not installed — the text cannot be sent to the terminal. The text stays in the box.';
+      return 'herdr is not installed — the text cannot be sent to the terminal.';
     case 'offline':
-      return 'The session is no longer running. The text stays in the box.';
+      return 'The session is no longer running.';
     case 'outside-herdr':
-      return 'The session is in front of no herdr terminal. The text stays in the box.';
+      return 'The session is in front of no herdr terminal.';
     case 'parked':
-      return 'Claude Code moved this session to the background, and its terminal may show another one: go on there. The text stays in the box.';
+      return 'Claude Code moved this session to the background, and its terminal may show another one: go on there.';
     case 'no-herdr':
-      return 'Could not reach herdr. The text stays in the box.';
+      return 'Could not reach herdr.';
     case 'asking':
-      return 'The agent shows something over its prompt box in its terminal — a question, a menu — answer or close it there first. The text stays in the box.';
+      return 'The agent shows something over its prompt box in its terminal — a question, a menu — answer or close it there first.';
     case 'subagent':
-      return 'Codex’s terminal shows a sub-agent, which takes no input — switch it back to the main thread. The text stays in the box.';
+      return 'Codex’s terminal shows a sub-agent, which takes no input — switch it back to the main thread.';
     case 'side':
-      return 'Codex’s terminal shows a side conversation — switch it back to the main thread with Ctrl+/. The text stays in the box.';
+      return 'Codex’s terminal shows a side conversation — switch it back to the main thread with Ctrl+/.';
     case 'box-not-empty':
-      return 'The terminal has a draft or queued messages. Finish them before continuing. Your browser draft is still here.';
+      return 'The terminal has a draft or queued messages. Finish them before continuing.';
     case 'model-unavailable':
       return 'The session-only model picker did not appear. Check the Claude Code terminal.';
     case 'partial-draft':
       return 'Only the beginning reached Codex. Nothing was submitted. Send the same message again to finish the paste.';
     case 'not-taken':
-      return 'Codex did not take the message — it was taken back out of its terminal’s box. The text stays in the box.';
+      return 'Codex did not take the message — it was taken back out of its terminal’s box.';
     case 'not-sent':
-      return 'The agent kept the message in its box — Enter did not send it. Press Enter in the terminal, or clear its box before sending again. The text stays here too.';
+      return 'The agent kept the message in its box — Enter did not send it. Press Enter in the terminal, or clear its box before sending again.';
     case 'not-typed':
-      return 'The message did not show in the agent’s box — something on its screen took the keys, a dialog — so it was not sent. The text stays in the box.';
+      return 'The message did not show in the agent’s box — something on its screen took the keys, a dialog — so it was not sent.';
     case 'send-failed':
-      return 'herdr did not accept the text — the pane may have closed. The text stays in the box.';
+      return 'herdr did not accept the text — the pane may have closed.';
     default:
       return exhaustive(outcome.error);
   }
