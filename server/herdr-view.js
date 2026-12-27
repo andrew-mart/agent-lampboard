@@ -88,6 +88,7 @@ const noRestarting = { env: [], shell: 'posix', endProcess: async () => false };
  * @property {() => Promise<readonly unknown[]>} readRecords — tells what ~/.claude/sessions/*.json hold
  * @property {() => Promise<readonly import('./codex-live.js').LiveThread[]>} codexThreads — tells the threads that Codex
  *   has open now
+ * @property {import('./codex-live.js').CodexPrompts} [codexPrompts] - tell Codex's threads of one name apart
  * @property {import('./viewer-state.js').ViewerState} state — is what the viewer keeps itself, some of it for herdr's
  *   panes, tabs and workspaces
  * @property {number} refreshMs — herdr is asked at most this often
@@ -116,6 +117,7 @@ export function createHerdrView({
   herdr,
   readRecords,
   codexThreads,
+  codexPrompts = { last: async () => undefined, has: async () => false },
   state,
   refreshMs,
   trust,
@@ -144,7 +146,7 @@ export function createHerdrView({
   /** @param {string} pane */
   const trustFolder = (pane) => void acceptTrust(herdr, pane, trust).catch(() => undefined); // herdr gone meanwhile: nothing to answer
   const claude = claudeInTabs({ readRecords, command: claudeCommand, gptCommand: claudeGptCommand, answerOf: claudeModelOf, hasTranscript, history: state.history.all, restart, trustFolder });
-  const codex = codexInTabs({ herdr, threads: codexThreads, command: codexCommand, history: state.history.all, restart });
+  const codex = codexInTabs({ herdr, threads: codexThreads, prompts: codexPrompts, command: codexCommand, history: state.history.all, restart });
   const agy = agyInTabs({ herdr, runs: agyRuns, seen: agySeen, command: agyCommand, compact: state.agyCompact, restart, trustFolder });
   /** @type {readonly TabAgent[]} */
   const agents = [claude, agy, codex];

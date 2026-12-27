@@ -984,12 +984,13 @@ test('history_Should_StayTheSame_WhileNothingChanges', async () => {
  * @param {ReturnType<typeof tabsHerdr>} herdr
  * @param {Record<string, Partial<import('../public/model/history.js').Place>>} closed
  * @param {readonly import('../server/codex-live.js').LiveThread[]} [threads]
+ * @param {Readonly<Record<string, string>>} [lastPrompts] - of the threads
  */
-async function viewWithHistory(herdr, closed, threads = []) {
+async function viewWithHistory(herdr, closed, threads = [], lastPrompts = {}) {
   const folder = tempDir('ccw-workspaces-');
   const kept = Object.fromEntries(Object.entries(closed).map(([session, place]) => [session, { earlierTabs: [], open: false, firstSeen: 1, lastSeen: 2, ...place }]));
   await writeFile(join(folder, 'workspaces.json'), JSON.stringify(kept));
-  return viewOf({ herdr: herdr.run, codexThreads: async () => threads, dir: folder, refreshMs: 60_000, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo' });
+  return viewOf({ herdr: herdr.run, codexThreads: async () => threads, codexPrompts: { last: async (thread) => lastPrompts[thread], has: async () => false }, dir: folder, refreshMs: 60_000, claudeCommand: 'claude-fast', codexCommand: 'codex-yolo' });
 }
 
 /** A session that ran before. */
@@ -2090,9 +2091,10 @@ test('The files button for a fresh Codex session uses its own pane even in a spl
 });
 
 test('A Codex tab keeps its feed when the thread moves into a worktree and the shell stays in the original folder', async () => {
-  const herdr = tabsHerdr({ panes: [
-    { pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term_shop', cwd: 'D:/shop', agent: 'codex', terminal_title_stripped: 'List orders | shop', pid: 301 },
-  ] });
+  const herdr = tabsHerdr({
+    panes: [{ pane_id: 'w2:p1', workspace_id: 'w2', tab_id: 'w2:t1', terminal_id: 'term_shop', cwd: 'D:/shop', agent: 'codex', terminal_title_stripped: 'List orders | shop', pid: 301 }],
+    screens: ['› Sort them by day\n\n• Done.\n\n› Ask Codex to do anything\n'],
+  });
   const view = await viewWithHistory(herdr, {
     older: { workspace: 'web', terminal: 'term_shop' },
     other: { workspace: 'web', terminal: 'term_other' },
@@ -2101,7 +2103,7 @@ test('A Codex tab keeps its feed when the thread moves into a worktree and the s
     { id: 'older', cwd: 'C:/worktrees/old/shop', name: 'List', activeAt: 1 },
     { id: 'other', cwd: 'C:/worktrees/other/shop', name: 'List orders', activeAt: 2 },
     { id: 'orders', cwd: 'C:/worktrees/new/shop', name: 'List orders', activeAt: 3 },
-  ]);
+  ], { orders: 'Sort them by day', other: 'List the orders' });
 
   const layout = await view.layout();
   assert.equal(layout.workspaces[0]?.tabs[0]?.panes[0]?.session, 'orders');

@@ -58,6 +58,8 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
       .sort((a, b) => a.pid - b.pid),
     ...elsewhere.filter((session) => session.agent === agent).map((session) => ({ pid: 999, isParked: false, ...session })),
   ];
+  /** The prompts of a thread, as its file has them. @param {string} id */
+  const promptsOf = (id) => (open('codex').find((thread) => thread.id === id)?.said ?? []).flatMap((line) => (line.startsWith('› ') ? [line.slice(2)] : []));
   /** The processes the page had ended. @type {number[]} */
   const ended = [];
   const turns = createTurnsByPlace();
@@ -65,6 +67,7 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
     herdr: herdr.run,
     turns,
     readRecords: async () => open('claude').map(({ pid, id, isParked }) => ({ pid, startedAt: pid, sessionId: id, kind: 'interactive', status: 'idle', updatedAt: pid, ...(isParked ? { parkedJobId: '9e46a9be' } : {}) })),
+    codexPrompts: { last: async (id) => promptsOf(id).at(-1), has: async (id, isIt) => promptsOf(id).some(isIt) },
     codexThreads: codexThreads ?? (async () => open('codex').map(({ id, title }) => ({ id, cwd: '/home/ann/garden', name: title.replace(' | garden', ''), activeAt: 1 }))),
     agyRuns: agyRuns ?? (async () => open('agy').map(({ pid, id }) => ({ serverPid: pid, startedAt: pid, folder: '/home/ann/shed', conversation: id, print: false, ended: false }))),
     state: openViewerState(tempDir('ccw-session-panes-')),
@@ -420,6 +423,30 @@ test('Codex threads of one name are told by what they were resumed as once herdr
   herdr.start(first, { ...forkOf(beans), argv: ['codex', 'resume', applesId] });
 
   assert.deepEqual(await shown(), { 'w1:p1': applesId, 'w1:p2': beansId });
+});
+
+// /fork, typed in Codex or sent from the page, opens a thread in the first one's place, with its name; /resume may lead back to the
+// first. The page follows, and a prompt goes to the thread it is for or nowhere, though herdr was looked at just before
+test('Codex gone on in a fork of its thread gets the prompts for the fork, and none for the thread before', async () => {
+  const beans = { ...agents[1].beans, said: ['› Water the beans', '', '• Done.', ''] };
+  const fork = { ...forkOf(beans), said: [...beans.said, '• Fork created. You can continue here.', ''] };
+  const herdr = simulatedHerdr();
+  const tab = herdr.open('w1', beans);
+  const { view, composer } = viewerOver(herdr);
+  const prompts = async (/** @type {string} */ words) => [(await composer.send(beansId, `${words} the first`)).ok, (await composer.send(applesId, `${words} the fork`)).ok];
+  await view.layout();
+
+  herdr.goOn(tab, fork);
+  const forked = await prompts('Into');
+  herdr.goOn(tab, { ...fork, said: [...fork.said, '› Prune the roses', '', '• Done.', ''] });
+  const goneOn = await prompts('On in');
+  herdr.goOn(tab, beans);
+  const back = await prompts('Back in');
+
+  assert.deepEqual(
+    { forked, goneOn, back, typed: sentTo(tab) },
+    { forked: [false, true], goneOn: [false, true], back: [true, false], typed: ['Into the fork', 'enter', 'On in the fork', 'enter', 'Back in the first', 'enter'] },
+  );
 });
 
 // While Codex and agy work a prompt goes in by another key than at rest, and herdr tells which it is: not by a look at it

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tempDir } from '../test-support/temp-dir.js';
-import { codexPanes, createCodexThreads } from '../server/codex-live.js';
+import { codexPanes, createCodexThreads, threadInFront } from '../server/codex-live.js';
 
 /**
  * @param {string} paneId
@@ -29,9 +29,9 @@ test('codexPanes_Should_GivePaneCodexWasStartedInFromThePage_TheFirstThreadMadeA
 
   assert.deepEqual(
     {
-      one: [...codexPanes([codexPane('w6:p1', 'D:\\agent')], threads, { started: new Map([['w6:p1', started('2026-11-12T05:47:10Z')]]) })],
-      two: [...codexPanes([codexPane('w6:p1', 'D:\\agent'), codexPane('w7:p1', 'D:\\agent')], threads, { started: new Map([['w6:p1', started('2026-11-12T05:47:10Z')], ['w7:p1', started('2026-11-12T05:51:58Z')]]) })].sort(),
-      notStartedHere: [...codexPanes([codexPane('w6:p1', 'D:\\agent')], threads)],
+      one: [...codexPanes([codexPane('w6:p1', 'D:\\agent')], threads, { started: new Map([['w6:p1', started('2026-11-12T05:47:10Z')]]) }).sessions],
+      two: [...codexPanes([codexPane('w6:p1', 'D:\\agent'), codexPane('w7:p1', 'D:\\agent')], threads, { started: new Map([['w6:p1', started('2026-11-12T05:47:10Z')], ['w7:p1', started('2026-11-12T05:51:58Z')]]) }).sessions].sort(),
+      notStartedHere: [...codexPanes([codexPane('w6:p1', 'D:\\agent')], threads).sessions],
     },
     {
       one: [['w6:p1', fresh.id]],
@@ -51,9 +51,9 @@ test('codexPanes_Should_GiveThePaneLeftTheOneThreadNotWrittenYet', () => {
 
   assert.deepEqual(
     {
-      one: [...codexPanes(panes, [shop, fresh])],
-      twoThreads: [...codexPanes(panes, [shop, fresh, { ...fresh, id: 'fresh-too' }])],
-      twoPanes: [...codexPanes([...panes, codexPane('w3:p1', 'D:\\dev\\docs')], [shop, fresh])],
+      one: [...codexPanes(panes, [shop, fresh]).sessions],
+      twoThreads: [...codexPanes(panes, [shop, fresh, { ...fresh, id: 'fresh-too' }]).sessions],
+      twoPanes: [...codexPanes([...panes, codexPane('w3:p1', 'D:\\dev\\docs')], [shop, fresh]).sessions],
     },
     {
       one: [
@@ -73,7 +73,7 @@ test('codexPanes_Should_GiveCodexPaneTheThreadOpenInItsFolder', () => {
     { id: 'thread-blog', cwd: 'D:\\dev\\blog', name: undefined, activeAt: 3 },
   ];
 
-  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'd:/dev/shop/')], threads)], [['w1:p1', 'thread-shop']]);
+  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'd:/dev/shop/')], threads).sessions], [['w1:p1', 'thread-shop']]);
 });
 
 // Several Codex panes in one folder: each runs the thread its title names — Codex titles its terminal by the thread's
@@ -94,7 +94,7 @@ test('codexPanes_Should_TellThreadsOfOneFolderByPaneTitles_AndLeaveTheOnesItCann
     codexPane('w2:p2', 'D:\\dev\\blog', 'blog'),
   ];
 
-  assert.deepEqual([...codexPanes(panes, threads)].sort(), [['w1:p1', 'login'], ['w1:p2', 'fresh'], ['w1:p3', 'rate']]);
+  assert.deepEqual([...codexPanes(panes, threads).sessions].sort(), [['w1:p1', 'login'], ['w1:p2', 'fresh'], ['w1:p3', 'rate']]);
 });
 
 // A pane whose title names no thread is given the one left in its folder only when that one has no name: a named thread
@@ -102,7 +102,7 @@ test('codexPanes_Should_TellThreadsOfOneFolderByPaneTitles_AndLeaveTheOnesItCann
 test('codexPanes_Should_LeavePaneAlone_When_TheThreadLeftInItsFolderHasANameItsTitleDoesNotShow', () => {
   const threads = [{ id: 'elsewhere', cwd: 'D:\\dev\\shop', name: 'Fix the login', activeAt: 1 }];
 
-  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'D:\\dev\\shop', 'shop')], threads)], []);
+  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'D:\\dev\\shop', 'shop')], threads).sessions], []);
 });
 
 // The threads Codex holds open — a lock it holds on each — that a person runs, with their folders and the names Codex
@@ -144,7 +144,7 @@ test('codexThreads_And_codexPanes_Should_ListSideConversationWithItsThread_AndGi
   assert.deepEqual(
     {
       threads: [...threads].sort((one, other) => one.id.localeCompare(other.id)),
-      panes: [...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', 'Answer tomato colour | garden')], threads)],
+      panes: [...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', 'Answer tomato colour | garden')], threads).sessions],
     },
     {
       threads: [
@@ -165,7 +165,93 @@ test('codexPanes_Should_GivePaneTheThread_When_ItsTitleHasTheMarkOfAQuestion', (
 
   const titles = ['Water the beans', 'Water the beans | garden', '[ ! ] Action Required | Water the beans | garden', '[ . ] Action Required | Water the beans'];
 
-  assert.deepEqual(titles.map((title) => [...codexPanes([paneOf(title)], [beans], { history })]), titles.map(() => [['w1:p1', 'thread-beans']]));
+  assert.deepEqual(titles.map((title) => [...codexPanes([paneOf(title)], [beans], { history }).sessions]), titles.map(() => [['w1:p1', 'thread-beans']]));
+});
+
+// One Codex holds a thread and its fork open, both of one name. Where each was seen last, or what a Codex was started to resume,
+// tells two tabs apart; of two threads that may be in the same tab it tells nothing. What the terminals show is asked then
+test('codexPanes_Should_LeaveOpen_WhichOfTwoThreadsOfOneNameIsInFront', () => {
+  const named = { cwd: '/home/ann/garden', name: 'Water the beans', activeAt: 1 };
+  const [first, copy, fork] = [{ ...named, id: 'first' }, { ...named, id: 'copy' }, { ...named, id: 'fork' }];
+  const paneOf = (/** @type {string} */ paneId, /** @type {string} */ terminal) => ({ ...codexPane(paneId, '/home/ann/garden', 'Water the beans | garden'), terminal });
+  const [one, other] = [paneOf('w1:p1', 'term_1'), paneOf('w1:p2', 'term_2')];
+  const seenIn = (/** @type {string} */ terminal) => ({ workspace: 'Garden', tab: '1', earlierTabs: [], terminal, folder: '/home/ann/garden', firstSeen: 1, lastSeen: 2, open: true, note: undefined });
+  const history = { first: seenIn('term_1'), copy: seenIn('term_2') };
+  /** @param {Parameters<typeof codexPanes>} asked */
+  const told = (...asked) => {
+    const { sessions, doubtful } = codexPanes(...asked);
+    return { sessions: Object.fromEntries(sessions), doubtful: Object.fromEntries(doubtful.map(({ pane, threads }) => [pane.paneId, threads.map(({ id }) => id)])) };
+  };
+
+  assert.deepEqual(
+    {
+      twoTabs: told([one, other], [first, copy], { history }),
+      startedAgain: told([paneOf('w1:p1', 'term_3'), paneOf('w1:p2', 'term_4')], [first, copy], { history, resumed: new Map([['w1:p1', 'copy'], ['w1:p2', 'first']]) }),
+      forked: told([one], [first, fork], { history }),
+      theForkInFront: told([one], [first, fork], { history, inFront: new Map([['w1:p1', 'fork']]) }),
+      forkedInOneOfTwoTabs: told([one, other], [first, copy, fork], { history }),
+      itsForkInFront: told([one, other], [first, copy, fork], { history, inFront: new Map([['w1:p1', 'fork'], ['w1:p2', 'copy']]) }),
+      nothingTells: told([one], [first, fork]),
+    },
+    {
+      twoTabs: { sessions: { 'w1:p1': 'first', 'w1:p2': 'copy' }, doubtful: {} },
+      startedAgain: { sessions: { 'w1:p1': 'copy', 'w1:p2': 'first' }, doubtful: {} },
+      forked: { sessions: {}, doubtful: { 'w1:p1': ['first', 'fork'] } },
+      theForkInFront: { sessions: { 'w1:p1': 'fork' }, doubtful: {} },
+      forkedInOneOfTwoTabs: { sessions: {}, doubtful: { 'w1:p1': ['first', 'fork'], 'w1:p2': ['copy', 'fork'] } },
+      itsForkInFront: { sessions: { 'w1:p1': 'fork', 'w1:p2': 'copy' }, doubtful: {} },
+      nothingTells: { sessions: {}, doubtful: { 'w1:p1': ['first', 'fork'] } },
+    },
+  );
+});
+
+// Codex empties its terminal as it goes over to another thread, and shows that one's conversation there: its last prompt is the last
+// one of the thread in front. A rewind is not written down until the next prompt: the one shown is an earlier one then
+test('threadInFront_Should_TellTheThreadWhoseConversationTheTerminalShows', async () => {
+  const named = { cwd: '/home/ann/garden', name: 'Water the beans', activeAt: 1 };
+  // made one after the other, as their ids tell
+  const [first, fork] = [{ ...named, id: '01a2b4b1-1f27-71d2-9b76-82d0833b7fb1' }, { ...named, id: '01a2b4b1-3145-70d0-bd3d-a23442e67f19' }];
+  const box = ['──────────', '› Ask Codex to do anything', '──────────', '', '  ~/garden · GPT-6-Luna low'];
+  const terminal = (/** @type {readonly string[]} */ ...said) => ['  >_ OpenAI Codex (v0.179.0)', '', ...said, '', ...box].join('\n');
+  const beans = ['› Water the beans, all four beds of', '  them', '', '  and say when it is done', '', '• Done.', '  Worked for 2s'];
+  const beansSaid = 'Water the beans, all four beds of them\n\nand say when it is done';
+  const [forked, rewound] = ['• Fork created. You can continue here.', '• Conversation reverted to this point. File changes are unchanged.'];
+  const [roses, bed] = [['', '› Prune the roses', '', '• Done.'], ['', '› Dig the bed', '', '• Done.']];
+  /** @param {string} text @param {readonly string[]} inFirst @param {readonly string[]} inFork — the prompts, as their files have them */
+  const inFront = async (text, inFirst, inFork) => {
+    const said = new Map([[first.id, inFirst], [fork.id, inFork]]);
+    const id = await threadInFront(text, [first, fork], { last: async (thread) => said.get(thread)?.at(-1), has: async (thread, isIt) => said.get(thread)?.some(isIt) === true });
+    return id === undefined ? 'not told' : id === first.id ? 'the first' : 'the fork';
+  };
+
+  assert.deepEqual(
+    {
+      forkGoneOnWith: await inFront(terminal(...beans, forked, ...roses), [beansSaid], [beansSaid, 'Prune the roses']),
+      backInTheFirst: await inFront(terminal(...beans), [beansSaid], [beansSaid, 'Prune the roses']),
+      forkNobodyWroteIn: await inFront(terminal(...beans, forked), [beansSaid], [beansSaid]),
+      firstOrFork: await inFront(terminal(...beans), [beansSaid], [beansSaid]),
+      forkRewound: await inFront(terminal(...beans, forked, ...roses, rewound), [beansSaid], [beansSaid, 'Prune the roses', 'Dig the bed']),
+      forkRewoundToWhereItBegan: await inFront(terminal(...beans, forked, rewound), [beansSaid], [beansSaid, 'Prune the roses']),
+      rewoundAndOn: await inFront(terminal(...beans, forked, rewound, ...bed), [beansSaid], [beansSaid, 'Dig the bed']),
+      anotherPrompt: await inFront(terminal(...beans, ...bed), [beansSaid], [beansSaid, 'Prune the roses']),
+      noPrompt: await inFront(terminal('• A long answer'), [beansSaid], [beansSaid, 'Prune the roses']),
+      forkNotKnown: await inFront(terminal(...beans), [beansSaid], []),
+      asksSomething: await inFront(['› Prune the roses', '', '• Working', '', '  Would you like to run it?', '', '› 1. Yes', '  2. No'].join('\n'), [beansSaid], [beansSaid, 'Prune the roses']),
+    },
+    {
+      forkGoneOnWith: 'the fork',
+      backInTheFirst: 'the first',
+      forkNobodyWroteIn: 'the fork',
+      firstOrFork: 'not told',
+      forkRewound: 'the fork',
+      forkRewoundToWhereItBegan: 'the fork',
+      rewoundAndOn: 'the fork',
+      anotherPrompt: 'not told',
+      noPrompt: 'not told',
+      forkNotKnown: 'not told',
+      asksSomething: 'the fork',
+    },
+  );
 });
 
 // Codex titles its terminal by the thread its keys go to: with them in a side conversation, the title names it — the
@@ -176,7 +262,7 @@ test('codexPanes_Should_GivePaneTheThread_When_ItsTitleNamesTheSideConversationB
     { id: 'spider', cwd: 'D:\\dev\\garden', name: 'Count spider legs', activeAt: 3, side: 'garden' },
   ];
 
-  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', 'Count spider legs | garden')], threads)], [['w1:p1', 'garden']]);
+  assert.deepEqual([...codexPanes([codexPane('w1:p1', 'D:\\dev\\garden', 'Count spider legs | garden')], threads).sessions], [['w1:p1', 'garden']]);
 });
 
 // A thread Codex holds open now — its lock held, its session's file written yet or not — is one Codex runs; one whose

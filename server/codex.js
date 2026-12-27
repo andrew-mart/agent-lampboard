@@ -7,6 +7,7 @@
 // out. Codex's instructions and context come as
 // a user's message: kept, marked as not the user's. What a record of the session or the turn says — the folder, the
 // branch, the model — goes onto the records after it.
+import { interpretEntry } from '../public/model/entry.js';
 import { parseSessionStatus } from '../public/model/session-status.js';
 import { isRecord, text } from '../public/model/narrow.js';
 import { parseLine } from './tail.js';
@@ -92,6 +93,34 @@ export function codexGoesOnFrom(line) {
   const meta = parseLine(line);
   const base = isRecord(meta) && isRecord(meta.payload) && isRecord(meta.payload.history_base) ? meta.payload.history_base : {};
   return typeof base.end_byte_offset === 'number' ? base.end_byte_offset : undefined;
+}
+
+/**
+ * Tells what a fork goes on from. Its own file has only what was said in it since.
+ * @param {string} line The first line of the thread's file.
+ * @returns {{ thread: string, end: number } | undefined} The thread, and the byte of its file that the fork begins at. Nothing if
+ *   the thread is no fork.
+ */
+export function codexForkedFrom(line) {
+  const meta = parseLine(line);
+  const payload = isRecord(meta) && isRecord(meta.payload) ? meta.payload : {};
+  const { thread_id: thread, end_byte_offset: end } = isRecord(payload.history_base) ? payload.history_base : {};
+  return typeof thread === 'string' && thread !== payload.id && typeof end === 'number' ? { thread, end } : undefined;
+}
+
+/**
+ * Finds the prompts of the user's.
+ * @param {readonly string[]} lines
+ * @returns {readonly string[]} In their order.
+ */
+export function codexPromptsIn(lines) {
+  const { translate } = createCodexReading();
+  // most lines are no words of the user's, which shows before they are parsed
+  return lines
+    .filter((line) => line.includes('"role":"user"'))
+    .flatMap((line) => translate(parseLine(line)))
+    .flatMap((record) => interpretEntry(record))
+    .flatMap((event) => (event.kind === 'prompt' && event.text !== '' ? [event.text] : []));
 }
 
 /**

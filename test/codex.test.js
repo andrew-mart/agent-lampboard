@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codexUsageIn, createCodexReading } from '../server/codex.js';
+import { codexPromptsIn, codexUsageIn, createCodexReading } from '../server/codex.js';
 
 const at = (/** @type {number} */ second) => `2026-10-13T17:01:${String(second).padStart(2, '0')}.000Z`;
 const meta = { timestamp: at(0), ordinal: 0, type: 'session_meta', payload: { id: '01a13634-a2b7-7c90-ae35-9f11f984db97', cwd: 'D:\\dev\\shop', originator: 'codex-tui', source: 'cli', git: { branch: 'feat/limits' } } };
@@ -204,6 +204,20 @@ test('A realtime handoff does not repeat a spoken prompt as raw XML in the feed'
   const handoff = '<realtime_delegation>\n<input>Look it up</input>\n<transcript_delta>user: Look it up</transcript_delta>\n</realtime_delegation>';
   const [delegation, ordinary] = read([meta, message(1, 'user', handoff), message(2, 'user', 'Explain <realtime_delegation>')]);
   assert.deepEqual([delegation?.isMeta, ordinary?.isMeta], [true, undefined]);
+});
+
+// What Codex tells itself as the user — its instructions, where it runs — is no prompt of the user's
+test('codexPromptsIn_Should_TellThePromptsOfTheUsers', () => {
+  const said = [
+    message(1, 'user', 'Water the beans'),
+    message(2, 'assistant', 'Done.'),
+    message(3, 'user', 'Prune the roses\nand the quince'),
+    message(4, 'user', '<environment_context>\n  <cwd>/home/ann/garden</cwd>\n</environment_context>'),
+    message(5, 'assistant', 'She said "role":"user"'),
+    message(6, 'developer', '<turn_aborted>\nThe previous turn was interrupted on purpose.\n</turn_aborted>'),
+  ].map((record) => JSON.stringify(record));
+
+  assert.deepEqual([codexPromptsIn(said), codexPromptsIn(['', '{"type":"response_item","payload":{"role":"user"'])], [['Water the beans', 'Prune the roses\nand the quince'], []]);
 });
 
 /** @param {unknown} rateLimits @param {string} timestamp */

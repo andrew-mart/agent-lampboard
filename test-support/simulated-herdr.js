@@ -16,6 +16,7 @@
  * @property {string} title — its terminal's
  * @property {() => SimulatedAgent} starts
  * @property {readonly string[]} [argv] - what it is started with, where a test tells that
+ * @property {readonly string[]} [said] - the end of the conversation in its terminal, over its box, where a test tells that
  */
 
 /**
@@ -143,7 +144,13 @@ export function simulatedHerdr({ givesIdsAgain = false, hasJobControl = true } =
         const running = agent === undefined ? [] : [{ pid: agent.pid, argv: agent.session.argv ?? [agent.session.agent] }];
         return told({ process_info: { pane_id: tab.pane, shell_pid: tab.shell, foreground_processes: [...(agent === undefined || !hasJobControl ? [{ pid: tab.shell }] : []), ...running] } });
       }
-      return agent === undefined ? toShell(tab, args) : agent.terminal.run(args);
+      if (agent === undefined) return toShell(tab, args);
+      const reply = await agent.terminal.run(args);
+      if (!args.includes('recent') || !reply.ok) return reply;
+      const lines = reply.text.split('\n');
+      // the box is under its last rule but one
+      const box = lines.findLastIndex((line) => line.startsWith('› ')) - 1;
+      return { ...reply, text: lines.toSpliced(box, 0, ...(agent.session.said ?? [])).join('\n') };
     },
     /** As a layout of herdr's opens one: the agent its first process, no shell under it. @param {string} workspace @param {Session} session */
     openWithoutShell(workspace, session) {
@@ -160,7 +167,7 @@ export function simulatedHerdr({ givesIdsAgain = false, hasJobControl = true } =
     /** The agent in a tab goes on with another session, in the same process. @param {Tab} tab @param {Session} session */
     goOn(tab, session) {
       if (tab.runs === undefined) return;
-      tab.runs = { ...tab.runs, session, earlier: [...tab.runs.earlier, tab.runs.session] };
+      tab.runs = { ...tab.runs, session, earlier: [...tab.runs.earlier, tab.runs.session].filter(({ id }) => id !== session.id) };
       tab.named = session;
     },
     /**

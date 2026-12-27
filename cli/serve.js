@@ -146,6 +146,7 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     turns,
     readRecords,
     codexThreads: codexThreads.open,
+    codexPrompts: index.codexPrompts,
     state,
     refreshMs: herdrRefreshMs,
     trust: claudeTrustPace,
