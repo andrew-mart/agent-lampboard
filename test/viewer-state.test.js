@@ -152,6 +152,15 @@ const files = {
     shown: [{ text: '/clear', count: 40, at: 1 }],
   },
   // told again it is not done again, and the page has the outcome it had
+  'cut-prompts.json': {
+    held: { s9: ['c1', 'c2', 'c3', 'c9'].map((id) => ({ id, text: 'Old', cut: { lost: 2, after: 'O' } })) },
+    change: (state, n) => state.cutPrompts.take('s9', `c${n}`),
+    changed: { s9: [{ id: 'c9', text: 'Old', cut: { lost: 2, after: 'O' } }] },
+    overBroken: { startsOver: {} },
+    overLocked: 'let go',
+    show: (state) => state.cutPrompts.first('s9'),
+    shown: { id: 'c1', text: 'Old', cut: { lost: 2, after: 'O' } },
+  },
   'prompts-sent.json': {
     held: { 's9 p9': { ok: true, pane: 'w1:p9' } },
     change: (state, n) => state.promptsSent.once('s1', `p${n}`, async () => ({ ok: true, pane: `w1:p${n}` })),

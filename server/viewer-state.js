@@ -15,6 +15,7 @@ import { createDiagnosticsLog } from './diagnostics.js';
 import { parseSavedHerdr } from './herdr.js';
 import { meetingStore } from './meeting-store.js';
 import { createPhrasesFile } from './phrases.js';
+import { createHeldCuts } from './prompt-cuts.js';
 import { createPromptFiles } from './prompt-files.js';
 import { createRecentIconsFile } from './recent-icons.js';
 import { createSessionHistory } from './session-history.js';
@@ -96,6 +97,8 @@ export function openViewerState(folder) {
       limit: 2000,
       startsOver: true,
     }),
+    /** The prompts that came to their agents cut short. A page takes them as it opens the session, seldom long after. */
+    cutPrompts: createHeldCuts(at('cut-prompts.json'), { startsOver: true }),
     /** The herdr that the viewer was started in last (findHerdr in herdr.js). */
     savedHerdr: createStateFile(at('herdr.json'), { what: 'remembered herdr', empty: undefined, parse: parseSavedHerdr, startsOver: true }),
 

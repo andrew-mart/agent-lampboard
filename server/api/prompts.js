@@ -20,7 +20,7 @@ import { maxChunkBytes, maxImageBytes, maxUploads, parseImages, parseImageType, 
  * @typedef {object} PromptsDeps
  * @property {import('../composer.js').Composer} composer
  * @property {import('../transcripts.js').Transcripts} transcripts
- * @property {Pick<import('../viewer-state.js').ViewerState, 'uploads' | 'promptFiles' | 'phrases' | 'promptsSent'>} state
+ * @property {Pick<import('../viewer-state.js').ViewerState, 'uploads' | 'promptFiles' | 'phrases' | 'promptsSent' | 'cutPrompts'>} state
  *
  * A prompt as a page sent it.
  * @typedef {object} Prompt
@@ -51,11 +51,12 @@ const rewindActions = ['both', 'conversation', 'code', 'summarize-from', 'summar
  * @returns {import('../http.js').Addresses}
  */
 export function promptAddresses({ composer, transcripts, state }) {
-  const { uploads, promptFiles, phrases, promptsSent } = state;
+  const { uploads, promptFiles, phrases, promptsSent, cutPrompts } = state;
   // a prompt the agent wrote down with a piece gone: the agent is stopped, the prompt held whole for a page (prompt-cuts.js)
   const cuts = createCutWatch({
     /** @param {string} session @param {import('../transcripts.js').Mark} mark */
     written: (session, mark) => transcripts.of(session).promptsSince(mark),
+    hold: cutPrompts.hold,
     stop: (session) => composer.interrupt(session),
     // a watch keeps nothing running: the server closed, it goes with it
     wait: (ms) => delay(ms, undefined, { ref: false }),
@@ -87,8 +88,8 @@ export function promptAddresses({ composer, transcripts, state }) {
           return sendJson(response, outcome);
         },
         // a page put the prompt cut short back into its box: no other page puts it there again. One of an older version names none
-        '/api/cut-taken': ({ session, body, response }) => {
-          cuts.take(session, text(fieldsOf(body).id) ?? cuts.held(session)?.id);
+        '/api/cut-taken': async ({ session, body, response }) => {
+          await cutPrompts.take(session, text(fieldsOf(body).id) ?? (await cutPrompts.first(session))?.id);
           return sendJson(response, { ok: true });
         },
         '/api/rewind': rewind,
@@ -101,7 +102,7 @@ export function promptAddresses({ composer, transcripts, state }) {
   /** What the session's terminal shows, and the prompt that its agent got cut short, whole. @param {Asked & import('../http.js').OfSession} asked */
   async function sendLive({ session, response }) {
     const live = await composer.liveState(session);
-    const held = cuts.held(session);
+    const held = await cutPrompts.first(session);
     return sendJson(response, held === undefined ? live : { ...live, cut: { id: held.id, text: held.text, lost: held.cut.lost, after: held.cut.after } });
   }
 
