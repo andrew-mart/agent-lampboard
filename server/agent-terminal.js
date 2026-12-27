@@ -7,7 +7,7 @@ import { succeeded } from './herdr.js';
 /**
  * @typedef {object} Terminal
  * @property {() => Promise<string | undefined>} read — what its screen shows, as text; none when herdr does not tell
- * @property {(...keys: string[]) => Promise<boolean>} keys — pressed one after another; false: herdr did not take them
+ * @property {(...keys: string[]) => Promise<boolean>} keys — pressed one after another; false: they did not go in
  * @property {(text: string) => Promise<boolean>} text — put in as the agent takes it, typed or pasted
  * @property {(ms: number) => Promise<void>} wait
  */
@@ -58,8 +58,17 @@ export function paneTerminal(herdr, { place: { pane }, isHeld, signal }, status)
     const reply = signal.aborted ? undefined : await herdr(['pane', 'read', pane, '--source', ...source]);
     return reply?.ok ? reply.text : undefined;
   };
-  /** @param {'send-keys' | 'send-text' | 'paste-text'} command @param {readonly string[]} what */
-  const sent = async (command, ...what) => (await isHeld()) && succeeded(await herdr(['pane', command, pane, ...what]));
+  /**
+   * @param {'send-keys' | 'send-text' | 'paste-text'} command
+   * @param {readonly string[]} what
+   * @returns {Promise<boolean>} — false: it did not go in. One whose answer is lost may have: what came of it shows on the screen,
+   *   and told that it did not the page would send a prompt twice
+   */
+  const sent = async (command, ...what) => {
+    if (!(await isHeld())) return false;
+    const reply = await herdr(['pane', command, pane, ...what]);
+    return succeeded(reply) || (!reply.ok && reply.isLost === true);
+  };
   return {
     pane,
     status,

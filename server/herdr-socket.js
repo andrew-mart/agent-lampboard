@@ -27,7 +27,8 @@ export function socketAddress(socketPath) {
 }
 
 /**
- * @typedef {{ ok: true, result: unknown } | { ok: false, error: string }} SocketReply
+ * @typedef {{ ok: true, result: unknown } | { ok: false, error: string, isLost?: true }} SocketReply — isLost: herdr was asked, and
+ *   may have done it
  *
  * @typedef {{ run: import('./composer.js').RunHerdr, isQuick: boolean }} ReachedHerdr — isQuick: through its socket
  */
@@ -117,14 +118,18 @@ function ask(address, { method, params }, timeoutMs) {
     // a long reply comes in pieces, and a piece may end in the middle of a letter
     socket.setEncoding('utf8');
     let text = '';
+    let isAsked = false;
     const timer = setTimeout(() => socket.destroy(new Error(`herdr did not answer ${method} within ${timeoutMs} ms`)), timeoutMs);
-    socket.on('connect', () => socket.write(`${JSON.stringify({ id: method, method, params })}\n`));
+    socket.on('connect', () => {
+      isAsked = true;
+      socket.write(`${JSON.stringify({ id: method, method, params })}\n`);
+    });
     socket.on('data', (/** @type {string} */ chunk) => {
       text += chunk;
     });
     socket.on('error', (error) => {
       clearTimeout(timer);
-      resolve({ ok: false, error: error.message });
+      resolve({ ok: false, error: error.message, ...(isAsked ? { isLost: true } : {}) });
     });
     socket.on('close', (failed) => {
       clearTimeout(timer);
@@ -143,7 +148,7 @@ function replyOf(text) {
   try {
     reply = JSON.parse(text);
   } catch {
-    return { ok: false, error: `herdr's reply is not JSON: ${text.slice(0, 120)}` };
+    return { ok: false, error: `herdr's reply is not JSON: ${text.slice(0, 120)}`, isLost: true };
   }
   if (!isRecord(reply)) return { ok: false, error: `herdr's reply is not an object: ${text.slice(0, 120)}` };
   if (isRecord(reply.error)) return { ok: false, error: `${String(reply.error.code)}: ${String(reply.error.message)}` };
@@ -163,7 +168,7 @@ export function socketRunner(socket, program) {
     const call = socketCall(args);
     if (call === undefined) return program(args);
     const reply = await socket.request(call.method, call.params);
-    if (!reply.ok) return { ok: false, error: reply.error, missing: false };
+    if (!reply.ok) return { ...reply, missing: false };
     if (call.method !== 'pane.read') return { ok: true, json: { result: reply.result }, text: '' };
     const read = isRecord(reply.result) && isRecord(reply.result.read) ? reply.result.read : {};
     return typeof read.text === 'string' ? { ok: true, json: undefined, text: read.text } : { ok: false, error: `herdr's pane.read gave no text`, missing: false };

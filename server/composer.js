@@ -8,8 +8,9 @@ import { toldOf } from './dialog-answer.js';
 import { toTerminalInput } from './herdr.js';
 
 /**
- * @typedef {{ ok: true, json: unknown, text: string } | { ok: false, error: string, missing: boolean }} HerdrReply — text:
- *   what herdr printed; missing: herdr is not installed (no such program)
+ * @typedef {{ ok: true, json: unknown, text: string } | { ok: false, error: string, missing: boolean, isLost?: true }} HerdrReply —
+ *   text: what herdr printed; missing: herdr is not installed (no such program); isLost: its answer was, and it may have done what
+ *   it was asked
  * @typedef {(args: readonly string[]) => Promise<HerdrReply>} RunHerdr
  * @typedef {import('../public/model/composer.js').LiveState} LiveState — the /api/live contract, shared with the page
  * @typedef {import('../public/model/composer.js').SendOutcome} SendOutcome

@@ -5,8 +5,9 @@
 
 /**
  * @typedef {import('../server/composer.js').HerdrReply} HerdrReply
- * @typedef {{ at: number, what: 'refused' | 'asked' | 'asked, drawn late' | 'asked before' }} Trouble — at: which of the things
- *   sent it comes with, the first one 1; refused: herdr does not take it; asked: the agent takes it and at once asks whether
+ * @typedef {{ at: number, what: 'refused' | 'unanswered' | 'asked' | 'asked, drawn late' | 'asked before' }} Trouble — at: which of the
+ *   things sent it comes with, the first one 1; refused: herdr does not take it; unanswered: it does, and the agent, but herdr's
+ *   answer is lost on the way; asked: the agent takes it and at once asks whether
  *   to run a command; drawn late: a tenth of a second passes before its screen shows either; before: it asks first, and what
  *   was sent comes into the question
  */
@@ -101,6 +102,7 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
     if (comes === 'asked before') question = commandQuestion('npm test');
     take();
     if (comes === 'asked' || comes === 'asked, drawn late') question = commandQuestion('npm test');
+    if (comes === 'unanswered') return { ok: false, error: 'herdr did not answer', missing: false, isLost: true };
     return { ok: true, json: { result: { type: 'ok' } }, text: '' };
   };
   return {

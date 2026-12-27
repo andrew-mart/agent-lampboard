@@ -21,7 +21,13 @@ export function createHerdrRunner(target) {
       execFile(target.bin, [...args], { env, timeout: herdrTimeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
         if (error !== null) {
           // ENOENT — no such program: herdr is not installed (or HERDR_BIN_PATH is wrong).
-          resolve({ ok: false, error: `${error.message}${stderr === '' ? '' : `: ${stderr.trim()}`}`, missing: error.code === 'ENOENT' });
+          resolve({
+            ok: false,
+            error: `${error.message}${stderr === '' ? '' : `: ${stderr.trim()}`}`,
+            missing: error.code === 'ENOENT',
+            // hung, and ended for it: what it was started for may have been done
+            ...(error.killed === true ? { isLost: true } : {}),
+          });
           return;
         }
         resolve({ ok: true, json: parseJson(stdout), text: stdout });

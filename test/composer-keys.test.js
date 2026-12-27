@@ -520,6 +520,17 @@ test('A key herdr refuses stops the command, and the page is told', async () => 
   assert.deepEqual(seen, commands.map(({ name, refused }) => ({ name, refused })));
 });
 
+// herdr took the key, and so did the agent, though nobody says so: told that it did not go in, the reader would send it once more
+test('What herdr took is not told refused, nor sent again, though its answer is lost', async () => {
+  const seen = await Promise.all(commands.flatMap(({ name, starts, over, command, sent }) => sent.map(async (key, at) => {
+    const agent = starts({ at: at + 1, what: 'unanswered' });
+    const outcome = await command(over(agent));
+    return { command: `${name}: ${key}`, ok: outcome.ok, sent: agent.sent };
+  })));
+
+  assert.deepEqual(seen, commands.flatMap(({ name, sent }) => sent.map((key) => ({ command: `${name}: ${key}`, ok: true, sent }))));
+});
+
 // Asked over Claude Code's help, a question comes into view once Esc has closed that: the turn waits for its answer
 test('A turn that waits for an answer behind what Stop closed is not told stopped', async () => {
   const terminal = simulatedClaude({ shows: 'help', trouble: { at: 1, what: 'asked' } });
