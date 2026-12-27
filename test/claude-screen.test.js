@@ -80,6 +80,15 @@ test('A draft goes down to the edge of a low terminal, and is known by the rule 
   );
 });
 
+// With 9 rows or 8 one line of the draft at most is out of view, which has so many letters as the terminal is wide
+test('A draft that goes over the edge of a low terminal is told by the text that begins so and has no more than fits there', () => {
+  const inNineRows = [rule, '❯ first open the tap,', '  then water the beans'].join('\n');
+  const inView = 'first open the tap,\nthen water the beans';
+  const known = [inView, `${inView}\nand the peas`, `${inView}\nand the peas, the pots and the roses`, `Mind this: ${inView}\nand the peas`, undefined];
+
+  assert.deepEqual(known.map((written) => textInBox(inNineRows, { typed: [], written })), [inView, `${inView}\nand the peas`, undefined, undefined, undefined]);
+});
+
 // A question may end there as well, the cursor on its last answer; and so does the view of a pane that is scrolled up in herdr
 test('What ends at the edge of a terminal is no draft for the rule over it', () => {
   const answer = ['  2. Green', '  3. Type something.', rule, '❯ 4. Chat about this'];

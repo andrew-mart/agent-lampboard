@@ -1322,16 +1322,19 @@ test('A prompt given back to the box by a question is sent', async () => {
   assert.deepEqual([await composer.send(session, 'fix the flaky test'), terminal.sent], [{ ok: true, pane: 'w1:p1' }, ['fix the flaky test', 'enter']]);
 });
 
-// Claude Code asks already: in view; under a pane scrolled up in herdr, where what is in view tells nothing, its last lines do; or
-// with more to tell than the screen has lines for, its top out of view, and the keys under it broken in two in a narrow one
+// Claude Code asks already: in view; under a pane scrolled up in herdr, where what is in view tells nothing, or ends within a box that was
+// there before, its last lines do; or with more to tell than the screen has lines for, its top out of view, and the keys under it broken in
+// two in a narrow one
 test('A prompt is not typed into what Claude Code asks, however it shows', async () => {
   /** @typedef {Parameters<typeof showing>[1]} Instead */
   /** @type {Instead} */
   const scrolledUp = ({ isInView }) => (isInView ? ['● An earlier answer'] : undefined);
   /** @type {Instead} */
+  const scrolledToABox = ({ isInView }) => (isInView ? ['● An earlier answer', '────────', '❯ half a', '  thought'] : undefined);
+  /** @type {Instead} */
   const tooTall = () => ['  and the last of its forty lines', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'];
   const tooTallAndNarrow = () => ['  and the last of its lines', '', ' ❯ 1. Yes', '   2. No', '', ' Tab to amend · Esc to', ' cancel'];
-  const outcomes = await Promise.all([() => undefined, scrolledUp, tooTall, tooTallAndNarrow].map(async (/** @type {Instead} */ instead) => {
+  const outcomes = await Promise.all([() => undefined, scrolledUp, scrolledToABox, tooTall, tooTallAndNarrow].map(async (/** @type {Instead} */ instead) => {
     const terminal = simulatedClaude({ shows: 'question' });
     const composer = claudeIs('busy')(showing(terminal, instead));
     return { sent: await composer.send(session, 'fix the flaky test'), now: await composer.sendNow(session, ''), typed: terminal.sent };
