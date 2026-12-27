@@ -16,32 +16,34 @@ import { emptyNoteSays } from './note-editor.js';
 export async function mountMarkdownFileEditor(host, { text, onChange, onSave }, { mount, onOpen }) {
   // in a note editor's box, as a note's editor is: the notes' look
   const place = h('div', { className: 'note-editor-host preview' });
-  host.replaceChildren(h('div', { className: 'note-editor markdown-file' }, [place]));
-  const mounted = await mount(place, { text, shown: 'preview', placeholder: emptyNoteSays, onChange: () => onChange(), onBlur: () => undefined, onOpen });
-  // Ctrl+S saves, as it does in the code editor
-  host.addEventListener('keydown', (event) => {
-    if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+  const box = h('div', { className: 'note-editor markdown-file' }, [place]);
+  // Ctrl+S saves, as it does in the code editor. It is heard in the box: the host stays, and has the next file's editor in it
+  box.addEventListener('keydown', (event) => {
+    if (!isCtrlS(event)) return;
     event.preventDefault();
     onSave();
   });
-  /**
-   * What was typed undone, or done again — the panel told the text changed: Milkdown does not tell it of a note not
-   * being typed in, and ↶ and ↷ take the focus.
-   * @param {() => void} step
-   */
-  const stepped = (step) => () => {
-    step();
-    onChange();
-  };
+  host.replaceChildren(box);
+  const mounted = await mount(place, { text, shown: 'preview', placeholder: emptyNoteSays, onChange, onBlur: () => undefined, onOpen });
   return {
     tools: 'prose',
     text: mounted.text,
     replace: mounted.replace,
     nameAtCursor: () => undefined,
     search: () => undefined,
-    undo: stepped(mounted.undo),
-    redo: stepped(mounted.redo),
+    undo: mounted.undo,
+    redo: mounted.redo,
     focus: mounted.focus,
-    dispose: mounted.destroy,
+    dispose: mounted.dispose,
   };
+}
+
+/**
+ * Whether a key is Ctrl+S, ⌘S on a Mac: by the letter it writes, as the browser's own keys go, or, under a layout with other
+ * letters than Latin ones, by its place: Ctrl+Ы. AltGr, which writes one more letter, comes as Ctrl and Alt on Windows.
+ * @param {KeyboardEvent} event
+ */
+function isCtrlS({ ctrlKey, metaKey, altKey, key, code }) {
+  if (altKey || !(ctrlKey || metaKey)) return false;
+  return key.toLowerCase() === 's' || (code === 'KeyS' && !/^[a-z]$/i.test(key));
 }

@@ -53,6 +53,7 @@ for (const { how, becomes } of [
   { how: 'its request lost under way', becomes: losesNextKeys },
   { how: 'its terminal not taking it', becomes: (/** @type {Page['viewer']} */ viewer) => viewer.answers('POST /api/pane/input', { ok: false, error: 'herdr-missing' }, { times: 1 }) },
   { how: 'the viewer failing at it', becomes: (/** @type {Page['viewer']} */ viewer) => viewer.answers('POST /api/pane/input', undefined, { status: 500, times: 1 }) },
+  { how: 'a login answering in the place of the viewer', becomes: (/** @type {Page['viewer']} */ viewer) => viewer.answers('POST /api/pane/input', { error: 'login' }, { times: 1 }) },
 ]) {
   test(`A key lost, ${how}, none typed after it goes to the terminal, however long after, until its reader says that they have looked`, async (t) => {
     const page = await openedAtTerminal(t);

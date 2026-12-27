@@ -23,6 +23,8 @@ import { newId } from './new-id.js';
  *   its name if there is one: so a page loaded before told both; name: its new name, a blank one none; put: a note as it was,
  *   back in its place or over what it became; move: a note put before another — with none, last
  * @typedef {PlainChange | NoteWritten} NoteChange
+ * @typedef {{ desk?: string, notes: readonly Note[] }} NotesOfDesk — desk: the file of the one they are on, none where the
+ *   session has no desk
  */
 
 /** What a text is known by, to tell whether a note says it still. @param {string} words */
@@ -46,6 +48,17 @@ export function parseNotes(stored) {
     if (id === undefined || words === undefined || at === undefined) return [];
     return [withName({ id, text: words, at, shown, ...(writtenIn === undefined ? {} : { writtenIn }) }, text(item.name))];
   });
+}
+
+/**
+ * The /api/notes reply: the notes of a session's desk; a reply of another shape has none.
+ * @param {unknown} json
+ * @returns {NotesOfDesk}
+ */
+export function parseNotesOfDesk(json) {
+  if (!isRecord(json)) return { notes: [] };
+  const desk = text(json.desk);
+  return { ...(desk === undefined ? {} : { desk }), notes: parseNotes(json.notes) };
 }
 
 /**

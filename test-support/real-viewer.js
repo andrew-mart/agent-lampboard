@@ -6,6 +6,8 @@ import { dirname, join } from 'node:path';
 import { splitTabIcon } from '../public/model/tab-icon.js';
 import { openViewerState } from '../server/viewer-state.js';
 import { startViewer } from '../server/viewer.js';
+import { haveHomeAt } from './home-folder.js';
+import { home } from './memory-disk.js';
 import { keepOwnAgentsOut } from './own-agents.js';
 import { tempDir } from './temp-dir.js';
 
@@ -93,6 +95,7 @@ export async function startRealViewer(t, knows) {
   const root = await realpath(tempDir('real-viewer-'));
   /** @param {string} text — with paths of the test's */
   const there = (text) => text.replaceAll('/home/ann', `${root}/home/ann`);
+  haveHomeAt(t, there(home));
   const { run, records } = fakeHerdr(knows.herdr ?? {}, there);
   await layOut(knows, { claude: join(root, 'claude'), records, there });
   const kept = join(root, 'kept');

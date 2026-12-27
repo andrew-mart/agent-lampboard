@@ -7,8 +7,8 @@
 // undo what was typed and do it again, as Ctrl+Z and Ctrl+Shift+Z do.
 import { fileRefFromHref, findFileRefs } from '../model/file-ref.js';
 import { actionLabel, nextChoice } from '../model/view-settings.js';
-import { whyPartIsMissing } from './ask-viewer.js';
 import { h } from './dom.js';
+import { createEditedText, editorIsMissing } from './edited-text.js';
 import { icon } from './icons.js';
 import { renderMarkdown } from './markdown.js';
 import { saveAsTyped } from './save-as-typed.js';
@@ -19,9 +19,31 @@ import { saveAsTyped } from './save-as-typed.js';
  *   its markdown as typed
  * @typedef {{ path: string, line: number | undefined } | { href: string }} OpenTarget — a file's path in the note, or a
  *   link's address
- * @typedef {{ text: string, shown: NoteShownAs, placeholder: string, onChange: (text: string) => void, onBlur: () => void, onOpen: (target: OpenTarget) => void }} MountOptions
- * @typedef {{ text: () => string, replace: (text: string) => void, focus: () => void, hasFocus: () => boolean, undo: () => void, redo: () => void, canUndo: () => boolean, canRedo: () => boolean, destroy: () => void }} MountedEditor
- *   — undo, redo: what was typed undone, done again; canUndo, canRedo: whether there is something to
+ */
+
+/**
+ * @typedef {object} MountOptions
+ * @property {string} text
+ * @property {NoteShownAs} shown
+ * @property {string} placeholder
+ * @property {() => void} onChange — something is typed, or that undone: told of at once, the text to be asked for when it is
+ *   needed
+ * @property {() => void} onBlur — the cursor has left the note
+ * @property {(target: OpenTarget) => void} onOpen
+ */
+
+/**
+ * @typedef {object} OfNotesEditor
+ * @property {() => void} focus
+ * @property {() => boolean} hasFocus — wherever in the note the cursor is
+ * @property {() => void} undo — what was typed undone
+ * @property {() => void} redo — done again
+ * @property {() => boolean} canUndo — whether there is something to undo
+ * @property {() => boolean} canRedo
+ * @typedef {import('./edited-text.js').TextEditor & OfNotesEditor} MountedEditor
+ */
+
+/**
  * @typedef {(host: HTMLElement, options: MountOptions) => Promise<MountedEditor>} MountEditor — the editor itself, made
  *   in host
  * @typedef {object} NoteEditor
@@ -103,90 +125,74 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
   const element = h('div', { className: 'note-editor' }, [h('div', { className: 'md note-editor-waiting' }, [renderMarkdown(text)])]);
   /** What the note says, as it came last or was saved here. */
   let noteSays = text;
-  const words = saveAsTyped(text, (written) => {
+  /** @type {import('./edited-text.js').EditedText<MountedEditor>} */
+  const words = createEditedText(text);
+  const saving = saveAsTyped(words.now, (written) => {
     noteSays = written.text;
     save(written);
   });
   let shownAs = shown;
-  /** @type {MountedEditor | undefined} */
-  let mounted;
+  /** How the editor that is there shows it. */
   let mountedAs = shown;
   let wantsFocus = false;
-  let disposed = false;
-  /** Each making of the editor after the one before it: shown the other way while it is made, it is made after. */
-  /** @type {Promise<void>} */
-  let made = Promise.resolve();
+  const missing = h('div', { className: 'note-editor-missing', text: editorIsMissing });
   const undo = h('button', { className: 'icon-button note-undo', title: 'Undo — Ctrl+Z', attrs: { type: 'button', 'aria-label': 'Undo' } }, [icon('undo')]);
   const redo = h('button', { className: 'icon-button note-redo', title: 'Redo — Ctrl+Shift+Z', attrs: { type: 'button', 'aria-label': 'Redo' } }, [icon('redo')]);
   /** ↶ and ↷ there to press only while there is something to undo, or to do again. */
   const showPressable = () => {
-    undo.disabled = mounted === undefined || !mounted.canUndo();
-    redo.disabled = mounted === undefined || !mounted.canRedo();
+    const editor = words.editor();
+    undo.disabled = editor === undefined || !editor.canUndo();
+    redo.disabled = editor === undefined || !editor.canRedo();
   };
   showPressable();
 
-  /** @param {string} next */
-  const changed = (next) => {
-    words.typed(next);
+  const changed = () => {
+    saving.typed();
     showPressable();
   };
   /** The note as it is, unless it is being typed in. */
   const showNote = () => {
-    if (mounted?.hasFocus() === true || !words.isSaved() || noteSays === words.now()) return;
-    words.cameAs(noteSays);
-    mounted?.replace(noteSays);
+    if (words.editor()?.hasFocus() === true || !saving.isSaved() || noteSays === words.now()) return;
+    saving.cameAs(noteSays);
+    words.replace(noteSays);
     showPressable();
   };
   const left = () => {
-    words.saveNow();
+    saving.saveNow();
     showNote();
   };
-  /**
-   * What was typed undone, or done again, and what the note then says saved as what is typed is: the editor may not tell
-   * of it — Milkdown does not, of a note not being typed in.
-   * @param {(editor: MountedEditor) => void} step
-   */
-  const press = (step) => () => {
-    if (mounted === undefined) return;
-    step(mounted);
-    changed(mounted.text());
-  };
-  undo.addEventListener('click', press((editor) => editor.undo()));
-  redo.addEventListener('click', press((editor) => editor.redo()));
+  undo.addEventListener('click', () => words.editor()?.undo());
+  redo.addEventListener('click', () => words.editor()?.redo());
   // pressed, they take no focus: the cursor stays where it was in the note, on a phone the keyboard stays up
   for (const button of [undo, redo]) button.addEventListener('mousedown', (event) => event.preventDefault());
-  const makeEditor = () => {
-    made = made.then(async () => {
-      if (disposed) return;
-      const host = h('div', { className: `note-editor-host ${shownAs}` });
-      const given = words.now();
-      const editor = await mount(host, { text: given, shown: shownAs, placeholder, onChange: changed, onBlur: left, onOpen }).catch(() => undefined);
-      if (disposed) {
-        editor?.destroy();
-        return;
-      }
-      if (editor === undefined) {
-        // the one there is stays, to go on typing in
-        if (mounted !== undefined) shownAs = mountedAs;
-        else element.append(h('div', { className: 'note-editor-missing', text: `The editor could not load: ${whyPartIsMissing}.` }));
-        return;
-      }
-      if (words.now() !== given) editor.replace(words.now());
-      if (mounted?.hasFocus() === true) wantsFocus = true;
-      mounted?.destroy();
-      mounted = editor;
-      mountedAs = shownAs;
-      showPressable();
-      element.replaceChildren(host);
-      if (wantsFocus) editor.focus();
-      wantsFocus = false;
-    });
+  /** The editor cannot be made: the note goes on in the one it is in, shown as it is there; in none yet, it is there to read. */
+  const goOnWithout = () => {
+    if (words.editor() === undefined) element.append(missing);
+    shownAs = mountedAs;
+    return undefined;
   };
-  makeEditor();
-  /** The editor made anew, what was typed saved first, the cursor kept in it if it is there. */
+  const makeEditor = async () => {
+    const asked = shownAs;
+    const host = h('div', { className: `note-editor-host ${asked}` });
+    const making = words.editIn(async (given) => {
+      const made = await mount(host, { text: given, shown: asked, placeholder, onChange: changed, onBlur: left, onOpen });
+      // the cursor may be in the one before, which goes now
+      if (words.editor()?.hasFocus() === true) wantsFocus = true;
+      return made;
+    });
+    const editor = await making.catch(goOnWithout);
+    if (editor === undefined) return;
+    mountedAs = asked;
+    showPressable();
+    element.replaceChildren(host);
+    if (wantsFocus) editor.focus();
+    wantsFocus = false;
+  };
+  void makeEditor();
+  /** The editor made anew, what was typed saved first. */
   const remake = () => {
-    words.saveNow();
-    makeEditor();
+    saving.saveNow();
+    void makeEditor();
   };
 
   return {
@@ -196,10 +202,11 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
       noteSays = next;
       showNote();
     },
-    save: words.saveNow,
+    save: saving.saveNow,
     focus() {
-      if (mounted === undefined) wantsFocus = true;
-      else mounted.focus();
+      const editor = words.editor();
+      if (editor === undefined) wantsFocus = true;
+      else editor.focus();
     },
     text: words.now,
     shown: () => shownAs,
@@ -210,10 +217,8 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     },
     remake,
     dispose() {
-      words.saveNow();
-      disposed = true;
-      mounted?.destroy();
-      mounted = undefined;
+      saving.saveNow();
+      words.letGo();
       element.replaceChildren();
     },
   };

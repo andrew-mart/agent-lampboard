@@ -9,6 +9,7 @@ import { EditorState } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, placeholder as placeholderText } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { languageOfFence } from '../model/code-language.js';
+import { withLinesOf } from './edited-text.js';
 import { languageSupport } from './language-support.js';
 import { livePreview } from './live-preview.js';
 
@@ -86,7 +87,7 @@ export async function mountNoteEditor(host, { text, shown, placeholder, onChange
     syntaxHighlighting(shown === 'preview' ? previewColours : sourceColours),
     ...(shown === 'preview' ? [livePreview] : []),
     EditorView.updateListener.of((update) => {
-      if (update.docChanged) onChange(update.state.sliceDoc());
+      if (update.docChanged) onChange();
       if (update.focusChanged && !update.view.hasFocus) onBlur();
     }),
     // a link Ctrl+clicked opens what it names; a plain click puts the cursor in it, to edit it
@@ -104,16 +105,21 @@ export async function mountNoteEditor(host, { text, shown, placeholder, onChange
     }),
   ];
   const view = new EditorView({ parent: host, state: EditorState.create({ doc: text, extensions }) });
+  /** The text given, and as CodeMirror has it: its lines broken its own way. */
+  let given = { text, doc: view.state.doc };
   return {
-    text: () => view.state.sliceDoc(),
-    // the note as it came again, with nothing to undo: undone, this device's text would be put back over the other's
-    replace: (next) => view.setState(EditorState.create({ doc: next, extensions })),
+    text: () => (view.state.doc.eq(given.doc) ? given.text : withLinesOf(given.text, view.state.sliceDoc())),
+    replace(next) {
+      // the note as it came again, with nothing to undo: undone, this device's text would be put back over the other's
+      view.setState(EditorState.create({ doc: next, extensions }));
+      given = { text: next, doc: view.state.doc };
+    },
     focus: () => view.focus(),
     hasFocus: () => view.hasFocus,
     undo: () => void undo(view),
     redo: () => void redo(view),
     canUndo: () => undoDepth(view.state) > 0,
     canRedo: () => redoDepth(view.state) > 0,
-    destroy: () => view.destroy(),
+    dispose: () => view.destroy(),
   };
 }

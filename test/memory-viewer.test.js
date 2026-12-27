@@ -100,7 +100,7 @@ const questions = [
   // the desks
   ['GET /api/desk', there],
   ['GET /api/desk', { session: icons.id }],
-  ['GET /api/notes', there],
+  ['GET /api/notes', { ...there, with: 'desk' }],
   ['GET /api/pins', there],
   ['GET /api/notes/history', there],
   ['POST /api/notes', { ...there, change: { action: 'remove', id: 'Release-1' } }],
@@ -123,15 +123,27 @@ const questions = [
   ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'add', pin: { ...todo, path: '/home/ann/none' } } }],
   ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'add', pin: { ...todo, path: 'todo.md' } } }],
   ['POST /api/pins', { ...there, change: { action: 'add', pin: todo } }],
+  // by paths from the home folder
+  ['POST /api/pins', { ...there, scope: 'session', change: { action: 'add', pin: { ...todo, path: '~/shop/CHANGELOG.md' } } }],
+  ['POST /api/pins', { ...there, scope: 'session', change: { action: 'add', pin: { ...todo, path: '~/none' } } }],
+  ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'remove', path: '~/shop/CHANGELOG.md' } }],
   ['GET /api/pins', { session: older.id }],
   ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/.desks/Ideas.json' }],
-  ['GET /api/notes', there],
+  ['GET /api/notes', { ...there, with: 'desk' }],
+  // of the desk that it has left
+  ['POST /api/notes?with=desk', { ...there, desk: '/home/ann/shop/.desks/Release.json', change: { action: 'name', id: 'Release-0', name: 'Ben' } }],
+  ['GET /api/notes/history', { ...there, desk: '/home/ann/shop/.desks/Release.json' }],
+  ['POST /api/pins', { ...there, scope: 'folder', desk: '/home/ann/shop/.desks/Release.json', change: { action: 'remove', path: '/home/ann/shop/src' } }],
   ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/.desks/None.json' }],
   ['POST /api/desk', { ...there, action: 'create', name: 'New one' }],
   ['POST /api/desk', there],
   // the files
   ['GET /api/file', { path: todo.path }],
+  ['GET /api/file', { path: '~/shop/todo.md' }],
   ['GET /api/file', { path: '/home/ann/shop/none.md' }],
+  ['POST /api/file/save', { path: todo.path, content: 'Write tests first', version: 'another' }],
+  ['POST /api/file/save', { path: '/home/ann/shop/none.md', content: '', version: 'another' }],
+  ['POST /api/file/save', { path: todo.path, content: 'Write tests first' }],
   ['GET /api/dir', { path: '/home/ann/shop', order: 'name' }],
   ['GET /api/dir', { path: '/home/ann/none', order: 'name' }],
   ['GET /api/browse', { path: todo.path, order: 'name' }],
@@ -222,6 +234,12 @@ test('The viewer in memory answers what the page asks as the server does', { ski
     if (found.length > 0) differing[`${request} ${JSON.stringify(told)}`] = found;
   }
   assert.deepEqual(differing, {});
+  // a file is saved over the version that the one asked has told of it, and each has versions of its own
+  for (const ask of [inMemory, real]) {
+    const { version } = JSON.parse((await ask('GET /api/file', { path: todo.path })).text);
+    const saved = await ask('POST /api/file/save', { path: todo.path, content: 'Write tests first', version });
+    assert.deepEqual(read(saved), { status: 200, json: { ok: true, version: 'string' } });
+  }
   const notAsked = line.requests.filter((request) => !questions.some(([asked]) => asked === request));
   // the commands are Claude Code's own, the icons are those of packages, and a tab opens again once an agent has started in it
   const ofPackages = ['file-icons/theme.json', 'lucide/tags.json', 'lucide/sprite.svg', 'lucide/icons/wallet.svg'].map((path) => `GET /vendor/${path}`);

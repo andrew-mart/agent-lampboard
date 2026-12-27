@@ -43,7 +43,7 @@ export async function askViewer(address, query = {}, patience = {}) {
     if (value !== undefined) params.set(name, String(value));
   }
   const asked = params.toString();
-  return answerOf(asked === '' ? address : `${address}?${asked}`, patience, readJson);
+  return answerOf(asked === '' ? address : `${address}${address.includes('?') ? '&' : '?'}${asked}`, patience, readJson);
 }
 
 /**
@@ -73,15 +73,24 @@ export async function tellHerdr(name, parts) {
 }
 
 /**
- * Why the viewer did not do as it was told.
- * @param {unknown} answer — as tellViewer gave it
+ * Why the viewer did not do as it was told. When it did, it says so: a login or a proxy in front of it may answer in its
+ * place, in JSON and with 200, and that is no answer.
+ * @param {unknown} answer — as tellViewer gave it, or askViewer
+ * @param {(answer: unknown) => boolean} [isDone] - knows what the viewer answers when it did: { ok: true } unless given, or
+ *   what it keeps, as it is now
  * @returns {string | undefined} — in the viewer's own word; "no-answer" when there was none, "viewer-failed" when it could
  *   not, and undefined when it did
  */
-export function refusalIn(answer) {
-  if (answer === undefined) return 'no-answer';
-  return isRecord(answer) && answer.ok === false ? (text(answer.error) ?? 'unexplained') : undefined;
+export function refusalIn(answer, isDone = saysDone) {
+  if (isRefusal(answer)) return text(answer.error) ?? 'unexplained';
+  return isDone(answer) ? undefined : 'no-answer';
 }
+
+/** @param {unknown} answer */
+const saysDone = (answer) => isRecord(answer) && answer.ok === true;
+
+/** @param {unknown} answer @returns {answer is Record<string, unknown>} */
+const isRefusal = (answer) => isRecord(answer) && answer.ok === false;
 
 /**
  * Whether what was told may be done yet, told again: nobody has refused it.
@@ -129,7 +138,7 @@ async function readJson(response) {
   /** @type {unknown} */
   const json = await response.json();
   // JSON with an error's status may be a proxy's: the viewer's own says that it refuses
-  return response.ok || refusalIn(json) !== undefined ? json : undefined;
+  return response.ok || isRefusal(json) ? json : undefined;
 }
 
 /** What is told may be refused in plain words, which are the reason then. @param {Response} response @returns {Promise<unknown>} */
