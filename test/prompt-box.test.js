@@ -1323,6 +1323,30 @@ test('A prompt refused after another tab wrote in the box stands beside those wo
   assert.notEqual(again.body.id, request.body.id, 'nothing is typed any more under the id it was refused by');
 });
 
+test('A prompt refused stands beside what another tab wrote in the box since, told of that or not, and before what was typed there since in this one', async (t) => {
+  const seen = [];
+  for (const how of /** @type {const} */ (['not told', 'told', 'typed on'])) {
+    const page = openPage(t);
+    await page.open();
+    await page.write('Run the tests');
+    const other = openPage(t, { after: page });
+    other.box.type('Half a thought');
+    if (how !== 'not told') window.dispatchEvent(new window.StorageEvent('storage', { key: `viewer.draft.${page.session}` }));
+    if (how === 'typed on') page.box.type('Half a thought more');
+
+    await page.viewer.next('POST /api/send').answer(refused);
+
+    seen.push([page.shown().text, wordsOf(page.shown().waiting)]);
+    page.leave();
+  }
+
+  assert.deepEqual(seen, [
+    ['', ['Run the tests']],
+    ['Half a thought', ['Run the tests']],
+    ['Run the tests\n\nHalf a thought more', []],
+  ]);
+});
+
 test('Pictures that could not go up are in the box of their page, though the words stand beside those that another tab wrote', async (t) => {
   const page = openPage(t);
   await page.open();
@@ -1358,28 +1382,28 @@ test('What the agent gives back comes before what another tab wrote in the box s
   assert.deepEqual([page.shown().text, page.draft()], Array(2).fill('A whole one\n\nThen commit'));
 });
 
-test('What another tab writes in the box shows here as it is written; what it keeps of something else does not', async (t) => {
+test('What another tab writes in the box, and what waits to be sent from it, shows here as the browser tells of it, or as the session is opened', async (t) => {
   const page = openPage(t);
-  await page.open();
-  /** @param {string} key @param {string} value */
-  const storesElsewhere = (key, value) => {
-    window.localStorage.setItem(key, value);
-    window.dispatchEvent(new window.StorageEvent('storage', { key }));
-  };
+  await page.open(outOfReach);
+  const beside = openPage(t, { after: page });
+  await beside.open(outOfReach);
+  /** The browser tells the tabs that another one changed what it keeps. */
+  const tells = () => window.dispatchEvent(new window.StorageEvent('storage'));
+  const seen = [];
 
-  storesElsewhere(`viewer.draft.${page.session}`, 'Half a thought');
-  const seen = [page.shown().text];
-  window.localStorage.setItem(`viewer.draft.${page.session}`, 'A whole one');
-  storesElsewhere('viewer.theme', 'dark');
-  seen.push(page.shown().text);
-  window.dispatchEvent(new window.StorageEvent('storage', { key: null }));
-  seen.push(page.shown().text);
+  beside.box.type('Run the tests');
+  tells();
+  seen.push([page.shown().text, wordsOf(page.shown().waiting)]);
+  await beside.send();
+  tells();
+  seen.push([page.shown().text, wordsOf(page.shown().waiting)]);
   page.leave();
-  storesElsewhere(`viewer.draft.${page.session}`, 'Another');
-  await page.open();
-  seen.push(page.shown().text);
+  await beside.write('Then commit');
+  tells();
+  await page.open(outOfReach);
+  seen.push([page.shown().text, wordsOf(page.shown().waiting)]);
 
-  assert.deepEqual(seen, ['Half a thought', 'Half a thought', 'A whole one', 'Another']);
+  assert.deepEqual(seen, [['Run the tests', []], ['', ['Run the tests']], ['', ['Run the tests', 'Then commit']]]);
 });
 
 // the browser tells a tab a moment later of what another one has kept

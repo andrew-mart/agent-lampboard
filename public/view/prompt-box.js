@@ -82,9 +82,10 @@ function createPromptBox(session, page) {
   /** Draws the box, while the page shows it. @type {((state: import('../model/box-state.js').BoxState) => void) | undefined} */
   let draw;
   const draftKey = `viewer.draft.${session}`;
-  /** The words the browser keeps of the box, and whether it does. */
+  /** The words the browser keeps of the box, whether it does, and whether this page wrote them, not another tab. */
   let draft = recall(draftKey);
   let isDraftKept = true;
+  let isDraftOurs = true;
   let held = boxWith(draft);
 
   /** @param {Partial<Held>} change */
@@ -95,6 +96,7 @@ function createPromptBox(session, page) {
     if (held.text !== draft && (held.text !== '' || prompts.isLineKept())) {
       draft = held.text;
       isDraftKept = remember(draftKey, draft);
+      isDraftOurs = true;
     }
     try {
       draw?.({ ...held, can: whatCan(held) });
@@ -120,6 +122,7 @@ function createPromptBox(session, page) {
   const catchUp = () => {
     if (!isWrittenElsewhere()) return;
     draft = recall(draftKey);
+    isDraftOurs = false;
     set({ text: draft });
   };
   /** Words written before those in the box. @param {string} words */
@@ -173,7 +176,10 @@ function createPromptBox(session, page) {
     set,
     say,
     look: () => look(),
-    draftWritten: () => (isDraftKept ? (isWrittenElsewhere() ? 'elsewhere' : 'here') : 'nowhere'),
+    draftWritten() {
+      if (!isDraftKept) return 'nowhere';
+      return isDraftOurs && !isWrittenElsewhere() ? 'here' : 'elsewhere';
+    },
     takeIn({ text, uploads = [] }) {
       putAfter(text);
       loadAgain(uploads.map(uploadAddress));
@@ -328,9 +334,10 @@ function createPromptBox(session, page) {
       // online again, what waits is not to wait for the next look
       const onOnline = () => void look();
       window.addEventListener('online', onOnline);
-      /** Another tab changed what the browser keeps. @param {StorageEvent} event */
-      const onStorage = ({ key }) => {
-        if (key === draftKey || key === null) catchUp();
+      // another tab changed what the browser keeps: the words in the box it may be, or the prompts that wait
+      const onStorage = () => {
+        catchUp();
+        prompts.showLine();
       };
       window.addEventListener('storage', onStorage);
       return () => {
