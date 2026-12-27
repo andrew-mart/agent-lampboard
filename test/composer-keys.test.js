@@ -1169,6 +1169,17 @@ for (const [agent, simulated, is] of /** @type {const} */ ([['Claude Code', simu
   }
 }
 
+// Its box has a part of it in view alone, and says so in the rule over it
+test('Claude Code: a draft taller than its box is cleared, all that is out of view with it; the model picker is not opened over one', async () => {
+  const tall = Array.from({ length: 30 }, (_, at) => `Water bed ${at + 1}`).join('\n');
+  const [cleared, asked] = [simulatedClaude({ box: tall }), simulatedClaude({ box: tall })];
+
+  const outcomes = [await claudeIs('busy')(cleared).clearInput(session), await claudeIs('busy')(asked).send(session, '/model')];
+
+  assert.deepEqual(outcomes, [{ ok: true, cleared: true }, { ok: false, error: 'box-not-empty' }]);
+  assert.deepEqual([cleared.box(), asked.box(), asked.sent], ['', tall, []]);
+});
+
 // Someone types in the terminal just as the page clears its box: what is being typed is let be
 test('A draft being typed in the terminal is not cleared', async () => {
   const terminal = simulatedClaude({ box: 'Half' });
