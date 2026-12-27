@@ -84,8 +84,8 @@ export function createBrowserFeedHub({ isApp, openSession }) {
 
 /** @param {HubParts} parts */
 export function createFeedHub({ page, connect, post, onBackInSight, now, silentMs, foreground }) {
-  /** The feeds followed, by their names. */
-  /** @type {Map<string, { wanted: Wanted, listeners: Map<string, ((data: unknown) => void)[]> }>} */
+  /** The feeds followed, by their names; asked: over once the viewer has heard that it is asked for, or is not told any more. */
+  /** @type {Map<string, { wanted: Wanted, listeners: Map<string, ((data: unknown) => void)[]>, asked: Promise<void> }>} */
   const feeds = new Map();
   let named = 0;
   /** @type {SourceLike | undefined} */
@@ -142,10 +142,12 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
     else tellNow(name, event, data);
   };
   /** The feed asked for over the stream open now: opened, from the token of its copy as it is now. @param {string} name */
-  const ask = async (name) => {
+  const ask = (name) => {
     const feed = feeds.get(name);
-    if (feed === undefined) return;
-    const { from, ...wanted } = feed.wanted;
+    if (feed !== undefined) feed.asked = follow(name, feed.wanted);
+  };
+  /** @param {string} name @param {Wanted} feed */
+  const follow = async (name, { from, ...wanted }) => {
     const requestedOn = generation;
     const isWanted = () => requestedOn === generation && feeds.has(name);
     tell(name, 'open', { resumed: from() !== undefined });
@@ -177,10 +179,10 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
       interrupted = false;
       heardAt = now();
       const active = activeFeed();
-      if (active !== undefined) void ask(active);
+      if (active !== undefined) ask(active);
       if (isNews) for (const listener of changeListeners) listener('all');
       isNews = true;
-      for (const name of feeds.keys()) if (name !== active) void ask(name);
+      for (const name of feeds.keys()) if (name !== active) ask(name);
     });
     listen('changed', (message) => {
       heardAt = now();
@@ -289,18 +291,23 @@ export function createFeedHub({ page, connect, post, onBackInSight, now, silentM
      */
     open(wanted) {
       const name = `f${++named}`;
-      feeds.set(name, { wanted, listeners: new Map() });
+      feeds.set(name, { wanted, listeners: new Map(), asked: Promise.resolve() });
       // asked for once the listeners are on: at once over a stream open already, else once it opens
-      if (stream().readyState === open) queueMicrotask(() => void ask(name));
+      if (stream().readyState === open) queueMicrotask(() => ask(name));
       return {
         on(event, listener) {
           const listeners = feeds.get(name)?.listeners;
           listeners?.set(event, [...(listeners.get(event) ?? []), listener]);
         },
         close() {
-          if (!feeds.delete(name)) return;
+          const feed = feeds.get(name);
+          if (feed === undefined) return;
+          feeds.delete(name);
           if (pending?.feed === name) cancelCheck();
-          void post('/api/feeds/unwatch', { page, feed: name });
+          const closedOn = generation;
+          // only then: the two requests go each by a way of its own, and with this one there first the viewer would follow the feed
+          // for nobody, as long as the page is open
+          void feed.asked.then(() => untilHeard(() => post('/api/feeds/unwatch', { page, feed: name }), () => closedOn === generation));
         },
       };
     },

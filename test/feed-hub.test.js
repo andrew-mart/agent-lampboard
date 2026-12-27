@@ -126,6 +126,48 @@ test('feedHub_Should_LetGoOfFeedClosed', async () => {
   assert.deepEqual({ asked: page.asked.map((one) => `${one.path} ${one.body.feed}`), heard: page.heard }, { asked: ['/api/feeds/watch f1', '/api/feeds/unwatch f1'], heard: ['a open {"resumed":false}'] });
 });
 
+// The two requests go each by a way of its own. The viewer would go on for good with a feed asked for after it was let go of
+test('A feed closed at once is let go of only when the viewer has heard that it was asked for', async () => {
+  /** @type {(() => void)[]} */
+  const waiting = [];
+  const page = hubOf({ answer: () => new Promise((resolve) => void waiting.push(() => resolve(undefined))) });
+  const paths = () => page.asked.map(({ path }) => path);
+  const feed = page.feed('a', { session: 's1' });
+  page.sources[0]?.emit('open');
+
+  feed.close();
+  await page.settle();
+  const before = paths();
+  waiting[0]?.();
+  await page.settle();
+
+  assert.deepEqual([before, paths()], [['/api/feeds/watch'], ['/api/feeds/watch', '/api/feeds/unwatch']]);
+});
+
+for (const { until, answers, isOpenedAgain, times } of [
+  { until: 'the viewer has heard it', answers: ['no-answer', 'viewer-failed'], isOpenedAgain: false, times: 3 },
+  { until: 'the stream is opened again, which goes on with none', answers: Array(9).fill('no-answer'), isOpenedAgain: true, times: 2 },
+]) {
+  test(`A feed let go of in vain is let go of again until ${until}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const page = hubOf({ answer: (path) => (path === '/api/feeds/unwatch' ? answers.shift() : undefined) });
+    const feed = page.feed('a', { session: 's1' });
+    page.sources[0]?.emit('open');
+
+    feed.close();
+    await page.settle();
+    t.mock.timers.tick(2000);
+    await page.settle();
+    if (isOpenedAgain) page.sources[0]?.emit('open');
+    for (const seconds of [4, 60]) {
+      t.mock.timers.tick(seconds * 1000);
+      await page.settle();
+    }
+
+    assert.equal(page.asked.filter(({ path }) => path === '/api/feeds/unwatch').length, times);
+  });
+}
+
 // The stream reconnected — the viewer restarted, the network came back — every feed opens again and is asked for anew,
 // from the token of its copy as it is now: it goes on where it stopped
 test('feedHub_Should_AskForEveryFeedAgain_FromItsCopyNow_When_StreamReconnects', async () => {
