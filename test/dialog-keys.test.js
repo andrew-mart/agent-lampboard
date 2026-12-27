@@ -17,28 +17,59 @@ const { createDialogCard } = await import('../public/view/dialog-card.js');
 
 const session = '7d4e1b20-2222-4333-8444-955566667777';
 
+/** What the terminal shows once these keys came to it. @typedef {(sent: readonly string[]) => readonly string[]} Drawn */
+
 /**
  * @typedef {object} Question
  * @property {string} what
  * @property {'claude' | 'codex' | 'agy'} agent
- * @property {readonly string[] | ((sent: readonly string[]) => readonly string[])} screen — what the terminal shows, once these
- *   keys came to it: the same whatever comes, but in a list whose cursor is looked at after each arrow
+ * @property {readonly string[] | Drawn} screen — what the terminal shows; the keys take its cursor along its rows, unless told how
  * @property {Readonly<Record<string, string>>} keys — by each button of the card, from its top on, all that comes to the terminal;
  *   "Purple" stands for one's own words
  */
 
+/** What each agent marks the row under its cursor with. */
+const marks = { claude: '❯', codex: '›', agy: '>' };
+
+/** How far the arrows took a cursor. @param {readonly string[]} sent @param {string} ahead @param {string} back */
+const moved = (sent, ahead, back) => sent.filter((key) => key === ahead).length - sent.filter((key) => key === back).length;
+
+/**
+ * The screen of a question that the arrows go along: its rows are the numbered ones, those that go on from it, and those a button is
+ * named after. The digit of the line for one's own words takes the cursor there, and agy's Enter opens a line for them.
+ * @param {Question} question
+ * @returns {Drawn}
+ */
+const goneAlong = ({ agent, screen, keys: buttons }) => (sent) => {
+  if (typeof screen === 'function') return screen(sent);
+  const mark = marks[agent];
+  const names = Object.keys(buttons).map((name) => name.replace(/^[☐☑] /, ''));
+  const rows = screen.flatMap((line, at) => {
+    const text = line.trimStart().replace(mark, ' ').trim();
+    return /^\d+\. |^(?:Next|Submit)$/.test(text) || names.some((name) => text.startsWith(name)) ? [at] : [];
+  });
+  const start = rows.findIndex((at) => screen[at]?.trimStart().startsWith(mark));
+  const number = sent.findLast((key) => /^\d$/.test(key));
+  const cursor = number === undefined ? start + moved(sent, 'down', 'up') : rows.findIndex((at) => screen[at]?.trimStart().startsWith(`${number}.`));
+  const column = screen[rows[start] ?? -1]?.indexOf(mark) ?? 0;
+  const drawn = screen.map((line, at) => (rows.includes(at) ? `${line.slice(0, column)}${at === rows[cursor] ? mark : ' '}${line.slice(column + 1)}` : line));
+  if (agent !== 'agy' || !sent.includes('enter')) return drawn;
+  return [...drawn.slice(0, (rows.at(-1) ?? 0) + 1), '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'];
+};
+
 /**
  * Presses each button of the card over a terminal that asks this, one after another, each time as if it were the first.
- * @param {Question} question
+ * @param {Question['agent']} agent
+ * @param {Drawn} drawn
  * @returns {Promise<string[]>} — a line for each: what stands on it, and the keys it sent, or why its answer was refused
  */
-async function keysOfEachButton({ agent, screen }) {
+async function keysOfEachButton(agent, drawn) {
   /** @type {string[]} */
   const sent = [];
   const composer = createComposer({
     find: inPane({ agent, pane: 'w1:p1', status: 'busy' }),
     async herdr([, command, , ...rest]) {
-      if (command === 'read') return { ok: true, json: undefined, text: (typeof screen === 'function' ? screen(sent) : screen).join('\n') };
+      if (command === 'read') return { ok: true, json: undefined, text: drawn(sent).join('\n') };
       sent.push(command === 'send-keys' ? rest.join(' ') : `"${rest.join(' ')}"`);
       return { ok: true, json: { result: { type: 'ok' } }, text: '' };
     },
@@ -87,18 +118,31 @@ const edge = '▔'.repeat(60);
  * Claude Code's question of one answer, its cursor on the line for one's own words.
  * @param {string} header
  * @param {string} line — what stands there
+ * @param {readonly string[]} keys — told under it
  */
-const colourOnLine = (header, line) => [
-  rule,
-  `  ${header}`,
+const colourOnLine = (header, line, keys) => [rule, `  ${header}`, '', '  Which colour do you prefer?', '    1. Red', '       Warm', '    2. Green', `  ❯ 3. ${line}`, '', ...keys];
+
+/** Claude Code's plan, and what to do with it, as 2.1.358 draws them. @param {{ cursor: string }} at — the row it is on */
+const plan = ({ cursor }) => [
+  edge,
+  '   Ready to code?',
+  "   Here is Claude's plan:",
   '',
-  '  Which colour do you prefer?',
-  '    1. Red',
-  '       Warm',
-  '    2. Green',
-  `  ❯ 3. ${line}`,
+  `  ${'╌'.repeat(58)}`,
+  '   Water the beds',
   '',
-  '  ↑/↓ to navigate · enter to submit · ctrl+g to edit in VS Code · esc to cancel',
+  '   1. Water bed 1',
+  '   2. Water bed 2',
+  `  ${'╌'.repeat(58)}`,
+  '',
+  ` ${'─'.repeat(58)}`,
+  '   Would you like to proceed?',
+  '',
+  ...['1. Yes, and use auto mode', '2. Yes, manually approve edits'].map((row) => `   ${row === cursor ? '❯' : ' '} ${row}`),
+  `   ${cursor.startsWith('3.') ? `❯ ${cursor}` : '  3. Tell Claude what to change'}`,
+  '        shift+tab to approve with this feedback',
+  '',
+  '   ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel',
 ];
 
 /**
@@ -131,23 +175,27 @@ const bedsAndChat = ({ cursor }) => {
   ];
 };
 
-/** Claude Code's /memory. @param {'enter to select' | 'space to toggle'} key */
-const memory = (key) => [
-  edge,
-  '  Memory',
-  '',
-  '  ❯ Auto-memory  on',
-  '',
-  '  ❯ User instructions      Saved in ~/.claude/CLAUDE.md',
-  '    Project instructions   Saved in ./CLAUDE.md',
-  '',
-  '  Learn more: https://code.claude.com/docs/en/memory',
-  '',
-  `  ↑/↓ to navigate · ${key} · esc to close`,
-];
-
-/** How far the arrows took a cursor. @param {readonly string[]} sent @param {string} ahead @param {string} back */
-const moved = (sent, ahead, back) => sent.filter((key) => key === ahead).length - sent.filter((key) => key === back).length;
+/**
+ * Claude Code's /memory: its switch is marked as well as a row of its list, and the keys told tell which of the two has the cursor.
+ * @param {number} start — the row the cursor is on at first, the switch being 0
+ * @returns {Drawn}
+ */
+const memory = (start) => (sent) => {
+  const cursor = start + moved(sent, 'down', 'up');
+  const files = ['User instructions      Saved in ~/.claude/CLAUDE.md', 'Project instructions   Saved in ./CLAUDE.md'];
+  return [
+    edge,
+    '  Memory',
+    '',
+    '  ❯ Auto-memory  on',
+    '',
+    ...files.map((file, at) => `  ${at + 1 === Math.max(1, cursor) ? '❯' : ' '} ${file}`),
+    '',
+    '  Learn more: https://code.claude.com/docs/en/memory',
+    '',
+    `  ↑/↓ to navigate · ${cursor === 0 ? 'space to toggle' : 'enter to select'} · esc to close`,
+  ];
+};
 
 const modelKeys = '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel';
 const levels = ['Low', 'Medium', 'High', 'xHigh', 'Max'];
@@ -189,6 +237,32 @@ const beds = ['Tomatoes', 'Beans', 'Peas', 'Carrots', 'Onions', 'Beets', 'Leeks'
 const agyRule = ['      Antigravity CLI 1.5.8', '', rule];
 /** agy's prompt box, and a panel under it. @param {readonly string[]} panel */
 const underBox = (panel) => [...agyRule, '>', rule, ...panel, `${' '.repeat(30)}Gemini 4 Argon · high`];
+/** The actions of a server in agy's /mcp: ← and → go along them, the chosen one in brackets. @param {readonly string[]} sent */
+const agyActions = (sent) => {
+  const actions = ['Restart', 'Disable', 'Log'].map((action, at) => (at === 1 + moved(sent, 'right', 'left') ? `[${action}]` : action));
+  return underBox([
+    'MCP Servers',
+    '>  ✓ shop-db  Tools: list_orders, +12 more',
+    `    ${actions.join('   ')}`,
+    'Keyboard: ↑/↓ Navigate  ←/→ Action  enter Select  esc Cancel',
+  ]);
+};
+/** agy's /model: ← and → take the effort of the model chosen along its levels. @param {readonly string[]} sent */
+const agyModels = (sent) => {
+  const set = 1 + moved(sent, 'right', 'left');
+  const gauge = [0, 1, 2].map((level) => (level === set ? '◉' : level < set ? '●' : '○'));
+  return underBox([
+    'Switch Model',
+    '  Search:',
+    `          ${rule}`,
+    '  Gemini 4 Carbon',
+    '> Gemini 4 Argon        (current)',
+    '  GPT-OSS 120B (Medium)',
+    `  Effort  ◂      ${gauge.join('━━━━━━━━━━')}      ▸`,
+    '                low      medium      high',
+    'Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back',
+  ]);
+};
 
 /** @type {readonly Question[]} */
 const questions = [
@@ -238,35 +312,70 @@ const questions = [
       'Cancel (Esc)': 'esc',
     },
   },
-  // on the line for one's own words, as the keys tell, digits are typed into them, and ← and → move there
+  // on the line for one's own words digits are typed into them, and ← and → move there. A key told there alone takes them to an
+  // editor — but none is where the computer has no editor, and in a narrow terminal it stands a line higher
   {
     what: 'Claude Code: a question of one answer, the cursor on the line for one’s own words',
     agent: 'claude',
-    screen: colourOnLine('Ask · Colour', 'Type something else'),
+    screen: colourOnLine('Ask · Colour', 'Type something else', ['  ↑/↓ to navigate · enter to submit · esc to cancel']),
     keys: { Red: 'up up enter', Green: 'up enter', Answer: '"Purple" enter', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: one of several questions, words of one’s own on their line',
     agent: 'claude',
-    screen: colourOnLine('Ask  Colour   Sizes   Submit', 'Violet'),
+    screen: colourOnLine('Ask  Colour   Sizes   Submit', 'Violet', ['  enter to submit · ctrl+g to edit in VS Code ·', '  esc to cancel']),
     keys: { Red: 'up up enter', Green: 'up enter', Violet: 'enter', '← Previous': 'up up left', 'Next →': 'up up right', 'Cancel (Esc)': 'esc' },
   },
-  // the same key is told of a plan all the time, for the file it is in
+  // that line is the last one: an answer may be called the same
   {
-    what: 'Claude Code: a plan to approve',
+    what: 'Claude Code: answers called as its line for one’s own words is',
     agent: 'claude',
     screen: [
       rule,
-      ' Would you like to proceed?',
+      '  Ask · Next',
       '',
-      ' ❯ 1. Yes, and use auto mode',
-      '   2. Yes, manually approve edits',
-      '   3. Tell Claude what to change',
-      '      shift+tab to approve with this feedback',
+      '  What next?',
+      '  ❯ 1. Type something',
+      '       about Type something',
+      '    2. Type something else',
+      '    3. Nothing',
+      '    4. Type something else',
       '',
-      '   ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel',
+      '  ↑/↓ to navigate · enter to select · esc to cancel',
     ],
+    keys: { 'Type something': '1', 'Type something else': '2', Nothing: '3', Answer: '4 "Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: answers to tick called as its line for one’s own words is',
+    agent: 'claude',
+    screen: sizes('Ask · Next', ['  ❯ 1. [ ] Type something', '    2. [ ] Nothing', '    3. [ ] Type something else', '       Submit']),
+    keys: { '☐ Type something': '1', '☐ Nothing': '2', Add: 'down down "Purple" up', 'Cancel (Esc)': 'esc' },
+  },
+  // of a plan the same key is told all the time, for the file it is in. On its line for what to change Enter turns the plan down, with
+  // nothing typed there as well: the digit opens it, and the page has a field for it then
+  {
+    what: 'Claude Code: a plan to approve',
+    agent: 'claude',
+    screen: plan({ cursor: '1. Yes, and use auto mode' }),
     keys: { 'Yes, and use auto mode': '1', 'Yes, manually approve edits': '2', 'Tell Claude what to change': '3', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a plan to approve, the cursor on its second row',
+    agent: 'claude',
+    screen: plan({ cursor: '2. Yes, manually approve edits' }),
+    keys: { 'Yes, and use auto mode': '1', 'Yes, manually approve edits': '2', 'Tell Claude what to change': '3', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a plan to approve, the cursor on the line for what to change',
+    agent: 'claude',
+    screen: plan({ cursor: '3. Tell Claude what to change' }),
+    keys: { 'Yes, and use auto mode': 'up up enter', 'Yes, manually approve edits': 'up enter', Answer: '"Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a plan to approve, what to change typed',
+    agent: 'claude',
+    screen: plan({ cursor: '3. Water the beans first' }),
+    keys: { 'Yes, and use auto mode': 'up up enter', 'Yes, manually approve edits': 'up enter', 'Water the beans first': 'enter', 'Cancel (Esc)': 'esc' },
   },
   // each agent has its own name for the line for one's own words: what is called as another's is an answer, or a message
   {
@@ -619,13 +728,13 @@ const questions = [
   {
     what: 'Claude Code: /memory, the cursor in its list',
     agent: 'claude',
-    screen: memory('enter to select'),
+    screen: memory(1),
     keys: { 'Auto-memory': 'up enter', 'User instructions': 'enter', 'Project instructions': 'down enter', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: /memory, the cursor on its switch',
     agent: 'claude',
-    screen: memory('space to toggle'),
+    screen: memory(0),
     keys: { 'Auto-memory': 'enter', 'User instructions': 'down enter', 'Project instructions': 'down down enter', 'Cancel (Esc)': 'esc' },
   },
   {
@@ -1013,12 +1122,7 @@ const questions = [
   {
     what: 'agy: what to do with a server of /mcp, in a row',
     agent: 'agy',
-    screen: underBox([
-      'MCP Servers',
-      '>  ✓ shop-db  Tools: list_orders, +12 more',
-      '    Restart   [Disable]   Log',
-      'Keyboard: ↑/↓ Navigate  ←/→ Action  enter Select  esc Cancel',
-    ]),
+    screen: agyActions,
     keys: { Restart: 'left enter', Disable: 'enter', Log: 'right enter', 'Back (Esc)': 'esc' },
   },
   {
@@ -1039,17 +1143,7 @@ const questions = [
   {
     what: 'agy: /model',
     agent: 'agy',
-    screen: underBox([
-      'Switch Model',
-      '  Search:',
-      `          ${rule}`,
-      '  Gemini 4 Carbon',
-      '> Gemini 4 Argon        (current)',
-      '  GPT-OSS 120B (Medium)',
-      '  Effort  ◂      ●━━━━━━━━━━◉──────────○      ▸',
-      '                low      medium      high',
-      'Keyboard: ↑/↓ Navigate  ←/→ Effort  enter Select  esc Go Back',
-    ]),
+    screen: agyModels,
     keys: {
       'Gemini 4 Carbon': 'up',
       'Gemini 4 Argon': 'enter',
@@ -1064,6 +1158,6 @@ const questions = [
 
 for (const question of questions) {
   test(`${question.what}: each button of the card sends its keys`, async () => {
-    assert.deepEqual(await keysOfEachButton(question), Object.entries(question.keys).map(([button, keys]) => `${button}: ${keys}`));
+    assert.deepEqual(await keysOfEachButton(question.agent, goneAlong(question)), Object.entries(question.keys).map(([button, keys]) => `${button}: ${keys}`));
   });
 }

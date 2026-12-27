@@ -47,57 +47,63 @@ export function labelAndDetail(row) {
 export const digitOf = (option) => digits.find((digit) => digit === option.number);
 
 /**
- * The arrows from one row of a list to another.
+ * The arrows from one place in a list to another.
  * @param {number} from
  * @param {number} to
  * @param {Direction} [direction]
  * @returns {Key[]}
  */
-export function arrows(from, to, [back, ahead] = upAndDown) {
+function arrows(from, to, [back, ahead] = upAndDown) {
   return Array.from({ length: Math.abs(to - from) }, () => (to < from ? back : ahead));
 }
 
-/** Where the cursor is in a list; on its first answer when none is marked. @param {readonly ScreenOption[]} options */
-export const cursorIn = (options) => Math.max(0, options.findIndex((option) => option.current));
+/**
+ * Steps taken on a row of a list, the cursor brought there first. None in a list that shows no cursor: they might go anywhere.
+ * @param {readonly ScreenOption[]} rows
+ * @param {number} at
+ * @param {Steps} steps
+ * @param {Direction} [along]
+ * @returns {Steps}
+ */
+export function onRow(rows, at, steps, along) {
+  const cursor = rows.findIndex((row) => row.current);
+  return cursor === -1 ? [] : [...arrows(cursor, at, along), ...steps];
+}
 
 /**
  * Answers gone to with the arrows, and picked there.
  * @param {readonly ScreenOption[]} options
- * @param {{ pick?: (option: ScreenOption) => Steps, along?: Direction }} [list] - pick: what picks the answer once the cursor is
- *   on it — Enter, unless told
+ * @param {{ pick?: (option: ScreenOption, at: number) => Steps, along?: Direction }} [list] - pick: what picks the answer once the
+ *   cursor is on it — Enter, unless told
  * @returns {TerminalOption[]}
  */
-export function byArrows(options, { pick = () => ['enter'], along = upAndDown } = {}) {
-  const cursor = cursorIn(options);
-  return options.map((option, at) => ({ ...option, steps: [...arrows(cursor, at, along), ...pick(option)] }));
+export function byArrows(options, { pick = () => ['enter'], along } = {}) {
+  return options.map((option, at) => ({ ...option, steps: onRow(options, at, pick(option, at), along) }));
 }
 
 /**
  * Numbered answers, picked by their digits: that of one's own words opens the line for them, and Enter sends them. One without
  * a digit is gone to with the arrows.
  * @param {readonly ScreenOption[]} options
- * @param {(option: ScreenOption) => boolean} [takesWords] - none does, unless told
+ * @param {(option: ScreenOption, at: number) => boolean} [takesWords] - none does, unless told
  * @returns {TerminalOption[]}
  */
 export function byDigits(options, takesWords = () => false) {
-  const cursor = cursorIn(options);
   return options.map((option, at) => {
     const digit = digitOf(option);
-    /** @type {Steps} */
-    const there = digit === undefined ? arrows(cursor, at) : [digit];
-    if (takesWords(option)) return { ...option, steps: [...there, 'words', 'enter'] };
-    return { ...option, steps: digit === undefined ? [...there, 'enter'] : there };
+    if (digit === undefined) return { ...option, steps: onRow(options, at, takesWords(option, at) ? ['words', 'enter'] : ['enter']) };
+    return { ...option, steps: takesWords(option, at) ? [digit, 'words', 'enter'] : [digit] };
   });
 }
 
 /**
  * The effort levels of the model under the cursor, gone along with ← and →; one gone to is picked together with the model.
  * @param {readonly string[]} names
- * @param {{ chosen: number | undefined, pick: Key }} levels — chosen: the one set, where that is told
+ * @param {{ chosen: number | undefined, pick: Key }} levels — chosen: the one set, where that is told: else none can be gone to
  * @returns {TerminalLevel[]}
  */
 export function effortLevels(names, { chosen, pick }) {
-  return names.map((name, at) => ({ name, current: at === chosen, steps: [...arrows(chosen ?? 0, at, sideways), pick] }));
+  return names.map((name, at) => ({ name, current: at === chosen, steps: chosen === undefined ? [] : [...arrows(chosen, at, sideways), pick] }));
 }
 
 /** @type {TerminalWay} */

@@ -292,10 +292,15 @@ test('Claude Code: one’s own words are not given to the question asked since',
 // Over one of several questions stand their tabs, ticked as they are answered, or how many are left; a long one of agy's loses its
 // first line in a low terminal, once the line for one's own words opens under it: it is the same question still
 test('An answer goes on though what stands over its question changes', async () => {
-  const inTabs = (/** @type {string} */ colour, /** @type {string} */ own) => ['────────', `←  ${colour} Colour  ☐ Sizes  ✔ Submit  →`, '', 'Which colour do you prefer?', '', '  1. Red', '  2. Green', `❯ 3. ${own}`, '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'];
-  const shown = [inTabs('☐', 'Type something.'), inTabs('☒', 'Type something.'), inTabs('☒', 'Purple')];
+  const inTabs = (/** @type {string} */ colour, /** @type {readonly string[]} */ rows) => ['────────', `←  ${colour} Colour  ☐ Sizes  ✔ Submit  →`, '', 'Which colour do you prefer?', '', ...rows, '', 'Enter to select · Tab/Arrow keys to navigate · Esc to cancel'];
+  const shown = [
+    inTabs('☐', ['❯ 1. Red', '  2. Green', '  3. Type something.']),
+    inTabs('☒', ['  1. Red', '  2. Green', '❯ 3. Type something.']),
+    inTabs('☒', ['  1. Red', '  2. Green', '❯ 3. Purple']),
+  ];
   const claude = simulatedClaude({ shows: 'question' });
-  const counted = (/** @type {number} */ left) => [`Question 1/2 (${left} unanswered)`, 'Which bed?', '', '› 1. The sunny one', '  2. The other', '', 'enter to submit answer · ←/→ to navigate questions · esc to interrupt'];
+  const counted = (/** @type {number} */ left, /** @type {readonly string[]} */ rows) => [`Question 1/2 (${left} unanswered)`, 'Which bed?', '', ...rows, '', 'enter to submit answer · ←/→ to navigate questions · esc to interrupt'];
+  const unanswered = [counted(2, ['› 1. The sunny one', '  2. The other']), counted(1, ['  1. The sunny one', '› 2. The other'])];
   const codex = simulatedCodex({ asks: true });
   const choosing = (/** @type {string} */ first, /** @type {string} */ second) => ['Question 1/2: Which page of the shop', 'should we change first?', '', `${first} 1. Catalogue`, `${second} 2. Write-in...`, '', '  ↑/↓ Navigate · ← Back · → Next · enter Select · esc Skip', 'esc to cancel'];
   const writing = (/** @type {string} */ own) => ['should we change first?', '', '  1. Catalogue', '> 2. Write-in...', '', '  Your answer:', `  ${own}`, '', '  enter Submit · esc Back', 'esc to cancel'];
@@ -303,7 +308,7 @@ test('An answer goes on though what stands over its question changes', async () 
   const agy = simulatedAgy({ shows: 'question' });
 
   assert.deepEqual([await answering('Type something', 'Purple')(claudeIs('busy')(showing(claude, ({ sent }) => shown[sent]))), claude.sent], [{ ok: true }, ['3', 'Purple', 'enter']]);
-  assert.deepEqual([await answering('The other')(codexIs('busy')(showing(codex, ({ sent }) => counted(2 - sent)))), codex.sent], [{ ok: true }, ['down', 'enter']]);
+  assert.deepEqual([await answering('The other')(codexIs('busy')(showing(codex, ({ sent }) => unanswered[sent]))), codex.sent], [{ ok: true }, ['down', 'enter']]);
   assert.deepEqual([await answering('Write-in', 'Purple')(agyIs('busy')(showing(agy, ({ sent }) => low[sent]))), agy.sent], [{ ok: true }, ['down', 'enter', 'Purple', 'enter']]);
 });
 
