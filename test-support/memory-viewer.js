@@ -267,6 +267,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     return found;
   };
 
+  const notAsking = inTerminal(() => ({ ok: false, error: 'no-dialog' }));
   /** All that the viewer answers, by the request. @type {Record<string, Reply>} */
   const replies = {
     ...nothingToTell,
@@ -290,6 +291,8 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     'POST /api/interrupt': inTerminal((pane) => ({ ok: true, pane })),
     'POST /api/queue/back': inTerminal(() => ({ ok: false, error: 'empty' })),
     'POST /api/btw': inTerminal(() => ({ ok: true, answer: 'Nothing on the side.' })),
+    // no agent asks anything in its terminal: a test about that gives the answers itself, and those to GET /api/live
+    'POST /api/dialog': (asked) => (Array.isArray(asked.body.steps) && typeof asked.body.shown === 'string' ? notAsking(asked) : undefined),
     'POST /api/pane/input': ({ body: { pane, data } }) => (typeof pane === 'string' && typeof data === 'string' ? { ok: true } : undefined),
     ...listOfEachSession('/api/bookmarks', parseBookmarkChange, changeBookmarks),
     ...listOfEachSession('/api/later', parseLaterChange, changeLaterPrompts),

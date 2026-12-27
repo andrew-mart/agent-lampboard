@@ -89,7 +89,7 @@ async function eraseShown(terminal, shown, text) {
     await terminal.keys('backspace');
     const left = codexDraft((await terminal.read()) ?? '');
     if (left !== undefined && /\[Pasted Content \d+ chars$/.test(left)) await erase(terminal, [...mark].length - 1);
-  } else if (shown.length > backspacedAtMost && squash(shown) === squash(text)) await terminal.keys(...lineErasers(shown, 'ctrl+u'));
+  } else if (shown.length > backspacedAtMost && squash(shown) === squash(text)) await terminal.keys(...lineErasers(shown, 'ctrl+u'), ...shellMarkEraser(shown));
   else await erase(terminal, [...text].length);
 }
 
@@ -106,12 +106,23 @@ export async function clearCodexDraft(terminal) {
     const draft = await steadyDraft({ read: terminal.focus, wait: terminal.wait }, draftOf);
     if (!draft.ok) return draft;
     if (draft.text === '') return { ok: true, cleared: pass > 0 };
-    if (!(await terminal.keys(...lineErasers(draft.text, 'ctrl+u'), ...lineErasers(draft.text, 'ctrl+k')))) return { ok: false, error: 'send-failed' };
+    const erasers = [...lineErasers(draft.text, 'ctrl+u'), ...lineErasers(draft.text, 'ctrl+k'), ...shellMarkEraser(draft.text)];
+    if (!(await terminal.keys(...erasers))) return { ok: false, error: 'send-failed' };
     const taller = draft.text.search(moreMark) !== -1;
     if (await emptied(terminal, draftOf, taller ? scrolledStill : briefLooks)) return { ok: true, cleared: true };
     if (!taller) break;
   }
   return { ok: false, error: 'box-not-cleared' };
+}
+
+/**
+ * The key that takes the ! of a shell command out of the box once the command is erased: it stands in the mark's place, on no
+ * line of the text.
+ * @param {string} shown
+ * @returns {string[]}
+ */
+function shellMarkEraser(shown) {
+  return shown.startsWith('!') ? ['backspace'] : [];
 }
 
 /**

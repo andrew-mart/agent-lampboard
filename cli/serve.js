@@ -18,6 +18,7 @@ import { createUploads } from '../server/uploads.js';
 import { openViewerState } from '../server/viewer-state.js';
 import { createPromptFiles } from '../server/prompt-files.js';
 import { createComposer } from '../server/composer.js';
+import { createTurnsByPlace } from '../server/turns.js';
 import { latestRecords, readSessionRecords, runningRecords, startedSessions } from '../server/registry.js';
 import { createHerdrRunner, findHerdr, herdrTurnedOff, paneIoOf, pasteAsTyped } from '../server/herdr.js';
 import { createHerdrSocket, socketRunner } from '../server/herdr-socket.js';
@@ -139,10 +140,13 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
   const started = async () => [...startedSessions(await readRecords()), ...agyStartedSessions(await agyProcesses.open())];
   const index = createSessionIndex(join(claude, 'projects'), { summaryBudgetMs: 1500, missRetryMs: 2000, codexRoot: join(codexHome, 'sessions'), agy: createAgyConversations(agyHome), started });
   const codexThreads = createCodexThreads({ home: codexHome, summaryOf: index.summaryOf, held: lockHeld });
+  const turns = createTurnsByPlace();
   const herdrView = createHerdrView({
     herdr: run,
+    turns,
     readRecords,
     codexThreads: codexThreads.open,
+    codexPrompts: index.codexPrompts,
     state,
     refreshMs: herdrRefreshMs,
     trust: claudeTrustPace,
@@ -172,7 +176,7 @@ export async function serve({ port, about, power, palette, publicAddresses, herd
     },
   });
   await moveNotesOntoDesks({ index, herdrView, files: deskFiles, desks });
-  const composer = createComposer({ herdr: run, find: herdrView.find, agyQueuedMode: () => readAgyQueuedMode(agyHome) });
+  const composer = createComposer({ herdr: run, turns, find: herdrView.find, agyQueuedMode: () => readAgyQueuedMode(agyHome) });
   // Read the current model even before a new turn records the change.
   const codexModels = createCodexModels(join(codexHome, 'models_cache.json'));
   const codexScreenStatus = createCodexScreenStatus({

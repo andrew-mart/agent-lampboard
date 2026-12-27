@@ -4,8 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, File: window.File, Blob: window.Blob, FileReader: window.FileReader });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -44,7 +43,7 @@ test('composer_Should_PasteClipboard_WordsAtCursor_PicturesAttached', async (t) 
     configurable: true,
     value: clipboardOf([() => ({ type: 'text/plain', content: "last month's" }), () => ({ type: 'image/png', content: 'png bytes' })]),
   });
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId);
   t.after(() => composer.dispose());
   window.document.body.append(composer.element);
   await settled();
@@ -83,7 +82,7 @@ test('composer_Should_TellTheViewerHowTheBrowserRefusedTheClipboard', async (t) 
     },
   });
   Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: clipboardOf([]) });
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId);
   t.after(() => composer.dispose());
   window.document.body.append(composer.element);
   await settled();

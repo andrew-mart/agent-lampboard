@@ -38,6 +38,8 @@ export const unsavedEvent = 'viewer:unsaved';
  *   given
  * @property {Readonly<Record<string, string>>} [refusals] - why the viewer may refuse a change, by its own word: whoever made
  *   it says so where it was made. Any other refusal is said on the page, and so are these once the change was told in vain
+ * @property {(change: Change) => boolean} [isSaidThere] - whether such a change is said to be refused where it was made,
+ *   whatever the reason, as those of refusals are
  * @property {(told: Value, change: Change) => string | undefined} [elsewhere] - where what was changed is by the viewer's
  *   answer, if it had to put it somewhere else: said on the page, for its reader to find it
  */
@@ -111,7 +113,7 @@ export function createViewerStore(kept) {
  * @param {Kept<Value, Change>} kept
  * @returns {SharedValue<Value, Change>}
  */
-function createHeld(of, { address, session, body = (change) => ({ change }), refusals = {}, elsewhere, ...kind }) {
+function createHeld(of, { address, session, body = (change) => ({ change }), refusals = {}, isSaidThere, elsewhere, ...kind }) {
   /** The browser asks its user before it closes the page. @param {Event} event */
   const askBeforeClosing = (event) => event.preventDefault();
   const unsaved = createUnsavedTeller(of, refusals);
@@ -122,7 +124,7 @@ function createHeld(of, { address, session, body = (change) => ({ change }), ref
       const answer = await tellViewer(address, { session, ...body(change) }, { withinMs: answerMs, changeId: id });
       const error = refusalIn(answer);
       // a change that does not show until it is made is its maker's to speak of
-      if (kind.apply !== undefined) unsaved.answered(error);
+      if (kind.apply !== undefined) unsaved.answered(error, { isSaidThere: isSaidThere?.(change) === true });
       const where = error === undefined ? elsewhere?.(kind.parse(answer), change) : undefined;
       if (where !== undefined) unsaved.isElsewhere(where);
       return answer;
@@ -152,13 +154,16 @@ function createUnsavedTeller(of, refusals) {
   /** @param {Standing} how */
   const say = (how) => void window.dispatchEvent(new CustomEvent(unsavedEvent, { detail: { of, ...how } }));
   return {
-    /** @param {string | undefined} error — why a change was not made, undefined for one made */
-    answered(error) {
+    /**
+     * @param {string | undefined} error — why a change was not made, undefined for one made
+     * @param {{ isSaidThere: boolean }} how — whether that is said where the change was made, whatever it is
+     */
+    answered(error, { isSaidThere }) {
       if (isToCome(error)) {
         const state = error === 'no-answer' ? 'waits' : 'fails';
         if (state !== inVain) say({ state });
         inVain = state;
-      } else if (error !== undefined && (inVain !== undefined || refusals[error] === undefined)) {
+      } else if (error !== undefined && (inVain !== undefined || (!isSaidThere && refusals[error] === undefined))) {
         say({ state: 'refused', why: refusals[error] ?? error });
         inVain = undefined;
       }

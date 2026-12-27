@@ -339,14 +339,22 @@ export async function isPutBack(terminal, prompt, action) {
   return (await settleOn(terminal, (screen) => boxHolds(terminal.box, screen, prompt), looks)) !== undefined;
 }
 
+/** What Claude Code says over its box, for a second at most, once another Esc empties it. */
+const clearedByNext = /\besc again to clear\b/i;
+
 /**
- * Empties Claude Code's box by Esc, twice. The text stays in the terminal's history (Up).
+ * Empties Claude Code's box by Esc, twice. The text stays in the terminal's history (Up). A text that ends in a file, or in what
+ * a command begins with, may have a list of them open, which takes the first one: another goes then, as Claude Code asks for it.
  * @param {Terminal} terminal
  * @returns {Promise<boolean>} Whether it is empty.
  */
 export async function clearBox(terminal) {
+  /** @param {string} screen */
+  const isEmpty = (screen) => inputBox(screen) === '';
   await terminal.keys('esc', 'esc');
-  return (await settleOn(terminal, (next) => inputBox(next) === '')) !== undefined;
+  const after = await settleOn(terminal, (screen) => isEmpty(screen) || clearedByNext.test(screen));
+  if (after === undefined || isEmpty(after)) return after !== undefined;
+  return (await terminal.keys('esc')) && (await settleOn(terminal, isEmpty)) !== undefined;
 }
 
 /**

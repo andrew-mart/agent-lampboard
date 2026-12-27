@@ -17,12 +17,14 @@ export function recall(key) {
 /**
  * @param {string} key
  * @param {string} value — empty: forgotten
+ * @returns {boolean} — whether the browser keeps it; the page goes on with it all the same
  */
 export function remember(key, value) {
   try {
     if (value === '') localStorage.removeItem(key);
     else localStorage.setItem(key, value);
+    return true;
   } catch {
-    // the page goes on with it all the same
+    return false;
   }
 }

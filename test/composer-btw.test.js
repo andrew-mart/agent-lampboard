@@ -5,8 +5,7 @@ import { JSDOM } from 'jsdom';
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 // a box opened with a draft in it is fitted to it on the next frame
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, sessionStorage: window.sessionStorage, HTMLElement: window.HTMLElement, File: window.File, requestAnimationFrame: (/** @type {() => void} */ callback) => setTimeout(callback, 0) });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { boxesOfPage, openComposer } = await import('../test-support/composer.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -29,9 +28,9 @@ test('composer_Should_KeepSideAnswer_AcrossSwitchingSessions', async () => {
       return new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const asides = createAsideStore();
+  const boxes = boxesOfPage();
   const open = async () => {
-    const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides, onSent: () => undefined, onDialog: () => undefined });
+    const composer = openComposer(sessionId, { boxes });
     window.document.body.append(composer.element);
     await settle();
     return composer;
@@ -71,59 +70,6 @@ test('composer_Should_KeepSideAnswer_AcrossSwitchingSessions', async () => {
   assert.deepEqual({ answering, answered, again, closed }, { answering: 'Answering…', answered: 'In src/config.ts.', again: 'In src/config.ts.', closed: undefined });
 });
 
-// An answer outlives a reload of the page's tab, and so does a question still being answered — the page reloaded asks
-// for its answer again; a closed one is gone
-test('asideStore_Should_KeepAnswersAndQuestionsBeingAnsweredAcrossReload', () => {
-  const before = createAsideStore();
-  before.set('s1', { question: 'Where is the config?', answer: 'In src/config.ts.' });
-  before.set('s2', { question: 'And the tests?', answer: undefined });
-  before.set('s3', { question: 'Closed?', answer: 'Yes.' });
-  before.set('s3', undefined);
-
-  const after = createAsideStore();
-
-  assert.deepEqual(['s1', 's2', 's3'].map((id) => after.get(id)), [{ question: 'Where is the config?', answer: 'In src/config.ts.' }, { question: 'And the tests?', answer: undefined }, undefined]);
-});
-
-// A session's side questions answered are kept, to be read again — on this device, past the browser closed, the latest
-// twenty; one being answered, or closed, adds none, nor does the latest shown again
-test('asideStore_Should_KeepSessionsAnsweredSideQuestions_ToReadAgain', () => {
-  window.localStorage.clear();
-  const before = createAsideStore();
-  before.set('s1', { question: 'Where is the config?', answer: undefined });
-  before.set('s1', { question: 'Where is the config?', answer: 'In src/config.ts.' });
-  before.set('s1', undefined);
-  before.set('s1', { question: 'And the tests?', answer: 'In test/.' });
-  before.set('s1', { question: 'And the tests?', answer: 'In test/.' });
-  before.set('s2', { question: 'Elsewhere?', answer: 'Yes.' });
-  for (let at = 1; at <= 25; at++) before.set('s3', { question: `Question ${at}`, answer: `Answer ${at}` });
-  window.sessionStorage.clear();
-
-  const after = createAsideStore();
-
-  assert.deepEqual(
-    { s1: after.answered('s1'), s3: after.answered('s3').map((aside) => aside.question) },
-    {
-      s1: [
-        { question: 'Where is the config?', answer: 'In src/config.ts.' },
-        { question: 'And the tests?', answer: 'In test/.' },
-      ],
-      s3: Array.from({ length: 20 }, (_, at) => `Question ${at + 6}`),
-    },
-  );
-});
-
-// An answer a page before this one showed — kept in the tab, not yet among those to read again — closed, is kept with
-// them: closing an answer does not lose it
-test('asideStore_Should_KeepAnswerClosed_AmongThoseToReadAgain', () => {
-  window.sessionStorage.setItem('viewer.btw.s1', JSON.stringify({ question: 'Where is the config?', answer: 'In src/config.ts.' }));
-  const store = createAsideStore();
-
-  store.set('s1', undefined);
-
-  assert.deepEqual(store.answered('s1'), [{ question: 'Where is the config?', answer: 'In src/config.ts.' }]);
-});
-
 // A side question leaves the box as it is asked — it shows over the box while Claude answers — and comes back into the
 // box when it was not answered, to be asked again
 test('composer_Should_ClearBoxWhenAskingAside_AndPutQuestionBackWhenNotAnswered', async () => {
@@ -138,7 +84,7 @@ test('composer_Should_ClearBoxWhenAskingAside_AndPutQuestionBackWhenNotAnswered'
         return new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       },
     });
-    const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+    const composer = openComposer(sessionId);
     window.document.body.append(composer.element);
     await settle();
     const box = composer.element.querySelector('.composer-input');
@@ -175,7 +121,7 @@ test('composer_Should_AskBtwAsSideQuestion_InCodexSession', async () => {
       return new Response(JSON.stringify(reply), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const composer = createComposer(sessionId, { agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId, { agent: 'codex' });
   window.document.body.append(composer.element);
   await settle();
   const box = composer.element.querySelector('.composer-input');
@@ -203,7 +149,7 @@ test('composer_Should_AskBtwAsSideQuestion_InAgySession', async () => {
       return new Response(JSON.stringify(reply), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const composer = createComposer(sessionId, { agent: 'agy', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId, { agent: 'agy' });
   window.document.body.append(composer.element);
   await settle();
   const box = composer.element.querySelector('.composer-input');
@@ -229,7 +175,7 @@ test('composer_Should_ShowWhatCodexQueued_AboveTheBox', async () => {
       matchMedia: () => ({ matches: false }),
       fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'busy', pane: 'w4:p1', queued }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     });
-    const composer = createComposer(sessionId, { agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+    const composer = openComposer(sessionId, { agent: 'codex' });
     window.document.body.append(composer.element);
     await settle();
     const list = composer.element.querySelector('.composer-queued');
@@ -252,7 +198,7 @@ test('composer_Should_TellWhetherAgentIsAtItsPrompt', async () => {
     Object.assign(globalThis, { matchMedia: () => ({ matches: false }), fetch: async () => new Response(JSON.stringify(live), { status: 200, headers: { 'Content-Type': 'application/json' } }) });
     /** @type {boolean[]} */
     const said = [];
-    const composer = createComposer(sessionId, { agent: 'agy', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined, onAtPrompt: (at) => said.push(at) });
+    const composer = openComposer(sessionId, { agent: 'agy', onAtPrompt: (at) => said.push(at) });
     window.document.body.append(composer.element);
     await settle();
     composer.dispose();
@@ -289,7 +235,7 @@ test('composer_Should_SendCodexsLastQueuedMessageNow_ByItsButton', async () => {
       return new Response(JSON.stringify({ state: 'live', status: 'busy', pane: 'w4:p1', queued: ['Then update the docs.', 'And the changelog.'] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const composer = createComposer(sessionId, { agent: 'codex', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId, { agent: 'codex' });
   window.document.body.append(composer.element);
   await settle();
   const buttons = [...composer.element.querySelectorAll('.composer-queued li')].map((item) => item.querySelector('button.composer-queued-now') !== null);
@@ -322,7 +268,7 @@ test('composer_Should_ShowWhatAgyQueued_AndSendItNow_ByItsButton', async () => {
         return new Response(JSON.stringify({ state: 'live', status: 'busy', pane: 'w2:p1', queued }), { status: 200, headers: { 'Content-Type': 'application/json' } });
       },
     });
-    const composer = createComposer(sessionId, { agent: 'agy', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+    const composer = openComposer(sessionId, { agent: 'agy' });
     window.document.body.append(composer.element);
     await settle();
     const list = composer.element.querySelector('.composer-queued');
@@ -355,10 +301,9 @@ test('composer_Should_ShowWhatAgyQueued_AndSendItNow_ByItsButton', async () => {
 /**
  * The page's box for the session, over a viewer whose /api/btw replies come as given — none: the request lost — each
  * request's body recorded.
- * @param {import('../public/view/aside-store.js').AsideStore} asides
  * @param {readonly (unknown | undefined)[]} replies — in order of the requests
  */
-async function boxOverViewer(asides, replies) {
+async function boxOverViewer(replies) {
   /** @type {unknown[]} */
   const asked = [];
   Object.assign(globalThis, {
@@ -373,7 +318,7 @@ async function boxOverViewer(asides, replies) {
       return new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides, onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId);
   window.document.body.append(composer.element);
   const shown = () => {
     const aside = composer.element.querySelector('.side-answer');
@@ -391,7 +336,7 @@ const flush = async () => {
 // terminal: the question stays over the box, and its answer is asked for again a little later, not the question anew
 test('composer_Should_AskForAnswerAgain_When_RequestIsLost', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { composer, asked, shown } = await boxOverViewer(createAsideStore(), [undefined, undefined, { ok: true, answer: 'In src/config.ts.' }]);
+  const { composer, asked, shown } = await boxOverViewer([undefined, undefined, { ok: true, answer: 'In src/config.ts.' }]);
   t.mock.timers.tick(0);
   await flush();
   const box = composer.element.querySelector('.composer-input');
@@ -423,9 +368,9 @@ test('composer_Should_AskForAnswerAgain_When_RequestIsLost', async (t) => {
 // The page reloaded while Claude answered a side question: the box shows the question being answered and asks for its
 // answer again
 test('composer_Should_AskForAnswerAgain_OfQuestionBeingAnsweredBeforeReload', async () => {
-  createAsideStore().set(sessionId, { question: 'where are the tests?', answer: undefined });
+  window.sessionStorage.setItem(`viewer.btw.${sessionId}`, JSON.stringify({ question: 'where are the tests?' }));
 
-  const { composer, asked, shown } = await boxOverViewer(createAsideStore(), [{ ok: true, answer: 'In test/.' }]);
+  const { composer, asked, shown } = await boxOverViewer([{ ok: true, answer: 'In test/.' }]);
   await settle();
   const answered = shown();
   composer.dispose();
@@ -434,7 +379,10 @@ test('composer_Should_AskForAnswerAgain_OfQuestionBeingAnsweredBeforeReload', as
   assert.deepEqual({ answered, asked }, { answered: 'In test/.', asked: [{ session: sessionId, question: 'where are the tests?', resume: true }] });
 });
 
-/** A box over a session three side questions were answered in: the side questions asked of the viewer, recorded. */
+/**
+ * A box over a session three side questions were answered in before the page was reloaded, the latest showing: the side
+ * questions asked of the viewer since, recorded.
+ */
 async function boxWithSideAnswers() {
   /** @type {string[]} */
   const posted = [];
@@ -445,11 +393,11 @@ async function boxWithSideAnswers() {
       return new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const asides = createAsideStore();
-  asides.set(sessionId, { question: 'Where is the config?', answer: 'In src/config.ts.' });
-  asides.set(sessionId, { question: 'And the tests?', answer: 'In test/.' });
-  asides.set(sessionId, { question: 'Which port?', answer: '8080.' });
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides, onSent: () => undefined, onDialog: () => undefined });
+  const latest = { question: 'Which port?', answer: '8080.' };
+  const answered = [{ question: 'Where is the config?', answer: 'In src/config.ts.' }, { question: 'And the tests?', answer: 'In test/.' }, latest];
+  window.localStorage.setItem(`viewer.btw-answered.${sessionId}`, JSON.stringify(answered));
+  window.sessionStorage.setItem(`viewer.btw.${sessionId}`, JSON.stringify(latest));
+  const composer = openComposer(sessionId);
   window.document.body.replaceChildren(composer.element);
   await settle();
   const shown = () => {
@@ -513,7 +461,7 @@ test('composer_Should_SayNoSideAnswersAreKept_ToBtwWithNoQuestion', async () => 
     matchMedia: () => ({ matches: false }),
     fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
   });
-  const composer = createComposer(sessionId, { agent: 'claude', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId);
   window.document.body.replaceChildren(composer.element);
   await settle();
   const box = composer.element.querySelector('.composer-input');
@@ -554,7 +502,7 @@ test('composer_Should_RenderSideAnswerMarkdown_WithHeadingsStylesListsAndCode', 
       return new Response(JSON.stringify(reply), { status: 200, headers: { 'Content-Type': 'application/json' } });
     },
   });
-  const composer = createComposer(sessionId, { agent: 'agy', focusBox: 'no', placeOf: () => undefined, asides: createAsideStore(), onSent: () => undefined, onDialog: () => undefined });
+  const composer = openComposer(sessionId, { agent: 'agy' });
   window.document.body.replaceChildren(composer.element);
   await settle();
   const box = composer.element.querySelector('.composer-input');

@@ -16,6 +16,7 @@
  * @property {(args: readonly string[]) => Promise<HerdrReply>} run — herdr's commands to its pane
  * @property {string[]} sent — all that was sent into the pane, in order: text typed or pasted, keys; ✗ — refused
  * @property {(command: string) => void} asks — asks whether to run a command, as trouble has it do
+ * @property {() => boolean} isAsking — whether it waits for an answer to that
  * @property {() => string | undefined} answer — what was answered to that, the last one if it asked several; "moved" — nothing
  *   yet, but its cursor is no longer on the first answer
  * @property {() => string} box — the text in the agent's prompt box
@@ -105,6 +106,7 @@ function paneWith({ screen, press, type, paste, box, queued }, trouble) {
   return {
     sent,
     asks: (command) => void (question = commandQuestion(command)),
+    isAsking: () => open() !== undefined,
     answer: () => question?.answer(),
     box,
     queued,
@@ -216,13 +218,13 @@ const keysIn = (text) => (/^\S*(?:\n|$)/.test(text) ? text.split('\n').filter((l
 
 /**
  * Claude Code's box between its rules, over its footer: of a draft with more lines the last ones, the rule over them telling
- * how many are out of view, none of them marked; a shell command with its ! in the mark's place. The rule over it ends in the
- * session's name, if it was given one.
+ * how many are out of view, none of them marked; a shell command with its ! in the mark's place. A letter and an accent of its
+ * own show as the one letter they make. The rule over it ends in the session's name, if it was given one.
  * @param {string} text
  * @param {string | undefined} name
  */
 function claudeBox(text, name) {
-  const lines = text.split('\n');
+  const lines = text.normalize('NFC').split('\n');
   const out = Math.max(0, lines.length - linesInView);
   const shell = text.startsWith('!');
   const [first = '', ...rest] = lines.slice(out);
@@ -243,33 +245,46 @@ function beginning(message) {
  * @param {string} [start.box]
  * @param {readonly string[]} [start.queue]
  * @param {string} [start.name] - the session's, as /rename gives it one
- * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript'} [start.shows] - question: of its own,
- *   answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
- *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in
+ * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript' | 'help'} [start.shows] - question: of its
+ *   own, answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
+ *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in; help: /help's
+ * @param {boolean} [start.isHelpOpen] - its shortcuts, under the box, till an Esc closes them
  * @param {string} [start.stopped] - the prompt it puts back into its box when it is stopped
  * @param {string} [start.message] - the one waiting to be rewound to
  * @param {Trouble} [start.trouble]
  */
-export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', stopped, message = 'Add a price filter', trouble } = {}) {
+export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', trouble } = {}) {
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
   let box = draft;
   let pasted = false;
   let queue = [...waiting];
   let back = stopped;
-  /** @type {'box' | 'question' | 'models' | 'panel' | 'messages' | 'confirmation' | 'transcript'} */
+  let shortcuts = isHelpOpen;
+  /** @type {'box' | 'question' | 'models' | 'panel' | 'messages' | 'confirmation' | 'transcript' | 'help'} */
   let view = shows;
   /** Where the cursor is in a list: the models, or the messages from "(current)" up. */
   let cursor = 0;
   let aside = '';
-  let escaped = false;
+  /** When Esc was pressed in its box last: soon after, it says that another one empties it. */
+  let escapedAt = -Infinity;
+  const isToBeCleared = () => box !== '' && Date.now() - escapedAt < 800;
+  /** Over its box, the files that the last word there may go on as: the list takes an Esc for itself. */
+  let listsFiles = false;
   /** Its box under a question, a text having come in as a paste: it has the keys till it is empty. */
   let underQuestion = false;
 
   /** @param {Question} question */
   const asking = (question) => ['● Working on it', rule, ...question.lines, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
+  const listed = ['  ! for shell mode        esc twice to clear input', '  / for commands          shift+tab to cycle modes'];
+  const boxShown = () => {
+    if (box === '' && queue.length > 0) return [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'];
+    const drawn = [...(listsFiles ? ['  + garden.md'] : []), ...(isToBeCleared() ? ['  esc again to clear'] : []), ...claudeBox(pasted ? '[Pasted text #1]' : box, name)];
+    return shortcuts ? [...drawn.slice(0, -1), ...listed] : drawn;
+  };
   const screens = {
-    box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(pasted ? '[Pasted text #1]' : box, name))],
+    box: () => ['● Working on it', ...boxShown()],
+    help: () => ['● Working on it', '▔'.repeat(40), '  Help  General   Commands   Custom commands', '', '  Shortcuts', ...listed, '', '  ←/→ to switch · esc to close'],
     transcript: () => ['❯ fix the flaky test', '', '● Fixed.', '', rule, '  working · Showing detailed transcript · ctrl+o to toggle · ? for shortcuts'],
     question: () => asking(own),
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
@@ -280,6 +295,11 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   const presses = {
     /** @param {string} key */
     box(key) {
+      // a \ right before Enter makes a line break of it
+      if (key === 'enter' && !pasted && box.endsWith('\\')) {
+        box = `${box.slice(0, -1)}\n`;
+        return;
+      }
       if (pasted && (key === 'enter' || key === 'backspace')) {
         if (key === 'enter') queue.push(box);
         [box, pasted] = ['', false];
@@ -294,10 +314,14 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
       if (key === 'up' && box === '') [box, queue] = [queue.join('\n'), []];
       if (key === 'backspace') box = box.slice(0, -1);
       if (key !== 'esc') return;
+      if (shortcuts || listsFiles) {
+        [shortcuts, listsFiles] = [false, false];
+        return;
+      }
       // Esc stops the turn and gives the prompt back; twice, it empties the box
-      if (back !== undefined) [box, back] = [back, undefined];
-      else if (escaped) [box, pasted] = ['', false];
-      escaped = !escaped;
+      if (back !== undefined) [box, back, listsFiles] = [back, undefined, /@\S+$/.test(back)];
+      else if (isToBeCleared()) [box, pasted, escapedAt] = ['', false, -Infinity];
+      else escapedAt = Date.now();
     },
     /** @param {string} key */
     question(key) {
@@ -319,6 +343,10 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
       if (key === 'down') cursor = 0;
       if (key === 'up') cursor = 1;
       if (key === 'enter') view = cursor === 1 ? 'confirmation' : 'box';
+      if (key === 'esc') view = 'box';
+    },
+    /** @param {string} key */
+    help(key) {
       if (key === 'esc') view = 'box';
     },
     /** @param {string} key */
@@ -476,6 +504,7 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   const footers = { none: '  ? for shortcuts', primed: '  esc again to edit previous message', browsing: '  Browsing · ↑↓/jk ←→/hl · ↵ rewind · esc back', reverted: '  ? for shortcuts' };
   const footer = () => {
     if (helpOpen) return '  ? / esc close';
+    if (boxes.thread.startsWith('!')) return '  Shell mode';
     // the hint about shortcuts stands under an empty box alone
     return boxes.thread !== '' && footers[backtrack] === footers.none ? '  tab to queue message' : footers[backtrack];
   };
@@ -486,13 +515,13 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
   };
   /** @param {Question} question */
   const asking = (question) => ['', ...question.lines, '', ...question.rows('›').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', '  enter to submit · esc to cancel'];
-  /** @param {'thread' | 'side'} which */
+  /** A command for the shell has its ! in the mark's place. @param {'thread' | 'side'} which */
   const boxOf = (which) => {
     const hint = which === 'thread' ? 'Ask Codex to do anything' : 'Ask a follow-up question';
-    const text = (boxes[which] === '' ? hint : boxes[which]).split('\n');
+    const text = (boxes[which] === '' ? hint : boxes[which].replace(/^!/, '')).split('\n');
     // of a draft with more lines the first one in view has an ↑ at its edge
     const [first = '', ...rest] = text.slice(-linesInView);
-    const lines = boxLines('›', [text.length > linesInView ? `${first.padEnd(26)}  ↑` : first, ...rest].join('\n'));
+    const lines = boxLines(boxes[which].startsWith('!') ? '!' : '›', [text.length > linesInView ? `${first.padEnd(26)}  ↑` : first, ...rest].join('\n'));
     return focus === which ? ['─'.repeat(30), ...lines, '─'.repeat(30)] : lines;
   };
   /** @param {Question | undefined} question */
@@ -533,7 +562,9 @@ export function simulatedCodex({ box: draft = '', queue: waiting = [], keys, sid
     }
     if (key === 'enter' && boxes[which].startsWith('/btw ')) [sideOpen, focus] = [true, 'side'];
     if (key === 'tab' && boxes[which] !== '') queue.push(boxes[which]);
-    if (key === 'enter' || key === 'tab' || key === 'ctrl+u') boxes[which] = '';
+    if (key === 'enter' || key === 'tab') boxes[which] = '';
+    // the ! is no letter of the command
+    if (key === 'ctrl+u') boxes[which] = boxes[which].startsWith('!') ? '!' : '';
     if (key === 'backspace') boxes[which] = boxes[which].slice(0, -1);
     if (key === 'ctrl+c' && which === 'side') archiving = 'cancel';
   };

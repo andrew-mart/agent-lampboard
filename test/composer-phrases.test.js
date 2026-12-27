@@ -4,8 +4,7 @@ import { JSDOM } from 'jsdom';
 
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
 Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, File: window.File, Blob: window.Blob, FileReader: window.FileReader });
-const { createComposer } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
+const { openComposer } = await import('../test-support/composer.js');
 const { createPhraseCount } = await import('../public/model/phrases.js');
 
 const sessionId = '5b7d1e30-3333-4444-8555-966677778888';
@@ -18,13 +17,7 @@ test('composer_Should_ShowPhrasesTurnedOnBehindTheMenu_WithNoButtonOfItsOwn', as
     matchMedia: () => ({ matches: false }),
     fetch: async () => new Response(JSON.stringify({ state: 'live', status: 'idle', pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
   });
-  const composer = createComposer(sessionId, {
-    agent: 'claude',
-    focusBox: 'no',
-    placeOf: () => undefined,
-    asides: createAsideStore(),
-    onSent: () => undefined,
-    onDialog: () => undefined,
+  const composer = openComposer(sessionId, {
     phrases: {
       count: createPhraseCount(async () => [
         { text: 'Check the totals', count: 9 },

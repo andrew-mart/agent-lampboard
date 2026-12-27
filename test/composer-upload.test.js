@@ -16,9 +16,8 @@ Object.assign(globalThis, {
   requestAnimationFrame: (/** @type {FrameRequestCallback} */ cb) => setTimeout(cb, 0),
   createImageBitmap: async () => ({ width: 800, height: 600, close() {} }),
 });
-const { createComposer, sendUploadChunk } = await import('../public/view/composer-view.js');
-const { createAsideStore } = await import('../public/view/aside-store.js');
-const { createAttachmentStore } = await import('../public/view/attachment-store.js');
+const { boxesOfPage, openComposer } = await import('../test-support/composer.js');
+const { sendUploadChunk } = await import('../public/view/upload-chunk.js');
 const { uploadImages } = await import('../public/model/image-upload.js');
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
@@ -59,10 +58,10 @@ function attachFiles(root, files) {
 
 /**
  * @param {(path: string, init?: RequestInit) => Promise<Response>} handleFetch
- * @param {{ id?: string, attached?: import('../public/view/attachment-store.js').AttachmentStore }} [box] the session's id,
- *   and the images the page keeps for its sessions' boxes
+ * @param {{ id?: string, boxes?: ReturnType<typeof boxesOfPage> }} [box] - the session's id, and the boxes of the page it
+ *   is on
  */
-async function mountComposer(handleFetch, { id = sessionId, attached } = {}) {
+async function mountComposer(handleFetch, { id = sessionId, boxes } = {}) {
   window.localStorage.clear();
   Object.assign(globalThis, {
     matchMedia: () => ({ matches: false }),
@@ -75,15 +74,7 @@ async function mountComposer(handleFetch, { id = sessionId, attached } = {}) {
   });
   /** @type {string[]} */
   const sentTexts = [];
-  const composer = createComposer(id, {
-    agent: 'claude',
-    focusBox: 'no',
-    placeOf: () => undefined,
-    asides: createAsideStore(),
-    ...(attached === undefined ? {} : { attached }),
-    onSent: (text) => sentTexts.push(text),
-    onDialog: () => undefined,
-  });
+  const composer = openComposer(id, { onSent: (text) => sentTexts.push(text), ...(boxes === undefined ? {} : { boxes }) });
   window.document.body.append(composer.element);
   await settle();
   return {
@@ -268,7 +259,7 @@ test('composer_Should_CancelUploadAndSurfaceRefusalMessage', async (t) => {
 // Images attached in a session's box stay with it while another session is opened — to look something up there — and
 // are in its box again when it is opened again; another session's box has none of them; sent, they are gone from it
 test('composer_Should_KeepAttachedImagesForSession_When_AnotherIsOpenedMeanwhile', async () => {
-  const attached = createAttachmentStore();
+  const boxes = boxesOfPage();
   const other = '7a1b2c3d-1111-4222-8333-944455556666';
   /** @param {string} path @param {RequestInit | undefined} init */
   const viewer = async (path, init) => {
@@ -280,9 +271,9 @@ test('composer_Should_KeepAttachedImagesForSession_When_AnotherIsOpenedMeanwhile
     if (path === '/api/send') return new Response(JSON.stringify({ ok: true, pane: 'w1:p1' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     return new Response('{}', { status: 200 });
   };
-  /** @param {string} id @returns {Promise<{ composer: ReturnType<typeof createComposer>, cleanup: () => void }>} */
-  const open = (id) => mountComposer(viewer, { id, attached });
-  const tiles = (/** @type {ReturnType<typeof createComposer>} */ composer) => composer.element.querySelectorAll('.attachment').length;
+  /** @param {string} id @returns {Promise<{ composer: ReturnType<typeof openComposer>, cleanup: () => void }>} */
+  const open = (id) => mountComposer(viewer, { id, boxes });
+  const tiles = (/** @type {ReturnType<typeof openComposer>} */ composer) => composer.element.querySelectorAll('.attachment').length;
 
   const first = await open(sessionId);
   attachFiles(first.composer.element, makeFiles(2));
