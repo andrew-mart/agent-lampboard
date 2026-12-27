@@ -24,7 +24,7 @@ const searchedBeside = 12;
 
 /**
  * The folders of the viewer's computer, as its page offers them.
- * @param {Promise<import('../model/machine.js').Machine | undefined>} machine — what the viewer says of its computer
+ * @param {Promise<import('../model/machine.js').Machine>} machine — what the viewer says of its computer, once it has
  * @param {() => import('../model/history.js').History} history — where sessions ran
  * @returns {Folders}
  */
@@ -33,7 +33,7 @@ export function createFolders(machine, history) {
   /** @type {import('../model/folders.js').PathSeparator} */
   let separator = '/';
   void machine.then((known) => {
-    if (known !== undefined) separator = known.separator;
+    separator = known.separator;
   });
   const workedIn = () => folderChoices(typedBefore(), history()).map((folder) => systemFolder(folder, separator));
   return {

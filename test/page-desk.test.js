@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { session } from '../test-support/memory-viewer.js';
+import { answer, prompt, session } from '../test-support/memory-viewer.js';
 import { checkout, icons } from '../test-support/sessions.js';
+import { stillHeld } from '../test-support/still-held.js';
 
 const release = {
   name: 'Release',
@@ -297,7 +298,64 @@ test('A note is saved as it is written, and listed by its first line', async (t)
   assert.deepEqual([written, desk(page).notes], [[['Book the room', 'Ask Ben about the clock', 'Freeze on Friday'], []], ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday']]);
 });
 
-/** @typedef {Awaited<ReturnType<typeof openPage>>['viewer']} Viewer */
+const toBlocks = 'Edit notes as blocks, as Notion does (Milkdown)';
+
+// Milkdown tells of a key a moment after the last one, and of nothing once the cursor is elsewhere
+for (const { how, leave } of [
+  { how: 'the cursor put elsewhere', leave: (/** @type {Page} */ page) => page.press('Name — its first line names the note if none') },
+  { how: 'closed for good', leave: (/** @type {Page} */ page) => page.press('Close', { in: '.panel-head' }) },
+  { how: 'shown as its source', leave: (/** @type {Page} */ page) => page.press('Show its markdown as typed', { in: '.file-panel' }) },
+]) {
+  test(`A note written in blocks has the last word written, ${how} right after it`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+    await page.press('Freeze on Friday');
+    await page.press(toBlocks, { in: '.file-panel' });
+    await page.press('Freeze on Friday', { in: '.note-panel' });
+
+    await page.type('Tell Ann. ');
+    await leave(page);
+    await page.passes(2000);
+    await page.reload();
+
+    assert.deepEqual(desk(page).notes, ['Ask Ben about the clock', 'Tell Ann. Freeze on Friday']);
+  });
+}
+
+test('The page closed right after a key in a note written in blocks, its user is asked, and no more once the note is saved', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.press(toBlocks, { in: '.file-panel' });
+  await page.press('Freeze on Friday', { in: '.note-panel' });
+  const read = await page.isAskedBeforeClosing();
+
+  await page.type('Tell Ann. ');
+  const written = await page.isAskedBeforeClosing();
+  await page.passes(2000);
+
+  assert.deepEqual([read, written, await page.isAskedBeforeClosing()], [false, true, false]);
+});
+
+// A page stays open for days, and many a session is looked at
+test('Nothing that stood beside a session is held once the session is left', async (t) => {
+  const page = await openPage(t, knows, {});
+  /** @type {WeakRef<object>[]} */
+  const left = [];
+  const visit = async (/** @type {import('../test-support/memory-viewer.js').Session} */ session) => {
+    await page.open(session);
+    const notes = document.querySelector('.outline .notes');
+    assert.ok(notes !== null);
+    left.push(new WeakRef(notes));
+  };
+  for (const session of [checkout, icons, checkout]) await visit(session);
+
+  await page.open(icons);
+  await page.passes(3000);
+
+  assert.equal(await stillHeld(left), 0);
+});
+
+/** @typedef {Awaited<ReturnType<typeof openPage>>} Page */
+/** @typedef {Page['viewer']} Viewer */
 /**
  * The next change of the notes lost under way, as a phone loses what its page asks with the browser put away: it never
  * reaches the viewer, and neither ends nor fails.
@@ -334,9 +392,69 @@ for (const [how, becomes] of unheard) {
   });
 }
 
+// An agent writes of a file by its path from the home folder, the page opens it by that, and the viewer pins it by its whole one
+test('A file opened by its path from the home folder is shown to be pinned in the side panel, and is unpinned there', async (t) => {
+  const plan = session({ title: 'Plan it', cwd: '/home/ann/shop', minutesAgo: 1, said: [prompt('Plan it'), answer('It is all in ~/plans/release.md now.')] });
+  const page = await openPage(t, { sessions: [plan], desks: [release], files: { '/home/ann/plans/release.md': 'Freeze on Friday' } }, { at: `#/${plan.id}` });
+  await page.press('~/plans/release.md');
+
+  await page.press('Pin the file release.md beside the session, in its outline');
+  await page.press('To the desk');
+  const pinned = desk(page).pins;
+  await page.press('Unpin the file release.md — pinned to the desk');
+
+  assert.deepEqual([pinned, desk(page).pins], [['release.md', 'CHANGELOG.md'], ['CHANGELOG.md']]);
+});
+
+/** The files of the desks. */
+const [atRelease, atIdeas] = ['/home/ann/shop/.desks/Release.json', '/home/ann/.desks/Ideas.json'];
+const hasLeft = 'What you wrote is on the desk “Release”, which this session has left.';
+
+// From another device, or another session of the folder, another desk is taken up meanwhile, with the same file pinned
+test('What was changed at a desk out of reach is changed there, though its session is at another one by then', async (t) => {
+  const page = await openPage(t, { ...knows, desks: [release, { ...ideas, pins: ['/home/ann/ideas.txt', '/home/ann/shop/CHANGELOG.md'] }] }, { at: `#/${checkout.id}` });
+  await page.viewer.leaves();
+  await page.press('Write a note');
+  await page.type('Book the room');
+  await page.passes(2000);
+  await page.press('Unpin CHANGELOG.md');
+  await page.viewer.deskIsTakenUpElsewhere(checkout, atIdeas);
+
+  await page.viewer.comesBack();
+  assert.deepEqual(desk(page), { name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt', 'CHANGELOG.md'] });
+  assert.deepEqual(page.texts('.unsaved-notice'), [hasLeft]);
+
+  await page.press('Ideas');
+  await page.press(atRelease);
+  assert.deepEqual(desk(page), { name: 'Release', notes: ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday'], pins: [] });
+});
+
+// The answer to the first words brings the notes of the other desk, and the note goes from the page with the last ones unsaved
+for (const { where, opens, note } of [
+  { where: 'beside the session', opens: 'Show the note in full here', note: '.note' },
+  { where: 'in the side panel', opens: 'Freeze on Friday', note: '.note-panel' },
+]) {
+  test(`All that is typed in a note ${where} is in it, though its session is at another desk by the time the viewer hears of it`, async (t) => {
+    const page = await openPage(t, { ...knows, desks: [{ ...release, notes: ['Freeze on Friday'] }, ideas] }, { at: `#/${checkout.id}` });
+    await page.press(opens);
+    await page.press('Freeze on Friday', { in: note });
+    await page.viewer.deskIsTakenUpElsewhere(checkout, atIdeas);
+    page.viewer.hold('POST /api/notes', { times: 1 });
+    await page.type('Tell Ann. ');
+    await page.passes(2000);
+    await page.type('And Ben. ');
+
+    await page.viewer.release('POST /api/notes');
+    assert.deepEqual([desk(page), page.texts(note)], [{ name: 'Ideas', notes: ['A dark theme'], pins: ['ideas.txt'] }, []]);
+
+    await page.press('Ideas');
+    await page.press(atRelease);
+    assert.deepEqual([...desk(page).notes, ...page.texts('.note .cm-content')], ['Tell Ann. And Ben.']);
+  });
+}
+
 const isUnsaved = 'What was changed at this desk is not saved yet. Try again once it is.';
 
-// The viewer takes a change of the notes to the desk the session is at by then
 test('Another desk is taken up only once the viewer has the note written at this one', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   losesNextNote(page.viewer);
@@ -381,6 +499,26 @@ test('Words the viewer cannot write are said to wait for that, not for its answe
 
   assert.deepEqual(waiting, [['Book the room', 'Ask Ben about the clock', 'Freeze on Friday'], [cannotWrite]]);
   assert.deepEqual([kept, saved, desk(page).name], [['Release', [isUnsaved]], [], 'Ideas']);
+});
+
+// It answers with 200, and in JSON, as the viewer does
+test('What a login answers in the place of the viewer saves no note, and takes none away', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  for (const request of ['GET /api/desk', 'GET /api/notes', 'POST /api/notes', 'GET /api/pins', 'POST /api/pins']) page.viewer.answers(request, { error: 'login' });
+  await page.press('Write a note');
+  await page.type('Book the room');
+  await page.passes(2000);
+  await page.press('Unpin CHANGELOG.md');
+  await page.isComeBackTo();
+  const meanwhile = [desk(page), page.texts('.unsaved-notice')];
+
+  for (const request of ['GET /api/desk', 'GET /api/notes', 'POST /api/notes', 'GET /api/pins', 'POST /api/pins']) isMendedAt(page.viewer, request);
+  await page.passes(31_000);
+  const saved = page.texts('.unsaved-notice');
+  await page.reload();
+
+  const changed = { name: 'Release', notes: ['Book the room', 'Ask Ben about the clock', 'Freeze on Friday'], pins: [] };
+  assert.deepEqual([meanwhile, saved, desk(page)], [[changed, ['Not saved yet: the viewer does not answer']], [], changed]);
 });
 
 test('Another desk is taken up only once the viewer has what was unpinned from this one', async (t) => {
@@ -484,6 +622,44 @@ test('A note in the side panel shows what becomes of it on another device, thoug
 
   assert.deepEqual([written, page.texts('.panel-name')], [[['Freeze on Monday'], ['Freeze on Monday']], []]);
 });
+
+// So many documents and more are kept, and the note is none of them any more; Back leads to it still
+test('A note gone back to past eight files has what was written in it on another device meanwhile', async (t) => {
+  const chapters = [1, 2, 3, 4, 5, 6, 7, 8];
+  const link = (/** @type {number} */ at) => `Go on to [chapter ${at}](/home/ann/shop/${at}.md)`;
+  const files = Object.fromEntries(chapters.map((at) => [`/home/ann/shop/${at}.md`, link(at + 1)]));
+  const page = await openPage(t, { sessions: [checkout], desks: [{ ...release, notes: [link(1)] }], files }, { at: `#/${checkout.id}` });
+  await page.press('Go on to chapter 1');
+  await page.follow('chapter 1', { in: '.file-panel' });
+  for (const at of chapters.slice(1)) await page.press(`chapter ${at}`, { in: '.panel-body' });
+
+  await page.viewer.noteIsChangedElsewhere(checkout, { action: 'edit', id: 'Release-0', text: 'Freeze on Monday' });
+  await page.isComeBackTo();
+  for (const _chapter of chapters) await page.press(page.texts('.panel-back').join());
+
+  assert.deepEqual([page.texts('.panel-name'), page.texts('.note-panel .cm-content')], [['Freeze on Monday'], ['Freeze on Monday']]);
+});
+
+for (const [notes, editor] of [['live', 'a live preview'], ['blocks', 'blocks']]) {
+  for (const { how, opens, goes } of [
+    { how: 'closed for good', opens: 'Freeze on Friday', goes: (/** @type {Page} */ page) => page.press('Close', { in: '.panel-head' }) },
+    { how: 'opened once more, the older one', opens: 'Freeze on Friday', goes: (/** @type {Page} */ page) => page.press('Freeze on Friday', { in: '.outline' }) },
+    { how: 'left with its session, shown in full there,', opens: 'Show the note in full here', goes: (/** @type {Page} */ page) => page.open(icons) },
+  ]) {
+    test(`The editor of a note ${how} goes from the page, ${editor}`, async (t) => {
+      const kept = { localStorage: { 'viewer.notes': notes ?? '' } };
+      const page = await openPage(t, { sessions: [checkout, icons], desks: [{ ...release, notes: ['Freeze on Friday'] }] }, { at: `#/${checkout.id}`, kept });
+      const before = page.editors();
+      await page.press(opens);
+      const opened = page.editors() - before;
+
+      await goes(page);
+
+      assert.ok(opened > 0);
+      assert.equal(page.editors() - before, how.startsWith('opened') ? opened : 0);
+    });
+  }
+}
 
 test('Notes put away leave the dock as they are removed on another device, not only the one opened last', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
@@ -706,7 +882,6 @@ test('The history of the notes is read once as a change of them shows and once a
   assert.deepEqual([elsewhere, await readingsFor('Release-0')], [0, 2]);
 });
 
-const toBlocks = 'Edit notes as blocks, as Notion does (Milkdown)';
 /** Which editor the notes stand in: those beside the session, and the one in the side panel. @param {Awaited<ReturnType<typeof openPage>>} page */
 const editors = (page) => ['.outline', '.file-panel'].map((place) => ({ live: page.texts(`${place} .cm-editor`).length, blocks: page.texts(`${place} .milkdown`).length }));
 

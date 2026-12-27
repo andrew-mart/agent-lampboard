@@ -26,16 +26,18 @@ const agents = /** @type {const} */ ([
 export function createUsageRows() {
   foldMeters(byId('usage-rows', HTMLElement));
   const rows = agents.map(({ agent, name, row, address }) => ({ whose: { agent, name }, element: byId(row, HTMLElement), address }));
+  /** The usage of each agent as it was read last, by the address it is asked for at. @type {Map<string, Usage | undefined>} */
+  const read = new Map();
   return {
-    /** Read anew. What cannot be read now stays as it is: the viewer is out of reach. @param {import('./ask-viewer.js').Patience} patience */
+    /** Read anew. What cannot be read now stays as it was: the viewer is out of reach. @param {import('./ask-viewer.js').Patience} patience */
     async refresh(patience) {
-      const answers = await Promise.all(rows.map(({ address }) => askViewer(address, {}, patience)));
-      const read = rows.map((row, index) => ({ ...row, isRead: answers[index] !== undefined, usage: parseUsage(answers[index]) }));
+      await Promise.all(rows.map(async ({ address }) => {
+        const answer = await askViewer(address, {}, patience);
+        if (answer !== undefined) read.set(address, parseUsage(answer));
+      }));
       // Claude's row says that it is Claude's once another shows beside it
-      const isClaudeAlone = !read.some(({ whose, usage }) => whose.agent !== 'claude' && usage !== undefined);
-      for (const { element, whose, isRead, usage } of read) {
-        if (isRead) drawRow(element, usage, isClaudeAlone && whose.agent === 'claude' ? undefined : whose);
-      }
+      const isClaudeAlone = rows.every(({ whose, address }) => whose.agent === 'claude' || read.get(address) === undefined);
+      for (const { element, whose, address } of rows) drawRow(element, read.get(address), isClaudeAlone ? undefined : whose);
     },
   };
 }

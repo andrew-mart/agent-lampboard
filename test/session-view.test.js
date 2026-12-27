@@ -86,8 +86,11 @@ const cursor = (token, held, earlier = 0) => ({ token, shown: earlier + held.len
  * @param {import('../public/view/check-store.js').CheckStore} [how.checks]
  * @param {Promise<ReadonlySet<string>>} [how.skills] - the session's skills called by $, as they come
  * @param {string} [how.program] - that writes the session down: Claude Code, unless told
+ * @param {() => void} [how.onRewind] - offers to rewind: nothing does, unless told
+ * @param {import('../public/view/session-view.js').FeedQueue} [how.queue] - what can be done with the prompts that wait: nothing, unless told
+ * @param {import('../public/view/session-view.js').ReadingPlace} [how.startAt] - where the reader left it
  */
-async function mounted(t, saved, { bookmarks, checks, skills, program = 'Claude Code' } = {}) {
+async function mounted(t, saved, { bookmarks, checks, skills, program = 'Claude Code', onRewind, queue, startAt } = {}) {
   /** The feeds asked for, the latest last. @type {FakeFeed[]} */
   const feeds = [];
   /** The copies kept. @type {import('../public/view/offline-store.js').SavedFeed[]} */
@@ -98,21 +101,37 @@ async function mounted(t, saved, { bookmarks, checks, skills, program = 'Claude 
   const statuses = [];
   /** The prompts of the earlier entries told, the latest last. @type {(readonly import('../public/view/session-view.js').Anchor[])[]} */
   const earlierPrompts = [];
+  /** All that the listener was told, by name, in order. @type {string[]} */
+  const heard = [];
   const scroller = window.document.createElement('div');
   window.document.body.append(scroller);
   const view = mountSession({
     scroller,
     sessionId: '3f2c9a50-1111-4222-8333-944455556666',
-    agentId: undefined,
     program,
     bookmarks,
     checks,
     ...(skills === undefined ? {} : { skills }),
-    onRewind: undefined,
-    queue: undefined,
-    startAt: undefined,
+    onRewind,
+    queue,
+    startAt,
     keeping: { load: async () => saved, save: (feed) => void saves.push(feed), online: () => true },
-    listener: { onMeta: (meta) => metas.push(meta), onStatus: (status) => void statuses.push(status), onPrompt: () => undefined, onEarlierPrompts: (prompts) => void earlierPrompts.push(prompts), onReset: () => undefined },
+    listener: {
+      onMeta(meta) {
+        heard.push('meta');
+        metas.push(meta);
+      },
+      onStatus(status) {
+        heard.push(status);
+        statuses.push(status);
+      },
+      onPrompt: ({ label }) => void heard.push(label),
+      onEarlierPrompts(prompts) {
+        heard.push('earlier prompts');
+        earlierPrompts.push(prompts);
+      },
+      onReset: () => void heard.push('reset'),
+    },
     openFeed: (wanted) => {
       const feed = new FakeFeed(wanted);
       feeds.push(feed);
@@ -132,7 +151,7 @@ async function mounted(t, saved, { bookmarks, checks, skills, program = 'Claude 
   });
   /** Whether the mark of being brought up to date sits under the session's latest message, the feed shown. */
   const markUnderFeed = () => view.element.querySelector('.updating')?.previousElementSibling?.matches('.thread:not(.kept)') === true;
-  return { view, source, feeds, saves, seen, markUnderFeed, metas, statuses, earlierPrompts };
+  return { view, source, feeds, saves, seen, markUnderFeed, metas, statuses, earlierPrompts, heard };
 }
 
 // A session with nothing written down yet — Codex opened in a tab writes its conversation only with the first message —
@@ -909,6 +928,19 @@ test('mountSession_Should_EndAtLatestMessage_When_MarkShowsUnderCopyBroughtToBot
 
 // The reader scrolling up is let go of the bottom: what comes next leaves them where they read, the button back to the
 // latest message showing
+test('A session opens at the message its reader left it at, and at its end once that is not in it any more', async (t) => {
+  /** @param {string} id */
+  const openedAt = async (id) => {
+    const { view, source } = await mounted(t, undefined, { startAt: { kind: 'message', id, offset: -300 } });
+    source.emit('open');
+    source.emit('entries', [prompt('u1', 'Question'), answer('a1', 'Answer'), prompt('u2', 'And then?')]);
+    source.emit('ready');
+    return [view.element.parentElement?.scrollTop, view.element.querySelector('.jump')?.hasAttribute('hidden')];
+  };
+
+  assert.deepEqual([await openedAt('u1'), await openedAt('gone')], [[300, false], [0, true]]);
+});
+
 test('mountSession_Should_LeaveReaderWhereTheyRead_When_TheyScrollUp', async (t) => {
   const { view, source } = await mounted(t, undefined);
   const scroller = laidOut(view);
@@ -1216,6 +1248,58 @@ test('A transcript asked for in a row about to go is not followed', async (t) =>
   await askForTranscript(view.element);
 
   assert.equal(feeds.filter((one) => one.wanted.agent !== undefined).length, 0);
+});
+
+/** All that a page can do in the feed of a session: its bookmarks, to rewind it, to send its queue. */
+const abilities = {
+  bookmarks: { list: () => [], has: () => false, toggle: () => undefined, onChange: () => () => undefined, dispose: () => undefined },
+  onRewind: () => undefined,
+  queue: { sendNow: () => undefined, takeBack: () => undefined },
+};
+/** The buttons for that in a feed, by what each does. @param {Element | null | undefined} shown */
+const offeredIn = (shown) => [...(shown?.querySelectorAll('.bookmark-toggle, .rewind-toggle, .waiting-send-now') ?? [])].map((button) => button.classList[0]);
+/** @param {string} text */
+const waiting = (text) => ({ type: 'queue-operation', operation: 'enqueue', timestamp: at, content: text });
+
+test("A subagent's transcript offers nothing of what can be done in the feed of the session, and the page hears nothing of it", async (t) => {
+  let askedForPrompts = 0;
+  serve(t, { ...subagentsListed, '/api/prompts': async () => void (askedForPrompts += 1) });
+  const { view, source, feeds, heard } = await mounted(t, undefined, abilities);
+  source.emit('open');
+  source.emit('entries', [prompt('u1', 'Look into it'), agentCall, waiting('And the tests')]);
+  source.emit('ready');
+  const row = await askForTranscript(view.element);
+  const offered = offeredIn(view.element);
+  const before = heard.length;
+
+  // its latest entries come first, then the rest, for which it starts over
+  for (const earlier of [4, 0]) {
+    const feed = feeds.filter((one) => one.wanted.agent === 'a1').at(-1);
+    feed?.emit('open');
+    if (earlier > 0) feed?.emit('earlier', { count: earlier });
+    feed?.emit('entries', [prompt('s1', 'Look for the clock'), answer('s2', 'Looking'), { type: 'ai-title', aiTitle: 'The clock' }, waiting('And the port')]);
+    feed?.emit('ready');
+  }
+  await settled();
+
+  const transcript = row.querySelector('.subagent');
+  assert.deepEqual([transcript?.querySelectorAll('.msg.user').length, transcript?.querySelector('.notice'), offeredIn(transcript)], [2, null, []]);
+  assert.deepEqual(offered.toSorted(), ['bookmark-toggle', 'icon-button', 'rewind-toggle']);
+  assert.deepEqual([heard.slice(before), askedForPrompts], [[], 0]);
+});
+
+test('The copy shown until the session comes offers nothing of what can be done in its feed, and its prompts are not told of', async (t) => {
+  const { view, source, heard } = await mounted(t, { entries: [prompt('u1', 'Look into it'), answer('a1', 'Done')], earlier: 0, lastActivity: undefined, savedAt: 1 }, abilities);
+  const copy = view.element.querySelector('.thread.kept');
+  const inCopy = [copy?.querySelectorAll('.msg.user, .md.answer').length, copy?.querySelector('.notice'), offeredIn(copy)];
+  const before = heard.includes('Look into it');
+
+  source.emit('open');
+  source.emit('entries', [prompt('u1', 'Look into it'), answer('a1', 'Done')]);
+  source.emit('ready');
+
+  assert.deepEqual([inCopy, before], [[2, null, []], false]);
+  assert.deepEqual([offeredIn(view.element).toSorted(), heard.includes('Look into it')], [['bookmark-toggle', 'bookmark-toggle', 'bookmark-toggle', 'rewind-toggle'], true]);
 });
 
 test("A subagent's transcript opened in the copy kept from before goes with the copy, as the session comes or is let go of", async (t) => {

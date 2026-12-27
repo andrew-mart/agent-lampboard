@@ -2,6 +2,7 @@
 // What the viewer keeps over its restarts, the same for every device, in its state folder, ~/.agent-lampboard. Most things have
 // a file of their own there, and here is told for each what becomes of it when it turns out broken (state-file.js).
 // The desks are not here: they are kept beside the work that they are for (desks.js).
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { compactAtOf } from '../public/model/agy-compact.js';
 import { changeBookmarks, parseBookmarks } from '../public/model/bookmarks.js';
@@ -28,6 +29,9 @@ import { createWorkspaceIcons } from './workspace-icons.js';
 
 /** @typedef {ReturnType<typeof openViewerState>} ViewerState */
 
+/** @param {readonly import('../public/model/pins.js').Pin[]} list @param {import('../public/model/pins.js').PinChange} change */
+const pinsChanged = (list, change) => changePins(list, change, homedir());
+
 /** @param {string} folder */
 export function openViewerState(folder) {
   /** @param {string} name */
@@ -40,7 +44,7 @@ export function openViewerState(folder) {
     checks: createSessionLists(at('checks.json'), { what: 'checks', parse: parseChecks, apply: changeChecks, startsOver: false }),
     later: createSessionLists(at('later.json'), { what: 'prompts set aside for later', parse: parseLaterPrompts, apply: changeLaterPrompts, startsOver: false }),
     /** The files pinned beside one session. The file held those pinned to a folder too, before there were desks. */
-    pins: createSessionLists(at('pins.json'), { what: 'pinned files', parse: parsePins, apply: changePins, prefix: 'session:', startsOver: false }),
+    pins: createSessionLists(at('pins.json'), { what: 'pinned files', parse: parsePins, apply: pinsChanged, prefix: 'session:', startsOver: false }),
     workspaceGroups: createWorkspaceGroups(at('workspace-groups.json'), { startsOver: false }),
     /** Most workspaces got their icons at random, but some were picked by hand. */
     workspaceIcons: createWorkspaceIcons(at('workspace-icons.json'), { random: Math.random, startsOver: false }),

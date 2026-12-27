@@ -12,7 +12,7 @@ import { askViewer } from './ask-viewer.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createCommandMenu } from './command-menu.js';
 import { createDialogCard } from './dialog-card.js';
-import { h, isByTouch } from './dom.js';
+import { h, isByTouch, isEnterMeant } from './dom.js';
 import { icon } from './icons.js';
 import { createLaterList } from './later-view.js';
 import { createPasteButton } from './paste-button.js';
@@ -30,8 +30,8 @@ import { createWaitingList } from './waiting-list.js';
  * What the page has for the box it shows.
  * @typedef {object} ComposerParts
  * @property {import('../model/composer.js').Agent} agent — whose session it is
- * @property {boolean} takesFocus — the reader opened the session: the box has the cursor once it can be written to. Not on
- *   a phone, whose keyboard would cover the feed
+ * @property {() => boolean} mayTakeCursor — asked once the box can be written to, whether it is to have the cursor: a session its
+ *   reader opened is written to at once. Not on a phone, whose keyboard would cover the feed
  * @property {() => import('../model/history.js').Ran | undefined} placeOf — where the session ran in herdr, if known
  * @property {Pick<Parameters<typeof createPhraseBar>[0], 'count' | 'shown' | 'watch'>} phrases — those sent most
  * @property {ReturnType<typeof createVoiceDock>} voices — the page's calls, in a dock of its own
@@ -44,7 +44,7 @@ import { createWaitingList } from './waiting-list.js';
  * @param {import('./prompt-box.js').PromptBox} box
  * @param {ComposerParts} parts
  */
-export function createComposer(box, { agent, takesFocus, placeOf, phrases, voices, onDialog, onAtPrompt }) {
+export function createComposer(box, { agent, mayTakeCursor, placeOf, phrases, voices, onDialog, onAtPrompt }) {
   const isTouch = isByTouch();
   const offers = boxOffers[agent];
 
@@ -95,7 +95,7 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
   const bar = h('div', { className: 'composer-bar' }, [tools, phraseBar.element, upload.element, actions]);
   const form = h('form', { className: 'composer-box' }, [commandMenu.element, field.fold, pictures.list, input, bar]);
 
-  const dialogCard = createDialogCard({ asker: askerNames[agent], answer: box.answerDialog });
+  const dialogCard = createDialogCard({ session: box.session, asker: askerNames[agent], answer: box.answerDialog });
   const sideAnswer = createSideAnswerCard({ askAgain: box.askAgain, close: box.closeSideQuestion });
   const queued = offers.queue && createQueuedList(offers.queue, { sendNow: box.sendQueue, takeBack: box.takeBackQueue });
   const later = createLaterList({ intoBox: box.takeLater, send: box.sendLater, remove: box.dropLater });
@@ -133,14 +133,16 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
       if (live && live.state !== 'live') voice.stop();
     }
     const dialog = live?.state === 'live' ? live.dialog : undefined;
-    dialogCard.show(dialog);
+    // nobody tells what is asked now: the viewer does not answer, or herdr does not answer it
+    if (live === undefined || live.state === 'no-herdr') dialogCard.shut();
+    else dialogCard.show(dialog);
     if (dialog !== undefined) onDialog();
     onAtPrompt(isAtPrompt(live));
   };
-  let isFocusDue = takesFocus && !isTouch;
-  /** The first word of the viewer: the cursor goes to the box of a session the reader opened, if it can be written to. */
+  let isFocusDue = !isTouch;
+  /** The first word of the viewer: the cursor goes to the box, if it can be written to. */
   const takeFocus = () => {
-    const isWanted = isFocusDue && drawn?.terminal.view.enabled && !isOtherField(document.activeElement, input);
+    const isWanted = isFocusDue && mayTakeCursor() && drawn?.terminal.view.enabled && !isOtherField(document.activeElement, input);
     isFocusDue = false;
     if (!isWanted) return;
     input.focus({ preventScroll: true });
@@ -215,18 +217,17 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
       event.preventDefault();
       return;
     }
-    if (event.key === 'Enter' && event.altKey && !event.isComposing) {
-      event.preventDefault();
-      box.setAside();
-      return;
-    }
-    // Enter sends, Shift+Enter inserts a new line; while composing with an IME, Enter confirms the word.
-    // A phone keyboard has no Shift+Enter: there Enter always starts a new line and the button sends.
-    if (!isTouch && event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-      event.preventDefault();
-      // Ctrl+Enter sends now, past the queue, as in the terminal; with no queue it sends as Enter does
-      box.send({ now: event.ctrlKey || event.metaKey });
-    }
+    // Enter sends, Alt+Enter sets aside, Shift+Enter makes a new line. A phone's keyboard has no Shift+Enter: there Enter always
+    // makes one and the button sends.
+    const isNewLine = !event.altKey && (isTouch || event.shiftKey);
+    if (event.key !== 'Enter' || isNewLine) return;
+    const isMeant = isEnterMeant(event);
+    // the rest of one held down is no new line either; one that ends a composed word is the input method's
+    if (isMeant || event.repeat) event.preventDefault();
+    if (!isMeant) return;
+    // Ctrl+Enter sends now, past the queue, as in the terminal; with no queue it sends as Enter does
+    if (event.altKey) box.setAside();
+    else box.send({ now: event.ctrlKey || event.metaKey });
   });
   /** Shift+← in an empty box, as in Codex's terminal; with words in it the key selects them. @param {KeyboardEvent} event */
   const isEditOfQueue = (event) =>
@@ -287,6 +288,8 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
     },
     /** A command an answer names, pressed (command-mentions.js). @param {string} command */
     putCommand: putAtCursor,
+    /** Whether a prompt is half written in the box, or has its pictures already. */
+    isBegun: () => drawn !== undefined && (drawn.text.trim() !== '' || drawn.images.length > 0 || drawn.reading !== undefined),
     /** What the box holds stays with it, whatever is on its way goes on: the session is shown again by another view. */
     dispose() {
       putAway();

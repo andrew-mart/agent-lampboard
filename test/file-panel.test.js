@@ -173,7 +173,7 @@ const noteShown = (id, reload = async () => undefined) => ({
   /** @returns {string | undefined} */
   summary: () => undefined,
   save: () => undefined,
-  remakeEditor: () => undefined,
+  remakeEditor: () => undefined, dispose: () => undefined,
 });
 /** A link's target. @param {string} path @param {number} [line] */
 const at = (path, line) => ({ path, line, endLine: undefined });

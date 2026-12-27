@@ -190,6 +190,16 @@ test('An agent with no session told yet is kept lit from over its terminal, and 
   assert.deepEqual([pressed, kept()], [2, 0]);
 });
 
+test('Ctrl+Q over the terminal of a plain shell keeps nothing lit: it has no lamp', async (t) => {
+  const page = await openPage(t, { herdr: { shop: { server: {} } } }, { at: '#/pane/w1:p1' });
+  // the keys are the shell's as long as the cursor is in it
+  await page.press("The tab's conversations, and the tabs closed");
+
+  await page.key('Ctrl+Q');
+
+  assert.deepEqual(page.viewer.asked('POST /api/kept'), []);
+});
+
 test('Ctrl+Q keeps no agent lit in a tab with its lamps turned off', async (t) => {
   const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout, lamps: 'off' } } } }, { at: `#/${checkout.id}` });
 

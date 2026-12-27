@@ -170,13 +170,25 @@ test('Enter sends, with Ctrl past the queue; Alt+Enter sets aside; Shift+Enter, 
     { ...enter, shiftKey: true },
     { ...enter, isComposing: true },
     { ...enter, altKey: true, isComposing: true },
+    // in Safari the word is over by the time the key comes
+    { ...enter, keyCode: 229 },
     { key: 'e', altKey: true },
   ];
 
   const isTaken = keys.map((init) => view.key(init).defaultPrevented);
 
-  assert.deepEqual(isTaken, [true, true, true, true, false, false, false, false]);
+  assert.deepEqual(isTaken, [true, true, true, true, false, false, false, false, false]);
   assert.deepEqual(view.asked(), [['send', { now: false }], ['send', { now: true }], ['send', { now: true }], ['setAside']]);
+});
+
+// The cursor may come to the box with the key down still: from a tab's name, from a button pressed by it
+test('Enter held down neither sends nor sets aside', (t) => {
+  const view = viewOf(t);
+  view.drawnAs({ text: 'Run the tests' });
+
+  const isTaken = [{}, { ctrlKey: true }, { altKey: true }].map((held) => view.key({ key: 'Enter', repeat: true, ...held }).defaultPrevented);
+
+  assert.deepEqual([isTaken, view.asked()], [[true, true, true], []]);
 });
 
 test('The button that sends does not load the page anew, as a form does', (t) => {
@@ -188,11 +200,13 @@ test('The button that sends does not load the page anew, as a form does', (t) =>
   assert.deepEqual([submit.defaultPrevented, view.asked()], [true, [['send']]]);
 });
 
-test('On a phone Enter is a new line', (t) => {
+test('On a phone Enter is a new line, held down as well; Alt+Enter, of a keyboard put to it, sets aside', (t) => {
   const view = viewOf(t, { isTouch: true });
   view.drawnAs({ text: 'Run the tests' });
 
-  assert.deepEqual([view.key({ key: 'Enter' }).defaultPrevented, view.asked()], [false, []]);
+  const isTaken = [{}, { repeat: true }, { altKey: true }].map((how) => view.key({ key: 'Enter', ...how }).defaultPrevented);
+
+  assert.deepEqual([isTaken, view.asked()], [[false, false, true], [['setAside']]]);
 });
 
 test('Esc stops the agent and goes no further; held down, it was pressed for what it closed; other keys are the page\'s to hear', (t) => {
@@ -253,13 +267,16 @@ test('Pictures pasted anywhere on the page, or dropped on the box, are attached;
   view.drawnAs({});
   const seen = [];
   const search = view.find('#search');
-  // what a browser tells of an element that is written in, and jsdom does not
-  const editor = Object.defineProperty(document.body.appendChild(document.createElement('div')), 'isContentEditable', { value: true });
+  // a note's editor has its words in lines, each an element of its own
+  const line = document.createElement('p');
+  const editor = document.body.appendChild(document.createElement('div'));
+  editor.setAttribute('contenteditable', 'true');
+  editor.append(line);
   t.after(() => editor.remove());
 
   seen.push([filesCome('paste', [shot, notes]), document.activeElement === view.input, view.asked()]);
   seen.push([filesCome('paste', [shot], view.input), filesCome('drop', [shot], view.find('.composer-box')), view.asked().length]);
-  seen.push([filesCome('paste', [notes]), filesCome('paste', []), filesCome('paste', [shot], search), filesCome('paste', [shot], editor), view.asked()]);
+  seen.push([filesCome('paste', [notes]), filesCome('paste', []), filesCome('paste', [shot], search), filesCome('paste', [shot], line), view.asked()]);
   view.drawnAs({}, ended);
   seen.push([filesCome('paste', [shot]), view.asked()]);
   // dropped, the browser would open it in place of the page

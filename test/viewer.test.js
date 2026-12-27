@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { appendFile, cp, mkdir, readFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readFile, utimes } from 'node:fs/promises';
 import { once } from 'node:events';
 import http from 'node:http';
 import { homedir } from 'node:os';
@@ -10,12 +10,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { markOf } from '../public/model/notes.js';
+import { createListCatchUp } from '../public/view/list-catch-up.js';
+import { createPageState } from '../public/view/page-state.js';
 import { agyStartedId } from '../server/agy-live.js';
 import { agyHome, agyTranscript } from '../test-support/agy-home.js';
 import { freePort } from '../test-support/free-port.js';
 import { programOf } from '../test-support/program.js';
 import { idleComputer, put, startViewerIn } from '../test-support/real-viewer.js';
-import { simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
+import { showing, simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 import { simulatedHerdr } from '../test-support/simulated-herdr.js';
 import { tempDir } from '../test-support/temp-dir.js';
 
@@ -51,7 +53,13 @@ const keptByAgy = (home, pid, ...more) =>
 async function keptByCodex(home, { id, title }, ...records) {
   await put(join(home, `codex/thread-writer-locks/${id}.lock`), '');
   await putLines(home, 'codex/session_index.jsonl', { id, thread_name: title.replace(' | garden', '') });
-  await putLines(home, `codex/sessions/2026/11/09/rollout-2026-11-09T09-00-00-${id}.jsonl`, { type: 'session_meta', payload: { id, cwd: garden, source: 'cli' } }, ...records);
+  await writtenByCodex(home, `09-00-00-${id}`, { type: 'session_meta', payload: { id, cwd: garden, source: 'cli' } }, ...records);
+}
+/** More lines in a file of Codex's. @param {string} home @param {string} name - when its thread began it, and the thread's id @param {...object} records */
+async function writtenByCodex(home, name, ...records) {
+  const day = join(home, 'codex/sessions/2026/11/09');
+  await mkdir(day, { recursive: true });
+  await appendFile(join(day, `rollout-2026-11-09T${name}.jsonl`), records.map((record) => `${JSON.stringify(record)}\n`).join(''));
 }
 /** An entry's id. @param {{ uuid: string }} entry */
 const uuidOf = ({ uuid }) => uuid;
@@ -122,6 +130,27 @@ test('A prompt goes from the page into the pane of its session, whichever agent 
   assert.deepEqual(tabs.map(({ runs }) => runs?.terminal.sent), [['Water it', 'enter'], ['Water it', 'alt+m'], ['Water it', 'enter']]);
 });
 
+// Of a long command Codex shows the beginning, and the next one may look the same. Its thread's file tells the two apart: Codex writes there once
+// a command ran, and nothing while it waits for an answer. A thread goes on in another file once its user edits a prompt
+for (const [how, name] of Object.entries({ 'goes on': `09-00-00-${peas.id}`, 'goes on in another file': `09-05-00-${peas.id}_01a13634-ffff-7c90-ae35-9f11f984db97` })) {
+  test(`An answer to a command that Codex shows a part of is refused once its thread ${how}`, async (t) => {
+    const home = await newHome();
+    const herdr = simulatedHerdr();
+    const command = ['  Would you like to run the following command?', '', "  $ python3 - <<'EOF'", '  import os', '', '  [… 61 lines] ^a view all', '› 1. Yes, proceed (y)', '  2. No (esc)', '', '  Press enter to confirm or esc to cancel'];
+    const tab = herdr.open('w1', { ...peas, starts: () => showing(simulatedCodex(), () => command) });
+    await keptByCodex(home, peas);
+    const { ask, tell } = pageOf(await startViewerIn(t, home, { herdr: { run: herdr.run, isQuick: true }, computer }));
+    const asked = async () => (await ask(`/api/live?session=${peas.id}`)).dialog;
+    const approve = (/** @type {{ id: string }} */ { id }) => tell('/api/dialog', { session: peas.id, dialog: id, pressed: { option: 0 }, words: '' });
+    const [first, again] = [await asked(), await asked()];
+
+    await writtenByCodex(home, name, { type: 'event_msg', payload: { type: 'item_completed', item: { type: 'CommandExecution', status: 'completed' } } });
+    const replies = [await approve(first), await approve(await asked())];
+
+    assert.deepEqual({ isSame: first.id === again.id, replies, sent: tab.runs?.terminal.sent }, { isSame: true, replies: [{ ok: false, error: 'no-dialog' }, { ok: true }], sent: ['enter'] });
+  });
+}
+
 // It is started anew with every update. The answers were lost on the way, and the page tells both again under their ids. The agent
 // would do all of it once more, and what the note said before would come back as a note of its own
 test('What a page tells again after the viewer was started anew is not done a second time', async (t) => {
@@ -149,6 +178,58 @@ test('What a page tells again after the viewer was started anew is not done a se
   assert.deepEqual([sent, tab.runs?.terminal.sent], [{ ok: true, pane: tab.pane }, ['Commit all of it and push', 'enter']]);
   assert.deepEqual(notes.map((/** @type {{ text: string }} */ { text }) => text), ['Buy a long hose']);
 });
+
+/** The list of sessions in a page that stays open while one viewer takes the place of another. @param {import('node:test').TestContext} t */
+function listOfPage(t) {
+  const { fetch } = globalThis;
+  t.after(() => void (globalThis.fetch = fetch));
+  const state = createPageState();
+  const list = createListCatchUp({
+    page: { document: { visibilityState: 'visible', addEventListener: () => undefined, removeEventListener: () => undefined }, setTimeout: () => 0, clearTimeout: () => undefined },
+    everyMs: 60_000,
+    saved: { readList: async () => undefined, saveList: async () => undefined },
+    tell: state.change,
+    caughtUp: () => undefined,
+  });
+  return {
+    /** The titles of the sessions, once it has asked the viewer at this address. @param {string} origin */
+    async asks(origin) {
+      globalThis.fetch = (address, init) => fetch(new URL(String(address), origin), init);
+      await list.look();
+      return state.now().sessions.map(({ title }) => title);
+    },
+  };
+}
+
+// The battery of the computer is dead, or another system on it keeps another time
+for (const { looks, minutesOn } of [
+  { looks: 'at once', minutesOn: 0 },
+  { looks: 'when it is later than before again', minutesOn: 90 },
+]) {
+  test(`A page learns what changed until the viewer was started anew, the clock set back an hour meanwhile, though it looks ${looks}`, async (t) => {
+    const home = await newHome();
+    const start = () => startViewerIn(t, home, { herdr: { run: simulatedHerdr().run, isQuick: true }, computer });
+    /** @param {string} title */
+    const isNamed = async (title) => {
+      const transcript = `claude/projects/garden/${beans.id}.jsonl`;
+      await putLines(home, transcript, { type: 'custom-title', customTitle: title, cwd: garden });
+      await utimes(join(home, transcript), 1, 1);
+    };
+    const noon = Date.parse('2026-11-09T12:00:00Z');
+    t.mock.timers.enable({ apis: ['Date'], now: noon });
+    const page = listOfPage(t);
+    await isNamed('Water the beans');
+    const before = await page.asks(await start());
+
+    await isNamed('Pick the beans');
+    t.mock.timers.setTime(noon - 60 * 60_000);
+    const viewer = await start();
+    await listOfPage(t).asks(viewer);
+    t.mock.timers.setTime(noon + (minutesOn - 60) * 60_000);
+
+    assert.deepEqual([before, await page.asks(viewer)], [['Water the beans'], ['Pick the beans']]);
+  });
+}
 
 // Nothing was said in them yet, so none has a transcript. Claude Code leaves its record behind when it is killed, or ends with
 // the computer

@@ -3,6 +3,7 @@
 // went on with another conversation, or in a new one.
 import { boxOffers } from '../model/box-offers.js';
 import { askerNames } from '../model/composer.js';
+import { sessionAddress } from '../model/page-address.js';
 import { h } from './dom.js';
 
 /** @typedef {import('../model/history.js').Ran} Ran */
@@ -51,7 +52,7 @@ export function createResumeCard({ agent, reopen, resumeIn }) {
         inANewOne.textContent = 'Open in herdr';
         inANewOne.title = `A tab of the workspace it ran in, named as before; ${askerNames[agent]} resumes the session there`;
       } else {
-        where.replaceChildren('Its tab went on with ', h('a', { text: runningNow.title, attrs: { href: `#/${runningNow.id}` } }));
+        where.replaceChildren('Its tab went on with ', h('a', { text: runningNow.title, attrs: { href: sessionAddress(runningNow.id) } }));
         inANewOne.textContent = 'New tab';
         inANewOne.title = `A copy of its tab in the workspace; ${askerNames[agent]} resumes the session there`;
       }

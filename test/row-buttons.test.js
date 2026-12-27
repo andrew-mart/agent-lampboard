@@ -1,7 +1,7 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { keptLit } from '../public/model/lamps.js';
-import { changingSidebar, clickOn, createHerdrSidebar, drawnFrom, escapes, failed, groupedSidebar, nameIn, page, partsOfViews, pressIn, settled, shownIn, web, webNotesUnlit, window } from '../test-support/herdr-views.js';
+import { changingSidebar, clickOn, createHerdrSidebar, drawnFrom, escapes, failed, groupedSidebar, nameIn, page, partsOfViews, pressIn, settled, shownIn, web, webNotesUnlit, webWithIcon, window } from '../test-support/herdr-views.js';
 
 beforeEach(() => window.document.body.replaceChildren());
 
@@ -268,6 +268,49 @@ test("The open row's buttons go as another session is opened, whose Escape is it
     { buttons: element.querySelector('.herdr-row-actions'), open: [...element.querySelectorAll('.herdr-tab.selected')].map((row) => row.getAttribute('href')), leftToPage: page.agentStopped() - before },
     { buttons: null, open: ['#/s3'], leftToPage: 1 },
   );
+});
+
+// While something is asked or typed in them the lists stand still, over the page gone elsewhere as well: what is asked of the row that
+// was open goes first
+for (const [what, steps] of /** @type {const} */ ([
+  ["the question whether to close a session's tab", ['.herdr-tab.selected', '.herdr-row-close']],
+  ["a workspace's name being typed", ['.herdr-workspace.selected', '.herdr-row-rename']],
+  ['the groups to put a workspace in', ['.herdr-workspace.selected', '.herdr-row-group']],
+  ["a workspace's icons", ['.herdr-workspace.selected .workspace-icon']],
+])) {
+  test(`The page gone to another tab closes ${what}, and the lists follow it`, () => {
+    const { element, sidebar } = changingSidebar();
+    const open = (/** @type {string} */ id) => sidebar.show(drawnFrom({ herdr: true, workspaces: [webWithIcon] }, { opened: { kind: 'session', id } }));
+    const isAsking = () => window.document.querySelector('.herdr-row-dressed, .herdr-group-pick, .herdr-icon-palette') !== null;
+    open('s1');
+    for (const step of steps) page.press(element.querySelector(step));
+    const before = isAsking();
+
+    page.overlays.pageShows(['s3', 'w2:t3']);
+    open('s3');
+
+    assert.deepEqual([before, isAsking(), element.querySelector('.herdr-tab.selected')?.getAttribute('href')], [true, false, '#/s3']);
+  });
+}
+
+test('A workspace put in a group late leaves the name typed since in the row of another session', async () => {
+  /** @type {(reply: object) => void} */
+  let answer = () => undefined;
+  const { element, sidebar } = changingSidebar({ replies: { groupWorkspace: () => new Promise((resolve) => (answer = resolve)) } });
+  const open = (/** @type {string} */ id) => sidebar.show(drawnFrom({ herdr: true, groups: ['Work'], workspaces: [web] }, { opened: { kind: 'session', id } }));
+  open('s1');
+  for (const step of ['.herdr-workspace.selected', '.herdr-row-group', '.herdr-group-choice']) page.press(element.querySelector(step));
+  page.overlays.pageShows(['s3', 'w2:t3']);
+  open('s3');
+  for (const step of ['.herdr-tab.selected', '.herdr-row-rename']) page.press(element.querySelector(step));
+  const box = element.querySelector('.herdr-row-name');
+  assert.ok(box instanceof window.HTMLInputElement);
+  box.value = 'half typed';
+
+  answer({ ok: true });
+  await settled();
+
+  assert.deepEqual([box.isConnected, box.value], [true, 'half typed']);
 });
 
 // herdr is looked at every few seconds: with nothing new there the buttons stay

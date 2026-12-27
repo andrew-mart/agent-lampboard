@@ -30,7 +30,7 @@ export function openComposer(session, { onSent = nothing, boxes = boxesOfPage({ 
   const dock = voices ?? createVoiceDock();
   const composer = createComposer(box, {
     agent: 'claude',
-    takesFocus: false,
+    mayTakeCursor: () => false,
     placeOf: nothing,
     phrases: noPhrases,
     voices: dock,

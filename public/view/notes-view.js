@@ -28,9 +28,9 @@ import { allowDragging } from './drag-order.js';
  *   elsewhere; move: a note put before another — none, last; desk: the session's desk's name, for the title, and what
  *   it lists, under it
  * @param {import('./overlays.js').Overlays} overlays
- * @returns {{ element: HTMLElement, show: (notes: readonly Note[]) => void, save: () => void, remakeEditors: () => void }} —
+ * @returns {{ element: HTMLElement, show: (notes: readonly Note[]) => void, save: () => void, remakeEditors: () => void, dispose: () => void }} —
  *   show: the notes as they stand now; save: what was typed in those in full saved now; remakeEditors: those made anew in the
- *   editor chosen now, their text kept
+ *   editor chosen now, their text kept; dispose: they are shown here no more, what was typed in them saved
  */
 export function createNotesView({ add, edit, remove, open, setShown, showHistory, move, editorOf, desk }, overlays) {
   const count = h('span', { className: 'outline-count' });
@@ -152,6 +152,7 @@ export function createNotesView({ add, edit, remove, open, setShown, showHistory
     },
     save: () => inFull.forEach(({ editor }) => editor.save()),
     remakeEditors: () => inFull.forEach(({ editor }) => editor.remake()),
+    dispose: () => inFull.forEach(({ editor }) => editor.dispose()),
   };
 }
 

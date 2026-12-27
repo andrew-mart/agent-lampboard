@@ -5820,6 +5820,12 @@ table.diff tr.gap td {
   display: none;
 }
 
+/* its terminal out of reach; not for the moment that an answer is on its way */
+.dialog-card.shut button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .dialog-line {
   margin: 0;
   font-size: 14px;

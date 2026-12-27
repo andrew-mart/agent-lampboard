@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { viewerBackEvent } from '../public/view/ask-viewer.js';
@@ -372,6 +373,27 @@ test('The page is told that the viewer fails at a change, which stays, and is to
   assert.deepEqual([await making, told.slice(2)], [{ ok: true }, [{ of, state: 'saved' }]]);
 });
 
+// It answers with 200, as the viewer does, and in JSON
+test('What a login answers in the place of the viewer is no answer: the list stays, and what was changed waits', async (t) => {
+  const { viewer, store, shown, reading, change } = storeOpened(t);
+  await reading().answer(['A']);
+  comeBackToTheWindow();
+  await reading().answer({ error: 'login' });
+  void store.change({ add: 'B' });
+  await change().answer({ error: 'login' });
+
+  t.mock.timers.tick(2000);
+  await change().answer(null);
+  const flushed = store.flush();
+  await change().answer('OK');
+  const [hasAll, meanwhile] = [await flushed, store.now()];
+  viewerComesBack();
+  await change().answer(['A', 'B']);
+
+  assert.deepEqual([hasAll, meanwhile, store.now(), viewer.waiting()], [false, ['A', 'B'], ['A', 'B'], []]);
+  assert.deepEqual(shown, [['A'], ['A', 'B'], ['A', 'B']]);
+});
+
 test('Whether the viewer has all that was changed: not while it fails at a change', async (t) => {
   const { store, reading, change } = storeOpened(t);
   await reading().answer([]);
@@ -532,7 +554,8 @@ test('Such a change not answered is told once more, and then its maker is told t
   await first.fail();
   const again = viewer.next('POST /api/words');
   await again.answer(['A', 'B']);
-  await viewer.next('POST /api/words').fail();
+  // by a login in the place of the viewer
+  await viewer.next('POST /api/words').answer({ error: 'login' });
   await viewer.next('POST /api/words').fail();
 
   assert.deepEqual([again.body, again.changeId], [first.body, first.changeId]);
@@ -711,4 +734,92 @@ test('A listener that listens no more is held no more, though others go on with 
 
   assert.equal(await stillHeld(views), 0);
   assert.deepEqual(store.now(), []);
+});
+
+/** How many hear of the window: that it is come back to, and that the viewer is back. */
+const hearing = () => ['focus', viewerBackEvent].map((event) => getEventListeners(window, event).length);
+
+test('A list let go of hears no more of the window once nothing of it waits, whoever changes it by then', async (t) => {
+  const { store, reading, change } = storeOpened(t);
+  await reading().answer(['A']);
+  const shown = hearing();
+  void store.change({ add: 'B' });
+  store.dispose();
+  const waiting = hearing();
+  await change().answer(['A', 'B']);
+  const told = hearing();
+
+  void store.change({ add: 'C' });
+  const again = hearing();
+  await change().answer({ ok: false, error: 'exists' }, 409);
+
+  assert.deepEqual([shown, waiting, told, again, hearing()], [[1, 1], [1, 1], [0, 0], [1, 1], [0, 0]]);
+});
+
+/** Lists of so many sessions opened and let go of, one after another, each told. @param {ReturnType<typeof createViewerByHand>} viewer @param {string} name @param {number} count */
+async function othersLeft(viewer, name, count) {
+  for (let at = 0; at < count; at += 1) {
+    const store = createViewerStore({ ...words, session: `${name}, session ${at}` });
+    await viewer.next('GET /api/words').answer([`of session ${at}`]);
+    store.dispose();
+  }
+}
+
+test('Of the lists let go of the last ones stay, to show at once as their sessions are come back to, and no others', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  /** @type {WeakRef<object>[]} */
+  const lists = [];
+  const visit = async (/** @type {string} */ session) => {
+    const store = createViewerStore({ ...words, session });
+    await viewer.next('GET /api/words').answer(['A']);
+    lists.push(new WeakRef(store.now()));
+    store.dispose();
+  };
+  await visit(`${t.name}, long ago`);
+  await othersLeft(viewer, t.name, 60);
+  await visit(`${t.name}, lately`);
+  await othersLeft(viewer, `${t.name} again`, 60);
+
+  assert.deepEqual([await stillHeld(lists.slice(0, 1)), await stillHeld(lists.slice(1))], [0, 1]);
+  assert.deepEqual(createViewerStore({ ...words, session: `${t.name}, lately` }).now(), ['A']);
+});
+
+// The side panel has a note still, and its session's notes with it, long after the session was left
+test('A list that somebody has still is the same one as its session is come back to, however many were left since', async (t) => {
+  const { viewer, store, reading, change } = storeOpened(t);
+  await reading().answer(['A']);
+  store.dispose();
+  await othersLeft(viewer, t.name, 120);
+  await stillHeld([]);
+
+  const again = openedAgain(t.name);
+  const atOnce = again.store.now();
+  await reading().answer(['A']);
+  void store.change({ add: 'B' });
+  const both = [store.now(), again.store.now()];
+  await change().answer(['A', 'B']);
+
+  assert.deepEqual([atOnce, both, again.store.now()], [['A'], [['A', 'B'], ['A', 'B']], ['A', 'B']]);
+});
+
+test('All who hear of a list for good hear of it after it was held no more, and was read anew', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  /** @type {string[]} */
+  const heard = [];
+  /** @param {readonly string[]} listeners - told of it for good from this visit on */
+  const visit = async (listeners) => {
+    const store = createViewerStore({ ...words, session: t.name });
+    for (const name of listeners) store.hearForGood(() => void heard.push(name));
+    await viewer.next('GET /api/words').answer(['A']);
+    store.dispose();
+  };
+  await visit(['panel', 'dock']);
+  await othersLeft(viewer, t.name, 120);
+  await stillHeld([]);
+
+  await visit([]);
+
+  assert.deepEqual(heard, ['panel', 'dock', 'panel', 'dock']);
 });

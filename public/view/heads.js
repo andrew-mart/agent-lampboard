@@ -2,7 +2,7 @@
 // What stands over a session and over a terminal: which buttons there are, what each does and which fold on a phone, and the
 // rows at the end of the details. The head itself is drawn by session-header.js. A head follows the lists and herdr by itself
 // until it is let go of.
-import { placeOf } from '../model/herdr.js';
+import { agentToKeepLit, placeOf } from '../model/herdr.js';
 import { folderOf, nameOf, terminalName } from '../model/opened.js';
 import { createContinueButton } from './continue-button.js';
 import { h } from './dom.js';
@@ -27,7 +27,7 @@ import { branchOf, changesOf, projectAt } from './viewer-files.js';
  * @property {Pick<import('./file-panel.js').FilePanel, 'showProject' | 'showChanges' | 'showHistory'>} panel — the side panel
  * @property {import('./file-panel.js').ShownList} history — the conversations of herdr's tabs, for the panel
  * @property {(name: import('./drawers.js').Drawer) => void} toggleDrawer
- * @property {(address: string) => void} go — the page goes there
+ * @property {Pick<import('./page-address.js').PageAddress, 'go' | 'willLead'>} address — the page's
  */
 
 /**
@@ -42,7 +42,7 @@ import { branchOf, changesOf, projectAt } from './viewer-files.js';
  * @param {HeadParts} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createHeads({ state, herdr, settings, computer, panel, history, toggleDrawer, go }, overlays) {
+export function createHeads({ state, herdr, settings, computer, panel, history, toggleDrawer, address }, overlays) {
   /** Shown only on a narrow screen (style.css). @param {import('./drawers.js').Drawer} name @param {string} iconName @param {string} label */
   const drawerButton = (name, iconName, label) => {
     const button = onPress(iconButton('drawer-button', iconName, label), () => toggleDrawer(name));
@@ -106,11 +106,11 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
       const told = () => ({ title: nameOf(opened, state.now()), cwd: folder() });
       // a Codex thread's side conversation open beside it, a side conversation's thread — and Archive
       const sides = sideButtons(id, {
-        go: (session) => go(`#/${session}`),
+        address,
         archive: () => herdr.archiveSide(id),
         titleOf: (session) => nameOf({ kind: 'session', id: session }, state.now()),
       });
-      const restart = createRestartRow(id, { carryOut: herdr.carryOut, onExited: (pane) => go(`#/pane/${pane}`) });
+      const restart = createRestartRow(id, { carryOut: herdr.carryOut, willLead: address.willLead });
       const system = systemRow();
       const buttons = buttonsOver(opened, folder, { first: [drawerButton('outline', 'list', 'Outline')], inHerdr: [sides.archive], openers });
       const header = createSessionHeader({
@@ -195,18 +195,6 @@ function group(buttons) {
 function labelled(button) {
   button.append(h('span', { className: 'head-tool-label', text: button.title }));
   return button;
-}
-
-/**
- * The agent of the session or the terminal, whose lamp can be kept lit: a plain shell has none, nor has a tab with its lamps
- * turned off.
- * @param {import('../model/herdr.js').HerdrLayout} lit
- * @param {Opened} opened
- */
-function agentToKeepLit(lit, opened) {
-  const place = placeOf(lit, opened);
-  if (place === undefined || place.tab.lamps === 'off') return undefined;
-  return opened.kind === 'pane' && place.pane.agent === undefined ? undefined : place.pane;
 }
 
 /** How a session shows its tables: as the viewer-wide setting says, fitted to the width, or wide. */

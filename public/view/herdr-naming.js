@@ -4,13 +4,13 @@
 import { parseIcon } from '../model/icon-choice.js';
 import { labelWithIcon, splitTabIcon } from '../model/tab-icon.js';
 import { workspaceHue } from '../model/workspace-color.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { forWorkspace, openIconPalette } from './icon-picker.js';
 
 /**
  * What a name is asked with (askName).
  * @typedef {object} NameAsked
- * @property {HTMLElement} within what the box stands in, open over the page until a click elsewhere (overlays.js)
+ * @property {import('./overlays.js').OpenOverlay} within what the box stands in, open until a click elsewhere
  * @property {() => Promise<{ ok: boolean }> | undefined} send sends the name typed; none when it is as it was
  * @property {string} refused told by the box when the name was not taken
  */
@@ -21,20 +21,18 @@ import { forWorkspace, openIconPalette } from './icon-picker.js';
  * taken.
  * @param {HTMLInputElement} box
  * @param {NameAsked} asked
- * @param {import('./overlays.js').Overlays} overlays
  */
-export function askName(box, { within, send, refused }, overlays) {
-  const close = () => overlays.close(within);
+export function askName(box, { within, send, refused }) {
   box.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' || box.disabled) return;
+    if (!isEnterMeant(event) || box.disabled) return;
     event.preventDefault();
     const sent = send();
-    if (sent === undefined) return close();
+    if (sent === undefined) return within.close();
     box.disabled = true;
-    void overlays.keepOpen(within, sent).then(({ ok }) => {
-      if (ok) return close();
+    void within.keepOpen(sent).then(({ ok }) => {
+      if (ok) return within.close();
       // left meanwhile, there is no one to tell
-      if (!box.isConnected) return;
+      if (!within.isOpen()) return;
       box.classList.add('failed');
       box.title = refused;
       box.disabled = false;
@@ -97,15 +95,16 @@ function emojiOf(icon) {
  * @param {object} how
  * @param {import('../model/herdr-commands.js').CarryOut} how.carryOut
  * @param {readonly string[]} how.recentIcons - those picked last, the latest first
+ * @param {string | undefined} how.of - herdr's tab that the page shows, which they go with
  * @param {() => void} how.onDone - one was picked, and herdr has answered
  * @param {(by: import('./overlays.js').ClosedBy) => void} how.onAway - they are put away, none picked
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function pickWorkspaceIcon(from, workspace, { carryOut, recentIcons, onDone, onAway }, overlays) {
+export function pickWorkspaceIcon(from, workspace, { carryOut, recentIcons, of, onDone, onAway }, overlays) {
   /** @param {string | undefined} icon */
   const mark = async (icon) => {
     await nameWorkspace(carryOut, workspace, splitTabIcon(workspace.label).name, { icon });
     onDone();
   };
-  openIconPalette(forWorkspace(recentIcons), { from, hue: String(workspaceHue(workspace.label)), onChoose: (icon) => void mark(icon), onAway }, overlays);
+  openIconPalette(forWorkspace(recentIcons), { from, hue: String(workspaceHue(workspace.label)), of, onChoose: (icon) => void mark(icon), onAway }, overlays);
 }

@@ -32,7 +32,7 @@ function switcherOver(entries) {
   // each row as the page draws it — the session list's look: here its tab's name in a row of the list's kind
   const switcher = createTabSwitcher({ entries: () => entries, open: (place) => void opened.push(place.id), rowOf: (one) => Object.assign(document.createElement('span'), { className: 'herdr-tab', textContent: one.tab.label }) }, page.overlays);
   window.document.body.replaceChildren(switcher.element);
-  /** @param {string} key @param {{ ctrlKey?: boolean, shiftKey?: boolean }} [held] */
+  /** @param {string} key @param {{ ctrlKey?: boolean, shiftKey?: boolean, repeat?: boolean }} [held] */
   const press = (key, held = {}) => {
     const event = new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...held });
     window.document.body.dispatchEvent(event);
@@ -72,6 +72,17 @@ test('tabSwitcher_Should_MarkTabOpenedBefore_MoveWithTabAndArrows_AndOpenItOnCtr
     { taken, first, down, round, up, opened, after: shown() },
     { taken: true, first: ' rate-limit >tests  node-24', down: ' rate-limit  tests >node-24', round: '>rate-limit  tests  node-24', up: ' rate-limit >tests  node-24', opened: ['s2'], after: 'hidden' },
   );
+});
+
+// The key that has the list opened is the one that goes on down it
+test('Ctrl+Tab held down goes on down the list', () => {
+  const { opened, press, letGo } = switcherOver(tabs);
+
+  press('Tab', { ctrlKey: true });
+  press('Tab', { ctrlKey: true, repeat: true });
+  letGo('Control');
+
+  assert.deepEqual(opened, ['s2']);
 });
 
 // With Ctrl held the wheel would zoom the page: over the switcher it moves the mark instead, a tab a notch, down or up —

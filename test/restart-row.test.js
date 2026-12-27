@@ -47,18 +47,18 @@ globalThis.fetch = async () => Response.json({ compactAt: await kept });
 function rowOfSession(comes = async () => ({ ok: true })) {
   /** @type {unknown[][]} */
   const asked = [];
-  /** @type {string[]} */
-  const exited = [];
+  /** Where the page is led. @type {string[]} */
+  const led = [];
   const { row, show } = createRestartRow(session, {
     carryOut: /** @type {import('../public/model/herdr-commands.js').CarryOut} */ ((...command) => (asked.push(command), comes(command))),
-    onExited: (pane) => void exited.push(pane),
+    willLead: () => (hash) => led.push(hash) > 0,
   });
   const buttons = () => [...row.querySelectorAll('button')].filter((button) => !button.hidden);
   const box = row.querySelector('input');
   assert.ok(box);
   return {
     asked,
-    exited,
+    led,
     box,
     /** @param {HerdrLayout} layout @param {boolean} [isThroughGpt] */
     show: (layout, isThroughGpt = false) => show(layout, { isThroughGpt }),
@@ -202,7 +202,7 @@ test('The page goes on to the pane the agent ran in once it quit, though herdr t
     await row.pressTwice('Exit to the terminal');
   }
 
-  assert.deepEqual([quit.exited, stayed.exited], [['w2:p1'], []]);
+  assert.deepEqual([quit.led, stayed.led], [['#/pane/w2:p1'], []]);
 });
 
 test('A session of agy is restarted with the threshold it compacts at: the one kept, or the one typed; what is none restarts nothing', async () => {

@@ -15,7 +15,7 @@ import { listUpdates, listWrite, restoredList } from '../model/offline.js';
  * @typedef {import('../model/offline.js').ListRow} ListRow
  * @typedef {{
  *   readList: () => Promise<SavedList>,
- *   saveList: (sessions: readonly ListRow[], version: number, delta?: ListDelta) => Promise<void>,
+ *   saveList: (sessions: readonly ListRow[], cursor: import('../model/session-list.js').ListCursor, delta?: ListDelta) => Promise<void>,
  *   readFeed: (sessionId: string) => Promise<SavedFeed | undefined>,
  *   saveFeed: (sessionId: string, feed: SavedFeed) => Promise<void>,
  *   marks: () => Promise<Map<string, SavedMark>>,
@@ -88,12 +88,12 @@ export function openOfflineStore() {
         if (base === undefined) return restoredList(await result(store.get('sessions')), undefined);
         return restoredList(base, listUpdates(updates));
       }, undefined),
-    saveList: (sessions, version, delta) =>
+    saveList: (sessions, cursor, delta) =>
       using(['list'], 'readwrite', async (transaction) => {
-        // Check the previous writer's version and save both records in the same transaction across tabs.
+        // Check what the previous writer saved and save both records in the same transaction across tabs.
         const store = transaction.objectStore('list');
         const previous = listUpdates(await result(store.get('updates')));
-        const write = listWrite({ sessions, version, savedAt: Date.now() }, delta, previous);
+        const write = listWrite({ sessions, ...cursor, savedAt: Date.now() }, delta, previous);
         if (write === undefined) return;
         if (write.full) await result(store.put(write.full, 'base'));
         await result(store.put(write.updates, 'updates'));

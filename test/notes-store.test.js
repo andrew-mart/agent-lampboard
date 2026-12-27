@@ -3,11 +3,16 @@ import assert from 'node:assert/strict';
 import { isRecord } from '../public/model/narrow.js';
 import { changeNotes, markOf, parseNoteChange } from '../public/model/notes.js';
 import { createNotesStore } from '../public/view/notes-store.js';
+import { unsavedEvent } from '../public/view/viewer-store.js';
 import { createViewerByHand, openBarePage } from '../test-support/viewer-by-hand.js';
 
+/** The files of two desks: the one the session is at, and another. */
+const [release, ideas] = ['/home/ann/shop/.desks/Release.json', '/home/ann/.desks/Ideas.json'];
+
 /**
- * A store over a viewer that keeps these notes, and the notes it shows each time, by their texts.
+ * A store over a viewer that keeps these notes on the desk of the session, and the notes it shows each time, by their texts.
  * @param {import('node:test').TestContext} t @param {readonly import('../public/model/notes.js').Note[]} notes
+ * @param {(desk: string | undefined) => void} [onDeskWrite]
  */
 async function storeOver(t, notes, onDeskWrite = () => {}) {
   openBarePage(t);
@@ -16,23 +21,28 @@ async function storeOver(t, notes, onDeskWrite = () => {}) {
   const shown = [];
   // a session of its own: a change a test leaves unanswered waits for the next store of the same one
   const store = createNotesStore(t.name, (notes) => shown.push(notes.map((note) => note.text)), onDeskWrite);
-  await viewer.next('GET /api/notes').answer(notes);
-  let kept = notes;
-  /** What the viewer is told next, made and answered. */
-  const nextChange = async () => {
+  let kept = { desk: release, notes };
+  await viewer.next('GET /api/notes').answer(kept);
+  /** What the viewer is told next, made at the desk it was made at, and answered. */
+  const nextMade = async () => {
     const request = viewer.next('POST /api/notes');
-    const { change } = request.body;
+    const { desk, change } = request.body;
     const read = parseNoteChange(change);
     assert.ok(isRecord(change) && read !== undefined, 'The viewer cannot read it');
-    kept = changeNotes(kept, read);
+    if (desk === kept.desk) isChangedElsewhere(read);
     await request.answer(kept);
-    return change;
+    return { desk, change };
   };
+  const nextChange = async () => (await nextMade()).change;
   /** @param {import('../public/model/notes.js').NoteChange} change */
   const isChangedElsewhere = (change) => {
-    kept = changeNotes(kept, change);
+    kept = { ...kept, notes: changeNotes(kept.notes, change) };
   };
-  return { store, shown, viewer, nextChange, isChangedElsewhere };
+  /** Another session takes one up. @param {string} desk @param {readonly import('../public/model/notes.js').Note[]} notes */
+  const isAtAnotherDesk = (desk, notes) => {
+    kept = { desk, notes };
+  };
+  return { store, shown, viewer, nextMade, nextChange, isChangedElsewhere, isAtAnotherDesk };
 }
 
 /** @param {string} text @param {string} at */
@@ -63,10 +73,12 @@ test('notesStore_Should_AddNoteTheWayAsked_UndoStepAtOnce_AndReadHistory', async
   const undone = await nextChange();
   const reading = store.history();
   await viewer.next('GET /api/notes/history').answer([removed, { id: 's0', action: 'fly' }]);
-  const readInVain = store.history();
+  // the second time by a login in the place of the viewer
+  const readInVain = [store.history(), store.history()];
   await viewer.next('GET /api/notes/history').fail();
+  await viewer.next('GET /api/notes/history').answer({ error: 'login' });
 
-  assert.equal(await readInVain, undefined);
+  assert.deepEqual(await Promise.all(readInVain), [undefined, undefined]);
   assert.deepEqual(
     { added, undone, shown: atOnce, history: (await reading)?.map((step) => step.id) },
     {
@@ -214,19 +226,20 @@ for (const [how, answer, outcome] of /** @type {const} */ ([
   ['not moved, its desk gone', { json: { ok: false, error: 'no-desk' }, status: 404 }, 'refused'],
   // it may have been moved all the same
   ['not known to be moved, no answer coming', undefined, 'no-answer'],
+  ['not known to be moved, a login answering for the viewer', { json: { error: 'login' }, status: 200 }, 'no-answer'],
 ])) {
   test(`A note put on another desk is ${how}: the notes are read again whatever came of it`, async (t) => {
     const { store, shown, viewer } = await storeOver(t, [note('# Plan', '1')]);
 
-    const moving = store.toDesk('1', '/home/ann/.desks/Ideas.json');
+    const moving = store.toDesk('1', ideas);
     await new Promise((done) => setImmediate(done));
     const asked = viewer.next('POST /api/notes/move');
     if (answer === undefined) t.mock.timers.tick(21_000);
     else await asked.answer(answer.json, answer.status);
     const came = await moving;
-    await viewer.next('GET /api/notes').answer([note('# Ideas', '2')]);
+    await viewer.next('GET /api/notes').answer({ desk: release, notes: [note('# Ideas', '2')] });
 
-    assert.deepEqual([asked.body, came], [{ session: t.name, id: '1', to: '/home/ann/.desks/Ideas.json' }, outcome]);
+    assert.deepEqual([asked.body, came], [{ session: t.name, id: '1', desk: release, to: ideas }, outcome]);
     assert.deepEqual(shown.at(-1), ['# Ideas']);
   });
 }
@@ -235,7 +248,7 @@ test('A note is put on another desk only once the viewer has what was written in
   const { store, viewer, nextChange } = await storeOver(t, [note('# Plan', '1')]);
   typedOn(store, '1', '# Plan', '# Plan\n- more');
 
-  const moving = store.toDesk('1', '/home/ann/.desks/Ideas.json');
+  const moving = store.toDesk('1', ideas);
   await new Promise((done) => setImmediate(done));
   const meanwhile = viewer.waiting();
   await nextChange();
@@ -243,3 +256,152 @@ test('A note is put on another desk only once the viewer has what was written in
 
   assert.deepEqual([meanwhile, await moving], [['POST /api/notes'], 'moved']);
 });
+
+// Another session of the folder takes the other desk up, on another device, while the changes wait
+test('What is changed of the notes is told with the desk that shows them, and shows on no other', async (t) => {
+  const { store, shown, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')]);
+  store.add('# Rent', 'inline', '');
+  typedOn(store, '1', '# Plan', '# Plan\n- more');
+  store.rename('1', 'Week');
+  isAtAnotherDesk(ideas, [note('# Theme', '2')]);
+
+  const told = [await nextMade()];
+  const byThen = shown.at(-1);
+  store.setShown('2', 'panel');
+  for (let left = 3; left > 0; left -= 1) told.push(await nextMade());
+
+  assert.deepEqual(told.map(({ desk, change }) => [desk, change.action]), [[release, 'add'], [release, 'edit'], [release, 'name'], [ideas, 'show']]);
+  assert.deepEqual([byThen, shown.at(-1)], [['# Theme'], ['# Theme']]);
+});
+
+// Over a slow line a note may be written before the notes are there, and be told once more after another desk was taken up
+test('A note written before the page was told any desk is told for the one that shows it, as soon as that is known', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const store = createNotesStore(t.name, () => {}, () => {});
+  const reading = viewer.next('GET /api/notes');
+  store.add('# Rent', 'inline', '');
+  const first = viewer.next('POST /api/notes');
+  await reading.answer({ desk: release, notes: [] });
+  await first.fail();
+
+  t.mock.timers.tick(2000);
+
+  assert.deepEqual([first.body.desk, viewer.next('POST /api/notes').body.desk], [undefined, release]);
+});
+
+// The note leaves the list as another desk is told, and its editor, let go of, tells what was typed in it last
+test('The last words typed in a note that has left the list are told for the desk it was on', async (t) => {
+  const { store, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')]);
+  const added = store.add('# Rent', 'inline', '');
+  store.setShown('1', 'panel');
+  isAtAnotherDesk(ideas, []);
+  await nextMade();
+
+  typedOn(store, '1', '# Plan', '# Plan\n- more');
+  typedOn(store, added, '# Rent', '# Rent a room');
+  const told = [await nextMade(), await nextMade(), await nextMade()];
+
+  assert.deepEqual(told.map(({ desk, change }) => [desk, change.action, change.id]), [[release, 'show', '1'], [release, 'edit', '1'], [release, 'edit', added]]);
+});
+
+// The side panel has the note of a visit long over. On another device note and session have gone over to the other desk since
+test('Words written in a note by way of a list let go of are told for the desk that has the note by now', async (t) => {
+  const { store, viewer } = await storeOver(t, [note('# Plan', '1')]);
+  store.dispose();
+  createNotesStore(t.name, () => {}, () => {});
+  await viewer.next('GET /api/notes').answer({ desk: ideas, notes: [note('# Plan', '1')] });
+
+  typedOn(store, '1', '# Plan', '# Plan\n- more');
+
+  assert.equal(viewer.next('POST /api/notes').body.desk, ideas);
+});
+
+test('A note is put on another desk from the one it is on, though its session has left that by the time its words are saved', async (t) => {
+  const { store, viewer, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')]);
+  typedOn(store, '1', '# Plan', '# Plan\n- more');
+  isAtAnotherDesk(ideas, []);
+
+  void store.toDesk('1', '/home/ann/.desks/Old.json');
+  await nextMade();
+
+  assert.equal(viewer.next('POST /api/notes/move').body.desk, release);
+});
+
+// Its steps are those of the desk shown: undone at another one, a note removed would come back there
+test('The history is asked for of the desk that is shown, and a step of it is undone there', async (t) => {
+  const { store, viewer, nextMade } = await storeOver(t, [note('# Plan', '1')]);
+
+  void store.history();
+  const asked = viewer.next('GET /api/notes/history');
+  store.undo({ id: 's1', at: '2026-10-27T10:00:00.000Z', action: 'remove', before: note('# Rent', '2'), after: undefined });
+
+  assert.deepEqual([asked.query, (await nextMade()).desk], [{ session: t.name, desk: release }, release]);
+});
+
+test('Of a note on two desks, what waits to be told for the one is not lost in what is told for the other', async (t) => {
+  const { store, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')]);
+  store.setShown('1', 'panel');
+  store.rename('1', 'Week');
+  store.setShown('1', 'inline');
+  store.rename('1', 'Week plan');
+  isAtAnotherDesk(ideas, [note('# Plan', '1')]);
+  await nextMade();
+
+  store.rename('1', 'Plan of the week');
+  const told = [];
+  for (let left = 4; left > 0; left -= 1) told.push(await nextMade());
+
+  assert.deepEqual(told.map(({ desk, change }) => [desk, change.name]), [[release, 'Week'], [release, undefined], [release, 'Week plan'], [ideas, 'Plan of the week']]);
+});
+
+test('Told that a change is written, the page is told at which desk the session is by then', async (t) => {
+  /** @type {(string | undefined)[]} */
+  const at = [];
+  const { store, nextMade, isAtAnotherDesk } = await storeOver(t, [note('# Plan', '1')], (desk) => at.push(desk));
+  store.rename('1', 'Week');
+  await nextMade();
+  store.setShown('1', 'panel');
+  isAtAnotherDesk(ideas, []);
+  await nextMade();
+
+  assert.deepEqual(at, [release, ideas]);
+});
+
+/** What the page is told of the store meanwhile. @param {import('node:test').TestContext} t */
+function saidOnPage(t) {
+  /** @type {string[]} */
+  const said = [];
+  const listener = (/** @type {Event} */ event) => event instanceof CustomEvent && said.push(event.detail.where);
+  window.addEventListener(unsavedEvent, listener);
+  t.after(() => window.removeEventListener(unsavedEvent, listener));
+  return said;
+}
+const left = 'What you wrote is on the desk “Release”, which this session has left.';
+const apart = 'The note was changed meanwhile: what you wrote is a note of its own.';
+const moved = '/home/ann/shop/next/.desks/Release.json';
+for (const { how, change, by, said } of /** @type {const} */ ([
+  { how: 'a note added at a desk that was left', change: 'add', by: { desk: ideas, notes: [] }, said: [left] },
+  { how: 'words written at a desk that was left', change: 'edit', by: { desk: ideas, notes: [] }, said: [left] },
+  { how: 'a name given at a desk that was left', change: 'name', by: { desk: ideas, notes: [] }, said: [] },
+  { how: 'a note added at a desk that was moved', change: 'add', by: { desk: moved, notes: ['itself', '1'] }, said: [] },
+  { how: 'words written at a desk that was moved', change: 'edit', by: { desk: moved, notes: ['1'] }, said: [] },
+  { how: 'words written in a note changed meanwhile', change: 'edit', by: { desk: release, notes: ['itself', '1'] }, said: [apart] },
+  { how: 'words written at a desk that is gone', change: 'edit', by: { desk: ideas, notes: ['itself'] }, said: [apart] },
+])) {
+  test(`Of ${how} the page is told ${said.length === 0 ? 'nothing' : 'where it is'}`, async (t) => {
+    const { store, viewer } = await storeOver(t, [note('# Plan', '1')]);
+    const where = saidOnPage(t);
+    if (change === 'add') store.add('# Rent', 'inline', '');
+    else if (change === 'edit') typedOn(store, '1', '# Plan', '# Plan\n- more');
+    else store.rename('1', 'Week');
+    const request = viewer.next('POST /api/notes');
+    const told = isRecord(request.body.change) ? request.body.change : {};
+    /** The note that is told: itself is the one that the change brought. @param {string} id */
+    const noteBy = (id) => ({ ...note('# Rent', '1'), id: id === 'itself' ? idOf(change === 'add' ? told.note : told.apart) : id });
+
+    await request.answer({ desk: by.desk, notes: by.notes.map(noteBy) });
+
+    assert.deepEqual(where, said);
+  });
+}

@@ -15,7 +15,7 @@ const design = { path: 'D:\\dev\\shop\\docs\\design.pdf', at: '2026-10-28T09:05:
 /**
  * The pinned files' section in a page, what it asks for recorded; a path pinned by hand comes to these outcomes in turn;
  * the disk holds D:\\dev\\shop\\ with docs in it, and spec.md in docs.
- * @param {readonly import('../public/view/pins-store.js').PinOutcome[]} outcomes
+ * @param {readonly (import('../public/view/pins-store.js').PinOutcome | Promise<import('../public/view/pins-store.js').PinOutcome>)[]} outcomes
  * @param {string} [start] - the path to pin starts at: the session's project folder; none — the session's folder unknown
  */
 function pinsShown(outcomes = [], start = undefined) {
@@ -122,6 +122,30 @@ test('pinsView_Should_PinFileByItsPath_ToProjectOrSession_TellingWhyNot', async 
   );
 });
 
+// Put away while the viewer looks for the file, and asked for again: the first path is pinned once the next is being typed
+test('A path pinned late leaves the next one asked for', async () => {
+  /** @type {(outcome: import('../public/view/pins-store.js').PinOutcome) => void} */
+  let answer = () => undefined;
+  const { view, element, settled } = pinsShown([new Promise((resolve) => (answer = resolve))]);
+  view.show({ folder: [], session: [] });
+  const field = () => {
+    const found = element('input.pins-path');
+    assert.ok(found instanceof window.HTMLInputElement);
+    return found;
+  };
+  page.press(element('.pins-add'));
+  field().value = spec.path;
+  field().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  page.escape();
+  page.press(element('.pins-add'));
+  field().value = design.path;
+
+  answer('pinned');
+  await settled();
+
+  assert.equal(field().value, design.path);
+});
+
 // The path typed to pin is offered on from the disk under the field: a folder picked goes in the field and offers what
 // is in it, a file picked goes in the field whole, to be pinned
 test('pinsView_Should_OfferPathsOnDisk_ToPin_FolderByFolder', async () => {
@@ -218,6 +242,23 @@ test('A press elsewhere keeps the name typed for a pin', () => {
   assert.deepEqual({ asked, naming: view.element.querySelector('input.pin-name-field') }, { asked: [['rename', spec.path, 'Spec v2']], naming: null });
 });
 
+// Pressed, the two would take the focus from the field, and what loses the focus is kept
+test('The name typed for a pin is left by ✕ and kept by ✓', () => {
+  const { view, asked, element } = pinsShown();
+  view.show({ folder: [spec], session: [] });
+  /** @param {string} name @param {string} button @returns {Element | null} — the field, if it is there still */
+  const typedThenPressed = (name, button) => {
+    element('.pin-rename').click();
+    Object.assign(element('input.pin-name-field'), { value: name });
+    page.press(element(button));
+    return view.element.querySelector('input.pin-name-field');
+  };
+
+  const fields = [typedThenPressed('Leave it', '.note-leave-edit'), typedThenPressed('Spec v2', '.note-keep-edit')];
+
+  assert.deepEqual({ asked, fields }, { asked: [['rename', spec.path, 'Spec v2']], fields: [null, null] });
+});
+
 // The list is drawn anew as the name's field closes, and the pencil pressed for it is gone
 test('The focus goes back to the pencil of the pin whose name was asked for, by Escape and by Enter', () => {
   const { view, element } = pinsShown();
@@ -236,7 +277,7 @@ test('The focus goes back to the pencil of the pin whose name was asked for, by 
 
 // The path asked for is put away by Escape wherever the focus is — on the + that opened it, in Safari on nothing — and the
 // agent at work goes on; a press elsewhere leaves it, what is typed in it kept
-test('Escape closes the path to pin and nothing else, a press elsewhere leaves it', () => {
+test('Escape closes the path to pin and nothing else, its cross as well, a press elsewhere leaves it', () => {
   const { view, asked, element } = pinsShown();
   view.show({ folder: [], session: [] });
   const field = () => view.element.querySelector('input.pins-path');
@@ -251,10 +292,14 @@ test('Escape closes the path to pin and nothing else, a press elsewhere leaves i
   const onPage = field();
   page.press(element('.pins-add'));
   page.escape();
+  const inIt = field();
+  const focus = window.document.activeElement === element('.pins-add');
+  page.press(element('.pins-add'));
+  page.press(element('.pins-leave'));
 
   assert.deepEqual(
-    { kept, told, onPage, inIt: field(), focus: window.document.activeElement === element('.pins-add'), leftToPage: page.agentStopped() - before, asked },
-    { kept: true, told: 'true', onPage: null, inIt: null, focus: true, leftToPage: 0, asked: [] },
+    { kept, told, onPage, inIt, focus, byCross: field(), leftToPage: page.agentStopped() - before, asked },
+    { kept: true, told: 'true', onPage: null, inIt: null, focus: true, byCross: null, leftToPage: 0, asked: [] },
   );
 });
 

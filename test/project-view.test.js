@@ -401,14 +401,20 @@ test('projectView_Should_UploadFileUnderNewName_AskingAgain_While_ThatNameIsTher
   await project.settle();
   const askedAgain = project.view.element.querySelector('.project-transfer-question')?.textContent;
   rename('README-new.md');
-  project.view.element.querySelector('input.project-transfer-name')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
+  const field = project.view.element.querySelector('input.project-transfer-name');
+  // one that ends a word being composed uploads nothing yet
+  field?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true }));
+  await project.settle();
+  const composed = project.uploads.length;
+  field?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter' }));
   await project.settle();
 
   assert.deepEqual(
-    { offered, askedAgain, uploads: project.uploads, tree: project.tree(), told: project.view.element.querySelector('.project-transfer')?.textContent },
+    { offered, askedAgain, composed, uploads: project.uploads, tree: project.tree(), told: project.view.element.querySelector('.project-transfer')?.textContent },
     {
       offered: 'README.md',
       askedAgain: 'Replace README.md in shop, named:',
+      composed: 2,
       uploads: [
         ['D:/dev/shop', 'README.md', 'keep'],
         ['D:/dev/shop', 'readme.MD', 'keep'],

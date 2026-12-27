@@ -1,7 +1,7 @@
 // @ts-check
 // The buttons of the open row in the sidebar, a workspace's or a session's: what they do to it is done in herdr.
 import { askToClose } from './ask-to-close.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { keepTitle } from './herdr-lamps.js';
 import { askName } from './herdr-naming.js';
 import { iconButton } from './icon-button.js';
@@ -41,13 +41,14 @@ import { iconButton } from './icon-button.js';
  * @property {() => void} hold
  * @property {() => void} drawAnew — whatever herdr has now, held no more
  * @property {() => readonly string[]} groups — those there are, to put a workspace in
+ * @property {() => string | undefined} openTab — herdr's tab that the page shows, by its id: what is open in the lists goes with it
  */
 
 /**
  * @param {RowLists} lists
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
+export function createRowButtons({ isHeld, hold, drawAnew, groups, openTab }, overlays) {
   /** What stands in the place of the open row while its buttons are shown. */
   /** @type {HTMLElement | undefined} */
   let openRow;
@@ -64,8 +65,7 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
     const { beside, send } = subject.naming(box);
     text.replaceWith(...beside, box);
     dressed.querySelector('.herdr-row-actions')?.remove();
-    overlays.open(dressed, { closesOn: 'click' });
-    askName(box, { within: dressed, send, refused: 'herdr did not rename it.' }, overlays);
+    askName(box, { within: overlays.open(dressed, { closesOn: 'click' }), send, refused: 'herdr did not rename it.' });
   };
 
   /**
@@ -80,16 +80,15 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
     const no = iconButton('herdr-row-confirm-cancel', 'cross', 'Keep it');
     const failed = h('span', { className: 'herdr-row-failed', attrs: { hidden: '' } });
     askToClose({
-      within: dressed,
+      within: overlays.open(dressed, { closesOn: 'escape' }),
       yes,
       no,
       close: subject.close,
-      onClosed: () => overlays.close(dressed),
       onRefused: () => {
         failed.hidden = false;
         failed.textContent = 'herdr did not close it.';
       },
-    }, overlays);
+    });
     dressed.querySelector('.herdr-row-actions')?.replaceChildren(yes, no, failed);
     yes.focus();
   };
@@ -118,12 +117,12 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
     };
     const box = h('input', { className: 'herdr-group-new', attrs: { type: 'text', maxlength: '60', placeholder: 'New group', 'aria-label': 'Name of a new group' } });
     box.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && box.value.trim() !== '') choose(box.value);
+      if (isEnterMeant(event) && box.value.trim() !== '') choose(box.value);
     });
     const pick = h('div', { className: 'herdr-group-pick' }, [...groups().map((name) => choice(name, name)), ...(now === undefined ? [] : [choice('No group', undefined)]), box, failed]);
     dressed.after(pick);
     const list = dressed.parentElement;
-    overlays.open(pick, { onClose: drawAnew, openerAnew: () => list?.querySelector('.selected') });
+    overlays.open(pick, { of: openTab(), onClose: drawAnew, openerAnew: () => list?.querySelector('.selected') });
     box.focus();
   };
 
@@ -209,6 +208,7 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
         openRow = dressed;
         overlays.open(dressed, {
           insteadOf: row,
+          of: openTab(),
           closesOn: 'escape',
           onClose: () => {
             openRow = undefined;

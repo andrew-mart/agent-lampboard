@@ -33,6 +33,8 @@ function trailOf(kept) {
   /** @type {{ place: ReadingPlace | undefined, isEdited: boolean }} */
   const reader = { place: undefined, isEdited: false };
   const drawn = { times: 0 };
+  /** The lists and notes let go of, by their names. @type {string[]} */
+  const gone = [];
   /** @type {Trail} */
   const trail = createPanelTrail({
     kept: {
@@ -44,6 +46,7 @@ function trailOf(kept) {
     },
     reader: () => reader,
     changed: () => void drawn.times++,
+    gone: (one) => void gone.push(one.name()),
   });
   /** The trail, what is shown last, as "Files › a.md › b.md". */
   const path = () => {
@@ -55,7 +58,7 @@ function trailOf(kept) {
   const readTo = (scrollTop) => {
     reader.place = { view: 'document', scrollTop };
   };
-  return { trail, path, documents, store, reader, readTo, drawn };
+  return { trail, path, documents, store, reader, readTo, drawn, gone };
 }
 
 /** Where a walk leads: its steps taken one after another. @param {...(trail: Trail) => void} steps */
@@ -71,6 +74,10 @@ const follow = (step) => (/** @type {Trail} */ trail) => trail.follow(step);
 /** @param {Step} step */
 const pick = (step) => (/** @type {Trail} */ trail) => trail.pick(step);
 const back = (/** @type {Trail} */ trail) => trail.back();
+const putAway = (/** @type {Trail} */ trail) => trail.putAway();
+const closeForGood = (/** @type {Trail} */ trail) => trail.closeForGood();
+/** As many files as documents are kept: gone through, they leave no room for one before them. */
+const eight = ['1', '2', '3', '4', '5', '6', '7', '8'].map((path) => file(path));
 
 test('Back leads through what was gone through a step at a time, to what was opened from outside and no further', () => {
   const links = [open(file('a.md')), follow(file('b.md')), follow(file('c.md'))];
@@ -266,12 +273,72 @@ test('The files and notes shown are the documents, the latest first, each once a
 test('A document gone back to is the latest again, though it had gone past the eight kept', () => {
   const { trail, documents } = trailOf();
   trail.open(note('n1'));
-  for (const path of ['1', '2', '3', '4', '5', '6', '7', '8']) trail.follow(file(path));
-  const gone = documents().includes('note:n1');
+  for (const one of eight) trail.follow(one);
+  const isKept = documents().includes('note:n1');
 
-  for (let step = 0; step < 8; step++) trail.back();
+  for (const _one of eight) trail.back();
 
-  assert.deepEqual({ gone, latest: documents()[0], shown: trail.now().doc }, { gone: false, latest: 'note:n1', shown: 'note:n1' });
+  assert.deepEqual({ isKept, latest: documents()[0], shown: trail.now().doc }, { isKept: false, latest: 'note:n1', shown: 'note:n1' });
+});
+
+// A note let go of saves what was typed in it last, and that may show another one to be gone
+test('Another document forgotten as a note is let go of, each of the two is let go of once', () => {
+  /** @type {string[]} */
+  const gone = [];
+  /** @type {Trail} */
+  const trail = createPanelTrail({
+    kept: { read: () => undefined, write: () => undefined },
+    reader: () => ({ place: undefined, isEdited: false }),
+    changed: () => undefined,
+    gone(one) {
+      gone.push(one.name());
+      trail.forget('note:n1');
+    },
+  });
+  trail.open(note('n1'));
+  trail.open(note('n2'));
+
+  trail.closeForGood();
+
+  assert.deepEqual(gone, ['Note n2', 'Note n1']);
+});
+
+// Whoever opened a note keeps it as it is now for as long as its reader may come to it
+test('The lists and notes that the trail leads to are told, each once: on the screen, put away, or a step back', () => {
+  const { trail } = trailOf();
+  const told = () => trail.lists().map((one) => one.name());
+  trail.open(note('n1'));
+  trail.open(note('n2'));
+  const [shown, before] = [told(), trail.lists()[0]];
+
+  for (const one of eight) trail.follow(one);
+
+  assert.deepEqual([shown, told()], [['Note n2', 'Note n1'], ['Note n2']]);
+  assert.equal(trail.lists()[0], before);
+});
+
+test('A note is let go of once nothing leads to it any more, and not before', () => {
+  /** What is let go of on a way that begins at a note. @param {...(trail: Trail) => void} steps */
+  const after = (...steps) => {
+    const { trail, gone } = trailOf();
+    for (const step of [open(note('n1', 'The note')), ...steps]) step(trail);
+    return gone;
+  };
+  const forget = (/** @type {Trail} */ trail) => trail.forget('note:n1');
+  const linked = eight.map(follow);
+
+  assert.deepEqual(
+    {
+      putAway: after(putAway, open(file('a.md'))),
+      closed: after(closeForGood),
+      forgotten: after(putAway, forget, forget),
+      openedAnew: after(putAway, open(note('n1', 'The note as it is now'))),
+      passedByEight: after(...eight.map(open)),
+      backLeadsToIt: after(...linked),
+      backLeadsElsewhere: after(...linked, open(file('a.md'))),
+    },
+    { putAway: [], closed: ['The note'], forgotten: ['The note'], openedAnew: ['The note'], passedByEight: ['The note'], backLeadsToIt: [], backLeadsElsewhere: ['The note'] },
+  );
 });
 
 test('Put away, the panel shows nothing and keeps the documents; closed for good, it lets go of the one it showed alone', () => {
@@ -281,8 +348,6 @@ test('Put away, the panel shows nothing and keeps the documents; closed for good
     for (const step of [open(file('a.md')), open(files), pick(file('b.md')), ...steps]) step(trail);
     return [path(), trail.now().doc, documents()];
   };
-  const putAway = (/** @type {Trail} */ trail) => trail.putAway();
-  const closeForGood = (/** @type {Trail} */ trail) => trail.closeForGood();
 
   assert.deepEqual(
     { shown: after(), putAway: after(putAway), closed: after(closeForGood), listClosed: after(back, closeForGood) },

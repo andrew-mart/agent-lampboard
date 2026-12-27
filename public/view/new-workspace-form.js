@@ -2,7 +2,7 @@
 // The form of a new workspace: the folder it opens in, its name, which follows the folder until another is typed, and what
 // it starts with.
 import { systemFolder, workspaceNameOf } from '../model/folders.js';
-import { h } from './dom.js';
+import { h, isEnterMeant } from './dom.js';
 import { folderExample, offerFolders } from './folder-offers.js';
 import { iconButton } from './icon-button.js';
 import { startButtons } from './start-buttons.js';
@@ -20,16 +20,15 @@ const refusals = {
 
 /**
  * @param {object} parts
- * @param {HTMLElement} parts.within - what the form is to stand in, open over the page (overlays.js): closed once the
- *   workspace is opened, or by Cancel
+ * @param {import('./overlays.js').OpenOverlay} parts.within - what the form is to stand in: closed once the workspace is
+ *   opened, or by Cancel
  * @param {Parameters<typeof startButtons>[0]} parts.installed
  * @param {import('../model/herdr-commands.js').CarryOut} parts.carryOut
  * @param {import('./folder-offers.js').Folders} parts.folders
- * @param {(target: string) => void} parts.open - goes to a page address: the workspace's first pane
- * @param {import('./overlays.js').Overlays} overlays
+ * @param {import('./page-address.js').PageAddress['willLead']} parts.willLead - to the workspace's first pane
  * @returns {{ element: HTMLElement, focus: () => void }}
  */
-export function createNewWorkspaceForm({ within, installed, carryOut, folders, open }, overlays) {
+export function createNewWorkspaceForm({ within, installed, carryOut, folders, willLead }) {
   const name = h('input', { className: 'herdr-new-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Name', 'aria-label': 'Name of the new workspace' } });
   const folder = h('input', { className: 'herdr-new-folder', attrs: { type: 'text', placeholder: folderExample(folders.separator()), spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Folder of the new workspace' } });
   // no name given — or only the one the folder gave — follows the folder chosen
@@ -59,13 +58,16 @@ export function createNewWorkspaceForm({ within, installed, carryOut, folders, o
     error.textContent = '';
     create.hidden = true;
     const written = systemFolder(folder.value, folders.separator());
+    const lead = willLead(element);
     const outcome = await carryOut('createWorkspace', { label: name.value, folder: written, start, create: createsFolder });
     isSending = false;
     element.classList.remove('sending');
+    if (outcome.ok) folders.remember(written);
+    // left meanwhile, there is no one to tell, nor to lead there
+    if (!within.isOpen()) return;
     if (outcome.ok) {
-      folders.remember(written);
-      overlays.close(within);
-      open(outcome.target);
+      lead(outcome.target);
+      within.close();
       return;
     }
     error.textContent = refusals[outcome.error];
@@ -78,12 +80,12 @@ export function createNewWorkspaceForm({ within, installed, carryOut, folders, o
   create.addEventListener('click', () => void submit(refusedStart, { createsFolder: true }));
   const starts = startButtons(installed, 'herdr-new', (start) => void submit(start, { createsFolder: false }));
   const cancel = iconButton('herdr-new-cancel', 'cross', 'Cancel (Esc)');
-  cancel.addEventListener('click', () => overlays.close(within));
+  cancel.addEventListener('click', within.close);
   // the folder first: the name follows it
   const element = h('div', { className: 'herdr-new-workspace' }, [folder, choices, name, h('div', { className: 'herdr-new-actions' }, [...starts, cancel]), error, create]);
   // Enter starts Claude Code there
   element.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && event.target instanceof window.HTMLInputElement) void submit('claude', { createsFolder: false });
+    if (isEnterMeant(event) && event.target instanceof window.HTMLInputElement) void submit('claude', { createsFolder: false });
   });
   return { element, focus: () => folder.focus() };
 }

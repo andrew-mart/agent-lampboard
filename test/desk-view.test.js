@@ -9,7 +9,7 @@ const { pageAround } = await import('../test-support/around-view.js');
 const page = pageAround(window);
 const { deskRefusalOf, parseDeskState } = await import('../public/model/desks.js');
 
-/** @typedef {import('../public/model/desks.js').DeskState} DeskState */
+/** @typedef {import('../public/model/desks.js').DeskState | import('../public/model/desks.js').DeskRefusal} DeskReply */
 
 const orders = { path: 'D:\\dev\\acme\\billing-fix\\.desks\\orders.json', name: 'orders', folder: 'D:\\dev\\acme\\billing-fix' };
 const next = { path: 'D:\\dev\\acme\\.desks\\Next task.json', name: 'Next task', folder: 'D:\\dev\\acme' };
@@ -17,8 +17,7 @@ const next = { path: 'D:\\dev\\acme\\.desks\\Next task.json', name: 'Next task',
 /**
  * The desk's control over the notes, its changes answered in turn by these replies, what it asked recorded; the folders
  * on the disk are D:\\dev\\acme\\ with billing-fix in it.
- * @param {readonly (DeskState | import('../public/model/desks.js').DeskRefusal)[]} replies — the desk after a change, or why
- *   it was not made
+ * @param {readonly (DeskReply | Promise<DeskReply>)[]} replies — the desk after a change, or why it was not made
  */
 function deskShown(replies) {
   /** @type {unknown[]} */
@@ -27,7 +26,7 @@ function deskShown(replies) {
   const view = createDeskView({
     change: async (what) => {
       asked.push(what);
-      const reply = left.shift() ?? 'failed';
+      const reply = (await left.shift()) ?? 'failed';
       if (typeof reply === 'string') return reply;
       view.show(reply);
       return undefined;
@@ -112,7 +111,8 @@ test('deskView_Should_MakeDeskByName_AndMoveDeskToFolderTyped_TellingWhyNot', as
     {
       asked: [
         { action: 'create', name: 'Next task' },
-        { action: 'move', folder: 'D:\\dev\\acme\\billing-fix\\' },
+        // the desk it shows, whichever its session is at by the time the viewer hears of it
+        { action: 'move', path: next.path, folder: 'D:\\dev\\acme\\billing-fix\\' },
       ],
       offered: ['billing-fix'],
       picked: 'D:\\dev\\acme\\billing-fix\\',
@@ -149,6 +149,28 @@ test('Escape closes the desks and nothing else, a press outside leaves them', ()
     { pressedOutside: { open: true, told: 'true', agentStopped: 0 }, onThePage: closed, inAField: closed, typed: 'Next' },
   );
 });
+
+// Put away while the viewer is at it, and pressed again: what was asked for comes once another desk is being named there
+for (const [how, reply] of /** @type {const} */ ([['made', { current: next, offered: [next, orders] }], ['refused', 'exists']])) {
+  test(`A desk ${how} late leaves the desks opened since as they are`, async () => {
+    /** @type {(reply: DeskReply) => void} */
+    let answer = () => undefined;
+    const { view, settled, element, type } = deskShown([new Promise((resolve) => (answer = resolve))]);
+    view.show({ current: orders, offered: [orders] });
+    const name = element('.desk-new-name');
+    assert.ok(name instanceof window.HTMLInputElement);
+    page.press(view.label);
+    type('.desk-new-name', 'Next task');
+    page.escape();
+    page.press(view.label);
+    name.value = 'After that';
+
+    answer(reply);
+    await settled();
+
+    assert.deepEqual([view.panel.hidden, name.value, element('.desk-told').textContent], [false, 'After that', '']);
+  });
+}
 
 // The viewer's replies read: a desk of another shape left out; a refusal it does not know is its not answering
 test('parseDesk_Should_ReadViewersReplies_LeavingOutWhatItCannotRead', () => {

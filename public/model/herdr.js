@@ -4,6 +4,7 @@
 import { parseIcon } from './icon-choice.js';
 import { groupLamp, paneLamp } from './lamps.js';
 import { isRecord, text } from './narrow.js';
+import { paneAddress, sessionAddress } from './page-address.js';
 import { splitTabIcon } from './tab-icon.js';
 
 /**
@@ -51,17 +52,19 @@ export function workspaceName(workspace) {
   return splitTabIcon(workspace.label).name;
 }
 
+/** The page address a pane opens: the feed of the session in it, or else its terminal — a shell, nvim. @param {HerdrPane} pane */
+export function paneTarget({ id, session }) {
+  return session === undefined ? paneAddress(id) : sessionAddress(session);
+}
+
 /**
- * The page address a tab opens: the feed of its Claude Code session, or else the terminal of its pane — a shell, nvim,
- * another agent. A tab split into panes opens the one with a session, else its first pane.
+ * The page address a tab opens: that of the pane with a session, where it is split, else of its first one.
  * @param {HerdrTab} tab
  * @returns {string | undefined} — none for a tab without panes
  */
 export function tabTarget(tab) {
-  const session = tab.panes.find((pane) => pane.session !== undefined)?.session;
-  if (session !== undefined) return `#/${session}`;
-  const [first] = tab.panes;
-  return first === undefined ? undefined : `#/pane/${first.id}`;
+  const opened = tab.panes.find((pane) => pane.session !== undefined) ?? tab.panes[0];
+  return opened && paneTarget(opened);
 }
 
 /**
@@ -99,16 +102,30 @@ export function placeOf(layout, opened) {
 }
 
 /**
+ * The agent of what the page shows whose lamp can be kept lit to come back to: a plain shell has none, nor has a tab with its
+ * lamps turned off.
+ * @param {HerdrLayout} layout
+ * @param {Opened} opened
+ * @returns {HerdrPane | undefined}
+ */
+export function agentToKeepLit(layout, opened) {
+  const place = placeOf(layout, opened);
+  if (place === undefined || place.tab.lamps === 'off') return undefined;
+  return opened.kind === 'pane' && place.pane.agent === undefined ? undefined : place.pane;
+}
+
+/**
  * Before its first message a session only has the working folder of its terminal.
  * @param {HerdrLayout} layout
- * @param {string} id
- * @returns {string | undefined}
+ * @param {Opened} opened — a session, or a terminal itself
+ * @returns {string | undefined} — none for what is in no pane
  */
-export function runningSessionFolder(layout, id) {
-  const tab = placeOf(layout, { kind: 'session', id })?.tab;
-  if (tab === undefined) return undefined;
-  if (tab.panes[0]?.session === id) return tab.folder;
-  return tab.panes.find((pane) => pane.session === id)?.folder;
+export function terminalFolder(layout, opened) {
+  const place = placeOf(layout, opened);
+  if (place === undefined) return undefined;
+  const { tab, pane } = place;
+  // the first pane's is told as its tab's
+  return pane === tab.panes[0] ? tab.folder : pane.folder;
 }
 
 /**
@@ -136,23 +153,6 @@ export function searchLayout(workspaces, search) {
  */
 function sessionIdStarts(pane, wanted) {
   return pane.session !== undefined && pane.session.toLowerCase().startsWith(wanted);
-}
-
-/**
- * What the address opens: #/<session id> — the session's feed, #/pane/<herdr pane id> — the pane's terminal.
- * @param {string} hash — location.hash
- * @returns {Opened | undefined} — none: the session list
- */
-export function openedAt(hash) {
-  const session = /^#\/([0-9a-f-]{36})$/i.exec(hash)?.[1];
-  if (session !== undefined) return { kind: 'session', id: session };
-  const pane = /^#\/pane\/([\w:-]+)$/.exec(hash)?.[1];
-  return pane === undefined ? undefined : { kind: 'pane', id: pane };
-}
-
-/** The address that opens it, as openedAt reads it. @param {Opened} opened */
-export function addressOf({ kind, id }) {
-  return kind === 'session' ? `#/${id}` : `#/pane/${id}`;
 }
 
 /**
@@ -303,7 +303,7 @@ export function sessionsByActivity(workspaces, search, seen, order) {
  */
 export function addressAfterMove(opened, panes) {
   const moved = opened?.kind === 'pane' ? panes.find(({ from }) => from === opened.id) : undefined;
-  return moved === undefined ? undefined : `#/pane/${moved.to}`;
+  return moved && paneAddress(moved.to);
 }
 
 /**

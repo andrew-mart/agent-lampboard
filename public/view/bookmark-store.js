@@ -43,7 +43,7 @@ export async function moveLocalBookmarksToServer() {
     if (sessionId === undefined) continue;
     const changes = parseBookmarks(readJson(key)).map((bookmark) => ({ action: 'add', bookmark }));
     const answers = await Promise.all(changes.map((change) => tellViewer('/api/bookmarks', { session: sessionId, change })));
-    if (answers.every((answer) => refusalIn(answer) === undefined)) removeKey(key);
+    if (answers.every((answer) => refusalIn(answer, Array.isArray) === undefined)) removeKey(key);
   }
 }
 

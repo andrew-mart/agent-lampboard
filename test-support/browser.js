@@ -1,5 +1,6 @@
 // The browser a page under test is opened in: what a browser has and jsdom lacks, as much of it as the page asks for, and
 // what it keeps from one page to the next — its storage, its databases, its caches.
+import { giveDialogs } from './browser-dialogs.js';
 import { layOutFeeds } from './feed-layout.js';
 import { giveVoice } from './voice-line.js';
 
@@ -15,14 +16,14 @@ class NoObserver {
 }
 
 /**
- * @typedef {'computer' | 'phone' | 'home-screen app'} Device — home-screen app: the page added to an iPhone's home screen,
- *   opened from there
+ * @typedef {'computer' | 'Mac' | 'phone' | 'home-screen app'} Device — Mac: a computer whose Alt writes letters; home-screen
+ *   app: the page added to an iPhone's home screen, opened from there
  */
 
 /** What a phone's screen is to a page: narrow, and touched with a finger. */
 const phoneScreen = ['(max-width: 820px)', '(pointer: coarse)', '(any-pointer: coarse)'];
 /** The page's media queries that hold on each device. @type {Readonly<Record<Device, readonly string[]>>} */
-const holding = { computer: [], phone: phoneScreen, 'home-screen app': [...phoneScreen, '(display-mode: standalone)'] };
+const holding = { computer: [], Mac: [], phone: phoneScreen, 'home-screen app': [...phoneScreen, '(display-mode: standalone)'] };
 
 /**
  * @typedef {{
@@ -108,35 +109,12 @@ export function createBrowser(device, kept = {}) {
       const measured = { now: () => now() - openedAt, getEntriesByType: (/** @type {string} */ type) => (type === 'resource' ? loaded : []) };
       Object.defineProperty(window, 'performance', { value: { ...measured, setResourceTimingBufferSize: nothing, clearResourceTimings: nothing } });
       if (device === 'home-screen app') Object.defineProperty(window.navigator, 'standalone', { value: true });
+      if (device === 'Mac') Object.defineProperty(window.navigator, 'platform', { value: 'MacIntel' });
       layOutFeeds(window);
       giveVoice(window);
       Object.assign(window.Element.prototype, { scrollIntoView: nothing, setPointerCapture: nothing });
       Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new window.DOMRect() });
-      // a dialog takes the cursor as it opens and gives it back as it closes; the page behind it is not held back
-      /** What had the cursor before each dialog open. @type {WeakMap<HTMLDialogElement, Element | null>} */
-      const before = new WeakMap();
-      Object.assign(window.HTMLDialogElement.prototype, {
-        /** @this {HTMLDialogElement} */
-        showModal() {
-          before.set(this, window.document.activeElement);
-          this.open = true;
-          const first = this.querySelector('[autofocus]') ?? this.querySelector('button, input, select, textarea');
-          if (first instanceof window.HTMLElement) first.focus();
-        },
-        /** @this {HTMLDialogElement} */
-        close() {
-          if (!this.open) return;
-          this.open = false;
-          const cursor = before.get(this);
-          before.delete(this);
-          if (cursor instanceof window.HTMLElement) cursor.focus();
-          window.setTimeout(() => this.dispatchEvent(new window.Event('close')));
-        },
-        /** One open in the page's text is no modal one. @this {HTMLDialogElement} @param {string} selector */
-        matches(selector) {
-          return selector === ':modal' ? before.has(this) : window.Element.prototype.matches.call(this, selector);
-        },
-      });
+      giveDialogs(window);
       // a canvas that draws nothing: a terminal measures its letters some other way
       window.HTMLCanvasElement.prototype.getContext = () => null;
       for (const [id, typed] of Object.entries(kept.fields ?? {})) {
@@ -149,6 +127,29 @@ export function createBrowser(device, kept = {}) {
       for (const name of /** @type {const} */ (['localStorage', 'sessionStorage'])) stored.set(name, { ...window[name] });
     },
   };
+}
+
+/**
+ * How many listen to a document for an event: what is let go of does no more.
+ * @param {Document} document
+ * @param {string} event
+ * @returns {() => number}
+ */
+export function listenersOf(document, event) {
+  /** @type {Set<unknown>} */
+  const listening = new Set();
+  const { addEventListener, removeEventListener } = document;
+  Object.assign(document, {
+    addEventListener(/** @type {string} */ type, /** @type {EventListener} */ listener, /** @type {AddEventListenerOptions} */ how) {
+      if (type === event) listening.add(listener);
+      addEventListener.call(document, type, listener, how);
+    },
+    removeEventListener(/** @type {string} */ type, /** @type {EventListener} */ listener, /** @type {EventListenerOptions} */ how) {
+      if (type === event) listening.delete(listener);
+      removeEventListener.call(document, type, listener, how);
+    },
+  });
+  return () => listening.size;
 }
 
 /** Audio's parts go one into another. @param {unknown} next */

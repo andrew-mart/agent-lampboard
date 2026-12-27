@@ -7,6 +7,7 @@
 // (session-row.js), its workspace's colour on its edge; the heads as the list's.
 import { formatAgo } from '../model/format.js';
 import { closedTabs, conversationBefore, foundTabs, tabConversations } from '../model/history.js';
+import { sessionAddress } from '../model/page-address.js';
 import { splitTabIcon } from '../model/tab-icon.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
@@ -17,7 +18,8 @@ import { tintByWorkspace } from './workspace-tint.js';
  * @typedef {import('../model/history.js').History} History
  * @typedef {import('../model/history.js').Conversation} Conversation
  * @typedef {{ open: (id: string) => void, reopen: (id: string) => Promise<import('../model/herdr-commands.js').NewTab>, now: () => number }} HistorySource
- *   — open: a conversation shown on the page; reopen: a closed tab opened again in herdr, this conversation resumed in it
+ *   — open: a conversation shown on the page; reopen: a closed tab opened again in herdr, this conversation resumed in it and
+ *   shown on the page
  * @typedef {{ id: string, title: string, workspace: string, where: string, icon: string | undefined, ago: string, running: boolean, shown: boolean }} Row
  *   — a conversation as the panel lists it: where — its workspace, named without its icon, and its tab; running in its
  *   tab now, shown on the page
@@ -101,7 +103,7 @@ export function createHistoryView(source) {
 
   /** @param {Row} row */
   const rowElement = ({ id, title, workspace, where, icon, ago, running, shown }) => {
-    const link = h('a', { className: 'herdr-tab history-conversation', attrs: { href: `#/${id}` } }, sessionRowParts({ icon, title, where }, [h('span', { className: 'history-ago', text: ago })]));
+    const link = h('a', { className: 'herdr-tab history-conversation', attrs: { href: sessionAddress(id) } }, sessionRowParts({ icon, title, where }, [h('span', { className: 'history-ago', text: ago })]));
     tintByWorkspace(link, workspace);
     link.classList.toggle('running', running);
     link.classList.toggle('selected', shown);
@@ -133,8 +135,7 @@ export function createHistoryView(source) {
       section.querySelector('.history-error')?.remove();
       void source.reopen(restores).then((opened) => {
         restore.disabled = false;
-        if (opened.ok) source.open(restores);
-        else section.append(h('div', { className: 'history-error', text: 'herdr did not open the tab.' }));
+        if (!opened.ok) section.append(h('div', { className: 'history-error', text: 'herdr did not open the tab.' }));
       });
     });
     return section;
@@ -163,7 +164,7 @@ export function linkToEarlier(sessionId, known) {
   const earlier = conversationBefore(sessionId, known);
   if (earlier === undefined) return undefined;
   const { id, title = 'Untitled', activeAt } = earlier;
-  return h('a', { className: 'tab-earlier', title: 'Read the conversation this tab had before this one', attrs: { href: `#/${id}` } }, [
+  return h('a', { className: 'tab-earlier', title: 'Read the conversation this tab had before this one', attrs: { href: sessionAddress(id) } }, [
     icon('history'),
     h('span', { className: 'tab-earlier-label', text: 'Earlier in this tab' }),
     h('span', { className: 'tab-earlier-title', text: title }),

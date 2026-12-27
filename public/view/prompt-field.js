@@ -2,7 +2,7 @@
 // The field a prompt is written in: as tall as its words, folded to a few lines when asked. A prompt sent from it stands
 // there until the terminal has it, though the box does not hold it any more: what is typed meanwhile is told from it.
 import { agentNames, oneAfterAnother } from '../model/composer.js';
-import { h } from './dom.js';
+import { h, isField } from './dom.js';
 import { icon } from './icons.js';
 
 /** A field taller than this — about three lines — can be folded to it, px. */
@@ -225,5 +225,5 @@ function aroundIn(text, around, own) {
  * @param {HTMLTextAreaElement} box
  */
 export function isOtherField(element, box) {
-  return element instanceof HTMLElement && element !== box && (element.isContentEditable || element.matches('input, textarea, select'));
+  return element !== null && element !== box && isField(element);
 }

@@ -35,6 +35,8 @@ class Answer {
  * @param {string | undefined} error — the reason, none where the server tells none @param {number} status
  */
 export const refusal = (error, status) => new Answer({ ok: false, error }, status);
+/** A refusal that tells more than its reason. @param {Readonly<Record<string, unknown>>} told @param {number} status */
+export const refusalWith = (told, status) => new Answer({ ok: false, ...told }, status);
 /** Nothing there of what the page named: said in plain words. */
 export const notFound = new Answer(undefined, 404);
 
