@@ -52,8 +52,8 @@ import { toTerminalInput } from './herdr.js';
  * @property {(question: string) => Promise<BtwReply>} [resumeBtw] - the answer read off the panel open for the question
  * @property {(answer: import('../public/model/dialog.js').DialogAnswer, menu: RewindMenu) => Promise<AnswerOutcome>} answer
  * @property {() => Promise<ArchiveReply>} [archiveSide]
- * @property {(sent: readonly string[]) => Promise<import('./stop.js').StopOutcome>} interrupt — sent: the prompts the page
- *   sent the session, the latest last
+ * @property {(sent: readonly string[], unanswered: Unanswered) => Promise<import('./stop.js').StopOutcome>} interrupt — sent: the
+ *   prompts the page sent the session, the latest last
  * @property {(request: RewindRequest) => Promise<RewindReply>} rewind
  */
 
@@ -69,6 +69,8 @@ import { toTerminalInput } from './herdr.js';
  *   session, the latest last; offered: the message the page offered to edit, where it is one
  * @typedef {() => Promise<readonly import('./rewind.js').MenuMessage[]>} RewindMenu — the messages the rewind menu lists; read only
  *   when an answer puts one back
+ * @typedef {() => Promise<{ uuid: string, text: string } | undefined>} Unanswered — the last prompt of the conversation, where the
+ *   agent has written nothing after it; read only for one that puts nothing back into its box when it is stopped
  */
 
 /** How many of the latest prompts from the page are kept per session: Esc gives back the one Claude had not started on. */
@@ -257,11 +259,12 @@ export function createComposer({ herdr, panes, agents }) {
      * Interrupt the current turn — Esc in the session's terminal. A prompt Claude had not started on comes back, as
      * the page sent it, and leaves the terminal's box.
      * @param {string} sessionId
+     * @param {Unanswered} [unanswered]
      * @returns {Promise<StopReply>}
      */
-    interrupt: (sessionId) =>
+    interrupt: (sessionId, unanswered = async () => undefined) =>
       drive(sessionId, async (session) => {
-        const stopped = await session.interrupt(sentTo(sessionId));
+        const stopped = await session.interrupt(sentTo(sessionId), unanswered);
         return stopped.ok ? { ok: true, pane: session.pane, prompt: stopped.prompt } : stopped;
       }),
     /**

@@ -68,7 +68,15 @@ function agySession(terminal, status, queuedMode) {
     btw: (question) => driveAgyBtw(terminal, question),
     resumeBtw: (question) => readAgyBtw(terminal, question),
     answer: (answer) => answerDialog(terminal, answer),
-    interrupt: () => stopTurn(terminal),
+    async interrupt(_, unanswered) {
+      // agy puts nothing back into its box: the prompt it had done nothing for yet is told by its conversation. Once the turn is over
+      // another may be the last one there, out of agy's queue. A conversation that cannot be read stops nobody from stopping it
+      const last = () => unanswered().catch(() => undefined);
+      const asked = await last();
+      const stopped = await stopTurn(terminal);
+      if (!stopped.ok || asked === undefined || (await last())?.uuid !== asked.uuid) return stopped;
+      return { ...stopped, prompt: asked.text };
+    },
     async rewind({ action, stepsUp, prompt }) {
       // agy rewinds its conversation only with the files changed since
       if (action !== 'both') return { ok: false, error: 'option-not-found' };
