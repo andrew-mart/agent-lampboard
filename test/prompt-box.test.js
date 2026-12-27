@@ -1649,6 +1649,24 @@ test('Pictures that did not go up, or that the viewer has no longer, are in the 
   ]);
 });
 
+test('Pictures alone that did not go up are in the box again, whichever tab wrote there last, and no row is left without anything to send', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  const other = openPage(t, { after: page });
+  other.box.type('Half a thought');
+  window.dispatchEvent(new window.StorageEvent('storage', { key: 'any' }));
+  other.box.type('');
+  window.dispatchEvent(new window.StorageEvent('storage', { key: 'any' }));
+  await page.box.attach([picture('shot.png')]);
+  await page.send();
+
+  page.box.cancelUpload();
+  await settled();
+
+  const { images, sending, waiting, notice } = page.shown();
+  assert.deepEqual([images.length, sending, waiting, notice?.text], [1, undefined, [], 'Upload cancelled. The images stay in the box.']);
+});
+
 test('What the agent gives back comes before what another tab wrote in the box since, and one set aside after it', async (t) => {
   const page = openPage(t);
   await page.open(busy);

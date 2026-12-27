@@ -247,7 +247,8 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     const left = uploads === undefined || missing.length > 0 ? images : [];
     if (isGone(id)) return goesElsewhere(left);
     signal('arrow');
-    if (draftWritten() === 'elsewhere') {
+    // pictures alone come among no words
+    if (text !== '' && draftWritten() === 'elsewhere') {
       line.goesByAnotherId(id, why);
       return stands(undefined, { images: [...left, ...held().images] });
     }
