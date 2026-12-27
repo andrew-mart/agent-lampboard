@@ -21,7 +21,13 @@ export function createHerdrRunner(target) {
       execFile(target.bin, [...args], { env, timeout: herdrTimeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
         if (error !== null) {
           // ENOENT — no such program: herdr is not installed (or HERDR_BIN_PATH is wrong).
-          resolve({ ok: false, error: `${error.message}${stderr === '' ? '' : `: ${stderr.trim()}`}`, missing: error.code === 'ENOENT' });
+          resolve({
+            ok: false,
+            error: `${error.message}${stderr === '' ? '' : `: ${stderr.trim()}`}`,
+            missing: error.code === 'ENOENT',
+            // hung, and ended for it: what it was started for may have been done
+            ...(error.killed === true ? { isLost: true } : {}),
+          });
           return;
         }
         resolve({ ok: true, json: parseJson(stdout), text: stdout });
@@ -75,26 +81,30 @@ export async function findHerdr(env, saved) {
 }
 
 /**
- * herdr's program for the viewer's commands when herdr's socket is not known: the program has no paste — only the
- * socket has (herdr-socket.js) — so a text to paste goes in typed; every other command as it is.
+ * herdr's program with the one command of the viewer's it does not have: only its socket pastes (herdr-socket.js). A text to paste
+ * is typed there within the marks a terminal puts about a paste, which every agent asks its terminal for. Without them each
+ * letter would be a key, and answer what an agent may ask by then.
  * @param {import('./composer.js').RunHerdr} program
  * @returns {import('./composer.js').RunHerdr}
  */
-export function pasteAsTyped(program) {
+export function withPaste(program) {
   return (args) => {
-    const [subject, command, ...rest] = args;
-    return program(subject === 'pane' && command === 'paste-text' ? ['pane', 'send-text', ...rest] : args);
+    const [subject, command, pane = '', text = ''] = args;
+    return program(subject === 'pane' && command === 'paste-text' ? ['pane', 'send-text', pane, `\u001b[200~${text}\u001b[201~`] : args);
   };
 }
 
+/** What a terminal takes for keys, an Esc among them; a line break and a tab are a text's own. */
+const keysInText = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
+
 /**
- * Prompt text for Claude Code's input box: "\r" would act as Enter and submit the prompt mid-text,
- * so every line break becomes "\n"; trailing blank lines are dropped.
+ * Prompt text for an agent's input box: "\r" would act as Enter and submit the prompt mid-text,
+ * so every line break becomes "\n"; trailing blank lines are dropped, and so is what is no text.
  * @param {string} text
  * @returns {string}
  */
 export function toTerminalInput(text) {
-  return text.replace(/\r\n?/g, '\n').replace(/\s+$/, '');
+  return text.replace(/\r\n?/g, '\n').replace(keysInText, '').replace(/\s+$/, '');
 }
 
 /**
@@ -364,6 +374,10 @@ export function paneIoOf(herdr) {
       const reply = await herdr(['pane', 'send-text', pane, text]);
       if (succeeded(reply)) return { ok: true };
       return { ok: false, error: !reply.ok && reply.missing ? 'herdr-missing' : 'gone' };
+    },
+    async inFront(pane) {
+      const reply = await herdr(['pane', 'process-info', '--pane', pane]);
+      return succeeded(reply) ? foregroundPids(reply.json) : [];
     },
   };
 }

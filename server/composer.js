@@ -8,8 +8,9 @@ import { toldOf } from './dialog-answer.js';
 import { toTerminalInput } from './herdr.js';
 
 /**
- * @typedef {{ ok: true, json: unknown, text: string } | { ok: false, error: string, missing: boolean }} HerdrReply — text:
- *   what herdr printed; missing: herdr is not installed (no such program)
+ * @typedef {{ ok: true, json: unknown, text: string } | { ok: false, error: string, missing: boolean, isLost?: true }} HerdrReply —
+ *   text: what herdr printed; missing: herdr is not installed (no such program); isLost: its answer was, and it may have done what
+ *   it was asked
  * @typedef {(args: readonly string[]) => Promise<HerdrReply>} RunHerdr
  * @typedef {import('../public/model/composer.js').LiveState} LiveState — the /api/live contract, shared with the page
  * @typedef {import('../public/model/composer.js').SendOutcome} SendOutcome
@@ -39,12 +40,12 @@ import { toTerminalInput } from './herdr.js';
  * @typedef {object} PaneSession
  * @property {string} pane
  * @property {() => Promise<Look>} look
- * @property {(prompt: string) => Promise<import('./prompt-box.js').Sent & { picker?: true }>} send — queued by the agent
- *   while it works; picker: the text opened a picker of the agent's, it was no prompt
- * @property {(prompt: string) => Promise<import('./prompt-box.js').Sent>} sendNow — into the turn under way; an empty one:
- *   what waits in the agent's queue goes there
- * @property {(texts: readonly string[]) => Promise<void>} takeOut — out of the box, where it holds one of these and nothing
- *   else
+ * @property {(prompt: string, how: { wasLeft: boolean }) => Promise<import('./prompt-box.js').Sent & { picker?: true }>} send —
+ *   queued by the agent while it works; wasLeft: it was typed there before, and may stand in the box still; picker: the text
+ *   opened a picker of the agent's, it was no prompt
+ * @property {(prompt: string, how: { wasLeft: boolean }) => Promise<import('./prompt-box.js').Sent>} sendNow — into the turn under
+ *   way; an empty one: what waits in the agent's queue goes there
+ * @property {(text: string) => Promise<void>} takeOut — out of the box, where it holds this and nothing else
  * @property {(asked: QueueAsked) => Promise<TakeBackOutcome>} takeBackQueue
  * @property {() => Promise<ClearInputOutcome>} clearInput
  * @property {(question: string) => Promise<BtwReply>} btw
@@ -70,64 +71,60 @@ import { toTerminalInput } from './herdr.js';
  *   when an answer puts one back
  */
 
-/**
- * How many of the latest prompts from the page are kept per session: Esc gives back the one Claude had not started on, and one
- * that did not go may be in the terminal's box.
- */
+/** How many of the latest prompts from the page are kept per session: Esc gives back the one Claude had not started on. */
 const keptPrompts = 5;
 
 /**
  * @typedef {object} ComposerDeps
  * @property {RunHerdr} herdr — runs the herdr CLI with arguments
- * @property {Find} find — where a session runs now
+ * @property {import('./pane-turns.js').PaneTurns} panes — shared with what ends the sessions, or starts them again (herdr-view.js)
  * @property {Readonly<Record<import('../public/model/composer.js').Agent, { inPane: ComposedAgent }>>} agents
- * @property {import('./turns.js').TurnsByPlace} turns — shared with what ends the sessions, or starts them again (herdr-view.js)
  */
 
 /** @typedef {ReturnType<typeof createComposer>} Composer */
 
 /** @param {ComposerDeps} deps */
-export function createComposer({ herdr, find, agents, turns }) {
+export function createComposer({ herdr, panes, agents }) {
   /** Prompts the page typed into each session, newest last. */
   /** @type {Map<string, readonly string[]>} */
   const sentPrompts = new Map();
-  /** Those that did not go, since the last one that did. @type {Map<string, readonly string[]>} */
-  const unsentPrompts = new Map();
+  /** The one typed into each session's box and not seen to go: it may stand there still. @type {Map<string, string>} */
+  const leftPrompts = new Map();
   /** The side questions being answered, by session: the page asking again — its request lost — joins the one asked. */
   /** @type {Map<string, { question: string, reply: Promise<BtwReply> }>} */
   const asidesAnswered = new Map();
 
-  /**
-   * @param {string} sessionId
-   * @returns {Promise<{ kind: 'live', session: PaneSession } | import('./session-panes.js').NoPlace>}
-   */
-  async function locate(sessionId) {
-    const place = await find(sessionId);
-    if (place.kind !== 'pane') return place;
+  /** @param {import('./pane-turns.js').HeldPane} held @returns {PaneSession} */
+  function sessionIn(held) {
+    const { place } = held;
     const statusNow = async () => {
-      const now = await find(sessionId);
+      const now = await panes.find(place.session);
       return now.kind === 'pane' ? now.status : undefined;
     };
-    return { kind: 'live', session: agents[place.agent].inPane(paneTerminal(herdr, place.pane, statusNow), place, find) };
+    return agents[place.agent].inPane(paneTerminal(herdr, held, statusNow), place, panes.find);
   }
 
   /**
-   * A command in the session's terminal, in its turn; refused when the session has no pane to carry it out in. What the page does
-   * there goes one thing at a time: the keys of a prompt typed while a side panel or the /rewind menu is open would be the panel's
-   * or the menu's. By session, and by pane as well: two sessions may have one terminal between them, as a Codex thread and its side
-   * conversation do.
+   * A command in the session's terminal, in its turn; refused when the session has no pane to carry it out in.
    * @template T
    * @param {string} sessionId
    * @param {(session: PaneSession) => Promise<T>} command
    * @returns {Promise<T | { ok: false, error: NoPane }>}
    */
-  function drive(sessionId, command) {
-    return turns.take(sessionId, async () => {
-      const where = await locate(sessionId);
-      if (where.kind !== 'live') return { ok: false, error: where.kind };
-      const { session } = where;
-      return turns.take(session.pane, () => command(session));
+  const drive = (sessionId, command) => panes.take(sessionId, (held) => command(sessionIn(held)));
+
+  /**
+   * A question that the agent keeps out of sight, opened if it waits there still.
+   * @param {string} sessionId
+   * @param {Look} seen
+   * @returns {Promise<Look>}
+   */
+  async function openQuestionIn(sessionId, seen) {
+    const opened = await drive(sessionId, async (session) => {
+      const now = await session.look();
+      return now.openQuestion?.() ?? now;
     });
+    return 'error' in opened ? seen : opened;
   }
 
   /** @param {string} sessionId */
@@ -140,19 +137,19 @@ export function createComposer({ herdr, find, agents, turns }) {
    * something over it — may be in the terminal's box still: changed in the page since, the prompt takes its place there.
    * @param {string} sessionId
    * @param {string} prompt
-   * @param {(session: PaneSession) => ReturnType<PaneSession['send']>} send
+   * @param {(session: PaneSession, how: { wasLeft: boolean }) => ReturnType<PaneSession['send']>} send
    * @returns {Promise<SendOutcome>}
    */
   function sendPrompt(sessionId, prompt, send) {
     return drive(sessionId, async (session) => {
-      const before = (unsentPrompts.get(sessionId) ?? []).filter((one) => one !== prompt);
-      if (before.length > 0) await session.takeOut(before);
-      const sent = await send(session);
+      const left = leftPrompts.get(sessionId);
+      if (left !== undefined && left !== prompt) await session.takeOut(left);
+      const sent = await send(session, { wasLeft: left === prompt });
       if (!sent.ok) {
-        unsentPrompts.set(sessionId, [...before, prompt].slice(-keptPrompts));
-        return sent;
+        if (sent.isTyped === true && prompt !== '') leftPrompts.set(sessionId, prompt);
+        return { ok: false, error: sent.error };
       }
-      unsentPrompts.delete(sessionId);
+      leftPrompts.delete(sessionId);
       if (prompt !== '' && sent.picker === undefined) remember(sessionId, prompt);
       return { ok: true, pane: session.pane };
     });
@@ -164,19 +161,17 @@ export function createComposer({ herdr, find, agents, turns }) {
      * @returns {Promise<LiveState>}
      */
     async liveState(sessionId) {
-      const where = await locate(sessionId);
-      if (where.kind !== 'live') return 'status' in where ? { state: where.kind, status: where.status } : { state: where.kind };
-      const { session } = where;
-      const sessionDriven = turns.watch(sessionId);
-      const paneDriven = turns.watch(session.pane);
-      const seen = await session.look();
+      const place = await panes.find(sessionId);
+      if (place.kind !== 'pane') return 'status' in place ? { state: place.kind, status: place.status } : { state: place.kind };
+      const sessionDriven = panes.watch(sessionId);
+      const paneDriven = panes.watch(place.pane);
+      const seen = await sessionIn(onlyLookedAt(place)).look();
       // While the viewer itself drives the terminal (rewind, /btw, typing, answering), transient panels on screen
       // (such as agy's "Rewind Conversation") belong to that operation — never surface them as a dialog card.
       const driving = sessionDriven();
-      const { openQuestion } = seen;
-      const look = openQuestion === undefined || driving || paneDriven() ? seen : await turns.take(sessionId, () => turns.take(session.pane, openQuestion));
+      const look = seen.openQuestion === undefined || driving || paneDriven() ? seen : await openQuestionIn(sessionId, seen);
       const dialog = driving || look.dialog === undefined ? undefined : toldOf(look.dialog);
-      return { state: 'live', status: look.status, pane: session.pane, dialog, queued: look.queued };
+      return { state: 'live', status: look.status, pane: place.pane, dialog, queued: look.queued };
     },
     /**
      * A prompt into the session: the text into its input box, and in with the key that sends it; an agent at work queues it.
@@ -186,7 +181,7 @@ export function createComposer({ herdr, find, agents, turns }) {
      */
     async send(sessionId, text) {
       const prompt = toTerminalInput(text);
-      return prompt === '' ? { ok: false, error: 'empty' } : sendPrompt(sessionId, prompt, (session) => session.send(prompt));
+      return prompt === '' ? { ok: false, error: 'empty' } : sendPrompt(sessionId, prompt, (session, how) => session.send(prompt, how));
     },
     /**
      * A prompt into the session's turn under way, not left in the agent's queue for its end; with none, what waits in the
@@ -197,7 +192,7 @@ export function createComposer({ herdr, find, agents, turns }) {
      */
     async sendNow(sessionId, text) {
       const prompt = toTerminalInput(text);
-      return sendPrompt(sessionId, prompt, (session) => session.sendNow(prompt));
+      return sendPrompt(sessionId, prompt, (session, how) => session.sendNow(prompt, how));
     },
     /**
      * Clear the unsent draft in the session's terminal without submitting or interrupting a turn.
@@ -278,4 +273,13 @@ export function createComposer({ herdr, find, agents, turns }) {
      */
     rewind: (sessionId, request) => drive(sessionId, (session) => session.rewind(request)),
   };
+}
+
+/**
+ * A pane looked at beside whatever is done in it: nothing is typed there.
+ * @param {import('./session-panes.js').SessionPlace} place
+ * @returns {import('./pane-turns.js').HeldPane}
+ */
+function onlyLookedAt(place) {
+  return { place, isHeld: async () => false, signal: new AbortController().signal };
 }

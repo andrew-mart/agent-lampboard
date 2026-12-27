@@ -13,6 +13,7 @@ import { isSessionId } from '../public/model/ids.js';
 import { folderKey } from './folders.js';
 import { movedTo, openedWith, succeeded } from './herdr.js';
 import { paneShell } from './pane-shell.js';
+import { createPaneTurns } from './pane-turns.js';
 import { createSessionPanes } from './session-panes.js';
 import { tabToContinue } from '../public/model/history.js';
 import { splitTabIcon } from '../public/model/tab-icon.js';
@@ -100,13 +101,12 @@ import { splitTabIcon } from '../public/model/tab-icon.js';
  * @property {number} refreshMs — herdr is asked at most this often
  * @property {KnownSessions} sessions — tells the sessions that the viewer lists
  * @property {Restarting} restart — tells how a session is restarted where it runs
- * @property {import('./turns.js').TurnsByPlace} turns — are shared with what the page types into the sessions (composer.js)
  */
 
 /** @typedef {ReturnType<typeof createHerdrView>} HerdrView */
 
 /** @param {HerdrViewParts} parts */
-export function createHerdrView({ herdr, agents: entries, state, refreshMs, sessions, restart, turns }) {
+export function createHerdrView({ herdr, agents: entries, state, refreshMs, sessions, restart }) {
   /** @type {{ count: number, reply: SessionWorkspaces } | undefined} */
   let lastWorkspaces;
   /** The last look at herdr; its view: none without herdr. @type {{ at: number, view: Promise<HerdrShown | undefined> } | undefined} */
@@ -121,6 +121,7 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
   /** Whether an agent can be started so in a new tab. @param {TabAgent['launchers'][number]} start */
   const isOffered = (start) => agents.some(({ launchers }) => launchers.includes(start));
   const sessionPanes = createSessionPanes({ herdr, agents, refreshMs });
+  const panes = createPaneTurns(sessionPanes);
   /** @param {string | undefined} name — as herdr names it; none for a shell, or an agent the viewer knows nothing of */
   const agentNamed = (name) => agents.find((agent) => agent.name === name);
 
@@ -262,28 +263,16 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
   };
 
   /**
-   * Where a session's agent runs now, to be ended there: none for one in no pane, nor for a side conversation, which is in its
-   * thread's agent.
-   * @param {string} session
-   */
-  const ownPlace = async (session) => {
-    const place = await sessionPanes.find(session);
-    return place.kind === 'pane' && place.column === undefined ? place : undefined;
-  };
-
-  /**
    * Ends a session's agent, or more, in its turn with what the page types into the session: the rest of a prompt would go to the
    * shell. It does not wait for long: a side question may be answered for minutes, and an agent that hangs is to be ended.
    * @param {string} session
    * @param {(place: import('./session-panes.js').SessionPlace) => Promise<boolean>} work
-   * @returns {Promise<boolean>} — false for a session whose agent runs in no pane, too
+   * @returns {Promise<boolean>} — false for a session whose agent runs in no pane, too, and for a side conversation, which is in
+   *   its thread's agent
    */
-  const inItsTurn = (session, work) => {
-    const inItsPane = async () => {
-      const place = await ownPlace(session);
-      return place !== undefined && turns.take(place.pane, () => work(place), patienceMs);
-    };
-    return turns.take(session, inItsPane, patienceMs);
+  const inItsTurn = async (session, work) => {
+    const ended = await panes.take(session, async ({ place }) => place.column === undefined && work(place), patienceMs);
+    return ended === true;
   };
 
   /**
@@ -478,7 +467,8 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
      * computer — goes on with the conversation that ran last in it (model/history.js): Claude Code resumes it there,
      * through GPT when it ran so, or Codex does, or agy; a tab the history does not know goes on with its folder's latest
      * Claude Code conversation, as claude --continue would, resumed by its id. Nothing is typed into a tab where
-     * something runs, nor is a conversation Claude Code or agy runs anywhere now started twice.
+     * something runs, nor is a conversation Claude Code or agy runs anywhere now started twice; and a line left unfinished
+     * at the prompt is not run with the command.
      */
     async continueTab({ tab: tabId }) {
       const known = await sessions.list();
@@ -495,9 +485,10 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       const whose = known.find((one) => one.id === session)?.agent ?? 'claude';
       const started = await startOnce(session, `gone on with in ${tabId}`, async () => {
         if (await isOpen(session)) return false;
-        for (const one of panes) if ((await paneShell(herdr, one.paneId).isAtPrompt()) !== true) return false;
         const start = await goingOn(agentNamed(whose), { session, as: 'resume' });
-        return start !== undefined && startIn(pane.paneId, start);
+        if (start === undefined) return false;
+        for (const one of panes) if ((await paneShell(herdr, one.paneId).isAtPrompt()) !== true) return false;
+        return (await paneShell(herdr, pane.paneId).giveUpLine()) && startIn(pane.paneId, start);
       });
       return started ? { ok: true } : { ok: false, error: 'failed' };
     },
@@ -671,8 +662,8 @@ export function createHerdrView({ herdr, agents: entries, state, refreshMs, sess
       await currentView();
       return Object.fromEntries(Object.entries(await state.history.all()).map(([session, place]) => [session, place.open ? { ...place, lastSeen: undefined } : place]));
     },
-    /** Where a session runs now, to type into it (session-panes.js). */
-    find: sessionPanes.find,
+    /** Where a session runs now, to type into it in its turn there (pane-turns.js). */
+    panes,
     /**
      * The pane a session was last seen in, for what is shown of it: up to refreshMs behind.
      * @param {string} sessionId — a side conversation's too: it is in its thread's

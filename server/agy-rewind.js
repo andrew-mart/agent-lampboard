@@ -97,14 +97,15 @@ async function rowLedTo(terminal, up, looks) {
 }
 
 /**
- * Whether a row of the panel names the message: agy cuts it short with "..." — a letter cut in two shown as � — and
- * spaces it its own way.
+ * Whether a row of the panel names the message: agy cuts a long one short with "..." — a letter cut in two shown as � — and
+ * spaces it its own way. One it shows whole is the message only if that has no more words.
  * @param {string} row
  * @param {string} prompt
  */
 function names(row, prompt) {
+  const isCut = row.endsWith('...');
   const shown = squash(row.replace(/\.\.\.$/, '').replaceAll('\uFFFD', ''));
-  return shown !== '' && squash(prompt).startsWith(shown);
+  return shown !== '' && (isCut ? squash(prompt).startsWith(shown) : shown === squash(prompt));
 }
 
 /**

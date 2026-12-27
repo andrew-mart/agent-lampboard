@@ -1,13 +1,16 @@
 import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 import { agyStartedId } from '../server/agy-live.js';
-import { createTurnsByPlace } from '../server/turns.js';
+import { paneIoOf } from '../server/herdr.js';
+import { createTerminals } from '../server/terminal.js';
 import { openViewerState } from '../server/viewer-state.js';
 import { composerOver, herdrViewOver } from '../test-support/agents.js';
 import { pressing } from '../test-support/dialogs.js';
 import { simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 import { simulatedHerdr } from '../test-support/simulated-herdr.js';
+import { placeOf } from '../test-support/session-place.js';
 import { tempDir } from '../test-support/temp-dir.js';
 
 /**
@@ -61,10 +64,8 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
   const promptsOf = (id) => (open('codex').find((thread) => thread.id === id)?.said ?? []).flatMap((line) => (line.startsWith('› ') ? [line.slice(2)] : []));
   /** The processes the page had ended. @type {number[]} */
   const ended = [];
-  const turns = createTurnsByPlace();
   const view = herdrViewOver({
     herdr: herdr.run,
-    turns,
     readRecords: async () => open('claude').map(({ pid, id, isParked }) => ({ pid, startedAt: pid, sessionId: id, kind: 'interactive', status: 'idle', updatedAt: pid, ...(isParked ? { parkedJobId: '9e46a9be' } : {}) })),
     codexPrompts: { last: async (id) => promptsOf(id).at(-1), has: async (id, isIt) => promptsOf(id).some(isIt) },
     codexThreads: codexThreads ?? (async () => open('codex').map(({ id, title }) => ({ id, cwd: '/home/ann/garden', name: title.replace(' | garden', ''), activeAt: 1 }))),
@@ -84,7 +85,7 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
       },
     },
   });
-  const composer = composerOver({ herdr: herdr.run, turns, find: view.find });
+  const composer = composerOver({ herdr: herdr.run, panes: view.panes });
   /** The sessions the page is told of, by their panes. */
   const shown = async () => {
     const { workspaces } = await view.layout();
@@ -227,6 +228,20 @@ for (const { beans, apples } of agents) {
     });
   }
 
+  // Nothing told before what was in front there then: a shell is no agent, though herdr names one a moment longer
+  for (const [name, { leave, hasJobControl }] of Object.entries(waysBackToTheShell)) {
+    test(`${agent}_Should_LeaveTheShellAlone_When_${name}BeforeTheFirstLook`, async () => {
+      const herdr = simulatedHerdr({ hasJobControl });
+      const tab = herdr.open('w1', beans);
+      leave(herdr, tab);
+      const { composer } = viewerOver(herdr);
+
+      const outcomes = [await composer.send(beans.id, 'And the peas'), await composer.interrupt(beans.id)];
+
+      assert.deepEqual([outcomes.map(({ ok }) => ok), tab.typed], [[false, false], []]);
+    });
+  }
+
   test(`${agent}_Should_GetPrompt_When_HerdrStartedAgainAndItGoesOnInAnotherPane`, async () => {
     const herdr = simulatedHerdr();
     const tab = herdr.open('w1', apples);
@@ -353,11 +368,11 @@ for (const { beans, apples } of agents) {
     const tab = herdr.open('w1', beans);
     const { view, shown } = viewerOver(herdr);
     await shown();
-    await view.find(beans.id);
+    await view.panes.find(beans.id);
 
     herdr.move(tab, 'w2');
     const before = herdr.asked.length;
-    const place = await view.find(beans.id);
+    const place = await view.panes.find(beans.id);
 
     assert.deepEqual(
       { pane: place.kind === 'pane' ? place.pane : place.kind, asked: herdr.asked.slice(before) },
@@ -379,8 +394,8 @@ test('find_Should_TellWhySessionIsInNoPane', async () => {
   };
 
   const told = await Promise.all(Object.values(herdrs).map((herdr) => Promise.all([
-    ...agents.map(async ({ beans }) => (await viewerOver(herdr, { elsewhere: [beans] }).view.find(beansId)).kind),
-    viewerOver(herdr).view.find(beansId).then(({ kind }) => kind),
+    ...agents.map(async ({ beans }) => (await viewerOver(herdr, { elsewhere: [beans] }).view.panes.find(beansId)).kind),
+    viewerOver(herdr).view.panes.find(beansId).then(({ kind }) => kind),
   ])));
 
   assert.deepEqual(told, [
@@ -394,15 +409,15 @@ test('find_Should_TellWhySessionIsInNoPane', async () => {
 /** A thread of the first one's name, as a fork has it. @param {Session} thread @returns {Session} */
 const forkOf = (thread) => ({ ...thread, id: applesId });
 
-// Codex gives a fork the name of the thread it goes on from, in the title too: each of the two is told by the terminal it was
-// seen in, whatever the order herdr lists the tabs in — it lists one moved to another workspace after the others
+// Codex gives a fork the name of the thread it goes on from, in the title too: a copy of a tab, made by codex fork <id>, is told by
+// that, whatever the order herdr lists the tabs in — it lists one moved to another workspace after the others
 test('Codex threads of one name keep to their own tabs when one is moved to another workspace', async () => {
-  const { beans } = agents[1];
+  const beans = { ...agents[1].beans, said: ['› Water the beans', '', '• Done.', ''] };
   const herdr = simulatedHerdr();
   const tab = herdr.open('w1', beans);
   const { composer, shown } = viewerOver(herdr, { refreshMs: 0 });
   await shown();
-  const copy = herdr.open('w1', forkOf(beans));
+  const copy = herdr.open('w1', { ...forkOf(beans), argv: ['codex', 'fork', beansId] });
   await shown();
 
   herdr.move(tab, 'w2');
@@ -427,6 +442,27 @@ test('Codex threads of one name are told by what they were resumed as once herdr
   herdr.start(first, { ...forkOf(beans), argv: ['codex', 'resume', applesId] });
 
   assert.deepEqual(await shown(), { 'w1:p1': applesId, 'w1:p2': beansId });
+});
+
+// Both quit, and each opened again in the other's tab, picked from Codex's list: where they ran before tells nothing now
+test('Codex threads of one name are told by what their terminals show, though they ran in each other\'s tabs before', async () => {
+  const beans = { ...agents[1].beans, said: ['› Water the beans', '', '• Done.', ''] };
+  const fork = { ...forkOf(beans), said: [...beans.said, '› Prune the roses', '', '• Done.', ''] };
+  const herdr = simulatedHerdr();
+  const [first, second] = [herdr.open('w1', beans), herdr.open('w1', fork)];
+  const { composer, shown } = viewerOver(herdr, { refreshMs: 0 });
+  const before = await shown();
+
+  for (const tab of [first, second]) herdr.quit(tab);
+  await shown();
+  herdr.start(first, fork);
+  herdr.start(second, beans);
+  const sent = await composer.send(beansId, 'And the peas');
+
+  assert.deepEqual(
+    { before, shown: await shown(), sent, typed: [sentTo(first), sentTo(second)] },
+    { before: { 'w1:p1': beansId, 'w1:p2': applesId }, shown: { 'w1:p1': applesId, 'w1:p2': beansId }, sent: { ok: true, pane: 'w1:p2' }, typed: [[], ['And the peas', 'enter']] },
+  );
 });
 
 // /fork, typed in Codex or sent from the page, opens a thread in the first one's place, with its name; /resume may lead back to the
@@ -463,7 +499,7 @@ test('What an agent does is told by a look at herdr no older than the page is sh
 
   herdr.setsToWork(tab);
 
-  assert.deepEqual(await view.find(beansId), { kind: 'pane', session: beansId, agent: 'codex', pane: 'w1:p1', status: 'busy' });
+  assert.deepEqual(await placeOf(view, beansId), { kind: 'pane', session: beansId, agent: 'codex', pane: 'w1:p1', status: 'busy' });
 });
 
 // Two threads of one name again, one started in the pane of the other, which is asked for: while herdr is asked who is in
@@ -480,7 +516,7 @@ test('Codex started anew is not taken for the thread before it when another sess
       ...herdr,
       async run(args) {
         const isFirstAsked = args[1] === 'process-info' && meanwhile === undefined && tab.runs?.session.id === applesId;
-        if (isFirstAsked) await (meanwhile = view.find(elsewhere.id));
+        if (isFirstAsked) await (meanwhile = view.panes.find(elsewhere.id));
         return herdr.run(args);
       },
     },
@@ -491,7 +527,7 @@ test('Codex started anew is not taken for the thread before it when another sess
   herdr.quit(tab);
   herdr.start(tab, forkOf(beans));
 
-  assert.deepEqual(await view.find(beansId), { kind: 'offline' });
+  assert.deepEqual(await view.panes.find(beansId), { kind: 'offline' });
 });
 
 // ← in the empty box of Claude Code 2.1.358 moves its session to the background, where it goes on under another id, and shows
@@ -532,7 +568,157 @@ test('A session is quit though a side question asked from the page is not answer
   const quit = await view.carryOut('exitSession', { session: beansId }).finally(() => over.push('the session'));
   await aside;
 
-  assert.deepEqual({ quit, over, shell: tab.typed }, { quit: { ok: true }, over: ['the session', 'the side question'], shell: [] });
+  assert.deepEqual({ quit, over, shell: tab.typed }, { quit: { ok: true }, over: ['the side question', 'the session'], shell: [] });
+});
+
+// A thread of Codex's and its side conversation have one terminal between them: what is done in the one waits for the other
+test('What waited for its turn in a pane does nothing there once another session runs in it', async () => {
+  const herdr = simulatedHerdr();
+  const { beans, apples } = agents[1];
+  const sideId = '9c0d7f7e-5555-4666-8777-988899900011';
+  const tab = herdr.open('w1', { ...beans, starts: () => simulatedCodex({ keys: 'side', sideBox: 'half a thought' }) });
+  /** @param {string} id @param {string} name */
+  const thread = (id, name) => ({ id, cwd: '/home/ann/garden', name, activeAt: 1 });
+  const codexThreads = async () => (tab.runs?.session.id === apples.id ? [thread(apples.id, 'Pick the apples')] : [thread(beans.id, 'Water the beans'), { ...thread(sideId, 'Count the peas'), side: beans.id }]);
+  /** @type {(() => void) | undefined} */
+  let goOn;
+  let isSlow = false;
+  const { composer, view, shown, ended } = viewerOver({
+    ...herdr,
+    async run(args) {
+      if (isSlow && args[1] === 'read' && goOn === undefined) await new Promise((resolve) => (goOn = () => resolve(undefined)));
+      return herdr.run(args);
+    },
+  }, { codexThreads });
+  await shown();
+
+  isSlow = true;
+  const cleared = composer.clearInput(sideId);
+  while (goOn === undefined) await new Promise(setImmediate);
+  const waiting = [composer.send(beans.id, 'And the peas'), view.carryOut('exitSession', { session: beans.id })];
+  for (let turn = 0; turn < 50; turn++) await new Promise(setImmediate);
+  herdr.quit(tab);
+  herdr.start(tab, apples);
+  goOn?.();
+  await cleared;
+
+  assert.deepEqual({ done: (await Promise.all(waiting)).map(({ ok }) => ok), typed: sentTo(tab), ended }, { done: [false, false], typed: [], ended: [] });
+});
+
+// herdr may take seconds for a call, and what is done in a pane as many calls: whoever quits it does not wait for all of them
+test('Quit has what is typed in the pane at the time give up first, however long that would take', async () => {
+  const herdr = simulatedHerdr();
+  const beans = { ...agents[0].beans, starts: () => simulatedClaude({ shows: 'transcript' }) };
+  const tab = herdr.open('w1', beans);
+  let isSlow = false;
+  const { composer, view, shown } = viewerOver({
+    ...herdr,
+    async run(args) {
+      if (isSlow && args[0] === 'pane' && args[1] !== 'process-info') await delay(3700);
+      return herdr.run(args);
+    },
+  });
+  await shown();
+  const { terminal } = tab.runs ?? {};
+
+  isSlow = true;
+  const [sent, quit] = await Promise.all([composer.send(beans.id, 'please review\nthe index'), view.carryOut('exitSession', { session: beans.id })]);
+
+  assert.deepEqual({ sent: sent.ok, quit, shell: tab.typed, entered: terminal?.sent.includes('enter') }, { sent: false, quit: { ok: true }, shell: [], entered: false });
+});
+
+for (const { beans } of agents) {
+  // herdr killed and started again gives a pane's id to another; an agent may be gone from its pane at any moment
+  test(`${beans.agent}_Should_GetNothingMore_When_ItIsInFrontNoLongerAsAKeyGoes`, async () => {
+    const lost = [];
+    for (const key of [1, 2]) {
+      const herdr = simulatedHerdr();
+      const tab = herdr.open('w1', beans);
+      let looks = 0;
+      const { composer, shown } = viewerOver({
+        ...herdr,
+        async run(args) {
+          const reply = await herdr.run(args);
+          // after the look that lets the text go in, and after the one that shows it there
+          const isItsLook = args[1] === 'read' && (tab.runs?.terminal.sent.length ?? 0) === key - 1;
+          if (isItsLook && ++looks === 1) herdr.quit(tab);
+          return reply;
+        },
+      });
+      await shown();
+      looks = 0;
+      lost.push({ sent: (await composer.send(beans.id, 'touch the beans')).ok, shell: tab.typed });
+    }
+
+    assert.deepEqual(lost, [{ sent: false, shell: [] }, { sent: false, shell: [] }]);
+  });
+}
+
+/**
+ * A viewer with the terminal of a tab open on the page as well, where keys are typed once herdr has been asked this while a command
+ * of the page is under way there.
+ * @param {Pick<SimulatedHerdr, 'run' | 'living' | 'end'>} herdr @param {Tab} tab
+ * @param {{ keys: string, after: (args: readonly string[]) => boolean }} typed
+ */
+function viewerTypedIn(herdr, tab, { keys, after }) {
+  /** @type {Promise<{ ok: boolean }> | undefined} */
+  let typing;
+  const viewer = viewerOver({
+    ...herdr,
+    async run(args) {
+      const reply = await herdr.run(args);
+      if (after(args) && !viewer.view.panes.isFree(tab.pane)) typing ??= terminals.type(tab.pane, keys);
+      return reply;
+    },
+  });
+  const terminals = createTerminals({ io: paneIoOf(herdr.run), commands: viewer.view.panes, quickMs: 40, slowMs: 500, quickForMs: 4000 });
+  return { ...viewer, areTyped: async () => (await typing)?.ok };
+}
+
+for (const { beans } of agents) {
+  // They would come between its text and its Enter, and be sent with it
+  test(`${beans.agent}_Should_GetThePromptAlone_When_KeysAreTypedInThePagesTerminalMeanwhile`, async () => {
+    const herdr = simulatedHerdr();
+    const tab = herdr.open('w1', beans);
+    const { composer, shown, areTyped } = viewerTypedIn(herdr, tab, { keys: ' and the peas', after: (args) => args.includes('Water them twice') });
+    await shown();
+
+    const { ok } = await composer.send(beans.id, 'Water them twice');
+
+    assert.deepEqual({ ok, areTyped: await areTyped(), got: sentTo(tab) }, { ok: true, areTyped: true, got: ['Water them twice', 'enter', ' and the peas'] });
+  });
+
+  test(`${beans.agent}_Should_LeaveNoKeysToTheShell_When_ItIsQuitAsTheyAreTypedInThePagesTerminal`, async () => {
+    const herdr = simulatedHerdr();
+    const tab = herdr.open('w1', beans);
+    const { view, shown, areTyped } = viewerTypedIn(herdr, tab, { keys: 'rm -r old\r', after: (args) => args[1] === 'process-info' });
+    await shown();
+
+    const quit = await view.carryOut('exitSession', { session: beans.id });
+
+    assert.deepEqual({ quit, areTyped: await areTyped(), shell: tab.typed }, { quit: { ok: true }, areTyped: false, shell: [] });
+  });
+}
+
+// It may take minutes to be answered, and its reader may want to close it in the terminal
+test('Keys typed in the page\'s terminal do not wait for a side question to be answered', async () => {
+  const herdr = simulatedHerdr();
+  const tab = herdr.open('w1', agents[0].beans);
+  const unanswered = {
+    ...herdr,
+    /** @param {readonly string[]} args */
+    async run(args) {
+      const reply = await herdr.run(args);
+      return args[1] === 'read' && reply.ok ? { ...reply, text: reply.text.replace('It is in src/config.ts.', '✻ Answering…') } : reply;
+    },
+  };
+  const { composer, shown, areTyped } = viewerTypedIn(unanswered, tab, { keys: 'c', after: () => tab.runs?.terminal.sent.includes('enter') === true });
+  await shown();
+
+  await composer.btw(beansId, 'where is the limit?');
+  await areTyped();
+
+  assert.deepEqual(tab.runs?.terminal.sent, ['/btw where is the limit?', 'enter', 'c', 'esc']);
 });
 
 test('A herdr started after the viewer is found once it is there', async () => {
@@ -541,10 +727,10 @@ test('A herdr started after the viewer is found once it is there', async () => {
   let isThere = false;
   const { view } = viewerOver({ ...herdr, run: async (args) => (isThere ? herdr.run(args) : { ok: false, error: 'spawn herdr ENOENT', missing: true }) }, { refreshMs: 0 });
 
-  const before = await view.find(beansId);
+  const before = await view.panes.find(beansId);
   isThere = true;
 
-  assert.deepEqual([before.kind, (await view.find(beansId)).kind], ['herdr-missing', 'pane']);
+  assert.deepEqual([before.kind, (await view.panes.find(beansId)).kind], ['herdr-missing', 'pane']);
 });
 
 // herdr may fail to tell what runs in a pane, busy or just started: the session is there again as soon as it tells
@@ -576,7 +762,7 @@ for (const { beans, apples } of agents) {
     const found = [];
     for (const tells of [false, true, false]) {
       isTold = tells;
-      found.push([(await view.find(beans.id)).kind, (await view.find(apples.id)).kind]);
+      found.push([(await view.panes.find(beans.id)).kind, (await view.panes.find(apples.id)).kind]);
     }
 
     assert.deepEqual(found, [['no-herdr', 'no-herdr'], ['pane', 'outside-herdr'], ['no-herdr', 'no-herdr']]);
@@ -590,7 +776,7 @@ test('A session closed is told so with nothing asked of herdr', async () => {
   await shown();
   const before = herdr.asked.length;
 
-  assert.deepEqual([await view.find(beansId), herdr.asked.slice(before)], [{ kind: 'offline' }, []]);
+  assert.deepEqual([await view.panes.find(beansId), herdr.asked.slice(before)], [{ kind: 'offline' }, []]);
 });
 
 // Codex's threads take a while to read the first time

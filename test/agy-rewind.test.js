@@ -105,6 +105,15 @@ test('driveAgyRewind_Should_FindTheMessageAroundTheCountedRow_AndRewindNothingWh
   );
 });
 
+// agy cuts a long message alone short: one shown whole is none that only begins with the same words
+test('driveAgyRewind_Should_NotRewindToAMessage_ThatTheChosenOneOnlyBeginsWith', async () => {
+  const agy = fakeAgy([...sent, 'Cover']);
+
+  const outcome = await driveAgyRewind(agy.terminal, { stepsUp: 1, prompt: 'Cover the filter with a test of its own' });
+
+  assert.deepEqual({ ok: outcome.ok, rewound: agy.state.rewound }, { ok: true, rewound: ['Cover the filter with a test of its own'] });
+});
+
 // agy may take the arrows one by one, slower than its screen is looked at: the cursor stands on other rows meanwhile, one of them
 // in the same words, and Enter would come with arrows still on their way
 test('driveAgyRewind_Should_RewindToTheMessageMeant_When_AgyTakesTheKeysSlowly', async () => {

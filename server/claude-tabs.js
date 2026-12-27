@@ -5,6 +5,7 @@
 // The viewer may have two launchers for it, ordinary Claude Code and one through GPT: a session goes on in the one it ran
 // in, unless asked otherwise.
 import { setTimeout as delay } from 'node:timers/promises';
+import { isSessionId } from '../public/model/ids.js';
 import { forkedFrom } from './herdr.js';
 import { shellStepMs } from './pane-shell.js';
 import { latestRecords, processKey } from './registry.js';
@@ -133,6 +134,8 @@ export function claudeInTabs({ command, gptCommand, readRecords }, { state, sess
     open: recordOf,
     async startOf({ goOn, launcher, variables }) {
       const from = goOn === undefined ? undefined : await goneOnFrom(goOn);
+      // a copy may have been made of a session by its name, which is no word to type into a shell
+      if (from !== undefined && !isSessionId(from.session)) return undefined;
       const answer = from === undefined ? undefined : await sessions.claudeModelOf(from.session);
       const throughGpt = launcher === 'as-it-ran' ? goOn !== undefined && (await ranThroughGpt(goOn.session, answer)) : launcher === 'claude-gpt';
       const program = throughGpt ? gptCommand : command;
