@@ -9,6 +9,7 @@ import { copyFile, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { isRecord, text } from '../public/model/narrow.js';
+import { pathOf } from './agy.js';
 
 /**
  * @typedef {{ title: string | undefined, cwd: string | undefined, kind: 'interactive' | 'sdk' }} AgyFacts — what agy
@@ -152,9 +153,7 @@ function folderOf(uris) {
     return undefined;
   }
   const [first] = Array.isArray(list) ? list : [];
-  if (typeof first !== 'string' || !first.startsWith('file://')) return undefined;
-  const path = decodeURIComponent(first.slice('file://'.length));
-  return /^\/[A-Za-z]:\//.test(path) ? path.slice(1) : path;
+  return typeof first === 'string' && first.startsWith('file://') ? pathOf(first) : undefined;
 }
 
 /**

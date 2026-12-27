@@ -15,7 +15,7 @@ test('agyConversations_Should_ListTopConversationsWithTheirTitleFolderAndWhoRuns
     conversations: [
       { id: 'a1', request: 'Count the shop tests', summary: { title: 'Count the shop tests', folder: 'file:///D:/dev/shop' } },
       { id: 'b2', request: 'Summarize the log', summary: { title: '', folder: 'file:///D:/dev/shop' } },
-      { id: 'c3', request: 'Tidy the notes', summary: { title: '', folder: 'file:///home/ann/notes' } },
+      { id: 'c3', request: 'Tidy the notes', summary: { title: '', folder: 'file:///home/ann/100% notes' } },
       { id: 'd4', request: 'Read the config', summary: { title: 'Read the config', folder: 'file:///D:/dev/shop', depth: 1, parent: 'a1' } },
       { id: 'e5', request: 'Just begun' },
       { id: 'f6', summary: { title: 'Gone', folder: 'file:///D:/dev/shop' } },
@@ -32,7 +32,7 @@ test('agyConversations_Should_ListTopConversationsWithTheirTitleFolderAndWhoRuns
     [
       { id: 'a1', itsTranscript: true, facts: { title: 'Count the shop tests', cwd: 'D:/dev/shop', kind: 'interactive' } },
       { id: 'b2', itsTranscript: true, facts: { title: undefined, cwd: 'D:/dev/shop', kind: 'sdk' } },
-      { id: 'c3', itsTranscript: true, facts: { title: undefined, cwd: '/home/ann/notes', kind: 'interactive' } },
+      { id: 'c3', itsTranscript: true, facts: { title: undefined, cwd: '/home/ann/100% notes', kind: 'interactive' } },
       { id: 'e5', itsTranscript: true, facts: { title: undefined, cwd: undefined, kind: 'sdk' } },
     ],
   );
