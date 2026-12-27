@@ -313,6 +313,7 @@ const tabSwitcher = createTabSwitcher({
   open: ({ kind, id }) => address.go(kind === 'session' ? `#/${id}` : `#/pane/${id}`),
   rowOf: (entry) => sidebar.rowOf(paneFacts(entry, state.now().seen)),
 }, overlays);
+document.body.append(tabSwitcher.element);
 /** A file or folder opened by its path, in the folders the viewer was given for it (--browse). */
 const pathOpener = createPathOpener({
   folders: machine.then((known) => known?.browse ?? []),
@@ -323,8 +324,8 @@ const pathOpener = createPathOpener({
   iconOf,
   byTouch: isByTouch,
 }, overlays);
-document.body.append(tabSwitcher.element, pathOpener.element);
 const sidebar = createSidebar({ layout, state, herdr, folders, go: address.go, pathButton: pathOpener.button }, overlays);
+document.body.append(pathOpener.element);
 const tabBar = createTabBar({
   carryOut: herdr.carryOut,
   open: address.go,
