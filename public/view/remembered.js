@@ -1,12 +1,17 @@
 // @ts-check
-// What this browser remembers of how its user has the page: a word by its key. Where the browser keeps nothing — a private
-// window — it lasts as long as the page.
+// What this browser remembers of how its user has the page: a word by its key. Where the browser keeps nothing for the page,
+// all cookies blocked, or has no room left, it lasts as long as the page.
+
+/** What the browser would not keep, by its key. @type {Map<string, string>} */
+const unkept = new Map();
 
 /**
  * @param {string} key
  * @returns {string} — empty: nothing kept
  */
 export function recall(key) {
+  const known = unkept.get(key);
+  if (known !== undefined) return known;
   try {
     return localStorage.getItem(key) ?? '';
   } catch {
@@ -23,8 +28,10 @@ export function remember(key, value) {
   try {
     if (value === '') localStorage.removeItem(key);
     else localStorage.setItem(key, value);
+    unkept.delete(key);
     return true;
   } catch {
+    unkept.set(key, value);
     return false;
   }
 }

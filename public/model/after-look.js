@@ -1,8 +1,9 @@
 // @ts-check
 // What follows for the page as the viewer tells something new, of herdr or of the sessions: an agent's turn is over, and what
 // stands on the page has gone on elsewhere, or is not whose it was taken for.
-import { agentOfSession, placeOf } from './herdr.js';
+import { placeOf } from './herdr.js';
 import { hasTurnEnded } from './lamps.js';
+import { agentOf } from './opened.js';
 
 /**
  * @typedef {import('./composer.js').Agent} Agent
@@ -30,17 +31,6 @@ import { hasTurnEnded } from './lamps.js';
  */
 export function afterLook(before, now) {
   return { hasFinished: hasTurnEnded(before.layout, now.layout), goTo: goesTo(before.layout, now), isOfAnotherAgent: isOfAnotherAgent(now) };
-}
-
-/**
- * Whose a session is: as the list tells it — or herdr, by the pane it runs in: one Codex or Antigravity CLI has just begun
- * is not listed before its first message.
- * @param {{ layout: HerdrLayout, sessions: Sessions }} now
- * @param {string} id
- * @returns {Agent | undefined} — none: nobody has told
- */
-export function agentTold({ layout, sessions }, id) {
-  return sessions.find((session) => session.id === id)?.agent ?? agentOfSession(layout, id);
 }
 
 /** @param {HerdrLayout} before @param {{ layout: HerdrLayout, shown: Shown | undefined }} now */
@@ -76,6 +66,6 @@ function startedIn(terminal, before, now) {
 /** @param {{ layout: HerdrLayout, sessions: Sessions, shown: Shown | undefined }} now */
 function isOfAnotherAgent(now) {
   if (now.shown?.kind !== 'session') return false;
-  const agent = agentTold(now, now.shown.id);
+  const agent = agentOf(now.shown.id, now);
   return agent !== undefined && agent !== now.shown.agent;
 }

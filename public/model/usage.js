@@ -36,9 +36,10 @@ function windowOf(json) {
 /**
  * @typedef {{ from: number, to: number, kind: 'spare' | 'over' }} UsageGap — the stretch between how much is used and how
  *   much of the window has gone by, percent: spare while the use lags behind the time, overspent once it runs ahead
- * @typedef {{ name: '5h' | '7d', percent: number | undefined, elapsed: number | undefined, gap: UsageGap | undefined }} UsageMeter —
- *   percent: how much is used, none if the window reset after the reading; elapsed: how much of the window has gone
- *   by, percent; gap: none while either is not known
+ * @typedef {{ name: '5h' | '7d', isCounted: boolean, percent: number | undefined, elapsed: number | undefined, gap: UsageGap | undefined }} UsageMeter —
+ *   isCounted: the plan counts the window at all — one of Codex's may count the week alone; percent: how much is used, none
+ *   if the window reset after the reading; elapsed: how much of the window has gone by, percent; gap: none while either
+ *   is not known
  */
 
 /** The windows: their names, on the meter and on hover — the window, and the whole of it — and their length. */
@@ -59,12 +60,15 @@ export function usageView(usage, now) {
     const window = read === undefined || (read.resetsAt !== undefined && read.resetsAt <= now) ? undefined : read;
     // how much of the window has gone by, percent
     const elapsed = window?.resetsAt === undefined ? undefined : Math.round(Math.min(100, Math.max(0, 100 - ((window.resetsAt - now) / known.ms) * 100)));
-    return { ...known, window, elapsed };
+    return { ...known, window, elapsed, isCounted: known.name !== '5h' || read !== undefined };
   });
   return {
-    meters: shown.map(({ name, window, elapsed }) => ({ name, percent: window?.percent, elapsed, gap: window === undefined || elapsed === undefined ? undefined : gapOf(Math.min(100, window.percent), elapsed) })),
+    meters: shown.map(({ name, isCounted, window, elapsed }) => {
+      const gap = window === undefined || elapsed === undefined ? undefined : gapOf(Math.min(100, window.percent), elapsed);
+      return { name, isCounted, percent: window?.percent, elapsed, gap };
+    }),
     title: [
-      ...shown.map(({ said, whole, window, elapsed }) =>
+      ...shown.filter(({ isCounted }) => isCounted).map(({ said, whole, window, elapsed }) =>
         window === undefined
           ? `${said}: reset since the reading`
           : `${said}: ${Math.round(window.percent)}% used${window.resetsAt === undefined || elapsed === undefined ? '' : `, ${elapsed}% of ${whole} gone, resets in ${span(window.resetsAt - now)}`}`,

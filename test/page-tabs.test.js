@@ -58,6 +58,8 @@ test("The browser's tab is named by what is open, whatever becomes of the termin
   await page.open(icons);
   page.viewer.answers('GET /api/sessions', { version: 1000, total: 2, sessions: [{ ...listed, title: 'Stop the clock' }] });
   await page.passes(60_000);
+  // its feed goes on out of sight, and tells what it is called there
+  await page.viewer.writes(checkout, { type: 'custom-title', customTitle: 'Stop the clock' });
 
   assert.deepEqual([terminalLeft, page.texts('title')], [[`${checkout.title} — Agent Lampboard`], [`${icons.title} — Agent Lampboard`]]);
 });
@@ -171,6 +173,16 @@ test('A tab opened by Alt+T stands beside the open one, Claude Code in it, and t
   await page.key('Enter');
 
   assert.deepEqual([page.tabs(), page.title(), screen(page)], [['tests', 'review', 'server', 'logs'], 'shop · review', '$ claude']);
+});
+
+test('Alt+T with another key held is left to the browser', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.key('Alt+Shift+T');
+  const left = page.cursor();
+  await page.key('Alt+T');
+
+  assert.deepEqual([left, page.cursor()], ['Prompt for Claude', 'Name of the new tab']);
 });
 
 test('A tab opens in the folder chosen for it, and not in one that is not there', async (t) => {
@@ -390,6 +402,15 @@ for (const { where, known, times } of [
     assert.deepEqual([page.texts(':root[data-herdr] .head-history').length, page.texts('.open-tabs-open').length], [times, times]);
   });
 }
+
+test('Ctrl+Tab goes back to a terminal as to a session', async (t) => {
+  const page = await openPage(t, knows, { at: '#/pane/w1:p2' });
+  await page.open(checkout);
+
+  await page.key('Ctrl+Tab');
+
+  assert.equal(page.address(), '#/pane/w1:p2');
+});
 
 test('Ctrl+Tab goes back to the tab opened before, though the page was loaded anew since', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });

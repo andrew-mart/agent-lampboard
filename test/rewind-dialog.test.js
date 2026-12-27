@@ -48,11 +48,25 @@ test('rewindDialog_Should_OfferAgyItsConversationWithItsFiles', () => {
   );
 });
 
+test('Why there was no rewind is told in the dialog, in the name of the agent whose session it is', async () => {
+  const viewer = createViewerByHand();
+  const dialog = createRewindDialog({ onDone: () => undefined });
+  const own = [...window.document.querySelectorAll('.rewind-dialog')].at(-1);
+  dialog.open('s1', prompt, 'codex');
+  const choice = own?.querySelector('[data-action="conversation"]');
+  assert.ok(choice instanceof window.HTMLButtonElement);
+
+  choice.click();
+  await viewer.next('POST /api/rewind').answer({ ok: false, error: 'busy' });
+
+  assert.deepEqual([own?.hasAttribute('open'), own?.querySelector('.rewind-status')?.textContent], [true, 'Codex is working — press Stop or wait, then rewind.']);
+});
+
 test('The rewind chosen is told to the viewer with its session and message; the dialog stays, saying so, when it does not answer', async () => {
   const viewer = createViewerByHand();
   /** @type {unknown[]} */
   const done = [];
-  const dialog = createRewindDialog({ onDone: (session, reply) => done.push([session, reply.prompt]) });
+  const dialog = createRewindDialog({ onDone: (session, { says, prompt: back }) => done.push([session, says, back]) });
   const own = [...window.document.querySelectorAll('.rewind-dialog')].at(-1);
   dialog.open('s1', prompt, 'claude');
   const choose = () => {
@@ -69,5 +83,5 @@ test('The rewind chosen is told to the viewer with its session and message; the 
 
   assert.deepEqual(body, { session: 's1', prompt: 'codex-1', action: 'conversation' });
   assert.deepEqual(unanswered, ['The viewer server did not answer.', true, []]);
-  assert.deepEqual([own?.hasAttribute('open'), done], [false, [['s1', 'Redraw the old map']]]);
+  assert.deepEqual([own?.hasAttribute('open'), done], [false, [['s1', 'Rewound. The message is back in the box — edit it and send.', 'Redraw the old map']]]);
 });

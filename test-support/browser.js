@@ -1,6 +1,8 @@
 // The browser a page under test is opened in: what a browser has and jsdom lacks, as much of it as the page asks for, and
 // what it keeps from one page to the next — its storage, its databases, its caches.
+import { createBrowserLocks } from './browser-locks.js';
 import { layOutFeeds } from './feed-layout.js';
+import { giveVoice } from './voice-line.js';
 
 const nothing = () => undefined;
 /** What a media query's answer is asked besides whether it holds: a page under test keeps its screen. */
@@ -28,7 +30,9 @@ const holding = { computer: [], phone: phoneScreen, 'home-screen app': [...phone
  *   localStorage?: Readonly<Record<string, string>>,
  *   sessionStorage?: Readonly<Record<string, string>>,
  *   databases?: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>>,
- * }} Kept — what pages before left in a browser; databases: by its name, the values in each of its stores by their keys
+ *   fields?: Readonly<Record<string, string>>,
+ * }} Kept — what pages before left in a browser; databases: by its name, the values in each of its stores by their keys;
+ *   fields: what was typed in the fields the page comes with, by their ids, as Firefox gives it back over a reload
  */
 
 /** @param {Device} device @param {Kept} [kept] */
@@ -100,11 +104,15 @@ export function createBrowser(device, kept = {}) {
       });
       Object.assign(window.URL, { createObjectURL: () => 'blob:picture', revokeObjectURL: nothing });
       Object.defineProperty(window.navigator, 'serviceWorker', { value: { register: async () => undefined, ready: Promise.resolve() } });
+      // none is held as a page opens: the one before it, gone, has let go of its own
+      Object.defineProperty(window.navigator, 'locks', { value: createBrowserLocks() });
       const loaded = files.map((path) => ({ name: new URL(path, window.location.href).href }));
       const openedAt = now();
-      Object.defineProperty(window, 'performance', { value: { now: () => now() - openedAt, getEntriesByType: () => loaded } });
+      const measured = { now: () => now() - openedAt, getEntriesByType: (/** @type {string} */ type) => (type === 'resource' ? loaded : []) };
+      Object.defineProperty(window, 'performance', { value: { ...measured, setResourceTimingBufferSize: nothing, clearResourceTimings: nothing } });
       if (device === 'home-screen app') Object.defineProperty(window.navigator, 'standalone', { value: true });
       layOutFeeds(window);
+      giveVoice(window);
       Object.assign(window.Element.prototype, { scrollIntoView: nothing, setPointerCapture: nothing });
       Object.assign(window.Range.prototype, { getClientRects: () => [], getBoundingClientRect: () => new window.DOMRect() });
       // a dialog takes the cursor as it opens and gives it back as it closes; the page behind it is not held back
@@ -134,6 +142,10 @@ export function createBrowser(device, kept = {}) {
       });
       // a canvas that draws nothing: a terminal measures its letters some other way
       window.HTMLCanvasElement.prototype.getContext = () => null;
+      for (const [id, typed] of Object.entries(kept.fields ?? {})) {
+        const field = window.document.getElementById(id);
+        if (field instanceof window.HTMLInputElement) field.value = typed;
+      }
     },
     /** What a page stored kept for the next one. @param {import('jsdom').DOMWindow} window */
     keep(window) {

@@ -31,6 +31,21 @@ test('A page has the look, the widths and the lists its user left the one before
   assert.deepEqual(page.texts('.lists-narrowed'), ['Work 1 hidden · 1 waiting', 'shop 1 hidden · 1 waiting']);
 });
 
+test('The list of every session is the one shown, with the options its user left the page before with', async (t) => {
+  const localStorage = { 'viewer.sidebar': 'sessions', 'viewer.follow': 'on', 'viewer.sdk': 'shown', 'viewer.workspaces': 'grouped', 'viewer.closed': 'only' };
+  const page = await openPage(t, knows, { kept: { localStorage } });
+
+  await page.press('Options of the list');
+
+  assert.deepEqual(page.texts('.sidebar-option input:checked + span'), ['Follow the active session', 'Show SDK sessions', 'Group by herdr workspace', 'Closed in herdr']);
+});
+
+test('A search the browser gives back as the page is loaded anew goes on', async (t) => {
+  const page = await openPage(t, knows, { kept: { fields: { search: checkout.title } } });
+
+  assert.deepEqual(page.list(), [checkout.title]);
+});
+
 test('What was begun on the page before goes on: the words in a box, what waits to be sent, the documents put away', async (t) => {
   const localStorage = {
     [`viewer.draft.${checkout.id}`]: 'half a prompt',
@@ -46,6 +61,20 @@ test('What was begun on the page before goes on: the words in a box, what waits 
   assert.deepEqual(page.viewer.asked('POST /api/send').map(({ body }) => [body.session, body.text]), [[icons.id, 'Run the tests']]);
   assert.deepEqual([page.texts('.doc-card'), page.texts('[data-session-tables="wide"] h1').length], [['a.md'], 1]);
   assert.match(page.texts('.side-answer').join(), /Which clock\?.*2\/2.*The real one\./);
+});
+
+// Before the viewer kept them, each browser did
+test('The flags a browser kept itself go to the viewer, and stand beside the session', async (t) => {
+  const flags = [{ id: 'a1', kind: 'answer', label: 'It waits for a real clock.', at: '2026-11-10T11:55:00.000Z' }];
+  const localStorage = { [`viewer.bookmarks.${checkout.id}`]: JSON.stringify(flags) };
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, kept: { localStorage } });
+  const beside = () => page.texts('.outline-item.bookmark');
+  const moved = beside();
+
+  await page.reload();
+
+  assert.deepEqual([moved, beside()], [['It waits for a real clock.'], ['It waits for a real clock.']]);
+  assert.equal(page.viewer.asked('POST /api/bookmarks').length, 1, 'told anew by the next page');
 });
 
 test('What was done on the page before is known: the tabs opened last, the answers seen, the folders of new workspaces', async (t) => {

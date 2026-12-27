@@ -4,9 +4,15 @@ import { JSDOM } from 'jsdom';
 
 // DOMPurify binds to window on import (through file-views), so the DOM is set up before the panel loads.
 const { window } = new JSDOM('<!doctype html><html><body><main id="layout"><aside id="panel" hidden></aside></main></body></html>', { url: 'http://localhost/' });
-Object.assign(globalThis, { window, document: window.document, NodeFilter: window.NodeFilter, Text: window.Text, Element: window.Element, HTMLAnchorElement: window.HTMLAnchorElement });
-// jsdom has no media queries: the page's theme is light
-window.matchMedia = () => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: false }));
+Object.assign(globalThis, { window, document: window.document, localStorage: window.localStorage, NodeFilter: window.NodeFilter, Text: window.Text, Element: window.Element, HTMLAnchorElement: window.HTMLAnchorElement });
+/** jsdom has no media queries. @param {(query: string) => boolean} holds */
+const setScreen = (holds) => {
+  window.matchMedia = (query) => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: holds(query) }));
+  globalThis.matchMedia = window.matchMedia;
+};
+/** The page's theme is light, it is wide, and used by a mouse. */
+const usualScreen = () => setScreen(() => false);
+usualScreen();
 // nor a layout: nothing is ever resized
 const noResizes = class { observe() {} disconnect() {} };
 Reflect.set(globalThis, 'ResizeObserver', noResizes);
@@ -16,8 +22,11 @@ window.Element.prototype.scrollIntoView = noScroll;
 const { createFilePanel } = await import('../public/view/file-panel.js');
 const { pageAround } = await import('../test-support/around-view.js');
 const around = pageAround(window);
-// what a test before left open goes with its panel
-beforeEach(() => window.document.body.replaceChildren());
+// what a test before left open goes with its panel, and what it had the browser remember
+beforeEach(() => {
+  window.document.body.replaceChildren();
+  window.localStorage.clear();
+});
 const { icon } = await import('../public/view/icons.js');
 const { lookUpName } = await import('../public/model/name-lookup.js');
 const { nameAt } = await import('../public/model/code-name.js');
@@ -42,19 +51,6 @@ const noTransfer = { address: () => '', upload: async () => ({ ok: false, error:
 /** What the viewer's language servers say of a name: by default there are none. @type {{ says: unknown }} */
 const languageServer = { says: { ok: false, error: 'no-server' } };
 
-/** Where the documents put away are kept, as a browser keeps them: what was written last is read. */
-function keptInMemory() {
-  /** @type {unknown} */
-  let value;
-  return {
-    read: () => value,
-    /** @param {unknown} next */
-    write: (next) => {
-      value = JSON.parse(JSON.stringify(next));
-    },
-  };
-}
-
 /**
  * What a test gives the panel of its page; what it does not give is not there.
  * @typedef {object} PanelPage
@@ -62,9 +58,8 @@ function keptInMemory() {
  * @property {readonly Match[]} lines - the lines the project's search finds a name among
  * @property {Promise<import('../public/view/file-panel.js').OpenInVsCode | undefined>} vscode - VS Code run by the viewer
  * @property {import('../public/view/file-panel.js').FileManager} fileManager - the computer's; the browser is elsewhere
+ * @property {() => void} onOpen - something is opened in it from outside
  * @property {() => void} onDocs - its documents changed, or it was opened or put away
- * @property {import('../public/view/file-panel.js').KeptDocs} kept - where the documents put away are kept: by default a
- *   store of this panel's own
  * @property {(id: string, session: string) => void} openKeptNote - a note kept, opened by the page
  * @property {import('../public/view/pin-button.js').PinFiles} pins - the files pinned beside the open session: by default
  *   no session is open to pin a file beside
@@ -82,8 +77,8 @@ function filePanel({
   lines = [],
   vscode = Promise.resolve(undefined),
   fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined },
+  onOpen = () => undefined,
   onDocs = () => undefined,
-  kept = keptInMemory(),
   openKeptNote = () => undefined,
   pins = { scopesOf: () => undefined, pin: async () => 'pinned', unpin: () => undefined },
   markdownEditor = async () => {
@@ -99,10 +94,10 @@ function filePanel({
   layout.append(panel);
   window.document.body.append(layout);
   const files = createFilePanel({
+    onOpen,
     onDocs,
     markdownEditor,
     notesEngine: { title: () => 'Edit notes as blocks, as Notion does (Milkdown)', switch: () => undefined },
-    keptDocs: kept,
     openKeptNote,
     panel,
     layout,
@@ -111,7 +106,6 @@ function filePanel({
     pins,
     fileManager,
     computers,
-    folderOrder: { value: () => 'name', choose: () => undefined },
     // a folder linked: a project of its own, with one file in it
     folder: (root) => ({ root, listFolder: async (path) => ({ ok: true, path, entries: [{ name: 'logo.svg', kind: 'file' }], more: false }), search: async () => undefined, lookUp: async () => undefined, links: async () => undefined, transfer: noTransfer }),
     // an icon that tells what it was asked for
@@ -169,7 +163,18 @@ const shopChanges = {
   loadDiff: async () => undefined,
 };
 /** A note as the page shows it in the panel. @param {string} id @param {() => Promise<void>} [reload] */
-const noteShown = (id, reload = async () => undefined) => ({ id, session: 'a1c2a10b-1111-4222-8333-000000000001', element: Object.assign(window.document.createElement('div'), { textContent: `What note ${id} says` }), actions: window.document.createElement('span'), name: () => `Note ${id}`, reload, summary: () => undefined });
+const noteShown = (id, reload = async () => undefined) => ({
+  id,
+  session: 'a1c2a10b-1111-4222-8333-000000000001',
+  element: Object.assign(window.document.createElement('div'), { textContent: `What note ${id} says` }),
+  actions: window.document.createElement('span'),
+  name: () => `Note ${id}`,
+  reload,
+  /** @returns {string | undefined} */
+  summary: () => undefined,
+  save: () => undefined,
+  remakeEditor: () => undefined,
+});
 /** A link's target. @param {string} path @param {number} [line] */
 const at = (path, line) => ({ path, line, endLine: undefined });
 
@@ -410,12 +415,7 @@ function serveTexts(texts) {
     return new Response(JSON.stringify(content === undefined ? { ok: false, error: 'not-found' } : { ok: true, content, version: 'v1' }));
   };
 }
-test('The file panel remembers wrapping across files and reloads without changing the text or its links', async (t) => {
-  Reflect.set(globalThis, 'localStorage', window.localStorage);
-  t.after(() => {
-    window.localStorage.clear();
-    Reflect.deleteProperty(globalThis, 'localStorage');
-  });
+test('The file panel remembers wrapping across files and reloads without changing the text or its links', async () => {
   const text = 'Read https://example.com/guide and the instructions below.\n\n  Keep these spaces.';
   serveTexts({ 'guide.txt': text, 'events.log': 'One long event' });
   const first = await openedAt('guide.txt');
@@ -552,12 +552,7 @@ const saidIn = (panel) => {
 
 // Blame shown once shows beside the files opened after, in a page loaded anew too, until it is pressed off; a file git
 // has no history of opens without it, and without a word
-test('filePanel_Should_KeepBlameForFilesOpenedAfter_And_StaySilentOverFileWithoutHistory', async (t) => {
-  Reflect.set(globalThis, 'localStorage', window.localStorage);
-  t.after(() => {
-    window.localStorage.clear();
-    Reflect.deleteProperty(globalThis, 'localStorage');
-  });
+test('filePanel_Should_KeepBlameForFilesOpenedAfter_And_StaySilentOverFileWithoutHistory', async () => {
   const runs = [{ line: 1, count: 1, commit: adding.sha }];
   serveBlamed({ 'D:/dev/x/cart.js': { content: 'one\n', runs }, 'D:/dev/x/draft.js': { content: 'one\n' }, 'D:/dev/x/total.js': { content: 'one\n', runs } });
   const first = await openedAt('D:/dev/x/cart.js');
@@ -939,15 +934,11 @@ test('A page linked at a line of it opens as its source, there', async () => {
 test('filePanel_Should_LetPagesFrameGrow_OnTouchScreen_PanelScrollingIt', async (t) => {
   serveTexts({ 'D:/dev/x/site/page.html': '<p>hi</p>\n' });
   const grows = async (/** @type {boolean} */ touch) => {
-    const asked = window.matchMedia;
-    window.matchMedia = (query) => /** @type {MediaQueryList} */ (/** @type {unknown} */ ({ matches: touch && query === '(pointer: coarse)' }));
-    t.after(() => {
-      window.matchMedia = asked;
-    });
+    setScreen((query) => touch && query === '(pointer: coarse)');
+    t.after(usualScreen);
     const { panel, open } = filePanel();
     open('D:/dev/x/site/page.html');
     await settled();
-    window.matchMedia = asked;
     return panel.querySelector('.panel-body > .fv-document')?.classList.contains('fv-grows');
   };
 
@@ -1008,7 +999,7 @@ test('filePanel_Should_ShowNoteOpenedFromItsName_UnderItsNameAsItIsNow', async (
   const shown = window.document.createElement('div');
   shown.className = 'note-panel';
   const named = { now: 'Plan for the week' };
-  const note = { id: 'n2', session: 'a1c2a10b-1111-4222-8333-000000000001', element: shown, actions: window.document.createElement('span'), name: () => named.now, reload: async () => undefined, summary: () => 'Written 27 Oct 2026, 09:05' };
+  const note = { ...noteShown('n2'), element: shown, name: () => named.now, summary: () => 'Written 27 Oct 2026, 09:05' };
   const title = () => [panel.querySelector('.panel-name')?.textContent, panel.querySelector('.panel-path')?.textContent];
 
   files.showNote(note);
@@ -1040,7 +1031,7 @@ test('filePanel_Should_ShowNotesButtonsInItsHeadBeforeReload_AndNoneForAFile', a
   /** The head's buttons shown, of the note's ✎ and ↻, in their order. */
   const shown = () => [...(head?.querySelectorAll('.note-panel-edit, .panel-reload') ?? [])].filter((one) => one.closest('[hidden]') === null).map((one) => (one.classList.contains('panel-reload') ? '↻' : '✎'));
 
-  files.showNote({ id: 'n1', session: 'a1c2a10b-1111-4222-8333-000000000001', element: window.document.createElement('div'), actions, name: () => 'Plan', reload: async () => undefined, summary: () => undefined });
+  files.showNote({ ...noteShown('n1'), actions });
   await new Promise((done) => setTimeout(done, 0));
   const note = shown();
   files.open({ path: 'D:/dev/shop/src/limits.ts', line: undefined, endLine: undefined });
@@ -1591,15 +1582,14 @@ test('filePanel_Should_PinFolderChosenInTree', async () => {
 // first, as this browser kept them; a file opens again where it was, a note is opened again by the page, in the session
 // it was opened from; one closed for good is kept no longer
 test('filePanel_Should_KeepDocumentsPutAway_OverReload_FileOpenedAgain_NoteByThePage', async () => {
-  const kept = keptInMemory();
-  const before = filePanel({ kept });
+  const before = filePanel();
   before.files.open({ path: 'D:/dev/shop/src/limits.ts', line: 42, endLine: undefined });
-  before.files.showNote({ id: 'n3', session: 'a1c2a10b-1111-4222-8333-000000000001', element: window.document.createElement('div'), actions: window.document.createElement('span'), name: () => 'Plan for the week', reload: async () => undefined, summary: () => undefined });
+  before.files.showNote({ ...noteShown('n3'), name: () => 'Plan for the week' });
   before.files.close();
   /** @type {string[][]} */
   const notesOpened = [];
 
-  const after = filePanel({ kept, openKeptNote: (id, session) => void notesOpened.push([id, session]) });
+  const after = filePanel({ openKeptNote: (id, session) => void notesOpened.push([id, session]) });
   /** @param {ReturnType<typeof filePanel>} one */
   const docs = (one) => one.files.docs().map((doc) => `${doc.kind} ${doc.name}`);
   const restored = docs(after);
@@ -1609,7 +1599,7 @@ test('filePanel_Should_KeepDocumentsPutAway_OverReload_FileOpenedAgain_NoteByThe
   after.files.forgetDoc(after.files.docs().find((doc) => doc.kind === 'note')?.key ?? '');
 
   assert.deepEqual(
-    { restored, notesOpened, fileShown, keptAfterClosing: docs(filePanel({ kept })) },
+    { restored, notesOpened, fileShown, keptAfterClosing: docs(filePanel()) },
     { restored: ['note Plan for the week', 'file limits.ts'], notesOpened: [['n3', 'a1c2a10b-1111-4222-8333-000000000001']], fileShown: 'D:/dev/shop/src/limits.ts', keptAfterClosing: ['file limits.ts'] },
   );
 });
@@ -1622,7 +1612,7 @@ test('filePanel_Should_ReopenWhatItShowedLast', async () => {
   const { panel, files } = filePanel();
   const shown = window.document.createElement('div');
   shown.className = 'note-panel';
-  const note = { id: 'n3', session: 'a1c2a10b-1111-4222-8333-000000000001', element: shown, actions: window.document.createElement('span'), name: () => 'Plan for the week', reload: async () => undefined, summary: () => 'Written 27 Oct 2026, 09:05' };
+  const note = { ...noteShown('n3'), element: shown };
 
   files.open({ path: 'D:/dev/shop/src/limits.ts', line: 42, endLine: undefined });
   files.close();
@@ -1637,12 +1627,7 @@ test('filePanel_Should_ReopenWhatItShowedLast', async () => {
 // A PDF or a Word document shows dimmed for the dark theme — a PDF's pages inverted, a Word document's paper dark
 // (style.css) — and in its own colours on a press, which this browser keeps for the documents of that kind opened after,
 // each kind its own; other files have no such button
-test('filePanel_Should_ShowDocumentInItsOwnColoursOnPress_KeptForDocumentsOfItsKind', async (t) => {
-  Reflect.set(globalThis, 'localStorage', window.localStorage);
-  t.after(() => {
-    window.localStorage.clear();
-    Reflect.deleteProperty(globalThis, 'localStorage');
-  });
+test('filePanel_Should_ShowDocumentInItsOwnColoursOnPress_KeptForDocumentsOfItsKind', async () => {
   /** @param {Element} panel */
   const ownColours = (panel) => panel.querySelector('.panel-body')?.classList.contains('own-colours');
   const { panel, open } = filePanel();
@@ -1883,7 +1868,7 @@ test('filePanel_Should_ReturnToNote_When_FollowingLinkFromNote_UnlessForgotten',
   noteElement.className = 'note-panel';
   const noteActions = window.document.createElement('span');
   noteActions.append(Object.assign(window.document.createElement('button'), { className: 'note-panel-edit' }));
-  const note = { id: 'n1', session: 'a1c2a10b-1111-4222-8333-000000000001', element: noteElement, actions: noteActions, name: () => 'Plan for the week', reload: async () => undefined, summary: () => 'Written today' };
+  const note = { ...noteShown('n1'), element: noteElement, actions: noteActions, name: () => 'Plan for the week', summary: () => 'Written today' };
   const backButton = () => {
     const button = panel.querySelector('.panel-back');
     assert.ok(button instanceof window.HTMLButtonElement);
@@ -2038,8 +2023,7 @@ test('filePanel_Should_RestoreViewModeAndScroll_When_GoingBackToDocument', async
 test('Putting a file away keeps its reading position and source view in the dock across a reload', async () => {
   const path = 'D:/dev/x/notes.md';
   serveTexts({ [path]: '# Notes\n\nA long document\n' });
-  const kept = keptInMemory();
-  const before = filePanel({ kept });
+  const before = filePanel();
   before.open(path);
   await settled();
   before.panel.querySelector('.panel-view-toggle')?.dispatchEvent(new window.MouseEvent('click'));
@@ -2050,7 +2034,7 @@ test('Putting a file away keeps its reading position and source view in the dock
   before.panel.querySelector('.panel-put-away')?.dispatchEvent(new window.MouseEvent('click'));
   assert.equal(before.panel.hidden, true);
 
-  const after = filePanel({ kept });
+  const after = filePanel();
   assert.ok(after.files.reopen());
   await settled();
   const restored = after.panel.querySelector('.panel-body');
@@ -2086,6 +2070,38 @@ test('Putting a file away again before it loads preserves the last reading posit
   files.reopen();
   await settled();
   assert.equal(body.scrollTop, 810);
+});
+
+// On a phone the panel is opened from what is slid in over the session, which is to make way for it
+test('Whatever is opened in the panel from outside is told before it shows; a link followed within it is not, nor the way back', async () => {
+  serveTexts({ 'D:/dev/shop/README.md': '# Shop\n' });
+  let opened = 0;
+  const { panel, files } = filePanel({ onOpen: () => void (opened += 1) });
+  /** @type {(() => unknown)[]} */
+  const ways = [
+    () => files.open(at('D:/dev/shop/README.md')),
+    () => files.showChanges(shopChanges),
+    () => files.showHistory(noteShown('history')),
+    () => files.showNote(noteShown('n1')),
+    () => files.showNotesHistory(noteShown('steps')),
+    () => files.showProject(shop),
+    () => files.showFolder('D:/dev/shop/docs/'),
+    () => files.showDoc('note:n1'),
+    () => files.reopen(),
+  ];
+  const told = [];
+  for (const way of ways) {
+    way();
+    told.push(opened);
+    await settled();
+  }
+
+  files.follow(at('D:/dev/shop/README.md'));
+  await settled();
+  await press(panel, '.panel-back');
+
+  // the note shown last is the one reopened: nothing else is opened for that
+  assert.deepEqual([told, opened], [[1, 2, 3, 4, 5, 6, 7, 8, 8], 8]);
 });
 
 // Gone back to the list a file was opened from, the panel shows the list: the file is put away among the documents, and
@@ -2213,6 +2229,29 @@ test('A link followed in the history of the notes leads back to the history', as
   assert.deepEqual([file.title, file.back, standing({ panel, files }).title], ['limits.ts', '← Notes history', 'Notes history']);
 });
 
+test('A list changed elsewhere is read anew as long as it is shown or Back leads to it, and no more once it is closed', async () => {
+  serveTexts({ 'D:/dev/shop/limits.ts': 'export const rate = 10;\n' });
+  const { panel, files } = filePanel();
+  let readings = 0;
+  /** What comes of a change: how often the history was read by then. */
+  const changed = async () => {
+    await files.listChanged(history);
+    return readings;
+  };
+  const history = { element: window.document.createElement('div'), reload: async () => void (readings += 1), summary: () => undefined };
+  files.showNotesHistory(history);
+  await settled();
+
+  const shown = await changed();
+  files.follow(at('D:/dev/shop/limits.ts'));
+  await settled();
+  const behind = await changed();
+  await press(panel, '.panel-back');
+  files.close();
+
+  assert.deepEqual([shown, behind, await changed()], [2, 3, 3]);
+});
+
 // A note put away and removed since — on another device — is found gone as its card is opened: nothing is left of it, no
 // empty note in the panel, no card
 test('A note removed since it was put away goes from the documents once its card is opened, the panel staying closed', async () => {
@@ -2288,13 +2327,12 @@ test("A file opened from the feed comes beside the project's files in place of t
 // What a file is, file-views tells, which comes a moment after the first file of a page is opened
 test('↻ pressed before a file is drawn draws it as it was opened: at its line, or as it was left', async () => {
   serveTexts({ 'D:/dev/x/page.html': '<p>\nhi\n</p>\n' });
-  const kept = keptInMemory();
-  const linked = filePanel({ kept });
+  const linked = filePanel();
   linked.files.open(at('D:/dev/x/page.html', 2));
   await press(linked.panel, '.panel-reload');
   linked.files.close();
   // the page loaded anew, the file opened from its card
-  const again = filePanel({ kept });
+  const again = filePanel();
   again.files.reopen();
   await press(again.panel, '.panel-reload');
 
@@ -2518,3 +2556,22 @@ test('That a computer does not answer is not said over a file opened meanwhile',
 
   assert.equal(inSight(panel, '.panel-away'), undefined);
 });
+
+for (const { where, isNarrow, goesDown } of [{ where: 'On a phone', isNarrow: true, goesDown: 'translateY(40px)' }, { where: 'On a wide screen', isNarrow: false, goesDown: '' }]) {
+  test(`${where} the panel ${isNarrow ? 'goes down with the finger that pulls its top, and back up' : 'stays in its place'} if it was not pulled far`, (t) => {
+    setScreen(() => isNarrow);
+    t.after(usualScreen);
+    const { panel, files } = filePanel();
+    files.showProject(shop);
+    const top = panel.querySelector('.panel-top');
+    /** @param {string} type @param {number} [clientY] */
+    const touch = (type, clientY) => void top?.dispatchEvent(Object.assign(new window.Event(type), { touches: clientY === undefined ? [] : [{ clientX: 0, clientY }] }));
+
+    touch('touchstart', 100);
+    touch('touchmove', 140);
+    const pulled = panel.style.transform;
+    touch('touchend');
+
+    assert.deepEqual([pulled, panel.style.transform, files.isOpen()], [goesDown, '', true]);
+  });
+}

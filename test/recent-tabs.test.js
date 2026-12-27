@@ -10,19 +10,19 @@ const session = (id) => ({ kind: 'session', id });
 const pane = (id) => ({ kind: 'pane', id });
 
 // The tabs opened in the page, the latest first: one opened again moves to the front, once; the oldest go past the limit
-test('noteOpened_Should_PutWhatIsOpenedFirst_OnceAndUpToLimit', () => {
-  const opened = [session('s1'), pane('w1:p2'), session('s1')].reduce((recent, place) => noteOpened(recent, place, 3), /** @type {readonly Opened[]} */ ([]));
+test('What is opened goes first, once, and forty are kept', () => {
+  /** @param {readonly Opened[]} places */
+  const opened = (places) => places.reduce((recent, place) => noteOpened(recent, place), /** @type {readonly Opened[]} */ ([]));
+  const many = Array.from({ length: 41 }, (_, index) => session(`s${index}`));
 
-  assert.deepEqual(
-    { opened, limited: noteOpened([session('s1'), pane('w1:p2'), session('s3')], session('s4'), 3) },
-    { opened: [session('s1'), pane('w1:p2')], limited: [session('s4'), session('s1'), pane('w1:p2')] },
-  );
+  assert.deepEqual(opened([session('s1'), pane('w1:p2'), session('s1')]), [session('s1'), pane('w1:p2')]);
+  assert.deepEqual([opened(many).length, opened(many).at(-1)], [40, session('s1')]);
 });
 
 // What the browser kept: places of another shape are left out
 test('parseRecent_Should_ReadPlacesKept_LeavingOutOthers', () => {
-  assert.deepEqual(parseRecent([session('s1'), { kind: 'pane', id: 7 }, { kind: 'tab', id: 'x' }, pane('w1:p2'), 'session']), [session('s1'), pane('w1:p2')]);
-  assert.deepEqual(parseRecent('[]'), []);
+  assert.deepEqual(parseRecent(JSON.stringify([session('s1'), { kind: 'pane', id: 7 }, { kind: 'tab', id: 'x' }, pane('w1:p2'), 'session'])), [session('s1'), pane('w1:p2')]);
+  assert.deepEqual(['', '[', '{}', '"[]"'].map(parseRecent), [[], [], [], []]);
 });
 
 // A workspace opens where its user left it: on its tab opened in the page last. None opened yet, or closed since — on the

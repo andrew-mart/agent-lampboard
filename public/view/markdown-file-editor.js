@@ -4,6 +4,7 @@
 // by Save or Ctrl+S, not as a note is, a second after the typing stops — the session may be writing the file too. It
 // looks as a note open in the side panel does.
 import { h } from './dom.js';
+import { emptyNoteSays } from './note-editor.js';
 
 /**
  * @param {HTMLElement} host
@@ -16,7 +17,7 @@ export async function mountMarkdownFileEditor(host, { text, onChange, onSave }, 
   // in a note editor's box, as a note's editor is: the notes' look
   const place = h('div', { className: 'note-editor-host preview' });
   host.replaceChildren(h('div', { className: 'note-editor markdown-file' }, [place]));
-  const mounted = await mount(place, { text, shown: 'preview', placeholder: 'Markdown: # a heading, - a list, ``` code', onChange: () => onChange(), onBlur: () => undefined, onOpen });
+  const mounted = await mount(place, { text, shown: 'preview', placeholder: emptyNoteSays, onChange: () => onChange(), onBlur: () => undefined, onOpen });
   // Ctrl+S saves, as it does in the code editor
   host.addEventListener('keydown', (event) => {
     if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;

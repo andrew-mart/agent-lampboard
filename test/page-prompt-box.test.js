@@ -70,7 +70,8 @@ const givenBack = [
   },
 ];
 
-for (const { what, request, answer, words, act } of givenBack) {
+// a side question does not come among words written meanwhile
+for (const { what, request, answer, words, act } of givenBack.filter((one) => one.request !== 'POST /api/btw')) {
   test(`${what} is in the box of its session, another one looked at before it came`, async (t) => {
     const page = await openPage(t, knows, atCheckout);
     page.viewer.answers(request, answer);
@@ -87,7 +88,8 @@ for (const { what, request, answer, words, act } of givenBack) {
 
     assert.deepEqual([shown, page.box().text], [`${words}\n\nKeep it short`, `${words}\n\nKeep it short.`]);
   });
-
+}
+for (const { what, request, answer, words, act } of givenBack) {
   test(`${what} is in the box of its session and no other, coming while another one is shown`, async (t) => {
     const page = await openPage(t, knows, atCheckout);
     page.viewer.answers(request, answer);
@@ -180,17 +182,83 @@ test('A prompt whose page is opened anew before it was answered goes again, and 
   assert.deepEqual([page.box().text, waiting(page)], ['', []]);
 });
 
-test('A side question refused comes back to the box beside the words typed meanwhile', async (t) => {
+test('A prompt whose page was gone before it was answered is with its agent once, though the viewer was started again since, and the reader is asked nothing', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  page.viewer.hold('POST /api/send', { times: 1 });
+  await page.type('Commit it and push');
+  await page.key('Enter');
+  await page.open(icons);
+
+  await page.viewer.restarts();
+  await page.reload();
+
+  const [first, again, ...more] = page.viewer.asked('POST /api/send').map(({ body }) => body.id);
+  assert.deepEqual([again, more], [first, []], 'the viewer tells by the id that it typed it');
+  await page.viewer.takes(checkout);
+  await page.open(checkout);
+  assert.equal(page.feed().filter((words) => words.includes('Commit it and push')).length, 1);
+  assert.deepEqual([page.box().text, waiting(page), page.texts('.composer-status')], ['', [], ['The prompt that waited went to the terminal.']]);
+});
+
+test('A prompt that the agent has written down stands in the feed once, though the viewer says only after that that it was typed', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  /** How often the feed has it, written down or as sent. */
+  const times = () => page.feed().filter((words) => words.includes('Run the tests')).length;
+  page.viewer.hold('POST /api/send', { times: 1 });
+  await page.type('Run the tests');
+  await page.key('Enter');
+  await page.viewer.takes(checkout);
+
+  await page.reload();
+  const anew = times();
+  await page.type('Run the tests');
+  await page.key('Enter');
+
+  assert.deepEqual([anew, times()], [1, 2]);
+});
+
+test('A prompt that the agent has written down stands in the feed once, though the viewer does not answer for minutes after that', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  page.viewer.hold('POST /api/send', { times: 2 });
+  await page.type('Run the tests');
+  await page.key('Enter');
+  await page.viewer.takes(checkout);
+
+  await page.passes(3 * 60_000);
+
+  assert.deepEqual([page.feed().filter((words) => words.includes('Run the tests')).length, waiting(page)], [1, []]);
+});
+
+test('A prompt taken after its session was left stands in the feed as the session is come back to', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  page.viewer.hold('POST /api/send');
+  await page.type('Run the tests');
+  await page.key('Enter');
+
+  await page.open(icons);
+  await page.viewer.release('POST /api/send');
+  const elsewhere = page.feed().includes('Run the tests');
+  await page.open(checkout);
+
+  assert.deepEqual([elsewhere, page.feed().includes('Run the tests')], [false, true]);
+});
+
+test('A side question refused leaves the words typed meanwhile alone in the box: Enter sends them, not the question with them', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   page.viewer.answers('POST /api/btw', { ok: false, error: 'box-not-empty' });
   page.viewer.hold('POST /api/btw');
   await page.type('/btw Which clock?');
   await page.key('Enter');
+  await page.open(icons);
+  await page.open(checkout);
 
   await page.type('Then commit');
   await page.viewer.release('POST /api/btw');
+  const over = page.texts('.side-answer-text');
+  await page.key('Enter');
 
-  assert.equal(page.box().text, '/btw Which clock?\n\nThen commit');
+  assert.match(over.join(), /send or clear it there first/);
+  assert.deepEqual([sent(page), page.texts('.side-answer-question')], [[[checkout.id, 'Then commit']], ['Which clock?']]);
 });
 
 // a phone loses the requests under way as its browser is put away: such a one neither ends nor fails
@@ -239,6 +307,18 @@ test('Only what was typed since a prompt went is set aside while it is on its wa
   assert.deepEqual([sent(page), page.texts('.later-text'), page.box().text], [[[checkout.id, 'Run the tests']], ['Then commit'], '']);
 });
 
+test('A command that opened a dialog in the terminal is not awaited in the feed: it may never be written down', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  await page.type('/mcp');
+  await page.key('Enter');
+  const awaited = page.feed().includes('/mcp');
+
+  page.viewer.answers('GET /api/live', { state: 'live', status: 'idle', pane: 'w1:p1', queued: [], dialog: rewindMenu });
+  await page.passes(15_000);
+
+  assert.deepEqual([awaited, page.feed().includes('/mcp')], [true, false]);
+});
+
 test('What waits for a session not shown goes in its order, each once, as soon as its agent asks nothing any more', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   await page.viewer.leaves();
@@ -258,6 +338,34 @@ test('What waits for a session not shown goes in its order, each once, as soon a
 
   assert.deepEqual([whileAsked, onceAnswered], [[], [[checkout.id, 'Run the tests'], [checkout.id, 'Then commit']]]);
   assert.deepEqual([sent(page).length, waiting(page)], [2, []]);
+});
+
+test('What waits for a session not shown goes as soon as the viewer is back, though the page has not noticed that it was away', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  await page.viewer.leaves();
+  await page.type('Run the tests');
+  await page.key('Enter');
+  await page.open(icons);
+
+  await page.viewer.comesBack();
+
+  assert.deepEqual(sent(page), [[checkout.id, 'Run the tests']]);
+});
+
+test('What waits for a session not shown goes within a minute of its agent being answered, though herdr shows nothing else by it', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  await page.viewer.leaves();
+  await page.type('Run the tests');
+  await page.key('Enter');
+  await page.open(icons);
+  page.viewer.answers('GET /api/live', { state: 'live', status: 'idle', pane: 'w1:p1', queued: [], dialog: rewindMenu });
+  await page.viewer.comesBack();
+  const whileAsked = sent(page);
+
+  page.viewer.answers('GET /api/live', { state: 'live', status: 'idle', pane: 'w1:p1', queued: [] });
+  await page.passes(60_000);
+
+  assert.deepEqual([whileAsked, sent(page)], [[], [[checkout.id, 'Run the tests']]]);
 });
 
 test('The phrases over the box are counted anew as a prompt is sent; turned off, they are not asked for', async (t) => {

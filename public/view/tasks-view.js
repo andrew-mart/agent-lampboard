@@ -36,7 +36,7 @@ const idleEveryMs = 60_000;
 const outputEveryMs = 1500;
 /** How many running tasks the line names; the rest it counts. */
 const namedRunning = 3;
-const notKept = 'The output is no longer kept: Claude Code clears it after a while.';
+const notKept = 'The output is no longer kept: it is cleared after a while.';
 
 /**
  * @param {{

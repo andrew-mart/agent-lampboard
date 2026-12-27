@@ -62,11 +62,17 @@ test('parseIconTheme_Should_KeepWhatItCanRead', () => {
   );
 });
 
-test('Icons are plain until the theme comes, asked for once by them all', async () => {
+/** A page whose system has the light theme. */
+function openPage() {
   const { window } = new JSDOM('');
-  Object.assign(globalThis, { document: window.document });
+  Object.assign(window, { matchMedia: () => ({ matches: false }) });
+  Object.assign(globalThis, { window, document: window.document });
+}
+
+test('Icons are plain until the theme comes, asked for once by them all', async () => {
+  openPage();
   const viewer = createViewerByHand();
-  const iconOf = createFileIcons({ light: () => false });
+  const iconOf = createFileIcons();
   const icons = [iconOf('limits.ts', 'file', false), iconOf('src', 'folder', true)];
   const drawn = () => icons.map((icon) => /[^/]+$/.exec(icon.getAttribute('src') ?? '')?.[0]);
 
@@ -77,4 +83,17 @@ test('Icons are plain until the theme comes, asked for once by them all', async 
   assert.equal(asked.length, 1);
   assert.match(asked.join(), /\/vendor\/file-icons\/theme\.json$/);
   assert.deepEqual([plain, drawn()], [['file.svg', 'folder-open.svg'], ['typescript.svg', 'folder-src-open.svg']]);
+});
+
+test('A theme that did not come, the viewer out of reach, is asked for again as the next icon is drawn', async () => {
+  openPage();
+  const viewer = createViewerByHand();
+  const iconOf = createFileIcons();
+  iconOf('limits.ts', 'file', false);
+  await viewer.next(viewer.waiting()[0] ?? 'nothing').fail();
+
+  const icon = iconOf('limits.ts', 'file', false);
+  await viewer.next(viewer.waiting()[0] ?? 'nothing').answer(theme);
+
+  assert.match(icon.getAttribute('src') ?? '', /typescript\.svg$/);
 });

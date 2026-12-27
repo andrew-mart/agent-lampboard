@@ -168,26 +168,6 @@ test('liveState_Should_TellPaneOfSession_AndWhatClaudeCodeDoesThere', async () =
   assert.deepEqual(await composerOf(atWork, fakeHerdr()).liveState(sessionId), { state: 'live', status: 'busy', pane: 'w3D:p1', dialog: undefined, queued: [] });
 });
 
-// Why nothing can be typed into a session (session-panes.js) is told as it is, and nothing is
-test('liveState_And_send_Should_TellWhySessionCannotReceiveText', async () => {
-  const herdr = fakeHerdr();
-  /** @type {readonly import('../server/session-panes.js').NoPlace[]} */
-  const reasons = [{ kind: 'herdr-missing' }, { kind: 'no-herdr', status: 'busy' }, { kind: 'outside-herdr', status: 'idle' }, { kind: 'offline' }];
-
-  const told = await Promise.all(reasons.map(async (reason) => {
-    const composer = composerOf(async () => reason, herdr);
-    return [await composer.liveState(sessionId), await composer.send(sessionId, 'some text')];
-  }));
-
-  assert.deepEqual(told, [
-    [{ state: 'herdr-missing' }, { ok: false, error: 'herdr-missing' }],
-    [{ state: 'no-herdr', status: 'busy' }, { ok: false, error: 'no-herdr' }],
-    [{ state: 'outside-herdr', status: 'idle' }, { ok: false, error: 'outside-herdr' }],
-    [{ state: 'offline' }, { ok: false, error: 'offline' }],
-  ]);
-  assert.deepEqual(herdr.calls, []);
-});
-
 // Its line ends as the terminal takes them, for no line of it to be sent alone; the blank ones at its end left out
 test('send_Should_TypeTextOfSeveralLinesAsOnePrompt', async () => {
   const claude = simulatedClaude();

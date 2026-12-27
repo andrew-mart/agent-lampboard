@@ -14,24 +14,46 @@ async function uploaded({ viewer }) {
   return viewer.next('POST /api/send');
 }
 
+/** Every look at the terminal under way finds it so. @param {Page} page @param {unknown} live */
+async function isSeen({ viewer }, live) {
+  while (viewer.waiting().includes('GET /api/live')) await viewer.next('GET /api/live').answer(live);
+  await settled();
+}
+
+/**
+ * The request that carries a prompt with a picture breaks off, and the viewer is out of reach for longer than it is looked for.
+ * @param {Page} page
+ * @param {ReturnType<Page['viewer']['next']>} request
+ */
+async function isCutOff(page, request) {
+  await request.fail();
+  for (let looks = 0; looks < 4; looks += 1) {
+    await isSeen(page, outOfReach);
+    await page.passes(3000);
+  }
+  await page.isLookedAt(idle);
+}
+
 eachInItsOwnBrowser();
 
 // ---------- A prompt goes to the terminal
 
-test('A prompt goes once, though Enter is pressed again while it is on its way, and nothing goes from an empty box', async (t) => {
+test('A prompt goes once, though Enter is pressed again as it is on its way, and nothing goes from an empty box', async (t) => {
   const page = openPage(t);
   await page.open(busy);
-  page.box.send();
-  page.write('  ');
+  await page.send();
+  await page.write('  ');
   const fromEmpty = page.told();
 
-  page.write('Run the tests');
-  const { body } = page.viewer.next('POST /api/send');
-  page.write('Then commit');
+  page.box.type('Run the tests');
+  page.box.send();
+  page.box.send();
   page.box.send({ now: true });
+  await settled();
+  const { body } = page.viewer.next('POST /api/send');
 
-  assert.deepEqual([fromEmpty, page.told()], [[], []]);
-  assert.deepEqual([body.text, page.shown().text], ['Run the tests', 'Then commit']);
+  assert.deepEqual([fromEmpty, page.told(), page.shown().waiting], [[], [], []]);
+  assert.equal(body.text, 'Run the tests');
 });
 
 test('A prompt goes behind those the agent works on, unless it is sent now; sent now from an empty box, its queue goes', async (t) => {
@@ -41,7 +63,7 @@ test('A prompt goes behind those the agent works on, unless it is sent now; sent
 
   for (const [text, how] of /** @type {const} */ ([['Then commit', {}], ['Stop that', { now: true }], ['  ', { now: true }]])) {
     page.box.type(text);
-    page.box.send(how);
+    await page.send(how);
     const request = page.viewer.next('POST /api/send');
     sent.push([request.body.text, request.body.now, request.body.throughFile]);
     await request.answer(taken);
@@ -59,6 +81,7 @@ test('The queue of the agent is sent once at a time, and as another prompt each 
   for (let times = 0; times < 2; times += 1) {
     page.box.send({ now: true });
     page.box.sendQueue();
+    await settled();
     const request = page.viewer.next('POST /api/send');
     assert.deepEqual(page.told(), []);
     ids.push(request.body.id);
@@ -70,13 +93,42 @@ test('The queue of the agent is sent once at a time, and as another prompt each 
   assert.deepEqual([page.shown().waiting, page.shown().notice?.tone], [[], 'error']);
 });
 
+test('Words and pictures in the box stay there as the queue of the agent is sent on', async (t) => {
+  const page = openPage(t);
+  await page.open(busy);
+  await page.box.attach([picture('shot.png')]);
+  page.box.type('Half a thought');
+  const inTheBox = () => [page.shown().text, page.shown().images.length, page.draft()];
+
+  page.box.sendQueue();
+  const meanwhile = inTheBox();
+  await page.viewer.next('POST /api/send').answer(taken);
+
+  assert.deepEqual([meanwhile, inTheBox()], [['Half a thought', 1, 'Half a thought'], ['Half a thought', 1, 'Half a thought']]);
+});
+
+test('A prompt that something in front of the viewer minds is with the reader again, who is told its number, and the next one goes', async (t) => {
+  const page = openPage(t);
+  await page.open();
+
+  await page.write('Drop the tables');
+  await page.viewer.next('POST /api/send').isStopped(403);
+  const back = [page.shown().text, page.shown().waiting, page.shown().notice?.text];
+  page.box.type('Run the tests');
+  await page.send();
+  await page.viewer.next('POST /api/send').answer(taken);
+
+  assert.deepEqual(back, ['Drop the tables', [], 'Something in front of the viewer did not let it through (HTTP 403). The text stays in the box.']);
+  assert.deepEqual([page.inFeed, page.shown().text], [['Run the tests'], '']);
+});
+
 test('The same words sent twice are two prompts', async (t) => {
   const page = openPage(t);
   await page.open();
   const ids = [];
 
   for (let times = 0; times < 2; times += 1) {
-    page.write('Go on');
+    await page.write('Go on');
     const request = page.viewer.next('POST /api/send');
     ids.push(request.body.id);
     await request.answer(taken);
@@ -91,12 +143,12 @@ test('The button turns for as long as a prompt goes, and shows a tick for a mome
   await page.open();
   const signs = [];
   for (const answer of [refused, taken]) {
-    page.write('Run the tests');
+    await page.write('Run the tests');
     await page.viewer.next('POST /api/send').answer(answer);
     signs.push(page.shown().sign);
   }
 
-  page.write('Then commit');
+  await page.write('Then commit');
   await page.passes(10_000);
   signs.push(page.shown().sign);
   await page.viewer.next('POST /api/send').answer(taken);
@@ -122,7 +174,7 @@ test('What went well is said for a moment; what went wrong stays until something
   await page.passes(4000);
   seen.push(said());
   page.box.say('Not stopped', 'error');
-  page.write('Run the tests');
+  await page.write('Run the tests');
   seen.push(said());
 
   assert.deepEqual(seen, ['Not stopped', undefined, undefined]);
@@ -133,12 +185,12 @@ test('What went well is said for a moment; what went wrong stays until something
 test('A prompt whose request is lost under way is sent once more under its id; that lost too, it waits, out of the box', async (t) => {
   const page = openPage(t);
   await page.open();
-  page.write('Run the tests');
+  await page.write('Run the tests');
   const first = page.viewer.next('POST /api/send');
 
-  await page.passes(30_000);
+  await page.passes(31_000);
   const second = page.viewer.next('POST /api/send');
-  await page.passes(30_000);
+  await page.passes(31_000);
 
   assert.equal(second.body.id, first.body.id);
   assert.deepEqual(page.shown().waiting.map(({ id, text }) => [id, text]), [[first.body.id, 'Run the tests']]);
@@ -148,31 +200,99 @@ test('A prompt whose request is lost under way is sent once more under its id; t
 test('A prompt sent while others wait goes after them; past one that was refused it goes at once', async (t) => {
   const page = openPage(t);
   await page.open(outOfReach);
-  page.write('Run the tests');
+  await page.write('Run the tests');
   await page.isLookedAt(idle);
   const first = page.viewer.next('POST /api/send');
 
-  page.write('Then commit');
+  await page.write('Then commit');
   const line = wordsOf(page.shown().waiting);
   await first.answer(refused);
-  page.write('Then push');
+  await page.write('Then push');
   const past = page.viewer.next('POST /api/send');
 
   assert.deepEqual(line, ['Run the tests', 'Then commit']);
   assert.deepEqual([past.body.text, page.told()], ['Then push', []]);
 });
 
+test('A prompt sent while another is on its way goes after it, and waits for the reader where that one did not go', async (t) => {
+  const seen = [];
+  for (const answer of [taken, refused]) {
+    const page = openPage(t);
+    await page.open();
+    await page.write('Run the tests');
+    const first = page.viewer.next('POST /api/send');
+
+    await page.write('Then commit');
+    await isSeen(page, idle);
+    const meanwhile = [page.told(), page.shown().text];
+    await first.answer(answer);
+    await isSeen(page, idle);
+    seen.push([meanwhile, page.told(), page.shown().text, page.shown().waiting.map(({ text, refused: why }) => [text, why])]);
+    page.leave();
+  }
+
+  const meanwhile = [[], ''];
+  assert.deepEqual(seen, [
+    [meanwhile, ['POST /api/send'], '', [['Then commit', undefined]]],
+    [meanwhile, [], 'Run the tests', [['Then commit', 'The prompt before it did not go.']]],
+  ]);
+});
+
+test('What was sent behind a prompt is held back each time that one does not go, pictures alone too, but not for the queue of the agent', async (t) => {
+  const page = openPage(t);
+  await page.open(busy);
+  /** What is on its way now is answered so, a prompt sent behind it: which of them wait then, and why. @param {string} words @param {unknown} answer */
+  const behind = async (words, answer) => {
+    const request = page.viewer.next('POST /api/send');
+    await page.write(words);
+    await request.answer(answer);
+    await isSeen(page, busy);
+    return page.shown().waiting.map(({ text, refused: why }) => [text, why]);
+  };
+  const heldBack = 'The prompt before it did not go.';
+
+  await page.write('Run the tests');
+  const taking = await behind('Then commit', taken);
+  await page.viewer.next('POST /api/send').answer(taken);
+  page.box.sendQueue();
+  await settled();
+  const queueRefused = await behind('And push', refused);
+  await page.viewer.next('POST /api/send').answer(taken);
+  await page.box.attach([picture('shot.png')]);
+  await page.send();
+  await page.viewer.next('POST /api/upload').answer({ ok: true, name: 'shot.png' });
+  const pictureRefused = await behind('Look at it', refused);
+
+  assert.deepEqual([taking, queueRefused, pictureRefused], [[['Then commit', undefined]], [['And push', undefined]], [['Look at it', heldBack]]]);
+});
+
+test('Words that are to go another way than the line has them go stay in the box while a prompt is on its way', async (t) => {
+  const page = openPage(t);
+  await page.open(busy);
+  await page.write('Run the tests');
+  page.viewer.next('POST /api/send');
+
+  const left = [];
+  for (const { words, ...how } of [{ words: 'Then commit', now: true }, { words: 'Then commit', throughFile: true }, { words: '/btw Which clock?' }]) {
+    page.box.type(words);
+    await page.send(how);
+    left.push([page.shown().text, page.shown().waiting, page.told()]);
+  }
+
+  assert.deepEqual(left, [['Then commit', [], []], ['Then commit', [], []], ['/btw Which clock?', [], []]]);
+});
+
 test('A prompt sent behind others that wait has them go at once', async (t) => {
   const page = openPage(t);
   await page.open();
-  page.write('Run the tests');
+  await page.write('Run the tests');
   await page.viewer.next('POST /api/send').fail();
   // the viewer is there, and lost the prompt twice
   await page.viewer.next('GET /api/live').answer(idle);
   await page.viewer.next('POST /api/send').fail();
   const before = page.viewer.waiting().filter((name) => name === 'GET /api/live');
 
-  page.write('Then commit');
+  await page.write('Then commit');
   await page.viewer.next('GET /api/live').answer(idle);
 
   assert.deepEqual([before, page.viewer.next('POST /api/send').body.text], [[], 'Run the tests']);
@@ -181,20 +301,20 @@ test('A prompt sent behind others that wait has them go at once', async (t) => {
 test('Sent past the queue of the agent, through a file, or with pictures, a prompt goes so though others wait', async (t) => {
   const page = openPage(t);
   await page.open(outOfReach);
-  page.write('Run the tests');
+  await page.write('Run the tests');
   await page.isLookedAt(busy);
   page.viewer.next('POST /api/send');
   const sent = [];
 
   for (const how of [{ now: true }, { throughFile: true }]) {
     page.box.type('Stop that');
-    page.box.send(how);
+    await page.send(how);
     const request = page.viewer.next('POST /api/send');
     sent.push([request.body.text, request.body.now, request.body.throughFile]);
     await request.answer(taken);
   }
   await page.box.attach([picture('shot.png')]);
-  page.write('Look at this');
+  await page.write('Look at this');
   sent.push([(await uploaded(page)).body.text]);
 
   assert.deepEqual(sent, [['Stop that', true, undefined], ['Stop that', undefined, true], ['Look at this']]);
@@ -203,7 +323,7 @@ test('Sent past the queue of the agent, through a file, or with pictures, a prom
 test('One that waits and was refused is not in the feed; sent again it goes under its id, and is', async (t) => {
   const page = openPage(t);
   await page.open(outOfReach);
-  page.write('Run the tests');
+  await page.write('Run the tests');
   await page.isLookedAt(idle);
   const first = page.viewer.next('POST /api/send');
   await first.answer(refused);
@@ -223,22 +343,27 @@ test('One that waits and was refused is not in the feed; sent again it goes unde
 test('One that waits is taken back into the box after what it holds, and does not go', async (t) => {
   const page = openPage(t);
   await page.open(outOfReach);
-  page.write('Then commit');
+  await page.write('Look first');
+  await page.write('Then commit');
   page.box.type('Run the tests');
-  const [waits] = page.shown().waiting;
-  assert.ok(waits);
+  const [first, second] = page.shown().waiting;
+  assert.ok(first && second);
 
-  page.box.takeWaiting(waits.id);
+  page.box.takeWaiting(second.id);
+  await settled();
+  const afterOne = [page.shown().text, wordsOf(page.shown().waiting)];
+  page.box.takeWaiting(first.id);
   await settled();
   await page.isLookedAt(idle);
 
-  assert.deepEqual([page.shown().text, page.shown().waiting, page.told()], ['Run the tests\n\nThen commit', [], []]);
+  assert.deepEqual(afterOne, ['Run the tests\n\nThen commit', ['Look first']]);
+  assert.deepEqual([page.shown().text, page.shown().waiting, page.told()], ['Run the tests\n\nThen commit\n\nLook first', [], []]);
 });
 
 test('A prompt on its way from another tab is not taken back here, and the box says so: refused there, it is in the box there alone', async (t) => {
   const elsewhere = openPage(t);
   await elsewhere.open();
-  elsewhere.write('Run the tests');
+  await elsewhere.write('Run the tests');
   await settled();
   const here = openPage(t, { after: elsewhere });
   await here.open();
@@ -257,37 +382,33 @@ test('A prompt on its way from another tab is not taken back here, and the box s
   assert.deepEqual([elsewhere.shown().text, here.shown().text, here.shown().waiting, here.told()], ['Run the tests', '', [], []]);
 });
 
-test('What waits for a session not shown is refused once, and told why, where the session does not run', async (t) => {
+test('What waits stays so while the viewer, herdr or the agent is away, its session shown or not, and goes by itself once the session runs again', async (t) => {
   const page = openPage(t);
+  const away = [outOfReach, ended, { state: 'no-herdr', status: 'idle' }];
   await page.open(outOfReach);
-  page.write('Run the tests');
+  await page.write('Run the tests');
+  await page.write('Then commit');
+
+  for (const live of away) await page.isLookedAt(live);
+  const inTheBox = page.shown().waiting.map(({ refused: why }) => why);
   page.leave();
-
+  /** The page has what waits go, the terminal showing this. @param {unknown} live */
+  const triesAgain = async (live) => {
+    page.boxes.sendWaiting();
+    await page.viewer.next('GET /api/live').answer(live);
+    await settled();
+  };
+  for (const live of away) await triesAgain(live);
+  const meanwhile = page.told();
+  await triesAgain(idle);
+  await page.viewer.next('POST /api/send').answer(taken);
+  await page.viewer.next('POST /api/send').answer(taken);
   page.boxes.sendWaiting();
-  await page.viewer.next('GET /api/live').answer(ended);
-  await settled();
-  await page.viewer.next('POST /api/send').answer(refused);
-  page.boxes.sendWaiting();
-  const asked = page.viewer.waiting().filter((name) => name !== 'GET /api/later');
-  await page.open(ended);
-
-  assert.deepEqual(asked, []);
-  assert.deepEqual(page.shown().waiting.map(({ refused: why }) => why), ['The session is no longer running.']);
-});
-
-test('What waits stays so while the viewer is out of reach, and in the box shown while its session does not run: it may be opened again', async (t) => {
-  const page = openPage(t);
-  await page.open(outOfReach);
-  page.write('Run the tests');
-  await page.isLookedAt(ended);
-  const shown = page.told();
-  page.leave();
-
-  page.boxes.sendWaiting();
-  await page.viewer.next('GET /api/live').answer(outOfReach);
   await settled();
 
-  assert.deepEqual([shown, page.told()], [[], []]);
+  assert.deepEqual([inTheBox, meanwhile], [[undefined, undefined], []]);
+  assert.deepEqual(page.inFeed, ['Run the tests', 'Then commit']);
+  assert.ok(!page.viewer.waiting().includes('GET /api/live'), 'a terminal that nothing waits for is not looked at');
 });
 
 // ---------- Pictures
@@ -296,25 +417,24 @@ test('A prompt with a picture that was not answered goes under the id it had whe
   const page = openPage(t);
   await page.open();
   await page.box.attach([picture('shot.png')]);
-  page.write('Look at this');
+  await page.write('Look at this');
   const first = await uploaded(page);
-  await first.fail();
+  await isCutOff(page, first);
   const back = [page.shown().text, page.shown().images.length];
   /** Sent once more, and not answered again. */
   const unanswered = async () => {
-    page.box.send();
-    await settled();
+    await page.send();
     const request = page.viewer.next('POST /api/send');
-    await request.fail();
+    await isCutOff(page, request);
     return request.body.id;
   };
 
   /** The same words sent with one more picture. */
   const withAnother = async () => {
     await page.box.attach([picture('another.png')]);
-    page.box.send();
+    await page.send();
     const request = await uploaded(page);
-    await request.fail();
+    await isCutOff(page, request);
     return request.body.id;
   };
 
@@ -337,39 +457,49 @@ test('A prompt with a picture sent anew after it was taken is another prompt', a
   await page.open();
   const shot = picture('shot.png');
   await page.box.attach([shot]);
-  page.write('Look at this');
+  await page.write('Look at this');
   const first = await uploaded(page);
-  await first.fail();
-  page.box.send();
-  await settled();
+  await isCutOff(page, first);
+  await page.send();
   await page.viewer.next('POST /api/send').answer(taken);
 
   await page.box.attach([shot]);
-  page.write('Look at this');
+  await page.write('Look at this');
   const anew = await uploaded(page);
 
   assert.notEqual(anew.body.id, first.body.id);
 });
 
-test('What was not answered is said: of a prompt with pictures, that it stays in the box; of the queue sent on, no more than that', async (t) => {
+test('What did not go is told with what of it is in the box: the words, or the pictures alone; of the queue sent on, nothing is', async (t) => {
   const page = openPage(t, { agent: 'codex' });
   await page.open({ ...busy, queued: ['Then commit'] });
+  /** @type {(string | undefined)[]} */
+  const said = [];
 
   page.box.sendQueue();
-  await page.viewer.next('POST /api/send').fail();
-  const ofTheQueue = page.shown().notice?.text;
+  await page.viewer.next('POST /api/send').answer(refused);
+  said.push(page.shown().notice?.text);
+  await page.write('Run the tests');
+  await page.viewer.next('POST /api/send').answer(refused);
+  said.push(page.shown().notice?.text);
+  page.box.type('');
   await page.box.attach([picture('shot.png')]);
-  page.write('Look at this');
-  await (await uploaded(page)).fail();
+  await page.send();
+  await isCutOff(page, await uploaded(page));
+  said.push(page.shown().notice?.text);
 
-  assert.deepEqual([ofTheQueue, page.shown().notice?.text], ['The viewer server did not answer.', 'The viewer server did not answer. The text stays in the box.']);
+  assert.deepEqual(said, [
+    'The session is no longer running.',
+    'The session is no longer running. The text stays in the box.',
+    'The viewer server did not answer. The images stay in the box.',
+  ]);
 });
 
 test('The pictures of a prompt go on up though its session was left, and it is sent', async (t) => {
   const page = openPage(t);
   await page.open();
   await page.box.attach([picture('shot.png')]);
-  page.write('Look at this');
+  await page.write('Look at this');
 
   page.leave();
   const request = await uploaded(page);
@@ -386,7 +516,7 @@ test('A picture goes without words too: it is told as it goes up, and the button
   await page.box.attach([picture('shot.png')]);
   const seen = () => [page.shown().sending?.upload?.total, page.shown().sign];
 
-  page.write(' ');
+  await page.write(' ');
   const goingUp = seen();
   const request = await uploaded(page);
   const isUp = seen();
@@ -401,7 +531,7 @@ test('A picture is taken out of the box again, some of it uploaded meanwhile or 
   await page.open();
   await page.box.attach([picture('one.png'), picture('two.png')]);
   const [one] = page.shown().images;
-  page.write('Look at these');
+  await page.write('Look at these');
   await page.viewer.next('POST /api/upload').answer({ ok: true, name: 'one.png' });
   page.box.cancelUpload();
   await page.passes(0);
@@ -419,7 +549,7 @@ test('A prompt with a picture that is refused comes back before what was attache
   await page.open();
   const [first, second] = [picture('first.png'), picture('second.png')];
   await page.box.attach([first]);
-  page.write('Look at this');
+  await page.write('Look at this');
   await page.box.attach([second]);
   page.box.type('Then at this');
 
@@ -434,7 +564,7 @@ test('Pictures stay in the box with the words while the viewer is out of reach: 
   await page.box.attach([picture('shot.png')]);
   await page.isLookedAt(outOfReach);
 
-  page.write('Look at this');
+  await page.write('Look at this');
 
   assert.deepEqual([page.shown().text, page.shown().images.length, page.shown().waiting], ['Look at this', 1, []]);
   assert.match(page.shown().notice?.text ?? '', /stay in the box/);
@@ -473,7 +603,7 @@ test('A picture that cannot be read is told by its name, and what is no picture 
   const page = openPage(t);
   await page.open();
 
-  await page.box.attach([first, new File(['words'], 'notes.txt', { type: 'text/plain' }), broken, last]);
+  await page.box.attach([first, broken, last, new File(['words'], 'notes.txt', { type: 'text/plain' })]);
 
   assert.deepEqual([page.shown().images.map(({ blob }) => blob), page.shown().reading], [[first, last], undefined]);
   assert.match(page.shown().notice?.text ?? '', /broken\.png/);
@@ -497,6 +627,25 @@ test('A prompt given back is not sent before its pictures have come; one that do
   assert.deepEqual([page.shown().images.length, page.shown().can.send, page.shown().notice?.tone], [1, true, 'error']);
 });
 
+test('What is in the box stays there as the agent is stopped and gives a prompt back, as one set aside comes in, as the side answers are shown again', async (t) => {
+  const page = openPage(t);
+  const answered = [{ question: 'Which clock?', answer: 'A real one.' }];
+  window.localStorage.setItem(`viewer.btw-answered.${page.session}`, JSON.stringify(answered));
+  await page.open(busy);
+  await page.box.attach([picture('shot.png')]);
+
+  page.box.type('Keep it short');
+  page.box.stop();
+  await page.viewer.next('POST /api/interrupt').answer({ ok: true, pane: 'w1:p1', prompt: 'Run the tests' });
+  const givenBack = [page.shown().text, page.shown().images.length];
+  page.box.takeLater({ id: 'p1', text: 'Then commit', at: '2026-11-10T12:00:00.000Z' });
+  const takenOut = [page.shown().text, page.shown().images.length];
+  await page.write('/btw');
+
+  assert.deepEqual([givenBack, takenOut], [['Run the tests\n\nKeep it short', 1], ['Run the tests\n\nKeep it short\n\nThen commit', 1]]);
+  assert.deepEqual([page.shown().sideQuestion?.answer, page.shown().images.length], ['A real one.', 1]);
+});
+
 test('A prompt that came cut short comes back whole once each time, sent the same again too', async (t) => {
   const page = openPage(t);
   const cut = { ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } };
@@ -504,7 +653,7 @@ test('A prompt that came cut short comes back whole once each time, sent the sam
   // told until the viewer knows that it was taken: the box says so each time
   await page.isLookedAt(cut);
   const once = [page.shown().text, page.told()];
-  page.box.send();
+  await page.send();
   await page.viewer.next('POST /api/send').answer(taken);
   await page.viewer.next('GET /api/live').answer(idle);
   const sent = page.shown().text;
@@ -531,12 +680,44 @@ test('A prompt that came cut short is not put back again because the viewer was 
 test('A prompt cut short once more, at another place, comes back though the terminal was not looked at in between', async (t) => {
   const page = openPage(t);
   await page.open({ ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } });
-  page.box.send();
+  await page.send();
   await page.viewer.next('POST /api/send').answer(taken);
 
   await page.viewer.next('GET /api/live').answer({ ...idle, cut: { text: 'Check the totals', lost: 9, after: '' } });
 
   assert.equal(page.shown().text, 'Check the totals');
+});
+
+test('A prompt cut short may go through a file for as long as it is in the box, or on its way from it', async (t) => {
+  /** @type {Record<string, (page: Page) => Promise<void> | void>} */
+  const ways = {
+    deleted: (page) => page.box.type(''),
+    'set aside': (page) => page.box.setAside(),
+    async 'gone to wait'(page) {
+      await page.isLookedAt(outOfReach);
+      await page.send();
+    },
+    async refused(page) {
+      await page.send({ throughFile: true });
+      await page.viewer.next('POST /api/send').answer(refused);
+    },
+    async taken(page) {
+      await page.send({ throughFile: true });
+      await page.viewer.next('POST /api/send').answer(taken);
+    },
+  };
+  const offered = [];
+
+  for (const [what, act] of Object.entries(ways)) {
+    const page = openPage(t);
+    await page.open({ ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } });
+    const before = page.shown().wasCut;
+    await act(page);
+    offered.push([what, before, page.shown().wasCut]);
+    page.leave();
+  }
+
+  assert.deepEqual(offered, [['deleted', true, false], ['set aside', true, false], ['gone to wait', true, false], ['refused', true, true], ['taken', true, false]]);
 });
 
 // ---------- Prompts set aside, and side questions
@@ -554,7 +735,7 @@ test('A prompt set aside is in the list of the box shown by then, and out of the
   const meanwhile = seen();
   await change.answer([{ id: 'p1', text: 'Then commit', at: '2026-11-10T12:00:00.000Z' }]);
 
-  assert.deepEqual([meanwhile, seen()], [[['Then commit'], 'Then commit'], [['Then commit'], '']]);
+  assert.deepEqual([meanwhile, seen()], [[['Then commit'], ''], [['Then commit'], '']]);
 });
 
 test('A prompt set aside and taken into the box again, or dropped, before the viewer had it does not come back a second time as the viewer refuses it', async (t) => {
@@ -575,6 +756,54 @@ test('A prompt set aside and taken into the box again, or dropped, before the vi
   }
 
   assert.deepEqual(seen, [['Then commit', 'Then commit'], ['', '']]);
+});
+
+test('A side question refused is back in the box when that is empty; beside words written there since it stays over the box with the reason, to be asked again', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  const refuse = () => page.viewer.next('POST /api/btw').answer({ ok: false, error: 'box-not-empty' });
+  const seen = () => [page.shown().text, page.shown().sideQuestion];
+
+  await page.write('/btw Which clock?');
+  await refuse();
+  const inEmpty = [...seen(), page.shown().notice?.text];
+  await page.send();
+  page.box.type('Then commit');
+  await refuse();
+  const beside = [...seen(), page.shown().can.send];
+  page.box.askAgain();
+  const again = page.viewer.next('POST /api/btw');
+  const asked = seen();
+  await again.answer({ ok: true, answer: 'A real one.' });
+  const answeredThen = seen();
+  page.box.type('');
+  await page.write('/btw Which clock?');
+  await page.box.attach([picture('shot.png')]);
+  await refuse();
+  const besidePicture = seen();
+
+  const question = 'Which clock?';
+  const why = 'The terminal’s input box holds text — send or clear it there first.';
+  assert.deepEqual(inEmpty, ['/btw Which clock?', undefined, `${why} The question is back in the box.`]);
+  assert.deepEqual(beside, ['Then commit', { question, answer: undefined, refused: why }, true]);
+  assert.deepEqual([again.body.question, asked], [question, ['Then commit', { question, answer: undefined }]]);
+  assert.deepEqual(answeredThen, ['Then commit', { question, answer: 'A real one.' }]);
+  assert.deepEqual(besidePicture, ['', { question, answer: undefined, refused: why }]);
+});
+
+test('A refused side question is not asked again while a prompt is on its way: the terminal takes one thing at a time', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  await page.write('/btw Which clock?');
+  page.box.type('Run the tests');
+  await page.viewer.next('POST /api/btw').answer({ ok: false, error: 'box-not-empty' });
+  await page.send();
+  page.viewer.next('POST /api/send');
+
+  page.box.askAgain();
+  await settled();
+
+  assert.deepEqual([page.told(), page.shown().sideQuestion?.question], [[], 'Which clock?']);
 });
 
 test('Nothing is set aside from an empty box, and one set aside is not sent over the words in the box', async (t) => {
@@ -623,7 +852,7 @@ test('A side question takes no pictures, which stay in the box with it; refused,
   const page = openPage(t);
   await page.open();
   await page.box.attach([picture('shot.png')]);
-  page.write('/btw Which clock?');
+  await page.write('/btw Which clock?');
   const withPicture = [page.told(), page.shown().text, page.shown().images.length];
   const [shot] = page.shown().images;
   assert.ok(shot);
@@ -635,7 +864,7 @@ test('A side question takes no pictures, which stay in the box with it; refused,
   const whenRefused = page.shown().text;
   const why = page.shown().notice?.text ?? '';
   for (const question of ['/btw Which clock?', '/btw And the port?']) {
-    page.write(question);
+    await page.write(question);
     await page.viewer.next('POST /api/btw').answer({ ok: true, answer: 'It is.' });
   }
 
@@ -647,7 +876,7 @@ test('A side question takes no pictures, which stay in the box with it; refused,
 test('The answer to a side question that a page before this one asked is waited for once, however often its session is opened', async (t) => {
   const before = openPage(t);
   await before.open();
-  before.write('/btw Which clock?');
+  await before.write('/btw Which clock?');
   before.viewer.next('POST /api/btw');
 
   // the page is loaded anew: its request went with it
@@ -667,7 +896,7 @@ test('The answer to a side question that a page before this one asked is waited 
 test('What became of a prompt while its session was left is told as it is come back to, and once', async (t) => {
   const page = openPage(t);
   await page.open();
-  page.write('Run the tests');
+  await page.write('Run the tests');
   page.leave();
   await page.viewer.next('POST /api/send').answer(refused);
 
@@ -720,7 +949,7 @@ test('What is done with the words goes on though the box cannot be drawn', async
   );
   await page.viewer.next('GET /api/live').answer(idle);
 
-  page.write('Run the tests');
+  await page.write('Run the tests');
   await page.viewer.next('POST /api/send').answer(taken);
 
   assert.deepEqual(page.inFeed, ['Run the tests']);
@@ -729,7 +958,7 @@ test('What is done with the words goes on though the box cannot be drawn', async
 
 // ---------- What the browser keeps, for other tabs and for a page opened after this one
 
-test('What left the box for the viewer is the browser\'s until the viewer has it: a page opened after this one finds it in the box', async (t) => {
+test('What left the box for the viewer is the page\'s until the viewer has it: another tab does not show it, and once the page is gone the next one has it in the box', async (t) => {
   const page = openPage(t);
   await page.open();
   await page.box.attach([picture('shot.png')]);
@@ -739,26 +968,79 @@ test('What left the box for the viewer is the browser\'s until the viewer has it
   };
 
   setAside('First this');
-  page.write('Look at this');
+  await page.write('Look at this');
   setAside('Then commit');
   page.box.type('And push');
+  const beside = openPage(t, { after: page });
+  await beside.open();
+  await settled();
+  // the session looked at again in the page that is at it, and the first of them at the viewer
+  page.leave();
+  await page.open();
+  await page.viewer.next('POST /api/later').answer([]);
+  const inEach = [beside.shown().text, page.shown().text];
+  page.isGone();
   const after = openPage(t, { after: page });
   await after.open();
-  const drafts = [after.shown().text];
-  // told one after another
-  for (let times = 0; times < 2; times += 1) {
-    await page.viewer.next('POST /api/later').answer([]);
-    drafts.push(page.draft());
-  }
-  await (await uploaded(page)).answer(taken);
-  drafts.push(page.draft());
+  await settled();
+  const back = after.shown().text;
+  after.leave();
+  await after.open();
+  await settled();
 
-  assert.deepEqual(drafts.map((draft) => draft.split('\n\n')), [
-    ['First this', 'Look at this', 'Then commit', 'And push'],
-    ['Look at this', 'Then commit', 'And push'],
-    ['Look at this', 'And push'],
-    ['And push'],
-  ]);
+  assert.deepEqual(inEach, ['And push', 'And push']);
+  assert.deepEqual([back, after.shown().text, after.draft()], Array(3).fill('Look at this\n\nThen commit\n\nAnd push'));
+});
+
+test('Of two tabs that show the session after a page was gone, one has each of its prompts in the box', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  for (const words of ['Then commit', 'And push']) {
+    page.box.type(words);
+    page.box.setAside();
+  }
+  page.isGone();
+
+  const tabs = [openPage(t, { after: page }), openPage(t, { after: page })];
+  for (const tab of tabs) tab.show();
+  await settled();
+
+  const prompts = tabs.flatMap((tab) => tab.shown().text.split('\n\n')).filter((words) => words !== '');
+  assert.deepEqual(prompts.toSorted(), ['And push', 'Then commit']);
+});
+
+test('A prompt with a picture on its way is not in the box as its session is come back to, in a browser without locks either', async (t) => {
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
+  const page = openPage(t);
+  await page.open();
+  await page.box.attach([picture('shot.png')]);
+  await page.write('Look at this');
+
+  page.leave();
+  await page.open();
+  await settled();
+
+  assert.deepEqual([page.shown().text, page.shown().sending?.text], ['', 'Look at this']);
+});
+
+test('Nothing of a prompt with pictures or of one set aside is left in the browser once it is known what became of it', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  /** @type {number[]} */
+  const kept = [];
+  for (const answers of [{ later: [], sent: taken }, { later: { ok: false, error: 'Too long' }, sent: refused }]) {
+    page.box.type('Then commit');
+    page.box.setAside();
+    await page.box.attach([picture('shot.png')]);
+    await page.write('Look at this');
+    kept.push(window.localStorage.length);
+    await page.viewer.next('POST /api/later').answer(answers.later);
+    await (await uploaded(page)).answer(answers.sent);
+    kept.push(window.localStorage.length);
+  }
+
+  assert.deepEqual(page.shown().text.split('\n\n'), ['Look at this', 'Then commit']);
+  assert.deepEqual([kept, page.draft()], [[1, 0, 1, 1], page.shown().text]);
 });
 
 test('Words are kept with the page where the browser keeps none, and go from there', async (t) => {
@@ -770,7 +1052,7 @@ test('Words are kept with the page where the browser keeps none, and go from the
   }
   const page = openPage(t);
   await page.open(outOfReach);
-  page.write('Run the tests');
+  await page.write('Run the tests');
   page.box.type('Then commit');
 
   page.leave();
@@ -796,7 +1078,7 @@ test('What another tab of the browser wrote in the box, or sent from it, is so h
   await page.open();
   const written = page.shown().text;
   page.leave();
-  elsewhere.box.send();
+  await elsewhere.send();
   await page.open();
 
   assert.deepEqual([written, page.shown().text], ['Run the tests', '']);
@@ -807,14 +1089,14 @@ test('What another tab has waiting is shown once the terminal is looked at, or t
   await page.open(outOfReach);
   const elsewhere = openPage(t, { after: page });
   await elsewhere.open(outOfReach);
-  elsewhere.write('Run the tests');
+  await elsewhere.write('Run the tests');
 
   await page.isLookedAt(outOfReach);
   const looked = page.shown().waiting;
   await page.isLookedAt(outOfReach);
   const isTheSame = page.shown().waiting === looked;
   page.leave();
-  elsewhere.write('Then commit');
+  await elsewhere.write('Then commit');
   page.show();
 
   assert.deepEqual([wordsOf(looked), isTheSame, wordsOf(page.shown().waiting)], [['Run the tests'], true, ['Run the tests', 'Then commit']]);

@@ -1,24 +1,21 @@
 // @ts-check
-// The session header. The title and the status on top; under the title the session's facts at a glance — folder,
-// branch, model and effort, how full the context window is, cost, the session's id — which open into details with the
-// full values, and the rows the page adds there — what the session can be asked to do, such as restarting it.
-// The view buttons stand in a row on a wide screen and fold into a menu on a narrow one; those used rarely stand in the
-// menu, behind ⋯, even on a wide screen.
+// The head over a session and the one over a terminal, as they are drawn (heads.js puts them together). The title and the
+// status on top; under the title the session's facts at a glance — folder, branch, model and effort, how full the context
+// window is, cost, the session's id — which open into details with the full values, and the rows the page adds there —
+// what the session can be asked to do, such as restarting it. The view buttons stand in a row on a wide screen and fold
+// into a menu on a narrow one; those used rarely stand in the menu, behind ⋯, even on a wide screen.
 import { pollWhileShown } from './polling.js';
 import { formatTokens } from '../model/format.js';
 import { contextGauge, modelName } from '../model/session-facts.js';
-import { refusalIn, tellViewer } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { createSessionModelPicker } from './session-model-picker.js';
 
 /**
  * @typedef {import('./session-view.js').SessionMeta} SessionMeta
  * @typedef {import('./session-view.js').SessionStatus} SessionStatus
  * @typedef {{ title: string | undefined, cwd: string | undefined }} SessionPlace
  * @typedef {import('../model/session-facts.js').ContextGauge} ContextGauge
- * How the session's tables are shown: as the viewer-wide setting says, fitted to the width, or wide.
- * @typedef {'default' | 'fit' | 'wide'} TablesChoice
- * @typedef {{ value: () => TablesChoice, choose: (choice: TablesChoice) => void }} SessionTables
  */
 
 /**
@@ -42,11 +39,9 @@ import { icon } from './icons.js';
  * @typedef {object} OfSession
  * @property {string} sessionId — the agent's id of it, as its transcript is named
  * @property {import('../model/composer.js').Agent} agent — whose session it is
- * @property {SessionPlace | undefined} place
- * @property {SessionTables} tables — how it shows its tables, chosen in the details
- * @property {readonly HTMLElement[]} [chips] - the page's own among the facts, first: in view on a phone too
- * @property {{ trigger: HTMLButtonElement, panel: HTMLElement }} [modelControl] - the model and its effort to choose from, in
- *   place of the chip that only names the model, while it is active
+ * @property {SessionPlace} place
+ * @property {readonly HTMLElement[]} chips — the page's own among the facts, first: in view on a phone too
+ * @property {(command: string) => Promise<boolean>} typeCommand — a command typed into its terminal, whether that took it
  */
 
 /**
@@ -71,8 +66,8 @@ const statusLooks = {
 };
 
 /**
- * The branch can change in the terminal at any moment; the header looks again as the session writes something
- * (pokeBranch) — a checkout of its own shows there — and this often anyway: one typed in another terminal does not.
+ * The branch can change in the terminal at any moment; the header looks again as the session's turn begins or ends — a
+ * checkout of its own shows there — and this often anyway: one typed in another terminal does not.
  */
 const branchRefreshMs = 60_000;
 
@@ -177,21 +172,33 @@ function createHeaderFrame({ className, detailsTitle, currentBranch, onBranch, l
  * @param {HeaderParts & OfSession} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createSessionHeader({ sessionId, agent, place, currentBranch, tables, leading, navigation, folds, tools, rare, rareOpeners, chips = [], details: ownRows, modelControl }, overlays) {
+export function createSessionHeader({ sessionId, agent, place, currentBranch, leading, navigation, folds, tools, rare, rareOpeners, chips, details: ownRows, typeCommand }, overlays) {
   /** @type {SessionMeta} */
   let meta = {};
   let where = place;
   /** @type {string | undefined} */
   let branch;
+  /** @type {SessionStatus | undefined} */
+  let status;
 
   const render = () => {
-    frame.title.textContent = meta.customTitle ?? meta.title ?? where?.title ?? 'Session';
+    frame.title.textContent = meta.customTitle ?? meta.title ?? where.title ?? 'Session';
     document.title = `${frame.title.textContent} — Agent Lampboard`;
     const gauge = meta.model === undefined || meta.contextTokens === undefined ? undefined : contextGauge({ model: meta.model, tokens: meta.contextTokens, extended: meta.extendedContext === true, window: meta.contextWindow });
-    frame.facts.replaceChildren(...chips, ...factChips({ sessionId, cwd: where?.cwd, branch, meta, gauge, modelTrigger: modelControl?.trigger }), frame.detailsToggle);
-    frame.details.replaceChildren(...detailRows({ sessionId, agent, cwd: where?.cwd, branch, meta, gauge }), ...tablesRow(tables, render), ...ownRows);
+    frame.facts.replaceChildren(...chips, ...factChips({ sessionId, cwd: where.cwd, branch, meta, gauge, modelTrigger: modelPicker.trigger }), frame.detailsToggle);
+    frame.details.replaceChildren(...detailRows({ sessionId, agent, cwd: where.cwd, branch, meta, gauge }), ...ownRows);
   };
 
+  // in place of the chip that only names the model, while the agent runs
+  const modelPicker = createSessionModelPicker(sessionId, {
+    agent,
+    typeCommand,
+    onActiveChange: () => render(),
+    onOpen: () => {
+      frame.closeDetails();
+      frame.closeMenu();
+    },
+  }, overlays);
   const frame = createHeaderFrame({
     className: 'session-head',
     detailsTitle: 'Show session details',
@@ -207,7 +214,7 @@ export function createSessionHeader({ sessionId, agent, place, currentBranch, ta
     rare,
     rareOpeners,
   }, overlays);
-  if (modelControl !== undefined) frame.element.append(modelControl.panel);
+  frame.element.append(modelPicker.panel);
   render();
 
   return {
@@ -216,27 +223,28 @@ export function createSessionHeader({ sessionId, agent, place, currentBranch, ta
     onMeta(next) {
       meta = next;
       render();
+      modelPicker.showCurrent(next.model, next.effort);
     },
     /** @param {SessionStatus} next */
     onStatus(next) {
       frame.showStatus(next);
+      if (status !== undefined && next !== status) frame.pokeBranch();
+      status = next;
     },
     /** @param {SessionPlace} next */
-    updatePlace(next) {
-      const moved = where?.cwd !== next.cwd;
-      if (!moved && where?.title === next.title) return;
+    showPlace(next) {
+      const moved = where.cwd !== next.cwd;
+      if (!moved && where.title === next.title) return;
       where = next;
       render();
       if (moved) frame.pokeBranch();
     },
-    refresh: render,
-    closeDetails: () => {
-      frame.closeDetails();
-      frame.closeMenu();
+    /** What herdr has now: the model can be chosen while the agent runs there. */
+    showRunning: modelPicker.show,
+    dispose() {
+      frame.dispose();
+      modelPicker.dispose();
     },
-    /** The session wrote something — a checkout among it, maybe: the branch asked for at once. */
-    pokeBranch: frame.pokeBranch,
-    dispose: frame.dispose,
   };
 }
 
@@ -253,7 +261,10 @@ export function createPaneHeader({ paneId, title: initialTitle, folder: initialF
   let branch;
 
   /** @param {import('../model/herdr.js').AgentStatus} paneStatus @returns {SessionStatus | undefined} */
-  const statusOf = (paneStatus) => (paneStatus === 'unknown' ? undefined : paneStatus === 'working' ? 'working' : 'idle');
+  const statusOf = (paneStatus) => {
+    if (paneStatus === 'unknown') return undefined;
+    return paneStatus === 'working' ? 'working' : 'idle';
+  };
 
   const render = () => {
     frame.title.textContent = heading;
@@ -305,19 +316,20 @@ export function createPaneHeader({ paneId, title: initialTitle, folder: initialF
 }
 
 /**
- * @typedef {{ sessionId: string, cwd: string | undefined, branch: string | undefined, meta: SessionMeta, gauge: ContextGauge | undefined, modelTrigger?: HTMLButtonElement | undefined }} Facts
+ * @typedef {{ sessionId: string, cwd: string | undefined, branch: string | undefined, meta: SessionMeta, gauge: ContextGauge | undefined }} Facts
  */
 
 /**
  * The facts in one line: each short, the full values are in the details.
- * @param {Facts} facts
+ * @param {Facts & { modelTrigger: HTMLButtonElement }} facts — modelTrigger: the model to choose from, hidden while there is no
+ *   choice
  * @returns {HTMLElement[]}
  */
 function factChips({ sessionId, cwd, branch, meta, gauge, modelTrigger }) {
   const chips = [];
   if (cwd !== undefined) chips.push(chip('folder', 'fact-folder', [h('span', { text: folderName(cwd) })], cwd));
   if (branch !== undefined) chips.push(chip('branch', 'fact-branch', [h('span', { text: branch })], `Branch ${branch}`));
-  if (modelTrigger !== undefined && !modelTrigger.hidden) chips.push(modelTrigger);
+  if (!modelTrigger.hidden) chips.push(modelTrigger);
   else if (meta.model !== undefined) chips.push(chip('model', 'fact-model', [h('span', { text: modelName(meta.model) }), ...effortTag(meta.effort)], meta.model));
   if (gauge !== undefined) chips.push(contextChip(gauge));
   if (meta.costUsd !== undefined) chips.push(h('span', { className: 'fact fact-cost', text: `$${meta.costUsd.toFixed(2)}`, title: 'Cost of the session' }));
@@ -442,85 +454,10 @@ function contextDetail(gauge) {
   return [bar, h('span', { text: `${formatContextTokens(gauge.tokens)} used · ${formatContextTokens(gauge.left)} left of ${formatContextTokens(gauge.window)}` })];
 }
 
-/** @type {readonly [TablesChoice, string][]} */
-const tablesLabels = [
-  ['default', 'As everywhere'],
-  ['fit', 'Fit the width'],
-  ['wide', 'Wide'],
-];
-
-/**
- * The details' row that sets how this session shows its tables; a table's own button still overrides it.
- * @param {SessionTables} tables
- * @param {() => void} rerender
- * @returns {HTMLElement[]}
- */
-function tablesRow(tables, rerender) {
-  const current = tables.value();
-  const buttons = tablesLabels.map(([choice, label]) => {
-    const button = h('button', { className: 'segment', text: label, attrs: { type: 'button', 'aria-pressed': String(choice === current) } });
-    button.addEventListener('click', () => {
-      tables.choose(choice);
-      rerender();
-    });
-    return button;
-  });
-  return [h('dt', { text: 'Tables' }), h('dd', {}, [h('span', { className: 'segments', attrs: { role: 'group', 'aria-label': 'Tables in this session' } }, buttons)])];
-}
-
 /**
  * The folder's own name: the last part of the path.
  * @param {string} path
  */
 function folderName(path) {
   return path.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? path;
-}
-
-/**
- * What the page may do with the viewer's computer, in the order of the menu; phrase: the words of it, in the middle of
- * a sentence.
- * @type {readonly Readonly<{ action: 'sleep' | 'hibernate', phrase: (computer: string) => string }>[]}
- */
-const powerActions = [
-  { action: 'sleep', phrase: (computer) => `put ${computer} to sleep` },
-  { action: 'hibernate', phrase: (computer) => `hibernate ${computer}` },
-];
-
-/**
- * The viewer's computer put to sleep or hibernated from the view menu — only what the viewer's machine reply names it for.
- * @param {Promise<import('../model/machine.js').Machine | undefined>} machine
- */
-export function powerButtons(machine) {
-  const group = h('span', { className: 'head-power', attrs: { hidden: '' } });
-  void machine.then((viewer) => {
-    if (viewer === undefined) return group.remove();
-    for (const { action, phrase } of powerActions) {
-      const computer = viewer[action];
-      if (computer !== undefined) group.append(powerButton(viewer.instance, action, phrase(computer)));
-    }
-    if (group.childElementCount === 0) return group.remove();
-    group.hidden = false;
-  });
-  return group;
-}
-
-/**
- * @param {string} instance — the run of the viewer the page is of
- * @param {'sleep' | 'hibernate'} action
- * @param {string} phrase
- */
-function powerButton(instance, action, phrase) {
-  const sentence = `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}`;
-  const title = `${sentence}…`;
-  const button = h('button', { className: `icon-button head-${action}`, title, attrs: { type: 'button', 'aria-label': title } }, [icon(action), h('span', { className: 'head-tool-label', text: title })]);
-  button.addEventListener('click', () => {
-    if (!window.confirm(`${sentence}?\n\nAll work on this PC will pause. The viewer will disconnect until the PC wakes up.`)) return;
-    button.disabled = true;
-    void tellViewer(`/api/${action}`, { instance, confirm: true }).then((answer) => {
-      button.disabled = false;
-      // a computer falling asleep takes the connection with it: no answer is what success looks like from another device
-      if (answer !== undefined && refusalIn(answer) !== undefined) window.alert(`Could not ${phrase}. The viewer's log may tell why.`);
-    });
-  });
-  return button;
 }

@@ -1,7 +1,7 @@
 // A viewer that answers a page under test in memory, as the server does (server/app.js): test/memory-viewer.test.js puts
 // the same questions to both. A test says what it knows — sessions and what was said in them, herdr's tabs, desks, files —
 // and what changes after: the page is told of it over its stream, as the server tells it, and asks for what changed.
-import { changeBookmarks, parseBookmarkChange } from '../public/model/bookmarks.js';
+import { changeBookmarks, parseBookmarkChange, promptAnchor } from '../public/model/bookmarks.js';
 import { parseDialogAnswer } from '../public/model/dialog.js';
 import { interpretEntry } from '../public/model/entry.js';
 import { checkedEntries, tailCheck } from '../public/model/feed-check.js';
@@ -80,7 +80,7 @@ export function turnEnd() {
 
 /**
  * What the server answers where there is nothing to tell: no task goes on, no account's use was read, every file has the
- * same icon. A test about one of them gives the answer itself (byTest.answers).
+ * same icon, and there is one of Lucide's to pick. A test about one of them gives the answer itself (byTest.answers).
  * @type {Readonly<Record<string, Reply>>}
  */
 const nothingToTell = {
@@ -95,7 +95,11 @@ const nothingToTell = {
   'GET /api/usage/agy': () => ({}),
   'GET /api/codex/models': () => ({ models: [] }),
   'GET /api/agy/models': () => ({ models: [] }),
+  'POST /api/diagnostics': () => ({ ok: true }),
   'GET /vendor/file-icons/theme.json': () => ({ file: 'file', folder: 'folder', folderExpanded: 'folder-open' }),
+  'GET /vendor/lucide/tags.json': () => ({ wallet: ['money', 'finance'] }),
+  'GET /vendor/lucide/sprite.svg': () => 'no drawing',
+  'GET /vendor/lucide/icons/wallet.svg': () => 'no drawing',
 };
 
 /** The ways to rewind a session to before a prompt, and whether its conversation goes back by each. */
@@ -258,6 +262,12 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     return { ok: true, prompt: textOf(entries[at]) };
   });
 
+  /** The prompts among the first so many entries of a session, which a page opened it without. */
+  const earlierPrompts = ofSession((session, { query: { first = '0' } }) => {
+    const events = (transcripts.get(session) ?? []).slice(0, Number(first)).flatMap(interpretEntry);
+    return { prompts: events.flatMap((event) => (event.kind === 'prompt' ? [promptAnchor(event)] : [])) };
+  });
+
   /** How the last answer ends of each session open in herdr, one its user wrote in since left out. */
   const endings = () => {
     /** @type {Record<string, import('../public/model/open-tabs.js').Ending>} */
@@ -285,6 +295,7 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
     'POST /api/seen': ({ body }) => mark('seen', body),
     'POST /api/kept': ({ body }) => mark('kept', body),
     'GET /api/live': ofSession(herdr.liveState),
+    'GET /api/prompts': earlierPrompts,
     'GET /api/tabs/endings': endings,
     'GET /api/phrases': () => topPhrases(phrases, 10).map(({ text, count }) => ({ text, count })),
     'POST /api/send': send,
@@ -364,6 +375,11 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
         if (prompts.length === 0) throw new Error(`Nothing was typed into the terminal of "${session.title}"`);
         typed.delete(session.id);
         await write(session, prompts.map(prompt));
+      },
+      /** The viewer is started again: what it was asked is broken off, what it did under an id it knows still (server/told-once.js). */
+      async restarts() {
+        await line.byTest.leaves();
+        await line.byTest.comesBack();
       },
       /** A session is deleted from the computer. @param {Session} session */
       async forgets({ id }) {

@@ -13,7 +13,7 @@ export const viewerBackEvent = 'viewer:back';
  */
 export const answerMs = 20_000;
 /** …and as much longer for each character of what is told: a slow line is minutes at a long note. */
-const msPerCharacter = 1;
+export const msPerCharacter = 1;
 
 /**
  * How long an answer is waited for: to its end, unless told otherwise.

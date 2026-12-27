@@ -7,6 +7,7 @@
 import { browserPlace, parseMachine } from '../model/machine.js';
 import { isRecord } from '../model/narrow.js';
 import { refusalIn, tellViewer } from './ask-viewer.js';
+import { isByTouch } from './dom.js';
 
 /** What the browser found out last time: { instance, place } — kept per browser, the answer is the browser's. */
 const keptKey = 'viewer.browserPlace';
@@ -45,7 +46,7 @@ export function createPlaceFinder(own) {
   return {
     async known() {
       const machine = await own;
-      if (machine === undefined || matchMedia('(pointer: coarse)').matches) return 'none';
+      if (machine === undefined || isByTouch()) return 'none';
       const known = browserPlace(machine, { hostname: location.hostname, local: 'unasked' });
       if (known !== 'unknown') return known;
       if (found !== undefined) return found;

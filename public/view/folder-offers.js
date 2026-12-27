@@ -1,7 +1,10 @@
 // @ts-check
-// The folders to open a new workspace or a new tab in, listed under the box its folder is typed in.
-import { folderOffers } from '../model/folders.js';
+// The folders to open a new workspace or a new tab in, listed under the box its folder is typed in: those worked in, and
+// those on the disk of the viewer's computer.
+import { folderChoices, folderOffers, folderSearch, foundFolders, rememberFolder, systemFolder } from '../model/folders.js';
 import { h } from './dom.js';
+import { recall, remember } from './remembered.js';
+import { foldersIn, foldersThere } from './viewer-files.js';
 
 /**
  * The folders to open a new workspace or a new tab in.
@@ -13,6 +16,49 @@ import { h } from './dom.js';
  * @property {() => import('../model/folders.js').PathSeparator} separator — how it parts a path
  * @property {(folder: string) => void} remember — something was opened in the folder: it is offered first from then on
  */
+
+/** Where the browser keeps the folders typed: the latest first. */
+const typedKey = 'viewer.workspaceFolders';
+/** For a word typed the disk is searched beside so many of the folders worked in last. */
+const searchedBeside = 12;
+
+/**
+ * The folders of the viewer's computer, as its page offers them.
+ * @param {Promise<import('../model/machine.js').Machine | undefined>} machine — what the viewer says of its computer
+ * @param {() => import('../model/history.js').History} history — where sessions ran
+ * @returns {Folders}
+ */
+export function createFolders(machine, history) {
+  /** Until the viewer has said how its computer parts a path: forward slashes. */
+  /** @type {import('../model/folders.js').PathSeparator} */
+  let separator = '/';
+  void machine.then((known) => {
+    if (known !== undefined) separator = known.separator;
+  });
+  const workedIn = () => folderChoices(typedBefore(), history()).map((folder) => systemFolder(folder, separator));
+  return {
+    workedIn,
+    there: foldersThere,
+    async onDisk(typed) {
+      const search = folderSearch(typed, separator, workedIn().slice(0, searchedBeside));
+      const names = await Promise.all(search.lists.map(foldersIn));
+      return foundFolders(search, new Map(search.lists.map((folder, at) => [folder, names[at] ?? []])));
+    },
+    separator: () => separator,
+    remember: (folder) => remember(typedKey, JSON.stringify(rememberFolder(typedBefore(), folder))),
+  };
+}
+
+/** @returns {string[]} */
+function typedBefore() {
+  try {
+    /** @type {unknown} */
+    const kept = JSON.parse(recall(typedKey));
+    return Array.isArray(kept) ? kept.filter((folder) => typeof folder === 'string') : [];
+  } catch {
+    return []; // nothing kept, or not what the page wrote
+  }
+}
 
 /** How many of the folders offered for a new workspace or tab are listed at once: the rest are found by typing. */
 const offeredFolders = 8;

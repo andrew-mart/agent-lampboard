@@ -1,17 +1,18 @@
 // @ts-check
 // The prompt box under the feed: it draws what the box of a session holds (prompt-box.js) and tells it what the reader did.
-// It is made anew each time its session is opened, and holds nothing itself but where the cursor is and what is folded.
+// It is made anew each time its session is opened, and holds nothing itself but where the cursor is, what is folded, and a prompt
+// that stands in the field until the terminal has it (prompt-field.js).
 // "/btw …" asks aside, as in the terminal: the answer shows over the box and never joins the feed. A choice the agent waits
 // for shows over the box too, and is answered from there. A command typed — a slash first — has the session's commands and
 // skills offered over the box (command-menu.js).
 import { boxOffers } from '../model/box-offers.js';
 import { completeCommand, parseCommands } from '../model/command-suggest.js';
-import { askerNames, isAtPrompt, messagePlaceholder, withCommand, withPasted, withPoint } from '../model/composer.js';
+import { askerNames, isAtPrompt, withCommand, withPasted, withPoint } from '../model/composer.js';
 import { askViewer } from './ask-viewer.js';
 import { createAttachmentPicker } from './attachment-picker.js';
 import { createCommandMenu } from './command-menu.js';
 import { createDialogCard } from './dialog-card.js';
-import { h } from './dom.js';
+import { h, isByTouch } from './dom.js';
 import { icon } from './icons.js';
 import { createLaterList } from './later-view.js';
 import { createPasteButton } from './paste-button.js';
@@ -31,7 +32,7 @@ import { createWaitingList } from './waiting-list.js';
  * @property {import('../model/composer.js').Agent} agent — whose session it is
  * @property {boolean} takesFocus — the reader opened the session: the box has the cursor once it can be written to. Not on
  *   a phone, whose keyboard would cover the feed
- * @property {() => import('./resume-card.js').Ran | undefined} placeOf — where the session ran in herdr, if known
+ * @property {() => import('../model/history.js').Ran | undefined} placeOf — where the session ran in herdr, if known
  * @property {Pick<Parameters<typeof createPhraseBar>[0], 'count' | 'shown' | 'watch'>} phrases — those sent most
  * @property {ReturnType<typeof createVoiceDock>} voices — the page's calls, in a dock of its own
  * @property {() => void} onDialog — the terminal shows a dialog: a slash command sent may have opened it, /mcp, and it is
@@ -44,10 +45,10 @@ import { createWaitingList } from './waiting-list.js';
  * @param {ComposerParts} parts
  */
 export function createComposer(box, { agent, takesFocus, placeOf, phrases, voices, onDialog, onAtPrompt }) {
-  const isTouch = matchMedia('(pointer: coarse)').matches;
+  const isTouch = isByTouch();
   const offers = boxOffers[agent];
 
-  const field = createPromptField({ placeholder: messagePlaceholder(agent), isTouch, onType: box.type });
+  const field = createPromptField({ agent, isTouch, onType: box.type });
   const { input } = field;
   const caret = () => input.selectionStart;
   /** Words pressed elsewhere on the page — a command an answer names, a phrase sent often — put where the cursor is. @param {string} words */
@@ -94,7 +95,7 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
   const form = h('form', { className: 'composer-box' }, [commandMenu.element, field.fold, pictures.list, input, bar]);
 
   const dialogCard = createDialogCard({ asker: askerNames[agent], answer: box.answerDialog });
-  const sideAnswer = createSideAnswerCard({ close: box.closeAside });
+  const sideAnswer = createSideAnswerCard({ askAgain: box.askAgain, close: box.closeSideQuestion });
   const queued = offers.queue && createQueuedList(offers.queue, { sendNow: box.sendQueue, takeBack: box.takeBackQueue });
   const later = createLaterList({ intoBox: box.takeLater, send: box.sendLater, remove: box.dropLater });
   const waiting = createWaitingList({ sendAgain: box.sendWaitingAgain, takeBack: box.takeWaiting });
@@ -166,7 +167,7 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
       status.textContent = state.notice?.text ?? '';
       status.dataset.tone = state.notice?.tone ?? 'ok';
     }
-    if (isNew('aside', 'answered')) sideAnswer.show(state.aside, state.answered);
+    if (isNew('sideQuestion', 'answered')) sideAnswer.show(state.sideQuestion, state.answered);
     if (isNew('waiting')) waiting.show(state.waiting);
     if (isNew('later')) later.show(state.later);
     if (isNew('terminal')) showFor(terminal.view);
@@ -176,13 +177,14 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
     if (terminal.view.canReopen) resume.show(placeOf(), { isOpening: state.isReopening });
     queued?.show(state.queued, { canUse: can.drive });
 
-    input.disabled = !can.type;
+    field.allow(can.type);
     clear.disabled = !can.type;
     clear.hidden = input.value === '';
     paste.element.disabled = !can.paste;
     pictures.button.disabled = !can.attach;
     setAside.disabled = !can.setAside;
     later.allowSend(can.sendLater);
+    sideAnswer.allowAgain(can.drive);
     send.element.disabled = !can.send;
     sendNow.disabled = !can.send;
     interrupt.disabled = state.isStopping;

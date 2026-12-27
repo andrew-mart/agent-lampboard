@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { prompt, session } from '../test-support/memory-viewer.js';
+import { answer, prompt, session } from '../test-support/memory-viewer.js';
+import { icons } from '../test-support/sessions.js';
 
 /** A conversation with Codex, and one it was asked aside in: a session of its own. */
 const thread = session({ title: 'Asked in Codex', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'codex' });
@@ -38,6 +39,27 @@ test('The session of the address waits for the list to tell whose it is, and is 
   assert.equal(page.viewer.asked('POST /api/feeds/watch').length, 1);
 });
 
+test('A skill of Codex that an answer names by its $ goes into the box at a press', async (t) => {
+  const named = session({ title: 'Asked how', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'codex', said: [answer('Send `$show` for a page of it.')] });
+  const page = await openPage(t, { sessions: [named], herdr: { shop: { ask: { session: named } } } });
+  page.viewer.answers('GET /api/commands', [{ name: '$show', hint: '', about: 'Makes a page', source: 'skill' }]);
+  await page.open(named);
+
+  await page.press('$show', { in: '.scroller' });
+
+  assert.equal(page.box().text, '$show');
+});
+
+test('The feed of a session of Codex tells in its name what it said on its own, and what it has yet to write down', async (t) => {
+  const instructed = session({ title: 'Asked in Codex', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'codex', said: [{ ...prompt('Read AGENTS.md first'), isMeta: true }] });
+  const page = await openPage(t, { sessions: [instructed], herdr: { shop: { codex: { session: instructed } } } }, { at: `#/${instructed.id}` });
+
+  await page.type('Add a test');
+  await page.key('Enter');
+
+  assert.deepEqual(page.texts('.card.meta summary, .msg.sent .queued'), ['Codex service message', 'Sent — the terminal took it; waiting for Codex to write it down']);
+});
+
 test('A question asked of Codex aside opens the side conversation it is answered in', async (t) => {
   const page = await openPage(t, { sessions: [thread, aside], herdr }, { at: `#/${thread.id}` });
   page.viewer.answers('POST /api/btw', { ok: true, side: aside.id });
@@ -68,6 +90,14 @@ test('A side conversation of Codex is gone to from its thread and back, and put 
   assert.deepEqual([page.title(), page.texts('.fact-going')], [thread.title, []]);
 });
 
+test('A side conversation closed in the terminal leads to its thread, as the list tells it', async (t) => {
+  const page = await openPage(t, { sessions: [thread, { ...aside, side: thread.id }], herdr }, { at: `#/${aside.id}` });
+
+  await page.press('Thread · Asked in Codex');
+
+  assert.equal(page.title(), thread.title);
+});
+
 test('The chip that leads to a side conversation has the name the list gives it now', async (t) => {
   const beside = { shop: { codex: { session: thread, side: aside.id } } };
   const page = await openPage(t, { sessions: [thread, aside], herdr: beside }, { at: `#/${thread.id}` });
@@ -77,6 +107,19 @@ test('The chip that leads to a side conversation has the name the list gives it 
   await page.passes(60_000);
 
   assert.deepEqual(page.texts('.fact-going'), ['Side · Which clock?']);
+});
+
+test('A call with Codex goes on over another tab, named there by its own and its lamp lit, until its agent quits', async (t) => {
+  const page = await openPage(t, { sessions: [thread, icons], herdr: { ...herdr, site: { icons: { session: icons } } } }, { at: `#/${thread.id}` });
+  const onCall = () => [page.texts('.voice-origin'), page.texts('.herdr-tab [data-voice="live"]').length];
+  const before = onCall();
+
+  await page.press('Start voice mode');
+  await page.open(icons);
+  const elsewhere = onCall();
+  await page.viewer.tab('codex', { session: undefined, agent: undefined });
+
+  assert.deepEqual([before, elsewhere, onCall()], [[[], 0], [['shop · codex'], 1], [[], 0]]);
 });
 
 /** What each agent tells of its models, and the command by which one is chosen in its terminal. */
@@ -102,3 +145,16 @@ for (const [agent, models, command] of catalogs) {
     assert.deepEqual([page.feed(), page.texts('.phrase-chip')], [[command], []]);
   });
 }
+
+test('A model chosen over a session is told to its terminal once more when nothing comes of the request for it', async (t) => {
+  const page = await openPage(t, { sessions: [thread], herdr: { shop: { codex: { session: thread } } } }, { at: `#/${thread.id}` });
+  page.viewer.answers('GET /api/codex/models', { models: [{ slug: 'small', levels: ['low'], defaultLevel: 'low' }] });
+  page.viewer.hold('POST /api/send', { times: 1 });
+  await page.press('Choose model and effort');
+  await page.press('small');
+
+  await page.passes(31_000);
+
+  const ids = page.viewer.asked('POST /api/send').map(({ body }) => body.id);
+  assert.deepEqual([ids.length, new Set(ids).size, typeof ids[0]], [2, 1, 'string']);
+});

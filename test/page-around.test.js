@@ -74,6 +74,17 @@ test('A message flagged while the flags of its session are on their way stays fl
   assert.deepEqual([pressed, flagged()], [['Why is it flaky?'], ['Why is it flaky?']]);
 });
 
+test('A part of an answer is copied as it was written by Ctrl+Shift+C, and by Ctrl+C once its reader has it so', async (t) => {
+  const told = session({ title: 'Raise the limits', cwd: '/home/ann/shop', minutesAgo: 1, said: [answer('Use **sixty** a minute')] });
+  const page = await openPage(t, { sessions: [told] }, { at: `#/${told.id}` });
+  const copies = async () => [await page.copy('Use sixty a minute'), await page.copy('Use sixty a minute', { withShift: true })];
+  const before = await copies();
+
+  await page.press('Ctrl+C copies selections as markdown, as Ctrl+Shift+C does');
+
+  assert.deepEqual([before, await copies()], [[undefined, 'Use **sixty** a minute'], ['Use **sixty** a minute', 'Use **sixty** a minute']]);
+});
+
 test('The outline marks the prompt being read', async (t) => {
   const page = await openPage(t, { sessions: [questions] }, { at: `#/${questions.id}` });
 
@@ -82,17 +93,18 @@ test('The outline marks the prompt being read', async (t) => {
   assert.deepEqual(page.texts('.outline-item.current .outline-label'), ['Question 3']);
 });
 
-test('The work of a subagent opens under the feed, in its own words', async (t) => {
-  const page = await openPage(t, { sessions: [checkout], subagents: { looking: [answer('The clock is a real one.')] } });
+test('The work of a subagent opens under the feed, in its own words, and what its program says in the name of that', async (t) => {
+  const inAgy = session({ title: 'Asked in agy', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'agy' });
+  const page = await openPage(t, { sessions: [inAgy], subagents: { looking: [{ ...prompt('A task has ended'), isMeta: true }, answer('The clock is a real one.')] } });
   const task = { id: 'toolu_1', kind: 'agent', title: 'Look for the clock', startedAt: '2026-11-10T11:59:00.000Z', state: 'running' };
   page.viewer.answers('GET /api/tasks', [task]);
   page.viewer.answers('GET /api/subagents', [{ toolUseId: 'toolu_1', agentId: 'looking' }]);
-  await page.open(checkout);
+  await page.open(inAgy);
 
   await page.press('Look for the clock', { in: '.tasks-bar' });
   await page.press('Look for the clock', { in: '.tasks-list' });
 
-  assert.deepEqual(page.texts('.subagent .md.answer'), ['The clock is a real one.']);
+  assert.deepEqual(page.texts('.subagent .card.meta summary, .subagent .md.answer'), ['Antigravity CLI service message', 'The clock is a real one.']);
 });
 
 test('What a command at work puts out shows in its row, read on from where it was read to', async (t) => {
@@ -118,7 +130,12 @@ test('What is kept of a session is asked for once as it opens', async (t) => {
   await page.open(checkout);
 
   const kept = ['GET /api/desk', 'GET /api/notes', 'GET /api/pins', 'GET /api/bookmarks', 'GET /api/later'];
-  assert.deepEqual(kept.map((request) => page.viewer.asked(request).length), [1, 1, 1, 1, 1]);
+  const asked = () => kept.map((request) => page.viewer.asked(request).length);
+  const opened = asked();
+  // shown from the list the browser saved, then found in the one the viewer has now
+  await page.reload();
+
+  assert.deepEqual([opened, asked()], [[1, 1, 1, 1, 1], [2, 2, 2, 2, 2]]);
 });
 
 // While its agent runs in herdr the model can be chosen there
@@ -133,18 +150,29 @@ for (const [where, herdr] of /** @type {const} */ ([['run in herdr', { shop: { t
   });
 }
 
-test('Over a session stands that its agent works, until it ends the turn: the branch is looked at again then', async (t) => {
+test('Over a session stands that its agent works, until it ends the turn: the branch, the tasks and what the box shows are asked for again then', async (t) => {
   const asked = session({ title: 'Move the clock out', cwd: '/home/ann/shop', minutesAgo: 1, said: [prompt('Move it out')] });
   const page = await openPage(t, { sessions: [asked] }, { at: `#/${asked.id}` });
   page.viewer.answers('GET /api/branch', { branch: 'fake-clock' });
   const over = () => [page.texts('.session-head [data-status="working"]').length, page.texts('.fact-branch')];
-  const before = over();
+  const requests = ['GET /api/branch', 'GET /api/tasks', 'GET /api/live'].map((request) => () => page.viewer.asked(request));
+  const [before, times] = [over(), requests.map((all) => all().length)];
 
   await page.viewer.writes(asked, answer('Done, on a branch.'), turnEnd());
 
   assert.deepEqual([before, over()], [[1, []], [0, ['fake-clock']]]);
-  assert.deepEqual(page.viewer.asked('GET /api/branch').at(-1)?.query, { session: asked.id });
+  assert.deepEqual(requests.map((all, index) => all().slice(times[index]).map(({ query }) => query)), Array(3).fill([{ session: asked.id }]));
 });
+
+// Antigravity CLI stopped writes nothing of it, the others do
+for (const { agent, status } of /** @type {const} */ ([{ agent: 'agy', status: 'idle' }, { agent: 'claude', status: 'working' }])) {
+  test(`A prompt of ${agent} nothing was written after, the agent at its prompt again, is taken for ${status === 'idle' ? 'stopped' : 'being worked on'}`, async (t) => {
+    const asked = session({ title: 'Sort the photos', cwd: '/home/ann/photos', minutesAgo: 1, agent, said: [prompt('Sort them')] });
+    const page = await openPage(t, { sessions: [asked], herdr: { photos: { sort: { session: asked } } } }, { at: `#/${asked.id}` });
+
+    assert.equal(page.texts(`.session-head [data-status="${status}"]`).length, 1);
+  });
+}
 
 test('A conversation of agy is restarted with where it compacts, as the viewer keeps it', async (t) => {
   const conversation = session({ title: 'Sort the photos', cwd: '/home/ann/photos', minutesAgo: 1, agent: 'agy' });

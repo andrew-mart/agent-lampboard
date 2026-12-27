@@ -22,7 +22,6 @@ import { workspaceIconOf } from './workspace-icon.js';
  * @property {import('../model/herdr-commands.js').CarryOut} carryOut — resolves once the page shows the change
  * @property {(target: string) => void} open — goes to a page address
  * @property {import('./folder-offers.js').Folders} folders
- * @property {import('./icon-picker.js').Icons['lucideTags']} lucideTags
  * @property {(pane: import('../model/herdr.js').HerdrPane) => void} toggleKept — its agent's lamp is kept lit to come back to, or
  *   let go out
  * @property {HTMLElement} corner — what stands at the bar's right end, after the tabs: how busy the computer is
@@ -54,7 +53,7 @@ function tabContent(tab) {
  * @param {TabBarParts} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, corner }, overlays) {
+export function createTabBar({ carryOut, open, folders, toggleKept, corner }, overlays) {
   /** How long each tab has been at work: its robots' story goes on across redrawing. */
   const clock = createWorkClock(() => Date.now());
   const element = h('nav', { className: 'herdr-tab-bar', attrs: { 'aria-label': 'herdr tabs', hidden: '' } });
@@ -73,8 +72,8 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
   let shown = '';
   /** What the bar was given last: shown once naming or closing is over. @type {TabBarNow | undefined} */
   let given;
-  /** The icons at hand first are those herdr's layout tells. @returns {import('./icon-picker.js').Icons} */
-  const iconsNow = () => ({ recent: given?.lit.recentIcons ?? [], lucideTags });
+  /** The icons put on tabs and workspaces last, as herdr's layout tells them. */
+  const recentIcons = () => given?.lit.recentIcons ?? [];
   /**
    * While the open tab is being named or closed the bar stays as it is: a look at herdr every few seconds would undo the typing.
    * So it does while herdr is at what was asked for here, and nothing else is started meanwhile: it would be gone once herdr has
@@ -164,7 +163,7 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
     button.addEventListener('click', () => {
       if (busy) return;
       busy = true;
-      pickWorkspaceIcon(button, workspace, { carryOut, icons: iconsNow(), onDone: finish, onAway: goOn }, overlays);
+      pickWorkspaceIcon(button, workspace, { carryOut, recentIcons: recentIcons(), onDone: finish, onAway: goOn }, overlays);
     });
     return [button];
   };
@@ -219,7 +218,7 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
     const naming = tabNaming(workspace, tab);
     const box = h('input', { className: 'herdr-tab-name', attrs: { type: 'text', maxlength: '60', placeholder: 'Tab name', 'aria-label': `Name of tab ${tab.label}` } });
     box.value = naming.now.words;
-    const picker = createIconPicker(naming.now.icon, box, forTab(iconsNow()), overlays);
+    const picker = createIconPicker(naming.now.icon, box, forTab(recentIcons()), overlays);
     const id = idToggle(naming, 'herdr-tab-id-prefix');
     popup.replaceChildren(h('div', { className: 'herdr-tab-naming' }, [picker.element, ...id.elements, box]));
     openPopup({ closesOn: 'click', onClose: redraw });
@@ -303,7 +302,7 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
     if (busy) return;
     busy = true;
     const naming = tabNaming(workspace, tab);
-    openIconPalette(forTab(iconsNow()), {
+    openIconPalette(forTab(recentIcons()), {
       from: button,
       hue: String(workspaceHue(workspace.label)),
       onChoose: (chosen) => {
@@ -326,7 +325,7 @@ export function createTabBar({ carryOut, open, folders, lucideTags, toggleKept, 
   const startAdding = (beside) => {
     if (busy || openTab === undefined) return;
     busy = true;
-    const form = createNewTabForm({ within: popup, beside, installed: given?.lit ?? {}, carryOut, folders, icons: iconsNow(), open }, overlays);
+    const form = createNewTabForm({ within: popup, beside, installed: given?.lit ?? {}, carryOut, folders, recentIcons: recentIcons(), open }, overlays);
     popup.replaceChildren(form.element);
     openPopup({ closesOn: 'click', onClose: redraw });
     form.focus();

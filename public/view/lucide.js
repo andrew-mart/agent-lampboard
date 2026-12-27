@@ -3,11 +3,17 @@
 // uses it), its id prefixed apart from the page's own ids. The page holds only the icons it draws — each asked for on
 // its own the first time (server/page-files.js: lucideIconFile) — not the whole set: some two thousand, nine
 // thousand elements, most never drawn. Drawn before its drawing comes, an icon draws itself once it does.
+import { isRecord } from '../model/narrow.js';
+import { askViewer } from './ask-viewer.js';
 
 const svgNs = 'http://www.w3.org/2000/svg';
 const icons = new URL('../vendor/lucide/icons/', import.meta.url).href;
 const sprite = new URL('../vendor/lucide/sprite.svg', import.meta.url).href;
 const prefix = 'lucide-';
+
+/** @typedef {Readonly<Record<string, readonly string[]>>} Words — those each icon is found by, by its name */
+/** What the page has been told of them. @type {Words | undefined} */
+let words;
 
 /**
  * An icon of Lucide's, in a colour of the palette (style.css: .lucide-icon[data-color]) — without one, in the colour
@@ -71,4 +77,16 @@ export async function putAllLucideIcons() {
   const symbols = [...new window.DOMParser().parseFromString(text, 'image/svg+xml').querySelectorAll('symbol')];
   for (const symbol of symbols) symbol.id = `${prefix}${symbol.id}`;
   holder().append(...symbols.filter((symbol) => document.getElementById(symbol.id) === null).map((symbol) => document.adoptNode(symbol)));
+}
+
+/**
+ * The words the icons are found by, asked for as the first of them is picked from: a few hundred kilobytes.
+ * @returns {Promise<Words>} — none out of the viewer's reach: they are asked for again the next time
+ */
+export async function lucideWords() {
+  if (words !== undefined) return words;
+  const told = await askViewer(new URL('vendor/lucide/tags.json', document.baseURI).href);
+  if (!isRecord(told)) return {};
+  words = Object.fromEntries(Object.entries(told).map(([name, found]) => [name, Array.isArray(found) ? found.filter((word) => typeof word === 'string') : []]));
+  return words;
 }

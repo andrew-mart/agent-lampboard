@@ -17,17 +17,33 @@ import { saveAsTyped } from './save-as-typed.js';
  */
 
 /**
- * @param {{ toFile: { path: () => string, create: (path: string, content: string, replace: boolean) => Promise<import('../model/notes.js').FileCreated> }, engine: { title: () => string, switch: () => void }, note: () => Note | undefined, edit: (id: string, written: import('./save-as-typed.js').Written) => void, rename: (id: string, name: string) => void, remove: (id: string) => void, leave: () => void, toDesk: { others: () => readonly import('../model/desks.js').DeskRef[], move: (path: string) => Promise<import('./notes-store.js').NoteMoved> }, editorOf: EditorOf }} source
- *   — toFile: the note saved to a file — path: the one offered, in the session's folder under the note's name; create:
- *   the file written, one there written over only when told to replace it; engine: the notes' editor, as the viewer's setting has it — title: what a press does; switch: the other one, every
- *   note's editor made anew; note: the note as the page has it now, none once it is removed; edit: its new text;
- *   rename: its new name, a blank one none; remove: it removed; leave: the note gone — removed here or elsewhere — the
- *   panel leaves it; toDesk: the note put on another desk — others: the desks around but the session's; move: the note
- *   put on the one picked, and what came of it
+ * Where the note comes from, and where what is done with it goes.
+ * @typedef {object} NoteSource
+ * @property {() => Note | undefined} note — as the page has it now, none once it is removed
+ * @property {(id: string, written: import('./save-as-typed.js').Written) => void} edit — its new text
+ * @property {(id: string, name: string) => void} rename — a blank name is none
+ * @property {(id: string) => void} remove
+ * @property {() => void} leave — it is gone, removed here or elsewhere: the panel leaves it
+ * @property {{
+ *   path: () => string,
+ *   create: (path: string, content: string, replace: boolean) => Promise<import('../model/notes.js').FileCreated>,
+ * }} toFile — the note saved to a file; path: the one offered, in the session's folder under the note's name; create: one there
+ *   already is written over only when told to replace it
+ * @property {{
+ *   others: () => readonly import('../model/desks.js').DeskRef[],
+ *   move: (path: string) => Promise<import('./notes-store.js').NoteMoved>,
+ * }} toDesk — the note put on another desk; others: the desks around but the session's; move: put on the one picked, and what
+ *   came of it
+ * @property {{ title: () => string, switch: () => void }} engine — the notes' editor, as the viewer's setting has it; title: what a
+ *   press does; switch: to the other one, every note's editor made anew
+ * @property {EditorOf} editorOf
+ */
+
+/**
+ * @param {NoteSource} source
  * @param {import('./overlays.js').Overlays} overlays
- * @returns {{ element: HTMLElement, actions: HTMLElement, name: () => string, reload: () => Promise<void>, summary: () => string | undefined, focus: () => void }}
- *   — the side panel's list in place of a file (file-panel.js: ShownList): actions — its buttons, for the panel's head;
- *   name — the panel's title, the note's name as it is now; focus: the cursor in the note, to write it
+ * @returns {Omit<import('./file-panel.js').NoteShown, 'id' | 'session'> & { focus: () => void }} — the note as the side panel holds
+ *   it; focus: the cursor in the note, to write it
  */
 export function createNotePanel({ toFile, engine, note, edit, rename, remove, leave, toDesk, editorOf }, overlays) {
   const first = note();
@@ -35,7 +51,7 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
   const actions = h('span', { className: 'note-panel-actions' });
   if (first === undefined) {
     element.replaceChildren(gone());
-    return { element, actions, name: () => 'Note', reload: async () => undefined, summary: () => undefined, focus: () => undefined };
+    return { element, actions, name: () => 'Note', reload: async () => undefined, summary: () => undefined, save: () => undefined, remakeEditor: () => undefined, focus: () => undefined };
   }
   const id = first.id;
   const field = h('input', { className: 'note-panel-name', attrs: { type: 'text', 'aria-label': 'Name — its first line names the note if none', autocomplete: 'off', spellcheck: 'false' } });
@@ -208,6 +224,8 @@ export function createNotePanel({ toFile, engine, note, edit, rename, remove, le
       const now = note();
       return now === undefined ? undefined : `Written ${new Date(now.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`;
     },
+    save: editor.save,
+    remakeEditor: editor.remake,
     focus: () => editor.focus(),
   };
 }

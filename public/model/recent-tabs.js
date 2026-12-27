@@ -11,21 +11,29 @@ import { isRecord } from './narrow.js';
  *   session's, the terminal's — to be drawn as the session list draws it
  */
 
+const keptAtMost = 40;
+
 /**
  * @param {readonly Opened[]} recent — the latest first
  * @param {Opened} opened — opened now
- * @param {number} limit — how many are kept
- * @returns {readonly Opened[]}
+ * @returns {readonly Opened[]} — the forty opened last
  */
-export function noteOpened(recent, opened, limit) {
-  return [opened, ...recent.filter((one) => one.kind !== opened.kind || one.id !== opened.id)].slice(0, limit);
+export function noteOpened(recent, opened) {
+  return [opened, ...recent.filter((one) => one.kind !== opened.kind || one.id !== opened.id)].slice(0, keptAtMost);
 }
 
 /**
- * @param {unknown} stored — what the browser kept
+ * @param {string} kept — by the browser: JSON, or nothing
  * @returns {readonly Opened[]}
  */
-export function parseRecent(stored) {
+export function parseRecent(kept) {
+  /** @type {unknown} */
+  let stored;
+  try {
+    stored = JSON.parse(kept);
+  } catch {
+    return [];
+  }
   if (!Array.isArray(stored)) return [];
   return stored.flatMap((item) => {
     /** @type {Opened['kind'] | undefined} */

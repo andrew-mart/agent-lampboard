@@ -1,8 +1,8 @@
 // @ts-check
 // herdr's commands: all that the page has done to herdr's tabs, workspaces and panes, to the sessions that run in them, and to
 // the groups the viewer lists the workspaces in. Each is described here once, for both sides: what goes with it and how that
-// is read from outside, and what comes of it. The page asks its viewer for one (public/app.js: carryOut), and the viewer's
-// view of herdr carries it out (server/herdr-view.js). A new command is a line here, and there what does it.
+// is read from outside, and what comes of it. The page asks its viewer for one (public/view/herdr-catch-up.js: carryOut), and
+// the viewer's view of herdr carries it out (server/herdr-view.js). A new command is a line here, and there what does it.
 import { compactAtOf } from './agy-compact.js';
 import { iconValue, parseIcon } from './icon-choice.js';
 import { isPaneId, isSessionId, isTabId, isWorkspaceId } from './ids.js';
