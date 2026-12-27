@@ -1829,9 +1829,30 @@ test('A desk whose file is broken is told to be there, and why nothing on it can
 
   const why = `Cannot read the desk in ${file}: it is not valid JSON; fix or remove the file`;
   const broken = { path: file, name: 'x', folder: join(work, 'x'), trouble: why };
-  assert.deepEqual([notes, history, pins, changed], Array(4).fill({ status: 500, body: why }));
+  // which desk it is, for what is changed there meanwhile to wait for that one
+  assert.deepEqual([notes, pins, changed].map(({ status, body }) => [status, JSON.parse(body)]), Array(3).fill([500, { ok: false, error: 'viewer-failed', desk: file, why }]));
+  assert.deepEqual(history, { status: 500, body: why });
   assert.deepEqual([desk.status, JSON.parse(desk.body)], [200, { current: broken, offered: [broken] }]);
   assert.deepEqual(log.mock.calls.map(({ arguments: [told] }) => told instanceof Error && told.message), [why]);
+});
+
+test('A change of a desk that was left and cannot be read is told at which desk the session is by now', async (t) => {
+  const { port } = await withServer(t);
+  t.mock.method(console, 'error', () => undefined);
+  /** @param {string} address @param {Record<string, unknown>} told */
+  const tell = async (address, told) => {
+    const { status, body } = await post(port, address, pageHeaders(port), JSON.stringify({ session: sessionId, ...told }));
+    return { status, ...JSON.parse(body) };
+  };
+  const change = { action: 'add', note };
+  await tell('/api/notes', { change });
+  const { current: left } = JSON.parse(String((await rawGet(port, `/api/desk?session=${sessionId}`, {})).body));
+  const { current: taken } = await tell('/api/desk', { action: 'create', name: 'Next task' });
+  await writeFile(left.path, '<<<<<<< HEAD');
+
+  const { status, error, desk } = await tell('/api/notes', { desk: left.path, change });
+
+  assert.deepEqual([status, error, desk], [500, 'viewer-failed', taken.path]);
 });
 
 test('What goes wrong in the viewer itself is told to its log, and the page is told that it failed', async (t) => {

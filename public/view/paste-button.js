@@ -7,6 +7,7 @@ import { tellViewer } from './ask-viewer.js';
 import { readClipboard } from './clipboard.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { runsAsApp } from './page-address.js';
 
 /**
  * @param {object} parts
@@ -64,13 +65,12 @@ export function createPasteButton({ holdPlace, onWords, onPictures, onRefused })
 function pageAsPressed(onScreenSince) {
   const now = performance.now();
   const activation = 'userActivation' in navigator ? { active: navigator.userActivation.isActive, ever: navigator.userActivation.hasBeenActive } : undefined;
-  const homeScreen = matchMedia('(display-mode: standalone)').matches || ('standalone' in navigator && navigator.standalone === true);
   return {
     at: now,
     activation,
     focus: document.hasFocus(),
     visible: document.visibilityState,
-    homeScreen,
+    homeScreen: runsAsApp(),
     ageMs: Math.round(now),
     shownMs: Math.round(now - onScreenSince),
   };

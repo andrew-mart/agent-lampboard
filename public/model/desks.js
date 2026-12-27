@@ -13,8 +13,7 @@ import { isRecord, text } from './narrow.js';
  *
  * @typedef {{ current: DeskRef | undefined, offered: readonly DeskRef[] }} DeskState — current: none before the first
  *   note or file pinned makes one
- * @typedef {'no-desk' | 'no-folder' | 'exists' | 'not-found' | 'not-a-folder' | 'not-absolute' | 'unsaved' | 'viewer-failed' | 'failed'} DeskRefusal
- *   — unsaved: what was changed at the desk the session is at waits to be saved there
+ * @typedef {'no-desk' | 'no-folder' | 'exists' | 'not-found' | 'not-a-folder' | 'not-absolute' | 'viewer-failed' | 'failed'} DeskRefusal
  * @typedef {{ action: 'choose', path: string } | { action: 'create', name: string } | { action: 'move', path: string | undefined, folder: string }} DeskChange
  *   — path: the file of the desk taken up, or of the one that is moved, as the page shows it
  */
@@ -28,7 +27,6 @@ export const deskRefusals = {
   'not-found': 'There is no such folder.',
   'not-a-folder': 'That is a file, not a folder.',
   'not-absolute': 'Give the whole path of the folder, from its drive or from ~.',
-  unsaved: 'What was changed at this desk is not saved yet. Try again once it is.',
   'viewer-failed': 'The viewer could not do it: its log says why.',
   failed: 'The viewer did not answer.',
 };
@@ -56,12 +54,11 @@ export function deskRefusalOf(error) {
 }
 
 /**
- * Whether what was changed at a desk is among what is told of a desk by now: its session may have left it since.
- * @param {string | undefined} madeAt — the desk's file; undefined: there was none yet, or it was not told, and the viewer makes
- *   the change at whichever the session is at
- * @param {string | undefined} told — that of the one told of now
+ * The file of the desk that a session is at, by what the viewer answers of what is on it. It is told, too, of a desk that
+ * cannot be read or changed. None: the session has no desk, or the answer is not the viewer's.
+ * @param {unknown} answer
  */
-export const isAtDesk = (madeAt, told) => madeAt === undefined || madeAt === told;
+export const deskIn = (answer) => (isRecord(answer) ? text(answer.desk) : undefined);
 
 /** Where something is that was changed at a desk which its session has left, for whoever looks for it. @param {string} desk */
 export const onDeskLeft = (desk) => `is on the desk “${desk.split(/[\\/]/).at(-1)?.replace(/\.json$/i, '')}”, which this session has left.`;

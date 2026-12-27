@@ -131,7 +131,7 @@ test('What is pinned to the desk and unpinned is told with the desk that is show
   }
 
   assert.deepEqual(told.map(({ body }) => [body.scope, body.desk]), [['folder', release], ['session', undefined], ['folder', release]]);
-  assert.deepEqual([shown, store.now(), at], [{ ...byThen, session: [] }, { ...byThen, session: [] }, [ideas, ideas]]);
+  assert.deepEqual([shown, store.now(), at], [{ folder: [pin], session: [] }, { folder: [pin], session: [] }, [ideas, ideas]]);
 });
 
 test('A file pinned before the page was told any desk is told for the one that shows it, as soon as that is known; one of the session for none', async (t) => {

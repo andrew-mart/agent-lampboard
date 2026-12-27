@@ -161,16 +161,21 @@ const typing = (/** @type {readonly string[]} */ ...keys) => async (/** @type {P
   for (const key of keys) await page.key(key);
 };
 
-test('A word begun before the box of the session a tab goes on with can be written in is not ended there', async (t) => {
-  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
-  page.viewer.hold('GET /api/live');
-  await page.viewer.tab('tests', { session: next, status: 'idle' });
-  await typing('D')(page);
+for (const { what, goes, to } of [
+  { what: 'a tab goes on with', goes: (/** @type {Page} */ page) => page.viewer.tab('tests', { session: next, status: 'idle' }), to: next },
+  { what: 'its reader has opened', goes: (/** @type {Page} */ page) => page.open(icons), to: icons },
+]) {
+  test(`A word begun before the box of the session ${what} can be written in is not ended there`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+    page.viewer.hold('GET /api/live');
+    await goes(page);
+    await typing('D')(page);
 
-  await page.viewer.release('GET /api/live');
+    await page.viewer.release('GET /api/live');
 
-  assert.deepEqual([page.address(), page.cursor()], [`#/${next.id}`, undefined]);
-});
+    assert.deepEqual([page.address(), page.cursor()], [`#/${to.id}`, undefined]);
+  });
+}
 
 const [inSession, inTerminal] = /** @type {const} */ ([{ at: `#/${checkout.id}`, tab: 'tests' }, { at: '#/pane/w1:p2', tab: 'server' }]);
 

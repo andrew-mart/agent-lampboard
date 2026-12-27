@@ -16,10 +16,13 @@ import { checkout, icons } from '../test-support/sessions.js';
 /** A session with no tab of its own in herdr, in the folder of one that has. */
 const older = session({ title: 'Fix the old test', cwd: '/home/ann/shop', minutesAgo: 900, said: [prompt('Fix it')] });
 const herdr = { shop: { tests: { session: checkout }, server: {} }, site: { icons: { session: icons, status: /** @type {const} */ ('done') } } };
+/** One in the folder of a desk whose file is broken. */
+const parts = session({ title: 'Count the parts', cwd: '/home/ann/parts', minutesAgo: 950, said: [prompt('Count them')] });
 const release = { name: 'Release', folder: '/home/ann/shop', notes: ['Ask Ben', 'Freeze on Friday'], pins: ['/home/ann/shop/CHANGELOG.md'] };
 const ideas = { name: 'Ideas', folder: '/home/ann', notes: ['A dark theme'] };
+const broken = { name: 'Parts', folder: '/home/ann/parts', isBroken: true };
 const files = { '/home/ann/shop/CHANGELOG.md': 'Faster checkout.\nCheckout tests.\n', '/home/ann/shop/src/clock.ts': 'export {};\n' };
-const knows = { sessions: [checkout, icons, older], herdr, desks: [release, ideas], files };
+const knows = { sessions: [checkout, icons, older, parts], herdr, desks: [release, ideas, broken], files };
 
 /** A session its agent runs in herdr, and one that runs nowhere. */
 const [there, nowhere] = [{ session: checkout.id }, { session: older.id }];
@@ -145,6 +148,18 @@ const questions = [
   ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/.desks/None.json' }],
   ['POST /api/desk', { ...there, action: 'create', name: 'New one' }],
   ['POST /api/desk', there],
+  // a desk whose file is broken
+  ['GET /api/desk', { session: parts.id }],
+  ['GET /api/notes', { session: parts.id }],
+  ['GET /api/notes/history', { session: parts.id }],
+  ['GET /api/pins', { session: parts.id }],
+  ['POST /api/notes', { session: parts.id, change: { action: 'remove', id: 'Parts-1' } }],
+  ['POST /api/pins', { session: parts.id, scope: 'folder', change: { action: 'remove', path: todo.path } }],
+  ['POST /api/pins', { session: parts.id, scope: 'session', change: { action: 'remove', path: todo.path } }],
+  ['POST /api/notes/move', { session: parts.id, id: 'Parts-1', to: '/home/ann/.desks/Ideas.json' }],
+  ['POST /api/notes', { ...there, change: { action: 'add', note: { id: 'n1', text: 'To be counted', at: todo.at, shown: 'panel' } } }],
+  ['POST /api/notes/move', { ...there, id: 'n1', to: '/home/ann/parts/.desks/Parts.json' }],
+  ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/parts/.desks/Parts.json' }],
   // the files
   ['GET /api/file', { path: todo.path }],
   ['GET /api/file', { path: '~/shop/todo.md' }],
@@ -230,6 +245,7 @@ const questions = [
 ];
 
 test('The viewer in memory answers what the page asks as the server does', { skip: sep === '\\' && 'its paths are written with a slash' }, async (t) => {
+  const log = t.mock.method(console, 'error', () => undefined);
   const { line } = createMemoryViewer(knows, { now: () => opensAt, settled: async () => undefined, order: '' });
   const inMemory = askedBy(line.connect({ ofBuild: '1' }).fetch);
   const real = await startRealViewer(t, knows);
@@ -248,6 +264,7 @@ test('The viewer in memory answers what the page asks as the server does', { ski
     const saved = await ask('POST /api/file/save', { path: todo.path, content: 'Write tests first', version });
     assert.deepEqual(read(saved), { status: 200, json: { ok: true, version: 'string' } });
   }
+  assert.deepEqual(log.mock.calls.map(({ arguments: [told] }) => /Cannot read the desk in .*Parts\.json/.test(String(told))), [true], 'of the broken desk alone');
   const notAsked = line.requests.filter((request) => !questions.some(([asked]) => asked === request));
   // the commands are Claude Code's own, the icons are those of packages, and a tab opens again once an agent has started in it
   const ofPackages = ['file-icons/theme.json', 'lucide/tags.json', 'lucide/sprite.svg', 'lucide/icons/wallet.svg'].map((path) => `GET /vendor/${path}`);

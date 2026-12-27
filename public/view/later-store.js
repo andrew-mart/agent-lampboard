@@ -30,7 +30,7 @@ export function createLaterStore(session, { onChange, onRefused }) {
   const tell = async ({ id, change }) => {
     if (store === undefined || toldHere.has(id)) return;
     toldHere.add(id);
-    const outcome = await store.change(change, id);
+    const outcome = await store.change(change, { id });
     const left = untold.all();
     if (!outcome.ok && change.action === 'add') {
       // another tab may have seen to it, or its reader have taken it out of the list again

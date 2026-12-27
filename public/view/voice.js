@@ -76,11 +76,13 @@ function watchVoiceDevices(element, mic, audio, signal) {
 
 /**
  * Calls outlive the prompt boxes. The page keeps each connected panel and its audio element in place.
- * @param {(session: string) => string} [nameOf]
+ * @param {(session: string) => string | undefined} [placeOf] - the workspace and the tab a session runs in: its call is named by them
  * @param {(calls: import('../model/lamps.js').Calls) => void} [onChange] - told the calls connected as one changes, for the
  *   lamps
  */
-export function createVoiceDock(nameOf = (id) => 'Codex · ' + id.slice(0, 8), onChange = () => {}) {
+export function createVoiceDock(placeOf = () => undefined, onChange = () => {}) {
+  /** @param {string} id */
+  const nameOf = (id) => placeOf(id) ?? `Codex · ${id.slice(0, 8)}`;
   const element = h('div', { className: 'voice-dock' });
   /** @type {Map<string, ReturnType<typeof createVoice>>} */
   const calls = new Map();

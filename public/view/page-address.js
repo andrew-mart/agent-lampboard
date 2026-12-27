@@ -6,7 +6,8 @@
 //
 // Its reader may be writing as it goes, and the rest of their sentence would be a prompt of its own to another agent, or run in a
 // shell. So what they asked for a while ago, a tab to open, an agent to quit, leads there only if they have gone on to nothing
-// else since (willLead). And where the page goes by itself, the cursor goes along only if nothing is half written (goByItself).
+// else since (willLead). And what they come to, a prompt's box or a terminal, takes the cursor once it can be written in only if
+// they have written nothing by then (mayTakeCursor): not even words that went nowhere, the box not being there yet.
 import { isField } from './dom.js';
 
 /**
@@ -17,6 +18,11 @@ import { isField } from './dom.js';
 /** Whether the page runs as an app from the home screen of an iPhone or iPad. */
 export function isHomeScreenApp() {
   return 'standalone' in navigator && navigator.standalone === true;
+}
+
+/** Whether the page runs as an app, in a window of its own: from such a home screen, or installed by another browser. */
+export function runsAsApp() {
+  return isHomeScreenApp() || matchMedia('(display-mode: standalone)').matches;
 }
 
 /**
@@ -42,14 +48,6 @@ export function createPageAddress({ page, history, drawers }) {
   const goesOn = (event) => {
     for (const wait of waits) if (wait.form === undefined || !event.composedPath().includes(wait.form)) waits.delete(wait);
   };
-  /** Where the page went last by itself. @type {{ hash: string, mayTakeCursor: () => boolean } | undefined} */
-  let byItself;
-  page.addEventListener('hashchange', (event) => {
-    // none of its reader's doing
-    if (location.hash === byItself?.hash) return;
-    byItself = undefined;
-    goesOn(event);
-  });
   document.addEventListener('input', goesOn, true);
   // no field tells of what is typed for the program of a terminal, or where the field for it is not there yet
   document.addEventListener('keydown', (event) => {
@@ -69,6 +67,16 @@ export function createPageAddress({ page, history, drawers }) {
       return waits.has(wait) && !isAtOtherField && !isDrawerNew;
     };
   };
+
+  /** The address the page went to last by itself, until its reader has it go on. @type {string | undefined} */
+  let byItself;
+  let mayTakeCursor = startWait();
+  page.addEventListener('hashchange', (event) => {
+    if (location.hash === byItself) return;
+    byItself = undefined;
+    goesOn(event);
+    mayTakeCursor = startWait();
+  });
 
   return {
     /** Its reader has the page go there, by a press or a key. */
@@ -94,12 +102,12 @@ export function createPageAddress({ page, history, drawers }) {
      * @param {{ withCursor: boolean }} how - whether the cursor may go along, into the box of the session there
      */
     goByItself(hash, { withCursor }) {
-      const isWaiting = startWait();
-      byItself = { hash, mayTakeCursor: () => withCursor && isWaiting() };
+      byItself = hash;
+      mayTakeCursor = withCursor ? startWait() : () => false;
       go(hash);
     },
-    /** Whether the box of the session the page went to last may take the cursor, now that it can be written in. */
-    mayTakeCursor: () => byItself === undefined || byItself.mayTakeCursor(),
+    /** Whether what the page went to last, a prompt's box or a terminal, may take the cursor, now that it can be written in. */
+    mayTakeCursor: () => mayTakeCursor(),
     /**
      * The links within the page — the session list's, herdr's — go as go does; one a click was already taken for is
      * left alone.

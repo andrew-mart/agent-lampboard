@@ -14,6 +14,7 @@ import { pinnableThere } from '../computers.js';
 import { pinnableAt } from '../files.js';
 import { fieldsOf, refuse, sendJson, sendRevalidated } from '../http.js';
 import { folderAt } from '../project.js';
+import { isTrouble } from '../state-file.js';
 
 /**
  * @typedef {import('../http.js').Told} Told
@@ -62,10 +63,10 @@ export function keptAddresses({ state, desks, computersOf }) {
         '/api/bookmarks': async ({ session, response }) => sendJson(response, await state.bookmarks.list(session)),
         '/api/checks': async ({ session, response }) => sendJson(response, await state.checks.list(session)),
         '/api/later': async ({ session, response }) => sendJson(response, await state.later.list(session)),
-        '/api/notes': async ({ url, session, response }) => sendJson(response, notesFor(url, await desks.at(session))),
+        '/api/notes': onDesk(async ({ url, session, response }) => sendJson(response, notesFor(url, await desks.at(session)))),
         // the changes of a desk's notes, the latest first: ?desk= names the one, as the page was told it
         '/api/notes/history': async ({ url, session, response }) => sendJson(response, (await desks.at(session, url.searchParams.get('desk') ?? undefined)).history),
-        '/api/pins': async ({ session, response }) => sendJson(response, await pinsWith(session, await desks.at(session))),
+        '/api/pins': onDesk(async ({ session, response }) => sendJson(response, await pinsWith(session, await desks.at(session)))),
         '/api/desk': async ({ session, response }) => sendJson(response, await deskOf(session)),
         // where an agy session compacts: null where agy has it as it is
         '/api/agy-compact': async ({ session, response }) => sendJson(response, { compactAt: (await state.agyCompact.get(session)) ?? null }),
@@ -74,9 +75,9 @@ export function keptAddresses({ state, desks, computersOf }) {
         '/api/bookmarks': changing(parseBookmarkChange, state.bookmarks.change, 'Bad bookmark change'),
         '/api/checks': changing(parseCheckChange, state.checks.change, 'Bad check change'),
         '/api/later': changing(parseLaterChange, state.later.change, 'Bad change of the prompts set aside'),
-        '/api/notes': changeNotes,
+        '/api/notes': onDesk(changeNotes),
         '/api/notes/move': moveNote,
-        '/api/pins': changePins,
+        '/api/pins': onDesk(changePins),
         '/api/desk': changeDesk,
       },
     },
@@ -94,6 +95,25 @@ export function keptAddresses({ state, desks, computersOf }) {
     return async ({ session, body, response }) => {
       const asked = parse(fieldsOf(body).change);
       return asked === undefined ? refuse(response, 400, refusal) : sendJson(response, await change(session, asked));
+    };
+  }
+
+  /**
+   * Answers what is on a desk, or a change of it. In trouble with the file of one, the page is told all the same at which desk its
+   * session is by now: what is changed there meanwhile waits for that one, and for no other that is taken up since.
+   * @template {import('../http.js').Asked & import('../http.js').OfSession} Request
+   * @param {(asked: Request) => Promise<void>} answer
+   * @returns {(asked: Request) => Promise<void>}
+   */
+  function onDesk(answer) {
+    return async (asked) => {
+      try {
+        await answer(asked);
+      } catch (error) {
+        if (!isTrouble(error)) throw error;
+        const { current } = await desks.state(asked.session);
+        sendJson(asked.response, { ok: false, error: 'viewer-failed', desk: current?.path, why: error.message }, 500);
+      }
     };
   }
 
