@@ -191,7 +191,7 @@ const questions = [
   ['POST /api/herdr/showHiddenPanes'],
   ['POST /api/herdr/closeWorkspace', { workspace: 'w3' }],
   ['GET /api/herdr'],
-  ['POST /api/herdr/restartSession', nowhere],
+  ['POST /api/herdr/restartSession', { ...nowhere, variables: 'none', launcher: 'as-it-ran' }],
   ['POST /api/herdr/exitSession', nowhere],
 ];
 
