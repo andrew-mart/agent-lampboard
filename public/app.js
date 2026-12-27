@@ -529,7 +529,11 @@ function createPage() {
   /** @type {Promise<Readonly<Record<string, readonly string[]>>> | undefined} */
   let lucideWords;
   const lucideTags = () => {
-    lucideWords ??= askViewer(new URL('vendor/lucide/tags.json', document.baseURI).href).then(parseLucideTags);
+    lucideWords ??= askViewer(new URL('vendor/lucide/tags.json', document.baseURI).href).then((json) => {
+      // out of reach of the viewer: asked for again the next time
+      if (json === undefined) lucideWords = undefined;
+      return parseLucideTags(json);
+    });
     return lucideWords;
   };
   const herdrSidebar = createHerdrSidebar(herdrPanel, {

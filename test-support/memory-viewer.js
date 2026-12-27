@@ -79,7 +79,7 @@ export function turnEnd() {
 
 /**
  * What the server answers where there is nothing to tell: no task goes on, no account's use was read, every file has the
- * same icon. A test about one of them gives the answer itself (byTest.answers).
+ * same icon, and there is one of Lucide's to pick. A test about one of them gives the answer itself (byTest.answers).
  * @type {Readonly<Record<string, Reply>>}
  */
 const nothingToTell = {
@@ -95,6 +95,9 @@ const nothingToTell = {
   'GET /api/codex/models': () => ({ models: [] }),
   'GET /api/agy/models': () => ({ models: [] }),
   'GET /vendor/file-icons/theme.json': () => ({ file: 'file', folder: 'folder', folderExpanded: 'folder-open' }),
+  'GET /vendor/lucide/tags.json': () => ({ wallet: ['money', 'finance'] }),
+  'GET /vendor/lucide/sprite.svg': () => 'no drawing',
+  'GET /vendor/lucide/icons/wallet.svg': () => 'no drawing',
 };
 
 /** The ways to rewind a session to before a prompt, and whether its conversation goes back by each. */

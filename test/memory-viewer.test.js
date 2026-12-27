@@ -209,8 +209,9 @@ test('The viewer in memory answers what the page asks as the server does', { ski
   }
   assert.deepEqual(differing, {});
   const notAsked = line.requests.filter((request) => !questions.some(([asked]) => asked === request));
-  // the icons are those of a package, and a tab opens again once an agent has started in it
-  assert.deepEqual(notAsked, ['GET /vendor/file-icons/theme.json', 'POST /api/herdr/reopenSession']);
+  // the icons are those of packages, and a tab opens again once an agent has started in it
+  const ofPackages = ['file-icons/theme.json', 'lucide/tags.json', 'lucide/sprite.svg', 'lucide/icons/wallet.svg'].map((path) => `GET /vendor/${path}`);
+  assert.deepEqual(notAsked, [...ofPackages, 'POST /api/herdr/reopenSession']);
 });
 
 /** Where two answers differ. @param {unknown} own @param {unknown} real @param {string} [way] @returns {string[]} */
