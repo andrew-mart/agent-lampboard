@@ -18,7 +18,6 @@ import { fieldsOf, parseJson, readBody, refuse, refuseSocket, refuseStranger } f
 import { isSessionId } from './ids.js';
 import { createPageFiles } from './page-files.js';
 import { isTrouble } from './state-file.js';
-import { createToldOnce } from './told-once.js';
 
 /**
  * @typedef {import('./http.js').IncomingMessage} IncomingMessage
@@ -47,7 +46,9 @@ import { createToldOnce } from './told-once.js';
  *   & import('./api/computer.js').ComputerDeps
  *   & import('./api/vscode.js').VsCodeDeps} AddressesDeps
  *
- * @typedef {ServerOptions & Omit<AddressesDeps, 'computersOf' | 'origins' | 'isFromViewer'>} ServerParts
+ * @typedef {ServerOptions
+ *   & Omit<AddressesDeps, 'computersOf' | 'origins' | 'isFromViewer'>
+ *   & { state: Pick<import('./viewer-state.js').ViewerState, 'changesMade'> }} ServerParts
  */
 
 /** A body larger than this is not a change told by a page but something else. */
@@ -89,8 +90,7 @@ export async function startServer({ host, port, publicAddresses, palette, comput
   };
   /** @type {Readonly<Record<string, number>>} */
   const maxBytes = Object.assign({}, ...groups.map((group) => group.maxBytes));
-  /** The changes of what the viewer keeps, told under an id. @type {import('./told-once.js').ToldOnce<{ ok: boolean }>} */
-  const changesMade = createToldOnce();
+  const { changesMade } = parts.state;
 
   const server = http.createServer((request, response) => {
     answer(request, response).catch((error) => {

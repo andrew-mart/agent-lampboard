@@ -151,6 +151,25 @@ const files = {
     show: (state) => state.phrases.top(10),
     shown: [{ text: '/clear', count: 40, at: 1 }],
   },
+  // told again it is not done again, and the page has the outcome it had
+  'prompts-sent.json': {
+    held: { 's9 p9': { ok: true, pane: 'w1:p9' } },
+    change: (state, n) => state.promptsSent.once('s1', `p${n}`, async () => ({ ok: true, pane: `w1:p${n}` })),
+    changed: { 's9 p9': { ok: true, pane: 'w1:p9' }, 's1 p1': { ok: true, pane: 'w1:p1' }, 's1 p2': { ok: true, pane: 'w1:p2' }, 's1 p3': { ok: true, pane: 'w1:p3' } },
+    overBroken: { startsOver: { 's1 p1': { ok: true, pane: 'w1:p1' } } },
+    overLocked: 'let go',
+    show: (state) => state.promptsSent.once('s9', 'p9', async () => ({ ok: false, error: 'offline' })),
+    shown: { ok: true, pane: 'w1:p9' },
+  },
+  'changes-made.json': {
+    held: { 's9 c9': { ok: true } },
+    change: (state, n) => state.changesMade.once('s1', `c${n}`, async () => ({ ok: true })),
+    changed: { 's9 c9': { ok: true }, 's1 c1': { ok: true }, 's1 c2': { ok: true }, 's1 c3': { ok: true } },
+    overBroken: { startsOver: { 's1 c1': { ok: true } } },
+    overLocked: 'let go',
+    show: (state) => state.changesMade.once('s9', 'c9', async () => ({ ok: false })),
+    shown: { ok: true },
+  },
   // the viewer is started in a pane of another herdr each time
   'herdr.json': {
     held: { binPath: 'D:/old/herdr.exe', socketPath: 'D:/old/herdr.sock' },
