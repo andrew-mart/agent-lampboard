@@ -251,10 +251,10 @@ const boxes = createPromptBoxes({
 });
 /** Those sent most, over whichever box is shown. */
 const phrases = createPhrases(settings);
-const voices = createVoiceDock(
-  (id) => whereItRuns({ kind: 'session', id }, state.now().layout),
-  (calls) => state.change({ calls }),
-);
+const voices = createVoiceDock({
+  placeOf: (id) => whereItRuns({ kind: 'session', id }, state.now().layout),
+  onChange: (calls) => state.change({ calls }),
+}, overlays);
 const rewindDialog = createRewindDialog({
   // like the terminal, the message rewound to comes back into the box of its session, to be edited and sent again
   onDone: (id, { says, prompt }) => {

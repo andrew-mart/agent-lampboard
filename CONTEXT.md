@@ -150,7 +150,7 @@ The rest is in `public/view/`:
 - **What was asked for a while ago opens only if the user has gone on to nothing else** (`willLead` in `public/view/page-address.js`), and what the page comes to takes the cursor
   only if they have written nothing meanwhile (`mayTakeCursor`). Otherwise the rest of a sentence is typed to another agent, or into a shell.
 - **What opens over the page is opened by `public/view/overlays.js`, which closes it too**: by Escape the one opened last, by a press outside, or with its session.
-  Code that waited closes the opening it was given (`OpenOverlay`), not the element, which may be open again. Exception: the dialogs of voice calls (`public/view/voice-settings.js`).
+  Code that waited closes the opening it was given (`OpenOverlay`), not the element, which may be open again.
 - **A key that opened or closed something does nothing more while held down** (`public/view/overlays.js`): the Escape that closed a menu would stop the agent.
   An Enter that ends a composed word sends nothing (`isEnterMeant` in `public/view/dom.js`).
 - **The page asks for no news by a timer while it is out of sight** (`public/view/polling.js`). The viewer tells it over its stream what changed (`topics` in `server/http.js`), and it asks then.

@@ -76,11 +76,14 @@ function watchVoiceDevices(element, mic, audio, signal) {
 
 /**
  * Calls outlive the prompt boxes. The page keeps each connected panel and its audio element in place.
- * @param {(session: string) => string | undefined} [placeOf] - the workspace and the tab a session runs in: its call is named by them
- * @param {(calls: import('../model/lamps.js').Calls) => void} [onChange] - told the calls connected as one changes, for the
- *   lamps
+ * @param {object} parts
+ * @param {(session: string) => string | undefined} [parts.placeOf] - the workspace and the tab a session runs in: its call is
+ *   named by them
+ * @param {(calls: import('../model/lamps.js').Calls) => void} [parts.onChange] - told the calls connected as one changes, for
+ *   the lamps
+ * @param {import('./overlays.js').Overlays} overlays
  */
-export function createVoiceDock(placeOf = () => undefined, onChange = () => {}) {
+export function createVoiceDock({ placeOf = () => undefined, onChange = () => {} }, overlays) {
   /** @param {string} id */
   const nameOf = (id) => placeOf(id) ?? `Codex · ${id.slice(0, 8)}`;
   const element = h('div', { className: 'voice-dock' });
@@ -130,7 +133,7 @@ export function createVoiceDock(placeOf = () => undefined, onChange = () => {}) 
     shown = session;
     let voice = calls.get(session);
     if (!voice) {
-      voice = createVoice(session, { releaseCall: () => release(session), takeMic: () => silenceOthers(session), sharedInput, changed });
+      voice = createVoice(session, { releaseCall: () => release(session), takeMic: () => silenceOthers(session), sharedInput, changed }, overlays);
       calls.set(session, voice);
       element.append(voice.panel);
     }
@@ -167,12 +170,13 @@ export function createVoiceDock(placeOf = () => undefined, onChange = () => {}) 
 /**
  * @param {string} session
  * @param {{ releaseCall: () => void, takeMic: () => void, changed: () => void, sharedInput: () => MediaStream | undefined }} dock
+ * @param {import('./overlays.js').Overlays} overlays
  */
-function createVoice(session, { releaseCall, takeMic, sharedInput, changed }) {
+function createVoice(session, { releaseCall, takeMic, sharedInput, changed }, overlays) {
   const button = control('Start voice mode', 'mic', 'icon-button composer-voice');
   const options = control('Voice and meeting options', 'sliders', 'icon-button head-voice-options');
-  const reader = meetingReader(session);
-  const setup = settings(start,reader.follow,reader.archive,session);
+  const reader = meetingReader(session, overlays);
+  const setup = settings(session, { start, follow: reader.follow, archive: reader.archive }, overlays);
   const openNotes = action('Notes','Open meeting reader');
   openNotes.hidden=true;
   openNotes.onclick=reader.show;

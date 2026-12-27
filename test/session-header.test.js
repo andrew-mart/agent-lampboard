@@ -240,6 +240,23 @@ test('sessionHeader_Should_PutMenuAway_WhenRareButtonOpeningElsewhereIsPressed',
 });
 
 // Escape puts the view menu away, and the agent at work goes on; so does a press outside, but not one on a setting in it
+// What the button opens takes the cursor and gives it back: to a button in a menu put away it could not
+test('The view menu is put away, the cursor at its button, as one of its buttons opens something', (t) => {
+  const opener = window.document.createElement('button');
+  /** @type {Element | null} */
+  let cursorThen = null;
+  opener.addEventListener('click', () => (cursorThen = window.document.activeElement));
+  const header = headerOf(t, { rareOpeners: [opener] });
+  window.document.body.append(header.element);
+  t.after(() => header.element.remove());
+  const more = header.element.querySelector('.head-more');
+
+  page.press(more);
+  page.press(opener);
+
+  assert.ok(more !== null && cursorThen === more);
+});
+
 test('Escape or a press outside closes the view menu, the agent going on', (t) => {
   screen.narrow = false;
   const theme = Object.assign(window.document.createElement('button'), { textContent: 'theme' });

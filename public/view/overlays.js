@@ -12,7 +12,8 @@
  * - press: Escape, or a press outside the moment it lands;
  * - click: Escape, or a press outside once it has come to a click. A form keeps what is typed in it while a scroll
  *   begins outside it, an answer's words are selected or a panel's edge is dragged;
- * - shade: Escape, or a click on the element itself: it covers the page, and what it shows stands in it;
+ * - shade: Escape, or a click on the element itself: it covers the page, and what it shows stands in it. So does a dialog of
+ *   the browser's own: a press beside it is told as one on it;
  * - escape: Escape alone. It stays while its user works elsewhere on the page, and a field there keeps its own Escape.
  * @typedef {'press' | 'click' | 'shade' | 'escape'} ClosesOn
  */
@@ -156,6 +157,12 @@ export function createOverlays() {
     if (left.length === 0) listening.abort();
   };
 
+  /**
+   * Whether an Escape is to be left alone: held down, it has stopped the agent as it was first pressed; and a dialog of the
+   * browser's own is closed by the browser, once the page has heard the key.
+   * @param {KeyboardEvent} event
+   */
+  const isTaken = (event) => event.repeat || inPage().some(({ element }) => element instanceof window.HTMLDialogElement);
   /** What an Escape is for: the one opened last of those its user sees, or has the cursor in. @param {KeyboardEvent} event */
   const topmost = ({ target }) => inPage().findLast(({ element, isSeen }) => isSeen || (target instanceof window.Node && element.contains(target)));
   /** @param {Overlay} overlay @param {KeyboardEvent} event */
@@ -403,18 +410,4 @@ function giveFocusBack({ element, how, focusBefore, isLeft }) {
   if (isNowhere ? isLeft : !element.contains(now)) return;
   const back = [focusBefore, ...openedFrom(how), how.openerAnew?.()].filter((one) => one instanceof window.HTMLElement).find((one) => one !== document.body && one.isConnected);
   back?.focus({ preventScroll: true });
-}
-
-/**
- * Whether an Escape is to be left alone: held down, it has stopped the agent as it was first pressed; and a dialog of the
- * browser's own is closed by the browser, once the page has heard the key.
- * @param {KeyboardEvent} event
- */
-function isTaken(event) {
-  return event.repeat || isBrowsersDialogOpen();
-}
-
-/** A dialog opened with showModal; one standing open in an answer's text is no more than text. */
-function isBrowsersDialogOpen() {
-  return [...document.querySelectorAll('dialog[open]')].some((dialog) => dialog.matches(':modal'));
 }

@@ -49,6 +49,26 @@ for (const [what, { where, press, shows }] of Object.entries(aboutSession)) {
   });
 }
 
+// Opened from a menu, which is put away then
+test('The options of voice and meetings give the cursor back to the button of their menu, and go as a phone goes back to its list', async (t) => {
+  const planned = session({ title: 'Plan the cluster', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'codex' });
+  const page = await openPage(t, { sessions: [planned], herdr: { shop: { plan: { session: planned } } } }, { device: 'phone' });
+  await page.open(planned);
+  const openOptions = async () => {
+    await page.press('View settings');
+    await page.press('Voice and meeting options');
+    return page.texts('.meeting-dialog').length;
+  };
+
+  const opened = await openOptions();
+  await page.key('Escape');
+  const cursor = page.cursor();
+  await openOptions();
+  await page.back();
+
+  assert.deepEqual([opened, cursor, page.view(), page.texts('.meeting-dialog')], [1, 'View settings', 'list', []]);
+});
+
 // A session shows from the copy that the browser has of it, and once more as the viewer has told its own
 test('The choice how to rewind a session stays as the viewer answers a page just opened', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
