@@ -1201,10 +1201,11 @@ test('A prompt that came cut short is not put back again because the viewer was 
   page.box.type('');
   await page.viewer.next('POST /api/cut-taken').fail();
   await page.isLookedAt(outOfReach);
+  page.leave();
 
-  await page.isLookedAt(cut);
+  await page.open(cut);
 
-  assert.deepEqual([page.shown().text, page.told()], ['', ['POST /api/cut-taken']]);
+  assert.deepEqual([page.shown().text, page.shown().notice, page.told()], ['', undefined, ['POST /api/cut-taken']]);
 });
 
 test('A prompt that came cut short is left with the viewer by a page that shows its box no more as it hears of it', async (t) => {
@@ -1755,11 +1756,12 @@ test('What a page of an older version has in the box is in this one as its sessi
   assert.deepEqual([page.draft(), olderFinds(page)], ['Then commit it', '']);
 });
 
-test('What a page of an older version writes comes among no words written here: it waits until the box is empty, its session opened', async (t) => {
+test('What a page of an older version writes comes among no words written here, in this tab or another: it waits until the box is empty, its session opened', async (t) => {
   const page = openPage(t);
   await page.open();
-  page.box.type('Run the tests');
+  openPage(t, { after: page }).box.type('Run the');
   olderWrites(page, 'Then commit');
+  page.box.type('Run the tests');
   const seen = [page.shown().text, await reopened(page)];
 
   await page.send();
@@ -1770,6 +1772,17 @@ test('What a page of an older version writes comes among no words written here: 
   seen.push(await reopened(page));
 
   assert.deepEqual(seen, ['Run the tests', 'Run the tests', 'And', 'Then commit']);
+});
+
+test('What a page of an older version has in the box stays there while the browser has no room for what is written on here', async (t) => {
+  const page = openPage(t);
+  olderWrites(page, 'Half a thought');
+  await page.open();
+  hasNoMoreRoom(t);
+
+  page.box.type('Half a thought, and the rest of it');
+
+  assert.deepEqual([page.draft(), olderFinds(page)], ['', 'Half a thought']);
 });
 
 test('A page of an older version finds nothing of this one: neither words of the box, which it would write over, nor prompts, which it would send as words alone', async (t) => {
@@ -1851,24 +1864,19 @@ test('Words that another tab has sent, or set aside, do not go from a box that s
   assert.deepEqual(seen, [['Run the tests', ['POST /api/send'], ''], ['Run the tests', ['POST /api/later'], '']]);
 });
 
-test('Where the browser has no more room a prompt that cannot go now stays in the box, and one on its way is kept with it until it is there', async (t) => {
+test('Where the browser has no more room a prompt that cannot go now stays in the box', async (t) => {
   const page = openPage(t);
   await page.open(outOfReach);
   page.box.type('Keep this');
   hasNoMoreRoom(t);
 
   await page.send();
-  const outOfIt = [page.shown().text, page.shown().waiting, page.draft(), page.shown().notice?.text];
-  await page.isLookedAt(idle);
-  await page.send();
-  const onItsWay = [page.shown().text, page.shown().sending?.text, page.draft()];
-  await page.viewer.next('POST /api/send').answer(taken);
 
-  assert.deepEqual(outOfIt, ['Keep this', [], 'Keep this', 'This browser has no room to keep the prompt until it goes: it stays in the box.']);
-  assert.deepEqual([onItsWay, page.inFeed, page.draft()], [['', 'Keep this', 'Keep this'], ['Keep this'], '']);
+  assert.deepEqual([page.shown().text, page.shown().waiting, page.draft()], ['Keep this', [], 'Keep this']);
+  assert.equal(page.shown().notice?.text, 'This browser has no room to keep the prompt until it goes: it stays in the box.');
 });
 
-test('Where the browser has no more room a prompt that is in the terminal is kept with the box no longer, whatever waits here still', async (t) => {
+test('Where the browser has no more room a prompt on its way is kept with the box until it is there, whatever else waits here, or other words are in the box', async (t) => {
   const page = openPage(t);
   await page.open();
   await page.write('Run the tests');
@@ -1878,10 +1886,14 @@ test('Where the browser has no more room a prompt that is in the terminal is kep
   await page.viewer.next('POST /api/send/back').fail();
 
   await page.write('Then commit');
-  const onItsWay = page.draft();
+  const kept = [page.draft()];
   await page.viewer.next('POST /api/send').answer(taken);
+  kept.push(page.draft());
+  await page.write('And push');
+  page.box.type('Go on');
+  kept.push(page.draft());
 
-  assert.deepEqual([onItsWay, page.inFeed, page.draft()], ['Then commit', ['Then commit'], '']);
+  assert.deepEqual([kept, page.inFeed], [['Then commit', '', 'Go on'], ['Then commit']]);
   assert.deepEqual(wordsOf(page.shown().waiting), ['Run the tests']);
 });
 
