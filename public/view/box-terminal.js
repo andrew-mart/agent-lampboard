@@ -5,9 +5,8 @@ import { boxOffers } from '../model/box-offers.js';
 import { isAsking, isBusy, whatCan } from '../model/box-state.js';
 import { clearInputMessage, noAnswer, parseClearInput, parseOutcome, parseStopOutcome, parseTakeBack, stopMessage, takeBackMessage } from '../model/composer.js';
 import { parseDialogReply } from '../model/dialog.js';
-import { parseNewTab } from '../model/herdr.js';
 import { newId } from '../model/new-id.js';
-import { tellViewer } from './ask-viewer.js';
+import { tellHerdr, tellViewer } from './ask-viewer.js';
 import { sendWords } from './send-prompt.js';
 
 /**
@@ -40,9 +39,10 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
   const tell = (path, what = {}) => tellViewer(path, { session, ...what });
   /**
    * The box is held until the viewer answers, or for so long. An answer that comes later is taken too: it may give words back.
+   * @template Answer
    * @param {'isDriving' | 'isStopping' | 'isReopening'} hold
-   * @param {Promise<unknown>} answer
-   * @param {(json: unknown) => void} take
+   * @param {Promise<Answer>} answer
+   * @param {(answer: Answer) => void} take
    */
   const drive = async (hold, answer, take) => {
     set({ [hold]: true });
@@ -125,8 +125,8 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
     /** A session that does not run opened again in herdr, where it ran. */
     reopen() {
       say('Opening in herdr…', 'ok');
-      void drive('isReopening', tell('/api/history/reopen'), (json) => {
-        if (parseNewTab(json).ok) say('Opened in herdr — Claude Code is resuming the session.', 'ok');
+      void drive('isReopening', tellHerdr('reopenSession', { session }), (opened) => {
+        if (opened.ok) say('Opened in herdr — Claude Code is resuming the session.', 'ok');
         else say('herdr did not open the session.', 'error');
         lookAsItStarts();
       });

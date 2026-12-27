@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
 const { keepLitButton } = await import('../public/view/keep-lit-button.js');
+const { keptLit } = await import('../public/model/lamps.js');
 
 const session = '6f1c2a3b-5d4e-4f60-8a7b-9c0d1e2f3a4b';
 /**
@@ -36,14 +37,14 @@ test('keepLitButton_Should_ToggleSessionsAgent_PressedWhileMarkHolds_ShownOnlyIn
   const show = keepLitButton(button, session, (pane) => void toggled.push(pane.id));
   const beforeHerdr = !button.hidden;
 
-  show(runningAs('idle', 5), new Map());
+  show(runningAs('idle', 5));
   const unmarked = [!button.hidden, button.getAttribute('aria-pressed')];
   button.click();
-  show(runningAs('idle', 5), new Map([['w2:p2', 5]]));
+  show(keptLit(runningAs('idle', 5), new Map([['w2:p2', 5]])));
   const marked = button.getAttribute('aria-pressed');
-  show(runningAs('working', 6), new Map([['w2:p2', 5]]));
+  show(keptLit(runningAs('working', 6), new Map([['w2:p2', 5]])));
   const outlived = button.getAttribute('aria-pressed');
-  show({ herdr: true, workspaces: [] }, new Map());
+  show({ herdr: true, workspaces: [] });
 
   assert.deepEqual(
     { beforeHerdr, unmarked, marked, outlived, afterTabClosed: !button.hidden, toggled },
@@ -57,9 +58,9 @@ test('keepLitButton_Should_BeGone_WhileTabsLampsAreOff', () => {
   const show = keepLitButton(button, session, () => undefined);
   const lit = runningAs('idle', 5);
 
-  show(lit, new Map());
+  show(lit);
   const before = button.hidden;
-  show({ ...lit, workspaces: lit.workspaces.map((workspace) => ({ ...workspace, tabs: workspace.tabs.map((tab) => ({ ...tab, lamps: 'off' })) })) }, new Map());
+  show({ ...lit, workspaces: lit.workspaces.map((workspace) => ({ ...workspace, tabs: workspace.tabs.map((tab) => ({ ...tab, lamps: 'off' })) })) });
 
   assert.deepEqual({ before, off: button.hidden }, { before: false, off: true });
 });
@@ -81,12 +82,12 @@ test('keepLitButton_Should_TogglePanesAgent_ShownOnlyWhilePaneHasAnAgent', () =>
     workspaces: [{ id: 'w2', number: 1, label: 'web', status: 'idle', activeTab: 'w2:t2', tabs: [{ id: 'w2:t2', number: 2, label: 'agy', status: 'idle', panes: [{ id: 'w2:p2', agent: 'agy', status: 'idle', title: undefined, session: undefined, size: undefined, activity: 9 }] }] }],
   };
 
-  show(shellOnly, new Map());
+  show(shellOnly);
   const inShell = !button.hidden;
-  show(agentInTerminal, new Map());
+  show(agentInTerminal);
   const inAgent = [!button.hidden, button.getAttribute('aria-pressed')];
   button.click();
-  show(agentInTerminal, new Map([['w2:p2', 9]]));
+  show(keptLit(agentInTerminal, new Map([['w2:p2', 9]])));
   const marked = button.getAttribute('aria-pressed');
 
   assert.deepEqual({ inShell, inAgent, marked, toggled }, { inShell: false, inAgent: [true, 'false'], marked: 'true', toggled: ['w2:p2'] });

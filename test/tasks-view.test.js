@@ -7,24 +7,24 @@ const { window } = new JSDOM('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window, document: window.document });
 const { createTasksView } = await import('../public/view/tasks-view.js');
 
-const session = '3f2c9a50-1111-4222-8333-944455556666';
 const dev = { id: 'toolu_dev', kind: 'shell', title: 'Start the dev server', detail: 'npm run dev', startedAt: '2026-10-12T10:07:00.000Z', state: 'running', taskId: 'bdev', hasOutput: true };
 const routes = { id: 'toolu_routes', kind: 'agent', title: 'Find the routes', detail: 'Explore', startedAt: '2026-10-12T10:00:00.000Z', endedAt: '2026-10-12T10:02:10.000Z', state: 'completed', note: 'Agent "Find the routes" finished', taskId: 'aroutes', hasOutput: false };
 const settle = () => new Promise((done) => setTimeout(done, 5));
+/** No output of a task is read. */
+const noOutput = { askForOutput: async () => undefined };
 
 // Over the input box: how many tasks run in the background and which; opened, every task of the session, the running
 // ones first — a command shows its output, a subagent its own transcript
 test('tasksView_Should_ListBackgroundWork_AndShowWhatEachDid', async () => {
-  /** @type {string[]} */
+  /** @type {[string, number | undefined][]} */
   const asked = [];
   /** @type {string[]} */
   const subagents = [];
   const view = createTasksView({
-    sessionId: session,
-    load: async (path) => {
-      asked.push(path);
-      if (path.startsWith('/api/tasks/output')) return { text: 'ready on :3000\n', from: 0, size: 15 };
-      return [routes, dev];
+    askForTasks: async () => [routes, dev],
+    askForOutput: async (task, from) => {
+      asked.push([task, from]);
+      return { text: 'ready on :3000\n', from: 0, size: 15 };
     },
     openSubagent: (toolUseId, holder) => {
       subagents.push(toolUseId);
@@ -53,14 +53,14 @@ test('tasksView_Should_ListBackgroundWork_AndShowWhatEachDid', async () => {
       rows: rows.map((row) => row.querySelector('.task-title')?.textContent),
       output: view.element.querySelector('.task-output')?.textContent,
       subagents,
-      asked: asked.filter((path) => path.startsWith('/api/tasks/output')).slice(0, 1),
+      asked: asked.slice(0, 1),
     },
     {
       line: { shown: true, summary: '1 running in the background · 1 ended', running: ['Start the dev server'] },
       rows: ['Start the dev server', 'Find the routes'],
       output: 'ready on :3000\n',
       subagents: ['toolu_routes'],
-      asked: [`/api/tasks/output?session=${session}&task=toolu_dev`],
+      asked: [['toolu_dev', undefined]],
     },
   );
 });
@@ -74,7 +74,7 @@ test('tasksView_Should_LeaveListAsItIs_When_AskedAgainAndNothingChanged', async 
   const docs = { id: 'toolu_docs', kind: 'shell', title: 'Build the docs', detail: 'npm run docs', startedAt: '2026-10-12T10:05:00.000Z', endedAt: '2026-10-12T10:06:00.000Z', state: 'failed', taskId: 'bdocs', hasOutput: true };
   const replies = [[routes, lint], [routes, lint], [routes, lint, docs]];
   let asked = 0;
-  const view = createTasksView({ sessionId: session, load: async () => replies[asked++], openSubagent: () => undefined });
+  const view = createTasksView({ ...noOutput, askForTasks: async () => replies[asked++], openSubagent: () => undefined });
   const flush = () => new Promise((done) => setImmediate(done));
   await flush();
   /** @type {MutationRecord[]} */
@@ -103,8 +103,8 @@ test('tasksView_Should_AskAtOnceWhenTheSessionWrote_OnceMoreIfToldSoMeanwhile', 
   const answers = [];
   let asked = 0;
   const view = createTasksView({
-    sessionId: session,
-    load: () => {
+    ...noOutput,
+    askForTasks: () => {
       asked++;
       return new Promise((resolve) => answers.push(() => resolve([routes])));
     },
@@ -156,12 +156,11 @@ test('What a task shows is followed until its row goes, or the view of the tasks
   /** @type {Record<string, AbortSignal>} */
   const followed = {};
   const view = createTasksView({
-    sessionId: session,
-    load: async (path) => {
-      if (!path.startsWith('/api/tasks/output')) return listed;
+    askForTasks: async () => listed,
+    askForOutput: async (task) => {
       outputs++;
       const output = { text: 'ready on :3000\n', from: 0, size: 15 };
-      return path.includes('toolu_slow') ? new Promise((resolve) => (answerSlow = () => resolve(output))) : output;
+      return task === 'toolu_slow' ? new Promise((resolve) => (answerSlow = () => resolve(output))) : output;
     },
     openSubagent: (toolUseId, _holder, signal) => void (followed[toolUseId] = signal),
   });
@@ -202,7 +201,7 @@ test("What is read in a task's row stays at its place as tasks start and end aro
   const [first, second, third] = [task('first', 1), task('second', 2), task('third', 3)];
   /** @type {object[]} */
   let listed = [first, second, third];
-  const view = createTasksView({ sessionId: session, load: async () => listed, openSubagent: (_toolUseId, holder) => holder.append(Object.assign(window.document.createElement('read-transcript'), { scrollTop: 600 })) });
+  const view = createTasksView({ ...noOutput, askForTasks: async () => listed, openSubagent: (_toolUseId, holder) => holder.append(Object.assign(window.document.createElement('read-transcript'), { scrollTop: 600 })) });
   window.document.body.append(view.element);
   await settle();
   for (const { title } of [first, second, third]) openRow(view.element, title);

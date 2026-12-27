@@ -68,6 +68,19 @@ test('The page goes on to the session a tab went on with, the one before it link
   assert.match(page.texts('.tab-earlier').join(), /Fix the flaky checkout test/);
 });
 
+test('A session its tab went on with out of sight stands on the page come back to, the one before it linked, the viewer gone meanwhile', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons], herdr }, { at: `#/${checkout.id}` });
+  const cleared = session({ title: 'After /clear', cwd: '/home/ann/shop', minutesAgo: 0 });
+
+  await page.goesOutOfSight();
+  await page.viewer.tab('tests', { session: cleared, status: 'idle' });
+  await page.viewer.leaves();
+  await page.comesIntoSight();
+
+  assert.equal(page.address(), `#/${cleared.id}`);
+  assert.match(page.texts('.tab-earlier').join(), /Fix the flaky checkout test/);
+});
+
 test('A conversation its tab went on from leads to the one that runs there now, the /clear sent in it left out', async (t) => {
   const page = await openPage(t, { sessions: [checkout, icons], herdr }, { at: `#/${checkout.id}` });
   const cleared = session({ title: 'After /clear', cwd: '/home/ann/shop', minutesAgo: 0 });

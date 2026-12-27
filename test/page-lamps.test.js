@@ -19,6 +19,57 @@ test('An answer is seen as its session is opened: its lamp goes out, here and on
   assert.deepEqual(page.viewer.asked('POST /api/seen').map(({ body }) => body.pane), ['w1:p1']);
 });
 
+test('An answer seen has its lamp out in the table of the open tabs too', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${icons.id}` });
+  const ready = () => page.texts('.open-tabs-table [data-status="ready"]').length;
+
+  await page.press('Sum up the open tabs');
+  const unseen = ready();
+  await page.press(checkout.title, { in: '.open-tabs-table' });
+  await page.press('Sum up the open tabs');
+
+  assert.deepEqual([unseen, ready()], [1, 0]);
+});
+
+// The chime listens to herdr out of sight: the page has the answer already as its reader comes back to it
+test('An answer that came with the page out of sight, the chime on, is seen once the page is come back to', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout, status: 'working' } } } }, { at: `#/${checkout.id}` });
+  await page.goesOutOfSight();
+  await page.viewer.tab('tests', { status: 'done' });
+  const [away, toldAway] = [page.lamp(checkout), page.viewer.asked('POST /api/seen').length];
+
+  await page.comesIntoSight();
+
+  assert.deepEqual([away, toldAway], ['ready', 0]);
+  assert.deepEqual([page.lamp(checkout), page.viewer.asked('POST /api/seen').length], ['idle', 1]);
+});
+
+test('An answer the viewer could not be told of is seen all the same, over a reload too', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${icons.id}` });
+  page.viewer.answers('POST /api/seen', undefined, { status: 500 });
+
+  await page.open(checkout);
+  await page.open(icons);
+  const seen = page.lamp(checkout);
+  await page.reload();
+
+  assert.deepEqual([seen, page.lamp(checkout)], ['idle', 'idle']);
+});
+
+test('A viewer that does not take an answer for seen is told of it with the looks at herdr, not again and again', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.answers('POST /api/seen', undefined, { status: 500 });
+  const told = () => page.viewer.asked('POST /api/seen').length;
+
+  await page.viewer.tab('tests', { status: 'working' });
+  await page.viewer.tab('tests', { status: 'done' });
+  const atOnce = told();
+  await page.passes(3 * 60_000);
+
+  assert.equal(page.lamp(checkout), 'idle');
+  assert.deepEqual([atOnce, told()], [2, 5], 'the first answer, the second, and that one again each minute');
+});
+
 test('An answer seen on another device puts its lamp out here, until the next one', async (t) => {
   const page = await openPage(t, knows, { at: `#/${icons.id}` });
 
@@ -30,6 +81,32 @@ test('An answer seen on another device puts its lamp out here, until the next on
   assert.deepEqual([seen, page.lamp(checkout)], ['idle', 'ready']);
 });
 
+test('An answer seen on another device puts the lamp of its tab out in the row of the tabs too', async (t) => {
+  const tabs = { tests: { session: checkout, status: /** @type {const} */ ('done') }, icons: { session: icons } };
+  const page = await openPage(t, { sessions: [checkout, icons], herdr: { shop: tabs } }, { at: `#/${icons.id}` });
+  const lit = () => page.texts('.herdr-chip:has([data-status="ready"])').length;
+  const before = lit();
+
+  await page.viewer.isSeenElsewhere('tests');
+
+  assert.deepEqual([before, lit()], [1, 0]);
+});
+
+test('An answer that came out of sight and was seen on another device lights no lamp as the page is come back to', async (t) => {
+  const working = { shop: { tests: { session: checkout, status: /** @type {const} */ ('working') } } };
+  const page = await openPage(t, { sessions: [checkout], herdr: working }, { kept: { localStorage: { 'viewer.sound': 'off' } } });
+  await page.goesOutOfSight();
+  await page.viewer.tab('tests', { status: 'done' });
+  await page.viewer.isSeenElsewhere('tests');
+  page.viewer.hold('GET /api/seen');
+
+  await page.comesIntoSight();
+  const untold = page.lamp(checkout);
+  await page.viewer.release('GET /api/seen');
+
+  assert.deepEqual([untold, page.lamp(checkout)], ['working', 'idle']);
+});
+
 test('An agent kept lit by Ctrl+Q stays lit though its answer is seen, on every device until let go on one', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   const seen = page.lamp(checkout);
@@ -38,9 +115,41 @@ test('An agent kept lit by Ctrl+Q stays lit though its answer is seen, on every 
   const kept = page.lamp(checkout);
   await page.reload();
   const reloaded = page.lamp(checkout);
+  // what the page itself brought about is told by then: the next news is of this mark alone
+  await page.passes(1000);
   await page.viewer.isLetGoElsewhere('tests');
 
   assert.deepEqual([seen, kept, reloaded, page.lamp(checkout)], ['idle', 'kept', 'kept', 'idle']);
+});
+
+test('An agent kept lit stays lit as the marks asked for before come', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.hold('GET /api/kept', { times: 1 });
+  // news of herdr's: the marks are asked for with it
+  await page.viewer.tab('icons', { status: 'working' });
+
+  await page.key('Ctrl+Q');
+  const pressed = page.lamp(checkout);
+  await page.viewer.release('GET /api/kept');
+
+  assert.deepEqual([pressed, page.lamp(checkout)], ['kept', 'kept']);
+});
+
+test('The second answer of an agent stays seen as the marks asked for before come, which tell of its first', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.open(icons);
+  await page.viewer.tab('tests', { status: 'working' });
+  await page.viewer.tab('tests', { status: 'done' });
+  page.viewer.hold('GET /api/seen', { times: 1 });
+  await page.viewer.tab('icons', { status: 'working' });
+  const lamps = [page.lamp(checkout)];
+
+  await page.open(checkout);
+  await page.open(icons);
+  lamps.push(page.lamp(checkout));
+  await page.viewer.release('GET /api/seen');
+
+  assert.deepEqual([...lamps, page.lamp(checkout)], ['ready', 'idle', 'idle']);
 });
 
 test('An agent is kept lit and let go from over its session, from its tab and from its row as well', async (t) => {
@@ -65,11 +174,25 @@ test('An agent is kept lit and let go from over its session, from its tab and fr
   assert.deepEqual(lamps, [['kept', true], ['idle', false], ['kept', true], ['idle', false]]);
 });
 
-test('An agent with no session told yet is kept lit from over its terminal', async (t) => {
+test('An agent with no session told yet is kept lit from over its terminal, and let go there by Ctrl+Q', async (t) => {
   const page = await openPage(t, { herdr: { shop: { server: {}, review: { agent: 'codex' } } } }, { at: '#/pane/w1:p1' });
   await page.press('review', { in: '.herdr-tab-bar' });
+  /** Its row in herdr's list, and its tab. */
+  const kept = () => page.texts('.herdr-tab [data-status="kept"], .herdr-chip [data-status="kept"]').length;
 
   await page.press('Keep its lamp lit, to come back to later — again to let it go out (Ctrl+Q)');
+  const pressed = kept();
+  await page.key('Ctrl+Q');
 
-  assert.equal(page.texts('.herdr-tab [data-status="kept"], .herdr-chip [data-status="kept"]').length, 2, 'its row and its tab');
+  assert.deepEqual([pressed, kept()], [2, 0]);
+});
+
+test('Ctrl+Q keeps no agent lit in a tab with its lamps turned off', async (t) => {
+  const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout, lamps: 'off' } } } }, { at: `#/${checkout.id}` });
+
+  await page.key('Ctrl+Q');
+  await page.press('tests', { in: '.herdr-tab-bar' });
+  await page.press('Turn its lamps on');
+
+  assert.equal(page.lamp(checkout), 'idle');
 });

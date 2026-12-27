@@ -1,18 +1,91 @@
 // @ts-check
-// Which sessions the sidebar lists.
+// The sessions as the viewer lists them, and which of them the sidebar shows.
 import { isWithin } from './folder-filter.js';
+import { count, isRecord, recordOf, text } from './narrow.js';
 
 /**
- * @typedef {{ sdk: 'hidden' | 'shown', history: import('./history.js').History, closed: 'all' | 'only', folder?: string | undefined }} Visibility
- *   — folder: only the sessions that ran in it (folder-filter.js), none: in any
- * @typedef {{ id: string, kind: 'interactive' | 'sdk', title: string | undefined, cwd: string | undefined }} ListItem
+ * @typedef {object} SessionInfo
+ * @property {string} id
+ * @property {string} project
+ * @property {import('./composer.js').Agent} agent — whose session it is
+ * @property {string | undefined} title
+ * @property {string | undefined} cwd
+ * @property {string | undefined} branch
+ * @property {'interactive' | 'sdk'} kind — sdk: a program drives it (claude -p, the Agent SDK)
+ * @property {number} modifiedAt
+ * @property {number} size
+ * @property {number} activeAt — its last prompt or answer
+ * @property {string} [side] - of a Codex side conversation (/btw): the thread it forks
  */
 
+/**
+ * @param {unknown} json — the sessions of the /api/sessions reply, what is none left out
+ * @returns {SessionInfo[]}
+ */
+export function parseSessions(json) {
+  return Array.isArray(json) ? json.map(sessionOf).filter((session) => session !== undefined) : [];
+}
+
+/**
+ * @param {unknown} json
+ * @returns {SessionInfo | undefined}
+ */
+function sessionOf(json) {
+  if (!isRecord(json)) return undefined;
+  const [id, project, side] = [text(json.id), text(json.project), text(json.side)];
+  const [modifiedAt, size, activeAt] = [count(json.modifiedAt), count(json.size), count(json.activeAt)];
+  if (id === undefined || project === undefined || modifiedAt === undefined || size === undefined || activeAt === undefined) return undefined;
+  return {
+    id,
+    project,
+    // a viewer from before Codex's sessions names no agent: its sessions are Claude Code's
+    agent: json.agent === 'codex' || json.agent === 'agy' ? json.agent : 'claude',
+    title: text(json.title),
+    cwd: text(json.cwd),
+    branch: text(json.branch),
+    kind: json.kind === 'sdk' ? 'sdk' : 'interactive',
+    modifiedAt,
+    size,
+    activeAt,
+    ...(side === undefined ? {} : { side }),
+  };
+}
+
+/**
+ * Which sessions are listed, whatever is searched for.
+ * @typedef {object} Visibility
+ * @property {boolean} withSdk — those a program drives too
+ * @property {boolean} closedOnly — only those that ran in a herdr tab and do not any more
+ * @property {import('./history.js').History} history — where the sessions ran in herdr
+ * @property {string | undefined} [folder] - only those that ran in it (folder-filter.js); none, in any
+ * @typedef {Pick<SessionInfo, 'id' | 'kind' | 'title' | 'cwd'>} ListItem
+ */
+
+/**
+ * The herdr workspaces of the sessions: they group the list and are searched by.
+ * @typedef {object} Workspaces
+ * @property {boolean} herdr — whether the viewer reaches herdr
+ * @property {ReadonlyMap<string, string>} of — the workspace of each session, by the session's id
+ * @property {ReadonlyMap<string, string>} icons — the icon of each session's workspace, by the session's id, while the
+ *   workspace is open
+ */
+
+/**
+ * @param {unknown} json — the /api/workspaces reply
+ * @returns {Workspaces}
+ */
+export function parseWorkspaces(json) {
+  if (!isRecord(json) || json.herdr !== true || !isRecord(json.sessions)) return { herdr: false, of: new Map(), icons: new Map() };
+  /** @param {unknown} record */
+  const texts = (record) => new Map(Object.entries(recordOf(record, text) ?? {}));
+  return { herdr: true, of: texts(json.sessions), icons: texts(json.icons) };
+}
+
 /** @param {ListItem} session @param {Visibility} visibility */
-function visible(session, { sdk, closed, history, folder }) {
-  if (sdk === 'hidden' && session.kind === 'sdk') return false;
+function visible(session, { withSdk, closedOnly, history, folder }) {
+  if (!withSdk && session.kind === 'sdk') return false;
   if (folder !== undefined && !isWithin(session.cwd, folder)) return false;
-  if (closed === 'all') return true;
+  if (!closedOnly) return true;
   const place = history[session.id];
   return place?.tab !== undefined && !place.open;
 }
@@ -23,14 +96,12 @@ export function latestSession(sessions, visibility) {
 }
 
 /**
- * SDK sessions (a program drives Claude Code: claude -p, the Agent SDK) are hidden unless shown; the search matches the
- * title, the folder, the herdr workspace, and the tab the session ran in — its name now or before — and its note,
- * ignoring case; or the start of the session's id.
+ * The sessions listed that the search finds: it matches the title, the folder, the herdr workspace, and the tab the session
+ * ran in — its name now or before — and its note, ignoring case; or the start of the session's id.
  * @template {ListItem} T
  * @param {readonly T[]} sessions
  * @param {Visibility & { search: string, workspaces: ReadonlyMap<string, string> }} options
- *   — workspaces: the herdr workspace of each session, by its id; empty without herdr; history: where sessions ran in
- *   herdr; closed: only — just the sessions that ran in a herdr tab and do not any more
+ *   — workspaces: the herdr workspace of each session, by its id; empty without herdr
  * @returns {T[]}
  */
 export function listedSessions(sessions, options) {
@@ -50,9 +121,10 @@ export function listedSessions(sessions, options) {
  * @template {{ id: string, activeAt: number }} T
  * @param {readonly T[]} known
  * @param {readonly T[]} changed
- * @returns {T[]}
+ * @returns {readonly T[]} — with none changed, the very same
  */
 export function mergeSessions(known, changed) {
+  if (changed.length === 0) return known;
   const fresh = new Set(changed.map((session) => session.id));
   return [...changed, ...known.filter((session) => !fresh.has(session.id))].sort((a, b) => b.activeAt - a.activeAt);
 }
@@ -87,10 +159,10 @@ export function groupedSessions(listed, workspaces) {
  * @template T
  * @param {readonly { workspace: string | undefined, sessions: readonly T[] }[]} groups — the list in its groups; not
  *   grouped, one of no workspace
- * @param {{ limit: number, heads: 'shown' | 'none' }} options — limit: how many sessions to draw at most
+ * @param {{ limit: number, isGrouped: boolean }} options — limit: how many sessions to draw at most
  * @returns {{ rows: ({ kind: 'head', workspace: string | undefined, count: number } | { kind: 'session', session: T })[], left: number }}
  */
-export function rowsToDraw(groups, { limit, heads }) {
+export function rowsToDraw(groups, { limit, isGrouped }) {
   /** @type {({ kind: 'head', workspace: string | undefined, count: number } | { kind: 'session', session: T })[]} */
   const rows = [];
   let drawn = 0;
@@ -99,7 +171,7 @@ export function rowsToDraw(groups, { limit, heads }) {
     all += sessions.length;
     const taken = sessions.slice(0, Math.max(0, limit - drawn));
     if (taken.length === 0) continue;
-    if (heads === 'shown') rows.push({ kind: 'head', workspace, count: sessions.length });
+    if (isGrouped) rows.push({ kind: 'head', workspace, count: sessions.length });
     for (const session of taken) rows.push({ kind: 'session', session });
     drawn += taken.length;
   }

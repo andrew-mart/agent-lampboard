@@ -11,21 +11,17 @@ const page = pageAround(window);
 
 /** The filter in a sidebar of tabs in three folders, what is chosen recorded. @param {readonly string[]} [paths] */
 function sidebarFilter(paths = ['/srv/shop', '/srv/shop/web', '/srv/blog']) {
-  /** @type {string | undefined} */
-  let folder;
   /** @type {(string | undefined)[]} */
   const chosen = [];
   const filter = createFolderFilter({
     paths: () => paths,
-    chosen: () => folder,
     choose: (next) => {
-      folder = next;
       chosen.push(next);
-      filter.show({ count: 1, waiting: 1 });
+      filter.show(next, { count: 1, waiting: 1 });
     },
   }, page.overlays);
   window.document.body.replaceChildren(filter.button, filter.choices, filter.now);
-  filter.show({ count: 0, waiting: 0 });
+  filter.show(undefined, { count: 0, waiting: 0 });
   /** @param {string} selector */
   const seen = (selector) => [...window.document.body.querySelectorAll(selector)].filter((one) => one.closest('[hidden]') === null);
   const choices = () => seen('.folder-filter-choice').map((one) => one.textContent);

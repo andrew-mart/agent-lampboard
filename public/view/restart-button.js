@@ -46,7 +46,7 @@ export function compactAtBox(sessionId, kept) {
     element,
     asked,
     show(layout) {
-      const pane = placeOf(layout, { kind: 'session', id: sessionId })?.tab.panes.find((one) => one.session === sessionId);
+      const pane = placeOf(layout, { kind: 'session', id: sessionId })?.pane;
       element.hidden = !(pane?.agent === 'agy' && layout.agy === true);
     },
   };
@@ -58,21 +58,29 @@ const askingMs = 5000;
 /**
  * @param {HTMLButtonElement} button
  * @param {string} sessionId
- * @param {{ variables: 'given' | 'none', launcher: 'as-it-ran' | 'other', throughGpt: () => boolean, restart: (launcher: import('../model/herdr.js').RestartLauncher) => Promise<import('../model/herdr.js').TabChange> }} how
- *   — variables: those the viewer was given set ahead of Claude Code, or none; launcher: the one it runs in, or the other;
- *   throughGpt: whether the session runs through GPT now; restart: the session restarted, once confirmed
- * @returns {(layout: import('../model/herdr.js').HerdrLayout) => void} — the button shown anew for what herdr has now
+ * @param {{
+ *   variables: 'given' | 'none',
+ *   launcher: 'as-it-ran' | 'other',
+ *   restart: (launcher: import('../model/herdr-commands.js').RestartLauncher) => Promise<import('../model/herdr-commands.js').Done>,
+ * }} how — variables: those the viewer was given set ahead of Claude Code, or none; launcher: the one it runs in, or the
+ *   other; restart: the session restarted, once confirmed
+ * @returns {(layout: import('../model/herdr.js').HerdrLayout, isThroughGpt?: boolean) => void} — the button shown anew for what
+ *   herdr has now; isThroughGpt: whether the session runs through GPT now
  */
-export function restartButton(button, sessionId, { variables: set, launcher, throughGpt, restart }) {
+export function restartButton(button, sessionId, { variables: set, launcher, restart }) {
   /** The agent in the session's tab, as herdr told it last. */
   let agent = 'Claude Code';
+  let runsThroughGpt = false;
   /** The variables the session restarts with, as the viewer tells them. */
   /** @type {readonly string[]} */
   let variables = [];
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let asking;
-  /** @returns {import('../model/herdr.js').RestartLauncher} */
-  const target = () => (launcher === 'as-it-ran' ? 'as-it-ran' : throughGpt() ? 'claude' : 'claude-gpt');
+  /** @returns {import('../model/herdr-commands.js').RestartLauncher} */
+  const target = () => {
+    if (launcher === 'as-it-ran') return launcher;
+    return runsThroughGpt ? 'claude' : 'claude-gpt';
+  };
   /** @param {'ready' | 'asking' | 'failed'} state */
   const draw = (state) => {
     const to = target();
@@ -110,8 +118,9 @@ export function restartButton(button, sessionId, { variables: set, launcher, thr
       draw(outcome.ok ? 'ready' : 'failed');
     });
   });
-  return (layout) => {
-    const pane = placeOf(layout, { kind: 'session', id: sessionId })?.tab.panes.find((one) => one.session === sessionId);
+  return (layout, isThroughGpt = false) => {
+    runsThroughGpt = isThroughGpt;
+    const pane = placeOf(layout, { kind: 'session', id: sessionId })?.pane;
     const plain = set === 'none' && launcher === 'as-it-ran';
     const restarting = pane?.agent === 'claude' || (plain && (pane?.agent === 'codex' || (pane?.agent === 'agy' && layout.agy === true))) ? pane.agent : undefined;
     variables = set === 'given' ? (layout.restartEnv ?? []) : [];
@@ -130,7 +139,7 @@ export function restartButton(button, sessionId, { variables: set, launcher, thr
  * to quit — and the page goes on to the tab's terminal.
  * @param {HTMLButtonElement} button
  * @param {string} sessionId
- * @param {{ exit: () => Promise<import('../model/herdr.js').TabChange>, onExited: (paneId: string) => void }} how — exit:
+ * @param {{ exit: () => Promise<import('../model/herdr-commands.js').Done>, onExited: (paneId: string) => void }} how — exit:
  *   the agent quit, once confirmed; onExited: it quit — its pane as herdr told it when Exit was pressed: herdr looked at
  *   again once it quit has the session in no pane
  * @returns {(layout: import('../model/herdr.js').HerdrLayout) => void} — the button shown anew for what herdr has now
@@ -184,7 +193,7 @@ export function exitButton(button, sessionId, { exit, onExited }) {
     });
   });
   return (layout) => {
-    const pane = placeOf(layout, { kind: 'session', id: sessionId })?.tab.panes.find((one) => one.session === sessionId);
+    const pane = placeOf(layout, { kind: 'session', id: sessionId })?.pane;
     const quitting = pane?.agent === 'claude' || pane?.agent === 'codex' || pane?.agent === 'agy' ? pane.agent : undefined;
     button.hidden = quitting === undefined;
     paneId = pane?.id;

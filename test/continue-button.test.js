@@ -43,7 +43,7 @@ test('continueButton_Should_AskForTheTabToGoOn_TellingWhyNot', async () => {
   const outcomes = [{ ok: false, error: 'failed' }, { ok: true }];
   const going = createContinueButton(async (tab) => {
     asked.push(tab);
-    return /** @type {import('../public/model/herdr.js').TabChange} */ (outcomes.shift() ?? { ok: true });
+    return /** @type {import('../public/model/herdr-commands.js').Done} */ (outcomes.shift() ?? { ok: true });
   });
   const button = going.element.querySelector('.continue-tab');
   const told = going.element.querySelector('.continue-tab-failed');

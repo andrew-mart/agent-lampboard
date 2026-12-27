@@ -22,7 +22,7 @@ export const choices = /** @type {const} */ ({
   closed: ['all', 'only'],
   notes: ['live', 'blocks'],
   diagnostics: ['off', 'on'],
-  // a chime when an agent finishes a turn (model/lamps.js finishedAgents), on this device
+  // a chime when an agent finishes a turn (model/after-look.js), on this device
   sound: ['on', 'off'],
   // the phrases sent most, in a row over the box (phrase-bar.js), on this device
   phrases: ['off', 'on'],

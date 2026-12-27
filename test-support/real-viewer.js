@@ -3,6 +3,7 @@
 // writes, /home/ann, are in there.
 import { mkdir, realpath, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { splitTabIcon } from '../public/model/tab-icon.js';
 import { startServer } from '../server/app.js';
 import { createComposer } from '../server/composer.js';
 import { createDeskFiles } from '../server/desk-files.js';
@@ -49,8 +50,7 @@ export async function startRealViewer(t, knows) {
   const kept = (name) => join(root, 'kept', name);
   await layOut(knows, { projects: join(root, 'projects'), there });
 
-  const noIcons = { iconsOf: async () => new Map(), setIcon: async () => undefined };
-  const state = { ...openViewerState(join(root, 'kept')), workspaceIcons: noIcons };
+  const state = { ...openViewerState(join(root, 'kept')), workspaceIcons: iconsByHand() };
   const { run, records } = fakeHerdr(knows.herdr ?? {}, there);
   const readRecords = async () => records;
   const index = createSessionIndex(join(root, 'projects'), { summaryBudgetMs: 1500, missRetryMs: 0 });
@@ -63,7 +63,7 @@ export async function startRealViewer(t, knows) {
     trust: { looks: 1, stepMs: 1 },
     claudeCommand: 'claude',
     codexCommand: 'codex',
-    listed: () => index.list(),
+    sessions: index,
     hasTranscript: async (session) => (await index.find(session)) !== undefined,
     restart: { env: [], shell: 'posix', endProcess: async () => false },
   });
@@ -114,6 +114,30 @@ export async function startRealViewer(t, knows) {
   return async (request, told = {}) => {
     const { status, text } = await ask(request, JSON.parse(there(JSON.stringify(told))));
     return { status, text: text.replaceAll(root, '') };
+  };
+}
+
+/**
+ * The icons of the workspaces but for those the viewer picks at random (server/workspace-icons.js): there is nothing to compare
+ * one with.
+ * @returns {Pick<import('../server/viewer-state.js').ViewerState['workspaceIcons'], 'iconsOf' | 'setIcon'>}
+ */
+function iconsByHand() {
+  /** @type {Map<string, string>} */
+  const picked = new Map();
+  return {
+    async iconsOf(workspaces) {
+      const icons = new Map();
+      for (const { id, label, folder = '' } of workspaces) {
+        const icon = splitTabIcon(label).icon ?? picked.get(folder);
+        if (icon !== undefined) icons.set(id, icon);
+      }
+      return icons;
+    },
+    async setIcon(folder, icon) {
+      if (icon === undefined) picked.delete(folder);
+      else picked.set(folder, icon);
+    },
   };
 }
 

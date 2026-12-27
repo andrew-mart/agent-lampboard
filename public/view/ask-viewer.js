@@ -1,7 +1,8 @@
 // @ts-check
 // The page's requests to its viewer: something asked for, something told. What comes back is the viewer's answer or
-// nothing; what HTTP has to say of it ends here. A request that needs more — a status, a header, the bytes of a picture, how
-// much of an upload has gone — is made by fetch where it is needed.
+// nothing; what HTTP has to say of it ends here. A request that needs a status or a header of its answer reads it itself
+// (answerOf); one that needs the bytes of a picture, or how much of an upload has gone, is made by fetch where it is needed.
+import { commandsAddress, readReply } from '../model/herdr-commands.js';
 import { isRecord, text } from '../model/narrow.js';
 
 /** Told on the window once the viewer is heard from after it was out of reach: what waited for that goes on. */
@@ -15,22 +16,29 @@ export const answerMs = 20_000;
 const msPerCharacter = 1;
 
 /**
+ * How long an answer is waited for: to its end, unless told otherwise.
+ * @typedef {object} Patience
+ * @property {AbortSignal} [signal] - once it is aborted, the question is given up
+ * @property {number} [withinMs] - so it is when nothing of an answer comes for so long
+ * @property {() => void} [onPiece] - told as each piece of the answer comes, for whoever gives it up by the signal
+ */
+
+/**
  * Asks the viewer for something.
  * @param {string} address — "/api/branch", or a file of the page's own
  * @param {Readonly<Record<string, string | number | undefined>>} [query] - what is undefined is left out
- * @param {{ signal?: AbortSignal, withinMs?: number }} [how] - signal: once it is aborted, the question is given up;
- *   withinMs: so it is when nothing of an answer comes for so long
+ * @param {Patience} [patience]
  * @returns {Promise<unknown>} — the JSON the viewer answered, a refusal it explains too: { ok: false, error }; undefined —
  *   no answer: the viewer is out of reach, a proxy or a login in front of it sent a page of its own, or the viewer refused
  *   in plain words, the request not being one it knows
  */
-export async function askViewer(address, query = {}, how = {}) {
+export async function askViewer(address, query = {}, patience = {}) {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
     if (value !== undefined) params.set(name, String(value));
   }
   const asked = params.toString();
-  return answerTo(asked === '' ? address : `${address}?${asked}`, how);
+  return answerOf(asked === '' ? address : `${address}?${asked}`, patience, readJson);
 }
 
 /**
@@ -48,7 +56,15 @@ export async function tellViewer(address, what, { withinMs, changeId, ...how } =
   const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1', ...(changeId === undefined ? {} : { 'X-Viewer-Change': changeId }) };
   const body = JSON.stringify(what);
   const inTime = withinMs === undefined ? {} : { withinMs: withinMs + body.length * msPerCharacter };
-  return answerTo(address, { ...how, ...inTime, method: 'POST', headers, body });
+  return answerOf(address, { ...how, ...inTime, method: 'POST', headers, body }, readTold);
+}
+
+/**
+ * Has the viewer carry out a command in herdr.
+ * @type {import('../model/herdr-commands.js').CarryOut}
+ */
+export async function tellHerdr(name, parts) {
+  return readReply(name, await tellViewer(`${commandsAddress}${name}`, parts));
 }
 
 /**
@@ -63,11 +79,14 @@ export function refusalIn(answer) {
 }
 
 /**
+ * What comes of a request, read by the one who makes it.
+ * @template Answer
  * @param {string} address
- * @param {RequestInit & { withinMs?: number }} init
- * @returns {Promise<unknown>}
+ * @param {Omit<RequestInit, 'signal'> & Patience} init
+ * @param {(response: Response) => Promise<Answer>} read
+ * @returns {Promise<Answer | undefined>} — undefined: no answer, or none that could be read
  */
-async function answerTo(address, { signal, withinMs, ...init }) {
+export async function answerOf(address, { signal, withinMs, onPiece, ...init }, read) {
   const givingUp = new AbortController();
   const giveUp = () => givingUp.abort();
   signal?.addEventListener('abort', giveUp);
@@ -77,16 +96,16 @@ async function answerTo(address, { signal, withinMs, ...init }) {
     clearTimeout(timer);
     if (withinMs !== undefined) timer = setTimeout(giveUp, withinMs);
   };
+  const hearPiece = () => {
+    waitOn();
+    onPiece?.();
+  };
   waitOn();
   try {
     signal?.throwIfAborted();
     const answer = await fetch(address, { ...init, signal: givingUp.signal });
-    const response = withinMs === undefined ? answer : heardAs(answer, waitOn);
-    if (init.method === 'POST' && isPlainRefusal(response)) return { ok: false, error: response.status >= 500 ? 'viewer-failed' : await response.text() };
-    /** @type {unknown} */
-    const json = await response.json();
-    // JSON with an error's status may be a proxy's: the viewer's own says that it refuses
-    return response.ok || refusalIn(json) !== undefined ? json : undefined;
+    hearPiece();
+    return await read(withinMs === undefined && onPiece === undefined ? answer : heardAs(answer, hearPiece));
   } catch {
     return undefined; // out of reach, given up, or a page in place of JSON
   } finally {
@@ -94,12 +113,27 @@ async function answerTo(address, { signal, withinMs, ...init }) {
   }
 }
 
+/** @param {Response} response @returns {Promise<unknown>} */
+async function readJson(response) {
+  /** @type {unknown} */
+  const json = await response.json();
+  // JSON with an error's status may be a proxy's: the viewer's own says that it refuses
+  return response.ok || refusalIn(json) !== undefined ? json : undefined;
+}
+
+/** What is told may be refused in plain words, which are the reason then. @param {Response} response @returns {Promise<unknown>} */
+async function readTold(response) {
+  if (!isPlainRefusal(response)) return readJson(response);
+  return { ok: false, error: response.status >= 500 ? 'viewer-failed' : await response.text() };
+}
+
 /**
  * An answer, each piece of it told as it comes: a long one is a while on a slow line.
  * @param {Response} response @param {() => void} onPiece
  */
 function heardAs(response, onPiece) {
-  if (response.body === null) return response;
+  // Chrome has a body to read for what comes without one, an unchanged reply (304), and no response can be made with both
+  if (response.body === null || response.status === 304) return response;
   /** @type {Transformer<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>} */
   const telling = {
     transform(piece, onward) {

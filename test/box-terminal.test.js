@@ -17,8 +17,8 @@ const outcomes = /** @type {const} */ ([
   ['clearTerminal', 'POST /api/input/clear', outOfReach, 'error', /not confirm/],
   ['takeBackQueue', 'POST /api/queue/back', { ok: false, error: 'empty' }, 'error', /Nothing waits/],
   ['takeBackQueue', 'POST /api/queue/back', outOfReach, 'error', /did not answer/],
-  ['reopen', 'POST /api/history/reopen', { ok: true, target: '#/s1' }, 'ok', /resuming/],
-  ['reopen', 'POST /api/history/reopen', outOfReach, 'error', /did not open/],
+  ['reopen', 'POST /api/herdr/reopenSession', { ok: true, target: '#/s1' }, 'ok', /resuming/],
+  ['reopen', 'POST /api/herdr/reopenSession', outOfReach, 'error', /did not open/],
   ['resumeIn', 'POST /api/send', taken, 'ok', /goes back/],
   ['resumeIn', 'POST /api/send', refused, 'error', /did not take/],
 ]);

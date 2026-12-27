@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { viewerBackEvent } from '../public/view/ask-viewer.js';
 import { createViewerStore, unsavedEvent } from '../public/view/viewer-store.js';
+import { stillHeld } from '../test-support/still-held.js';
 import { createViewerByHand, openBarePage } from '../test-support/viewer-by-hand.js';
 
 /** The lists the stores keep here: words, a change adding one. */
@@ -694,4 +695,20 @@ test('A listener is told of what shows until it stops listening', async (t) => {
   await settled();
 
   assert.deepEqual(heard, [['A']]);
+});
+
+// The flags of a session's messages are kept by one store as long as its feed is there, and each visit to it listens anew
+test('A listener that listens no more is held no more, though others go on with the store', async (t) => {
+  const { store } = storeOpened(t);
+  /** @type {WeakRef<object>[]} */
+  const views = [];
+  const visit = () => {
+    const view = { shows: 'a long feed' };
+    views.push(new WeakRef(view));
+    store.onChange(() => void view.shows)();
+  };
+  for (let visits = 0; visits < 5; visits += 1) visit();
+
+  assert.equal(await stillHeld(views), 0);
+  assert.deepEqual(store.now(), []);
 });
