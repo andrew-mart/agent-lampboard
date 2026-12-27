@@ -121,6 +121,31 @@ test('codexDialog_Should_ReadCommandWhole_FromWhereCodexBeginsToAsk', () => {
   ]);
 });
 
+// Of a long command Codex shows the beginning, and how many lines there are in all: the key told for the rest is none of the page's
+for (const key of ['^a', 'ctrl+a']) {
+  test(`A command that Codex shows a part of is told so, with ${key} for the rest`, () => {
+    const asked = [
+      '  Would you like to run the following command?',
+      '',
+      "  $ python3 - <<'EOF'",
+      "  open('beds.txt', 'w').write('x')",
+      '',
+      `  [… 61 lines] ${key} view all`,
+      '› 1. Yes, proceed (y)',
+      '  2. No, and tell Codex what to do differently (esc)',
+      '',
+      '  Press enter to confirm or esc to cancel',
+    ];
+
+    assert.deepEqual(codexDialog(asked.join('\n'))?.lines, [
+      'Would you like to run the following command?',
+      "$ python3 - <<'EOF'",
+      "open('beds.txt', 'w').write('x')",
+      'Only a part of it is shown here: it has 61 lines. Ctrl+A shows them all in the terminal.',
+    ]);
+  });
+}
+
 // Codex lists the follow-up inputs it queued — Tab while it works — above its box, each a line or more: none without
 test('codexQueued_Should_ReadFollowUpInputsCodexQueued', () => {
   const queued = [

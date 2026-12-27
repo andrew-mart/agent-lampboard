@@ -214,6 +214,8 @@ const betweenQuestions = /←\/→ to navigate questions/;
 const optionCount = /\boption \d+\/(\d+)\b/;
 /** How Codex begins to ask: whether it may run a command, edit files, let a tool go on; and a question of its own. */
 const opening = /^\s*(?:(?:Would you like to|Do you want to|Approve|Allow)\b|Question \d+\/\d+ \()|needs your approval/;
+/** What stands for the rest of a long command: how many lines there are in all, and the key that shows them, in the terminal alone. */
+const restLeftOut = /^\[… (\d+) lines?\] (?:\^|ctrl\+)(\w) view all$/i;
 /** What Codex would write stands in the conversation, right over this. */
 const aboutEdits = /^\s*Would you like to make the following edits/;
 /** What Codex asks is set in under the conversation, whose lines begin at the edge. */
@@ -315,10 +317,13 @@ function wordsOver(lines, first, { isSetApart }) {
   const said = lines.slice(from, end).map((line) => line.replace(/^  /, '').trimEnd()).filter((line) => line !== '');
   return {
     // how many questions there are may stand at the end of the first line
-    said: said.map((line, at) => (at === 0 ? line.replace(/\s{2,}\d+ of \d+$/, '') : line)),
+    said: said.map((line, at) => (at === 0 ? line.replace(/\s{2,}\d+ of \d+$/, '') : line.replace(restLeftOut, toldOfRest))),
     whole: lines.slice(aboutEdits.test(lines[from] ?? '') ? edge : from, end).join('\n'),
   };
 }
+
+/** What the page is told of a command it has a part of alone. @param {string} _ @param {string} count @param {string} letter */
+const toldOfRest = (_, count, letter) => `Only a part of it is shown here: it has ${count} lines. Ctrl+${letter.toUpperCase()} shows them all in the terminal.`;
 
 /**
  * The ways on from a question asked while Codex works, which has keys of its own for them: Esc would stop the turn.
