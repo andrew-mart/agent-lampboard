@@ -338,9 +338,9 @@ for (const [agent, live, controls] of offered) {
   });
 }
 
-test('One that waits says how it stands: refused, it can be sent again', (t) => {
+test('One that waits says how it stands: refused, it can be sent again; on its way, it cannot be taken back', (t) => {
   const view = viewOf(t);
-  view.drawnAs({ waiting: [{ ...prompt, id: 'p2' }, { ...prompt, id: 'p3', refused: 'The session is no longer running.' }] });
+  view.drawnAs({ waiting: [{ ...prompt, id: 'p1', isGoing: true }, { ...prompt, id: 'p2' }, { ...prompt, id: 'p3', refused: 'The session is no longer running.' }] });
 
   const rows = [...window.document.querySelectorAll('.composer-waiting-row')].map((row) => {
     const [again, back] = [row.querySelector('.composer-waiting-again'), row.querySelector('.composer-waiting-back')];
@@ -349,6 +349,7 @@ test('One that waits says how it stands: refused, it can be sent again', (t) => 
   });
 
   assert.deepEqual(rows, [
+    ['Goes now…', false, false, false],
     ['Waits to be sent', false, true, false],
     ['The session is no longer running.', true, true, true],
   ]);

@@ -15,6 +15,7 @@ import { messagePlaceholder } from './composer.js';
  * @property {string} text
  * @property {string} at — when it was sent
  * @property {string} [refused] - why the viewer did not take it
+ * @property {boolean} [isGoing] - on its way now, from this page: it is not kept so
  */
 
 /**

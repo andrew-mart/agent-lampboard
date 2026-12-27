@@ -182,6 +182,10 @@ function createPromptBox(session, page) {
     const [first] = outbox.waiting();
     return first !== undefined && first.refused === undefined;
   };
+  /** @param {string} id */
+  const takeWaiting = async (id) => {
+    if (!(await outbox.takeBack(id, putAfter))) say('The prompt is on its way to the terminal by now.', 'busy');
+  };
 
   /** The upload of the pictures of the prompt on its way: the reader may give it up. @type {AbortController | undefined} */
   let upload;
@@ -248,12 +252,17 @@ function createPromptBox(session, page) {
     const question = sideQuestionOf(text);
     if (question !== undefined) return void askAside(question);
     if (images.length > 0 && !terminal.isReachable) return say('Images go only while the viewer answers — the text and the images stay in the box.', 'error');
-    if (!terminal.isReachable) {
-      outbox.add(newId(), text);
-      set({ text: '' });
-      return say('The viewer is out of reach: the prompt waits here and goes once the viewer is back.', 'busy');
-    }
+    if (!terminal.isReachable) return lineUp(text, 'The viewer is out of reach: the prompt waits here and goes once the viewer is back.');
+    // the outbox keeps words alone, not the way they were to go
+    if (images.length === 0 && !isNow && !throughFile && isLineToGo()) return lineUp(text, 'The prompt waits here and goes after those sent before it.');
     void go({ id: newId(), text, images, ...(isNow ? { now: true } : {}), ...(throughFile ? { throughFile: true } : {}) }, { text: '', images: [] });
+  };
+  /** @param {string} words @param {string} why */
+  const lineUp = (words, why) => {
+    outbox.add(newId(), words);
+    set({ text: '' });
+    say(why, 'busy');
+    if (held.terminal.isReachable) void look();
   };
 
   // ---------- The prompts set aside, and the side question
@@ -439,8 +448,8 @@ function createPromptBox(session, page) {
     dropLater: takeOut,
     /** One that waits, refused, sent again. @param {string} id */
     sendWaitingAgain: (id) => void outbox.sendAgain(id),
-    /** One that waits taken back into the box, unless it went meanwhile. @param {string} id */
-    takeWaiting: (id) => outbox.takeBack(id, putAfter),
+    /** One that waits taken back into the box, after what it holds. @param {string} id */
+    takeWaiting: (id) => void takeWaiting(id),
     closeAside: side.close,
     ...commands,
   };

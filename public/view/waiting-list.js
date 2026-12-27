@@ -7,7 +7,7 @@ export function createWaitingList({ sendAgain, takeBack }) {
   const items = h('ul', { className: 'composer-waiting-items' });
   const element = h('section', { className: 'composer-waiting', attrs: { hidden: '', 'aria-label': 'Waiting to be sent' } }, [items]);
   /** @param {import('../model/box-state.js').Waiting} waiting */
-  const row = ({ id, text, refused }) => {
+  const row = ({ id, text, refused, isGoing = false }) => {
     const again = h('button', { className: 'composer-waiting-again', text: 'Send again', attrs: { type: 'button' } });
     again.hidden = refused === undefined;
     again.addEventListener('click', () => sendAgain(id));
@@ -17,10 +17,13 @@ export function createWaitingList({ sendAgain, takeBack }) {
       title: 'Take it back into the box: it is not sent',
       attrs: { type: 'button' },
     });
+    // on its way, it may be in the terminal by now
+    back.disabled = isGoing;
     back.addEventListener('click', () => takeBack(id));
+    const state = isGoing ? 'Goes now…' : (refused ?? 'Waits to be sent');
     return h('li', { className: `composer-waiting-row${refused === undefined ? '' : ' refused'}` }, [
       h('span', { className: 'composer-waiting-text', text }),
-      h('span', { className: 'composer-waiting-state', text: refused ?? 'Waits to be sent' }),
+      h('span', { className: 'composer-waiting-state', text: state }),
       again,
       back,
     ]);
