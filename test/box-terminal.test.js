@@ -170,3 +170,32 @@ for (const command of /** @type {const} */ (['reopen', 'resumeIn'])) {
     assert.deepEqual([whileOpening, page.shown().isReopening, page.shown().can.type], [[true, true], false, true]);
   });
 }
+
+test('A request lost in the terminal frees the box after a while; words that it brings after all are in it', async (t) => {
+  const page = openPage(t);
+  await page.open(busy);
+  page.box.takeBackQueue();
+  const request = page.viewer.next('POST /api/queue/back');
+  const held = page.shown().can.drive;
+
+  await page.passes(30_000);
+  const freed = [page.shown().can.drive, page.shown().notice?.tone];
+  await request.answer({ ok: true, text: 'Then commit' });
+
+  assert.deepEqual([held, freed, page.shown().text], [false, [true, 'error'], 'Then commit']);
+});
+
+test('An answer to the agent that is lost under way is told as one that did not come there; a message it puts back comes all the same', async (t) => {
+  const page = openPage(t);
+  await page.open({ ...idle, dialog });
+  const reply = page.box.answerDialog([{ key: 'enter' }], 'Rewind');
+  const request = page.viewer.next('POST /api/dialog');
+
+  await page.passes(30_000);
+  const said = await Promise.race([reply, settled().then(() => 'nothing yet')]);
+  await request.answer({ ok: true, prompt: 'Why is it flaky?' });
+
+  assert.deepEqual(said, { ok: false, error: 'send-failed' });
+  assert.equal(page.shown().text, 'Why is it flaky?');
+});
+

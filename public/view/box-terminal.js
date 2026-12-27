@@ -10,6 +10,11 @@ import { newId } from '../model/new-id.js';
 import { tellViewer } from './ask-viewer.js';
 import { sendWords } from './send-prompt.js';
 
+/**
+ * How long the box is held: a phone loses requests under way as its browser is put away, and nothing comes of one, not even
+ * that it failed.
+ */
+const answerMs = 30_000;
 /** After an answer to the agent's question the terminal redraws: the next question, or the box again. */
 const redrawMs = 400;
 /** The agent of a session opened again takes a few seconds to start: its terminal is looked at after each of these. */
@@ -34,16 +39,17 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
   /** @param {string} path @param {Readonly<Record<string, unknown>>} [what] */
   const tell = (path, what = {}) => tellViewer(path, { session, ...what });
   /**
-   * The box is held until the viewer answers.
+   * The box is held until the viewer answers, or for so long. An answer that comes later is taken too: it may give words back.
    * @param {'isDriving' | 'isStopping' | 'isReopening'} hold
    * @param {Promise<unknown>} answer
    * @param {(json: unknown) => void} take
    */
   const drive = async (hold, answer, take) => {
     set({ [hold]: true });
-    const json = await answer;
+    const isInTime = await isAnswered(answer, answerMs);
     set({ [hold]: false });
-    take(json);
+    if (!isInTime) say(noAnswer, 'error');
+    take(await answer);
     void look();
   };
   const lookAsItStarts = () => {
@@ -107,11 +113,14 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
      * @returns {Promise<import('../model/dialog.js').DialogReply>}
      */
     async answerDialog(steps, shown) {
-      const reply = parseDialogReply(await tell('/api/dialog', { steps, shown }));
-      // the confirmation of a rewind answered: the message it put back
-      if (reply.ok && reply.prompt !== undefined) giveBack(reply.prompt);
-      setTimeout(() => void look(), redrawMs);
-      return reply;
+      const answer = tell('/api/dialog', { steps, shown }).then((json) => {
+        const reply = parseDialogReply(json);
+        // the confirmation of a rewind answered: the message it put back
+        if (reply.ok && reply.prompt !== undefined) giveBack(reply.prompt);
+        setTimeout(() => void look(), redrawMs);
+        return reply;
+      });
+      return (await isAnswered(answer, answerMs)) ? answer : { ok: false, error: 'send-failed' };
     },
     /** A session that does not run opened again in herdr, where it ran. */
     reopen() {
@@ -136,4 +145,19 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
       });
     },
   };
+}
+
+/**
+ * Whether an answer comes within so long; it is waited for no longer than that.
+ * @param {Promise<unknown>} answer @param {number} ms
+ * @returns {Promise<boolean>}
+ */
+function isAnswered(answer, ms) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), ms);
+    void answer.then(() => {
+      clearTimeout(timer);
+      resolve(true);
+    });
+  });
 }

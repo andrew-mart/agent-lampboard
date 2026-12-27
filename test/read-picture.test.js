@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { pictureSent, readPicture } from '../public/view/read-picture.js';
 import { createViewerByHand } from '../test-support/viewer-by-hand.js';
@@ -73,13 +73,15 @@ test('A file that the browser reads as no picture, or cannot draw, is none', asy
   assert.deepEqual(seen, [undefined, undefined]);
 });
 
-test('A picture of a prompt sent before is asked of the viewer; one it does not have does not come', async () => {
+test('A picture of a prompt sent before is asked of the viewer; one it does not have, or that is lost on the way, does not come', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
   const viewer = createViewerByHand();
   /** @type {((request: import('../test-support/viewer-by-hand.js').Unanswered) => unknown)[]} */
   const answers = [
     (request) => request.answer(new Blob(['png'], { type: 'image/png' })),
     (request) => request.answer({ ok: false }, 404),
     (request) => request.fail(),
+    () => mock.timers.tick(30_000),
   ];
   const seen = [];
   for (const answer of answers) {
@@ -87,6 +89,7 @@ test('A picture of a prompt sent before is asked of the viewer; one it does not 
     await answer(viewer.next('GET /api/upload/a1b2.png'));
     seen.push((await coming)?.size);
   }
+  mock.timers.reset();
 
-  assert.deepEqual(seen, [3, undefined, undefined]);
+  assert.deepEqual(seen, [3, undefined, undefined, undefined]);
 });

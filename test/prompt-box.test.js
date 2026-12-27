@@ -130,6 +130,21 @@ test('What went well is said for a moment; what went wrong stays until something
 
 // ---------- Prompts that wait
 
+test('A prompt whose request is lost under way is sent once more under its id; that lost too, it waits, out of the box', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  page.write('Run the tests');
+  const first = page.viewer.next('POST /api/send');
+
+  await page.passes(30_000);
+  const second = page.viewer.next('POST /api/send');
+  await page.passes(30_000);
+
+  assert.equal(second.body.id, first.body.id);
+  assert.deepEqual(page.shown().waiting.map(({ id, text }) => [id, text]), [[first.body.id, 'Run the tests']]);
+  assert.deepEqual([page.shown().sending, page.shown().text, page.shown().notice?.tone], [undefined, '', 'busy']);
+});
+
 test('One that waits and was refused is not in the feed; sent again it goes under its id, and is', async (t) => {
   const page = openPage(t);
   await page.open(outOfReach);

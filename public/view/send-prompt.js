@@ -28,6 +28,14 @@ import { sendUploadChunk } from './upload-chunk.js';
 
 /** @typedef {(images: readonly AttachedImage[], progress: import('../model/image-upload.js').UploadProgress) => void} OnUpload */
 
+/**
+ * How long an answer is waited for before the prompt is sent once more, and how often it is sent: a phone loses requests
+ * under way as its browser is put away, and nothing comes of one, not even that it failed. A terminal slower than that
+ * loses nothing: the second request waits for the first to be typed.
+ */
+const answerMs = 30_000;
+const triesAtMost = 2;
+
 /** The pictures the viewer has cleaned up since they were uploaded go up once more, and then the reader is asked. */
 const uploadsAtMost = 2;
 
@@ -98,15 +106,29 @@ async function upload(images, { signal, onUpload }) {
  * @returns {Promise<Answer | undefined>} — none: the viewer is out of reach
  */
 async function post(session, payload) {
+  const body = JSON.stringify({ session, ...payload });
+  for (let tries = 1; tries <= triesAtMost; tries += 1) {
+    const answer = await postOnce(body);
+    if (answer !== 'lost') return answer;
+  }
+  return undefined;
+}
+
+/** @param {string} body @returns {Promise<Answer | undefined | 'lost'>} */
+async function postOnce(body) {
+  const givingUp = new AbortController();
+  const timer = setTimeout(() => givingUp.abort(), answerMs);
   try {
     const headers = { 'Content-Type': 'application/json', 'X-Viewer': '1' };
-    const response = await fetch('/api/send', { method: 'POST', headers, body: JSON.stringify({ session, ...payload }) });
+    const response = await fetch('/api/send', { method: 'POST', headers, body, signal: givingUp.signal });
     const words = await response.text();
     const json = jsonIn(words);
     const isViewers = response.headers.has('X-Viewer-Build') || (isRecord(json) && json.ok === false);
     return { status: response.status, words, json, isViewers };
   } catch {
-    return undefined;
+    return givingUp.signal.aborted ? 'lost' : undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

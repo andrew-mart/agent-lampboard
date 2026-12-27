@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sendWithPictures, sendWords } from '../public/view/send-prompt.js';
 import { createViewerByHand } from '../test-support/viewer-by-hand.js';
@@ -51,4 +51,22 @@ test('Pictures that the viewer has cleaned up since are uploaded once more, thos
 
   assert.deepEqual(uploads, [['one.png', 'two.png'], ['one.png', 'again.png']]);
   assert.deepEqual([sent.kind, viewer.waiting(), left.map(({ uploaded }) => uploaded)], ['refused', [], ['one.png', undefined]]);
+});
+
+test('A prompt whose request is lost under way is sent once more under its id; one that failed at once is not', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const viewer = createViewerByHand();
+
+  const lost = sendWords('s1', { id: 'p1', text: 'Run the tests' });
+  viewer.next('POST /api/send');
+  mock.timers.tick(30_000);
+  await settled();
+  const again = viewer.next('POST /api/send');
+  await again.answer({ ok: true, pane: 'w1:p1' });
+  const failed = sendWords('s1', { id: 'p2', text: 'Then commit' });
+  await viewer.next('POST /api/send').fail();
+  const asked = viewer.waiting();
+  mock.timers.reset();
+
+  assert.deepEqual([again.body.id, await lost, await failed, asked], ['p1', { kind: 'taken' }, unanswered, []]);
 });

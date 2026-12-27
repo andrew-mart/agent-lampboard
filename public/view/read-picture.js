@@ -6,6 +6,8 @@ const maxSide = 2048;
 /** A picture already this small and in a format the agent reads is sent unchanged: a screenshot keeps its sharpness. */
 const keepBytes = 1.5 * 1024 * 1024;
 const keptTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+/** How long the viewer is waited for: a request may be lost without a word. */
+const answerMs = 30_000;
 
 /**
  * @param {Blob} file
@@ -46,13 +48,17 @@ async function asJpeg(bitmap, scale) {
 /**
  * A picture of a prompt that was sent, which the viewer still has.
  * @param {string} address
- * @returns {Promise<Blob | undefined>} — none: it did not come
+ * @returns {Promise<Blob | undefined>} — none: it did not come, or not in good time
  */
 export async function pictureSent(address) {
+  const givingUp = new AbortController();
+  const timer = setTimeout(() => givingUp.abort(), answerMs);
   try {
-    const response = await fetch(address);
+    const response = await fetch(address, { signal: givingUp.signal });
     return response.ok ? await response.blob() : undefined;
   } catch {
-    return undefined; // out of reach
+    return undefined; // out of reach, or given up
+  } finally {
+    clearTimeout(timer);
   }
 }
