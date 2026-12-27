@@ -7,7 +7,8 @@ import { createViewerByHand } from '../test-support/viewer-by-hand.js';
 const viewers = { 'X-Viewer-Build': 'b1' };
 const page = '<!doctype html><title>Sign in</title>';
 const unanswered = { kind: 'unanswered' };
-const stopped = { kind: 'refused', why: 'Something in front of the viewer did not let it through (HTTP 403).' };
+/** @param {number} status */
+const stopped = (status) => ({ kind: 'refused', why: `Something in front of the viewer did not let it through (HTTP ${status}).` });
 const settled = () => new Promise((done) => setImmediate(done));
 
 /** How a prompt went by what came back: the status, the words, the headers. */
@@ -18,14 +19,14 @@ const answers = /** @type {const} */ ([
   ['the viewer explains why', 400, '{"ok":false,"error":"bad-uploads","message":"Attach fewer."}', viewers, { kind: 'refused', why: 'Attach fewer.' }],
   ['the viewer refuses it for a reason this page does not know, being older', 200, '{"ok":false,"error":"asleep"}', viewers, { kind: 'refused', why: 'asleep' }],
   ['an older viewer, which marks nothing, refuses it', 400, '{"ok":false,"error":"Bad session id"}', {}, { kind: 'refused', why: 'Bad session id' }],
-  ['the viewer refuses it without a word', 403, ' ', viewers, { kind: 'refused', why: 'The viewer refused it (HTTP 403).' }],
+  ['the viewer refuses it without a word', 400, ' ', viewers, { kind: 'refused', why: 'The viewer refused it (HTTP 400).' }],
   ['the viewer failed', 500, 'It failed', viewers, unanswered],
   ['the viewer answers as this page does not know', 200, '{"typed":1}', viewers, unanswered],
   ['a login in front of the viewer asks who it is', 401, page, {}, unanswered],
   ['a login in front of the viewer shows its page', 200, page, {}, unanswered],
   ['a proxy in front of the viewer does not reach it', 502, page, {}, unanswered],
-  ['a firewall in front of the viewer minds its words, and shows a page', 403, page, {}, stopped],
-  ['a proxy in front of the viewer does not let it through', 403, '{"error":"Forbidden"}', {}, stopped],
+  ['a firewall in front of the viewer minds its words, and shows a page', 403, page, {}, stopped(403)],
+  ['a proxy in front of the viewer does not let it through', 400, '{"error":"Bad request"}', {}, stopped(400)],
 ]);
 for (const [what, status, words, headers, sent] of answers) {
   test(`A prompt is ${sent.kind} when ${what}`, async () => {
@@ -111,14 +112,18 @@ test('A prompt with pictures is asked about under its id for as long as the view
 
   const typedLate = sendPicture();
   const ids = [];
+  const lookedAt = [];
   for (let times = 0; times < 2; times += 1) {
     ids.push(await lost(), await lost());
-    await viewer.next('GET /api/live').answer(live);
+    const look = viewer.next('GET /api/live');
+    lookedAt.push(look.query.session);
+    await look.answer(live);
   }
   await viewer.next('POST /api/send').answer({ ok: true, pane: 'w1:p1' });
   mock.timers.reset();
 
-  assert.deepEqual([ids, (await typedLate).sent], [['p1', 'p1', 'p1', 'p1'], { kind: 'taken' }]);
+  assert.deepEqual([ids, lookedAt], [['p1', 'p1', 'p1', 'p1'], ['s1', 's1']]);
+  assert.deepEqual((await typedLate).sent, { kind: 'taken' });
 });
 
 test('A prompt with pictures whose request breaks off is asked about if the viewer is back in a few seconds, and is with the reader again if not', async () => {
@@ -130,24 +135,40 @@ test('A prompt with pictures whose request breaks off is asked about if the view
     await request.fail();
     return request.body.id;
   };
-  /** The viewer is looked for. @param {unknown} answer */
-  const isLookedFor = async (answer) => {
-    await viewer.next('GET /api/live').answer(answer);
+  /** What is asked at once after a look that found no viewer. @type {string[]} */
+  const atOnce = [];
+  const isLookedForInVain = async () => {
+    await viewer.next('GET /api/live').answer(null);
+    atOnce.push(...viewer.waiting());
     mock.timers.tick(3000);
     await settled();
   };
 
   const soonBack = sendPicture();
   const first = await breaksOff();
-  await isLookedFor(null);
-  await isLookedFor(live);
+  await isLookedForInVain();
+  await viewer.next('GET /api/live').answer(live);
   const again = viewer.next('POST /api/send');
   await again.answer({ ok: true, pane: 'w1:p1' });
   const awayForLong = sendPicture();
   await breaksOff();
-  for (let looks = 0; looks < 4; looks += 1) await isLookedFor(null);
+  for (let looks = 0; looks < 4; looks += 1) await isLookedForInVain();
   mock.timers.reset();
 
   assert.deepEqual([again.body.id, (await soonBack).sent], [first, { kind: 'taken' }]);
-  assert.deepEqual([(await awayForLong).sent, viewer.waiting()], [unanswered, []]);
+  assert.deepEqual([(await awayForLong).sent, viewer.waiting(), atOnce], [unanswered, [], []]);
+});
+
+test('A prompt with pictures that is never answered, the viewer there all the while, is with the reader again in the end', async () => {
+  const viewer = createViewerByHand();
+  const sending = sendPicture();
+  await settled();
+
+  let asks = 0;
+  for (; asks < 20 && viewer.waiting().includes('POST /api/send'); asks += 1) {
+    await viewer.next('POST /api/send').isStopped(502);
+    if (viewer.waiting().includes('GET /api/live')) await viewer.next('GET /api/live').answer(live);
+  }
+
+  assert.deepEqual([asks, viewer.waiting(), (await sending).sent], [5, [], unanswered]);
 });
