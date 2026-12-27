@@ -182,7 +182,7 @@ test('A prompt whose page is opened anew before it was answered goes again, and 
   assert.deepEqual([page.box().text, waiting(page)], ['', []]);
 });
 
-test('A prompt whose page was gone before it was answered goes again under its id, though the viewer was started again since, and the reader is asked nothing', async (t) => {
+test('A prompt whose page was gone before it was answered is with its agent once, though the viewer was started again since, and the reader is asked nothing', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   page.viewer.hold('POST /api/send', { times: 1 });
   await page.type('Commit it and push');
@@ -193,8 +193,10 @@ test('A prompt whose page was gone before it was answered goes again under its i
   await page.reload();
 
   const [first, again, ...more] = page.viewer.asked('POST /api/send').map(({ body }) => body.id);
-  assert.deepEqual([again, more], [first, []]);
+  assert.deepEqual([again, more], [first, []], 'the viewer tells by the id that it typed it');
+  await page.viewer.takes(checkout);
   await page.open(checkout);
+  assert.equal(page.feed().filter((words) => words.includes('Commit it and push')).length, 1);
   assert.deepEqual([page.box().text, waiting(page), page.texts('.composer-status')], ['', [], ['The prompt that waited went to the terminal.']]);
 });
 
