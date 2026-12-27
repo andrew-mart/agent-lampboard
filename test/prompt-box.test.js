@@ -1350,6 +1350,7 @@ test('What the agent gives back comes before what another tab wrote in the box s
 
   await page.viewer.next('POST /api/interrupt').answer({ ok: true, pane: 'w1:p1', prompt: 'Run the tests' });
   const givenBack = [page.shown().text, page.draft()];
+  await other.open();
   other.box.type('A whole one');
   page.box.takeLater({ id: 'l1', text: 'Then commit', at: '2026-11-10T12:00:00.000Z' });
 
@@ -1381,7 +1382,41 @@ test('What another tab writes in the box shows here as it is written; what it ke
   assert.deepEqual(seen, ['Half a thought', 'Half a thought', 'A whole one', 'Another']);
 });
 
+// the browser tells a tab a moment later of what another one has kept
+test('What another tab put in the box as the reader typed in this one is there still, before the words typed', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  const beside = openPage(t, { after: page });
+  await beside.open();
+
+  beside.box.type('Half a thought');
+  page.box.type('Then');
+  const seen = [[page.shown().text, page.draft()]];
+  beside.box.giveBack('Run the tests');
+  page.box.type('Half a thought\n\nThen commit');
+  seen.push([page.shown().text, page.draft()]);
+
+  assert.deepEqual(seen, ['Half a thought\n\nThen', 'Run the tests\n\nHalf a thought\n\nThen commit'].map((words) => [words, words]));
+});
+
 // a tab behind others may hear late of what is done in another one
+test('Words that another tab has added are seen in the box before they go from it', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  page.box.type('Run the tests');
+  const beside = openPage(t, { after: page });
+  await beside.open();
+  const seen = [];
+  for (const [words, act] of /** @type {const} */ ([['Run the tests and commit', 'send'], ['Run the tests and commit it', 'setAside']])) {
+    beside.box.type(words);
+    page.box[act]();
+    await settled();
+    seen.push([page.told(), page.shown().text]);
+  }
+
+  assert.deepEqual(seen, [[[], 'Run the tests and commit'], [[], 'Run the tests and commit it']]);
+});
+
 test('Words that another tab has sent, or set aside, do not go from a box that shows them still', async (t) => {
   const page = openPage(t);
   await page.open();

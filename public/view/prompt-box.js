@@ -186,7 +186,8 @@ function createPromptBox(session, page) {
    * @param {Parameters<typeof prompts.send>[0]} [how]
    */
   const send = (how) => {
-    catchUp();
+    // another tab wrote there, or sent it, in the same moment: the reader is to see that first
+    if (isWrittenElsewhere()) return catchUp();
     const question = sideQuestionOf(held.text);
     if (question === undefined) prompts.send(how);
     else if (whatCan(held).send) askAside(question);
@@ -202,7 +203,7 @@ function createPromptBox(session, page) {
     },
   });
   const setAside = () => {
-    catchUp();
+    if (isWrittenElsewhere()) return catchUp();
     if (draw === undefined || !whatCan(held).setAside) return;
     later.add({ id: newId(), text: held.text.trim(), at: new Date().toISOString() });
     set({ text: '' });
@@ -352,7 +353,13 @@ function createPromptBox(session, page) {
     giveBack,
 
     /** The reader wrote in the box: its words as they are now. @param {string} text */
-    type: (text) => set({ text }),
+    type(text) {
+      if (!isWrittenElsewhere()) return set({ text });
+      // another tab put something there in the same moment: before the words that this page knew, if they are there still
+      const kept = recall(draftKey);
+      const others = kept.endsWith(draft) ? kept.slice(0, kept.length - draft.length) : kept;
+      set({ text: oneAfterAnother(others, text) });
+    },
     /** Paste was pressed: what it is to give has its place in the box. @returns {() => void} — it is there, or does not come */
     holdPlace() {
       set({ pasting: held.pasting + 1 });
