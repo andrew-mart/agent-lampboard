@@ -1515,6 +1515,43 @@ for (const [how, address] of /** @type {const} */ ([['taken back out of the queu
   });
 }
 
+// What is written down is read all the while for the one before, which waits in the queue
+test('A long prompt that is written down cut short the moment it goes is found though another one is looked for', async (t) => {
+  const [first, second, third] = longLines;
+  const waiting = [third, second, first].join('\n');
+  const sent = [first, second, third].join('\n');
+  const { base, port, file } = await withServer(t, {
+    terminal: {
+      async send(_, text) {
+        if (text === sent) {
+          await appendFile(file, promptLine('u2', [first, third].join('\n')));
+          await new Promise((resolve) => setTimeout(resolve, 700));
+        }
+        return { ok: true, pane: 'w3D:p1' };
+      },
+    },
+  });
+
+  for (const prompt of [waiting, sent]) await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: prompt }));
+
+  assert.equal((await cutHeldSoon(base, sessionId))?.text, sent);
+});
+
+test('A long prompt that was refused is looked for no more, and one of the same words that went before it still is', async (t) => {
+  const [first, second, third] = longLines;
+  const sent = [first, second, third].join('\n');
+  let sends = 0;
+  const [went, refused] = [await withServer(t, { refused: () => (sends += 1) === 2 }), await withServer(t, { refused: () => true })];
+  for (const { port } of [went, went, refused]) await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: sent }));
+
+  // in the terminal of the one that was refused somebody sends a part of it
+  for (const { file } of [went, refused]) await appendFile(file, promptLine('u2', [first, third].join('\n')));
+  const held = await cutHeldSoon(went.base, sessionId);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+
+  assert.deepEqual([held?.text, await cutHeld(refused.base, sessionId)], [sent, undefined]);
+});
+
 // Claude Code took a long prompt for a paste where a viewer of an older version sent it all at once: its tags are no piece gone, nor added
 test('A long prompt that is written down within the tags of a pasted text is there whole', async (t) => {
   const [first, second, third] = longLines;

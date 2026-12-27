@@ -177,16 +177,17 @@ export function promptAddresses({ composer, transcripts, state }) {
     const line = isInFile ? readPromptLine(await promptFiles.save(whole), paths.length) : whole;
     // where the transcript stands before the prompt goes: what the agent writes down past it is read for the prompt
     const mark = await transcripts.of(session).end();
+    if (mark !== undefined) {
+      void cuts.watch(session, line, mark).catch((error) => console.error(`Watching session ${session} for its prompt failed`, error));
+    }
     const outcome = await (isNow ? composer.sendNow(session, line) : composer.send(session, line));
     if (!outcome.ok) {
+      cuts.notSent(session, line);
       // the page sends its own again; those uploaded ahead stay, for it not to upload them anew
       await uploads.remove(saved);
       return outcome;
     }
     if (isPhrase) await phrases.sent(typed, Date.now());
-    if (mark !== undefined) {
-      void cuts.watch(session, line, mark).catch((error) => console.error(`Watching session ${session} for its prompt failed`, error));
-    }
     return outcome;
   }
 

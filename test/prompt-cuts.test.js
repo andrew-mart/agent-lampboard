@@ -127,6 +127,16 @@ test('A prompt given back and sent again, which then comes cut short, is held on
   assert.deepEqual(done, [['s1', { text: sent, cut: whatIsGone }], 's1 stopped']);
 });
 
+test('After a prompt that comes in one read was refused a long one is looked for as ever', async () => {
+  const { watch, notSent, done } = watched({ s1: [[cut]] });
+  await watch('s1', 'Go on', 0);
+  notSent('s1', 'Go on');
+
+  await watch('s1', sent, 0);
+
+  assert.deepEqual(heldIn(done), [sent]);
+});
+
 // they wait in the queue of the agent together, and each may be made of the words of another one
 test('Each prompt is looked for until it is there, whole or cut short, and is not taken for another one that lost a piece', async () => {
   const longer = `${sent}\n4. Archive it.`;
