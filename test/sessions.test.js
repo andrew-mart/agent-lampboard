@@ -4,6 +4,7 @@ import fs, { appendFile, mkdir, unlink, utimes, writeFile } from 'node:fs/promis
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { agyHome } from '../test-support/agy-home.js';
+import { lockForReading } from '../test-support/file-system.js';
 import { tempDir } from '../test-support/temp-dir.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { createSessionIndex, summarizeSession } from '../server/sessions.js';
@@ -96,6 +97,24 @@ test('list_Should_ListEverySessionAndSummarizeRestOnLaterCalls', async () => {
   assert.equal(first.length, 20);
   assert.equal(first.filter((session) => session.title !== undefined).length, 16);
   assert.equal(second.filter((session) => session.title !== undefined).length, 20);
+});
+
+test('A transcript that cannot be read leaves the other sessions listed, and is listed itself by what its file tells', async (t) => {
+  const root = tempDir('csv-');
+  const [other, held] = ['3f2c9a50-1111-4222-8333-944455556666', '7d4e1b20-2222-4333-8444-955566667777'];
+  await mkdir(join(root, 'D--dev-a'));
+  for (const id of [other, held]) await writeFile(join(root, 'D--dev-a', `${id}.jsonl`), prompt(`Asked in ${id}`, 'D:\\dev\\a'));
+  const letGo = lockForReading(t, join(root, 'D--dev-a', `${held}.jsonl`));
+  const logged = t.mock.method(console, 'error', () => undefined);
+  const index = createSessionIndex(root, { summaryBudgetMs: 10_000, missRetryMs: 0 });
+  const titles = async () => Object.fromEntries((await index.list()).map(({ id, title }) => [id, title]));
+
+  const whileHeld = [await titles(), await titles(), (await index.info(held))?.id];
+  letGo();
+
+  assert.deepEqual(whileHeld, [{ [other]: `Asked in ${other}`, [held]: undefined }, { [other]: `Asked in ${other}`, [held]: undefined }, held]);
+  assert.deepEqual(await titles(), { [other]: `Asked in ${other}`, [held]: `Asked in ${held}` });
+  assert.deepEqual(logged.mock.calls.map(({ arguments: [said] }) => String(said).includes(`${held}.jsonl`)), [true]);
 });
 
 test('changes_Should_RecheckAnIdleTranscriptWithinAMinuteEvenAfterAnInterveningDelta', async (t) => {

@@ -1,7 +1,7 @@
 // @ts-check
 // Lucide's icons, each drawn from a symbol the page holds (an outer file's would be asked for again by every icon that
 // uses it), its id prefixed apart from the page's own ids. The page holds only the icons it draws — each asked for on
-// its own the first time (server/app.js: Lucide's icons one by one) — not the whole set: some two thousand, nine
+// its own the first time (server/page-files.js: lucideIconFile) — not the whole set: some two thousand, nine
 // thousand elements, most never drawn. Drawn before its drawing comes, an icon draws itself once it does.
 import { isRecord } from '../model/narrow.js';
 import { askViewer } from './ask-viewer.js';

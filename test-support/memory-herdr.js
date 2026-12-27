@@ -305,7 +305,7 @@ export function createMemoryHerdr(known, { groups, disk, now }) {
   };
   /** @type {<Name extends CommandName>(name: Name, parts: PartsOf<Name>) => ReplyOf<Name>} */
   const carryOut = (name, parts) => commands[name](parts);
-  /** The reply to a command, read as the server reads it (server/app.js: carryOut). @param {CommandName} name @returns {Reply} */
+  /** The reply to a command, read as the server reads it (server/api/herdr.js: carryOut). @param {CommandName} name @returns {Reply} */
   const replyTo = (name) => ({ body }) => {
     const asked = readCommand(name, body);
     return asked !== undefined && 'parts' in asked ? carryOut(asked.name, asked.parts) : undefined;

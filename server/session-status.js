@@ -2,6 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parseSessionStatus } from '../public/model/session-status.js';
+import { isSessionId } from './ids.js';
 
 /**
  * @param {string} directory
@@ -9,7 +10,7 @@ import { parseSessionStatus } from '../public/model/session-status.js';
  * @returns {Promise<import('../public/model/session-status.js').SessionStatus | undefined>}
  */
 export async function readSessionStatus(directory, session) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(session)) return undefined;
+  if (!isSessionId(session)) return undefined;
   const content = await readFile(join(directory, `${session}.json`), 'utf8').catch(() => undefined);
   if (content === undefined) return undefined;
   try {

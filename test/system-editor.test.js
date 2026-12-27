@@ -84,7 +84,7 @@ test('systemEditor_Should_OpenFileThroughProgramSetForItsKind_InItsProject', asy
       did.push(['run', program, ...args]);
       return true;
     },
-    openAsShell: async (path) => {
+    shellOpen: async (path) => {
       did.push(['shell', path]);
       return true;
     },

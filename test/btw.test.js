@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { driveBtw, readBtw, sidePanel } from '../server/btw.js';
-import { claudeBox } from '../server/dialog.js';
+import { claudeBox } from '../server/claude-dialog.js';
 
 /**
  * A stand-in for Claude Code's terminal with /btw. Enter on "/btw …" in the box opens the side answer over the box —

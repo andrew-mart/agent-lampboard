@@ -1,12 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseCommand } from '../cli/args.js';
 import { main, viewerPidFromHealth } from '../cli/main.js';
 import { chooseStateDir } from '../cli/serve.js';
 import { isTemporaryInstall } from '../cli/shortcut.js';
+import { agyHome } from '../test-support/agy-home.js';
+import { freePort } from '../test-support/free-port.js';
+import { listeningHerdr } from '../test-support/listening-herdr.js';
+import { programOf } from '../test-support/program.js';
 import { tempDir } from '../test-support/temp-dir.js';
 
 test('isTemporaryInstall_Should_RecognizeNpxCacheOnEverySystem', () => {
@@ -232,4 +239,147 @@ test('A mistake in the settings of the other computers starts no viewer, and sto
 
   assert.deepEqual({ exits, asked }, { exits: [2, 2, 2], asked: 0 });
   for (const { arguments: [line] } of told.mock.calls) assert.ok(String(line).includes(file), String(line));
+});
+
+/**
+ * A viewer started by its command, in a process of its own, for a user with this home folder and no program installed: an
+ * agent of whoever runs the tests is not to be started.
+ * @param {import('node:test').TestContext} t
+ * @param {string} home
+ * @param {readonly string[]} options
+ * @param {Readonly<Record<string, string>>} [more] - of the environment
+ * @returns {Promise<string>} — its address
+ */
+async function startedFor(t, home, options, more) {
+  const port = String(await freePort());
+  const env = { ...process.env, PATH: join(home, 'no-programs'), HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex'), ...more };
+  const viewer = spawn(process.execPath, [fileURLToPath(new URL('../bin/agent-lampboard.js', import.meta.url)), '--no-open', '--port', port, ...options], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => viewer.kill());
+  for await (const said of viewer.stdout.iterator({ destroyOnReturn: false })) if (String(said).includes('Press Ctrl+C')) break;
+  return `http://127.0.0.1:${port}`;
+}
+
+/**
+ * Files put into a home, by their paths there.
+ * @param {string} home
+ * @returns {(path: string, content: string | object) => Promise<void>}
+ */
+const putInto = (home) => async (path, content) => {
+  await mkdir(dirname(join(home, path)), { recursive: true });
+  await writeFile(join(home, path), typeof content === 'string' ? content : JSON.stringify(content));
+};
+
+test('The viewer started by its command finds what each agent keeps, where that agent keeps it', async (t) => {
+  const home = tempDir('cli-home-');
+  const put = putInto(home);
+  const [claude, codex, agy] = ['3f2c9a50-1111-4222-8333-944455556666', '01a13634-a2b7-7c90-ae35-9f11f984db97', 'c2da1db1-1271-4baa-aac2-0f4026b2453a'];
+  const at = '2026-11-09T09:00:00.000Z';
+  const garden = join(home, 'garden');
+  // the user's own skills, and those of the project the sessions are in
+  for (const skill of ['claude/skills/weed', 'garden/.claude/skills/rake', '.agents/skills/spade', 'garden/.agents/skills/hoe', '.gemini/config/skills/graft']) {
+    await put(`${skill}/SKILL.md`, `---\nname: ${basename(skill)}\n---\n`);
+  }
+  await put(`claude/projects/shop/${claude}.jsonl`, { type: 'user', uuid: 'u1', timestamp: at, cwd: garden, promptSource: 'typed', message: { role: 'user', content: 'Water the beans' } });
+  // Claude Code open before the viewer was started, with nothing said in it yet: this test's process stands for its own
+  const silent = '7d4e1b20-2222-4333-8444-955566667777';
+  await put(`claude/sessions/${process.pid}.json`, { pid: process.pid, sessionId: silent, cwd: garden, kind: 'interactive', status: 'idle', startedAt: Date.now() - 1000, updatedAt: 1 });
+  await put(`codex/sessions/2026/11/09/rollout-2026-11-09T09-00-00-${codex}.jsonl`, { timestamp: at, ordinal: 0, type: 'session_meta', payload: { id: codex, cwd: garden, source: 'cli' } });
+  await put('codex/prompts/prune.md', 'Prune them');
+  await put('codex/models_cache.json', { models: [{ slug: 'gpt-6-luna', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }], default_reasoning_level: 'low' }] });
+  await cp(await agyHome({ conversations: [{ id: agy, request: 'Pick the apples', summary: { title: 'Apples', folder: pathToFileURL(garden).href } }], typedIn: [agy] }), join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+  await put('claude/.claude.json', { cachedUsageUtilization: { fetchedAtMs: 1, utilization: { five_hour: { utilization: 41 } } } });
+  await put('.agent-lampboard/agy-statusline.json', { model: { id: 'gemini-4' }, quota: { 'gemini-5h': { remaining_fraction: 0.65, reset_time: '2099-01-01T00:00:00.000Z' } } });
+  await put('.agent-lampboard/agy-models.txt', 'gemini-4\tGemini 4\n');
+  await put('quota.json', { at: 1, status: 200, limits: { five_hour: { used_percentage: 28, resets_at: 4_070_908_800 } } });
+
+  const origin = await startedFor(t, home, ['--no-herdr', '--agy-command', 'no-such-program', '--chatgpt-usage-file', join(home, 'quota.json')]);
+  /** @param {string} address */
+  const ask = async (address) => (await fetch(origin + address)).json();
+
+  const sessions = await ask('/api/sessions');
+  assert.deepEqual(sessions.map((/** @type {{ agent: string, id: string }} */ { agent, id }) => `${agent} ${id}`).toSorted(), [`agy ${agy}`, `claude ${claude}`, `claude ${silent}`, `codex ${codex}`]);
+  const kept = ['/weed', '/rake', '/prompts:prune', '$spade', '$hoe', '/graft', '/hoe'];
+  /** @param {string} session */
+  const offeredIn = async (session) => {
+    const names = (await ask(`/api/commands?session=${session}`)).map((/** @type {{ name: string }} */ { name }) => name);
+    return kept.filter((name) => names.includes(name));
+  };
+  assert.deepEqual([await offeredIn(claude), await offeredIn(codex), await offeredIn(agy)], [['/weed', '/rake'], ['/prompts:prune', '$spade', '$hoe'], ['/graft', '/hoe']]);
+  const used = await Promise.all(['/api/usage', '/api/usage/codex', '/api/usage/agy'].map(async (address) => (await ask(address)).fiveHour?.percent));
+  assert.deepEqual(used, [41, 28, 35]);
+  assert.deepEqual([(await ask('/api/codex/models')).models.length, (await ask('/api/agy/models')).models.length], [1, 1]);
+});
+
+test('A new tab starts each agent by the command that the command line gives for it, in the herdr that the environment names', async (t) => {
+  const home = tempDir('cli-home-');
+  await mkdir(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+  const shell = { workspace_id: 'w1', tab_id: 'w1:t1', pane_id: 'w1:p1', terminal_id: 'terminal-1', cwd: home };
+  const tab = { workspace_id: 'w1', tab_id: 'w1:t1', number: 1, label: 'beans', agent_status: 'unknown' };
+  /** @type {Readonly<Record<string, object>>} */
+  const results = {
+    'session.snapshot': { snapshot: { workspaces: [{ workspace_id: 'w1', number: 1, label: 'garden' }], tabs: [tab], panes: [shell], agents: [], layouts: [] } },
+    'tab.create': { tab: { tab_id: 'w1:t2' }, root_pane: { pane_id: 'w1:p2' } },
+    'pane.read': { read: { text: '~ $' } },
+  };
+  const herdr = await listeningHerdr(t, ({ method }) => ({ result: results[method] ?? {} }));
+  const commands = ['--claude-command', 'my-claude', '--claude-gpt-command', 'my-claude-gpt', '--codex-command', 'my-codex', '--agy-command', 'my-agy'];
+  const origin = await startedFor(t, home, commands, { HERDR_BIN_PATH: 'no-herdr', HERDR_SOCKET_PATH: herdr.socketPath });
+
+  const headers = { Origin: origin, 'Content-Type': 'application/json', 'X-Viewer': '1' };
+  for (const start of ['claude', 'claude-gpt', 'codex', 'agy']) {
+    await fetch(`${origin}/api/herdr/createTab`, { method: 'POST', headers, body: JSON.stringify({ tab: tab.tab_id, start }) });
+  }
+
+  const typed = herdr.requests.filter(({ method }) => method === 'pane.send_text').map(({ params }) => params);
+  assert.deepEqual(typed, ['my-claude', 'my-claude-gpt', 'my-codex', 'my-agy'].map((text) => ({ pane_id: 'w1:p2', text })));
+});
+
+// Reading a C# project runs what its build files say
+test('A name in C# is looked up by the language server that the command line gives, in a project that a session has worked in', async (t) => {
+  const home = tempDir('cli-home-');
+  const put = putInto(home);
+  const garden = join(home, 'garden');
+  await put('claude/projects/garden/3f2c9a50-1111-4222-8333-944455556666.jsonl', { type: 'user', uuid: 'u1', cwd: garden, promptSource: 'typed', message: { role: 'user', content: 'Water the beans' } });
+  await put('garden/Garden.slnx', '<Solution><Project Path="Garden.csproj" /></Solution>');
+  await put('garden/Garden.csproj', '<Project />');
+  await put('garden/Plants.cs', 'class Beans {}\nclass Peas : Beans {}\n');
+  const server = await programOf(fileURLToPath(new URL('../test-support/stand-in-language-server.mjs', import.meta.url)));
+  const origin = await startedFor(t, home, ['--no-herdr', '--csharp-server', server]);
+
+  const headers = { Origin: origin, 'Content-Type': 'application/json', 'X-Viewer': '1' };
+  const question = JSON.stringify({ path: join(garden, 'Plants.cs'), name: 'Beans', line: 2, column: 14, intent: 'definition' });
+  const lookUp = async () => (await fetch(`${origin}/api/names`, { method: 'POST', headers, body: question })).json();
+  // it reads the project first
+  let found = await lookUp();
+  for (let looks = 0; found.error === 'loading' && looks < 200; looks++) {
+    await delay(50);
+    found = await lookUp();
+  }
+
+  assert.deepEqual({ error: found.error, lines: found.definitions?.map((/** @type {{ line: number }} */ { line }) => line) }, { error: undefined, lines: [1] });
+});
+
+test('The viewer started by its command has what the command line tells of it', async (t) => {
+  const home = tempDir('cli-home-');
+  const put = putInto(home);
+  await put('others.json', [{ name: 'Laptop', folders: ['/home/ben'], viewer: 'http://127.0.0.1:1' }]);
+  // an editor that writes down what it was to open
+  await put('editor.mjs', "import { writeFileSync } from 'node:fs';\nwriteFileSync(new URL('opened.txt', import.meta.url), process.argv.slice(2).join(' '));\n");
+  await put('beans.txt', 'Water them');
+  const editorCommand = `"${process.execPath}" "${join(home, 'editor.mjs')}" {path} {line}`;
+
+  const origin = await startedFor(t, home, ['--no-herdr', '--palette', 'moss', '--browse', home, '--computers', join(home, 'others.json'), '--editor-command', editorCommand, '--public-url', 'https://garden.example.com']);
+
+  const { browse, computers, editor } = await (await fetch(`${origin}/api/machine`)).json();
+  assert.deepEqual({ browse, names: computers.map((/** @type {{ name: string }} */ { name }) => name), editor }, { browse: [home], names: ['Laptop'], editor: true });
+  assert.match(await (await fetch(origin)).text(), /data-palette="moss"/);
+  /** @type {http.IncomingMessage} */
+  const outside = await new Promise((done) => http.get(origin, { headers: { Host: 'garden.example.com' } }, done));
+  assert.equal(outside.resume().statusCode, 200);
+  const headers = { Origin: origin, 'Content-Type': 'application/json', 'X-Viewer': '1' };
+  const file = join(home, 'beans.txt');
+  await fetch(`${origin}/api/open-in-editor`, { method: 'POST', headers, body: JSON.stringify({ path: file, line: 12 }) });
+  const opened = () => readFile(join(home, 'opened.txt'), 'utf8').catch(() => '');
+  for (let looks = 0; looks < 200 && (await opened()) === ''; looks++) await delay(50);
+  assert.equal(await opened(), `${file} 12`);
 });

@@ -71,10 +71,10 @@ function treeMemory(processes) {
   };
 }
 
-/** This computer's tabs' memory. @param {import('./composer.js').RunHerdr} herdr */
-export function createLocalTabMemory(herdr) {
-  const platform = process.platform;
-  return createTabMemory({ herdr, sample: platform === 'win32' ? async () => parseWindowsProcesses(await powershell(windowsScript)) : platform === 'linux' ? sampleLinux : async () => [] });
+/** The processes of this computer now: none on a system that does not tell them. @returns {Promise<TreeProcess[]>} */
+export async function processTree() {
+  if (process.platform === 'win32') return parseWindowsProcesses(await powershell(windowsScript));
+  return process.platform === 'linux' ? sampleLinux() : [];
 }
 
 /**

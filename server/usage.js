@@ -61,12 +61,25 @@ function liveWindow(json, now) {
  */
 export async function readUsage(files) {
   const [claudeState, rateLimits] = await Promise.all([readJson(files.claudeState), readJson(files.rateLimits)]);
-  const readings = [
+  return freshestOf([
     claudeState === undefined ? undefined : usageOf(claudeState.json),
     rateLimits === undefined ? undefined : usageOfRateLimits(rateLimits.json, rateLimits.writtenAt),
-  ].filter((reading) => reading !== undefined);
-  const [freshest] = readings.toSorted((one, other) => other.readAt - one.readAt);
-  return freshest;
+  ]);
+}
+
+/**
+ * Codex's usage: as the ChatGPT account had it last, or as Codex wrote it into its transcripts, which count only while it has
+ * a thread open.
+ * @param {{ account: () => Promise<Usage | undefined>, isInUse: () => Promise<boolean>, written: () => Promise<Usage | undefined> }} parts
+ * @returns {Promise<Usage | undefined>}
+ */
+export async function readCodexUsage({ account, isInUse, written }) {
+  return freshestOf(await Promise.all([account(), (await isInUse()) ? written() : undefined]));
+}
+
+/** @param {readonly (Usage | undefined)[]} readings */
+function freshestOf(readings) {
+  return readings.filter((reading) => reading !== undefined).toSorted((one, other) => other.readAt - one.readAt)[0];
 }
 
 /**

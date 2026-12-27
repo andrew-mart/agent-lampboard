@@ -1,12 +1,11 @@
 import '../test-support/quick-clock.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dialogPrint } from '../public/model/dialog.js';
 import { agyStartedId } from '../server/agy-live.js';
-import { createComposer } from '../server/composer.js';
-import { createHerdrView } from '../server/herdr-view.js';
 import { createTurnsByPlace } from '../server/turns.js';
 import { openViewerState } from '../server/viewer-state.js';
+import { composerOver, herdrViewOver } from '../test-support/agents.js';
+import { pressing } from '../test-support/dialogs.js';
 import { simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 import { simulatedHerdr } from '../test-support/simulated-herdr.js';
 import { tempDir } from '../test-support/temp-dir.js';
@@ -37,14 +36,14 @@ const agents = [
 ];
 
 /**
- * The viewer over herdr as cli/serve.js puts it together: what the page types into sessions and what it is told of the tabs.
+ * The viewer over herdr: what the page types into sessions, and what it is told of the tabs.
  * What the agents keep themselves — Claude Code's records, Codex's threads, agy's logs — tells of those that live.
  * @param {Pick<SimulatedHerdr, 'run' | 'living' | 'end'>} herdr
  * @param {object} [viewer]
  * @param {number} [viewer.refreshMs] - how long the tabs are shown as they were last seen
  * @param {readonly Session[]} [viewer.elsewhere] - the sessions the agents have open outside herdr
- * @param {Parameters<typeof createHerdrView>[0]['codexThreads']} [viewer.codexThreads] - told by a test itself
- * @param {Parameters<typeof createHerdrView>[0]['agyRuns']} [viewer.agyRuns] - likewise
+ * @param {import('../test-support/agents.js').ToldOfTabs['codexThreads']} [viewer.codexThreads] - told by a test itself
+ * @param {import('../test-support/agents.js').ToldOfTabs['agyRuns']} [viewer.agyRuns] - likewise
  */
 function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agyRuns } = {}) {
   /**
@@ -63,7 +62,7 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
   /** The processes the page had ended. @type {number[]} */
   const ended = [];
   const turns = createTurnsByPlace();
-  const view = createHerdrView({
+  const view = herdrViewOver({
     herdr: herdr.run,
     turns,
     readRecords: async () => open('claude').map(({ pid, id, isParked }) => ({ pid, startedAt: pid, sessionId: id, kind: 'interactive', status: 'idle', updatedAt: pid, ...(isParked ? { parkedJobId: '9e46a9be' } : {}) })),
@@ -74,9 +73,6 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
     sessions: { list: async () => [], info: async () => undefined },
     state: openViewerState(tempDir('ccw-session-panes-')),
     refreshMs,
-    trust: { looks: 1, stepMs: 1 },
-    claudeCommand: 'claude',
-    codexCommand: 'codex',
     agyCommand: 'agy',
     restart: {
       env: [],
@@ -88,7 +84,7 @@ function viewerOver(herdr, { refreshMs = 3000, elsewhere = [], codexThreads, agy
       },
     },
   });
-  const composer = createComposer({ herdr: herdr.run, turns, find: view.find });
+  const composer = composerOver({ herdr: herdr.run, turns, find: view.find });
   /** The sessions the page is told of, by their panes. */
   const shown = async () => {
     const { workspaces } = await view.layout();
@@ -345,7 +341,7 @@ for (const { beans, apples } of agents) {
 
     tab.runs?.terminal.asks('npm test');
     const live = await composer.liveState(beans.id);
-    const answer = await composer.answer(beans.id, [{ key: 'enter' }], live.state === 'live' && live.dialog !== undefined ? dialogPrint(live.dialog) : live.state, async () => []);
+    const answer = await composer.answer(beans.id, pressing(live.state === 'live' ? live.dialog : undefined, 'Yes'), async () => []);
 
     assert.deepEqual({ answer, answered: tab.runs?.terminal.answer() }, { answer: { ok: true }, answered: 'Yes' });
   });

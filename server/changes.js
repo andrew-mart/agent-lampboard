@@ -1,6 +1,6 @@
 // @ts-check
 // What every page asked about every few seconds — herdr's workspaces and tabs, the answers seen and kept, the sessions —
-// the viewer looks at itself, once for all of them, and tells them over their streams what changed (app.js): a page asks
+// the viewer looks at itself, once for all of them, and tells them over their streams what changed (api/feeds.js): a page asks
 // then, where it asked every few seconds whether anything had — a request every half second at rest, over a slow link.
 import { createHash } from 'node:crypto';
 

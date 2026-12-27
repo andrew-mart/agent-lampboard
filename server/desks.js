@@ -38,6 +38,14 @@ import { createStateFile, fileBehind } from './state-file.js';
 const keptRecent = 20;
 
 /**
+ * The folder a session's work is in, for its desk: the one it started in; Codex's, the one it runs in.
+ * @param {{ agent: import('../public/model/composer.js').Agent, cwd: string | undefined, startedIn: string | undefined }} session
+ */
+export function workFolderOf({ agent, cwd, startedIn }) {
+  return agent === 'codex' ? cwd : startedIn;
+}
+
+/**
  * @param {{ registry: string, files: DeskFiles, limit: number, place: (sessionId: string) => Promise<SessionPlace | undefined> }} deps
  *   — registry: the file of which desk is chosen for what; limit: how many changes of its notes a desk keeps; place: a
  *   session's, none for a session not known

@@ -80,7 +80,7 @@ the input box and the workspaces are not shown.`;
 
 /**
  * @param {readonly string[]} argv
- * @param {{ entry: string, power: import('../server/app.js').Power }} [launcher] - the host's own entry point recreates the power actions in the background process
+ * @param {{ entry: string, power: import('../server/api/computer.js').Power }} [launcher] - the host's own entry point recreates the power actions in the background process
  * @returns {Promise<number>} — exit code; serve does not return while the server is running
  */
 export async function main(argv, launcher) {
@@ -132,9 +132,9 @@ async function withComputers(command, start) {
 
 /**
  * @param {import('./args.js').Command} command
- * @param {import('../server/app.js').About} about
+ * @param {import('../server/api/computer.js').About} about
  * @param {readonly import('../server/other-viewer.js').Computer[]} computers
- * @param {import('../server/app.js').Power | undefined} power
+ * @param {import('../server/api/computer.js').Power | undefined} power
  * @returns {Promise<number>}
  */
 async function serveHere(command, about, computers, power) {
@@ -146,7 +146,7 @@ async function serveHere(command, about, computers, power) {
     return 0;
   }
   if (found.kind === 'other') return portTaken(command.port);
-  const server = await serve({ port: command.port, about, power, palette: command.palette, publicAddresses: command.publicAddresses, herdr: command.herdr, claudeCommand: command.claudeCommand, claudeGptCommand: command.claudeGptCommand, chatgptUsageFile: command.chatgptUsageFile, codexCommand: command.codexCommand, agyCommand: command.agyCommand, restartEnv: command.restartEnv, editor: command.editor?.command, vscode: command.vscode, csharpServer: command.csharpServer, browse: command.browse, computers });
+  const server = await serve(command, { about, computers, power });
   if (command.open) openBrowser(server.url);
   console.log('Press Ctrl+C to stop.');
   const shutdown = () => {
@@ -290,7 +290,7 @@ function portTaken(port) {
   return 1;
 }
 
-/** @returns {import('../server/app.js').About} */
+/** @returns {import('../server/api/computer.js').About} */
 function readAbout() {
   const json = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   const name = isRecord(json) ? text(json.name) : undefined;

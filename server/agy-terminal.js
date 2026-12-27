@@ -16,10 +16,10 @@ import { stopByEsc } from './stop.js';
  */
 
 /**
- * @param {{ queuedMode?: (() => Promise<QueuedMode>) | undefined }} deps — queuedMode: agy's own default, unless told
+ * @param {() => Promise<QueuedMode>} queuedMode
  * @returns {import('./composer.js').ComposedAgent}
  */
-export function agySessions({ queuedMode = async () => 'queue' }) {
+export function agySessions(queuedMode) {
   return (pane, { status }) => agySession(agyTerminal(pane), status, queuedMode);
 }
 

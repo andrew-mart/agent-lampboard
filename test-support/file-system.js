@@ -7,13 +7,13 @@ import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 /**
- * @typedef {'chmod' | 'mkdir' | 'readdir' | 'readFile' | 'readlink' | 'realpath' | 'rename' | 'rm' | 'stat' | 'writeFile'} FileCall
+ * @typedef {'chmod' | 'mkdir' | 'open' | 'readdir' | 'readFile' | 'readlink' | 'realpath' | 'rename' | 'rm' | 'stat' | 'writeFile'} FileCall
  * @typedef {(call: FileCall, asked: readonly unknown[]) => void | Promise<void>} StandIn does something before a call is
  *   answered, or throws an error in place of the answer
  */
 
 /** @type {readonly FileCall[]} */
-const fileCalls = ['chmod', 'mkdir', 'readdir', 'readFile', 'readlink', 'realpath', 'rename', 'rm', 'stat', 'writeFile'];
+const fileCalls = ['chmod', 'mkdir', 'open', 'readdir', 'readFile', 'readlink', 'realpath', 'rename', 'rm', 'stat', 'writeFile'];
 /** The file system's own answers. */
 const own = new Map(fileCalls.map((call) => [call, fs[call]]));
 /** Those that stand in now, in the order they came. @type {Set<StandIn>} */
@@ -30,7 +30,7 @@ export function lockForReading(t, path, { reads = Infinity } = {}) {
   const isLocked = isAt(path);
   let left = reads;
   return standIn(t, (call, [asked]) => {
-    if (call === 'readFile' && isLocked(asked) && left-- > 0) throw locked(`open '${asked}'`);
+    if ((call === 'readFile' || call === 'open') && isLocked(asked) && left-- > 0) throw locked(`open '${asked}'`);
   });
 }
 

@@ -2,6 +2,8 @@
 // The icons a tab or a workspace is marked with, to pick from: the emoji at hand, every emoji there is, Lucide's icons.
 import { iconColors, iconValue, parseIcon, searchIcons } from '../model/icon-choice.js';
 import { isRecord } from '../model/narrow.js';
+import { iconsAtHand } from '../model/recent-icons.js';
+import { tabIcons, workspaceIcons } from '../model/tab-icon.js';
 import { h, isDark } from './dom.js';
 import { iconButton } from './icon-button.js';
 import { lucideIcon, lucideWords, putAllLucideIcons } from './lucide.js';
@@ -12,9 +14,24 @@ import { underButton } from './placing.js';
  * @typedef {{ icon: string | undefined }} Picked
  */
 
+/**
+ * What an icon is picked from. A tab's is an emoji, which its name in herdr holds; a workspace's may be one of Lucide's too,
+ * which the viewer keeps.
+ * @typedef {object} Choice
+ * @property {string} title — of the button beside a name's box that opens it
+ * @property {readonly string[]} emoji — those at hand
+ * @property {boolean} withLucide — Lucide's icons are offered beside them
+ */
+
+/** @param {readonly string[]} recent — those picked last, the latest first @returns {Choice} */
+export const forTab = (recent) => ({ title: 'Icon of the tab', emoji: iconsAtHand(recent, tabIcons), withLucide: false });
+
+/** @param {readonly string[]} recent — those picked last, the latest first @returns {Choice} */
+export const forWorkspace = (recent) => ({ title: 'Icon of the workspace', emoji: iconsAtHand(recent, workspaceIcons), withLucide: true });
+
 /** How tall the icon picker grows with all it holds: placed where there is room for it. */
 const pickerHeight = 480;
-/** Every emoji to pick an icon from (emoji-picker-element), from the viewer itself (server/app.js: vendor). */
+/** Every emoji to pick an icon from (emoji-picker-element), from the viewer itself (server/page-files.js: vendor). */
 const everyEmoji = { picker: new URL('../vendor/emoji-picker/picker.js', import.meta.url).href, data: new URL('../vendor/emoji-picker/data.json', import.meta.url).href };
 
 /**
@@ -22,11 +39,11 @@ const everyEmoji = { picker: new URL('../vendor/emoji-picker/picker.js', import.
  * name or among its kind, the latest picked first — as md-keeper picks them — loaded the first time it opens; out of the
  * viewer's reach, the ones at hand only. A workspace's icon may be one of Lucide's too — a tab of its own beside the
  * emoji: found by name or by its words, in a colour of the palette, or the workspace's own.
- * @param {{ icons: readonly string[], withLucide: boolean, onChoose: (icon: string | undefined) => void }} options
- *   — the emoji at hand; whether Lucide's icons are offered too; what an icon picked does — none: no icon
+ * @param {Choice} choice
+ * @param {(icon: string | undefined) => void} onChoose — what an icon picked does; none: no icon
  * @param {import('./overlays.js').Overlays} overlays
  */
-function createIconPalette({ icons, withLucide, onChoose }, overlays) {
+function createIconPalette({ emoji, withLucide }, onChoose, overlays) {
   const atHand = h('span', { className: 'herdr-icon-at-hand' });
   const every = h('span', { className: 'herdr-icon-every' });
   const lucidePane = h('span', { className: 'herdr-icon-lucide', attrs: { hidden: '' } });
@@ -35,9 +52,9 @@ function createIconPalette({ icons, withLucide, onChoose }, overlays) {
   const tabs = withLucide ? [tab('emoji', 'Emoji'), tab('icons', 'Icons')] : [];
   const palette = h('span', { className: 'herdr-icon-palette', attrs: { hidden: '' } }, [atHand, ...(tabs.length === 0 ? [] : [h('span', { className: 'herdr-icon-tabs' }, tabs)]), every, lucidePane]);
   atHand.append(
-    ...icons.map((emoji) => {
-      const made = h('button', { text: emoji, attrs: { type: 'button' } });
-      made.addEventListener('click', () => onChoose(emoji));
+    ...emoji.map((one) => {
+      const made = h('button', { text: one, attrs: { type: 'button' } });
+      made.addEventListener('click', () => onChoose(one));
       return made;
     }),
     (() => {
@@ -148,16 +165,15 @@ function createIconPalette({ icons, withLucide, onChoose }, overlays) {
  * searched.
  * @param {string | undefined} initial — as kept (model/icon-choice.js)
  * @param {HTMLElement} nameBox
- * @param {{ icons: readonly string[], title: string, withLucide: boolean }} options — the emoji at hand; the button's name;
- *   whether Lucide's icons are offered too
+ * @param {Choice} choice
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, icon: () => string | undefined, picked: () => Picked | undefined }} — icon: the one it
  *   has now; picked: the one picked, none until then
  */
-export function createIconPicker(initial, nameBox, { icons, title, withLucide }, overlays) {
+export function createIconPicker(initial, nameBox, choice, overlays) {
   /** @type {Picked | undefined} */
   let picked;
-  const button = h('button', { className: 'herdr-tab-icon', title, attrs: { type: 'button', 'aria-label': title } });
+  const button = h('button', { className: 'herdr-tab-icon', title: choice.title, attrs: { type: 'button', 'aria-label': choice.title } });
   const now = () => (picked === undefined ? initial : picked.icon);
   const show = () => {
     const icon = now();
@@ -165,15 +181,11 @@ export function createIconPicker(initial, nameBox, { icons, title, withLucide },
     button.replaceChildren(shown === undefined ? '☺' : shown.kind === 'emoji' ? shown.emoji : lucideIcon(shown.name, shown.color));
     button.classList.toggle('empty', icon === undefined);
   };
-  const palette = createIconPalette({
-    icons,
-    withLucide,
-    onChoose(icon) {
-      picked = { icon };
-      show();
-      overlays.close(palette.element);
-      nameBox.focus();
-    },
+  const palette = createIconPalette(choice, (icon) => {
+    picked = { icon };
+    show();
+    overlays.close(palette.element);
+    nameBox.focus();
   }, overlays);
   const element = h('span', { className: 'herdr-icon-picker' }, [button, palette.element]);
   button.addEventListener('click', () => {
@@ -188,20 +200,18 @@ export function createIconPicker(initial, nameBox, { icons, title, withLucide },
 
 /**
  * Opens a workspace's or a tab's icons to pick from at what they are opened by, over the page, the keys going to them.
- * @param {{ from: HTMLElement, hue: string, icons: readonly string[], withLucide: boolean, onChoose: (icon: string | undefined) => void, onAway: (by: import('./overlays.js').ClosedBy) => void }} options
- *   — hue: the workspace's, Lucide's icons drawn in it as its row has it; icons: the emoji at hand; withLucide:
- *   Lucide's icons too, for a workspace, the viewer keeping the one picked: a tab's name holds an emoji only; onAway: put
- *   away, nothing picked
+ * @param {Choice} choice
+ * @param {object} how
+ * @param {HTMLElement} how.from
+ * @param {string} how.hue - the workspace's: Lucide's icons are drawn in it, as its row has it
+ * @param {(icon: string | undefined) => void} how.onChoose
+ * @param {(by: import('./overlays.js').ClosedBy) => void} how.onAway - put away, nothing picked
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function openIconPalette({ from, hue, icons, withLucide, onChoose, onAway }, overlays) {
-  const palette = createIconPalette({
-    icons,
-    withLucide,
-    onChoose(chosen) {
-      overlays.close(palette.element);
-      onChoose(chosen);
-    },
+export function openIconPalette(choice, { from, hue, onChoose, onAway }, overlays) {
+  const palette = createIconPalette(choice, (chosen) => {
+    overlays.close(palette.element);
+    onChoose(chosen);
   }, overlays);
   palette.element.style.setProperty('--workspace-hue', hue);
   palette.element.tabIndex = -1;

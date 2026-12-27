@@ -12,6 +12,7 @@ import { parseSteps } from '../public/model/notes-history.js';
 import { notesFolderOf, parseNotes } from '../public/model/notes.js';
 import { parsePins } from '../public/model/pins.js';
 import { deskPathIn, withAdded } from './desk-files.js';
+import { workFolderOf } from './desks.js';
 import { folderKey } from './folders.js';
 import { createStateFile } from './state-file.js';
 
@@ -67,6 +68,49 @@ export async function moveToDesks({ notes, history, pins, report, orphans, files
 }
 
 /**
+ * The move as a viewer makes it while it starts: once, with every session's folder read first, and told in its log. When it
+ * goes wrong the viewer starts all the same. The old files are as they were then, and the move runs again on the next start.
+ * @param {(name: string) => string} at — where a file of the viewer's folder is
+ * @param {object} viewer
+ * @param {{ list: () => Promise<readonly KnownSession[]> }} viewer.sessions
+ * @param {Pick<import('./herdr-view.js').HerdrView, 'workspacesOf'>} viewer.herdrView
+ * @param {import('./desk-files.js').DeskFiles} viewer.files
+ * @param {Pick<import('./desks.js').Desks, 'adopt'>} viewer.desks
+ */
+export async function moveNotesOntoDesks(at, { sessions, herdrView, files, desks }) {
+  const report = at('desks-moved.json');
+  if (await stat(report).then(() => true, () => false)) return;
+  console.log('Moving the notes and pinned files onto desks, in the folders worked in…');
+  try {
+    const known = await everySummary(sessions);
+    const { sessions: workspaces } = await herdrView.workspacesOf(known);
+    const orphans = at('orphaned');
+    const old = { notes: at('notes.json'), history: at('notes-history.json'), pins: at('pins.json') };
+    const moved = await moveToDesks({ ...old, report, orphans, files, desks, sessions: known, workspaceOf: (id) => workspaces[id] });
+    if (!moved.moved) return;
+    const count = (/** @type {'notes' | 'pins'} */ what) => moved.desks.reduce((sum, desk) => sum + desk[what], 0);
+    const kept = moved.desks.filter((desk) => desk.orphaned).length;
+    const keptWhere = kept === 0 ? '' : ` — ${kept} of them kept in ${orphans}, their folders no longer known`;
+    console.log(`Moved onto ${moved.desks.length} desks: ${count('notes')} notes, ${count('pins')} files pinned${keptWhere}; what went where: ${report}`);
+  } catch (error) {
+    console.error('The notes and pinned files were not moved onto desks; the old files are as they were, and the move runs again on the next start', error);
+  }
+}
+
+/**
+ * The sessions, every one's summary made: the list makes them a while at a time, so it is asked again until no more come.
+ * @param {{ list: () => Promise<readonly KnownSession[]> }} index
+ */
+async function everySummary(index) {
+  for (let unknown = Number.POSITIVE_INFINITY; ; ) {
+    const sessions = await index.list();
+    const left = sessions.filter((session) => session.startedIn === undefined && session.cwd === undefined).length;
+    if (left === 0 || left >= unknown) return sessions;
+    unknown = left;
+  }
+}
+
+/**
  * The folder a key of the old files names: the one its sessions started in — Codex's, the one it ran in — the one most of
  * them did; none where no session tells it, or it is gone from the disk.
  * @param {string} key
@@ -77,7 +121,7 @@ async function folderOf(key, sessions) {
   /** @type {Map<string, number>} */
   const counted = new Map();
   for (const session of sessions) {
-    const folder = session.agent === 'codex' ? session.cwd : session.startedIn;
+    const folder = workFolderOf(session);
     if (folder !== undefined && notesFolderOf(session) === key) counted.set(folder, (counted.get(folder) ?? 0) + 1);
   }
   const [most] = [...counted].sort((one, other) => other[1] - one[1]);

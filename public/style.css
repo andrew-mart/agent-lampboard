@@ -5853,7 +5853,7 @@ table.diff tr.gap td {
   background: var(--bg-hover);
 }
 
-.dialog-option-key {
+.dialog-option-number {
   flex: none;
   min-width: 1.6em;
   padding: 1px 0;
@@ -5877,47 +5877,47 @@ table.diff tr.gap td {
   font-size: 12.5px;
 }
 
-.claude-model-heading {
+.dialog-model-heading {
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 14px;
 }
 
-.claude-model-heading .icon {
+.dialog-model-heading .icon {
   color: var(--accent);
 }
 
-.claude-model-heading strong {
+.dialog-model-heading strong {
   color: var(--text);
 }
 
-.claude-model-heading .dialog-cancel {
+.dialog-model-heading .dialog-cancel {
   margin-left: auto;
 }
 
-.claude-model-heading > span:not(.icon) {
+.dialog-model-heading > span:not(.icon) {
   color: var(--text-3);
   font-size: 12px;
 }
 
-.claude-model-dialog .dialog-options {
+.dialog-model .dialog-options {
   overflow: auto;
   overscroll-behavior: contain;
   gap: 4px;
 }
 
-.claude-model-dialog .dialog-option {
+.dialog-model .dialog-option {
   align-items: center;
   padding: 6px 9px;
   overflow-wrap: anywhere;
 }
 
-.claude-model-dialog .dialog-option-label {
+.dialog-model .dialog-option-label {
   font-weight: 600;
 }
 
-.claude-model-dialog .dialog-option-detail {
+.dialog-model .dialog-option-detail {
   font-size: 12px;
 }
 

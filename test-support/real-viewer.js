@@ -1,19 +1,12 @@
-// The server, started over what a viewer in memory is given (memory-viewer.js: Knows): the same questions can be put to
+// The viewer, started over what a viewer in memory is given (memory-viewer.js: Knows): the same questions can be put to
 // both, and their answers compared (test/memory-viewer.test.js). Its home is a folder of the test's; the paths a test
 // writes, /home/ann, are in there.
 import { mkdir, realpath, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { splitTabIcon } from '../public/model/tab-icon.js';
-import { startServer } from '../server/app.js';
-import { createComposer } from '../server/composer.js';
-import { createDeskFiles } from '../server/desk-files.js';
-import { createDesks } from '../server/desks.js';
-import { createDiagnosticsLog } from '../server/diagnostics.js';
-import { createHerdrView } from '../server/herdr-view.js';
-import { createPromptFiles } from '../server/prompt-files.js';
-import { createSessionIndex } from '../server/sessions.js';
-import { createUploads } from '../server/uploads.js';
 import { openViewerState } from '../server/viewer-state.js';
+import { startViewer } from '../server/viewer.js';
+import { keepOwnAgentsOut } from './own-agents.js';
 import { tempDir } from './temp-dir.js';
 
 /**
@@ -37,6 +30,60 @@ export const askedBy = (fetch) => async (request, told = {}) => {
   return { status: response.status, text: await response.text() };
 };
 
+/** A computer that has nothing to do, and that nothing is done on. @type {import('../server/this-computer.js').ThisComputer} */
+export const idleComputer = {
+  isAlive: () => true,
+  bootedAt: 0,
+  agyAmong: async () => [],
+  agyModels: async () => '',
+  isLockHeld: async () => false,
+  endProcess: async () => false,
+  processTree: async () => [],
+  system: { read: async () => ({ cpu: 3, memory: { used: 1, total: 2 }, gpu: undefined }) },
+  processes: { read: async () => [] },
+  openInFileManager: async () => true,
+};
+
+/**
+ * A viewer started for a test over the folders of a home: claude, gemini and codex, where the agents keep their files, and
+ * kept, where the viewer does.
+ * @param {import('node:test').TestContext} t
+ * @param {string} home
+ * @param {Pick<import('../server/viewer.js').ViewerParts, 'herdr'> & Partial<import('../server/viewer.js').ViewerParts>} parts — but
+ *   for what is told here, it is on an idle computer, and has nothing that a viewer can do without
+ * @returns {Promise<string>} — its address
+ */
+export async function startViewerIn(t, home, parts) {
+  keepOwnAgentsOut(t);
+  const state = parts.state ?? openViewerState(join(home, 'kept'));
+  const viewer = await startViewer({
+    state,
+    agentSettings: {
+      claude: { folder: join(home, 'claude'), stateFile: join(home, '.claude.json'), command: 'my-claude', gptCommand: undefined },
+      agy: { folder: join(home, 'gemini'), command: 'my-agy' },
+      codex: { folder: join(home, 'codex'), command: 'my-codex', chatgptUsageFile: undefined },
+    },
+    restartEnv: [],
+    computer: idleComputer,
+    openInEditor: undefined,
+    vscodeCli: undefined,
+    csharpServer: undefined,
+    power: undefined,
+    browse: [],
+    computers: [],
+    about: { name: 'viewer', version: '1.0.0' },
+    palette: 'clay',
+    port: 0,
+    publicAddresses: [],
+    ...parts,
+  });
+  t.after(() => {
+    viewer.close();
+    state.close();
+  });
+  return `http://127.0.0.1:${viewer.port}`;
+}
+
 /**
  * @param {import('node:test').TestContext} t @param {Knows} knows
  * @returns {Promise<Ask>}
@@ -46,70 +93,13 @@ export async function startRealViewer(t, knows) {
   const root = await realpath(tempDir('real-viewer-'));
   /** @param {string} text — with paths of the test's */
   const there = (text) => text.replaceAll('/home/ann', `${root}/home/ann`);
-  /** @param {string} name */
-  const kept = (name) => join(root, 'kept', name);
-  await layOut(knows, { projects: join(root, 'projects'), there });
-
-  const state = { ...openViewerState(join(root, 'kept')), workspaceIcons: iconsByHand() };
   const { run, records } = fakeHerdr(knows.herdr ?? {}, there);
-  const readRecords = async () => records;
-  const index = createSessionIndex(join(root, 'projects'), { summaryBudgetMs: 1500, missRetryMs: 0 });
-  const herdrView = createHerdrView({
-    herdr: run,
-    readRecords,
-    codexThreads: async () => [],
-    state,
-    refreshMs: 0,
-    trust: { looks: 1, stepMs: 1 },
-    claudeCommand: 'claude',
-    codexCommand: 'codex',
-    sessions: index,
-    hasTranscript: async (session) => (await index.find(session)) !== undefined,
-    restart: { env: [], shell: 'posix', endProcess: async () => false },
-  });
-  /** @param {string} id @returns {Promise<import('../server/desks.js').SessionPlace | undefined>} */
-  const place = async (id) => {
-    const info = await index.info(id);
-    if (info === undefined) return undefined;
-    const { sessions } = await herdrView.workspacesOf([info]);
-    return { startedIn: info.startedIn, workspace: sessions[id] };
-  };
-  const server = await startServer({
-    index,
-    herdrView,
-    composer: createComposer({ herdr: run, find: herdrView.find }),
-    desks: createDesks({ registry: kept('desks.json'), files: createDeskFiles(), limit: 200, place }),
-    bookmarks: state.bookmarks,
-    checks: state.checks,
-    later: state.later,
-    pins: state.pins,
-    seen: state.seen,
-    kept: state.kept,
-    phrases: state.phrases,
-    diagnostics: createDiagnosticsLog(kept('diagnostics.jsonl'), { maxBytes: 1_000_000 }),
-    uploads: createUploads(kept('uploads')),
-    promptFiles: createPromptFiles(kept('prompts')),
-    terminals: { stream: async () => undefined, type: async () => ({ ok: true }) },
-    usage: async () => undefined,
-    system: { read: async () => ({ cpu: 3, memory: { used: 1, total: 2 }, gpu: undefined }) },
-    processes: { read: async () => [] },
-    tabMemory: async () => ({}),
-    isRunning: async () => false,
-    editor: undefined,
-    fileManager: async () => true,
-    commands: async () => [],
-    codexInUse: async () => false,
-    about: { name: 'viewer', version: '1.0.0' },
-    palette: 'clay',
-    publicAddresses: [],
-    host: '127.0.0.1',
-    port: 0,
-    pollMs: 1000,
-    changesEveryMs: 1000,
-  });
-  t.after(() => server.close());
-
-  const origin = `http://127.0.0.1:${server.port}`;
+  await layOut(knows, { claude: join(root, 'claude'), records, there });
+  const kept = join(root, 'kept');
+  // its notes are on desks, as they are now: none are left to be moved there
+  await put(join(kept, 'desks-moved.json'), '{}');
+  const state = { ...openViewerState(kept), workspaceIcons: iconsByHand() };
+  const origin = await startViewerIn(t, root, { state, herdr: { run, isQuick: true } });
   const ask = askedBy((address, init) => fetch(`${origin}${address}`, { ...init, headers: { ...init.headers, Origin: origin } }));
   return async (request, told = {}) => {
     const { status, text } = await ask(request, JSON.parse(there(JSON.stringify(told))));
@@ -143,23 +133,21 @@ function iconsByHand() {
 
 /**
  * The sessions, the desks and the files on the disk, as Claude Code and the viewer write them.
- * @param {Knows} knows @param {{ projects: string, there: (path: string) => string }} where — projects: Claude Code's folder of transcripts
+ * @param {Knows} knows
+ * @param {{ claude: string, records: readonly { pid: number }[], there: (path: string) => string }} where — claude: Claude
+ *   Code's folder; records: what it keeps of the sessions it runs
  */
-async function layOut({ sessions = [], desks = [], files = {} }, { projects, there }) {
-  /** @param {string} path @param {string} text */
-  const put = async (path, text) => {
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, text);
-  };
+async function layOut({ sessions = [], desks = [], files = {} }, { claude, records, there }) {
   for (const [path, text] of Object.entries(files)) await put(there(path), text);
   for (const { id, title, cwd = '', said, project, activeAt } of sessions) {
     await mkdir(there(cwd), { recursive: true });
     const entries = [{ type: 'custom-title', customTitle: title }, { type: 'system', subtype: 'note', cwd: there(cwd), entrypoint: 'cli' }, ...said];
     const lines = entries.map((entry, at) => JSON.stringify({ sessionId: id, uuid: `${id}-${at}`, timestamp: new Date(activeAt).toISOString(), ...entry }));
-    const transcript = join(projects, project, `${id}.jsonl`);
+    const transcript = join(claude, 'projects', project, `${id}.jsonl`);
     await put(transcript, `${lines.join('\n')}\n`);
     await utimes(transcript, activeAt / 1000, activeAt / 1000);
   }
+  for (const record of records) await put(join(claude, 'sessions', `${record.pid}.json`), JSON.stringify(record));
   for (const { name, folder, notes = [], pins = [] } of desks) {
     const desk = {
       name,
@@ -169,6 +157,12 @@ async function layOut({ sessions = [], desks = [], files = {} }, { projects, the
     };
     await put(there(`${folder}/.desks/${name}.json`), JSON.stringify(desk));
   }
+}
+
+/** A file written, with the folders above it made. @param {string} path @param {string} text */
+export async function put(path, text) {
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, text);
 }
 
 /**
@@ -184,7 +178,7 @@ function fakeHerdr(known, there) {
    */
   /** @type {Workspace[]} */
   const workspaces = [];
-  /** @type {unknown[]} */
+  /** @type {{ pid: number, [told: string]: unknown }[]} */
   const records = [];
   let pid = 100;
   /** @param {string} label */
@@ -261,6 +255,7 @@ function fakeHerdr(known, there) {
       case 'pane process-info':
         return done({ process_info: { foreground_processes: workspaces.flatMap(({ tabs }) => tabs.filter(({ pane }) => pane === told('--pane'))) } });
       case 'pane read':
+      case 'pane send-text':
         return done(undefined);
       case 'workspace create':
       case 'tab create': {

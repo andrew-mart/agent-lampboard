@@ -312,7 +312,7 @@ export function processAlive(pid) {
  * list of them: on Windows tasklist's, each one's program; elsewhere /proc's, each one's command line. A pid there is not
  * enough: Windows gives a freed one to the next program soon.
  * @param {readonly number[]} pids
- * @returns {Promise<number[]>}
+ * @returns {Promise<readonly number[]>}
  */
 export async function agyProcessesAmong(pids) {
   if (process.platform === 'win32') {

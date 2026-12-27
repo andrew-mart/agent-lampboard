@@ -11,7 +11,7 @@ const outboxKey = `viewer.outbox.${sessionId}`;
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
 
 /** What Claude Code asks, as /api/live tells it. */
-const question = { lines: ['Do you want to proceed?'], options: [{ key: '1', label: 'Yes', current: true }, { key: '2', label: 'No', current: false }], tabs: false, previews: false };
+const question = { id: 'proceed', lines: ['Do you want to proceed?'], options: [{ number: '1', label: 'Yes', current: true }, { number: '2', label: 'No', current: false }], ways: [] };
 
 /**
  * The box of a session in a herdr pane, Claude idle in it — or asking something, when told — the viewer reached or not as

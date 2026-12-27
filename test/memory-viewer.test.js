@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { commandsAddress } from '../public/model/herdr-commands.js';
 import { isRecord } from '../public/model/narrow.js';
 import { opensAt } from '../test-support/clock.js';
 import { createMemoryViewer, prompt, session } from '../test-support/memory-viewer.js';
@@ -58,7 +59,6 @@ const questions = [
   ['GET /api/tasks', there],
   ['GET /api/tasks/output', { ...there, task: 'none' }],
   ['GET /api/subagents', there],
-  ['GET /api/commands', there],
   ['GET /api/agy-compact', there],
   ['GET /api/branch', there],
   ['GET /api/branch', { pane: 'w1:p2' }],
@@ -77,8 +77,8 @@ const questions = [
   ['POST /api/interrupt', nowhere],
   ['POST /api/queue/back', nowhere],
   ['POST /api/btw', { ...nowhere, question: 'Which one?' }],
-  ['POST /api/dialog', { ...there, steps: [{ key: 'enter' }], shown: '' }],
-  ['POST /api/dialog', { ...nowhere, steps: [{ key: 'enter' }], shown: '' }],
+  ['POST /api/dialog', { ...there, dialog: 'of a question', pressed: { option: 0 }, words: '' }],
+  ['POST /api/dialog', { ...nowhere, dialog: 'of a question', pressed: { option: 0 }, words: '' }],
   ['POST /api/dialog', there],
   ['POST /api/side/archive', nowhere],
   ['POST /api/pane/input', { pane: 'w1:p2', data: 'x' }],
@@ -193,7 +193,7 @@ const questions = [
   ['POST /api/herdr/showHiddenPanes'],
   ['POST /api/herdr/closeWorkspace', { workspace: 'w3' }],
   ['GET /api/herdr'],
-  ['POST /api/herdr/restartSession', nowhere],
+  ['POST /api/herdr/restartSession', { ...nowhere, variables: 'none', launcher: 'as-it-ran' }],
   ['POST /api/herdr/exitSession', nowhere],
 ];
 
@@ -205,13 +205,15 @@ test('The viewer in memory answers what the page asks as the server does', { ski
   const differing = {};
   for (const [request, told = {}] of questions) {
     const found = differences(read(await inMemory(request, told)), read(await real(request, told)));
+    // the page looks at herdr as soon as a command is done
+    if (request.startsWith(`POST ${commandsAddress}`)) found.push(...differences(read(await inMemory('GET /api/herdr')), read(await real('GET /api/herdr')), 'herdr'));
     if (found.length > 0) differing[`${request} ${JSON.stringify(told)}`] = found;
   }
   assert.deepEqual(differing, {});
   const notAsked = line.requests.filter((request) => !questions.some(([asked]) => asked === request));
-  // the icons are those of packages, and a tab opens again once an agent has started in it
+  // the commands are Claude Code's own, the icons are those of packages, and a tab opens again once an agent has started in it
   const ofPackages = ['file-icons/theme.json', 'lucide/tags.json', 'lucide/sprite.svg', 'lucide/icons/wallet.svg'].map((path) => `GET /vendor/${path}`);
-  assert.deepEqual(notAsked, [...ofPackages, 'POST /api/herdr/reopenSession']);
+  assert.deepEqual(notAsked, ['GET /api/commands', ...ofPackages, 'POST /api/herdr/reopenSession']);
 });
 
 /** Where two answers differ. @param {unknown} own @param {unknown} real @param {string} [way] @returns {string[]} */

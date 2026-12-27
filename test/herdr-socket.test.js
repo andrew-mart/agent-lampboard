@@ -1,48 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { tempDir } from '../test-support/temp-dir.js';
-import { createHerdrSocket, socketAddress, socketRunner } from '../server/herdr-socket.js';
-
-/**
- * A server that answers as herdr does: one JSON line in, one JSON line out, and the connection closed. Remembers the
- * requests and the most connections waiting for their answer at once — from the connection to the answer sent: the old
- * one's close may come after the next connection, when the asker went on as soon as its own side closed.
- * @param {import('node:test').TestContext} t
- * @param {(request: { id: string, method: string, params: Record<string, unknown> }) => Record<string, unknown>} answer —
- *   the reply line, without the id
- */
-async function fakeHerdr(t, answer) {
-  const socketPath = join(tempDir('ccw-herdr-'), 'herdr.sock');
-  /** @type {{ method: string, params: Record<string, unknown> }[]} */
-  const requests = [];
-  let open = 0;
-  let mostOpen = 0;
-  const server = createServer((socket) => {
-    open++;
-    mostOpen = Math.max(mostOpen, open);
-    let text = '';
-    socket.on('data', (chunk) => {
-      text += chunk.toString('utf8');
-      if (!text.includes('\n')) return;
-      const request = JSON.parse(text);
-      requests.push({ method: request.method, params: request.params });
-      // herdr takes a moment to answer
-      setTimeout(() => {
-        open--;
-        socket.end(`${JSON.stringify({ id: request.id, ...answer(request) })}\n`);
-      }, 5);
-    });
-  });
-  await new Promise((resolve) => server.listen(socketAddress(socketPath), () => resolve(undefined)));
-  t.after(() => server.close());
-  return { socketPath, requests, mostOpen: () => mostOpen };
-}
+import { createHerdrSocket, socketRunner } from '../server/herdr-socket.js';
+import { listeningHerdr } from '../test-support/listening-herdr.js';
 
 test('request_Should_SendMethodAndParams_AndGiveResult', async (t) => {
-  const herdr = await fakeHerdr(t, () => ({ result: { type: 'ok' } }));
+  const herdr = await listeningHerdr(t, () => ({ result: { type: 'ok' } }));
 
   const reply = await createHerdrSocket(herdr.socketPath).request('pane.send_text', { pane_id: 'w2:p2', text: 'ls\r' });
 
@@ -52,7 +16,7 @@ test('request_Should_SendMethodAndParams_AndGiveResult', async (t) => {
 
 // herdr serves one connection at a time: a second one opened meanwhile waits for it (a tenth of a second on Windows)
 test('request_Should_AskOneAtATime_InOrderAsked', async (t) => {
-  const herdr = await fakeHerdr(t, (request) => ({ result: { echo: request.params.n } }));
+  const herdr = await listeningHerdr(t, (request) => ({ result: { echo: request.params.n } }));
   const socket = createHerdrSocket(herdr.socketPath);
 
   const replies = await Promise.all([1, 2, 3].map((n) => socket.request('ping', { n })));
@@ -65,7 +29,7 @@ test('request_Should_AskOneAtATime_InOrderAsked', async (t) => {
 });
 
 test('request_Should_TellHerdrsErrorAndAbsentHerdr', async (t) => {
-  const herdr = await fakeHerdr(t, () => ({ error: { code: 'pane_not_found', message: 'no pane w9:p9' } }));
+  const herdr = await listeningHerdr(t, () => ({ error: { code: 'pane_not_found', message: 'no pane w9:p9' } }));
 
   const refused = await createHerdrSocket(herdr.socketPath).request('pane.read', { pane_id: 'w9:p9' });
   const nobody = await createHerdrSocket(join(tmpdir(), 'no-herdr-here', 'herdr.sock')).request('ping', {});
@@ -77,7 +41,7 @@ test('request_Should_TellHerdrsErrorAndAbsentHerdr', async (t) => {
 // The viewer's herdr commands go through the socket — a millisecond or two each, where starting the herdr program takes a
 // tenth of a second — and come back as the program prints them: its JSON, or the screen's text for pane read
 test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints', async (t) => {
-  const herdr = await fakeHerdr(t, (request) => (request.method === 'pane.read' ? { result: { type: 'pane_read', read: { text: `screen in ${request.params.format}` } } } : { result: { type: 'ok', asked: request.method } }));
+  const herdr = await listeningHerdr(t, (request) => (request.method === 'pane.read' ? { result: { type: 'pane_read', read: { text: `screen in ${request.params.format}` } } } : { result: { type: 'ok', asked: request.method } }));
   const run = socketRunner(createHerdrSocket(herdr.socketPath), async () => ({ ok: false, error: 'the program was started', missing: false }));
 
   const replies = [
@@ -133,7 +97,7 @@ test('socketRunner_Should_AskSocketForViewersCommands_AnsweringAsProgramPrints',
 });
 
 test('socketRunner_Should_LeaveOtherCommandsToProgram_AndTellRefusal', async (t) => {
-  const herdr = await fakeHerdr(t, () => ({ error: { code: 'pane_not_found', message: 'no pane w9:p9' } }));
+  const herdr = await listeningHerdr(t, () => ({ error: { code: 'pane_not_found', message: 'no pane w9:p9' } }));
   /** @type {string[][]} */
   const started = [];
   const run = socketRunner(createHerdrSocket(herdr.socketPath), async (args) => {
@@ -151,7 +115,7 @@ test('socketRunner_Should_LeaveOtherCommandsToProgram_AndTellRefusal', async (t)
 // The page's terminal waits for nothing: its reads and keys go before the requests queued for the sidebar, and so does what a
 // prompt asks first, whether its session is still in the pane
 test('request_Should_AskForScreenAndKeysFirst_BeforeQueuedBackgroundRequests', async (t) => {
-  const herdr = await fakeHerdr(t, () => ({ result: { type: 'ok' } }));
+  const herdr = await listeningHerdr(t, () => ({ result: { type: 'ok' } }));
   const socket = createHerdrSocket(herdr.socketPath);
 
   await Promise.all([

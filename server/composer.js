@@ -1,14 +1,11 @@
 // @ts-check
 // Prompts from the web page into a live session — Claude Code's, Codex's or Antigravity CLI's (agy) — and the page's other
 // commands in its terminal. Here a session's terminal is given one command at a time, and the prompts the page sent are
-// remembered. Where the session runs is told by session-panes.js; how a command is carried out is each agent's own:
-// claude-terminal.js, codex-terminal.js, agy-terminal.js.
+// remembered. Where the session runs is told by session-panes.js; how a command is carried out is each agent's own
+// (agents.js): claude-terminal.js, codex-terminal.js, agy-terminal.js.
 import { paneTerminal } from './agent-terminal.js';
-import { agySessions } from './agy-terminal.js';
-import { claudeSession } from './claude-terminal.js';
-import { codexSessions } from './codex-terminal.js';
+import { toldOf } from './dialog-answer.js';
 import { toTerminalInput } from './herdr.js';
-import { createTurnsByPlace } from './turns.js';
 
 /**
  * @typedef {{ ok: true, json: unknown, text: string } | { ok: false, error: string, missing: boolean }} HerdrReply — text:
@@ -21,7 +18,6 @@ import { createTurnsByPlace } from './turns.js';
  * @typedef {import('../public/model/composer.js').ArchiveReply} ArchiveReply
  * @typedef {import('../public/model/composer.js').StopOutcome} StopReply
  * @typedef {import('../public/model/composer.js').BtwReply} BtwReply
- * @typedef {import('../public/model/dialog.js').Dialog} Dialog
  * @typedef {import('../public/model/dialog.js').DialogReply & { rewind?: import('./branch.js').Rewind }} AnswerOutcome The
  *   reply to the page. If the answer rewound the session, `rewind` is what the viewer has to note of it.
  * @typedef {import('./session-panes.js').NoPlace['kind']} NoPane — why a session has no pane to type into
@@ -33,8 +29,8 @@ import { createTurnsByPlace } from './turns.js';
 
 /**
  * An agent as the composer drives its sessions: the page's commands for one, over its pane's terminal. There is one adapter
- * for each agent, and all that is that agent's own is in it.
- * @typedef {(terminal: import('./agent-terminal.js').PaneTerminal, place: import('./session-panes.js').SessionPlace) => PaneSession} ComposedAgent
+ * for each agent, and all that is that agent's own is in it. A command that takes a while may find the place anew.
+ * @typedef {(terminal: import('./agent-terminal.js').PaneTerminal, place: import('./session-panes.js').SessionPlace, find: Find) => PaneSession} ComposedAgent
  */
 
 /**
@@ -53,7 +49,7 @@ import { createTurnsByPlace } from './turns.js';
  * @property {() => Promise<ClearInputOutcome>} clearInput
  * @property {(question: string) => Promise<BtwReply>} btw
  * @property {(question: string) => Promise<BtwReply>} [resumeBtw] - the answer read off the panel open for the question
- * @property {(answer: DialogAnswer) => Promise<AnswerOutcome>} answer
+ * @property {(answer: import('../public/model/dialog.js').DialogAnswer, menu: RewindMenu) => Promise<AnswerOutcome>} answer
  * @property {() => Promise<ArchiveReply>} [archiveSide]
  * @property {(sent: readonly string[]) => Promise<import('./stop.js').StopOutcome>} interrupt — sent: the prompts the page
  *   sent the session, the latest last
@@ -63,16 +59,15 @@ import { createTurnsByPlace } from './turns.js';
 /**
  * @typedef {object} Look — what a session's terminal shows
  * @property {string} status — busy, idle; or why no prompt goes there now: subagent, side
- * @property {Dialog | undefined} dialog — what the agent asks
+ * @property {import('./dialog-steps.js').TerminalDialog | undefined} dialog — what the agent asks
  * @property {readonly string[]} queued — what waits in its queue, when nothing but its screen tells it
  * @property {() => Promise<Look>} [openQuestion] - a question the agent keeps out of sight until it is opened with keys:
  *   opens it
  *
  * @typedef {{ sent: readonly string[], offered: string | undefined }} QueueAsked — sent: the prompts the page sent the
  *   session, the latest last; offered: the message the page offered to edit, where it is one
- * @typedef {{ steps: readonly import('../public/model/dialog.js').DialogStep[], shown: string, messages: () => Promise<readonly import('./rewind.js').MenuMessage[]> }} DialogAnswer
- *   — shown: what the page showed (dialogPrint): the keys go only while the terminal shows the same; messages: those the
- *   rewind menu lists (rewind.js) — read only when an answer puts one back
+ * @typedef {() => Promise<readonly import('./rewind.js').MenuMessage[]>} RewindMenu — the messages the rewind menu lists; read only
+ *   when an answer puts one back
  */
 
 /**
@@ -85,19 +80,14 @@ const keptPrompts = 5;
  * @typedef {object} ComposerDeps
  * @property {RunHerdr} herdr — runs the herdr CLI with arguments
  * @property {Find} find — where a session runs now
- * @property {import('./codex-terminal.js').SideToggle} [codexSideToggle] - this computer's own, unless told
- * @property {() => Promise<import('./agy-terminal.js').QueuedMode>} [agyQueuedMode]
- * @property {ReturnType<typeof createTurnsByPlace>} [turns] - shared with what ends the sessions, or starts them again (herdr-view.js)
+ * @property {Readonly<Record<import('../public/model/composer.js').Agent, { inPane: ComposedAgent }>>} agents
+ * @property {import('./turns.js').TurnsByPlace} turns — shared with what ends the sessions, or starts them again (herdr-view.js)
  */
 
+/** @typedef {ReturnType<typeof createComposer>} Composer */
+
 /** @param {ComposerDeps} deps */
-export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode, turns = createTurnsByPlace() }) {
-  /** @type {Readonly<Record<import('../public/model/composer.js').Agent, ComposedAgent>>} */
-  const agents = {
-    claude: claudeSession,
-    codex: codexSessions({ find, sideToggle: codexSideToggle }),
-    agy: agySessions({ queuedMode: agyQueuedMode }),
-  };
+export function createComposer({ herdr, find, agents, turns }) {
   /** Prompts the page typed into each session, newest last. */
   /** @type {Map<string, readonly string[]>} */
   const sentPrompts = new Map();
@@ -118,7 +108,7 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode, tu
       const now = await find(sessionId);
       return now.kind === 'pane' ? now.status : undefined;
     };
-    return { kind: 'live', session: agents[place.agent](paneTerminal(herdr, place.pane, statusNow), place) };
+    return { kind: 'live', session: agents[place.agent].inPane(paneTerminal(herdr, place.pane, statusNow), place, find) };
   }
 
   /**
@@ -185,7 +175,8 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode, tu
       const driving = sessionDriven();
       const { openQuestion } = seen;
       const look = openQuestion === undefined || driving || paneDriven() ? seen : await turns.take(sessionId, () => turns.take(session.pane, openQuestion));
-      return { state: 'live', status: look.status, pane: session.pane, dialog: driving ? undefined : look.dialog, queued: look.queued };
+      const dialog = driving || look.dialog === undefined ? undefined : toldOf(look.dialog);
+      return { state: 'live', status: look.status, pane: session.pane, dialog, queued: look.queued };
     },
     /**
      * A prompt into the session: the text into its input box, and in with the key that sends it; an agent at work queues it.
@@ -256,12 +247,11 @@ export function createComposer({ herdr, find, codexSideToggle, agyQueuedMode, tu
      * An answer to the choice the agent waits for — Claude Code's AskUserQuestion dialog, what Codex asks — typed as the
      * terminal would get it.
      * @param {string} sessionId
-     * @param {DialogAnswer['steps']} steps
-     * @param {string} shown
-     * @param {DialogAnswer['messages']} messages
+     * @param {import('../public/model/dialog.js').DialogAnswer} answer
+     * @param {RewindMenu} menu
      * @returns {Promise<AnswerOutcome>}
      */
-    answer: (sessionId, steps, shown, messages) => drive(sessionId, (session) => session.answer({ steps, shown, messages })),
+    answer: (sessionId, answer, menu) => drive(sessionId, (session) => session.answer(answer, menu)),
     /**
      * A side conversation archived in its terminal.
      * @param {string} sessionId — the side conversation's

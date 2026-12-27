@@ -1,8 +1,8 @@
 // @ts-check
-// The address a document drawn in the file panel comes by: server/app.js, /api/folder/.
+// The address a document drawn in the file panel comes by: server/api/files.js, /api/folder/.
 
 /**
- * The address a document drawn in the panel comes by (server/app.js, /api/folder/): its folder's absolute path in
+ * The address a document drawn in the panel comes by (server/api/files.js, /api/folder/): its folder's absolute path in
  * base64url, then its name — so its relative addresses resolve inside the folder.
  * @param {string} path — the document's absolute path
  * @param {'on' | 'off'} scripts — whether a page runs its scripts

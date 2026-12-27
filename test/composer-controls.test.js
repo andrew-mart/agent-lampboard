@@ -506,7 +506,7 @@ test('What cannot be done now cannot be pressed', (t) => {
     view.drawnAs({ ...held, ...change }, busy);
     seen.push(disabled());
   }
-  view.drawnAs({ text: '' }, { ...idle, dialog: { lines: ['Go on?'], options: [], tabs: false, previews: false } });
+  view.drawnAs({ text: '' }, { ...idle, dialog: { id: 'go on', lines: ['Go on?'], options: [], ways: [], sessionOnly: false } });
   seen.push(disabled());
 
   assert.deepEqual(seen, [

@@ -16,6 +16,8 @@
  * @typedef {{ read: (pane: string) => Promise<ScreenRead>, type: (pane: string, text: string) => Promise<Typed> }} PaneIo
  */
 
+/** @typedef {ReturnType<typeof createTerminals>} Terminals */
+
 /** How many of the terminals typed in last are known by the turn of their keys. */
 const knownTypists = 200;
 

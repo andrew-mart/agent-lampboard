@@ -20,10 +20,10 @@ const waiting = (page) => page.texts('.composer-waiting-text');
 
 /** The menu of Claude Code's own rewind, open in the terminal. */
 const rewindMenu = {
+  id: 'rewind',
   lines: ['Rewind', 'Why is it flaky?'],
-  options: [{ key: '1', label: 'Restore conversation', current: true }],
-  tabs: false,
-  previews: false,
+  options: [{ number: '1', label: 'Restore conversation', current: true }],
+  ways: [],
 };
 
 /** All that brings words back to a box: what the reader does, the request it makes, the answer, the words in it. */

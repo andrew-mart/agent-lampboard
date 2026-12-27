@@ -17,24 +17,16 @@ import { latestRecords, processKey } from './registry.js';
  */
 
 /**
- * @typedef {object} ClaudeTabsDeps
- * @property {() => Promise<readonly unknown[]>} readRecords — contents of ~/.claude/sessions/*.json
- * @property {string} command
- * @property {string | undefined} gptCommand — what starts Claude Code through GPT; none: the viewer does not
- * @property {(session: string) => Promise<LastAnswer | undefined>} answerOf — a session's last answer: its model, when
- * @property {(session: string) => Promise<boolean>} hasTranscript
- * @property {() => Promise<import('../public/model/history.js').History>} history
- * @property {import('./herdr-view.js').Restarting} restart
- * @property {(pane: string) => void} trustFolder — the question whether to trust the folder answered yes, if it is asked
- */
-
-/**
- * @param {ClaudeTabsDeps} deps
+ * @param {object} claude
+ * @param {string} claude.command
+ * @param {string | undefined} claude.gptCommand — what starts Claude Code through GPT; none: the viewer does not
+ * @param {() => Promise<readonly unknown[]>} claude.readRecords — contents of ~/.claude/sessions/*.json
+ * @param {import('./herdr-view.js').TabAgentDeps} deps
  * @returns {import('./herdr-view.js').TabAgent & { forkedFrom: (session: string) => Promise<string | undefined> }} —
  *   forkedFrom: the session this one goes on from as a fork of it, while it runs in a pane; until its first new message
  *   Claude Code keeps its conversation in that one's transcript alone
  */
-export function claudeInTabs({ readRecords, command, gptCommand, answerOf, hasTranscript, history, restart, trustFolder }) {
+export function claudeInTabs({ command, gptCommand, readRecords }, { state, sessions, restart, trustFolder }) {
   /** The processes of Claude Code's registry at the last look at herdr, by their keys (registry.js). @type {ReadonlySet<string>} */
   let processesSeen = new Set();
   /**
@@ -71,32 +63,32 @@ export function claudeInTabs({ readRecords, command, gptCommand, answerOf, hasTr
     if (records.some((record) => !processesSeen.has(processKey(record)))) fronts.doubt(panes);
     processesSeen = new Set(records.map(processKey));
     /** @type {Map<string, string>} */
-    const sessions = new Map();
+    const byPane = new Map();
     /** @type {Map<string, string>} */
     const forked = new Map();
     for (const pane of panes) {
       const front = await fronts.of(pane, (told) => recordIn(told) !== undefined);
       const record = recordIn(front);
       if (record === undefined || record.isParked) continue;
-      sessions.set(pane.paneId, record.sessionId);
+      byPane.set(pane.paneId, record.sessionId);
       const parent = forkedFrom(front?.info, record.pid);
       if (parent !== undefined) forked.set(record.sessionId, parent);
     }
     forks = forked;
-    return sessions;
+    return byPane;
   }
 
   /**
    * Which panes run Claude Code through GPT, and which do not: as the launch or the answer tells it. A pane where neither
    * does is left out, and so is each when the viewer has no such launcher.
-   * @param {ReadonlyMap<string, string>} sessions — by pane
+   * @param {ReadonlyMap<string, string>} byPane — the sessions
    */
-  async function throughGptIn(sessions) {
+  async function throughGptIn(byPane) {
     /** @type {Map<string, boolean>} */
     const throughGpt = new Map();
     if (gptCommand === undefined) return throughGpt;
-    await Promise.all([...sessions].map(async ([pane, session]) => {
-      const known = gptPanes.delete(pane) || throughGptNow(await answerOf(session), launches.get(session));
+    await Promise.all([...byPane].map(async ([pane, session]) => {
+      const known = gptPanes.delete(pane) || throughGptNow(await sessions.claudeModelOf(session), launches.get(session));
       if (known !== undefined) throughGpt.set(pane, known);
     }));
     return throughGpt;
@@ -108,7 +100,7 @@ export function claudeInTabs({ readRecords, command, gptCommand, answerOf, hasTr
    * @param {LastAnswer | undefined} answer
    */
   async function ranThroughGpt(session, answer) {
-    return throughGptNow(answer, launches.get(session)) ?? (await history())[session]?.claudeGpt === true;
+    return throughGptNow(answer, launches.get(session)) ?? (await state.history.all())[session]?.claudeGpt === true;
   }
 
   /**
@@ -118,7 +110,7 @@ export function claudeInTabs({ readRecords, command, gptCommand, answerOf, hasTr
    * @returns {Promise<import('./herdr-view.js').GoOn | undefined>}
    */
   async function goneOnFrom(goOn) {
-    if (await hasTranscript(goOn.session)) return goOn;
+    if ((await sessions.find(goOn.session)) !== undefined) return goOn;
     const parent = forks.get(goOn.session);
     return parent === undefined ? undefined : { session: parent, as: 'fork' };
   }
@@ -129,8 +121,8 @@ export function claudeInTabs({ readRecords, command, gptCommand, answerOf, hasTr
     forks: true,
     titlesTerminal: true,
     async look(panes, fronts) {
-      const sessions = await sessionsIn(panes.filter((pane) => pane.agent === 'claude'), fronts);
-      return { sessions, throughGpt: await throughGptIn(sessions) };
+      const byPane = await sessionsIn(panes.filter((pane) => pane.agent === 'claude'), fronts);
+      return { sessions: byPane, throughGpt: await throughGptIn(byPane) };
     },
     tellsWhatIsOpen: true,
     // its record names the process: /clear or /resume there, and that process's record has another session
@@ -141,7 +133,7 @@ export function claudeInTabs({ readRecords, command, gptCommand, answerOf, hasTr
     open: recordOf,
     async startOf({ goOn, launcher, variables }) {
       const from = goOn === undefined ? undefined : await goneOnFrom(goOn);
-      const answer = from === undefined ? undefined : await answerOf(from.session);
+      const answer = from === undefined ? undefined : await sessions.claudeModelOf(from.session);
       const throughGpt = launcher === 'as-it-ran' ? goOn !== undefined && (await ranThroughGpt(goOn.session, answer)) : launcher === 'claude-gpt';
       const program = throughGpt ? gptCommand : command;
       if (program === undefined) return undefined;

@@ -107,13 +107,12 @@ export function createTerminalCommands(session, { agent, held, set, say, giveBac
       return sent.kind === 'taken';
     },
     /**
-     * An answer to what the agent asks: keys for its terminal, while it shows the same question still.
-     * @param {readonly import('../model/dialog.js').DialogStep[]} steps
-     * @param {string} shown — the question, as dialogPrint tells it
+     * An answer to what the agent asks, for the viewer to give while its terminal shows the same question still.
+     * @param {import('../model/dialog.js').DialogAnswer} given
      * @returns {Promise<import('../model/dialog.js').DialogReply>}
      */
-    async answerDialog(steps, shown) {
-      const answer = tell('/api/dialog', { steps, shown }).then((json) => {
+    async answerDialog(given) {
+      const answer = tell('/api/dialog', given).then((json) => {
         const reply = parseDialogReply(json);
         // the confirmation of a rewind answered: the message it put back
         if (reply.ok && reply.prompt !== undefined) giveBack(reply.prompt);

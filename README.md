@@ -402,7 +402,7 @@ After updating Milkdown, run `node scripts/build-milkdown.mjs` to rebuild the ed
 - [Session stream](server/stream.js) sends new entries over `/api/stream` using server-sent events. A reconnecting page can request just the changes.
 - [Viewer server](server/app.js) listens on loopback, checks the host and requires an allowed origin and `X-Viewer` for prompt submissions. The [herdr adapter](server/herdr.js) sends input through the socket or invokes the CLI without a shell.
 - Lampboard sanitizes transcript Markdown and isolates HTML previews in sandboxed frames. [Uploads](server/transfer.js) go to temporary files before moving into place.
-- Requests about files on [another computer](#open-files-on-another-computer) are passed on to [the viewer there](server/other-viewer.js): only those listed in [asked-path.js](server/asked-path.js). Pages from another computer always run in a sandbox.
+- Requests about files on [another computer](#open-files-on-another-computer) are passed on to [the viewer there](server/other-viewer.js): only those that [name a path](server/api/files.js). Pages from another computer always run in a sandbox.
 
 </details>
 

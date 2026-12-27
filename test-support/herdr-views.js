@@ -208,8 +208,10 @@ export function nameIn(element, name) {
 
 /** A click on a row, as a finger or a mouse makes it; whether the page stayed where it was. */
 export const clickOn = (/** @type {HTMLElement} */ element, /** @type {string} */ selector) => {
+  const clicked = element.querySelector(selector);
+  assert.ok(clicked, `no ${selector}`);
   const click = new window.MouseEvent('click', { bubbles: true, cancelable: true });
-  element.querySelector(selector)?.dispatchEvent(click);
+  clicked.dispatchEvent(click);
   return click.defaultPrevented;
 };
 

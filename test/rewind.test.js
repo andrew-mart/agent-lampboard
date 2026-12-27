@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inputBox } from '../server/claude-screen.js';
-import { claudeBox } from '../server/dialog.js';
+import { claudeBox } from '../server/claude-dialog.js';
 import { confirmedMessage, driveRewind, optionKey, rewindTarget } from '../server/rewind.js';
 import { entriesOf } from '../test-support/transcripts.js';
 

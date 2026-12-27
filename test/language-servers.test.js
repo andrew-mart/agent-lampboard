@@ -84,7 +84,7 @@ async function serving(t, files, how = {}) {
     }
     return 'loading';
   };
-  return { root, write, lookUp, onceRead };
+  return { root, write, lookUp, onceRead, close: servers.close };
 }
 
 const shop = {
@@ -192,6 +192,27 @@ test('languageServers_Should_StopServersNotAsked_AndTheEarliestBeyondLimit', asy
   for (const folder of ['c', 'b']) await crowd.onceRead('uses', `${folder}/Order.cs`, 'Order');
 
   assert.deepEqual({ idle: [idle.started.length, idle.ended.length], many: many.started.map((folder) => folder.at(-1)).join('') }, { idle: [1, 1], many: 'abcb' });
+});
+
+// There would be nobody left to stop it
+test('A look-up still at the disk as the viewer closes starts no server', async (t) => {
+  const kind = standInKind();
+  let closeNow = () => {};
+  const { lookUp, close } = await serving(t, orders, { kinds: [kind], isWorkedIn: async () => (closeNow(), true) });
+  closeNow = close;
+
+  assert.deepEqual({ found: await lookUp('uses', 'Order.cs', 'Order'), started: kind.started }, { found: 'failed', started: [] });
+});
+
+// A folder may hold files of two languages, and be a project for one of them alone
+test('Each language has a project of its own in a folder', async (t) => {
+  const [none, typescript] = [{ ...standInKind(), projectOf: async () => undefined }, typescriptKind()];
+  assert.ok(typescript);
+  const { lookUp } = await serving(t, { ...orders, ...shop }, { kinds: [none, typescript] });
+
+  const found = [await lookUp('uses', 'Order.cs', 'Order'), await lookUp('definition', 'app.ts', 'Cart', 1), await lookUp('uses', 'Order.cs', 'Order')];
+
+  assert.deepEqual(found, ['no-project', { definitions: ['cart.ts:2'], implementations: [], uses: [] }, 'no-project']);
 });
 
 // A session has worked in a repository when it ran in it, or in a folder that holds it; one beside it has not

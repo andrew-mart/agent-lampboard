@@ -1,5 +1,6 @@
 // @ts-check
-// What Claude Code's screen shows of its prompt box: the text in it, or its hint about the messages waiting in its queue.
+// What Claude Code's screen shows of its prompt box — the text in it, or its hint about the messages waiting in its queue — and of a
+// list that is longer than the terminal has room for.
 import { withoutStyles } from './agent-terminal.js';
 
 /**
@@ -126,4 +127,23 @@ function lastRules(lines) {
   const rules = lines.flatMap((line, index) => (rule.test(line) ? [index] : []));
   const indent = lines[rules.at(-1) ?? -1]?.search(/\S/);
   return rules.filter((index) => lines[index]?.search(/\S/) === indent).slice(-2);
+}
+
+/** A line that stands in a list for the rows the terminal has no room for, over those in view or under them. */
+const outOfViewRows = /^\s*([↑↓]) (\d+) more\s*$/;
+
+/**
+ * The lines of a list without those that tell how many of its rows are out of view, and that number: "↑ 4 more", "↓ 7 more".
+ * @param {readonly string[]} lines
+ */
+export function rowsInView(lines) {
+  const told = lines.flatMap((line) => {
+    const [, side, count] = outOfViewRows.exec(line) ?? [];
+    return side === undefined ? [] : [{ side, count: Number(count) }];
+  });
+  return {
+    inView: lines.filter((line) => !outOfViewRows.test(line)),
+    above: told.find(({ side }) => side === '↑')?.count ?? 0,
+    below: told.find(({ side }) => side === '↓')?.count ?? 0,
+  };
 }
