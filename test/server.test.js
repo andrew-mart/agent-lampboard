@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { readdirSync, readlinkSync } from 'node:fs';
 import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
@@ -279,14 +280,16 @@ async function withServer(
     return resting === undefined ? webWorkspace : withPane({}, { status: 'done', session: resting });
   };
   let looks = 0;
+  /** The workspace that the sessions are in. */
+  let workspace = 'web';
   /** @type {import('../server/app.js').ServerParts['herdrView']} */
   const herdrView = {
-    workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, 'web'])), icons: {} }),
+    workspacesOf: async (listed) => ({ herdr: true, sessions: Object.fromEntries(listed.map(({ id }) => [id, workspace])), icons: {} }),
     layout: async () => {
       looks += 1;
       return { herdr: true, workspaces: [workspaceShown()] };
     },
-    history: async () => ({ [sessionId]: closedPlace }),
+    history: async () => ({ [sessionId]: { ...closedPlace, workspace } }),
     carryOut: async (name, parts) => {
       carriedOut.push([name, parts]);
       return readReply(name, { ok: true, target: '#/pane/w1:p2' });
@@ -385,7 +388,7 @@ async function withServer(
     server.close();
     state.close();
   });
-  return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, carriedOut, opened, shownInFileManager, deskLookups, looksAtHerdr: () => looks };
+  return { file, root, work, base: `http://127.0.0.1:${server.port}`, port: server.port, calls, typed, carriedOut, opened, shownInFileManager, deskLookups, looksAtHerdr: () => looks, moveSessionsTo: (/** @type {string} */ name) => (workspace = name) };
 }
 
 /**
@@ -958,7 +961,7 @@ test('feeds identify the session snapshot that pages can request after a change'
 // looks at itself and tells each page over its stream what changed: an answer seen on another device, and the page
 // hears the answers seen changed, to ask for them then
 test('feeds_Should_TellEveryPageWhatChanged_AnAnswerSeenElsewhere', async (t) => {
-  const { base, port } = await withServer(t);
+  const { base, port, moveSessionsTo } = await withServer(t);
   const controller = new AbortController();
   t.after(() => controller.abort());
   const response = await fetch(`${base}/api/feeds?page=p1`, { signal: controller.signal });
@@ -967,9 +970,12 @@ test('feeds_Should_TellEveryPageWhatChanged_AnAnswerSeenElsewhere', async (t) =>
   // the viewer has looked once since the page came: what each is, noted
   await new Promise((resolve) => setTimeout(resolve, 300));
 
-  await post(port, '/api/seen', pageHeaders(port), JSON.stringify({ pane: 'w1:p1', count: 3 }));
-
-  assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: ['seen'] } });
+  for (const topic of ['seen', 'kept']) {
+    await post(port, `/api/${topic}`, pageHeaders(port), JSON.stringify({ pane: 'w1:p1', count: 3 }));
+    assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: [topic] } });
+  }
+  moveSessionsTo('shed');
+  assert.deepEqual(await nextWithin(next, 2000), { event: 'changed', data: { topics: ['workspaces', 'history'] } });
 });
 
 test('What every page shows is looked at while a page is open, and left alone otherwise', async (t) => {
@@ -1112,18 +1118,15 @@ test('fileImage_Should_SendTiffScanAsPicture', async (t) => {
   assert.deepEqual(sent, scans.map(() => ({ status: 200, type: 'image/tiff', bytes: tiff })));
 });
 
-test('server_Should_RejectRequestForForeignHost', async (t) => {
+test('The viewer answers at this computer\'s names alone, and at no foreign host', async (t) => {
   const { port } = await withServer(t);
-
-  const status = await new Promise((resolve, reject) => {
-    const request = http.get({ host: '127.0.0.1', port, path: '/api/sessions', headers: { host: 'evil.example:80' } }, (response) => {
-      response.resume();
-      resolve(response.statusCode);
+  /** @param {string} host - the page is opened at @returns {Promise<number | undefined>} */
+  const statusAt = (host) =>
+    new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path: '/api/sessions', headers: { host } }, (reply) => resolve(reply.resume().statusCode)).on('error', reject);
     });
-    request.on('error', reject);
-  });
 
-  assert.equal(status, 403);
+  assert.deepEqual(await Promise.all([`127.0.0.1:${port}`, `localhost:${port}`, 'evil.example:80'].map(statusAt)), [200, 200, 403]);
 });
 
 // The thread runs in no pane, which is told only to who may ask
@@ -1831,7 +1834,8 @@ test('send_Should_SaveAttachedImageAndSendItsPathAfterText', async (t) => {
 
 test('A picture that came with a prompt is kept only if the terminal took the prompt', async (t) => {
   const { port, root } = await withServer(t, { refused: (prompt) => prompt.startsWith('Look') });
-  const picture = { mediaType: 'image/png', data: pngBytes.toString('base64') };
+  // larger than anything else a page tells
+  const picture = { mediaType: 'image/png', data: Buffer.concat([pngBytes, Buffer.alloc(300 * 1024)]).toString('base64') };
   /** @param {string} text */
   const kept = async (text) => {
     await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text, images: [picture] }));
@@ -2619,19 +2623,26 @@ test('changes_Should_GiveBranchChangesInSessionFolder_AndFileDiff_RefusingBaseTh
   const git = (/** @type {string[]} */ ...args) => promisify(execFile)('git', ['-c', 'user.name=Ann', '-c', 'user.email=ann@example.com', ...args], { cwd: repo });
   await git('init', '-q', '-b', 'main');
   await writeFile(join(repo, 'a.txt'), 'one\n');
+  await writeFile(join(repo, 'b.txt'), 'three\n');
   await git('add', '-A');
   await git('commit', '-q', '-m', 'start');
+  await git('branch', 'next');
   await git('checkout', '-q', '-b', 'feat');
   await writeFile(join(repo, 'a.txt'), 'one\ntwo\n');
+  await git('mv', 'b.txt', 'c.txt');
   await appendFile(file, `${JSON.stringify({ type: 'user', uuid: 'u2', timestamp: at, cwd: repo, message: { role: 'user', content: 'Next' } })}\n`);
 
   const changes = await (await fetch(`${base}/api/changes?session=${sessionId}`)).json();
   const diff = await (await fetch(`${base}/api/changes/file?session=${sessionId}&base=${changes.base.sha}&path=a.txt&status=modified`)).json();
   const refused = await fetch(`${base}/api/changes/file?session=${sessionId}&base=--output=x&path=a.txt&status=modified`);
+  const toNext = await (await fetch(`${base}/api/changes?session=${sessionId}&base=next`)).json();
+  const renamed = await (await fetch(`${base}/api/changes/file?session=${sessionId}&base=${changes.base.sha}&path=c.txt&old=b.txt&status=renamed`)).json();
 
+  // compared with the branch that the page picks, and a file with what it was before it was renamed
+  assert.deepEqual([toNext.base.name, renamed.rows], ['next', []]);
   assert.deepEqual(
     { branch: changes.branch, base: changes.base.name, files: changes.files.map((/** @type {{ path: string }} */ one) => one.path), diff: diff.rows.map((/** @type {{ kind: string, text: string }} */ row) => `${row.kind} ${row.text}`), refused: refused.status },
-    { branch: 'feat', base: 'main', files: ['a.txt'], diff: ['ctx one', 'add two'], refused: 400 },
+    { branch: 'feat', base: 'main', files: ['a.txt', 'c.txt'], diff: ['ctx one', 'add two'], refused: 400 },
   );
 });
 
@@ -2966,6 +2977,31 @@ test('folderFile_Should_SendDocumentOfFolderNamedFromHome', async (t) => {
 
 // The file panel's views come with what they load as they go — the bundle, pdf.js's character maps and decoders, the
 // decoders as WebAssembly; nothing above their folders is given
+// Its modules name what they load as they go from where they are: ../vendor/…
+test('All that the page names is there: what its document links, what its modules load, what its styles do', async (t) => {
+  const { base } = await withServer(t);
+  const view = fileURLToPath(new URL('../public/view', import.meta.url));
+  /** @param {string} source @param {RegExp} name */
+  const namesIn = (source, name) => [...source.matchAll(name)].flatMap(([, address]) => address ?? []);
+  const modules = await Promise.all((await readdir(view)).map((file) => readFile(join(view, file), 'utf8')));
+  const linked = namesIn(await (await fetch(base)).text(), /"(\/b\/[^"]+)"/g);
+  const loaded = modules.flatMap((source) => namesIn(source, /'\.\.(\/vendor\/[^']*\w)'/g));
+
+  const missing = [];
+  // the styles' own are added as they are read
+  const named = new Set([...linked, ...loaded]);
+  for (const address of named) {
+    const reply = await fetch(base + address);
+    if (reply.status !== 200) missing.push(address);
+    if (!address.endsWith('.css')) continue;
+    for (const path of namesIn(await reply.text(), /url\(["']?(?!data:)([^"')]+)["']?\)/g)) named.add(new URL(path, base + address).pathname);
+  }
+
+  assert.deepEqual(missing, []);
+  const fonts = [...named].filter((address) => address.endsWith('.woff2'));
+  assert.ok(loaded.length > 3 && fonts.length > 10, `${loaded.length} loaded by the modules, ${fonts.length} fonts`);
+});
+
 test('vendor_Should_ServeFileViewsAssets_And_NothingAboveThem', async (t) => {
   const { base } = await withServer(t);
 
@@ -2978,6 +3014,24 @@ test('vendor_Should_ServeFileViewsAssets_And_NothingAboveThem', async (t) => {
     { bundle: [bundle.status, bundle.headers.get('content-type')], map: map.status, decoder: [decoder.status, decoder.headers.get('content-type')], above: above.status },
     { bundle: [200, 'text/javascript; charset=utf-8'], map: 200, decoder: [200, 'application/wasm'], above: 404 },
   );
+});
+
+// Its files are read as it is sent: one that is gone by then leaves nothing to tell the browser with but the connection
+test('The zip of a folder that cannot be read to its end breaks off, and is not passed off whole', async (t) => {
+  const { base, root } = await withServer(t);
+  const folder = join(root, 'photos');
+  await mkdir(folder);
+  // more than waits between the two on its way, and nothing in it to make smaller
+  await writeFile(join(folder, 'a.jpg'), randomBytes(16 * 1024 * 1024));
+  await writeFile(join(folder, 'b.jpg'), 'beans');
+  /** @type {http.IncomingMessage} */
+  const reply = await new Promise((done) => http.get(`${base}/api/folder/download?path=${encodeURIComponent(folder)}`, done));
+
+  await rm(join(folder, 'b.jpg'));
+  reply.on('error', () => undefined).resume();
+  await new Promise((done) => reply.once('close', done));
+
+  assert.deepEqual({ status: reply.statusCode, isWhole: reply.complete }, { status: 200, isWhole: false });
 });
 
 // A tab is closed, a connection breaks. The system tells which files a process has open on Linux alone
@@ -3155,8 +3209,13 @@ test('vscode_Should_TurnAwayAnotherSite_And_AnswerNotFoundWithoutVsCode', async 
   const socket = await upgradeAt(port, 'https://evil.example');
   const noOrigin = await upgradeAt(port, undefined);
   const none = await fetch(`${plain.base}/vscode/`);
+  // its address typed, or a bookmark of it
+  const typed = await fetch(`${base}/vscode/`, { headers: { 'Sec-Fetch-Site': 'none' } });
 
-  assert.deepEqual({ embedded: embedded.status, form: form.status, socket: socket.echoed, noOrigin: noOrigin.echoed, none: none.status }, { embedded: 403, form: 403, socket: false, noOrigin: false, none: 404 });
+  assert.deepEqual(
+    { embedded: embedded.status, form: form.status, socket: socket.echoed, noOrigin: noOrigin.echoed, none: none.status, typed: typed.status },
+    { embedded: 403, form: 403, socket: false, noOrigin: false, none: 404, typed: 200 },
+  );
 });
 
 // A browser on the viewer's computer has the computer's own VS Code opened: at a session's folder, or at a file's
@@ -3168,6 +3227,8 @@ test('vscode_Should_OpenComputersOwnVsCode_AtFolderOrAtFilesProject', async (t) 
   t.after(() => delete process.env.FAKE_VSCODE_OPENED);
   const { port } = await withVsCode(t);
   const plain = await withServer(t);
+  const offered = await Promise.all([port, plain.port].map(async (at) => (await (await fetch(`http://127.0.0.1:${at}/api/machine`)).json()).vscode));
+  assert.deepEqual(offered, [true, false]);
   const shop = join(tempDir('csv-vscode-shop-'), 'shop');
   await mkdir(join(shop, '.git'), { recursive: true });
   await mkdir(join(shop, 'src'), { recursive: true });
@@ -3364,11 +3425,12 @@ test('createFile_Should_WriteNoteToNewFileFromViewerPage_AndReplaceOnlyWhenTold'
   const elsewhere = await post(port, '/api/file/create', { ...pageHeaders(port), origin: 'https://evil.example' }, JSON.stringify({ path, content: 'pwned', replace: false }));
   const made = await post(port, '/api/file/create', pageHeaders(port), JSON.stringify({ path, content: '# Plan\n', replace: false }));
   const there = await post(port, '/api/file/create', pageHeaders(port), JSON.stringify({ path, content: '# Plan, again\n', replace: false }));
-  const replaced = await post(port, '/api/file/create', pageHeaders(port), JSON.stringify({ path, content: '# Plan, again\n', replace: true }));
+  const long = '# Plan, again\n'.repeat(20_000);
+  const replaced = await post(port, '/api/file/create', pageHeaders(port), JSON.stringify({ path, content: long, replace: true }));
 
   assert.deepEqual(
-    { elsewhere: elsewhere.status, made: [made.status, JSON.parse(made.body)], there: [there.status, JSON.parse(there.body)], replaced: replaced.status, file: await readFile(path, 'utf8') },
-    { elsewhere: 403, made: [200, { ok: true, path }], there: [409, { ok: false, error: 'exists' }], replaced: 200, file: '# Plan, again\n' },
+    { elsewhere: elsewhere.status, made: [made.status, JSON.parse(made.body)], there: [there.status, JSON.parse(there.body)], replaced: replaced.status, file: (await readFile(path, 'utf8')) === long },
+    { elsewhere: 403, made: [200, { ok: true, path }], there: [409, { ok: false, error: 'exists' }], replaced: 200, file: true },
   );
 });
 
@@ -3428,7 +3490,7 @@ test('project_Should_ListFolder_And_SearchText', async (t) => {
   const { base, root } = await withServer(t);
   const project = join(root, 'shop');
   await mkdir(join(project, 'src'), { recursive: true });
-  await writeFile(join(project, 'src', 'limits.ts'), 'export const perSecond = 10;\n');
+  await writeFile(join(project, 'src', 'limits.ts'), 'export const perSecond = 10;\nexport const perSecondAtNight = 2;\n');
   await writeFile(join(project, 'README.md'), '# Shop\n');
   await writeFile(join(project, 'NOTES.md'), '- prices\n');
   await utimes(join(project, 'NOTES.md'), new Date('2026-01-01'), new Date('2026-01-01'));

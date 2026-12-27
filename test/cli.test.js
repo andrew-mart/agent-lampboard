@@ -1,16 +1,19 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { cp, mkdir, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseCommand } from '../cli/args.js';
 import { main, viewerPidFromHealth } from '../cli/main.js';
 import { chooseStateDir } from '../cli/serve.js';
 import { isTemporaryInstall } from '../cli/shortcut.js';
 import { agyHome } from '../test-support/agy-home.js';
+import { freePort } from '../test-support/free-port.js';
 import { listeningHerdr } from '../test-support/listening-herdr.js';
+import { programOf } from '../test-support/program.js';
 import { tempDir } from '../test-support/temp-dir.js';
 
 test('isTemporaryInstall_Should_RecognizeNpxCacheOnEverySystem', () => {
@@ -248,11 +251,7 @@ test('A mistake in the settings of the other computers starts no viewer, and sto
  * @returns {Promise<string>} — its address
  */
 async function startedFor(t, home, options, more) {
-  const free = http.createServer();
-  await new Promise((done) => free.listen(0, '127.0.0.1', () => done(undefined)));
-  const address = free.address();
-  const port = String(typeof address === 'object' && address !== null ? address.port : 0);
-  await new Promise((done) => free.close(done));
+  const port = String(await freePort());
   const env = { ...process.env, PATH: join(home, 'no-programs'), HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex'), ...more };
   const viewer = spawn(process.execPath, [fileURLToPath(new URL('../bin/agent-lampboard.js', import.meta.url)), '--no-open', '--port', port, ...options], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => viewer.kill());
@@ -260,22 +259,34 @@ async function startedFor(t, home, options, more) {
   return `http://127.0.0.1:${port}`;
 }
 
+/**
+ * Files put into a home, by their paths there.
+ * @param {string} home
+ * @returns {(path: string, content: string | object) => Promise<void>}
+ */
+const putInto = (home) => async (path, content) => {
+  await mkdir(dirname(join(home, path)), { recursive: true });
+  await writeFile(join(home, path), typeof content === 'string' ? content : JSON.stringify(content));
+};
+
 test('The viewer started by its command finds what each agent keeps, where that agent keeps it', async (t) => {
   const home = tempDir('cli-home-');
+  const put = putInto(home);
   const [claude, codex, agy] = ['3f2c9a50-1111-4222-8333-944455556666', '01a13634-a2b7-7c90-ae35-9f11f984db97', 'c2da1db1-1271-4baa-aac2-0f4026b2453a'];
-  /** @param {string} path @param {string | object} content */
-  const put = async (path, content) => {
-    await mkdir(dirname(join(home, path)), { recursive: true });
-    await writeFile(join(home, path), typeof content === 'string' ? content : JSON.stringify(content));
-  };
   const at = '2026-11-09T09:00:00.000Z';
-  await put(`claude/projects/shop/${claude}.jsonl`, { type: 'user', uuid: 'u1', timestamp: at, promptSource: 'typed', message: { role: 'user', content: 'Water the beans' } });
-  await put('claude/skills/weed/SKILL.md', '---\nname: weed\n---\n');
-  await put(`codex/sessions/2026/11/09/rollout-2026-11-09T09-00-00-${codex}.jsonl`, { timestamp: at, ordinal: 0, type: 'session_meta', payload: { id: codex, cwd: home, source: 'cli' } });
+  const garden = join(home, 'garden');
+  // the user's own skills, and those of the project the sessions are in
+  for (const skill of ['claude/skills/weed', 'garden/.claude/skills/rake', '.agents/skills/spade', 'garden/.agents/skills/hoe', '.gemini/config/skills/graft']) {
+    await put(`${skill}/SKILL.md`, `---\nname: ${basename(skill)}\n---\n`);
+  }
+  await put(`claude/projects/shop/${claude}.jsonl`, { type: 'user', uuid: 'u1', timestamp: at, cwd: garden, promptSource: 'typed', message: { role: 'user', content: 'Water the beans' } });
+  // Claude Code open before the viewer was started, with nothing said in it yet: this test's process stands for its own
+  const silent = '7d4e1b20-2222-4333-8444-955566667777';
+  await put(`claude/sessions/${process.pid}.json`, { pid: process.pid, sessionId: silent, cwd: garden, kind: 'interactive', status: 'idle', startedAt: Date.now() - 1000, updatedAt: 1 });
+  await put(`codex/sessions/2026/11/09/rollout-2026-11-09T09-00-00-${codex}.jsonl`, { timestamp: at, ordinal: 0, type: 'session_meta', payload: { id: codex, cwd: garden, source: 'cli' } });
   await put('codex/prompts/prune.md', 'Prune them');
   await put('codex/models_cache.json', { models: [{ slug: 'gpt-6-luna', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }], default_reasoning_level: 'low' }] });
-  await cp(await agyHome({ conversations: [{ id: agy, request: 'Pick the apples', summary: { title: 'Apples', folder: 'file:///home/ann/garden' } }], typedIn: [agy] }), join(home, '.gemini', 'antigravity-cli'), { recursive: true });
-  await put('.gemini/config/skills/graft/SKILL.md', '---\nname: graft\n---\n');
+  await cp(await agyHome({ conversations: [{ id: agy, request: 'Pick the apples', summary: { title: 'Apples', folder: pathToFileURL(garden).href } }], typedIn: [agy] }), join(home, '.gemini', 'antigravity-cli'), { recursive: true });
   await put('claude/.claude.json', { cachedUsageUtilization: { fetchedAtMs: 1, utilization: { five_hour: { utilization: 41 } } } });
   await put('.agent-lampboard/agy-statusline.json', { model: { id: 'gemini-4' }, quota: { 'gemini-5h': { remaining_fraction: 0.65, reset_time: '2099-01-01T00:00:00.000Z' } } });
   await put('.agent-lampboard/agy-models.txt', 'gemini-4\tGemini 4\n');
@@ -286,9 +297,14 @@ test('The viewer started by its command finds what each agent keeps, where that 
   const ask = async (address) => (await fetch(origin + address)).json();
 
   const sessions = await ask('/api/sessions');
-  assert.deepEqual(Object.fromEntries(sessions.map((/** @type {{ agent: string, id: string }} */ { agent, id }) => [agent, id])), { claude, codex, agy });
-  const offered = await Promise.all([claude, codex, agy].map(async (session) => (await ask(`/api/commands?session=${session}`)).map((/** @type {{ name: string }} */ { name }) => name)));
-  assert.deepEqual(offered.map((names) => ['/weed', '/prompts:prune', '/graft'].filter((name) => names.includes(name))), [['/weed'], ['/prompts:prune'], ['/graft']]);
+  assert.deepEqual(sessions.map((/** @type {{ agent: string, id: string }} */ { agent, id }) => `${agent} ${id}`).toSorted(), [`agy ${agy}`, `claude ${claude}`, `claude ${silent}`, `codex ${codex}`]);
+  const kept = ['/weed', '/rake', '/prompts:prune', '$spade', '$hoe', '/graft', '/hoe'];
+  /** @param {string} session */
+  const offeredIn = async (session) => {
+    const names = (await ask(`/api/commands?session=${session}`)).map((/** @type {{ name: string }} */ { name }) => name);
+    return kept.filter((name) => names.includes(name));
+  };
+  assert.deepEqual([await offeredIn(claude), await offeredIn(codex), await offeredIn(agy)], [['/weed', '/rake'], ['/prompts:prune', '$spade', '$hoe'], ['/graft', '/hoe']]);
   const used = await Promise.all(['/api/usage', '/api/usage/codex', '/api/usage/agy'].map(async (address) => (await ask(address)).fiveHour?.percent));
   assert.deepEqual(used, [41, 28, 35]);
   assert.deepEqual([(await ask('/api/codex/models')).models.length, (await ask('/api/agy/models')).models.length], [1, 1]);
@@ -318,12 +334,41 @@ test('A new tab starts each agent by the command that the command line gives for
   assert.deepEqual(typed, ['my-claude', 'my-claude-gpt', 'my-codex', 'my-agy'].map((text) => ({ pane_id: 'w1:p2', text })));
 });
 
+// Reading a C# project runs what its build files say
+test('A name in C# is looked up by the language server that the command line gives, in a project that a session has worked in', async (t) => {
+  const home = tempDir('cli-home-');
+  const put = putInto(home);
+  const garden = join(home, 'garden');
+  await put('claude/projects/garden/3f2c9a50-1111-4222-8333-944455556666.jsonl', { type: 'user', uuid: 'u1', cwd: garden, promptSource: 'typed', message: { role: 'user', content: 'Water the beans' } });
+  await put('garden/Garden.slnx', '<Solution><Project Path="Garden.csproj" /></Solution>');
+  await put('garden/Garden.csproj', '<Project />');
+  await put('garden/Plants.cs', 'class Beans {}\nclass Peas : Beans {}\n');
+  const server = await programOf(fileURLToPath(new URL('../test-support/stand-in-language-server.mjs', import.meta.url)));
+  const origin = await startedFor(t, home, ['--no-herdr', '--csharp-server', server]);
+
+  const headers = { Origin: origin, 'Content-Type': 'application/json', 'X-Viewer': '1' };
+  const question = JSON.stringify({ path: join(garden, 'Plants.cs'), name: 'Beans', line: 2, column: 14, intent: 'definition' });
+  const lookUp = async () => (await fetch(`${origin}/api/names`, { method: 'POST', headers, body: question })).json();
+  // it reads the project first
+  let found = await lookUp();
+  for (let looks = 0; found.error === 'loading' && looks < 200; looks++) {
+    await delay(50);
+    found = await lookUp();
+  }
+
+  assert.deepEqual({ error: found.error, lines: found.definitions?.map((/** @type {{ line: number }} */ { line }) => line) }, { error: undefined, lines: [1] });
+});
+
 test('The viewer started by its command has what the command line tells of it', async (t) => {
   const home = tempDir('cli-home-');
-  const others = join(home, 'others.json');
-  await writeFile(others, JSON.stringify([{ name: 'Laptop', folders: ['/home/ben'], viewer: 'http://127.0.0.1:1' }]));
+  const put = putInto(home);
+  await put('others.json', [{ name: 'Laptop', folders: ['/home/ben'], viewer: 'http://127.0.0.1:1' }]);
+  // an editor that writes down what it was to open
+  await put('editor.mjs', "import { writeFileSync } from 'node:fs';\nwriteFileSync(new URL('opened.txt', import.meta.url), process.argv.slice(2).join(' '));\n");
+  await put('beans.txt', 'Water them');
+  const editorCommand = `"${process.execPath}" "${join(home, 'editor.mjs')}" {path} {line}`;
 
-  const origin = await startedFor(t, home, ['--no-herdr', '--palette', 'moss', '--browse', home, '--computers', others, '--editor-command', 'no-such-editor {path}', '--public-url', 'https://garden.example.com']);
+  const origin = await startedFor(t, home, ['--no-herdr', '--palette', 'moss', '--browse', home, '--computers', join(home, 'others.json'), '--editor-command', editorCommand, '--public-url', 'https://garden.example.com']);
 
   const { browse, computers, editor } = await (await fetch(`${origin}/api/machine`)).json();
   assert.deepEqual({ browse, names: computers.map((/** @type {{ name: string }} */ { name }) => name), editor }, { browse: [home], names: ['Laptop'], editor: true });
@@ -331,4 +376,10 @@ test('The viewer started by its command has what the command line tells of it', 
   /** @type {http.IncomingMessage} */
   const outside = await new Promise((done) => http.get(origin, { headers: { Host: 'garden.example.com' } }, done));
   assert.equal(outside.resume().statusCode, 200);
+  const headers = { Origin: origin, 'Content-Type': 'application/json', 'X-Viewer': '1' };
+  const file = join(home, 'beans.txt');
+  await fetch(`${origin}/api/open-in-editor`, { method: 'POST', headers, body: JSON.stringify({ path: file, line: 12 }) });
+  const opened = () => readFile(join(home, 'opened.txt'), 'utf8').catch(() => '');
+  for (let looks = 0; looks < 200 && (await opened()) === ''; looks++) await delay(50);
+  assert.equal(await opened(), `${file} 12`);
 });

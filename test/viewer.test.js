@@ -1,12 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFile, cp, mkdir, readFile } from 'node:fs/promises';
+import { once } from 'node:events';
 import http from 'node:http';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { WebSocket, WebSocketServer } from 'ws';
 import { agyStartedId } from '../server/agy-live.js';
 import { agyHome, agyTranscript } from '../test-support/agy-home.js';
+import { freePort } from '../test-support/free-port.js';
+import { programOf } from '../test-support/program.js';
 import { idleComputer, put, startViewerIn } from '../test-support/real-viewer.js';
 import { simulatedAgy, simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
 import { simulatedHerdr } from '../test-support/simulated-herdr.js';
@@ -178,13 +183,17 @@ test("A conversation taken back in agy's terminal is shown as far as its log tel
   assert.deepEqual((await ask(`/api/snapshot?session=${id}`)).entries?.map(uuidOf), ['agy-0']);
 });
 
+// What was left of the account while a thread was open may be long out of date once it is closed
 test("The usage of an account is told as the agent's status line had it, or its open thread", async (t) => {
   const home = await newHome();
   await putLines(home, 'kept/rate-limits.json', { five_hour: { used_percentage: 17 } });
   await keptByCodex(home, peas, { timestamp: '2026-11-09T09:00:00.000Z', type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: { used_percent: 39, window_minutes: 300 } } } });
-  const { ask } = pageOf(await startViewerIn(t, home, { herdr: { run: simulatedHerdr().run, isQuick: true }, computer }));
+  const herdr = { run: simulatedHerdr().run, isQuick: true };
+  const { ask } = pageOf(await startViewerIn(t, home, { herdr, computer }));
+  const { ask: askLater } = pageOf(await startViewerIn(t, home, { herdr, computer: { ...computer, isLockHeld: async () => false } }));
 
   assert.deepEqual([(await ask('/api/usage')).fiveHour?.percent, (await ask('/api/usage/codex')).fiveHour?.percent], [17, 39]);
+  assert.deepEqual(await askLater('/api/usage/codex'), {});
 });
 
 test('The model of a session is told as its status line had it, ahead of what the agent keeps', async (t) => {
@@ -300,6 +309,49 @@ test('A page is told what else the viewer was given', async (t) => {
   assert.deepEqual({ editor, vscode, sleep, browse }, { editor: true, vscode: false, sleep: 'Desk', browse: [join(homedir(), 'garden')] });
   assert.deepEqual(computers.map((/** @type {{ name: string }} */ { name }) => name), ['Laptop']);
   assert.deepEqual(await Promise.all(['garden.example.com', 'shed.example.com'].map(statusAt)), [200, 403]);
+});
+
+// Codex's server for it listens in Codex's folder. On Windows it is reached through a program of Codex's own; on a Mac the path of a
+// test's folder is too long for a socket
+test('A voice call reaches the Codex whose folder the viewer was given', { skip: process.platform !== 'linux' }, async (t) => {
+  const home = await newHome();
+  const herdr = simulatedHerdr();
+  herdr.open('w1', peas);
+  await keptByCodex(home, peas);
+  const daemon = http.createServer();
+  const calls = new WebSocketServer({ server: daemon });
+  const asked = new Promise((done) => calls.on('connection', (peer) => peer.once('message', (raw) => done(JSON.parse(String(raw)).method))));
+  await mkdir(join(home, 'codex', 'app-server-control'));
+  await new Promise((done) => daemon.listen(join(home, 'codex', 'app-server-control', 'app-server-control.sock'), () => done(undefined)));
+  t.after(() => {
+    for (const peer of calls.clients) peer.terminate();
+    daemon.close();
+  });
+  const origin = await startViewerIn(t, home, { herdr: { run: herdr.run, isQuick: true }, computer });
+
+  const page = new WebSocket(`${origin.replace('http:', 'ws:')}/api/voice?session=${peas.id}`, { origin });
+  page.on('open', () => page.send(JSON.stringify({ sdp: 'v=0\r\nm=audio 9 test' })));
+  const first = await Promise.race([asked, once(page, 'close').then(([, why]) => `closed: ${why}`)]);
+  page.terminate();
+
+  assert.equal(first, 'initialize');
+});
+
+// One that an earlier run of the viewer left is taken down before another is started: it is told by the file its token is in. On
+// Windows VS Code's command line is no script
+test('Two viewers of one user have each a VS Code of its own', { skip: process.platform === 'win32' }, async (t) => {
+  const home = await newHome();
+  const vscodeCli = await programOf(fileURLToPath(new URL('../test-support/fake-serve-web.mjs', import.meta.url)));
+  const start = async () => startViewerIn(t, home, { herdr: { run: simulatedHerdr().run, isQuick: true }, vscodeCli, port: await freePort() });
+  const [first, second] = [await start(), await start()];
+  const [, socket] = await once(http.get(`${first}/vscode/socket`, { headers: { Origin: first, Connection: 'Upgrade', Upgrade: 'websocket' } }), 'upgrade');
+
+  const { status } = await fetch(`${second}/vscode/files`);
+  socket.write('ping');
+  const heard = await Promise.race([once(socket, 'data').then(([bytes]) => String(bytes)), once(socket, 'close').then(() => 'nothing')]);
+  socket.destroy();
+
+  assert.deepEqual({ status, heard }, { status: 200, heard: 'ping' });
 });
 
 test('Sessions of one workspace in herdr are at one desk, wherever each has started', async (t) => {
