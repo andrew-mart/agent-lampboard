@@ -107,7 +107,7 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
     latest = {
       at: performance.now(),
       shown,
-      // a prompt to one agent waits for no other
+      // asked one by one: a prompt to Claude Code does not wait for Codex's threads to be read
       panesOf(agent) {
         const told = asked.get(agent) ?? ask(agent);
         asked.set(agent, told);
