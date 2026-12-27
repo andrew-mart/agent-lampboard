@@ -822,3 +822,58 @@ test('A file pinned opens in the side panel, a folder pinned with what is in it'
 
   assert.deepEqual([file, page.texts('.project-entry')], [['Faster checkout.'], ['clock.ts']]);
 });
+
+/** Why a desk cannot be read, in the words of the viewer. @param {string} file */
+const whyNot = (file) => `Cannot read the desk in ${file}: it is not valid JSON; fix or remove the file`;
+
+test('A desk that cannot be read says which it is and why where its notes would stand, and that its file was left as it was', async (t) => {
+  const page = await openPage(t, { ...knows, desks: [{ ...release, isBroken: true }, ideas] }, { at: `#/${checkout.id}` });
+
+  assert.deepEqual(page.texts('.desk-trouble > *'), [
+    'The desk Release cannot be read',
+    whyNot('/home/ann/shop/.desks/Release.json'),
+    'Nothing in its file was changed. Notes written and files pinned meanwhile wait here, and go there once it can be read.',
+  ]);
+  assert.deepEqual([desk(page).name, page.texts('.notes .outline-empty')], ['Release', []]);
+});
+
+test('A note written at a desk that cannot be read waits there, and is on it beside its own once the file is mended', async (t) => {
+  const page = await openPage(t, { ...knows, desks: [{ ...release, isBroken: true }] }, { at: `#/${checkout.id}` });
+  await page.press('Write a note');
+  await page.type('Count the icons');
+  await page.passes(5000);
+  const waiting = { ...desk(page), isTold: page.texts('.desk-trouble').length };
+
+  await page.viewer.mendsDesk('Release');
+  await page.passes(60_000);
+
+  assert.deepEqual(waiting, { name: 'Release', notes: ['Count the icons'], pins: [], isTold: 1 });
+  assert.deepEqual(desk(page), { name: 'Release', notes: ['Count the icons', 'Ask Ben about the clock', 'Freeze on Friday'], pins: ['CHANGELOG.md'] });
+  assert.deepEqual(page.texts('.desk-trouble'), []);
+});
+
+test('A desk that can be read again shows what is on it, nothing written there meanwhile', async (t) => {
+  const page = await openPage(t, { ...knows, desks: [{ ...release, isBroken: true }] }, { at: `#/${checkout.id}` });
+
+  await page.viewer.mendsDesk('Release');
+  await page.passes(60_000);
+
+  assert.deepEqual([desk(page), page.texts('.desk-trouble')], [{ name: 'Release', notes: ['Ask Ben about the clock', 'Freeze on Friday'], pins: ['CHANGELOG.md'] }, []]);
+});
+
+test('A desk that cannot be read is marked among those around, and says why once pressed: neither the session nor a note goes there', async (t) => {
+  const page = await openPage(t, { ...knows, desks: [release, { ...ideas, isBroken: true }] }, { at: `#/${checkout.id}` });
+  const why = whyNot('/home/ann/.desks/Ideas.json');
+
+  await page.press('Release');
+  const marked = page.texts('.desk-row:has(.icon) .desk-row-name');
+  await page.press('Ideas', { in: '.desk-list' });
+  const said = page.texts('.desk-told');
+  await page.press('Ask Ben about the clock');
+  await page.press('Move the note to another desk');
+  const markedForNote = page.texts('.note-desk-row:has(.icon) .note-desk-name');
+  await page.press('Ideas', { in: '.note-desks' });
+
+  assert.deepEqual([marked, said, markedForNote, page.texts('.note-desk-told')], [['Ideas'], [why], ['Ideas'], [why]]);
+  assert.deepEqual([...page.viewer.asked('POST /api/desk'), ...page.viewer.asked('POST /api/notes/move')], []);
+});

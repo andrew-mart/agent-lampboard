@@ -72,6 +72,8 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
       areNotesRead = true;
       openAsked();
       notesView.show(list);
+      // the notes of a desk that could not be read have come, if they are not those written here: it is told anew
+      if (desk.now().current?.trouble !== undefined) desk.reload();
     }, onWrite);
     if (!told.has(sessionId)) {
       told.add(sessionId);
@@ -135,7 +137,10 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
       },
       foldersOnDisk: pathsOnDisk,
     }, overlays);
-    desk.onChange(deskView.show);
+    desk.onChange((now) => {
+      deskView.show(now);
+      notesView.show(notes.now());
+    });
     const notesView = createNotesView({
       desk: deskView,
       add: () => openNote(notes.add('', 'panel', '')).focus(),

@@ -22,11 +22,11 @@ import { allowDragging } from './drag-order.js';
  */
 
 /**
- * @param {{ add: () => void, edit: (id: string, written: import('./save-as-typed.js').Written) => void, remove: (id: string) => void, open: (id: string) => void, setShown: (id: string, shown: NoteShown) => void, showHistory: () => void, move: (id: string, before: string | undefined) => void, editorOf: EditorOf, desk: { label: HTMLElement, panel: HTMLElement } }} actions
+ * @param {{ add: () => void, edit: (id: string, written: import('./save-as-typed.js').Written) => void, remove: (id: string) => void, open: (id: string) => void, setShown: (id: string, shown: NoteShown) => void, showHistory: () => void, move: (id: string, before: string | undefined) => void, editorOf: EditorOf, desk: Pick<ReturnType<typeof import('./desk-view.js').createDeskView>, 'label' | 'panel' | 'trouble'> }} actions
  *   — add: a new note, set apart, written elsewhere; a note's new text, a note removed; open: a note set apart shown in
  *   full elsewhere; setShown: a note set apart, or back inline; showHistory: the history of the notes' changes shown
  *   elsewhere; move: a note put before another — none, last; desk: the session's desk's name, for the title, and what
- *   it lists, under it
+ *   it lists, under it, and what is wrong with it, over the notes
  * @param {import('./overlays.js').Overlays} overlays
  * @returns {{ element: HTMLElement, show: (notes: readonly Note[]) => void, save: () => void, remakeEditors: () => void }} —
  *   show: the notes as they stand now; save: what was typed in those in full saved now; remakeEditors: those made anew in the
@@ -37,7 +37,7 @@ export function createNotesView({ add, edit, remove, open, setShown, showHistory
   const adding = h('button', { className: 'icon-button notes-add', title: 'Write a note — in the side panel; unfolded, it shows here in full', attrs: { type: 'button', 'aria-label': 'Write a note' } }, [icon('plus')]);
   const history = h('button', { className: 'icon-button notes-history', title: "The notes' changes — any of them undone", attrs: { type: 'button', 'aria-label': "The notes' changes" } }, [icon('history')]);
   const list = h('div', { className: 'notes-list' });
-  const element = h('section', { className: 'outline-section notes' }, [h('div', { className: 'outline-title' }, [h('span', { text: 'Notes' }), desk.label, h('span', { className: 'notes-title-end' }, [count, history, adding])]), desk.panel, list]);
+  const element = h('section', { className: 'outline-section notes' }, [h('div', { className: 'outline-title' }, [h('span', { text: 'Notes' }), desk.label, h('span', { className: 'notes-title-end' }, [count, history, adding])]), desk.panel, desk.trouble, list]);
   /** @type {readonly Note[]} */
   let notes = [];
   /** The notes in full drawn, by id: each its element and its editor, kept as the notes come again. */
@@ -54,7 +54,8 @@ export function createNotesView({ add, edit, remove, open, setShown, showHistory
       inFull.delete(id);
     }
     const items = notes.map((note) => (note.shown === 'inline' ? noteInFull(note) : noteRow(note)));
-    if (items.length === 0) {
+    // of a desk that cannot be read nobody knows that it has none
+    if (items.length === 0 && desk.trouble.hidden) {
       list.replaceChildren(h('div', { className: 'outline-empty', text: "Notes on this project's folder, in markdown: + writes one." }));
       return;
     }

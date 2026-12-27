@@ -36,6 +36,8 @@ class Answer {
 export const refusal = (error, status) => new Answer({ ok: false, error }, status);
 /** Nothing there of what the page named: said in plain words. */
 export const notFound = new Answer(undefined, 404);
+/** What the viewer failed at, a file of its own it cannot read, say: why, in plain words. */
+export const failed = new Answer(undefined, 500);
 
 /**
  * A reply about a session: asked of none, it cannot be given.
