@@ -394,6 +394,8 @@ npm run check
 npm test
 ```
 
+Before you change the code, read [CONTEXT.md](CONTEXT.md): what things are called, where to look first, and which rules hold across modules.
+
 After updating Milkdown, run `node scripts/build-milkdown.mjs` to rebuild the editor bundle.
 
 <details>
