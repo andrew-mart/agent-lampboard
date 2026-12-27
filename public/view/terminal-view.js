@@ -20,6 +20,8 @@ const largestFont = 14;
 const smallestFont = 9;
 /** A monospace character's width, of the font size. */
 const charWidth = 0.6;
+/** What a page hears of its reader doing something. */
+const acts = /** @type {const} */ (['keydown', 'pointerdown']);
 
 /**
  * @typedef {object} TerminalOptions
@@ -57,21 +59,32 @@ function mountTerminal({ pane, size }, keys) {
   // what its reader is to look at may be old: the line that lost the keys may have lost the screen's stream as well
   const letGoOfKeys = keys.watchLoss(() => running?.lookAnew());
   const view = h('div', { className: 'terminal-view' }, [host, h('div', { className: 'terminal-notice', attrs: { role: 'status' } }, [notice.element, keys.notice])]);
+  // the terminal, scrolling as it needs, over the keys a phone's keyboard lacks — style.css shows them to a finger only
+  const element = h('div', { className: 'terminal-pane' }, [view, createKeyBar({ send: keys.send, paste: (text) => running?.paste(text), readClipboard: () => navigator.clipboard.readText() })]);
   let disposed = false;
   /** The pane's size as last told: the terminal starts at it. */
   let sized = size;
+  /**
+   * Whether the terminal takes the cursor as it starts: it was opened to be typed in. It may start long after that, for xterm.js
+   * does not come while the viewer is out of reach, and its reader may be typing elsewhere by then.
+   */
+  let isCursorDue = true;
+  /** Its reader does something, wherever on the page. @param {Event} event */
+  const onAct = ({ target }) => {
+    isCursorDue = target instanceof Node && element.contains(target);
+  };
   const start = async () => {
     const xterm = await loadXterm();
     if (disposed) return;
     notice.say(xterm === undefined ? 'The terminal could not load: the viewer is out of reach.' : '');
-    if (xterm === undefined) retry.later();
-    else running = startTerminal(xterm.Terminal, { pane, size: sized, host, view, say: notice.say, send: keys.send });
+    if (xterm === undefined) return retry.later();
+    running = startTerminal(xterm.Terminal, { pane, size: sized, host, view, say: notice.say, send: keys.send });
+    if (isCursorDue) running.focus();
   };
   const retry = createRetry(() => void start());
   window.addEventListener(viewerBackEvent, retry.now);
+  for (const act of acts) window.addEventListener(act, onAct, { capture: true });
   void start();
-  // the terminal, scrolling as it needs, over the keys a phone's keyboard lacks — style.css shows them to a finger only
-  const element = h('div', { className: 'terminal-pane' }, [view, createKeyBar({ send: keys.send, paste: (text) => running?.paste(text), readClipboard: () => navigator.clipboard.readText() })]);
   return {
     element,
     resize(next) {
@@ -81,6 +94,7 @@ function mountTerminal({ pane, size }, keys) {
     dispose() {
       disposed = true;
       window.removeEventListener(viewerBackEvent, retry.now);
+      for (const act of acts) window.removeEventListener(act, onAct, { capture: true });
       retry.stop();
       running?.dispose();
       // a key on its way may be lost yet
@@ -136,7 +150,6 @@ function startTerminal(Terminal, { pane, size, host, view, say, send }) {
     theme: { background: '#1e1d1c', foreground: '#f5f4ef' },
   });
   terminal.open(host);
-  terminal.focus();
   const fit = () => {
     const fitting = Math.floor(view.clientWidth / (terminal.cols * charWidth));
     terminal.options.fontSize = Math.max(smallestFont, Math.min(largestFont, fitting));
@@ -147,6 +160,7 @@ function startTerminal(Terminal, { pane, size, host, view, say, send }) {
   const screen = followPane(pane, { draw: (text) => terminal.write(redraw(text)), say });
   const typing = terminal.onData(send);
   return {
+    focus: () => terminal.focus(),
     lookAnew: screen.follow,
     /** @param {string} text */
     paste: (text) => terminal.paste(text),

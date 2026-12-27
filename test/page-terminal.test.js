@@ -235,6 +235,31 @@ test('The first terminal of a page, opened out of reach of the viewer, is there 
   assert.deepEqual(terminal(page), { screen: '$ tail -f', says: '' });
 });
 
+/** @param {Page} page */
+const namesItsTab = async (page) => {
+  await page.key('F2');
+  await page.type('web');
+};
+// It comes with xterm.js, long after the press that opened it where the viewer is out of reach. What is typed at nothing before
+// is lost, and the rest of a command is another command
+for (const { how, meanwhile, cursor } of [
+  { how: 'its reader waiting for it, has the cursor', meanwhile: async () => {}, cursor: 'Terminal input' },
+  { how: 'a key under it pressed meanwhile, has the cursor', meanwhile: (/** @type {Page} */ page) => page.press('Esc'), cursor: 'Terminal input' },
+  { how: 'its tab being named by then, leaves the cursor in the name', meanwhile: namesItsTab, cursor: 'Name of tab server' },
+  { how: 'a command begun meanwhile, does not take the rest of it', meanwhile: (/** @type {Page} */ page) => typesKeys(page, ['c', 'd'], 0), cursor: undefined },
+]) {
+  test(`A terminal that comes once the viewer is back, ${how}`, async (t) => {
+    const page = await openPage(t, { sessions: [checkout], herdr: { shop: { tests: { session: checkout }, server } } }, { at: `#/${checkout.id}` });
+    await page.viewer.leaves();
+    await page.press('server', { in: '.herdr-tab-bar' });
+
+    await meanwhile(page);
+    await page.viewer.comesBack();
+
+    assert.deepEqual([terminal(page).screen, page.cursor()], ['$ npm start', cursor]);
+  });
+}
+
 test('The terminal of the address, there before the viewer has told its list, stays as that comes', async (t) => {
   const page = await openPage(t, { sessions: [checkout], herdr: { shop: { server } } }, { at: '#/pane/w1:p1' });
   const streams = () => page.viewer.asked('GET /api/pane/stream').length;
