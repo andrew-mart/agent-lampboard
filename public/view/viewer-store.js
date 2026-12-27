@@ -8,7 +8,7 @@
 // goes on being told. What several sessions have in common, the notes of the desk they are at, is one thing here too, whichever
 // of them it is shown and changed beside.
 import { newId } from '../model/new-id.js';
-import { answerMs, askViewer, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
+import { answerMs, askViewer, isToCome, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { createRetry } from './retry.js';
 
 /** Told on the window of what the viewer does not have, or has at last, its detail an Unsaved. */
@@ -204,12 +204,6 @@ function createHeld(of, { address, body = (change) => ({ change }), refusals = {
     },
   });
 }
-
-/**
- * Whether what was told may be done yet, told again: nobody has refused it.
- * @param {string | undefined} refusal — as refusalIn gives it
- */
-const isToCome = (refusal) => refusal === 'no-answer' || refusal === 'viewer-failed';
 
 /**
  * Tells the page what its reader would not know: that changes wait in vain, that one is refused, or is somewhere else.

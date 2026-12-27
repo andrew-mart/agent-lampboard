@@ -101,10 +101,8 @@ test('A side conversation closed in the terminal leads to its thread, as the lis
 test('The chip that leads to a side conversation has the name the list gives it now', async (t) => {
   const beside = { shop: { codex: { session: thread, side: aside.id } } };
   const page = await openPage(t, { sessions: [thread, aside], herdr: beside }, { at: `#/${thread.id}` });
-  const listed = [thread, { ...aside, title: 'Which clock?' }].map(({ said: _, ...info }) => info);
-  page.viewer.answers('GET /api/sessions', { version: 1000, total: 2, sessions: listed });
 
-  await page.passes(60_000);
+  await page.viewer.isNamed(aside, 'Which clock?');
 
   assert.deepEqual(page.texts('.fact-going'), ['Side · Which clock?']);
 });

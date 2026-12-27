@@ -5,7 +5,6 @@ import fsAtOnce, { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { basename, dirname, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 
 /**
  * @typedef {'chmod' | 'link' | 'mkdir' | 'open' | 'readdir' | 'readFile' | 'readlink' | 'realpath' | 'rename' | 'rm' | 'stat' | 'writeFile'} FileCall
@@ -27,6 +26,20 @@ const own = new Map(fileCalls.map((call) => [call, fs[call]]));
 const ownAtOnce = new Map(/** @type {const} */ (['readFile', 'rename', 'rm', 'writeFile']).map((call) => [call, fsAtOnce[`${call}Sync`]]));
 /** Those that stand in now, in the order they came. @type {Set<StandIn>} */
 const standing = new Set();
+/** How many calls have no answer yet, while something stands in. */
+let unanswered = 0;
+/**
+ * @template Answer
+ * @param {() => Promise<Answer>} answer
+ */
+const counted = async (answer) => {
+  unanswered += 1;
+  try {
+    return await answer();
+  } finally {
+    unanswered -= 1;
+  }
+};
 
 /**
  * Makes reads fail until the file is let go, at the end of the test at the latest.
@@ -80,7 +93,8 @@ export function refuseLinks(t) {
 /**
  * Does something else in the middle of what is done with files, at every moment of it in turn. Each time starts afresh: the
  * other begins in the first thing that is asked of the file system, then in the second, until the work asks no more. The work
- * goes on once the other is done, or has gone as far as it can while it waits for the work.
+ * goes on once the other is done, or has gone as far as it can while it waits for the work: that is told by what is still
+ * asked of the file system, not by the clock, so that a slow computer tries the same as a fast one.
  * @template Left
  * @param {import('node:test').TestContext} t
  * @param {() => Promise<{ work: () => Promise<unknown>, other: () => Promise<unknown>, left: () => Promise<Left> }>} start
@@ -101,7 +115,7 @@ export async function atEveryMoment(t, start, { apart = false } = {}) {
         if (calls++ !== n) return;
         const done = other();
         steps.push({ at, done });
-        await (apart ? done : Promise.race([done, delay(8)]));
+        await (apart ? done : Promise.race([done, untilAllElseIsAnswered()]));
       },
     });
     await work();
@@ -114,6 +128,15 @@ export async function atEveryMoment(t, start, { apart = false } = {}) {
     }
     moments.push({ at: step.at, left: await left() });
   }
+}
+
+/**
+ * Waits until every call is answered but the one that is held up meanwhile. Whoever is not done by then waits for the one that
+ * asked for that: each answer has been gone on with, up to the next call.
+ */
+async function untilAllElseIsAnswered() {
+  do await new Promise((resolve) => setImmediate(resolve));
+  while (unanswered > 1);
 }
 
 /**
@@ -149,15 +172,17 @@ function standIn(t, one) {
     for (const { stepIn } of [...standing].reverse()) await stepIn?.(call);
   };
   for (const [call, answer] of own) {
-    Reflect.set(fs, call, async (/** @type {unknown[]} */ ...asked) => {
-      if (changing.has(call)) await stepIn(call);
-      refuse(call, asked);
-      try {
-        return await Reflect.apply(answer, fs, asked);
-      } finally {
-        if (!changing.has(call)) await stepIn(call);
-      }
-    });
+    Reflect.set(fs, call, (/** @type {unknown[]} */ ...asked) =>
+      counted(async () => {
+        if (changing.has(call)) await stepIn(call);
+        refuse(call, asked);
+        try {
+          return await Reflect.apply(answer, fs, asked);
+        } finally {
+          if (!changing.has(call)) await stepIn(call);
+        }
+      }),
+    );
   }
   for (const [call, answer] of ownAtOnce) {
     Reflect.set(fsAtOnce, `${call}Sync`, (/** @type {unknown[]} */ ...asked) => {

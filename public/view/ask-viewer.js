@@ -79,6 +79,12 @@ export function refusalIn(answer) {
 }
 
 /**
+ * Whether what was told may be done yet, told again: nobody has refused it.
+ * @param {string | undefined} refusal — as refusalIn gives it
+ */
+export const isToCome = (refusal) => refusal === 'no-answer' || refusal === 'viewer-failed';
+
+/**
  * What comes of a request, read by the one who makes it.
  * @template Answer
  * @param {string} address

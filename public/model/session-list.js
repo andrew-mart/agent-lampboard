@@ -19,6 +19,12 @@ import { count, isRecord, recordOf, text } from './narrow.js';
  */
 
 /**
+ * Where a page's list stands at the viewer: the version told with it, and which run of the viewer told it. Versions of one run
+ * come in their order; those of two do not compare, for the viewer's clock may have been set back in between.
+ * @typedef {{ run: string, version: number }} ListCursor
+ */
+
+/**
  * @param {unknown} json — the sessions of the /api/sessions reply, what is none left out
  * @returns {SessionInfo[]}
  */

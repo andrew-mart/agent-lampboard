@@ -30,11 +30,11 @@ class FakeSource {
 }
 
 /**
- * A hub over fake streams, the requests it makes recorded; asks for a feed answered as told.
- * @param {{ watched?: boolean, now?: () => number, current?: () => string | undefined }} [viewer] watched — whether the viewer agrees to the feeds asked
- *   for: false, its stream is gone; now — the page's clock
+ * A hub over fake streams, the requests it makes recorded.
+ * @param {{ answer?: (path: string) => string | undefined | Promise<string | undefined>, now?: () => number, current?: () => string | undefined }} [viewer]
+ *   answer — why the viewer refuses a request, as it does nothing unless told; now — the page's clock
  */
-function hubOf({ watched = true, now = () => 0, current } = {}) {
+function hubOf({ answer = () => undefined, now = () => 0, current } = {}) {
   /** The page brought back into sight, as the test tells. @type {(() => void)[]} */
   const backs = [];
   /** @type {(() => void)[]} */
@@ -53,7 +53,7 @@ function hubOf({ watched = true, now = () => 0, current } = {}) {
     },
     post: async (path, body) => {
       asked.push({ path, body });
-      return path !== '/api/feeds/watch' || watched;
+      return answer(path);
     },
     onBackInSight: (listener, hide) => {
       backs.push(listener);
@@ -126,6 +126,48 @@ test('feedHub_Should_LetGoOfFeedClosed', async () => {
   assert.deepEqual({ asked: page.asked.map((one) => `${one.path} ${one.body.feed}`), heard: page.heard }, { asked: ['/api/feeds/watch f1', '/api/feeds/unwatch f1'], heard: ['a open {"resumed":false}'] });
 });
 
+// The two requests go each by a way of its own. The viewer would go on for good with a feed asked for after it was let go of
+test('A feed closed at once is let go of only when the viewer has heard that it was asked for', async () => {
+  /** @type {(() => void)[]} */
+  const waiting = [];
+  const page = hubOf({ answer: () => new Promise((resolve) => void waiting.push(() => resolve(undefined))) });
+  const paths = () => page.asked.map(({ path }) => path);
+  const feed = page.feed('a', { session: 's1' });
+  page.sources[0]?.emit('open');
+
+  feed.close();
+  await page.settle();
+  const before = paths();
+  waiting[0]?.();
+  await page.settle();
+
+  assert.deepEqual([before, paths()], [['/api/feeds/watch'], ['/api/feeds/watch', '/api/feeds/unwatch']]);
+});
+
+for (const { until, answers, isOpenedAgain, times } of [
+  { until: 'the viewer has heard it', answers: ['no-answer', 'viewer-failed'], isOpenedAgain: false, times: 3 },
+  { until: 'the stream is opened again, which goes on with none', answers: Array(9).fill('no-answer'), isOpenedAgain: true, times: 2 },
+]) {
+  test(`A feed let go of in vain is let go of again until ${until}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const page = hubOf({ answer: (path) => (path === '/api/feeds/unwatch' ? answers.shift() : undefined) });
+    const feed = page.feed('a', { session: 's1' });
+    page.sources[0]?.emit('open');
+
+    feed.close();
+    await page.settle();
+    t.mock.timers.tick(2000);
+    await page.settle();
+    if (isOpenedAgain) page.sources[0]?.emit('open');
+    for (const seconds of [4, 60]) {
+      t.mock.timers.tick(seconds * 1000);
+      await page.settle();
+    }
+
+    assert.equal(page.asked.filter(({ path }) => path === '/api/feeds/unwatch').length, times);
+  });
+}
+
 // The stream reconnected — the viewer restarted, the network came back — every feed opens again and is asked for anew,
 // from the token of its copy as it is now: it goes on where it stopped
 test('feedHub_Should_AskForEveryFeedAgain_FromItsCopyNow_When_StreamReconnects', async () => {
@@ -152,7 +194,7 @@ test('feedHub_Should_AskForEveryFeedAgain_FromItsCopyNow_When_StreamReconnects',
 // every feed asked for again over it
 test('feedHub_Should_OpenStreamAnew_When_ViewerRefusesFeed', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const page = hubOf({ watched: false });
+  const page = hubOf({ answer: () => 'no-stream' });
   page.feed('a', { session: 's1' });
   const [first] = page.sources;
   assert.ok(first);
@@ -162,6 +204,46 @@ test('feedHub_Should_OpenStreamAnew_When_ViewerRefusesFeed', async (t) => {
 
   assert.deepEqual({ sources: page.sources.length, firstClosed: first.readyState === FakeSource.CLOSED }, { sources: 2, firstClosed: true });
 });
+
+// A request lost under way says nothing of the stream, which may be well
+test('A feed asked for in vain is asked for again over the same stream, from its copy as it is by then, until that is heard', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const answers = ['no-answer', 'viewer-failed', undefined];
+  const page = hubOf({ answer: () => answers.shift() });
+  let token = 't1';
+  page.feed('a', { session: 's1' }, () => token);
+  page.sources[0]?.emit('open');
+  await page.settle();
+
+  token = 't2';
+  for (const seconds of [2, 4, 60]) {
+    t.mock.timers.tick(seconds * 1000);
+    await page.settle();
+  }
+
+  assert.deepEqual(page.asked.map(({ body }) => [body.from, body.again]), [['t1', undefined], ['t2', true], ['t2', true]]);
+  assert.deepEqual([page.sources.length, page.heard], [1, ['a open {"resumed":true}']]);
+});
+
+for (const { since, becomes, asked } of [
+  { since: 'closed since', becomes: (/** @type {ReturnType<typeof hubOf>} */ _, /** @type {{ close: () => void }} */ feed) => feed.close(), asked: ['watch', 'unwatch'] },
+  { since: 'asked for over a stream opened since', becomes: (/** @type {ReturnType<typeof hubOf>} */ page) => page.sources[0]?.emit('open'), asked: ['watch', 'watch'] },
+]) {
+  test(`A feed asked for in vain and ${since} is not asked for again`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const answers = ['no-answer'];
+    const page = hubOf({ answer: () => answers.shift() });
+    const feed = page.feed('a', { session: 's1' });
+    page.sources[0]?.emit('open');
+    await page.settle();
+
+    becomes(page, feed);
+    t.mock.timers.tick(60_000);
+    await page.settle();
+
+    assert.deepEqual([page.asked.map(({ path }) => path.replace('/api/feeds/', '')), page.asked.some(({ body }) => body.again)], [asked, false]);
+  });
+}
 
 // A stream the browser gave up on — refused outright, a proxy's error page — is opened again at once for a feed opened
 // meanwhile, and not a second time after
@@ -285,7 +367,7 @@ test('closing the checked feed does not restart another conversation when its ch
 });
 
 test('a late watch refusal from the old stream cannot reopen the replacement', async () => {
-  const page = hubOf({ watched: false, current: () => 's1' });
+  const page = hubOf({ answer: () => 'no-stream', current: () => 's1' });
   page.feed('a', { session: 's1' });
   const [first] = page.sources;
   assert.ok(first);

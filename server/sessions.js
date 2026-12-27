@@ -28,6 +28,7 @@ import { lookBack, parseLine, readLineAt, tailsOf } from './tail.js';
  * activeAt — the last prompt or answer; the file's time while that is not known yet
  * @typedef {import('../public/model/composer.js').Agent} Agent — whose session it is
  * @typedef {{ id: string, project: string, agent: Agent, title: string | undefined, cwd: string | undefined, startedIn: string | undefined, branch: string | undefined, kind: SessionKind, modifiedAt: number, size: number, activeAt: number, side?: string }} SessionInfo
+ * @typedef {import('../public/model/session-list.js').ListCursor} ListCursor
  * @typedef {{ agentId: string, toolUseId: string | undefined, agentType: string | undefined, description: string | undefined }} SubagentInfo
  * @typedef {{ path: string, project: string, agent: Agent, id: string, modifiedAt: number, size: number }} SessionFile
  * @typedef {import('./joined.js').TranscriptFile} TranscriptFile
@@ -108,6 +109,11 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   /** Rows are reusable only after a scan with no unfinished summaries. @type {{ files: FileGroup, open: readonly StartedSession[] } | undefined} */
   let ready;
   let recheckAt = 0;
+  /**
+   * Which run of the viewer the versions are of. They go by the clock, and it may have been set back since the run before: the
+   * battery of the computer is dead, or another system on it keeps another time.
+   */
+  const run = randomUUID();
   let lastVersion = 0;
   let tail = Promise.resolve();
   /** @type {ReturnType<typeof scanListing> | undefined} */
@@ -176,20 +182,22 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
 
   /**
    * The sessions changed since a version the caller got earlier — the file was written, or its summary is new — so a
-   * page that polls the list gets a couple of sessions, not all of them. Without a version, all of them.
+   * page that polls the list gets a couple of sessions, not all of them. Without a version, or with one of another run of the
+   * viewer, all of them.
    * total — how many there are: fewer than the caller has means some were deleted.
-   * @param {number | undefined} since
+   * @param {ListCursor | undefined} from
    * @param {string} [observed] - the specific poll that told the page something changed
-   * @returns {Promise<{ version: number, total: number, sessions: readonly SessionInfo[] }>}
+   * @returns {Promise<ListCursor & { total: number, sessions: readonly SessionInfo[] }>}
    */
-  async function changes(since, observed) {
+  async function changes(from, observed) {
+    const since = from?.run === run ? from.version : undefined;
     const snapshot = published !== undefined && published.observed === observed ? published.listing : undefined;
     const all = snapshot && since !== undefined && since < snapshot.version ? snapshot : await listed();
     const changed = since === undefined ? all.sessions : all.sessions.filter(({ id }) => {
       const row = all.rows.get(id);
       return row !== undefined && row.changedAt > since;
     });
-    return { version: all.version, total: all.sessions.length, sessions: changed };
+    return { run, version: all.version, total: all.sessions.length, sessions: changed };
   }
 
   // Requests may share a scan only until it starts. Keep later scans from publishing out of order.
@@ -204,16 +212,18 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   }
 
   async function scanListing() {
+    const now = Date.now();
     // the version is the time when the scan begins, and always a later one than the last: what changed between two scans of
     // one version would be told to nobody
-    const version = Math.max(Date.now(), lastVersion + 1);
+    const version = Math.max(now, lastVersion + 1);
     lastVersion = version;
-    const full = version >= recheckAt;
+    // once the clock was set back, the time to look again may be hours away
+    const full = now >= recheckAt || now < recheckAt - recheckMs;
     const open = started === undefined ? [] : await started();
-    const scan = fileScan(full ? new Map() : directories, version, new Set(open.map(({ id }) => id)));
+    const scan = fileScan(full ? new Map() : directories, now, new Set(open.map(({ id }) => id)));
     const files = await allFiles(scan);
     directories = scan.directories;
-    if (full) recheckAt = version + recheckMs;
+    if (full) recheckAt = now + recheckMs;
     if (ready?.files === files && sameStarted(ready.open, open)) return { sessions, rows, revision, version };
     for (const file of files) filesById.set(file.id, file);
     const deadline = Date.now() + summaryBudgetMs;
@@ -603,11 +613,11 @@ async function claudeDirectories(root, read) {
 /**
  * A directory's timestamp covers names, not writes. Recheck recent and open files even when the names are reused.
  * @param {Directories} previous
- * @param {number} version
+ * @param {number} now
  * @param {ReadonlySet<string>} open
  * @param {string} [onlyId]
  */
-function fileScan(previous, version, open, onlyId) {
+function fileScan(previous, now, open, onlyId) {
   /** @type {Map<string, Directory>} */
   const directories = new Map();
 
@@ -617,7 +627,7 @@ function fileScan(previous, version, open, onlyId) {
     const before = previous.get(dir);
     const stamp = await stat(dir, { bigint: true }).then((info) => info.mtimeNs, () => undefined);
     // Two edits can fall in the same filesystem clock tick. Always read recently touched directories.
-    const stable = stamp !== undefined && stamp === before?.stamp && stamp / 1_000_000n < version - 2000;
+    const stable = stamp !== undefined && stamp === before?.stamp && stamp / 1_000_000n < now - 2000;
     const entries = stable ? before.names : await readdirOrEmpty(dir);
     const names = onlyId === undefined ? entries : entries.filter((name) => name.includes(onlyId) && pattern.exec(name)?.[1] === onlyId);
     // Keep only differences until every stat has finished. A failed stat drops the old file.
@@ -627,7 +637,7 @@ function fileScan(previous, version, open, onlyId) {
     const pending = [];
     for (const name of names) {
       const known = before?.files.get(name);
-      if (known !== undefined && known.modifiedAt < version - recentMs && !open.has(known.id)) continue;
+      if (known !== undefined && known.modifiedAt < now - recentMs && !open.has(known.id)) continue;
       const id = pattern.exec(name)?.[1];
       if (id === undefined) continue;
       const path = join(dir, name);
