@@ -43,6 +43,8 @@ export function createLanguageServers({ kinds, isWorkedIn, idleMs, answerMs, ret
   const running = new Map();
   /** When a server ended by itself, by its project. @type {Map<string, number>} */
   const broken = new Map();
+  /** A look-up may be under way then: a server it started would be stopped by nobody. */
+  let isClosed = false;
   /** @type {Map<string, { at: number, project: ReturnType<ServerKind['projectOf']> }>} */
   const projects = new Map();
 
@@ -73,10 +75,10 @@ export function createLanguageServers({ kinds, isWorkedIn, idleMs, answerMs, ret
   /**
    * @param {ServerKind} kind
    * @param {import('./language-kinds.js').ServedProject} project
-   * @returns {LanguageServer | undefined} — none: it ended by itself a moment ago
+   * @returns {LanguageServer | undefined} — none: it ended by itself a moment ago, or none is to be started any more
    */
   const serverOf = (kind, project) => {
-    if (Date.now() - (broken.get(project.key) ?? -Infinity) < retryMs) return undefined;
+    if (isClosed || Date.now() - (broken.get(project.key) ?? -Infinity) < retryMs) return undefined;
     const one = running.get(project.key) ?? start(kind, project);
     one.usedAt = Date.now();
     clearTimeout(one.idle);
@@ -126,6 +128,7 @@ export function createLanguageServers({ kinds, isWorkedIn, idleMs, answerMs, ret
       }
     },
     close: () => {
+      isClosed = true;
       for (const key of [...running.keys()]) stop(key);
     },
   };

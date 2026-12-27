@@ -52,6 +52,16 @@ test('vsCode_Should_StartAgain_When_ItHasStopped', async (t) => {
   assert.equal(await ask(next.port, next.token), 200);
 });
 
+// What an earlier run left is looked for first, which takes a while. A server started after that would be stopped by nobody
+test('VS Code asked for as the viewer closes is not started', async (t) => {
+  const vscode = await vsCodeOf(t);
+
+  const asked = vscode.target();
+  vscode.close();
+
+  assert.equal(await asked, undefined);
+});
+
 // The computer's own VS Code is opened by the same command — for a browser on the viewer's computer — at the folder, a
 // file in it gone to at its line; a program missing starts nothing
 test('vsCode_Should_OpenComputersOwnVsCode_AtFolderWithFileAtItsLine', async (t) => {
