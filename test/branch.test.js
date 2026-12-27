@@ -116,6 +116,13 @@ test('unansweredPrompt_Should_FindTheLatestPromptNothingAnswered', () => {
   assert.deepEqual([stoppedAtOnce, stoppedLater, []].map((records) => unansweredPrompt(entriesOf(records))), [{ uuid: 'p2', text: 'Now test it' }, undefined, undefined]);
 });
 
+// What was pasted into Claude Code is written down within tags of its own, which its user never wrote
+test('The words of a prompt that nothing answered come without the tags about what was pasted', () => {
+  const pasted = 'Look at this:\n\n\n<pasted_content id="0cf2">\none\ntwo\n</pasted_content id="0cf2">\n';
+
+  assert.deepEqual(unansweredPrompt(entriesOf([prompt('p1', null, pasted)])), { uuid: 'p1', text: 'Look at this:\none\ntwo' });
+});
+
 // A page's rewind is asked about at every poll of a transcript that grows all the while, so only the entries appended are
 // looked at. A transcript rewritten, or another one, is a new list of entries and is looked through anew. The rewind stands
 // in it only if the prompt it was made after is there
