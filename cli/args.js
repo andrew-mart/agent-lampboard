@@ -26,10 +26,10 @@ const actionFlags = /** @type {const} */ (['background', 'stop', 'restart', 'ins
  * @returns {{ ok: true, command: Command } | { ok: false, error: string }}
  */
 export function parseCommand(argv) {
-  /** @type {ReturnType<typeof parseOptions>} */
+  /** @type {ReturnType<typeof parseOptions>['values']} */
   let values;
   try {
-    values = parseOptions(argv);
+    ({ values } = parseOptions(argv));
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
@@ -82,6 +82,19 @@ export function parseCommand(argv) {
 }
 
 /**
+ * The arguments for the process that is the viewer in the background: each option as this command was given it, so that a new
+ * one cannot be forgotten here. The action is left out, as that process just serves, and the browser is this one's to open.
+ * @param {readonly string[]} argv — what parseCommand has taken
+ * @returns {string[]}
+ */
+export function backgroundArguments(argv) {
+  const given = parseOptions(argv).tokens.filter((token) => token.kind === 'option');
+  const passedOn = given.filter(({ name }) => !actionFlags.some((flag) => flag === name));
+  // a value in one word with its option: it may begin with a dash
+  return ['--no-open', ...passedOn.map(({ name, value }) => (value === undefined ? `--${name}` : `--${name}=${value}`))];
+}
+
+/**
  * @param {string} path
  * @returns {boolean} — whether it leads to the same place from any folder: absolute, or from the home folder (~/…)
  */
@@ -115,9 +128,10 @@ export function pageAddressOf(text) {
 
 /** @param {readonly string[]} argv */
 function parseOptions(argv) {
-  const { values } = parseArgs({
+  return parseArgs({
     args: [...argv],
     strict: true,
+    tokens: true,
     options: {
       port: { type: 'string', short: 'p', default: String(defaultPort) },
       palette: { type: 'string', default: 'clay' },
@@ -144,5 +158,4 @@ function parseOptions(argv) {
       version: { type: 'boolean', short: 'v', default: false },
     },
   });
-  return values;
 }

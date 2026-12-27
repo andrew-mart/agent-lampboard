@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isRecord, text } from '../public/model/narrow.js';
 import { wholePath } from '../server/files.js';
-import { parseCommand } from './args.js';
+import { backgroundArguments, parseCommand } from './args.js';
 import { readComputers } from './computers.js';
 import { openBrowser, serve, stateDir } from './serve.js';
 import { installShortcut, isTemporaryInstall } from './shortcut.js';
@@ -101,13 +101,13 @@ export async function main(argv, launcher) {
     case 'serve':
       return withComputers(command, (computers) => serveHere(command, about, computers, launcher?.power));
     case 'background':
-      return withComputers(command, () => startInBackground(command, launcher?.entry));
+      return withComputers(command, () => startInBackground(command, argv, launcher?.entry));
     case 'stop':
       return stop(command.port);
     case 'restart':
       return withComputers(command, async () => {
         const stopped = await stop(command.port);
-        return stopped === 0 ? startInBackground(command, launcher?.entry) : stopped;
+        return stopped === 0 ? startInBackground(command, argv, launcher?.entry) : stopped;
       });
     case 'install-shortcut':
       return shortcut(command.startMenu);
@@ -161,18 +161,18 @@ async function serveHere(command, about, computers, power) {
 /**
  * The background server is this same command in a separate windowless process; its output goes to the log.
  * @param {import('./args.js').Command} command
+ * @param {readonly string[]} argv — what the command was read from
  * @param {string} [entry]
  * @returns {Promise<number>}
  */
-async function startInBackground(command, entry = binPath) {
+async function startInBackground(command, argv, entry = binPath) {
   const url = `http://127.0.0.1:${command.port}/`;
   const found = await probe(command.port);
   if (found.kind === 'other') return portTaken(command.port);
   if (found.kind === 'free') {
     await mkdir(stateDir, { recursive: true });
     const log = await open(logFile, 'a');
-    const publicUrls = command.publicAddresses.flatMap((publicAddress) => ['--public-url', publicAddress.origin]);
-    const child = spawn(process.execPath, [entry, '--port', String(command.port), '--palette', command.palette, ...publicUrls, ...(command.herdr === 'off' ? ['--no-herdr'] : []), '--claude-command', command.claudeCommand, ...(command.claudeGptCommand === undefined ? [] : ['--claude-gpt-command', command.claudeGptCommand]), '--codex-command', command.codexCommand, '--agy-command', command.agyCommand, ...command.restartEnv.flatMap(({ name, value }) => ['--restart-env', `${name}=${value}`]), ...(command.chatgptUsageFile === undefined ? [] : ['--chatgpt-usage-file', command.chatgptUsageFile]), ...(command.editor === undefined ? [] : ['--editor-command', command.editor.text]), ...(command.vscode === undefined ? [] : ['--vscode', command.vscode]), ...(command.csharpServer === undefined ? [] : ['--csharp-server', command.csharpServer]), ...command.browse.flatMap((folder) => ['--browse', folder]), ...(command.computers === undefined ? [] : ['--computers', command.computers]), '--no-open'], {
+    const child = spawn(process.execPath, [entry, ...backgroundArguments(argv)], {
       cwd: homedir(),
       detached: true,
       windowsHide: true,
