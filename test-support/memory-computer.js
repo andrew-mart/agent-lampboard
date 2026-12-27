@@ -3,7 +3,7 @@
 // busy. A test about any of that gives the answer itself (byTest.answers).
 import { opensAt } from './clock.js';
 import { folderOf } from './memory-disk.js';
-import { ofSession, refusal } from './memory-line.js';
+import { ofSession, refusal, refusalWith } from './memory-line.js';
 
 /** @typedef {import('./memory-line.js').Reply} Reply */
 
@@ -14,6 +14,8 @@ const done = { ok: true };
  * @returns {Reply}
  */
 const ofShown = (reply) => (asked) => (asked.query.pane === undefined ? ofSession(() => reply(asked))(asked) : reply(asked));
+/** The version of a file: another for each text it holds. @param {string} text */
+const versionOf = (text) => `of ${text}`;
 /** What git says of a folder with no repository. */
 const noRepository = () => ({ ok: false, error: 'not-a-repository' });
 
@@ -30,7 +32,15 @@ export function createMemoryComputer(disk) {
     'GET /api/system/processes': ({ query: { by } }) => (by === undefined ? undefined : { by, processes: [] }),
     'GET /api/file': ({ query: { path = '' } }) => {
       const content = disk.textOf(path);
-      return content === undefined ? refusal('not-found', 404) : { ok: true, path, content, version: '1', size: content.length, modifiedAt: opensAt };
+      return content === undefined ? refusal('not-found', 404) : { ok: true, path, content, version: versionOf(content), size: content.length, modifiedAt: opensAt };
+    },
+    'POST /api/file/save': ({ body: { path, content, version } }) => {
+      if (typeof path !== 'string' || typeof content !== 'string' || typeof version !== 'string') return undefined;
+      const there = disk.textOf(path);
+      if (there === undefined) return refusal('not-found', 404);
+      if (version !== versionOf(there)) return refusalWith({ error: 'changed', content: there, version: versionOf(there) }, 409);
+      disk.write(path, content);
+      return { ok: true, version: versionOf(content) };
     },
     'GET /api/dir': ({ query: { path = '' } }) => {
       if (disk.kindAt(path) !== 'folder') return refusal('not-found', 404);

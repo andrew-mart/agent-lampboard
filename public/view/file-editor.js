@@ -10,6 +10,7 @@ import { h } from './dom.js';
 import { createEditedText } from './edited-text.js';
 import { icon } from './icons.js';
 import { readFile } from './read-file.js';
+import { unsavedEvent } from './viewer-store.js';
 
 /**
  * @typedef {import('./file-links.js').FileTarget} FileTarget
@@ -91,19 +92,41 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
   let opens = 0;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let comparing;
+  /** Whether the page says which files are not saved: once its user was asked over them, or left one unsaved unawares. */
+  let isSaid = false;
+
+  /** Whether the file does not have all that was typed here: while a save is on its way nobody knows. @param {FileEdited} file */
+  const isUnsaved = (file) => file.saving !== undefined || file.words.now() !== file.saved;
+  const sayUnsaved = () => {
+    const names = [...files.values()].filter(isUnsaved).map(({ path }) => path.split(/[\\/]/).at(-1));
+    isSaid = names.length > 0;
+    /** @type {import('./viewer-store.js').Unsaved} */
+    const told = isSaid ? { of: 'files', state: 'left', what: names.join(', ') } : { of: 'files', state: 'saved' };
+    window.dispatchEvent(new CustomEvent(unsavedEvent, { detail: told }));
+  };
+  /**
+   * The browser asks its user before it closes the page, or loads it anew, as long as a file is not saved: in the editor, put
+   * away, or on its way to the viewer. It does not say why it asks: the page does, to whoever stays. An iPhone's browser asks
+   * nothing, and what was typed goes with the page there, but for the page's own button to load it anew (notices.js).
+   * @param {Event} event
+   */
+  const askBeforeClosing = (event) => {
+    if (![...files.values()].some(isUnsaved)) return;
+    event.preventDefault();
+    sayUnsaved();
+  };
 
   /** Whether there is something to save, as the text is by now. */
   const showChanged = () => {
     const isChanged = editing !== undefined && editing.words.now() !== editing.saved;
     save.disabled = !isChanged;
     if (isChanged) status.textContent = 'Unsaved changes';
+    if (isSaid) sayUnsaved();
   };
-  /**
-   * A file that is not in the editor any more is let go of once all of it is saved. While a save is on its way nobody knows.
-   * @param {FileEdited} file
-   */
+  /** A file that is not in the editor any more is let go of once all of it is saved. @param {FileEdited} file */
   const letGoOnceSaved = (file) => {
-    if (file !== editing && file.saving === undefined && file.words.now() === file.saved) files.delete(file.path);
+    if (file !== editing && !isUnsaved(file)) files.delete(file.path);
+    if (isSaid) sayUnsaved();
   };
   /** One more key: there is something to save, unless the typing stops at what the file says already. */
   const typed = () => {
@@ -142,6 +165,7 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
 
   /** @param {FileTarget} target */
   const open = async (target) => {
+    window.addEventListener('beforeunload', askBeforeClosing);
     leave();
     const turn = opens;
     // looked for before the file is read: what is read may be older than what a save on its way makes of it
@@ -150,12 +174,13 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     save.disabled = true;
     const read = await readFile(target.path);
     if (turn !== opens) return;
-    if (!read.ok) {
+    if (!read.ok) say(read.message);
+    // words left unsaved are there to read and to copy though their file is gone, or out of reach
+    const file = left ?? (read.ok ? fileRead(target.path, read) : undefined);
+    if (file === undefined) {
       status.textContent = '';
-      say(read.message);
       return;
     }
-    const file = left ?? { path: target.path, words: createEditedText(read.text), version: read.version, saved: read.text, saving: undefined };
     files.set(file.path, file);
     editing = file;
     await edit(file, target.line);
@@ -211,7 +236,11 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
       file.version = reply.version;
       file.saved = content;
     }
-    if (file !== editing) return;
+    if (file !== editing) {
+      // its reader has gone on, and takes it for saved
+      if (!reply.ok) sayUnsaved();
+      return;
+    }
     status.textContent = reply.ok ? 'Saved' : 'Not saved';
     showChanged();
     if (reply.ok) hush();
@@ -262,6 +291,16 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
   uses.addEventListener('click', () => lookUp('uses'));
   notesSwitch.addEventListener('click', () => notesEngine.switch());
   return { element, open, leave, remake, text: () => editing?.words.now() };
+}
+
+/**
+ * A file with nothing typed in it yet.
+ * @param {string} path
+ * @param {{ text: string, version: string }} read
+ * @returns {FileEdited}
+ */
+function fileRead(path, { text, version }) {
+  return { path, words: createEditedText(text), version, saved: text, saving: undefined };
 }
 
 /**

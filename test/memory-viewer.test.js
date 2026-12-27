@@ -130,6 +130,9 @@ const questions = [
   // the files
   ['GET /api/file', { path: todo.path }],
   ['GET /api/file', { path: '/home/ann/shop/none.md' }],
+  ['POST /api/file/save', { path: todo.path, content: 'Write tests first', version: 'another' }],
+  ['POST /api/file/save', { path: '/home/ann/shop/none.md', content: '', version: 'another' }],
+  ['POST /api/file/save', { path: todo.path, content: 'Write tests first' }],
   ['GET /api/dir', { path: '/home/ann/shop', order: 'name' }],
   ['GET /api/dir', { path: '/home/ann/none', order: 'name' }],
   ['GET /api/browse', { path: todo.path, order: 'name' }],
@@ -220,6 +223,12 @@ test('The viewer in memory answers what the page asks as the server does', { ski
     if (found.length > 0) differing[`${request} ${JSON.stringify(told)}`] = found;
   }
   assert.deepEqual(differing, {});
+  // a file is saved over the version that the one asked has told of it, and each has versions of its own
+  for (const ask of [inMemory, real]) {
+    const { version } = JSON.parse((await ask('GET /api/file', { path: todo.path })).text);
+    const saved = await ask('POST /api/file/save', { path: todo.path, content: 'Write tests first', version });
+    assert.deepEqual(read(saved), { status: 200, json: { ok: true, version: 'string' } });
+  }
   const notAsked = line.requests.filter((request) => !questions.some(([asked]) => asked === request));
   // the commands are Claude Code's own, the icons are those of packages, and a tab opens again once an agent has started in it
   const ofPackages = ['file-icons/theme.json', 'lucide/tags.json', 'lucide/sprite.svg', 'lucide/icons/wallet.svg'].map((path) => `GET /vendor/${path}`);

@@ -14,9 +14,10 @@ import { createRetry } from './retry.js';
 export const unsavedEvent = 'viewer:unsaved';
 /**
  * How the changes of one list, or of whatever else the viewer keeps, stand with it. They wait for an answer in vain, or the
- * viewer answers that it fails at them, or they are saved after all; or one of them is refused and gone from the page, and
- * why, or put somewhere else, and where, in words.
+ * viewer answers that it fails at them, or they are left unsaved here, and what is, or they are saved after all; or one of
+ * them is refused and gone from the page, and why, or put somewhere else, and where, in words.
  * @typedef {{ state: 'waits' | 'fails' | 'saved' }
+ *   | { state: 'left', what: string }
  *   | { state: 'refused', why: string }
  *   | { state: 'elsewhere', where: string }} Standing
  * @typedef {{ of: string } & Standing} Unsaved — of: which list

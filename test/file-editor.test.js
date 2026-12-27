@@ -166,13 +166,17 @@ const isToSave = (page) => {
 };
 
 test('A file only opened has nothing to save, until something is typed in it', async () => {
-  const page = editing({ 'D:/dev/shop/limits.ts': 'one' });
-  await page.files.open({ path: 'D:/dev/shop/limits.ts', line: undefined, endLine: undefined });
-  const opened = [isToSave(page), page.status()];
+  const page = editing({ 'D:/dev/shop/limits.ts': 'one' }, { isSlow: true });
+  void page.files.open({ path: 'D:/dev/shop/limits.ts', line: undefined, endLine: undefined });
+  await page.settle();
+  const now = () => [isToSave(page), page.status()];
+  const opening = now();
+  await page.letIn(0);
+  const opened = now();
 
   page.editor()?.typed('one, two');
 
-  assert.deepEqual([opened, [isToSave(page), page.status()]], [[false, ''], [true, 'Unsaved changes']]);
+  assert.deepEqual([opening, opened, now()], [[false, 'Opening…'], [false, ''], [true, 'Unsaved changes']]);
 });
 
 // The notes' editor switched over a markdown file being edited — its button over the text — makes the file anew in the
@@ -436,6 +440,20 @@ test('fileEditor_Should_KeepUnsavedChanges_When_LeftForAnotherFile', async () =>
     { shown, saved: page.disk.get('D:/dev/shop/limits.ts') },
     { shown: { text: 'export const perSecond = 20;\n', status: 'Unsaved changes' }, saved: { text: 'export const perSecond = 20;\n', version: 2 } },
   );
+});
+
+test('Words left unsaved in a file that is gone since are in the editor all the same, which says that it is gone', async () => {
+  const target = { path: 'D:/dev/shop/limits.ts', line: undefined, endLine: undefined };
+  const page = editing({ [target.path]: 'one' });
+  await page.files.open(target);
+  page.editor()?.typed('one, two');
+  page.files.leave();
+  page.disk.delete(target.path);
+
+  await page.files.open(target);
+
+  const said = page.files.element.querySelector('.code-edit-note')?.textContent;
+  assert.deepEqual([page.files.text(), page.status(), said], ['one, two', 'Unsaved changes', 'File not found: it was deleted, renamed, or the path is not exact.']);
 });
 
 // An editor takes a while to load, and a file may be opened again meanwhile: at another line of it, say
