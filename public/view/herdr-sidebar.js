@@ -7,7 +7,7 @@ import { onOneLine, placeOf, searchLayout, sessionsByActivity, tabTarget, worksp
 import { groupLamp, paneLamp } from '../model/lamps.js';
 import { iconsAtHand } from '../model/recent-icons.js';
 import { workspaceTab } from '../model/recent-tabs.js';
-import { labelWithIcon, splitTabIcon, workspaceIcons } from '../model/tab-icon.js';
+import { labelWithIcon, workspaceIcons } from '../model/tab-icon.js';
 import { tabName, tabNaming } from '../model/tab-name.js';
 import { groupDroppedBefore, groupedItems, workspaceDropped } from '../model/workspace-groups.js';
 import { h, link } from './dom.js';
@@ -242,8 +242,7 @@ export function createHerdrSidebar(element, { carryOut, open, folders, lucideTag
     box.value = labelWithIcon(naming.now.icon, naming.now.words);
     const id = idToggle(naming, 'herdr-row-id-prefix');
     const send = () => {
-      const { icon, name } = splitTabIcon(box.value);
-      const label = naming.labelFor({ icon, hasId: id.isOn(), words: name });
+      const label = naming.labelFor({ icon: undefined, hasId: id.isOn(), words: box.value });
       return label === undefined ? undefined : carryOut('renameTab', { tab: tab.id, label });
     };
     return { beside: id.elements, send };

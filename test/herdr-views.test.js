@@ -374,13 +374,16 @@ const tabNamings = {
   },
 };
 for (const [where, start] of Object.entries(tabNamings)) {
-  for (const { what, label, idPressed = 0, words, named } of /** @type {readonly { what: string, label: string, idPressed?: number, words?: string, named: string[] }[]} */ ([
+  for (const { what, label, idPressed = 0, typed, named } of /** @type {readonly { what: string, label: string, idPressed?: number, typed?: (name: string) => string, named: string[] }[]} */ ([
     { what: "its session's id put ahead of no words names it", label: '1', idPressed: 1, named: ['7d4e1b20'] },
-    { what: "the words after its session's id cleared, the id names it", label: '7d4e1b20 release', words: '', named: ['7d4e1b20'] },
+    { what: "the words after its session's id cleared, the id names it", label: '7d4e1b20 release', typed: () => '', named: ['7d4e1b20'] },
     { what: 'named by the id alone and left as it was, it is not named anew', label: '7d4e1b20', named: [] },
     { what: 'the id pressed and let go of again, it is not named anew', label: 'release', idPressed: 2, named: [] },
-    { what: 'spaces typed around its name do not name it anew', label: 'release', words: ' release ', named: [] },
-    { what: 'cleared, its name stays', label: 'release', words: ' ', named: [] },
+    { what: 'left as it was, an emoji after its id, it is not named anew', label: '7d4e1b20 🚀 launch', named: [] },
+    { what: 'spaces typed around its name do not name it anew', label: 'release', typed: (name) => ` ${name} `, named: [] },
+    { what: 'nor do spaces ahead of its icon and among its words', label: '🐞 7d4e1b20 two words', typed: (name) => ` ${name.replaceAll(' ', '  ')}`, named: [] },
+    { what: 'an emoji typed ahead of its words goes ahead of its id as well', label: '7d4e1b20 release', typed: () => '🚀 launch', named: ['🚀 7d4e1b20 launch'] },
+    { what: 'cleared, its name stays', label: 'release', typed: () => ' ', named: [] },
   ])) {
     test(`A tab's name typed ${where}: ${what}`, async () => {
       const naming = start(label);
@@ -388,7 +391,7 @@ for (const [where, start] of Object.entries(tabNamings)) {
       assert.ok(box instanceof window.HTMLInputElement);
 
       for (let press = 0; press < idPressed; press++) pressIn(naming.view, naming.id);
-      if (words !== undefined) box.value = words;
+      if (typed !== undefined) box.value = typed(box.value);
       box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
       await settled();
 

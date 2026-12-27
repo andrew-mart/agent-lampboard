@@ -2,7 +2,8 @@
 // A herdr tab's name: as the page shows it, and as its user types it, by the same rules in the sidebar and over the session.
 // herdr holds it in one piece, the tab's label: its icon ahead, an emoji; then the id of the session running in it, where its
 // user put that there; then the words.
-import { labelWithIcon, splitTabIcon } from './tab-icon.js';
+import { onOneLine } from './herdr.js';
+import { splitTabIcon } from './tab-icon.js';
 
 /**
  * @typedef {import('./herdr.js').HerdrWorkspace} HerdrWorkspace
@@ -12,7 +13,7 @@ import { labelWithIcon, splitTabIcon } from './tab-icon.js';
 /**
  * A tab's name taken apart, to be typed.
  * @typedef {object} NameParts
- * @property {string | undefined} icon
+ * @property {string | undefined} icon — none: the emoji ahead of the words, if one is typed there
  * @property {boolean} hasId — whether its session's id goes ahead of the words
  * @property {string} words
  */
@@ -41,7 +42,10 @@ export function tabNaming(workspace, tab) {
   const id = sessionIn(tab);
   const now = partsOf(givenName(workspace, tab), id);
   /** @param {NameParts} parts */
-  const labelOf = ({ icon, hasId, words }) => labelWithIcon(icon, hasId && id !== undefined ? `${id} ${words.trim()}` : words);
+  const labelOf = ({ icon, hasId, words }) => {
+    const named = icon === undefined ? splitTabIcon(words.trim()) : { icon, name: words };
+    return onOneLine([named.icon, hasId ? id : undefined, named.name].filter((part) => part !== undefined).join(' '));
+  };
   return {
     /** What may go ahead of the words: the first characters of its session's id; none while no session runs in it. */
     id,
