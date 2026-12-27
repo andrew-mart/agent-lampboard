@@ -55,31 +55,34 @@ export function boxHolds(box, screen, text) {
  * paste, and a key that comes while it is still being pasted joins it — Enter as a line break, and nothing is sent; agy
  * takes it a few characters at a time. The wait goes on while the box keeps changing. A text that never shows was taken by
  * something over the box: no key may follow it. A question that came up meanwhile is waited out briefly: Claude Code gives the
- * text back to its box, with some.
+ * text back to its box, with some. Where no box is made out — it may be drawn in a way the viewer does not know — the text may
+ * stand anywhere on the screen, if its agent is there still: a shell that came to the front shows it on its line, too, and Enter
+ * would run it.
  * @param {AgentTerminal} terminal
  * @param {string} text
- * @param {(screen: string) => boolean} [landed] - whether the screen shows it typed; unless told: in the box, or — a box drawn
- *   in a way the viewer does not make out — on the screen at all
  * @returns {Promise<{ ok: true, screen: string } | { ok: false, error: SendRefusal }>} — screen: the one that shows it; asking:
  *   the agent asks something in the box's place
  */
-export async function typeIntoBox(terminal, text, landed = (screen) => showsTyped(terminal.box, screen, text)) {
+export async function typeIntoBox(terminal, text) {
   if (!(await terminal.text(text))) return { ok: false, error: 'send-failed' };
   const { box } = terminal;
   /** The looks running that show a question. */
   let asked = 0;
   const seen = await settleWhileChanging(terminal, (screen) => {
     asked = box.asks(screen) ? asked + 1 : 0;
-    return asked === briefLooks || (asked === 0 && landed(screen));
+    return asked === briefLooks || (asked === 0 && showsTyped(box, screen, text));
   }, box.textIn, typedLooks);
-  if (seen !== undefined && asked === 0) return { ok: true, screen: seen };
-  if (seen !== undefined) {
+  if (seen === undefined) {
+    // what the box showed instead: something over it the viewer does not know, or an agent slower still
+    await warnOfScreen(terminal, `text typed into pane ${terminal.pane} never showed in its box`);
+    return { ok: false, error: 'not-typed' };
+  }
+  if (asked > 0) {
     await takeOutOfQuestion(terminal, seen, text);
     return { ok: false, error: 'asking' };
   }
-  // what the box showed instead: something over it the viewer does not know, or an agent slower still
-  await warnOfScreen(terminal, `text typed into pane ${terminal.pane} never showed in its box`);
-  return { ok: false, error: 'not-typed' };
+  const isAtAgent = box.textIn(seen) !== undefined || (await terminal.status()) !== undefined;
+  return isAtAgent ? { ok: true, screen: seen } : { ok: false, error: 'outside-herdr' };
 }
 
 /**

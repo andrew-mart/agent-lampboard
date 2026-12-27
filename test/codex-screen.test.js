@@ -17,6 +17,13 @@ test('codexInputBox_Should_ReadTextOfCodexsPromptBox_WrappedLinesIncluded', () =
   assert.deepEqual([codexInputBox(typed), codexInputBox(empty), codexInputBox(picker), codexInputBox(update)], ['Now cover it with a test that sends\na hundred requests', 'Ask Codex to do anything', undefined, undefined]);
 });
 
+// With a ! typed ahead the box holds a command for the shell: the ! stands in the mark's place then
+test('codexInputBox_Should_ReadCommandForTheShell_WithItsMark', () => {
+  const boxed = (/** @type {readonly string[]} */ ...box) => ['› Add a rate limit', '', '• Added.', '', '──────────', ...box, '──────────', '  ~/shop · GPT-6-Astra xhigh', '  Shell mode'].join('\n');
+
+  assert.deepEqual([codexInputBox(boxed('! echo one', '  echo two')), codexInputBox(boxed('!'))], ['!echo one\necho two', '!']);
+});
+
 // What Codex's screen tells of itself is read where Codex draws it — a sub-agent's box and the banner over it, a side
 // conversation's footer, its working line over the box — not anywhere in the conversation, which may quote the words
 test('codexScreen_Should_ReadSubagentSideAndWorking_WhereCodexDrawsThem_NotInTheConversation', () => {

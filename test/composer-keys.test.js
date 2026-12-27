@@ -105,6 +105,11 @@ const inClaude = [
   claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering([{ key: '1' }]), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
   claude('stopped', { start: { stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2'], refused: ['send-failed', 'box-not-cleared'] }),
   claude('stopped, a side question open', { start: { shows: 'panel', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
+  // of a prompt back in the box that ends in a file the list of files is open, and takes the first of the two
+  claude('stopped, the prompt ending in a file', { start: { stopped: 'look at @garden.md' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2', 'esc'], refused: ['send-failed', 'box-not-cleared', 'box-not-cleared'] }),
+  // what Claude Code has open of its own takes an Esc, and the turn goes on
+  claude('stopped, its shortcuts open', { start: { isHelpOpen: true, stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['send-failed', 'send-failed', 'box-not-cleared'] }),
+  claude('stopped, its help open', { start: { shows: 'help', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['send-failed', 'send-failed', 'box-not-cleared'] }),
   // the view of the whole conversation, Ctrl+O's, in the box's place, closes with Esc, as a side question's panel does
   claude('stopped, the transcript open', { start: { shows: 'transcript', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
   claude('a prompt, the transcript open', { start: { shows: 'transcript' }, command: (c) => c.send(session, 'Water the quince'), sent: ['esc', 'Water the quince', 'enter'], refused: ['asking', 'send-failed', 'send-failed'] }),
@@ -148,6 +153,8 @@ const commands = [
   codex('the last of its queue now', { start: { queue: ['Check the limits'] }, command: (c) => c.sendNow(session, ''), sent: ['shift+left', 'enter'] }),
   codex('the last of its queue taken back', { start: { queue: ['Check the limits'] }, command: (c) => c.takeBackQueue(session), sent: ['shift+left', 'backspace×16'], refused: ['send-failed', 'box-not-cleared'] }),
   codex('a draft cleared', { start: { box: 'half a thought' }, status: 'idle', command: (c) => c.clearInput(session), sent: ['ctrl+u ctrl+k'] }),
+  codex('a command for the shell', { status: 'idle', command: (c) => c.send(session, '!echo hi'), sent: ['!echo hi', 'enter'] }),
+  codex('a command for the shell cleared', { start: { box: '!echo hi' }, status: 'idle', command: (c) => c.clearInput(session), sent: ['ctrl+u ctrl+k backspace'] }),
   codex('a side question', { status: 'idle', command: (c) => c.btw(session, 'which word?'), sent: ['/btw which word?', 'enter'], refused: ['not-asked', 'not-asked, backspace×16'] }),
   codex('an answer', { start: { asks: true }, command: answering([{ key: 'down' }, { key: 'enter' }]), sent: ['down', 'enter'] }),
   codex('a side conversation archived', {
@@ -297,6 +304,16 @@ test('A key herdr refuses stops the command, and the page is told', async () => 
   assert.deepEqual(seen, commands.map(({ name, refused }) => ({ name, refused })));
 });
 
+// Asked over Claude Code's help, a question comes into view once Esc has closed that: the turn waits for its answer
+test('A turn that waits for an answer behind what Stop closed is not told stopped', async () => {
+  const terminal = simulatedClaude({ shows: 'help', trouble: { at: 1, what: 'asked' } });
+  const composer = createComposer({ herdr: terminal.run, find: (id) => inPane({ agent: 'claude', pane: 'w1:p1', status: terminal.isAsking() ? 'waiting' : 'busy' })(id) });
+
+  const told = await composer.interrupt(session);
+
+  assert.deepEqual({ told, sent: terminal.sent, answered: terminal.answer() }, { told: { ok: false, error: 'asking' }, sent: ['esc'], answered: undefined });
+});
+
 for (const { name, starts, over, command } of commands.filter((one) => one.name === 'Claude Code: a prompt' || one.name === 'agy: a prompt')) {
   // The question takes the box's place as the prompt goes in: the prompt's Enter would allow a command nobody allowed. The
   // page is told, and keeps the prompt; it is in the terminal's box as well, and is not typed there twice
@@ -317,13 +334,21 @@ for (const { name, starts, over, command } of commands.filter((one) => one.name 
 }
 
 // Changed in the page before it is sent again, the prompt takes the place of the one in the terminal's box; typed behind it,
-// both would go as one. A draft of someone's own there it joins, as ever
-for (const agent of agents) {
-  test(`${agent}: a prompt changed since something was asked over it goes in its place`, async () => {
+// both would go as one. A draft of someone's own there it joins, as ever. Codex has a long text erased by its lines, and the ! of a
+// command for the shell is on none of them
+/** @type {readonly [Agent, what: string, left: string][]} */
+const leftInTheBox = [
+  ['Claude Code', 'a prompt', 'fix the flaky test'],
+  ['Codex', 'a prompt', 'fix the flaky test'],
+  ['Codex', 'a long command for the shell', `!npm test ${Array.from({ length: 12 }, (_, at) => `test/bed-${at + 1}.js`).join(' ')}`],
+  ['agy', 'a prompt', 'fix the flaky test'],
+];
+for (const [agent, what, left] of leftInTheBox) {
+  test(`${agent}: ${what} changed since something was asked over it goes in its place`, async () => {
     const terminal = atWork[agent].starts({ trouble: { at: 1, what: 'asked' } });
     const composer = atWork[agent].over(terminal);
 
-    const first = await composer.send(session, 'fix the flaky test');
+    const first = await composer.send(session, left);
     const whileAsked = await composer.send(session, 'fix the slow test');
     await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
     const second = await composer.send(session, 'fix the slow test first');
@@ -363,7 +388,8 @@ test('A prompt is not typed behind a shell command that stands in the box', asyn
 // A box has a few lines in view: a prompt with more scrolls in it, and shows its end, a few letters where its lines are short.
 // Claude Code marks none of its lines then, nor is a question it quotes one that is asked; Codex has an ↑ at the edge, no letter
 // of the prompt. A shell command has its ! in the mark's place. A numbered list in Codex's box looks as its lists to pick from
-// do, but for the rules around the box; and a file or a skill named last opens a list there that takes the key that sends
+// do, but for the rules around the box; and a file or a skill named last opens a list there that takes the key that sends. A Mac
+// parts the letters of a file's name, which Claude Code shows whole; and a \ before Enter makes a line break of it there
 const quoting = [...Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`), 'It asked me this:', '────────', 'Which bed?', '❯ 1. The sunny one', '  2. The other', 'Enter to select · Esc to cancel'].join('\n');
 const shortLines = ['To buy now', 'tea', 'oil', 'rye', 'jam', 'ham', 'nut', 'egg', 'fig', 'yam', 'pea'].join('\n');
 /** @type {readonly [Agent, what: string, prompt: string][]} */
@@ -371,6 +397,8 @@ const drawnInPart = [
   ['Claude Code', 'taller than its box', quoting],
   ['Claude Code', 'of short lines, taller than its box', shortLines],
   ['Claude Code', 'that is a shell command', '!npm test'],
+  ['Claude Code', 'that ends in the name of a file as a Mac has it', 'look at 정원.md'.normalize('NFD')],
+  ['Claude Code', 'that ends in a \\', 'look into C:\\garden\\'],
   ['Codex', 'taller than its box', Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n')],
   ['Codex', 'of short lines, taller than its box', shortLines],
   ['Codex', 'that is a numbered list', '1. Water the beds\n2. Weed them'],
@@ -483,6 +511,17 @@ test('A prompt is sent though the box is not made out, once it stands on the scr
   assert.deepEqual({ outcome, sent: terminal.sent.length, last: terminal.sent.at(-1) }, { outcome: { ok: true, pane: 'w1:p1' }, sent: 2, last: 'enter' });
 });
 
+// Something the viewer does not know took the keys, and shows none of them: no Enter follows
+test('A prompt that shows nowhere on the screen is not entered', async () => {
+  const outcomes = await Promise.all([atWork['Claude Code'], atWork.agy].map(async ({ starts, over }) => {
+    const terminal = starts();
+    const composer = over(showing(terminal, ({ sent }) => (sent > 0 ? ['  Settings', '', '  Theme    dark'] : undefined)));
+    return [await composer.send(session, 'Water the beans'), terminal.sent];
+  }));
+
+  assert.deepEqual(outcomes, outcomes.map(() => [{ ok: false, error: 'not-typed' }, ['Water the beans']]));
+});
+
 // A prompt that went into a question of choices stands on its line for words of one's own, the cursor there, where a digit picks no
 // answer: the letters are taken out again, and the page can answer the question. One of many lines makes the question taller than
 // the screen: its keys alone tell of it then
@@ -529,14 +568,15 @@ test('A prompt given back to the box by a question is sent', async () => {
 });
 
 // Claude Code asks already: in view; under a pane scrolled up in herdr, where what is in view tells nothing, its last lines do; or
-// with more to tell than the screen has lines for, its top out of view
+// with more to tell than the screen has lines for, its top out of view, and the keys under it broken in two in a narrow one
 test('A prompt is not typed into what Claude Code asks, however it shows', async () => {
   /** @typedef {Parameters<typeof showing>[1]} Instead */
   /** @type {Instead} */
   const scrolledUp = ({ isInView }) => (isInView ? ['● An earlier answer'] : undefined);
   /** @type {Instead} */
   const tooTall = () => ['  and the last of its forty lines', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend'];
-  const outcomes = await Promise.all([() => undefined, scrolledUp, tooTall].map(async (/** @type {Instead} */ instead) => {
+  const tooTallAndNarrow = () => ['  and the last of its lines', '', ' ❯ 1. Yes', '   2. No', '', ' Tab to amend · Esc to', ' cancel'];
+  const outcomes = await Promise.all([() => undefined, scrolledUp, tooTall, tooTallAndNarrow].map(async (/** @type {Instead} */ instead) => {
     const terminal = simulatedClaude({ shows: 'question' });
     const composer = claudeIs('busy')(showing(terminal, instead));
     return { sent: await composer.send(session, 'fix the flaky test'), now: await composer.sendNow(session, ''), typed: terminal.sent };
@@ -545,6 +585,19 @@ test('A prompt is not typed into what Claude Code asks, however it shows', async
   const asking = { ok: false, error: 'asking' };
   assert.deepEqual(outcomes, outcomes.map(() => ({ sent: asking, now: asking, typed: [] })));
 });
+
+// Its agent is suspended with Ctrl+Z, or ended, just as a prompt comes: the text stands on the line of a shell, which Enter would
+// have run it
+for (const [agent, name] of /** @type {const} */ ([['Claude Code', 'claude'], ['Codex', 'codex'], ['agy', 'agy']])) {
+  test(`${agent}: a prompt that came to a shell is not entered there`, async () => {
+    const terminal = atWork[agent].starts();
+    const shell = showing(terminal, ({ sent }) => (sent > 0 ? ['$ touch the beans'] : undefined));
+    const inItsPane = inPane({ agent: name, pane: 'w1:p1', status: 'busy' });
+    const composer = createComposer({ herdr: shell.run, find: async (id) => (terminal.sent.length === 0 ? inItsPane(id) : { kind: 'outside-herdr', status: 'busy' }) });
+
+    assert.deepEqual([await composer.send(session, 'touch the beans'), terminal.sent], [{ ok: false, error: 'outside-herdr' }, ['touch the beans']]);
+  });
+}
 
 // An Enter the agent took for none is pressed again a second later: not into a question that came up by then. Here the first
 // Enter is lost, and the question comes a second later, with a key pressed in the terminal

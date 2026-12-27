@@ -10,7 +10,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { interpretEntry } from '../public/model/entry.js';
 import { claudeAnswerIn } from './claude-model.js';
-import { codexGoesOnFrom, codexTurnIn, codexUsageIn } from './codex.js';
+import { codexForkedFrom, codexGoesOnFrom, codexPromptsIn, codexTurnIn, codexUsageIn } from './codex.js';
 import { formats } from './formats.js';
 import { openJoined, whileUnchanged } from './joined.js';
 import { isRecord, text } from '../public/model/narrow.js';
@@ -72,6 +72,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   // a session's end tells these. A live pane needs them fresh, whether anyone has asked for the list or not
   const codexCompletion = whileUnchanged(async ({ parts }) => (await lookBack(parts, codexTurnIn))?.completedAt);
   const codexUsageAt = whileUnchanged(({ parts }) => lookBack(parts, codexUsageIn));
+  const codexLastPrompt = whileUnchanged(({ parts }) => lookBack(parts, (lines) => codexPromptsIn(lines).at(-1)));
   const claudeAnswer = whileUnchanged(({ parts }) => lookBack(parts, claudeAnswerIn));
   /** @type {Map<string, SessionFile>} */
   const filesById = new Map();
@@ -388,6 +389,40 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
   }
 
   /**
+   * Finds the files that hold a Codex session's whole conversation. The file of a fork has only what was said in it since.
+   * @param {string} id
+   * @param {number} [end] The byte of its file to stop at.
+   * @returns {Promise<import('./joined.js').Parts | undefined>} Nothing if they do not tell where it was forked.
+   */
+  async function codexConversation(id, end) {
+    const file = await find(id);
+    if (file?.agent !== 'codex') return undefined;
+    const [first, ...later] = file.parts;
+    // of a session that has gone on in another file since it is not told which one it was forked in
+    if (end !== undefined && later.length > 0) return undefined;
+    /** @type {import('./joined.js').Parts} */
+    const itself = end === undefined ? file.parts : [{ ...first, end }];
+    const from = codexForkedFrom((await readLineAt(file.parts, 0).catch(() => undefined)) ?? '');
+    if (from === undefined) return itself;
+    const before = await codexConversation(from.thread, from.end);
+    return before === undefined ? undefined : [...before, ...itself];
+  }
+
+  /** Tells what the user said in Codex's sessions, by which those of one name are told apart (codex-live.js). */
+  const codexPrompts = {
+    /** @param {string} id @returns {Promise<string | undefined>} Nothing if there is none, or if the files do not tell. */
+    async last(id) {
+      const parts = await codexConversation(id);
+      return parts === undefined ? undefined : codexLastPrompt({ agent: 'codex', parts }).catch(() => undefined);
+    },
+    /** @param {string} id @param {(prompt: string) => boolean} isIt */
+    async has(id, isIt) {
+      const parts = await codexConversation(id);
+      return parts !== undefined && (await lookBack(parts, (lines) => codexPromptsIn(lines).some(isIt) || undefined).catch(() => undefined)) === true;
+    },
+  };
+
+  /**
    * Gives Codex's usage of its account. The session that Codex worked in last has the freshest numbers.
    * @returns {Promise<import('../public/model/usage.js').Usage | undefined>}
    */
@@ -426,7 +461,7 @@ export function createSessionIndex(root, { summaryBudgetMs, missRetryMs, codexRo
     return allFiles(fileScan(directories, Date.now(), new Set([id]), id));
   }
 
-  return { list, info, snapshot, changes, summaryOf, claudeModelOf, codexUsage, openSince, find, findSubagent, subagents };
+  return { list, info, snapshot, changes, summaryOf, claudeModelOf, codexPrompts, codexUsage, openSince, find, findSubagent, subagents };
 }
 
 /**
