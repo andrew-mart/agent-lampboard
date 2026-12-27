@@ -9,7 +9,7 @@ const unseen = '[hidden], dialog:not([open]), .parked';
 /** What a session is shown in, and a terminal. */
 const partsOfPage = { feed: '.scroller', box: '.composer-input', outline: '.outline', terminal: '.terminal-pane' };
 /** What can be pressed. */
-const pressable = 'a, button, label, input, textarea, summary, [contenteditable="true"], [role="button"], [role="option"], [role="separator"]';
+const pressable = 'a, button, label, input, textarea, summary, [contenteditable="true"], [role="button"], [role="option"], [role="separator"], .cm-lp-table td';
 
 /**
  * @param {{

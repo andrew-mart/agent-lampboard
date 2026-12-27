@@ -28,14 +28,12 @@ import { saveAsTyped } from './save-as-typed.js';
  * @property {string} placeholder
  * @property {() => void} onChange — something is typed, or that undone: told of at once, the text to be asked for when it is
  *   needed
- * @property {() => void} onBlur — the cursor has left the note
  * @property {(target: OpenTarget) => void} onOpen
  */
 
 /**
  * @typedef {object} OfNotesEditor
  * @property {() => void} focus
- * @property {() => boolean} hasFocus — wherever in the note the cursor is
  * @property {() => void} undo — what was typed undone
  * @property {() => void} redo — done again
  * @property {() => boolean} canUndo — whether there is something to undo
@@ -150,17 +148,26 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     saving.typed();
     showPressable();
   };
+  /** Whether the cursor is in the note, wherever in it: the cell of a table and the code of a block have fields of their own. */
+  const hasCursor = () => element.contains(document.activeElement);
   /** The note as it is, unless it is being typed in. */
   const showNote = () => {
-    if (words.editor()?.hasFocus() === true || !saving.isSaved() || noteSays === words.now()) return;
+    if (hasCursor() || !saving.isSaved() || noteSays === words.now()) return;
     saving.cameAs(noteSays);
     words.replace(noteSays);
     showPressable();
   };
-  const left = () => {
-    saving.saveNow();
-    showNote();
-  };
+  // heard on its way down, before the field the cursor leaves: the box of a table's cell goes from the page at that
+  element.addEventListener(
+    'blur',
+    ({ relatedTarget }) => {
+      if (relatedTarget instanceof window.Node && element.contains(relatedTarget)) return;
+      saving.saveNow();
+      // the editor may be drawing, and takes no other text until it is done
+      queueMicrotask(showNote);
+    },
+    { capture: true },
+  );
   undo.addEventListener('click', () => words.editor()?.undo());
   redo.addEventListener('click', () => words.editor()?.redo());
   // pressed, they take no focus: the cursor stays where it was in the note, on a phone the keyboard stays up
@@ -175,9 +182,9 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     const asked = shownAs;
     const host = h('div', { className: `note-editor-host ${asked}` });
     const making = words.editIn(async (given) => {
-      const made = await mount(host, { text: given, shown: asked, placeholder, onChange: changed, onBlur: left, onOpen });
+      const made = await mount(host, { text: given, shown: asked, placeholder, onChange: changed, onOpen });
       // the cursor may be in the one before, which goes now
-      if (words.editor()?.hasFocus() === true) wantsFocus = true;
+      if (hasCursor()) wantsFocus = true;
       return made;
     });
     const editor = await making.catch(goOnWithout);

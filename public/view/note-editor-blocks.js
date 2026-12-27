@@ -24,7 +24,7 @@ document.head.prepend(styles);
  * @param {MountOptions} options
  * @returns {Promise<MountedEditor>}
  */
-export async function mountBlocksEditor(host, { text, placeholder: words, onChange, onBlur, onOpen }) {
+export async function mountBlocksEditor(host, { text, placeholder: words, onChange, onOpen }) {
   const crepe = new CrepeBuilder({ root: host, defaultValue: text })
     .addFeature(listItem)
     .addFeature(linkTooltip)
@@ -59,13 +59,6 @@ export async function mountBlocksEditor(host, { text, placeholder: words, onChan
     }
     return read.text;
   };
-  // the cursor is in the note also while it is in the code of a block or in a menu over the blocks: ProseMirror itself leaves
-  // those out
-  /** @param {unknown} element */
-  const isInNote = (element) => element instanceof window.Node && host.contains(element);
-  host.addEventListener('focusout', ({ relatedTarget }) => {
-    if (!isInNote(relatedTarget)) onBlur();
-  });
   // a link Ctrl+clicked opens what it names; a plain click puts the cursor in it
   host.addEventListener(
     'mousedown',
@@ -89,7 +82,6 @@ export async function mountBlocksEditor(host, { text, placeholder: words, onChan
       given = { text: next, written: crepe.getMarkdown() };
     },
     focus: () => view.focus(),
-    hasFocus: () => isInNote(document.activeElement),
     undo: () => void undo(view.state, view.dispatch),
     redo: () => void redo(view.state, view.dispatch),
     canUndo: () => undoDepth(view.state) > 0,
