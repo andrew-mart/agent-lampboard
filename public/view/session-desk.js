@@ -21,7 +21,6 @@ import { createViewerStore } from './viewer-store.js';
  * @typedef {object} DeskParts
  * @property {() => import('./file-panel.js').FilePanel} panel — the side panel: it shows what is pinned at the desks, and is
  *   made after them
- * @property {() => void} closeDrawer — on a phone the outline, slid in over the session, makes way for what is opened from it
  * @property {import('./note-editor.js').NotesEditing} editing — what the notes are written in
  * @property {import('./file-icons.js').IconOf} iconOf
  * @property {() => import('../model/folders.js').PathSeparator} separator — how the viewer's computer parts a path
@@ -34,7 +33,7 @@ import { createViewerStore } from './viewer-store.js';
  * @param {DeskParts} parts
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createDesks({ panel, closeDrawer, editing, iconOf, separator, goTo }, overlays) {
+export function createDesks({ panel, editing, iconOf, separator, goTo }, overlays) {
   /** The desk beside the session shown, none while the page shows no session. @type {ReturnType<typeof deskOf> | undefined} */
   let shown;
   /** A note the browser kept, asked for: to open once the notes it is among are read. @type {KeptNote | undefined} */
@@ -107,7 +106,6 @@ export function createDesks({ panel, closeDrawer, editing, iconOf, separator, go
         },
         editorOf: editing.editorIn('panel'),
       }, overlays);
-      closeDrawer();
       panel().showNote({ ...note, id, session: sessionId });
       return note;
     };
@@ -150,20 +148,13 @@ export function createDesks({ panel, closeDrawer, editing, iconOf, separator, go
       showHistory() {
         const list = createNotesHistoryPanel({ steps: notes.history, undo: notes.undo });
         history = { sessionId, list };
-        closeDrawer();
         panel().showNotesHistory(list);
       },
     }, overlays);
     const pinsView = createPinsView({
       pathsOnDisk,
-      open(path) {
-        closeDrawer();
-        panel().open({ path, line: undefined, endLine: undefined });
-      },
-      openFolder(path) {
-        closeDrawer();
-        panel().showFolder(path);
-      },
+      open: (path) => panel().open({ path, line: undefined, endLine: undefined }),
+      openFolder: (path) => panel().showFolder(path),
       unpin: pins.unpin,
       pinPath: pins.pin,
       rename: pins.rename,

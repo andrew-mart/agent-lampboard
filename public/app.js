@@ -197,7 +197,7 @@ watchEdgeSwipe(window, {
   // side panel showed last, a file or a note
   fromRight: () => {
     if (swipeOpens()) drawers.toggle('outline');
-    else if (drawers.shown() === 'outline' && filePanel.reopen()) drawers.close();
+    else if (drawers.shown() === 'outline') filePanel.reopen();
   },
 });
 // a drawer slid in closes by a swipe back toward its side: the session list to the left, the outline to the right
@@ -317,7 +317,6 @@ const notesEditing = createNotesEditing(settings, { open: (file) => filePanel.op
 /** The desks beside the sessions: their notes, the files pinned. */
 const desks = createDesks({
   panel: () => filePanel,
-  closeDrawer: drawers.close,
   editing: notesEditing,
   iconOf,
   separator: folders.separator,
@@ -326,6 +325,7 @@ const desks = createDesks({
 const filePanel = createFilePanel({
   panel: byId('file-panel', HTMLElement),
   layout,
+  onOpen: drawers.close,
   onDocs: () => docsChanged(),
   keptDocs: { read: () => keptJson(readStorage(keptDocsKey)), write: (docs) => writeStorage(keptDocsKey, JSON.stringify(docs)) },
   openKeptNote: desks.openNote,
@@ -621,14 +621,8 @@ function createPage() {
     folders: machine.then((known) => known?.browse ?? []),
     foldersElsewhere: otherComputers.browse,
     look: browsed,
-    openFile: (target) => {
-      drawers.close();
-      filePanel.open(target);
-    },
-    openFolder: (path) => {
-      drawers.close();
-      filePanel.showProject(browsedProjectAt(path));
-    },
+    openFile: (target) => filePanel.open(target),
+    openFolder: (path) => filePanel.showProject(browsedProjectAt(path)),
     iconOf: (name, kind, open) => iconOf(name, kind, open),
     byTouch: () => matchMedia('(pointer: coarse)').matches,
   }, overlays);
@@ -1594,9 +1588,7 @@ function filesButton(folder) {
   button.setAttribute('aria-label', button.title);
   button.addEventListener('click', () => {
     const root = folder();
-    if (root === undefined) return;
-    drawers.close();
-    filePanel.showProject(projectAt(root));
+    if (root !== undefined) filePanel.showProject(projectAt(root));
   });
   return button;
 }
@@ -1613,7 +1605,6 @@ function changesButton(opened) {
   button.title = "The branch's changes";
   button.setAttribute('aria-label', button.title);
   button.addEventListener('click', () => {
-    drawers.close();
     filePanel.showChanges({ load: (base) => fetchChanges(opened, base), loadDiff: (base, file) => fetchFileDiff(opened, base, file) });
   });
   return button;
@@ -1630,10 +1621,7 @@ function historyButton(history) {
   button.classList.add('head-history');
   button.title = "The tab's conversations, and the tabs closed";
   button.setAttribute('aria-label', button.title);
-  button.addEventListener('click', () => {
-    drawers.close();
-    filePanel.showHistory(history);
-  });
+  button.addEventListener('click', () => filePanel.showHistory(history));
   return button;
 }
 

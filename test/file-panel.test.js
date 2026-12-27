@@ -65,6 +65,7 @@ function keptInMemory() {
  * @property {readonly Match[]} lines - the lines the project's search finds a name among
  * @property {Promise<import('../public/view/file-panel.js').OpenInVsCode | undefined>} vscode - VS Code run by the viewer
  * @property {import('../public/view/file-panel.js').FileManager} fileManager - the computer's; the browser is elsewhere
+ * @property {() => void} onOpen - something is opened in it from outside
  * @property {() => void} onDocs - its documents changed, or it was opened or put away
  * @property {import('../public/view/file-panel.js').KeptDocs} kept - where the documents put away are kept: by default a
  *   store of this panel's own
@@ -85,6 +86,7 @@ function filePanel({
   lines = [],
   vscode = Promise.resolve(undefined),
   fileManager = { places: { known: async () => 'none', find: async () => 'none' }, show: () => undefined },
+  onOpen = () => undefined,
   onDocs = () => undefined,
   kept = keptInMemory(),
   openKeptNote = () => undefined,
@@ -102,6 +104,7 @@ function filePanel({
   layout.append(panel);
   window.document.body.append(layout);
   const files = createFilePanel({
+    onOpen,
     onDocs,
     markdownEditor,
     notesEngine: { title: () => 'Edit notes as blocks, as Notion does (Milkdown)', switch: () => undefined },
@@ -2085,6 +2088,38 @@ test('Putting a file away again before it loads preserves the last reading posit
   files.reopen();
   await settled();
   assert.equal(body.scrollTop, 810);
+});
+
+// On a phone the panel is opened from what is slid in over the session, which is to make way for it
+test('Whatever is opened in the panel from outside is told before it shows; a link followed within it is not, nor the way back', async () => {
+  serveTexts({ 'D:/dev/shop/README.md': '# Shop\n' });
+  let opened = 0;
+  const { panel, files } = filePanel({ onOpen: () => void (opened += 1) });
+  /** @type {(() => unknown)[]} */
+  const ways = [
+    () => files.open(at('D:/dev/shop/README.md')),
+    () => files.showChanges(shopChanges),
+    () => files.showHistory(noteShown('history')),
+    () => files.showNote(noteShown('n1')),
+    () => files.showNotesHistory(noteShown('steps')),
+    () => files.showProject(shop),
+    () => files.showFolder('D:/dev/shop/docs/'),
+    () => files.showDoc('note:n1'),
+    () => files.reopen(),
+  ];
+  const told = [];
+  for (const way of ways) {
+    way();
+    told.push(opened);
+    await settled();
+  }
+
+  files.follow(at('D:/dev/shop/README.md'));
+  await settled();
+  await press(panel, '.panel-back');
+
+  // the note shown last is the one reopened: nothing else is opened for that
+  assert.deepEqual([told, opened], [[1, 2, 3, 4, 5, 6, 7, 8, 8], 8]);
 });
 
 // Gone back to the list a file was opened from, the panel shows the list: the file is put away among the documents, and

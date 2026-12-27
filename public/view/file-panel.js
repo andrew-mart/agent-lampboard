@@ -145,6 +145,7 @@ const treeKey = 'viewer.panelTree';
  * @typedef {object} PanelParts
  * @property {HTMLElement} panel
  * @property {HTMLElement} layout
+ * @property {() => void} onOpen — something is opened in it from outside: what covers it on a phone makes way
  * @property {() => void} onDocs — its documents changed, or it was opened or put away: the dock under the feed drawn anew
  * @property {KeptDocs} keptDocs — the documents put away, kept over a reload
  * @property {(id: string, session: string) => void} openKeptNote — a note kept, opened again by the page: it shows it in
@@ -173,7 +174,7 @@ const treeKey = 'viewer.panelTree';
  * @returns {FilePanel}
  */
 export function createFilePanel(parts, overlays) {
-  const { panel, layout, onDocs, keptDocs, openKeptNote, project, folder, folderOrder, pins, iconOf, computers } = parts;
+  const { panel, layout, onOpen, onDocs, keptDocs, openKeptNote, project, folder, folderOrder, pins, iconOf, computers } = parts;
   const name = h('div', { className: 'panel-name' });
   /** What the panel shows, at the head of its title: the file's icon, or the list's */
   const headIcon = h('span', { className: 'panel-icon' }, [icon('read')]);
@@ -497,23 +498,28 @@ export function createFilePanel(parts, overlays) {
     trail.jump({ kind: 'list', list: { ...filesListing(files, 'Back to what was found'), onBack } }, place.line);
   };
 
+  /** Shows something opened from outside the panel. @param {Step} step */
+  const open = (step) => {
+    onOpen();
+    go(trail.open, step);
+  };
   /** @type {FilePanel} */
   const api = {
-    open: (target) => go(trail.open, stepTo(target)),
+    open: (target) => open(stepTo(target)),
     follow: (target) => go(trail.follow, stepTo(target)),
     showChanges(source) {
       const changes = createChangesView({ ...source, openFile: (path) => openFromList({ path, line: undefined, endLine: undefined }) });
       changes.element.replaceChildren(h('div', { className: 'panel-message', text: 'Reading the branch…' }));
-      go(trail.open, listStep(changes, { name: 'Branch changes', short: 'Changes', icon: 'branch', back: "Back to the branch's changes" }));
+      open(listStep(changes, { name: 'Branch changes', short: 'Changes', icon: 'branch', back: "Back to the branch's changes" }));
     },
-    showHistory: (history) => go(trail.open, listStep(history, { name: 'History', icon: 'history', back: 'Back to the history' })),
-    showNotesHistory: (history) => go(trail.open, listStep(history, { name: 'Notes history', icon: 'history', back: 'Back to the notes history' })),
+    showHistory: (history) => open(listStep(history, { name: 'History', icon: 'history', back: 'Back to the history' })),
+    showNotesHistory: (history) => open(listStep(history, { name: 'Notes history', icon: 'history', back: 'Back to the notes history' })),
     showNote(note) {
       const { id, session, element, reload, summary, name, actions } = note;
-      go(trail.open, { kind: 'note', id, session, list: { element, reload, summary, name, icon: 'note', back: undefined, beside: false, actions, note } });
+      open({ kind: 'note', id, session, list: { element, reload, summary, name, icon: 'note', back: undefined, beside: false, actions, note } });
     },
-    showFolder: (path) => go(trail.open, filesOf(path)),
-    showProject: (source) => go(trail.open, { kind: 'list', list: filesListing(projectFiles(source)) }),
+    showFolder: (path) => open(filesOf(path)),
+    showProject: (source) => open({ kind: 'list', list: filesListing(projectFiles(source)) }),
     async listChanged(list) {
       if (holds(list)) await read(list);
     },
@@ -535,7 +541,7 @@ export function createFilePanel(parts, overlays) {
       if (doc === undefined || key === trail.now().doc) return;
       // kept from before a reload: the page opens it, in the session it was opened from, and shows it here
       if (doc.kind === 'note' && doc.list === undefined) openKeptNote(doc.id, doc.session);
-      else go(trail.open, doc);
+      else open(doc);
     },
     forgetDoc: trail.forget,
     top,
