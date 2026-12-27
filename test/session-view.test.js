@@ -650,7 +650,22 @@ test('mountSession_Should_ShowPromptSentFromPage_UntilClaudeWritesItDown', async
   assert.deepEqual({ meanwhile, after }, { meanwhile: ['Check the  limits\nagain'], after: { sent: [], prompts: ['Question', 'Check the limits again'] } });
 });
 
-test('A prompt written down since it was sent is not shown as sent, too; the same words sent anew are, each time', async (t) => {
+test('Of two prompts sent from the page the one written down is not shown as sent any more, the other is', async (t) => {
+  const { view, source } = await mounted(t, undefined);
+  source.emit('open');
+  source.emit('ready');
+  await settled();
+  for (const words of ['Check the limits', 'Then commit']) view.expectPrompt(words, Date.now());
+
+  source.emit('entries', [prompt('u1', 'Check the limits')]);
+  await settled();
+  const shown = [...view.element.querySelectorAll('.msg.user.sent .bubble-text')].map((bubble) => bubble.textContent);
+  view.dispose();
+
+  assert.deepEqual(shown, ['Then commit']);
+});
+
+test('A prompt written down since it was sent is not shown as sent, too; other words are, and the same ones sent anew, each time', async (t) => {
   const { view, source } = await mounted(t, undefined);
   source.emit('open');
   source.emit('entries', [prompt('u1', 'Go on')]);
@@ -659,6 +674,8 @@ test('A prompt written down since it was sent is not shown as sent, too; the sam
   const sentShown = () => view.element.querySelectorAll('.msg.user.sent').length;
   const writtenAt = Date.parse(at);
 
+  view.expectPrompt('Run the tests', writtenAt - 1000);
+  const otherWords = sentShown();
   view.expectPrompt('Go on', writtenAt - 1000);
   const heardLate = sentShown();
   view.expectPrompt('Go on', writtenAt - 1000);
@@ -669,7 +686,7 @@ test('A prompt written down since it was sent is not shown as sent, too; the sam
   const later = sentShown();
   view.dispose();
 
-  assert.deepEqual([heardLate, twice, later], [0, 1, 1]);
+  assert.deepEqual([otherWords, heardLate, twice, later], [1, 1, 2, 1]);
 });
 
 // A call left without its output once the agent is at its prompt — agy, stopped, writes nothing of it — shows cut
