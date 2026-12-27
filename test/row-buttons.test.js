@@ -59,22 +59,25 @@ test("The open row's buttons take the place of its lamp, and its name's box that
   assert.deepEqual([before, dressed, row()], [{ lamp: true, buttons: false, box: false, colour }, { lamp: false, buttons: true, box: false, colour }, { lamp: false, buttons: false, box: true, colour }]);
 });
 
-// The buttons go on another click on the row; while a name is being typed, a fresh look at herdr leaves the box as it
-// is; Escape leaves the name as it was
-test('Another click on the open row puts its buttons away; its name being typed stays while herdr has news', () => {
-  const { element, sidebar, asked } = changingSidebar();
+test('Another click on the open row puts its buttons away', () => {
+  const { element, sidebar } = changingSidebar();
   sidebar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
-  clickOn(element, '.herdr-workspace.selected');
-  clickOn(element, '.herdr-workspace.selected');
-  const hidden = element.querySelector('.herdr-row-actions') === null;
-  clickOn(element, '.herdr-workspace.selected');
-  pressIn(element, '.herdr-row-rename');
 
-  sidebar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, status: 'working' }] }, { opened: { kind: 'session', id: 's1' } }));
-  const kept = element.querySelector('input.herdr-row-name') !== null;
-  element.querySelector('input.herdr-row-name')?.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  for (let click = 0; click < 2; click++) clickOn(element, '.herdr-workspace.selected');
 
-  assert.deepEqual({ hidden, kept, after: element.querySelector('input.herdr-row-name'), asked }, { hidden: true, kept: true, after: null, asked: [] });
+  assert.deepEqual([element.querySelector('.herdr-row-actions'), element.querySelectorAll('.herdr-workspace.selected').length], [null, 1]);
+});
+
+test('The question whether to close what a row is of stays in the row while herdr has news', () => {
+  const { element, sidebar } = changingSidebar();
+  const draw = (/** @type {'idle' | 'working'} */ status) => sidebar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, status }] }, { opened: { kind: 'session', id: 's1' } }));
+  draw('idle');
+  clickOn(element, '.herdr-tab.selected');
+  pressIn(element, '.herdr-row-close');
+
+  draw('working');
+
+  assert.ok(shownIn(element, '.herdr-row-confirm-close'));
 });
 
 // The open session's buttons keep its agent's lamp lit to come back to: pressed while it is kept, a press takes the mark

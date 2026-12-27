@@ -251,6 +251,15 @@ test("Enter on one of the new workspace's buttons is that button's, and starts n
   assert.deepEqual(asked, []);
 });
 
+test('A letter typed in the form of a new workspace opens nothing', () => {
+  const { element, sidebar, asked } = changingSidebar();
+  sidebar.newButton.click();
+
+  for (const box of element.querySelectorAll('.herdr-new-workspace input')) box.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+
+  assert.deepEqual(asked, []);
+});
+
 test('Escape closes the form of a new workspace and leaves the page as it is, a press elsewhere leaves the form', () => {
   const { element, sidebar } = changingSidebar();
   window.document.body.append(sidebar.newButton);

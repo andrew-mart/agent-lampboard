@@ -772,7 +772,7 @@ test('groups_Should_ComeWithLayout_AsWorkspacesArePutInThem', async () => {
   const made = await told();
   outcomes.push(await view.carryOut('moveGroup', { group: 'Work', before: 'Side projects' }));
   const [moved] = await told();
-  outcomes.push(await view.carryOut('renameGroup', { group: 'Side projects', name: 'Home' }), await view.carryOut('renameGroup', { group: 'Home', name: ' ' }), await view.carryOut('groupWorkspace', { workspace: 'w3', group: null }));
+  outcomes.push(await view.carryOut('renameGroup', { group: 'Side projects', name: ' Home ' }), await view.carryOut('renameGroup', { group: 'Home', name: ' ' }), await view.carryOut('groupWorkspace', { workspace: 'w3', group: null }));
 
   assert.deepEqual(
     { none, made, moved, now: await told() },

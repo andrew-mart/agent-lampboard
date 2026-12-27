@@ -20,6 +20,9 @@ const tabClosings = {
   },
 };
 
+/** Whether words are there in a view to be read. @param {HTMLElement} view @param {string} words */
+const tells = (view, words) => [...view.querySelectorAll('*')].some((one) => one.childElementCount === 0 && one.textContent === words && one.closest('[hidden]') === null);
+
 for (const [where, start] of Object.entries(tabClosings)) {
   test(`A tab closed ${where} is closed once at a time, and what herdr did not close can be asked for again`, async () => {
     /** @type {(outcome: import('../public/model/herdr-commands.js').Done) => void} */
@@ -34,7 +37,7 @@ for (const [where, start] of Object.entries(tabClosings)) {
     const onItsWay = { closes: closes(), asking: view.querySelector(yes) !== null };
     answer({ ok: false, error: 'failed' });
     await settled();
-    const told = { refused: view.textContent?.includes(refused), asking: view.querySelector(yes) !== null };
+    const told = { refused: tells(view, refused), asking: view.querySelector(yes) !== null };
     pressIn(view, yes);
     const again = closes();
     answer({ ok: true });

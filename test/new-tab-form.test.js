@@ -129,6 +129,28 @@ test("A new tab opens in the open tab's folder unless another is typed, and tell
   click('.herdr-tab-new-cancel');
 });
 
+test("With the folder's box emptied a new tab opens in the open tab's folder", async () => {
+  const { asked, click } = barAboveSession('s1', inShop);
+  click('.herdr-tab-new');
+  click('.herdr-tab-new-folder');
+
+  typeTabFolder('');
+  click('.herdr-tab-new-shell');
+  await settled();
+
+  assert.deepEqual(asked, [['createTab', { tab: 'w2:t1', start: 'shell' }], ['open', '#/pane/w2:p9']]);
+});
+
+test('That herdr did not open a tab is told as that, its folder not to blame', async () => {
+  const { bar, click } = barAboveSession('s1', inShop, { replies: { createTab: failed } });
+  click('.herdr-tab-new');
+
+  click('.herdr-tab-new-shell');
+  await settled();
+
+  assert.equal(bar.element.querySelector('.herdr-tab-new-failed:not([hidden])')?.textContent, 'herdr did not open a tab.');
+});
+
 test('Clicking outside the new tab form dismisses it without creating a tab or closing it during folder and icon selection', () => {
   const { bar, asked, click } = barAboveSession('s3');
   const outside = window.document.createElement('main');

@@ -1,47 +1,72 @@
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { barAboveSession, changingSidebar, clickOn, drawnFrom, failed, groupedSidebar, moved, nameIn, openOfHerdrs, page, pressIn, settled, shownIn, web, webWithIcon, webWithIdOf, window } from '../test-support/herdr-views.js';
+import { barAboveSession, changingSidebar, clickOn, drawnFrom, failed, moved, nameIn, openOfHerdrs, page, pressIn, settled, shownIn, web, webWithIcon, webWithIdOf, window } from '../test-support/herdr-views.js';
 
 const { workspaceHue } = await import('../public/model/workspace-color.js');
 beforeEach(() => window.document.body.replaceChildren());
 
-/** A name being typed in the sidebar or over the session: how it is started, its box, and what it asks once kept. */
-const namings = /** @type {readonly { what: string, start: () => { view: HTMLElement, box: string, renamed: () => unknown[] } }[]} */ ([
+/**
+ * @typedef {object} Naming
+ * @property {HTMLElement} view
+ * @property {string} box - where the name is typed
+ * @property {() => void} news - herdr has some, and the view is told
+ * @property {() => unknown[]} renamed - what is asked once the name is kept
+ */
+
+/** The names typed in the sidebar and over the session, each as it is before. */
+const namings = /** @type {readonly { what: string, before: string, start: () => Naming }[]} */ ([
   {
     what: "a workspace's name",
+    before: 'web',
     start: () => {
       const { element, sidebar, asked } = changingSidebar();
-      sidebar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
+      const draw = (/** @type {'idle' | 'working'} */ status) => sidebar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, status }] }, { opened: { kind: 'session', id: 's1' } }));
+      draw('idle');
       clickOn(element, '.herdr-workspace.selected');
       pressIn(element, '.herdr-row-rename');
-      return { view: element, box: '.herdr-row-name', renamed: () => asked };
+      return { view: element, box: '.herdr-row-name', news: () => draw('working'), renamed: () => asked };
     },
   },
   {
     what: "a tab's name",
+    before: 'notes',
     start: () => {
       const { bar, asked } = barAboveSession('s3');
       bar.nameOpenTab();
-      return { view: bar.element, box: '.herdr-tab-name', renamed: () => asked };
+      const news = () => bar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, status: 'working' }] }, { opened: { kind: 'session', id: 's3' } }));
+      return { view: bar.element, box: '.herdr-tab-name', news, renamed: () => asked };
     },
   },
   {
     what: "a group's name",
+    before: 'Work',
     start: () => {
-      const { element, asked } = groupedSidebar();
+      const { element, sidebar, asked } = changingSidebar();
+      const draw = (/** @type {'idle' | 'working'} */ status) => sidebar.show(drawnFrom({ herdr: true, groups: ['Work'], workspaces: [{ ...web, status, group: 'Work' }] }));
+      draw('idle');
       pressIn(element, '.herdr-group-label');
-      return { view: element, box: '.herdr-group-name', renamed: () => asked };
+      return { view: element, box: '.herdr-group-name', news: () => draw('working'), renamed: () => asked };
     },
   },
 ]);
 
-for (const { what, start } of namings) {
+for (const { what, before, start } of namings) {
   test(`${what[0]?.toUpperCase()}${what.slice(1)} is typed at once, over the one it had`, () => {
     const { view, box } = start();
     const field = view.querySelector(box);
     assert.ok(field instanceof window.HTMLInputElement);
 
-    assert.deepEqual({ cursor: window.document.activeElement === field, selected: [field.selectionStart, field.selectionEnd] }, { cursor: true, selected: [0, field.value.length] });
+    assert.deepEqual({ cursor: window.document.activeElement === field, over: field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0) }, { cursor: true, over: before });
+  });
+
+  // herdr is looked at every few seconds
+  test(`${what[0]?.toUpperCase()}${what.slice(1)} half typed stays in its box while herdr has news`, () => {
+    const { view, box, news } = start();
+    const field = view.querySelector(box);
+
+    news();
+
+    assert.ok(field !== null && view.querySelector(box) === field);
   });
 }
 
@@ -64,7 +89,7 @@ for (const { what, start } of namings) {
   });
 }
 
-// The open session s1 is in a tab nobody named: its box is empty
+/** The open session s1 is in a tab nobody named: its box is empty. */
 const namingUnnamedTab = () => {
   const { bar, asked } = barAboveSession('s1');
   bar.nameOpenTab();
@@ -214,6 +239,15 @@ for (const [where, start] of Object.entries(tabNamings)) {
     assert.deepEqual([name instanceof window.HTMLInputElement && name.value, button?.textContent, button?.getAttribute('aria-pressed')], ['release', '7d4e1b20', 'true']);
   });
 }
+
+test('A tab with no session running in it has no id to put ahead of its name', () => {
+  const { bar } = barAboveSession();
+  bar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'pane', id: 'w2:p2' } }));
+
+  bar.nameOpenTab();
+
+  assert.deepEqual([shownIn(bar.element, '.herdr-tab-name'), bar.element.querySelector('.herdr-tab-id-prefix')], [true, null]);
+});
 
 test('A workspace named anew keeps the emoji ahead of its name, no icon picked', async () => {
   const { element, sidebar, asked } = changingSidebar();

@@ -60,7 +60,7 @@ test('herdrSidebar_Should_DrawSwitcherRow_WithRobotsGoingOnFromList', (t) => {
 });
 
 // The sessions' order is chosen at the head of their list: their lamps lit first, or the latest change first alone —
-// the button names the order shown; a press goes to the other, and the list follows it at once
+// the button names the order shown; a press goes to the other, and back, and the list follows it at once
 test('herdrSidebar_Should_SwitchSessionsOrder_BetweenLampsFirstAndLatestChangeFirst', () => {
   /** @type {string[]} */
   const chosen = [];
@@ -76,14 +76,16 @@ test('herdrSidebar_Should_SwitchSessionsOrder_BetweenLampsFirstAndLatestChangeFi
 
   sidebar.show(drawnFrom({ herdr: true, workspaces: [finished] }));
   const lampsFirst = shown();
-  element.querySelector('.herdr-order')?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  pressIn(element, '.herdr-order');
+  const latestFirst = shown();
+  pressIn(element, '.herdr-order');
 
   assert.deepEqual(
-    { lampsFirst, latestFirst: shown(), chosen },
+    { lampsFirst, latestFirst, chosen },
     {
       lampsFirst: { order: 'Lamps first', lamps: ['ready', 'idle', 'idle'] },
       latestFirst: { order: 'Latest first', lamps: ['idle', 'ready', 'idle'] },
-      chosen: ['activity'],
+      chosen: ['activity', 'lamps'],
     },
   );
 });
@@ -245,7 +247,7 @@ test('Hidden sessions that were not shown again can be asked for once more', asy
 });
 
 // A session's row in the sidebar dragged onto another workspace takes its tab there; the sessions stay in their order,
-// no place among them marked while it is over them
+// no place among them marked while it is over them. herdr's news wait until it is let go
 test('herdrSidebar_Should_MoveSessionsTabDraggedOntoAnotherWorkspace', async () => {
   const element = window.document.createElement('div');
   window.document.body.append(element);
@@ -265,12 +267,14 @@ test('herdrSidebar_Should_MoveSessionsTabDraggedOntoAnotherWorkspace', async () 
   pointer('pointerdown', row, 50);
   pointer('pointermove', window, 70);
   const marked = element.querySelector('.drop-before, .drop-after') !== null;
+  sidebar.show(drawnFrom({ herdr: true, workspaces: [{ ...web, status: 'working' }, recipes] }));
+  const inHand = element.contains(row);
   pointer('pointermove', window, 2100);
   const lit = recipesRow.classList.contains('drop-into');
   pointer('pointerup', window, 2100);
   await settled();
 
-  assert.deepEqual({ marked, lit, asked, order: order() }, { marked: false, lit: true, asked: [['moveTabToWorkspace', { tab: 'w2:t1', workspace: 'w3' }]], order: before });
+  assert.deepEqual({ marked, inHand, lit, asked, order: order() }, { marked: false, inHand: true, lit: true, asked: [['moveTabToWorkspace', { tab: 'w2:t1', workspace: 'w3' }]], order: before });
 });
 
 // Another session opened: the rows stay as they are — their robots go on — only which one is open moves, and its
@@ -292,6 +296,14 @@ test('herdrSidebar_Should_MoveWhatIsOpen_AndTabItsWorkspaceGoesTo_KeepingRowsAsT
 
   assert.deepEqual([another, openRows()], [['#/s3', '#/s3'], ['#/s1', '#/s3']]);
   assert.ok(rowsAfter.length === rowsBefore.length && rowsAfter.every((row, at) => row === rowsBefore[at]), 'rows made anew');
+});
+
+test('The row of the terminal the page shows is marked as the open one', () => {
+  const { element, sidebar } = changingSidebar();
+
+  sidebar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'pane', id: 'w2:p2' } }));
+
+  assert.deepEqual([...element.querySelectorAll('.herdr-tab.selected')].map((row) => row.getAttribute('href')), ['#/pane/w2:p2']);
 });
 
 test('The sidebar narrowed to a folder lists its workspaces, their status in it, and its sessions alone', () => {
