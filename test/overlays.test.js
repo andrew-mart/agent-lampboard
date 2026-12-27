@@ -686,6 +686,30 @@ test('Who opened it is told by whom it was closed, what was opened from it closi
   assert.deepEqual(told, ['folders by escape', 'folders by press', 'form by press', 'folders by view', 'form by view']);
 });
 
+// "Close this tab?" is asked of one tab. With the page gone to another, by its reader or by itself, it would stand there over
+// the wrong one; the form of a new workspace is as good there. A tab may go on in another session: a name being typed for it is
+// typed on
+test('What belongs to a session or a tab goes as the page shows another, what belongs to none stays', (t) => {
+  const page = emptyPage(t);
+  /** @type {string[]} */
+  const told = [];
+  /** @param {string} name @param {{ of?: string, into?: HTMLElement }} how */
+  const open = (name, { of, into }) => {
+    const element = put('div', { hidden: true, ...(into && { into }) });
+    page.overlays.open(element, { of, onClose: (by) => told.push(`${name} by ${by}`) });
+    return element;
+  };
+  open('rewind', { of: 's1' });
+  open('question', { into: open('menu', { of: 'w1:t1' }) });
+  open('form', {});
+  const closedAt = (/** @type {readonly (string | undefined)[]} */ shown) => {
+    page.overlays.pageShows(shown);
+    return told.splice(0);
+  };
+
+  assert.deepEqual([closedAt(['s1', 'w1:t1']), closedAt(['s2', 'w1:t1']), closedAt(['s3', undefined])], [[], ['rewind by page'], ['question by page', 'menu by page']]);
+});
+
 // A form may be over as the box opened from it closes: closed by it, the form is closed once, and what is open beside it is
 // open still
 test('A form closed by what was opened from it is closed once', (t) => {

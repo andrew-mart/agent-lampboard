@@ -41,13 +41,14 @@ import { iconButton } from './icon-button.js';
  * @property {() => void} hold
  * @property {() => void} drawAnew — whatever herdr has now, held no more
  * @property {() => readonly string[]} groups — those there are, to put a workspace in
+ * @property {() => string | undefined} openTab — herdr's tab that the page shows, by its id: what is open in the lists goes with it
  */
 
 /**
  * @param {RowLists} lists
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
+export function createRowButtons({ isHeld, hold, drawAnew, groups, openTab }, overlays) {
   /** What stands in the place of the open row while its buttons are shown. */
   /** @type {HTMLElement | undefined} */
   let openRow;
@@ -121,7 +122,7 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
     const pick = h('div', { className: 'herdr-group-pick' }, [...groups().map((name) => choice(name, name)), ...(now === undefined ? [] : [choice('No group', undefined)]), box, failed]);
     dressed.after(pick);
     const list = dressed.parentElement;
-    overlays.open(pick, { onClose: drawAnew, openerAnew: () => list?.querySelector('.selected') });
+    overlays.open(pick, { of: openTab(), onClose: drawAnew, openerAnew: () => list?.querySelector('.selected') });
     box.focus();
   };
 
@@ -207,6 +208,7 @@ export function createRowButtons({ isHeld, hold, drawAnew, groups }, overlays) {
         openRow = dressed;
         overlays.open(dressed, {
           insteadOf: row,
+          of: openTab(),
           closesOn: 'escape',
           onClose: () => {
             openRow = undefined;

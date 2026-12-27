@@ -82,8 +82,8 @@ test('tabBar_Should_OpenNewTabForm_OnKey', async () => {
   assert.deepEqual({ asked, whileNaming }, { asked: [['createTab', { tab: 'w2:t3', start: 'claude' }], ['open', '#/pane/w2:p9']], whileNaming: 0 });
 });
 
-// The open tab's buttons duplicate it too: herdr's copy of it opens — its session forked — and the page goes to it; a
-// copy herdr did not open is told beside the buttons, the page staying where it is
+// The open tab's buttons duplicate it too: herdr's copy of it opens — its session forked — and the page goes to it, the
+// buttons put away; a copy herdr did not open is told beside them, the page staying where it is
 test('tabBar_Should_DuplicateOpenTab_And_GoToItsCopy', async () => {
   const copied = barAboveSession('s3');
   const refused = barAboveSession('s3', web, { replies: { duplicateTab: failed } });
@@ -95,8 +95,18 @@ test('tabBar_Should_DuplicateOpenTab_And_GoToItsCopy', async () => {
   await settled();
 
   assert.deepEqual(
-    { copied: copied.asked, refused: refused.asked, told: refused.bar.element.querySelector('.herdr-tab-failed')?.textContent },
-    { copied: [['duplicateTab', { tab: 'w2:t3' }], ['open', '#/pane/w2:p9']], refused: [['duplicateTab', { tab: 'w2:t3' }]], told: 'herdr did not open a copy.' },
+    {
+      copied: copied.asked,
+      refused: refused.asked,
+      told: refused.bar.element.querySelector('.herdr-tab-failed')?.textContent,
+      buttons: [copied, refused].map(({ bar }) => shownIn(bar.element, '.herdr-tab-actions')),
+    },
+    {
+      copied: [['duplicateTab', { tab: 'w2:t3' }], ['open', '#/pane/w2:p9']],
+      refused: [['duplicateTab', { tab: 'w2:t3' }]],
+      told: 'herdr did not open a copy.',
+      buttons: [false, true],
+    },
   );
 });
 
@@ -771,6 +781,60 @@ for (const [what, by, item, leave] of /** @type {const} */ ([
     assert.deepEqual({ meanwhile, after: tabs() }, { meanwhile: 3, after: 2 });
   });
 }
+
+for (const [what, steps] of /** @type {const} */ ([["a tab's icons", ['.herdr-chip.selected', '.herdr-tab-icon-pick']], ["the workspace's icons", ['.herdr-chip-icon']]])) {
+  test(`The page gone to another tab closes ${what}, and the bar follows it`, () => {
+    const { bar, click } = barAboveSession('s3', webWithIcon);
+    const areThere = () => window.document.querySelector('.herdr-icon-palette') !== null;
+    steps.forEach(click);
+    const before = areThere();
+
+    page.overlays.pageShows(['s1', 'w2:t1']);
+    bar.show(drawnFrom({ herdr: true, workspaces: [webWithIcon] }, { opened: { kind: 'session', id: 's1' } }));
+
+    assert.deepEqual([before, areThere(), bar.element.querySelector('.herdr-chip.selected')?.getAttribute('href')], [true, false, '#/s1']);
+  });
+}
+
+// The menu waits there for herdr, and the bar stands still with it. Another tab has nothing to wait for, and what comes changes
+// nothing there
+for (const { what, command, steps } of [
+  { what: 'opens a copy of the one left', command: 'duplicateTab', steps: ['.herdr-chip.selected', '.herdr-tab-duplicate'] },
+  { what: 'changes the icon of the one left', command: 'renameTab', steps: ['.herdr-chip.selected', '.herdr-tab-icon-pick', '.herdr-icon-at-hand button'] },
+]) {
+  for (const reply of [{ ok: true, target: '#/pane/w2:p9' }, failed]) {
+    test(`The bar follows the page gone to another tab while herdr ${what}, ${reply.ok ? 'done' : 'refused'} late`, async () => {
+      /** @type {(reply: object) => void} */
+      let answer = () => undefined;
+      const { bar } = barAboveSession('s3', web, { replies: { [command]: () => new Promise((resolve) => (answer = resolve)) } });
+      for (const step of steps) page.press(window.document.querySelector(step));
+
+      page.overlays.pageShows(['s1', 'w2:t1']);
+      bar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
+      const meanwhile = bar.element.querySelector('.herdr-chip.selected')?.getAttribute('href');
+      bar.nameOpenTab();
+      const box = bar.element.querySelector('.herdr-tab-name');
+      answer(reply);
+      await settled();
+
+      assert.deepEqual([meanwhile, box?.isConnected, bar.element.querySelector('.herdr-tab-failed')], ['#/s1', true, null]);
+    });
+  }
+}
+
+test('The bar follows the page once herdr has refused what was asked for in a menu put away since', async () => {
+  /** @type {(reply: object) => void} */
+  let answer = () => undefined;
+  const { bar, click } = barAboveSession('s3', web, { replies: { duplicateTab: () => new Promise((resolve) => (answer = resolve)) } });
+  ['.herdr-chip.selected', '.herdr-tab-duplicate'].forEach(click);
+  page.escape(window.document.body);
+  bar.show(drawnFrom({ herdr: true, workspaces: [web] }, { opened: { kind: 'session', id: 's1' } }));
+
+  answer(failed);
+  await settled();
+
+  assert.equal(bar.element.querySelector('.herdr-chip.selected')?.getAttribute('href'), '#/s1');
+});
 
 /** @typedef {ReturnType<typeof barAboveSession>} OverSession */
 /** What is asked of herdr under the open tab, by the command that does it. @type {Record<string, { what: string, ask: (over: OverSession) => void }>} */

@@ -70,7 +70,7 @@ export function createRewindDialog({ onDone }, overlays) {
         within.close();
         onDone(sessionId, { says: rewindMessage(reply, agent), prompt: reply.prompt });
       };
-      const within = overlays.open(dialog, { closesOn: 'escape' });
+      const within = overlays.open(dialog, { of: sessionId, closesOn: 'escape' });
       cancel.addEventListener('click', within.close);
     },
   };

@@ -95,15 +95,16 @@ function emojiOf(icon) {
  * @param {object} how
  * @param {import('../model/herdr-commands.js').CarryOut} how.carryOut
  * @param {readonly string[]} how.recentIcons - those picked last, the latest first
+ * @param {string | undefined} how.of - herdr's tab that the page shows, which they go with
  * @param {() => void} how.onDone - one was picked, and herdr has answered
  * @param {(by: import('./overlays.js').ClosedBy) => void} how.onAway - they are put away, none picked
  * @param {import('./overlays.js').Overlays} overlays
  */
-export function pickWorkspaceIcon(from, workspace, { carryOut, recentIcons, onDone, onAway }, overlays) {
+export function pickWorkspaceIcon(from, workspace, { carryOut, recentIcons, of, onDone, onAway }, overlays) {
   /** @param {string | undefined} icon */
   const mark = async (icon) => {
     await nameWorkspace(carryOut, workspace, splitTabIcon(workspace.label).name, { icon });
     onDone();
   };
-  openIconPalette(forWorkspace(recentIcons), { from, hue: String(workspaceHue(workspace.label)), onChoose: (icon) => void mark(icon), onAway }, overlays);
+  openIconPalette(forWorkspace(recentIcons), { from, hue: String(workspaceHue(workspace.label)), of, onChoose: (icon) => void mark(icon), onAway }, overlays);
 }

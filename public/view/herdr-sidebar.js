@@ -118,6 +118,8 @@ export function createHerdrSidebar(element, { carryOut, address, folders, toggle
   let given;
   /** The icons put on tabs and workspaces last, as herdr's layout tells them. */
   const recentIcons = () => given?.lit.recentIcons ?? [];
+  /** The tab the page shows, by its id. */
+  const openTab = () => (given?.opened === undefined ? undefined : placeOf(given.lit, given.opened)?.tab.id);
   /** While a row is being named or closed the lists stay as they are: a look at herdr every few seconds would undo the
    * typing. */
   let busy = false;
@@ -145,6 +147,7 @@ export function createHerdrSidebar(element, { carryOut, address, folders, toggle
     },
     drawAnew: redraw,
     groups: () => given?.lit.groups ?? [],
+    openTab,
   }, overlays);
 
   /**
@@ -215,7 +218,7 @@ export function createHerdrSidebar(element, { carryOut, address, folders, toggle
       event.stopPropagation();
       if (busy) return;
       busy = true;
-      pickWorkspaceIcon(shown, workspace, { carryOut, recentIcons: recentIcons(), onDone: redraw, onAway: goOn }, overlays);
+      pickWorkspaceIcon(shown, workspace, { carryOut, recentIcons: recentIcons(), of: openTab(), onDone: redraw, onAway: goOn }, overlays);
     });
   };
   /**

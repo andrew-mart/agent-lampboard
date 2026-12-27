@@ -1,8 +1,9 @@
 // @ts-check
 // What is open over the page — menus, lists, small forms, questions, a picture — and in what order. A view opens an
 // element here and says what to do once it is closed; the rest is done here: Escape closes the one opened last and that
-// one alone, a press outside closes it, it is kept in its place, and the focus goes back where it came from. The page
-// asks handleEscape before it does anything of its own on Escape: there the key stops the agent.
+// one alone, a press outside closes it, it goes with the session or the tab it belongs to, it is kept in its place, and
+// the focus goes back where it came from. The page asks handleEscape before it does anything of its own on Escape: there
+// the key stops the agent. And it tells what it shows now (pageShows).
 
 /** @typedef {ReturnType<typeof createOverlays>} Overlays */
 
@@ -17,8 +18,9 @@
  */
 
 /**
- * By whom an element was closed: by Escape, by a press outside, or by the view that opened it.
- * @typedef {'escape' | 'press' | 'view'} ClosedBy
+ * By whom an element was closed: by Escape, by a press outside, by the view that opened it, or by the page as it went on to
+ * another session or tab.
+ * @typedef {'escape' | 'press' | 'view' | 'page'} ClosedBy
  */
 
 /**
@@ -27,6 +29,8 @@
  * @property {HTMLElement} [opener] the button that opened it, told by aria-expanded whether it is open. A press on it is
  *   not one outside: the button closes what it opened itself
  * @property {Element} [insteadOf] what it stands in the place of while it is open
+ * @property {string | undefined} [of] the session it belongs to, or the tab of herdr's, by its id: it goes as the page shows
+ *   another. What belongs to none stays, wherever the page goes
  * @property {import('./placing.js').Placing} [place] puts it in its place, now and again as the page moves or something
  *   opens in it; an element opened without one stands where the stylesheet has it
  * @property {ClosesOn} [closesOn] a press, unless told
@@ -313,6 +317,16 @@ export function createOverlays() {
     close(element) {
       const overlay = overlayOf.get(element);
       if (overlay !== undefined) shut(overlay, 'view');
+    },
+    /**
+     * The page shows these now, by their ids: a session, say, and the tab it is in. What belongs to another closes.
+     * @param {readonly (string | undefined)[]} ids
+     */
+    pageShows(ids) {
+      for (const overlay of opened()) {
+        const { of } = overlay.how;
+        if (of !== undefined && !ids.includes(of)) shut(overlay, 'page');
+      }
     },
     /**
      * An Escape that has come to the page: the one opened last is closed by it.
