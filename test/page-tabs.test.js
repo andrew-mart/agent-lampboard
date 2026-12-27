@@ -391,6 +391,15 @@ for (const { where, known, times } of [
   });
 }
 
+test('Ctrl+Tab goes back to a terminal as to a session', async (t) => {
+  const page = await openPage(t, knows, { at: '#/pane/w1:p2' });
+  await page.open(checkout);
+
+  await page.key('Ctrl+Tab');
+
+  assert.equal(page.address(), '#/pane/w1:p2');
+});
+
 test('Ctrl+Tab goes back to the tab opened before, though the page was loaded anew since', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   await page.open(icons);

@@ -7,7 +7,7 @@ import { answer, session } from '../test-support/memory-viewer.js';
 const limits = session({ title: 'Raise the limits', cwd: '/home/ann/shop', minutesAgo: 200, said: [answer('See /home/ann/shop/src/limits.ts:2')] });
 const files = { '/home/ann/shop/src/limits.ts': 'export const perMinute = 60;\nexport const perHour = 900;\n' };
 
-test('A file an answer names opens in the side panel, and put away stands under the feed to open again', async (t) => {
+test('A file an answer names opens in the side panel, and put away stands under the feed to open again, until it is closed', async (t) => {
   const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
   /** The file in the side panel, and those put away. */
   const where = () => [page.texts('.panel-name'), page.texts('.doc-card')];
@@ -17,9 +17,13 @@ test('A file an answer names opens in the side panel, and put away stands under 
   await page.key('Escape');
   const putAway = where();
   await page.press('Open limits.ts');
+  const again = where();
+  await page.key('Escape');
+  await page.press('Close limits.ts');
 
   assert.match(shows, /perMinute = 60;.*perHour = 900;/);
-  assert.deepEqual([opened, putAway, where()], [[['limits.ts'], []], [[], ['limits.ts']], [['limits.ts'], []]]);
+  assert.deepEqual([opened, putAway, again], [[['limits.ts'], []], [[], ['limits.ts']], [['limits.ts'], []]]);
+  assert.deepEqual(where(), [[], []], 'closed for good');
 });
 
 test('A file shown in the side panel is pinned beside the session by its pin, which tells it unpinned there too', async (t) => {

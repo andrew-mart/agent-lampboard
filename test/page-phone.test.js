@@ -99,6 +99,53 @@ test('On a phone a swipe from the left edge slides the list in, one from the rig
   assert.deepEqual([fromLeft, chosen, page.drawer()], ['sessions', undefined, 'outline']);
 });
 
+test('A swipe from an edge of a wide screen slides nothing in', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+
+  await page.swipe('right', { from: 'edge' });
+  const fromLeft = page.drawer();
+  await page.swipe('left', { from: 'edge' });
+
+  assert.deepEqual([fromLeft, page.drawer()], [undefined, undefined]);
+});
+
+test('On a phone the outline swiped from the right edge again gives way to the document the side panel showed last', async (t) => {
+  const files = { '/home/ann/shop/notes.md': 'Freeze on Friday' };
+  const linked = session({ title: 'Plan the release', cwd: '/home/ann/shop', minutesAgo: 1, said: [answer('See /home/ann/shop/notes.md')] });
+  const page = await openPage(t, { sessions: [linked], files }, { at: `#/${linked.id}`, device: 'phone' });
+  await page.press('/home/ann/shop/notes.md');
+  await page.pullDown();
+  const putAway = page.texts('.panel-name');
+
+  await page.swipe('left', { from: 'edge' });
+  const outline = [page.drawer(), page.texts('.panel-name')];
+  await page.swipe('left', { from: 'edge' });
+
+  assert.deepEqual([putAway, outline], [[], ['outline', []]]);
+  assert.deepEqual([page.drawer(), page.texts('.panel-name')], [undefined, ['notes.md']]);
+});
+
+test('On a phone the session shown chosen in the list again shows, the list gone', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+  await page.press('Sessions');
+  await page.press('Every session, latest first');
+
+  await page.press(checkout.title, { in: '.sidebar' });
+
+  assert.deepEqual([page.drawer(), page.title()], [undefined, checkout.title]);
+});
+
+test('On a phone a conversation chosen in the history shows, the history gone', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
+  await page.press("The tab's conversations, and the tabs closed");
+  await page.press('Search the history');
+  await page.type('icons');
+
+  await page.press(icons.title, { in: '.history' });
+
+  assert.deepEqual([page.title(), page.texts('.panel-name')], [icons.title, []]);
+});
+
 test('On a phone a drawer goes back by a swipe toward its side, and the side panel pulled down is put away', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}`, device: 'phone' });
   await page.press('Sessions');

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { prompt, session } from '../test-support/memory-viewer.js';
+import { answer, prompt, session } from '../test-support/memory-viewer.js';
 
 /** A conversation with Codex, and one it was asked aside in: a session of its own. */
 const thread = session({ title: 'Asked in Codex', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'codex' });
@@ -36,6 +36,17 @@ test('The session of the address waits for the list to tell whose it is, and is 
 
   assert.match(page.texts('.composer-hint').join(), /codex resume/);
   assert.equal(page.viewer.asked('POST /api/feeds/watch').length, 1);
+});
+
+test('A skill of Codex that an answer names by its $ goes into the box at a press', async (t) => {
+  const named = session({ title: 'Asked how', cwd: '/home/ann/shop', minutesAgo: 1, agent: 'codex', said: [answer('Send `$show` for a page of it.')] });
+  const page = await openPage(t, { sessions: [named], herdr: { shop: { ask: { session: named } } } });
+  page.viewer.answers('GET /api/commands', [{ name: '$show', hint: '', about: 'Makes a page', source: 'skill' }]);
+  await page.open(named);
+
+  await page.press('$show', { in: '.scroller' });
+
+  assert.equal(page.box().text, '$show');
 });
 
 test('A question asked of Codex aside opens the side conversation it is answered in', async (t) => {
