@@ -3,12 +3,13 @@
 // lives with the work: every herdr workspace, session and device that takes the desk up sees the same notes and files.
 // The pinned files' paths are kept relative to the desk's folder, so the desk goes on naming them when the folder moves;
 // here, read, they are whole. The file: { name, notes, pins, history } — the notes' changes, to undo them.
+import { randomUUID } from 'node:crypto';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord, text } from '../public/model/narrow.js';
-import { parseSteps } from '../public/model/notes-history.js';
-import { parseNotes } from '../public/model/notes.js';
+import { parseSteps, recordStep, stepOf } from '../public/model/notes-history.js';
+import { changeNotes, changesFrom, parseNotes } from '../public/model/notes.js';
 import { parsePins, pinKey } from '../public/model/pins.js';
 import { createStateFile } from './state-file.js';
 import { createTurns } from './turns.js';
@@ -34,9 +35,10 @@ import { createTurns } from './turns.js';
  *   names
  * @property {(path: string, folder: string, follow: FollowDesk) => Promise<DeskMoved | undefined>} move — puts a desk in
  *   another folder's .desks, and refuses where that folder has a desk of its file's name. What another viewer changes on it
- *   at the old place meanwhile goes with it; if it is changed at the new place as well, only what was added at the old one
- *   does. When its file cannot go from the old place, the desk stays there, and nowhere else. But if someone has changed it
- *   at the new place already, it stays at the new one, and the old file is left behind
+ *   at the old place meanwhile goes with it, though it is changed at the new place as well; only the order of its notes and
+ *   the names of its pins stay as they are there. When its file cannot go from the old place, the desk stays there, and
+ *   nowhere else. But if someone has changed it at the new place already, it stays at the new one, and the old file is left
+ *   behind
  *
  * @typedef {(from: string, to: string) => Promise<unknown>} FollowDesk — makes everyone who knows the desk by its path know
  *   the new one. It is called while the desk is at both places, and the other way round when the desk has to stay
@@ -44,6 +46,8 @@ import { createTurns } from './turns.js';
 
 /** The folder within a folder that holds its desks. */
 const desksFolder = '.desks';
+/** How many changes of its notes a desk keeps. */
+const keptSteps = 200;
 
 /**
  * The folder a desk is of: the one whose .desks holds it.
@@ -122,8 +126,8 @@ export function createDeskFiles() {
         const target = join(folder, desksFolder, basename(path));
         if (await isThere(target)) return { ok: false, error: 'exists' };
         const there = fileAt(target);
-        /** The desk as the move has put it at the new place. @type {Desk | undefined} */
-        let copy;
+        /** The desk as it was taken from the old place last, with its paths as they are at the new one. @type {Desk | undefined} */
+        let taken;
         /** Where those who know the desk by its path are led. */
         let ledTo = path;
         /** @param {string} place */
@@ -137,20 +141,21 @@ export function createDeskFiles() {
          * @returns {Promise<boolean>} — whether it is at the new one now: another of its name may have got there meanwhile
          */
         const putThere = async (held) => {
+          const before = taken;
           const desk = withPathsWithin(withWholePaths(held, deskFolder(path)), folder);
           let isAnother = false;
-          const put = await there.change((now) => {
-            isAnother = now !== undefined && copy === undefined;
-            if (isAnother) return now;
-            return now === undefined || isDeepStrictEqual(now, copy) ? desk : withAdded(now, desk);
+          await there.change((now) => {
+            isAnother = now !== undefined && before === undefined;
+            if (now === undefined || isDeepStrictEqual(now, before)) return desk;
+            return before === undefined ? now : withChangesFrom(now, { before, now: desk });
           });
-          if (!isAnother) copy = put;
+          if (!isAnother) taken = desk;
           return !isAnother;
         };
         /** Whoever changes the desk at the new place now waits for this, and finds the desk where it is then. */
         const takeBack = () =>
           there.change(async (now) => {
-            const isChangedThere = now !== undefined && !isDeepStrictEqual(now, copy);
+            const isChangedThere = now !== undefined && !isDeepStrictEqual(now, taken);
             await lead(isChangedThere ? target : path);
             return isChangedThere ? now : undefined;
           });
@@ -166,31 +171,43 @@ export function createDeskFiles() {
           if (left !== undefined) return { ok: false, error: 'exists' };
         } catch (error) {
           // the log has been told of a file that is in the way
-          if (copy !== undefined) await takeBack().catch(() => undefined);
+          if (taken !== undefined) await takeBack().catch(() => undefined);
           if (ledTo === path) throw error;
           console.error(new Error(`The desk was moved to ${target}, and its old file stays at ${path}`, { cause: error }));
           // whatever waited to be put on the desk at the old place is in the old file now
           const left = await fileAt(path).tryRead();
           if (left !== undefined) await putThere(left).catch(() => undefined);
         }
-        return copy === undefined ? undefined : { ok: true, path: target };
+        return taken === undefined ? undefined : { ok: true, path: target };
       }),
   };
 }
 
 /**
- * Adds to a desk what another has more: the notes, the pinned files and the steps that are not on it yet.
+ * Changes the notes of a desk, and keeps the change among its steps.
  * @param {Desk} desk
- * @param {Pick<Desk, 'notes' | 'pins' | 'history'>} other
+ * @param {import('../public/model/notes.js').NoteChange} change
  * @returns {Desk}
  */
-export function withAdded(desk, { notes, pins, history }) {
-  return {
-    ...desk,
-    notes: [...desk.notes, ...notes.filter((note) => !desk.notes.some(({ id }) => id === note.id))],
-    pins: [...desk.pins, ...pins.filter((pin) => !desk.pins.some(({ path }) => pinKey(path) === pinKey(pin.path)))],
-    history: [...desk.history, ...history.filter((step) => !desk.history.some(({ id }) => id === step.id))],
-  };
+export function withNoteChange(desk, change) {
+  const notes = changeNotes(desk.notes, change);
+  const step = stepOf(desk.notes, notes, change, { id: randomUUID(), at: new Date().toISOString() });
+  return { ...desk, notes, history: step === undefined ? desk.history : recordStep(desk.history, step, keptSteps) };
+}
+
+/**
+ * Gives a desk what was changed on it at another place where it was as well.
+ * @param {Desk} desk
+ * @param {{ before: Desk, now: Desk }} other — the desk there, as it was at both places, and as it is
+ * @returns {Desk}
+ */
+function withChangesFrom(desk, { before, now }) {
+  const changed = changesFrom(desk.notes, { before: before.notes, now: now.notes }).reduce(withNoteChange, desk);
+  /** @param {readonly Pin[]} pins @param {Pin} pin */
+  const isAmong = (pins, pin) => pins.some(({ path }) => pinKey(path) === pinKey(pin.path));
+  const pinnedThere = now.pins.filter((pin) => !isAmong(before.pins, pin) && !isAmong(desk.pins, pin));
+  const left = desk.pins.filter((pin) => isAmong(now.pins, pin) || !isAmong(before.pins, pin));
+  return { ...changed, pins: [...pinnedThere, ...left] };
 }
 
 /** @param {string} path */

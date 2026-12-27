@@ -31,7 +31,6 @@ function desksOf(sessions) {
     createDesks({
       registry,
       files: createDeskFiles(),
-      limit: 50,
       place: async (id) => {
         const known = sessions[id];
         return known === undefined ? undefined : { startedIn: known.startedIn === undefined ? undefined : folder(known.startedIn), workspace: known.workspace };

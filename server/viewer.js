@@ -89,7 +89,7 @@ export async function startViewer({
   const herdrView = createHerdrView({ herdr, agents, state, sessions, refreshMs: herdrRefreshMs, restart, turns });
 
   const deskFiles = createDeskFiles();
-  const desks = createDesks({ registry: state.at('desks.json'), files: deskFiles, limit: 200, place: deskPlaceIn({ sessions, herdrView }) });
+  const desks = createDesks({ registry: state.at('desks.json'), files: deskFiles, place: deskPlaceIn({ sessions, herdrView }) });
   await moveNotesOntoDesks(state.at, { sessions, herdrView, files: deskFiles, desks });
 
   // its token is kept by the port: another viewer on this computer has a VS Code of its own

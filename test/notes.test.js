@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changeNotes, markOf, noteFilePath, noteName, noteTitle, notesFolderOf, parseNoteChange, parseNotes } from '../public/model/notes.js';
+import { changeNotes, changesFrom, markOf, noteFilePath, noteName, noteTitle, notesFolderOf, parseNoteChange, parseNotes } from '../public/model/notes.js';
 
 /** @typedef {import('../public/model/notes.js').Note} Note */
 
@@ -134,6 +134,35 @@ for (const { how, over, text, notes, become } of [
     assert.deepEqual(changeNotes(notes, change), become);
   });
 }
+
+// A desk is at two places for a moment as it is moved, or a note goes to a desk that has it from an earlier time. Both texts are
+// kept where they cannot be brought together, as those of two devices are
+for (const { how, before, now, notes, become } of [
+  { how: 'added there come along, in their order', before: notesOf(['n1', 'Plan']), now: notesOf(['n3', 'Rent'], ['n2', 'Food'], ['n1', 'Plan']), notes: notesOf(['n4', 'Ann'], ['n1', 'Plan']), become: notesOf(['n3', 'Rent'], ['n2', 'Food'], ['n4', 'Ann'], ['n1', 'Plan']) },
+  { how: 'removed there go', before: notesOf(['n1', 'Plan'], ['n2', 'Food']), now: notesOf(['n2', 'Food']), notes: notesOf(['n2', 'Food'], ['n1', 'Plan']), become: notesOf(['n2', 'Food']) },
+  { how: 'written on there say so', before: notesOf(['n1', 'Plan']), now: notesOf(['n1', 'Plan, rent']), notes: notesOf(['n1', 'Plan'], ['n2', 'Food']), become: notesOf(['n1', 'Plan, rent'], ['n2', 'Food']) },
+  { how: 'written on here stay as they are', before: notesOf(['n1', 'Plan']), now: notesOf(['n1', 'Plan']), notes: notesOf(['n1', 'Plan, done']), become: notesOf(['n1', 'Plan, done']) },
+  { how: 'written on at both have a note for each', before: notesOf(['n1', 'Plan']), now: notesOf(['n1', 'Plan, rent']), notes: notesOf(['n1', 'Plan, done']), become: notesOf(['new', 'Plan, rent', 'n1'], ['n1', 'Plan, done']) },
+  { how: 'removed there and written on here stay', before: notesOf(['n1', 'Plan']), now: [], notes: notesOf(['n1', 'Plan, done']), become: notesOf(['n1', 'Plan, done']) },
+  { how: 'removed here and written on there are notes of their own', before: notesOf(['n1', 'Plan']), now: notesOf(['n1', 'Plan, rent']), notes: [], become: notesOf(['new', 'Plan, rent', 'n1']) },
+  { how: 'that are here from an earlier time have a note for each text', before: [], now: notesOf(['n1', 'Plan, rent'], ['n2', 'Food']), notes: notesOf(['n1', 'Plan'], ['n2', 'Food']), become: notesOf(['new', 'Plan, rent', 'n1'], ['n1', 'Plan'], ['n2', 'Food']) },
+]) {
+  test(`Of what was changed on another list, notes ${how}`, () => {
+    const known = [...notes, ...now].map(({ id }) => id);
+
+    const changed = changesFrom(notes, { before, now }).reduce(changeNotes, notes);
+
+    assert.deepEqual(changed.map((note) => (known.includes(note.id) ? note : { ...note, id: 'new' })), become);
+  });
+}
+
+test('A note named or set apart on another list is so here, whatever it says by now', () => {
+  const [writtenOn, named] = [{ ...older, text: 'The build is checked' }, { ...older, name: 'Build', shown: /** @type {const} */ ('panel') }];
+
+  const changes = changesFrom([writtenOn], { before: [older], now: [named] });
+
+  assert.deepEqual(changes.reduce(changeNotes, [writtenOn]), [{ ...named, text: 'The build is checked' }]);
+});
 
 test('The note that words were first written in is kept with them', () => {
   const [apart, other] = notesOf(['a', 'Plan, rent', 'n1'], ['n1', 'Plan, done']);

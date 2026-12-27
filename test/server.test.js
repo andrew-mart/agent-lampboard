@@ -260,7 +260,7 @@ async function withServer(
   /** @type {string[]} */
   const deskLookups = [];
   const desks = createDesks({
-    registry: join(work, 'desks.json'), files: createDeskFiles(), limit: 200,
+    registry: join(work, 'desks.json'), files: createDeskFiles(),
     place: async (id) => {
       deskLookups.push(id);
       return places[id];
