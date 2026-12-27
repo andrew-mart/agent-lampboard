@@ -6,14 +6,13 @@ import { parseSkills } from './model/command-suggest.js';
 import { currentIndex, stepTarget } from './model/outline.js';
 import { leftOut } from './model/folder-filter.js';
 import { leftOutOfGroups, parseGroupsShown, withGroupRenamed } from './model/group-filter.js';
-import { parseWorkspaces } from './model/session-list.js';
 import { agentMark } from './view/agent-marks.js';
 import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark-store.js';
 import { createVoiceDock } from './view/voice.js';
 import { createComposer } from './view/composer-view.js';
 import { createPromptBoxes } from './view/prompt-box.js';
 import { foldUsageMeters } from './view/usage-folds.js';
-import { askViewer, refusalIn, tellHerdr, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
+import { askViewer, refusalIn, tellViewer, viewerBackEvent } from './view/ask-viewer.js';
 import { continueOffer, createContinueButton } from './view/continue-button.js';
 import { listenForCopies } from './view/markdown-copy.js';
 import { commandOf } from './view/command-mentions.js';
@@ -27,9 +26,9 @@ import { createFeedColumn } from './view/feed-column.js';
 import { createPageAddress, isHomeScreenApp } from './view/page-address.js';
 import { createListCatchUp } from './view/list-catch-up.js';
 import { createPageState } from './view/page-state.js';
-import { sideLinks, openedAt, parseHerdrLayout, placeOf, runningSessionFolder } from './model/herdr.js';
+import { sideLinks, openedAt, placeOf, runningSessionFolder } from './model/herdr.js';
 import { createFolders } from './view/folder-offers.js';
-import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
+import { tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
 import { createPhraseCount, parsePhrases } from './model/phrases.js';
 import { createFolderFilter } from './view/folder-filter.js';
@@ -42,9 +41,8 @@ import { createPathOpener } from './view/path-opener.js';
 import { createSystemMeters } from './view/system-meters.js';
 import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js';
 import { afterLook } from './model/after-look.js';
-import { answersSeen, keepToggled } from './model/lamps.js';
 import { createChime } from './view/chime.js';
-import { createKeptLamps, createSeenAnswers } from './view/lamp-marks.js';
+import { createHerdrCatchUp } from './view/herdr-catch-up.js';
 import { mountTerminal } from './view/terminal-view.js';
 import { openOfflineStore } from './view/offline-store.js';
 import { createRewindDialog } from './view/rewind-dialog.js';
@@ -56,7 +54,7 @@ import { createOutline } from './view/outline-view.js';
 import { createOverlays } from './view/overlays.js';
 import { createUnsavedNotice } from './view/unsaved-notice.js';
 import { showPicturesPressed } from './view/picture.js';
-import { askerNames, parseArchiveReply, parseOutcome } from './model/composer.js';
+import { askerNames, parseOutcome } from './model/composer.js';
 import { sideButtons } from './view/side-buttons.js';
 import { createTabBar } from './view/tab-bar.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
@@ -109,10 +107,6 @@ import { lockPageZoom } from './view/zoom-lock.js';
  * unheard. They were asked about every three or four seconds, most of a page's requests at rest.
  */
 const toldEveryMs = 60_000;
-// What the viewer answers with nothing in it while nothing changed: each gives the same object then
-const askForLayout = revalidatedPoll('/api/herdr', parseHerdrLayout);
-const askForWorkspaces = revalidatedPoll('/api/workspaces', parseWorkspaces);
-const askForHistory = revalidatedPoll('/api/history', parseHistory);
 /** The account's usage is asked about this often: it is read anew at most with every reply of Claude. */
 const usageEveryMs = 60_000;
 /** How busy the viewer's computer is, asked this often. */
@@ -249,13 +243,9 @@ const listsKept = () => ({
   folder: readStorage(folderFilterKey) || undefined,
   groupsChosen: parseGroupsShown(readStorage(groupFilterKey)),
 });
-/** The answers seen, their agents' lamps out, and the agents kept lit to come back to. */
-const seenAnswers = createSeenAnswers(storageOrNone());
-const keptLamps = createKeptLamps();
 /** What the page knows and what is chosen on it: whatever shows it is drawn from here (view/page-state.js). */
 const state = createPageState({
   ...listsKept(),
-  seen: seenAnswers.now(),
   opened: openedAt(location.hash),
   recentTabs: recentOpened(),
   isInSight: document.visibilityState === 'visible',
@@ -267,23 +257,12 @@ const state = createPageState({
   // of them
   rowsAtOnce: matchMedia('(pointer: coarse)').matches ? 150 : Number.POSITIVE_INFINITY,
 });
-seenAnswers.onChange((seen) => state.change({ seen }));
-keptLamps.onChange((kept) => state.change({ kept }));
+/** herdr as the page has it, and what the page has done there. */
+const herdr = createHerdrCatchUp({ page: window, state, everyMs: toldEveryMs });
 document.addEventListener('visibilitychange', () => state.change({ isInSight: document.visibilityState === 'visible' }));
 window.addEventListener('storage', ({ key }) => {
   if (key === folderFilterKey || key === groupFilterKey || key === sessionOrderKey || key === 'viewer.sidebar') state.change(listsKept());
 });
-/**
- * An agent kept lit to come back to, or its mark taken off: at once on the page, then told to the viewer for the other
- * devices.
- * @param {import('./model/herdr.js').HerdrPane} pane
- */
-const toggleKept = (pane) => keptLamps.change(keepToggled(pane, state.now().kept));
-// what the page shows its reader sees: the lamp of its finished agent goes out, before anything is drawn with it
-state.watch(['layout', 'opened', 'isInSight', 'seen'], ({ layout, opened, isInSight, seen }) => {
-  for (const mark of answersSeen(layout, isInSight ? opened : undefined, seen)) seenAnswers.change(mark);
-});
-
 /**
  * What the viewer says of itself: whether it has an editor, whether it runs VS Code in the browser, how its computer
  * parts a path — asked before the page is made, which waits for it.
@@ -422,7 +401,7 @@ document.addEventListener('keydown', (event) => {
   // the key's place: Ctrl+Й too
   if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.code === 'KeyQ' && !(event.target instanceof Element && event.target.closest('.terminal-view') !== null)) {
     event.preventDefault();
-    toggleKeptOpen();
+    herdr.toggleKeptOpen();
   }
 });
 follow.checked = settings.get('follow') === 'on';
@@ -469,18 +448,16 @@ const feedKeeper = createFeedKeeper({
   everyMs: matchMedia('(pointer: coarse)').matches ? 5 * 60_000 : 60_000,
   tell: state.change,
 });
-const workspacesPoll = pollWhileShown(window, { ask: (patience) => Promise.all([refreshWorkspaces(patience), refreshHistory(patience)]), everyMs: toldEveryMs, first: 'now' });
-// herdr's layout comes with the answers seen and kept: told any of them changed, the three are asked for
-const herdrPoll = pollWhileShown(window, { ask: refreshHerdr, everyMs: toldEveryMs, first: 'now' });
+// nothing is known of it yet
+herdr.changed('all');
 void start();
 feedHub.onChanged((topics) => {
   if (topics === 'all') window.dispatchEvent(new Event(viewerBackEvent));
   // out of sight — a tab behind others — the page asks no more, but for the chime: herdr's agents are asked for as they
   // change, while it is on
   const herdrChanged = topics === 'all' || topics.includes('herdr');
-  if (herdrChanged && document.visibilityState === 'hidden' && settings.get('sound') === 'on') void herdrPoll.look();
-  if (topics === 'all' || topics.some((topic) => topic === 'workspaces' || topic === 'history')) workspacesPoll.poke();
-  if (topics === 'all' || topics.some((topic) => topic === 'herdr' || topic === 'seen' || topic === 'kept')) herdrPoll.poke();
+  if (herdrChanged && document.visibilityState === 'hidden' && settings.get('sound') === 'on') void herdr.look();
+  herdr.changed(topics);
 });
 pollWhileShown(window, { ask: refreshUsage, everyMs: usageEveryMs, first: 'now' });
 pollWhileShown(window, { ask: askForMeters, told: systemMeters.show, everyMs: systemEveryMs, first: 'now' });
@@ -508,15 +485,6 @@ async function start() {
   });
   await listCatchUp.look();
   page.openFromHash();
-}
-
-/** @returns {Storage | undefined} */
-function storageOrNone() {
-  try {
-    return window.localStorage;
-  } catch {
-    return undefined; // the browser keeps nothing for the page
-  }
 }
 
 function createPage() {
@@ -547,7 +515,7 @@ function createPage() {
       if (matchMedia('(max-width: 820px)').matches) filePanel.close();
       address.go(`#/${id}`);
     },
-    reopen: (session) => carryOut('reopenSession', { session }),
+    reopen: (session) => herdr.carryOut('reopenSession', { session }),
     now: () => Date.now(),
   });
   /** @param {import('./model/group-filter.js').GroupsShown} groupsChosen */
@@ -591,11 +559,11 @@ function createPage() {
     return lucideWords;
   };
   const herdrSidebar = createHerdrSidebar(herdrPanel, {
-    carryOut,
+    carryOut: herdr.carryOut,
     open: address.go,
     folders,
     lucideTags,
-    toggleKept,
+    toggleKept: herdr.toggleKept,
     lists: {
       chooseOrder: (sessionOrder) => {
         writeStorage(sessionOrderKey, sessionOrder);
@@ -654,7 +622,7 @@ function createPage() {
     if (next.kind === 'latest-in-folder') return { title: `Claude Code resumes ${named}, the latest conversation of this tab's folder, as claude --continue does` };
     return { title: `${info === undefined ? askerNames.claude : askerNames[info.agent]} resumes ${named}, the conversation that ran here last` };
   };
-  const tabBar = createTabBar({ carryOut, open: address.go, folders, lucideTags, toggleKept, corner: systemMeters.element }, overlays);
+  const tabBar = createTabBar({ carryOut: herdr.carryOut, open: address.go, folders, lucideTags, toggleKept: herdr.toggleKept, corner: systemMeters.element }, overlays);
   /** What the prompt boxes of the sessions hold, whichever of them is shown. */
   const boxes = createPromptBoxes({
     onTaken: (session, text) => {
@@ -727,7 +695,7 @@ function createPage() {
     const herdrTab = herdrTabButtonFor(opened);
     const keepLit = keepLitButtonFor(opened);
     // a tab with nothing running in it offers to go on with its conversation, under the terminal's name
-    const going = createContinueButton((tab) => carryOut('continueTab', { tab }));
+    const going = createContinueButton((tab) => herdr.carryOut('continueTab', { tab }));
     const system = createSystemRow({ page: window, read: readSystem, readProcesses, everyMs: systemEveryMs }, overlays);
     const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
@@ -889,7 +857,7 @@ function createPage() {
     const [tabHistory, branchChanges, vscode, fileManager] = [historyButton(historyView), changesButton(opened), vscodeButton(folder), fileManagerButton(folder)];
     const folds = [tabHistory, branchChanges, herdrTab.button, fileManager].map(labelled);
     // a Codex thread's side conversation open beside it, a side conversation's thread — and Archive (side-buttons.js)
-    const sides = sideButtons(id, { go: (target) => address.go(`#/${target}`), archive: () => archiveSide(id), titleOf: (session) => listedSession(session, state.now())?.title });
+    const sides = sideButtons(id, { go: (target) => address.go(`#/${target}`), archive: () => herdr.archiveSide(id), titleOf: (session) => listedSession(session, state.now())?.title });
     const navigation = [headGroup([drawerButton('outline', 'list', 'Outline'), tabHistory, branchChanges, filesButton(folder)]), headGroup([herdrTab.button, keepLit.button, sides.archive, fileManager])];
     const outlineElement = h('aside', { className: 'outline', attrs: { 'aria-label': 'Outline' } });
     const outline = createOutline({
@@ -1112,7 +1080,7 @@ function createPage() {
     if (current !== undefined) {
       // what was sent to it and not written down never will be; the history of its tab tells it as the one before
       column.feedOf(current.id)?.view.forgetSent();
-      void refreshHistory();
+      void herdr.readHistory();
     }
     address.go(`#/${goTo}`);
   });
@@ -1342,28 +1310,6 @@ async function keepPageForOffline() {
   const pageNow = await fetch('/', { cache: 'no-store' }).catch(() => undefined);
   if (pageNow?.ok) await (await caches.open('viewer-page')).put('/', pageNow);
   await (await caches.open('viewer-files')).addAll([...new Set(files)]);
-}
-
-/**
- * What herdr shows now, told once the marks on its agents are, the answers seen and those kept lit: the lamp of an answer seen
- * on another device does not light up for a moment. Out of the viewer's reach the page keeps what it knew, of herdr as below.
- * @param {Patience} patience
- */
-async function refreshHerdr(patience) {
-  const [layout] = await Promise.all([askForLayout(patience), seenAnswers.look(patience), keptLamps.look(patience)]);
-  if (layout !== undefined) state.change({ layout });
-}
-
-/** The herdr workspaces of the sessions: they group the list and are searched by. @param {Patience} patience */
-async function refreshWorkspaces(patience) {
-  const workspaces = await askForWorkspaces(patience);
-  if (workspaces !== undefined) state.change({ workspaces });
-}
-
-/** Where sessions ran in herdr: it changes as tabs open and close. @param {Patience} [patience] */
-async function refreshHistory(patience) {
-  const history = await askForHistory(patience);
-  if (history !== undefined) state.change({ history });
 }
 
 /**
@@ -1635,7 +1581,7 @@ function herdrTabButtonFor(opened) {
   button.classList.add('head-herdr-tab');
   button.title = opened.kind === 'session' ? "Open the session's tab in herdr" : 'Open the tab in herdr';
   button.setAttribute('aria-label', button.title);
-  return { button, show: herdrTabButton(button, opened, (tab) => void carryOut('focusTab', { tab })) };
+  return { button, show: herdrTabButton(button, opened, (tab) => void herdr.carryOut('focusTab', { tab })) };
 }
 
 /**
@@ -1652,11 +1598,11 @@ function restartButtonFor(sessionId) {
   const compact = compactAtBox(sessionId, readAgyCompact(sessionId));
   /** @param {import('./model/herdr-commands.js').RestartLauncher} launcher @param {'none' | 'given'} variables */
   const restartAs = (launcher, variables) => {
-    if (compact.element.hidden) return carryOut('restartSession', { session: sessionId, variables, launcher });
+    if (compact.element.hidden) return herdr.carryOut('restartSession', { session: sessionId, variables, launcher });
     const at = compact.asked();
     // what is no threshold restarts nothing: the box says why
     if (!at.ok) return Promise.resolve(/** @type {const} */ ({ ok: false, error: 'failed' }));
-    return carryOut('restartSession', { session: sessionId, variables, launcher, compactAt: at.compactAt });
+    return herdr.carryOut('restartSession', { session: sessionId, variables, launcher, compactAt: at.compactAt });
   };
   /** @param {'none' | 'given'} variables @param {'as-it-ran' | 'other'} launcher */
   const made = (variables, launcher) => {
@@ -1667,7 +1613,7 @@ function restartButtonFor(sessionId) {
   // and beside them Claude Code, Codex or agy quit to the tab's shell
   const exiting = h('button', { className: 'head-restart head-exit', attrs: { type: 'button' } });
   // the agent quit, the page goes on to the tab's terminal: the tab stays at its shell, in its workspace
-  const showExit = exitButton(exiting, sessionId, { exit: () => carryOut('exitSession', { session: sessionId }), onExited: (pane) => address.go(`#/pane/${pane}`) });
+  const showExit = exitButton(exiting, sessionId, { exit: () => herdr.carryOut('exitSession', { session: sessionId }), onExited: (pane) => address.go(`#/pane/${pane}`) });
   const named = h('dt', { text: 'Restart' });
   const row = h('div', { className: 'head-detail' }, [named, h('dd', { className: 'head-restarts' }, [compact.element, ...buttons.map(({ button }) => button), exiting])]);
   return {
@@ -1702,15 +1648,7 @@ function keepLitButtonFor(opened) {
   button.classList.add('head-keep-lit');
   button.title = 'Keep its lamp lit, to come back to later — again to let it go out (Ctrl+Q)';
   button.setAttribute('aria-label', button.title);
-  return { button, show: keepLitButton(button, opened, toggleKept) };
-}
-
-/** Ctrl+Q: the agent of what the page shows — a session, a terminal — kept lit to come back to, or let go out. */
-function toggleKeptOpen() {
-  const { opened, layout } = state.now();
-  const place = opened === undefined ? undefined : placeOf(layout, opened);
-  // a tab whose lamps are off has none to keep lit
-  if (place !== undefined && place.tab.lamps !== 'off') toggleKept(place.pane);
+  return { button, show: keepLitButton(button, opened, herdr.toggleKept) };
 }
 
 /**
@@ -1862,26 +1800,4 @@ function recentOpened() {
   } catch {
     return []; // not what the page wrote: none opened
   }
-}
-
-/**
- * A command carried out in herdr; once it is, the page looks at herdr again, so the change shows at once — in the sessions'
- * own list too, where the robots of a tab go out with its lamps.
- * @type {import('./model/herdr-commands.js').CarryOut}
- */
-async function carryOut(name, parts) {
-  const outcome = await tellHerdr(name, parts);
-  if (outcome.ok) await herdrPoll.look();
-  return outcome;
-}
-
-/**
- * A Codex side conversation archived, as Codex archives it in its terminal; none told — the viewer out of reach — not done.
- * @param {string} session
- * @returns {Promise<import('./model/composer.js').ArchiveReply>}
- */
-async function archiveSide(session) {
-  const reply = parseArchiveReply(await tellViewer('/api/side/archive', { session }));
-  if (reply?.ok) await herdrPoll.look();
-  return reply ?? { ok: false, error: 'send-failed' };
 }
