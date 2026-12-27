@@ -32,7 +32,8 @@ const waitsForReader = 'It may be in the terminal already: take it back once the
  * @property {(change: Partial<Held>) => void} set
  * @property {(text: string, tone: import('../model/box-state.js').Notice['tone']) => void} say
  * @property {() => Promise<void>} look — the terminal is looked at, and what waits goes
- * @property {() => boolean} isDraftKept — whether the browser keeps the words in the box
+ * @property {() => 'here' | 'elsewhere' | 'nowhere'} draftWritten — where the words that the browser keeps of the box were written
+ *   last: by this page, or by another one since; nowhere: it keeps none
  * @property {(prompt: Waiting) => void} takeIn — a prompt out of the line goes into the box, after what it holds
  * @property {(text: string, sentAt: number) => void} onTaken — a prompt is in the terminal; sentAt: when its reader sent it, ms
  */
@@ -41,7 +42,7 @@ const waitsForReader = 'It may be in the terminal already: take it back once the
  * @param {string} session
  * @param {BoxAround} box
  */
-export function createBoxPrompts(session, { held, set, say, look, isDraftKept, takeIn, onTaken }) {
+export function createBoxPrompts(session, { held, set, say, look, draftWritten, takeIn, onTaken }) {
   /** The one that the viewer is being told of, by its id. @type {string | undefined} */
   let going;
   /** The line as the browser has it now, another tab changing it too, but for the prompt that stands in the field. */
@@ -91,7 +92,7 @@ export function createBoxPrompts(session, { held, set, say, look, isDraftKept, t
   /** Words alone, to go after others or once the viewer is there. @param {NewPrompt} prompt @param {string} why */
   const lineUp = (prompt, why) => {
     line.add(prompt, held().sending?.id);
-    if (!line.isKept() && isDraftKept()) {
+    if (!line.isKept() && draftWritten() !== 'nowhere') {
       line.leave(prompt.id);
       return say('This browser has no room to keep the prompt until it goes: it stays in the box.', 'error');
     }
@@ -219,7 +220,8 @@ export function createBoxPrompts(session, { held, set, say, look, isDraftKept, t
     say(why, 'busy');
   };
   /**
-   * The one in the field is in the box again, before what was typed there since. Where another tab took it back, that one has it.
+   * The one in the field is in the box again, before what was typed there since. Where another tab wrote in the box meanwhile it stays
+   * beside those words, in the line; where another tab took it back, that one has it.
    * @param {NewPrompt} prompt
    * @param {string} why
    * @param {readonly string[]} [missing] - those of its pictures that the viewer has no longer, by their names there
@@ -228,11 +230,12 @@ export function createBoxPrompts(session, { held, set, say, look, isDraftKept, t
     const sent = held().sending?.images ?? [];
     const images = sent.map((image) => (image.uploaded !== undefined && missing.includes(image.uploaded) ? { ...image, uploaded: undefined } : image));
     signal('arrow');
-    if (isGone(id)) {
+    if (isGone(id) || draftWritten() === 'elsewhere') {
+      if (isGone(id)) say('Another tab has the prompt now: in its box, or among those that wait here.', 'busy');
+      line.goesByAnotherId(id, why);
       // the viewer having all of them, they went along by their names there
       const left = uploads === undefined || missing.length > 0 ? images : [];
-      stands(undefined, { images: [...left, ...held().images] });
-      return say('Another tab has the prompt now: in its box, or among those that wait here.', 'busy');
+      return stands(undefined, { images: [...left, ...held().images] });
     }
     // in the box first: the page may be closed in between
     stands(undefined, { text: oneAfterAnother(text, held().text), images: [...images, ...held().images] });

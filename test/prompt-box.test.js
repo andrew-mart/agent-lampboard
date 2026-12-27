@@ -976,6 +976,23 @@ test('A prompt cut short once more, at another place, comes back though the term
   assert.equal(page.shown().text, 'Check the totals');
 });
 
+test('A prompt that came cut short is left with the viewer by a page that shows its box no more as it hears of it', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  page.box.poke();
+  const late = page.viewer.next('GET /api/live');
+  page.leave();
+  const other = openPage(t, { after: page });
+  await other.open();
+  other.box.type('Then commit');
+
+  await late.answer({ ...idle, cut: { text: 'Run the tests', lost: 4, after: 'Run' } });
+  const kept = [page.draft(), page.told()];
+  await page.open();
+
+  assert.deepEqual([kept, page.shown().text], [['Then commit', []], 'Then commit']);
+});
+
 test('A prompt cut short may go through a file for as long as it is in the box, or on its way from it', async (t) => {
   /** @type {Record<string, (page: Page) => Promise<void> | void>} */
   const ways = {
@@ -1277,6 +1294,112 @@ test('Nothing of a prompt with pictures or of one set aside is left in the brows
 
   assert.deepEqual(page.shown().text.split('\n\n'), ['Look at this', 'Then commit']);
   assert.deepEqual([kept, page.draft()], [[2, 0, 2, 1], page.shown().text]);
+});
+
+test('A prompt refused after another tab wrote in the box stands beside those words with its pictures, to be sent again or taken back', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  await page.box.attach([picture('shot.png')]);
+  await page.write('Look at this');
+  const request = await uploaded(page);
+  page.leave();
+  const other = openPage(t, { after: page });
+  await other.open();
+  other.box.type('Half a thought');
+
+  await request.answer(refused);
+  // the other tab was at it, too
+  await other.viewer.next('POST /api/send').answer(isBack);
+  await page.open();
+  const [stands] = page.shown().waiting;
+  const seen = [page.draft(), page.shown().text, page.shown().images, stands?.text, stands?.refused];
+  const saidThere = other.shown().notice;
+  page.box.sendWaitingAgain(stands?.id ?? '');
+  await settled();
+  const again = page.viewer.next('POST /api/send');
+
+  assert.deepEqual(seen, ['Half a thought', 'Half a thought', [], 'Look at this', 'The session is no longer running.']);
+  assert.deepEqual([again.body.text, again.body.uploads, saidThere], ['Look at this', ['shot.png'], undefined]);
+  assert.notEqual(again.body.id, request.body.id, 'nothing is typed any more under the id it was refused by');
+});
+
+test('Pictures that could not go up are in the box of their page, though the words stand beside those that another tab wrote', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  await page.box.attach([picture('shot.png')]);
+  await page.write('Look at this');
+  const other = openPage(t, { after: page });
+  await isSeen(page, idle);
+  await other.open();
+  other.box.type('Half a thought');
+
+  page.box.cancelUpload();
+  await settled();
+
+  assert.deepEqual([page.shown().images.length, page.shown().sending, page.draft()], [1, undefined, 'Half a thought']);
+  assert.deepEqual(page.shown().waiting.map(({ text, refused: why }) => [text, why]), [['Look at this', 'Upload cancelled.']]);
+});
+
+test('What the agent gives back comes before what another tab wrote in the box since, and one set aside after it', async (t) => {
+  const page = openPage(t);
+  await page.open(busy);
+  page.box.type('Old');
+  page.box.stop();
+  const other = openPage(t, { after: page });
+  other.box.type('Half a thought');
+
+  await page.viewer.next('POST /api/interrupt').answer({ ok: true, pane: 'w1:p1', prompt: 'Run the tests' });
+  const givenBack = [page.shown().text, page.draft()];
+  other.box.type('A whole one');
+  page.box.takeLater({ id: 'l1', text: 'Then commit', at: '2026-11-10T12:00:00.000Z' });
+
+  assert.deepEqual(givenBack, Array(2).fill('Run the tests\n\nHalf a thought'));
+  assert.deepEqual([page.shown().text, page.draft()], Array(2).fill('A whole one\n\nThen commit'));
+});
+
+test('What another tab writes in the box shows here as it is written; what it keeps of something else does not', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  /** @param {string} key @param {string} value */
+  const storesElsewhere = (key, value) => {
+    window.localStorage.setItem(key, value);
+    window.dispatchEvent(new window.StorageEvent('storage', { key }));
+  };
+
+  storesElsewhere(`viewer.draft.${page.session}`, 'Half a thought');
+  const seen = [page.shown().text];
+  window.localStorage.setItem(`viewer.draft.${page.session}`, 'A whole one');
+  storesElsewhere('viewer.theme', 'dark');
+  seen.push(page.shown().text);
+  window.dispatchEvent(new window.StorageEvent('storage', { key: null }));
+  seen.push(page.shown().text);
+  page.leave();
+  storesElsewhere(`viewer.draft.${page.session}`, 'Another');
+  await page.open();
+  seen.push(page.shown().text);
+
+  assert.deepEqual(seen, ['Half a thought', 'Half a thought', 'A whole one', 'Another']);
+});
+
+// a tab behind others may hear late of what is done in another one
+test('Words that another tab has sent, or set aside, do not go from a box that shows them still', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  const beside = openPage(t, { after: page });
+  await beside.open();
+  const seen = [];
+  for (const act of /** @type {const} */ (['send', 'setAside'])) {
+    page.box.type('Run the tests');
+    beside.leave();
+    await beside.open();
+    const shown = beside.shown().text;
+    for (const tab of [page, beside]) tab.box[act]();
+    await settled();
+    seen.push([shown, page.told(), beside.shown().text]);
+    await page.viewer.next(act === 'send' ? 'POST /api/send' : 'POST /api/later').answer(act === 'send' ? taken : []);
+  }
+
+  assert.deepEqual(seen, [['Run the tests', ['POST /api/send'], ''], ['Run the tests', ['POST /api/later'], '']]);
 });
 
 test('Where the browser has no more room a prompt that cannot go now stays in the box, and one on its way is kept with it until it is there', async (t) => {

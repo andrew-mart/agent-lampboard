@@ -110,10 +110,24 @@ function createPromptBox(session, page) {
 
   // ---------- What comes into the box
 
+  /** Another tab wrote in the box since this page did. */
+  const isWrittenElsewhere = () => isDraftKept && recall(draftKey) !== draft;
+  /** What another tab wrote in the box since is in it here, too; what it sent from there is not. */
+  const catchUp = () => {
+    if (!isWrittenElsewhere()) return;
+    draft = recall(draftKey);
+    set({ text: draft });
+  };
   /** Words written before those in the box. @param {string} words */
-  const putBefore = (words) => set({ text: oneAfterAnother(words, held.text) });
+  const putBefore = (words) => {
+    catchUp();
+    set({ text: oneAfterAnother(words, held.text) });
+  };
   /** Words the reader asked for, to go on with. @param {string} words */
-  const putAfter = (words) => set({ text: oneAfterAnother(held.text, words) });
+  const putAfter = (words) => {
+    catchUp();
+    set({ text: oneAfterAnother(held.text, words) });
+  };
   /**
    * Pictures read into the box, one after another; the prompt does not go without them meanwhile.
    * @param {readonly (Blob | Promise<Blob | undefined>)[]} files — none: it did not come
@@ -142,6 +156,7 @@ function createPromptBox(session, page) {
    * @param {string} prompt
    */
   const giveBack = (prompt) => {
+    catchUp();
     const { text, images } = promptForBox(prompt, held.text);
     set({ text });
     loadAgain(images);
@@ -154,7 +169,7 @@ function createPromptBox(session, page) {
     set,
     say,
     look: () => look(),
-    isDraftKept: () => isDraftKept,
+    draftWritten: () => (isDraftKept ? (isWrittenElsewhere() ? 'elsewhere' : 'here') : 'nowhere'),
     takeIn({ text, uploads = [] }) {
       putAfter(text);
       loadAgain(uploads.map(uploadAddress));
@@ -166,6 +181,7 @@ function createPromptBox(session, page) {
    * @param {Parameters<typeof prompts.send>[0]} [how]
    */
   const send = (how) => {
+    catchUp();
     const question = sideQuestionOf(held.text);
     if (question === undefined) prompts.send(how);
     else if (whatCan(held).send) askAside(question);
@@ -181,6 +197,7 @@ function createPromptBox(session, page) {
     },
   });
   const setAside = () => {
+    catchUp();
     if (draw === undefined || !whatCan(held).setAside) return;
     later.add({ id: newId(), text: held.text.trim(), at: new Date().toISOString() });
     set({ text: '' });
@@ -216,6 +233,7 @@ function createPromptBox(session, page) {
       return;
     }
     const why = reply === undefined ? noAnswer : btwMessage(reply.error, agent);
+    catchUp();
     if (held.text.trim() !== '' || held.images.length > 0) return side.leaveRefused(question, why);
     set({ text: `/btw ${question}` });
     say(`${why} The question is back in the box.`, 'error');
@@ -247,8 +265,9 @@ function createPromptBox(session, page) {
     set({ terminal, queued: live?.state === 'live' ? live.queued : [] });
     prompts.showLine();
     const cut = parseHeldCut(json);
-    if (cut !== undefined) takeCut(cut);
-    else if (live !== undefined) cutTaken = undefined;
+    if (cut === undefined && live !== undefined) cutTaken = undefined;
+    // it is for a page that shows the box: this one may have been left while it looked
+    else if (cut !== undefined && draw !== undefined) takeCut(cut);
     // not while the agent asks something, or its terminal shows a thread that takes no prompt: it would go to that. Nor while
     // the session does not run, or herdr is away: it may be for a moment, and what was refused then would wait for the reader
     if (live?.state === 'live' && terminal.view.enabled) void prompts.flush();
@@ -286,9 +305,9 @@ function createPromptBox(session, page) {
      */
     show(whose, drawIt) {
       agent = whose;
+      catchUp();
       draw = drawIt;
-      const kept = recall(draftKey);
-      set({ ...(isDraftKept && kept !== draft ? { text: kept } : {}), terminal: notHeard(agent), queued: [], later: later.open(), sideQuestion: side.now(), answered: side.answered() });
+      set({ terminal: notHeard(agent), queued: [], later: later.open(), sideQuestion: side.now(), answered: side.answered() });
       prompts.showLine();
       // asked by a page before this one, reloaded since: its request went with it
       const left = side.leftAsking();
@@ -298,8 +317,14 @@ function createPromptBox(session, page) {
       // online again, what waits is not to wait for the next look
       const onOnline = () => void look();
       window.addEventListener('online', onOnline);
+      /** Another tab changed what the browser keeps. @param {StorageEvent} event */
+      const onStorage = ({ key }) => {
+        if (key === draftKey || key === null) catchUp();
+      };
+      window.addEventListener('storage', onStorage);
       return () => {
         window.removeEventListener('online', onOnline);
+        window.removeEventListener('storage', onStorage);
         polling.stop();
         poke = () => {};
         later.close();
