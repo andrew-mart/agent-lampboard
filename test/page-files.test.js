@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
-import { dirname, join } from 'node:path';
+import { syncBuiltinESMExports } from 'node:module';
+import { basename, dirname, join, sep } from 'node:path';
 import { createPageFiles } from '../server/page-files.js';
 import { tempDir } from '../test-support/temp-dir.js';
 
@@ -37,15 +38,53 @@ async function startedOver(t, folder) {
   return { build: page.build, get };
 }
 
+/**
+ * An update of the packages puts another version in the place of theirs: of all their files, or of those of a name.
+ * @param {import('node:test').TestContext} t @param {string} [name]
+ */
+function updatePackages(t, name) {
+  const { readFile } = fs;
+  /** @param {unknown} path */
+  const isUpdated = (path) => typeof path === 'string' && path.includes(`${sep}node_modules${sep}`) && (name === undefined || basename(path) === name);
+  t.mock.method(fs, 'readFile', async (/** @type {Parameters<typeof readFile>} */ ...asked) => (isUpdated(asked[0]) ? Buffer.from('of another version') : readFile(...asked)));
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+}
+
+/** What the page loads from the packages as it goes, and runs. */
+const late = [
+  ...['mermaid.js', 'jszip.js', 'docx-preview.js', 'pako.js', 'utif.js', 'pdfjs/pdf.mjs', 'pdfjs/pdf.worker.mjs', 'pdfjs/wasm/openjpeg.wasm', 'pdfjs/wasm/openjpeg_nowasm_fallback.js', 'pdfjs/wasm/jbig2.wasm', 'pdfjs/wasm/qcms_bg.wasm'].map((name) => `/vendor/file-views/${name}`),
+  // dockerfile.js has it imported from beside it
+  '/vendor/cm/@codemirror/legacy-modes/mode/simple-mode.js',
+];
+
+// pdf.js, for one, does not run with a worker of another version
+test('What runs in the page is of the packages that the viewer was started with, though an update has put others in their place', async (t) => {
+  const folder = tempDir('page-files-');
+  await write(folder, pageOf('old'));
+  const { build, get } = await startedOver(t, folder);
+  const all = () => Promise.all(late.map((address) => get(`/b/${build}${address}`)));
+  const before = await all();
+
+  updatePackages(t);
+  const after = await all();
+
+  assert.deepEqual(late.filter((_, n) => typeof before[n] !== 'string'), [], 'not given at all');
+  assert.deepEqual(late.filter((_, n) => after[n] !== before[n]), [], 'of another version');
+});
+
 // npm, or git, puts the new files there while the viewer runs, and it may be a while before that is started anew
 test('A viewer goes on with the page it was started with, though an update has put other files in the place of its own', async (t) => {
   const folder = tempDir('page-files-');
   await write(folder, pageOf('old'));
   const { build, get } = await startedOver(t, folder);
-  const all = async () => [await get('/'), await get(`/b/${build}/app.js`), await get(`/b/${build}/view/list.js`), await get(`/b/${build}/view/rows.js`)];
+  const all = async () => [await get('/'), await get(`/b/${build}/app.js`), await get(`/b/${build}/view/list.js`), await get(`/b/${build}/rows.svg`)];
   const before = await all();
 
-  await write(folder, { ...pageOf('new'), 'view/rows.js': 'export const rows = 1;\n' });
+  await write(folder, { ...pageOf('new'), 'rows.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>\n' });
   await rm(join(folder, 'view/list.js'));
 
   assert.match(String(before[0]), new RegExp(`src="/b/${build}/app.js".*href="/b/${build}/view/list.js".*old`, 's'));
@@ -62,7 +101,10 @@ test('The build of the page is told by what is in its files alone', async (t) =>
   const again = await startedOver(t, folder);
   await write(folder, { 'view/list.js': "export const list = () => 'new';\n" });
   const changed = await startedOver(t, folder);
+  updatePackages(t, 'pdf.worker.min.mjs');
+  const withPackage = await startedOver(t, folder);
 
   assert.equal(again.build, build);
   assert.notEqual(changed.build, build);
+  assert.notEqual(withPackage.build, changed.build);
 });

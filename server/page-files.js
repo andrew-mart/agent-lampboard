@@ -72,6 +72,10 @@ function lucideIconFile(pathname) {
 
 /** The file panel's views (file-views): the bundle, its styles, and what they load as they go — pdf.js, mermaid. */
 const fileViewsPrefix = '/vendor/file-views/';
+/** The bundle, its styles, and the scripts that they load. */
+const fileViewsNames = ['file-views.js', 'file-views.css', 'mermaid.js', 'jszip.js', 'docx-preview.js', 'pako.js', 'utif.js', 'pdfjs/pdf.mjs', 'pdfjs/pdf.worker.mjs'];
+/** One of pdf.js's decoders, which are in a folder of their own. */
+const pdfDecoder = 'pdfjs/wasm/openjpeg.wasm';
 
 /**
  * @param {string} pathname
@@ -103,6 +107,9 @@ const contentTypes = {
   // compiled as it streams in only with its own type: pdf.js's decoders
   '.wasm': 'application/wasm',
 };
+
+/** A file that runs in the page. */
+const runs = /\.(?:m?js|wasm)$/;
 
 /** A page file under a build's path: /b/<build>/app.js is /app.js of that build. */
 const buildPath = /^\/b\/([0-9a-f]{1,64})(\/.+)$/;
@@ -186,7 +193,7 @@ export async function createPageFiles(palette, folder = publicDir) {
 
 /**
  * A page as its files are now. An update puts others in their place while the viewer still runs, until it is started anew: it
- * goes on with these, some eight megabytes, and its page stays of one build.
+ * goes on with these, some fifteen megabytes, and its page stays of one build.
  * @param {string} folder
  */
 async function readPage(folder) {
@@ -202,19 +209,29 @@ async function readPage(folder) {
  */
 async function filesOfBuild(folder) {
   const own = (await readdir(folder, { recursive: true, withFileTypes: true })).flatMap((one) => (one.isFile() ? [join(one.parentPath, one.name)] : []));
-  const views = ['file-views.js', 'file-views.css'].flatMap((name) => assetFile(name) ?? []);
-  const paths = [...own, ...vendor.values(), ...views, ...editorModuleFiles(), fileIconsManifest].sort();
+  const paths = [...own, ...vendor.values(), ...(await fileViewsFiles()), ...editorModuleFiles(), fileIconsManifest].sort();
   const bodies = await Promise.all(paths.map((path) => readFile(path)));
   return new Map(bodies.map((body, at) => [paths[at] ?? '', { body, tag: tagOf(body) }]));
 }
 
+/** The file views, and what runs of all that they load as they go. */
+async function fileViewsFiles() {
+  const named = fileViewsNames.flatMap((name) => assetFile(name) ?? []);
+  const decoder = assetFile(pdfDecoder);
+  if (decoder === undefined) return named;
+  const decoders = (await readdir(dirname(decoder))).filter((name) => runs.test(name));
+  return [...named, ...decoders.map((name) => join(dirname(decoder), name))];
+}
+
 /**
- * What the page takes from a package for itself alone, read as it is asked for: an icon, a font, a piece of the file views.
+ * What the page takes from a package only to draw it, read as it is asked for: an icon, a font, a map of characters. There are
+ * thousands, and one that an update has put there since is drawn as well. What runs is held, or not given: of another version, it
+ * may not run with the rest.
  * @param {string} folder — the page's own files: one that was not there as the viewer started is of another build
  * @param {string} path
  */
 async function fileOfPackage(folder, path) {
-  const body = path.startsWith(folder + sep) ? undefined : await readFile(path).catch(() => undefined);
+  const body = path.startsWith(folder + sep) || runs.test(path) ? undefined : await readFile(path).catch(() => undefined);
   return body === undefined ? undefined : { body, tag: tagOf(body) };
 }
 

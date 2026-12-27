@@ -9,7 +9,7 @@ import { isRecord } from '../public/model/narrow.js';
 
 export const editorModulesPrefix = '/vendor/cm/';
 
-/** The modules the editor imports by name, and the ones they import by name in turn. */
+/** The modules the editor imports by name, and the ones they import in turn, by name or from beside them. */
 const modules = [
   '@codemirror/state',
   '@codemirror/view',
@@ -40,6 +40,7 @@ const modules = [
   '@codemirror/legacy-modes/mode/properties',
   '@codemirror/legacy-modes/mode/ruby',
   '@codemirror/legacy-modes/mode/shell',
+  '@codemirror/legacy-modes/mode/simple-mode',
   '@codemirror/legacy-modes/mode/toml',
   '@lezer/common',
   '@lezer/cpp',
