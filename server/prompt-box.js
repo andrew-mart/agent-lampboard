@@ -9,11 +9,11 @@ import { briefLooks, endsDrawn, isSameDrawn, lettersDrawn, settleOn, settleWhile
  * @typedef {import('./agent-terminal.js').Terminal} Terminal
  * @typedef {import('./agent-terminal.js').AgentTerminal} AgentTerminal
  * @typedef {import('./agent-terminal.js').PromptBox} PromptBox
- * @typedef {import('../public/model/composer.js').SendRefusal} SendRefusal
- * @typedef {{ ok: true } | { ok: false, error: SendRefusal, isTyped?: true }} Sent — isTyped: the text went to the terminal all the
- *   same, and may stand in its box
- * @typedef {{ ok: true, text: string } | { ok: false, error: SendRefusal }} Draft — what the box holds not sent yet, empty
- *   without any; or why no key may go to the box now
+ * @typedef {import('../public/model/refusals.js').Refused<'send'>} NotSent
+ * @typedef {{ ok: true } | NotSent & { isTyped?: true }} Sent — isTyped: the text went to the terminal all the same, and may stand
+ *   in its box
+ * @typedef {{ ok: true, text: string } | { ok: false, error: 'asking' | 'subagent' | 'side' }} Draft — what the box holds not sent
+ *   yet, empty without any; or why no key may go to the box now
  * @typedef {(screen: string | undefined) => Draft} DraftOf
  */
 
@@ -72,8 +72,8 @@ export function isEndOf(shown, text) {
  * stand anywhere on the screen: a shell that came to the front shows it on its line, too, but gets no key after it (pane-turns.js).
  * @param {AgentTerminal} terminal
  * @param {string} text
- * @returns {Promise<{ ok: true, screen: string } | { ok: false, error: SendRefusal, isTyped: true }>} — screen: the one that shows
- *   it; asking: the agent asks something in the box's place
+ * @returns {Promise<{ ok: true, screen: string } | NotSent & { isTyped: true }>} — screen: the one that shows it; asking: the
+ *   agent asks something in the box's place
  */
 export async function typeIntoBox(terminal, text) {
   if (!(await terminal.text(text))) return { ok: false, error: 'send-failed', isTyped: true };

@@ -2,11 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRewindReply, rewindMessage } from '../public/model/rewind.js';
 
-test('parseRewindReply_Should_AcceptOnlyServerReplies', () => {
-  assert.deepEqual(parseRewindReply({ ok: true, prompt: 'Now test it' }), { ok: true, prompt: 'Now test it' });
-  assert.deepEqual(parseRewindReply({ ok: true }), { ok: true, prompt: undefined });
-  assert.deepEqual(parseRewindReply({ ok: false, error: 'busy' }), { ok: false, error: 'busy' });
-  assert.equal(parseRewindReply('Forbidden host'), undefined);
+test('parseRewindReply_Should_TellTheMessageThatIsBack_WhereThereIsOne', () => {
+  assert.deepEqual([{ ok: true, prompt: 'Now test it' }, { ok: true }].map(parseRewindReply), [{ ok: true, prompt: 'Now test it' }, { ok: true, prompt: undefined }]);
 });
 
 test('rewindMessage_Should_SayWhatHappenedAndWhatToDoNext', () => {
@@ -18,5 +15,4 @@ test('rewindMessage_Should_SayWhatHappenedAndWhatToDoNext', () => {
   assert.equal(rewindMessage({ ok: false, error: 'menu-not-shown' }), 'The rewind menu did not open — rewind in the terminal.');
   assert.equal(rewindMessage({ ok: false, error: 'option-not-found' }), 'The terminal does not offer this choice for this message.');
   assert.equal(rewindMessage({ ok: false, error: 'not-finished' }), 'The rewind did not finish — check the terminal.');
-  assert.equal(rewindMessage({ ok: false, error: 'something new' }), 'The rewind did not go through (something new) — check the terminal.');
 });

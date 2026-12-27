@@ -10,10 +10,7 @@ import { inputBox, showsTranscript, shownInBox } from './claude-screen.js';
 import { enterCommand } from './prompt-box.js';
 
 /**
- * @typedef {'screen-unreadable' | 'box-not-empty' | 'not-asked' | 'no-answer' | 'answer-unreadable' | 'panel-closed'} BtwRefusal
- *   — panel-closed: no side panel is open for the question to read its answer off
- * @typedef {{ ok: true, answer: string } | { ok: true, side: string } | { ok: false, error: BtwRefusal }} BtwOutcome — side: a
- *   side conversation Codex opened for the question, a session of its own
+ * @typedef {import('../public/model/composer.js').BtwReply} BtwReply
  * @typedef {{ state: 'answering' } | { state: 'answered', lines: readonly string[], width: number }} SidePanel — width: the
  *   columns the panel wraps the answer at
  */
@@ -36,7 +33,7 @@ const maxScrolls = 1000;
 /**
  * @param {import('./agent-terminal.js').AgentTerminal} terminal
  * @param {string} asked — on one line
- * @returns {Promise<BtwOutcome>}
+ * @returns {Promise<BtwReply>}
  */
 export async function driveBtw(terminal, asked) {
   const screen = await withBoxUncovered(terminal);
@@ -54,7 +51,7 @@ export async function driveBtw(terminal, asked) {
  * for it, nothing is pressed either — Esc in the prompt box would stop Claude's turn.
  * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {string} asked — on one line
- * @returns {Promise<BtwOutcome>}
+ * @returns {Promise<BtwReply>}
  */
 export async function readBtw(terminal, asked) {
   const screen = await terminal.read();
@@ -67,7 +64,7 @@ export async function readBtw(terminal, asked) {
  * closed after it, the terminal free for the next prompt.
  * @param {import('./agent-terminal.js').Terminal} terminal
  * @param {string} asked — the question as typed after /btw
- * @returns {Promise<BtwOutcome>}
+ * @returns {Promise<BtwReply>}
  */
 async function answerOf(terminal, asked) {
   const first = await answerShown(terminal, asked);

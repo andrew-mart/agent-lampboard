@@ -19,7 +19,7 @@ const openLooks = 60;
  *   what it showed lately, lines scrolled off its screen included: an answer taller than it
  * @param {{ question: string, beside: () => Promise<string | undefined> }} options — question: on one line; beside: the side
  *   conversation Codex drew beside the thread for it — a session of its own — once Codex wrote it
- * @returns {Promise<import('./btw.js').BtwOutcome>}
+ * @returns {Promise<import('../public/model/composer.js').BtwReply>}
  */
 export async function driveCodexBtw(terminal, { question: asked, beside }) {
   const screen = await terminal.read();
@@ -62,7 +62,7 @@ export async function driveCodexBtw(terminal, { question: asked, beside }) {
  * Takes the question back out of the box, where Codex left it — its command taken, or not even that.
  * @param {import('./agent-terminal.js').AgentTerminal} terminal
  * @param {string} asked
- * @returns {Promise<import('./btw.js').BtwOutcome>}
+ * @returns {Promise<import('../public/model/composer.js').BtwReply>}
  */
 async function notAsked(terminal, asked) {
   if (!(await takeOut(terminal, asked))) await takeOut(terminal, `/btw ${asked}`);

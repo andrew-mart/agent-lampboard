@@ -4,37 +4,30 @@
 import { splitAttachedImages, uploadUrl } from './attachments.js';
 import { parseDialog } from './dialog.js';
 import { isRecord, text } from './narrow.js';
+import { noPane, readRefusal, refusals } from './refusals.js';
 
 /**
- * Whether the session can be written to: live — it runs in a herdr pane; herdr-missing — herdr is not installed,
- * sending prompts is unavailable at all; the rest — why it is not possible right now: parked — Claude Code moved it to the
- * background, and its terminal shows its agents view or another session.
- * @typedef {{ state: 'herdr-missing' | 'offline' } | { state: 'no-herdr' | 'outside-herdr' | 'parked', status: string } | { state: 'live', status: string, pane: string, dialog: import('./dialog.js').Dialog | undefined, queued: readonly string[] }} LiveState
+ * @template {import('./refusals.js').TerminalCommand} Command
+ * @typedef {import('./refusals.js').Refused<Command>} Refused
+ */
+/**
+ * Whether the session can be written to: live — it runs in a herdr pane; or why it is in none (refusals.js: noPane).
+ * @typedef {{ state: import('./refusals.js').NoPaneAlone } | { state: import('./refusals.js').NoPaneWithStatus, status: string } | { state: 'live', status: string, pane: string, dialog: import('./dialog.js').Dialog | undefined, queued: readonly string[] }} LiveState
  *   dialog: the choice the agent waits for in its terminal; queued: what Codex queued to send next — Claude Code's queue
  *   shows in its feed
  * @typedef {'claude' | 'codex' | 'agy'} Agent — whose session: Claude Code's, Codex's or Antigravity CLI's
  * @typedef {{ id: string, agent: Agent }} ComposedSession — the session the box writes to
- * @typedef {'empty' | 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'parked' | 'asking' | 'subagent' | 'side' | 'not-taken' | 'not-typed' | 'not-sent' | 'box-not-empty' | 'partial-draft' | 'model-unavailable' | 'send-failed'} SendRefusal
- *   — asking: Codex asks something in its terminal, a picker in its box's place; subagent: Codex's terminal shows a
- *   sub-agent's thread, which takes no input; side: it shows a side conversation (its /btw); not-taken: Codex did not
- *   take the prompt, it was taken back out of its box
- * @typedef {{ ok: true, pane: string } | { ok: false, error: SendRefusal }} SendOutcome
- * @typedef {{ ok: true, cleared: boolean } | { ok: false, error: SendRefusal | 'box-not-cleared' | 'input-changed' }} ClearInputOutcome
- * The /api/interrupt reply. prompt — a prompt Claude had not started on, taken out of the terminal's box for the page's
- * box; box-not-cleared — it came back into the terminal's box but could not be taken out of it.
- * @typedef {{ ok: true, pane: string, prompt: string | undefined } | { ok: false, error: SendRefusal | 'box-not-cleared' }} StopOutcome
- * The /api/queue/back reply: the messages waiting in the agent's queue, taken out of its terminal for the page's box.
- * empty — nothing waits in the queue; box-not-empty — the terminal's box holds a draft; box-not-cleared — they came out
- * of the queue into the terminal's box and stay there.
- * @typedef {{ ok: true, text: string } | { ok: false, error: SendRefusal | 'queue-changed' | 'box-not-cleared' }} TakeBackOutcome
+ * @typedef {{ ok: true, pane: string } | Refused<'send'>} SendOutcome
+ * @typedef {{ ok: true, cleared: boolean } | Refused<'clearInput'>} ClearInputOutcome
+ * @typedef {{ ok: true, pane: string, prompt: string | undefined } | Refused<'interrupt'>} StopOutcome — the /api/interrupt
+ *   reply; prompt: one the agent had not started on, taken out of the terminal's box for the page's
+ * @typedef {{ ok: true, text: string } | Refused<'takeBackQueue'>} TakeBackOutcome — the /api/queue/back reply: the messages
+ *   waiting in the agent's queue, taken out of its terminal for the page's box
  * @typedef {{ shown: boolean, enabled: boolean, canInterrupt: boolean, canReopen: boolean, placeholder: string, hint: string }} ComposerView
  *   canReopen: the session is not running — it can be opened again in herdr, where it ran
- * @typedef {'physical' | 'touch'} Keyboard
- * @typedef {Exclude<SendRefusal, 'send-failed'> | 'side-open' | 'screen-unreadable' | 'box-not-empty' | 'not-asked' | 'no-answer' | 'answer-unreadable' | 'panel-closed'} BtwRefusal
- *   — why a side question got no answer
- * @typedef {{ ok: true, answer: string } | { ok: true, side: string } | { ok: false, error: BtwRefusal }} BtwReply — the /api/btw
- *   contract; side: Codex opened a side conversation for the question, a session of its own, to go to
- * @typedef {{ ok: true } | { ok: false, error: SendRefusal }} ArchiveReply — the /api/side/archive contract
+ * @typedef {{ ok: true, answer: string } | { ok: true, side: string } | Refused<'btw'>} BtwReply — the /api/btw contract; side:
+ *   Codex opened a side conversation for the question, a session of its own, to go to
+ * @typedef {{ ok: true } | Refused<'archiveSide'>} ArchiveReply — the /api/side/archive contract
  */
 
 /** @type {Readonly<Record<Agent, string>>} */
@@ -117,12 +110,8 @@ export function isAtPrompt(live) {
 
 /** @param {unknown} json @returns {ClearInputOutcome | undefined} */
 export function parseClearInput(json) {
-  if (!isRecord(json)) return undefined;
-  if (json.ok === true) return typeof json.cleared === 'boolean' ? { ok: true, cleared: json.cleared } : undefined;
-  if (json.ok !== false) return undefined;
-  if (json.error === 'box-not-cleared' || json.error === 'input-changed') return { ok: false, error: json.error };
-  const outcome = parseOutcome(json);
-  return outcome === undefined || outcome.ok ? undefined : outcome;
+  if (!isRecord(json) || json.ok !== true) return readRefusal(json, refusals.clearInput);
+  return typeof json.cleared === 'boolean' ? { ok: true, cleared: json.cleared } : undefined;
 }
 
 /** @param {ClearInputOutcome} outcome */
@@ -139,14 +128,9 @@ export function clearInputMessage(outcome) {
  * @returns {TakeBackOutcome | undefined}
  */
 export function parseTakeBack(json) {
-  if (!isRecord(json)) return undefined;
-  if (json.ok === true) {
-    const words = text(json.text);
-    return words === undefined ? undefined : { ok: true, text: words };
-  }
-  if (json.error === 'queue-changed' || json.error === 'box-not-cleared') return { ok: false, error: json.error };
-  const outcome = parseOutcome(json);
-  return outcome === undefined || outcome.ok ? undefined : outcome;
+  if (!isRecord(json) || json.ok !== true) return readRefusal(json, refusals.takeBackQueue);
+  const words = text(json.text);
+  return words === undefined ? undefined : { ok: true, text: words };
 }
 
 /**
@@ -155,10 +139,7 @@ export function parseTakeBack(json) {
  * @returns {ArchiveReply | undefined}
  */
 export function parseArchiveReply(json) {
-  if (!isRecord(json)) return undefined;
-  if (json.ok === true) return { ok: true };
-  const outcome = parseOutcome(json);
-  return outcome === undefined || outcome.ok ? undefined : outcome;
+  return isRecord(json) && json.ok === true ? { ok: true } : readRefusal(json, refusals.archiveSide);
 }
 
 /**
@@ -360,7 +341,7 @@ export function outcomeMessage(outcome) {
 
 /**
  * Why a side question got no answer; the question stays in the box.
- * @param {BtwRefusal} error
+ * @param {import('./refusals.js').Refusal<'btw'>} error
  * @returns {string}
  */
 export function btwMessage(error) {
@@ -409,21 +390,15 @@ function exhaustive(value) {
  */
 export function parseLiveState(json) {
   if (!isRecord(json)) return undefined;
+  const alone = noPane.alone.find((state) => state === json.state);
+  if (alone !== undefined) return { state: alone };
   const status = text(json.status);
+  if (status === undefined) return undefined;
+  const outOfReach = noPane.withStatus.find((state) => state === json.state);
+  if (outOfReach !== undefined) return { state: outOfReach, status };
   const pane = text(json.pane);
-  switch (json.state) {
-    case 'herdr-missing':
-    case 'offline':
-      return { state: json.state };
-    case 'no-herdr':
-    case 'outside-herdr':
-    case 'parked':
-      return status === undefined ? undefined : { state: json.state, status };
-    case 'live':
-      return status === undefined || pane === undefined ? undefined : { state: 'live', status, pane, dialog: parseDialog(json.dialog), queued: queuedOf(json.queued) };
-    default:
-      return undefined;
-  }
+  if (json.state !== 'live' || pane === undefined) return undefined;
+  return { state: 'live', status, pane, dialog: parseDialog(json.dialog), queued: queuedOf(json.queued) };
 }
 
 /**
@@ -432,30 +407,9 @@ export function parseLiveState(json) {
  * @returns {SendOutcome | undefined}
  */
 export function parseOutcome(json) {
-  if (!isRecord(json)) return undefined;
+  if (!isRecord(json) || json.ok !== true) return readRefusal(json, refusals.send);
   const pane = text(json.pane);
-  if (json.ok === true) return pane === undefined ? undefined : { ok: true, pane };
-  switch (json.error) {
-    case 'empty':
-    case 'herdr-missing':
-    case 'offline':
-    case 'no-herdr':
-    case 'outside-herdr':
-    case 'parked':
-    case 'asking':
-    case 'subagent':
-    case 'side':
-    case 'not-taken':
-    case 'not-typed':
-    case 'box-not-empty':
-    case 'partial-draft':
-    case 'model-unavailable':
-    case 'not-sent':
-    case 'send-failed':
-      return { ok: false, error: json.error };
-    default:
-      return undefined;
-  }
+  return pane === undefined ? undefined : { ok: true, pane };
 }
 
 /**
@@ -464,11 +418,9 @@ export function parseOutcome(json) {
  * @returns {StopOutcome | undefined}
  */
 export function parseStopOutcome(json) {
-  if (!isRecord(json)) return undefined;
-  if (json.ok === false && json.error === 'box-not-cleared') return { ok: false, error: 'box-not-cleared' };
-  const outcome = parseOutcome(json);
-  if (outcome === undefined || !outcome.ok) return outcome;
-  return { ok: true, pane: outcome.pane, prompt: text(json.prompt) };
+  if (!isRecord(json) || json.ok !== true) return readRefusal(json, refusals.interrupt);
+  const pane = text(json.pane);
+  return pane === undefined ? undefined : { ok: true, pane, prompt: text(json.prompt) };
 }
 
 /**
@@ -543,16 +495,12 @@ export function withPoint(draft, point) {
 /**
  * The side question in the box: what follows "/btw" at its start, as the terminal takes it; empty for a bare "/btw".
  * @param {string} text — the box
- * @param {Agent} [_agent] - whose session
  * @returns {string | undefined} — none when the box holds an ordinary prompt
  */
-export function sideQuestionOf(text, _agent) {
+export function sideQuestionOf(text) {
   const match = /^\s*\/btw(?:\s+([\s\S]*))?$/.exec(text);
   return match === null ? undefined : (match[1] ?? '').trim();
 }
-
-/** @type {ReadonlySet<string>} */
-const btwRefusals = new Set(['empty', 'herdr-missing', 'offline', 'no-herdr', 'outside-herdr', 'parked', 'side-open', 'screen-unreadable', 'box-not-empty', 'not-asked', 'no-answer', 'answer-unreadable', 'panel-closed']);
 
 /**
  * Reply of /api/btw.
@@ -560,20 +508,11 @@ const btwRefusals = new Set(['empty', 'herdr-missing', 'offline', 'no-herdr', 'o
  * @returns {BtwReply | undefined}
  */
 export function parseBtwReply(json) {
-  if (!isRecord(json)) return undefined;
-  const answer = text(json.answer);
+  if (!isRecord(json) || json.ok !== true) return readRefusal(json, refusals.btw);
   const side = text(json.side);
-  if (json.ok === true && side !== undefined) return { ok: true, side };
-  if (json.ok === true) return answer === undefined ? undefined : { ok: true, answer };
-  return json.ok === false && isBtwRefusal(json.error) ? { ok: false, error: json.error } : undefined;
-}
-
-/**
- * @param {unknown} value
- * @returns {value is BtwRefusal}
- */
-function isBtwRefusal(value) {
-  return typeof value === 'string' && btwRefusals.has(value);
+  if (side !== undefined) return { ok: true, side };
+  const answer = text(json.answer);
+  return answer === undefined ? undefined : { ok: true, answer };
 }
 
 /**

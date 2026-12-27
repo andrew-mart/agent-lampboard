@@ -1,14 +1,15 @@
 // @ts-check
 // Rewinding from the page: the /api/rewind reply and what to tell the user.
 import { isRecord, text } from './narrow.js';
+import { readRefusal, refusals } from './refusals.js';
 
 /**
  * prompt — the rewound message, back for editing (Claude Code put it into its box, the page takes it over)
- * @typedef {{ ok: true, prompt: string | undefined } | { ok: false, error: string }} RewindReply
+ * @typedef {{ ok: true, prompt: string | undefined } | import('./refusals.js').Refused<'rewind'>} RewindReply
  */
 
-/** @type {Readonly<Record<string, string>>} */
-const refusals = {
+/** @type {Readonly<Record<import('./refusals.js').Refusal<'rewind'>, string>>} */
+const whyRefused = {
   busy: 'Claude is working — press Stop or wait, then rewind.',
   offline: 'The session is not running — rewind in its terminal after resuming it.',
   'outside-herdr': 'The session is in front of no herdr terminal — rewind in its own.',
@@ -27,14 +28,14 @@ const refusals = {
 };
 
 /**
- * @param {unknown} json — the /api/rewind reply
- * @returns {RewindReply | undefined}
+ * The /api/rewind reply. The viewer may refuse for no reason of the rewind's — it failed over it: how far that went nobody knows.
+ * @param {unknown} json
+ * @returns {RewindReply | undefined} — none: the viewer did not answer
  */
 export function parseRewindReply(json) {
   if (!isRecord(json)) return undefined;
   if (json.ok === true) return { ok: true, prompt: text(json.prompt) };
-  const error = text(json.error);
-  return json.ok === false && error !== undefined ? { ok: false, error } : undefined;
+  return readRefusal(json, refusals.rewind) ?? (json.ok === false ? { ok: false, error: 'not-finished' } : undefined);
 }
 
 /**
@@ -43,5 +44,5 @@ export function parseRewindReply(json) {
  */
 export function rewindMessage(reply) {
   if (reply.ok) return reply.prompt === undefined ? 'Rewound.' : 'Rewound. The message is back in the box — edit it and send.';
-  return refusals[reply.error] ?? `The rewind did not go through (${reply.error}) — check the terminal.`;
+  return whyRefused[reply.error];
 }
