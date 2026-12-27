@@ -70,7 +70,8 @@ const givenBack = [
   },
 ];
 
-for (const { what, request, answer, words, act } of givenBack) {
+// a side question does not come among words written meanwhile
+for (const { what, request, answer, words, act } of givenBack.filter((one) => one.request !== 'POST /api/btw')) {
   test(`${what} is in the box of its session, another one looked at before it came`, async (t) => {
     const page = await openPage(t, knows, atCheckout);
     page.viewer.answers(request, answer);
@@ -87,7 +88,8 @@ for (const { what, request, answer, words, act } of givenBack) {
 
     assert.deepEqual([shown, page.box().text], [`${words}\n\nKeep it short`, `${words}\n\nKeep it short.`]);
   });
-
+}
+for (const { what, request, answer, words, act } of givenBack) {
   test(`${what} is in the box of its session and no other, coming while another one is shown`, async (t) => {
     const page = await openPage(t, knows, atCheckout);
     page.viewer.answers(request, answer);
@@ -227,17 +229,22 @@ test('A prompt taken after its session was left stands in the feed as the sessio
   assert.deepEqual([elsewhere, page.feed().includes('Run the tests')], [false, true]);
 });
 
-test('A side question refused comes back to the box beside the words typed meanwhile', async (t) => {
+test('A side question refused leaves the words typed meanwhile alone in the box: Enter sends them, not the question with them', async (t) => {
   const page = await openPage(t, knows, atCheckout);
   page.viewer.answers('POST /api/btw', { ok: false, error: 'box-not-empty' });
   page.viewer.hold('POST /api/btw');
   await page.type('/btw Which clock?');
   await page.key('Enter');
+  await page.open(icons);
+  await page.open(checkout);
 
   await page.type('Then commit');
   await page.viewer.release('POST /api/btw');
+  const over = page.texts('.side-answer-text');
+  await page.key('Enter');
 
-  assert.equal(page.box().text, '/btw Which clock?\n\nThen commit');
+  assert.match(over.join(), /send or clear it there first/);
+  assert.deepEqual([sent(page), page.texts('.side-answer-question')], [[[checkout.id, 'Then commit']], ['Which clock?']]);
 });
 
 // a phone loses the requests under way as its browser is put away: such a one neither ends nor fails

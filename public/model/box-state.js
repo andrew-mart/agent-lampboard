@@ -5,7 +5,14 @@ import { messagePlaceholder } from './composer.js';
 /**
  * @typedef {import('./image-upload.js').UploadItem} AttachedImage — another object each time more of it is uploaded, its bytes
  *   the same
- * @typedef {{ question: string, answer: string | undefined }} Aside — a side question; answer: none while the agent answers
+ */
+
+/**
+ * A side question.
+ * @typedef {object} Aside
+ * @property {string} question
+ * @property {string | undefined} answer — none while the agent answers
+ * @property {string} [refused] - why it has none
  */
 
 /**
@@ -132,7 +139,7 @@ export const outOfReach = {
 /** Whether something of the box's is on its way to the terminal. @param {Held} held */
 export const isBusy = (held) => held.sending !== undefined || held.isDriving;
 /** Whether a side question is being answered: the terminal's side panel would take the keys of the next prompt. @param {Held} held */
-export const isAskedAside = (held) => held.sideQuestion !== undefined && held.sideQuestion.answer === undefined;
+export const isAskedAside = ({ sideQuestion: asked }) => asked !== undefined && asked.answer === undefined && asked.refused === undefined;
 
 /** @param {Held} held @returns {Can} */
 export function whatCan(held) {

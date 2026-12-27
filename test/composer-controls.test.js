@@ -108,6 +108,7 @@ const buttons = /** @type {const} */ ([
   ['claude', { waiting: [{ ...prompt, refused: 'Not now.' }] }, idle, '.composer-waiting-again', ['sendWaitingAgain', 'p1']],
   ['claude', { waiting: [prompt] }, idle, '.composer-waiting-back', ['takeWaiting', 'p1']],
   ['claude', { sideQuestion: { question: 'Which clock?', answer: 'A real one.' } }, idle, '.side-answer-close', ['closeSideQuestion']],
+  ['claude', { sideQuestion: { question: 'Which clock?', answer: undefined, refused: 'Not now.' } }, idle, '.side-answer-again', ['askAgain']],
   ['claude', {}, ended, '.composer-reopen', ['reopen']],
 ]);
 for (const [agent, held, live, selector, asks] of buttons) {
@@ -430,6 +431,19 @@ test('Side answers are leafed through from the latest on, the one being answered
     ['And the port?', '8080.', '2/3', false, false],
     ['Which clock?', 'A real one.', '1/3', true, false],
   ]);
+});
+
+test('A side question that was refused says why in place of an answer, and can be asked again while the terminal can be asked something', (t) => {
+  const view = viewOf(t);
+  const sideQuestion = { question: 'Which clock?', answer: undefined, refused: 'Not now.' };
+  const seen = [];
+
+  for (const held of [{}, { isDriving: true }]) {
+    view.drawnAs({ sideQuestion, ...held });
+    seen.push([view.find('.side-answer-text').textContent, view.find('.side-answer-again').matches(':disabled')]);
+  }
+
+  assert.deepEqual(seen, [['Not now.Ask again', false], ['Not now.Ask again', true]]);
 });
 
 test('A table that the terminal drew of lines in a side answer is a table again', (t) => {

@@ -138,3 +138,19 @@ test('What becomes of a question closed before it was answered leaves the one as
   const asked = { question: 'And the port?', answer: undefined };
   assert.deepEqual(seen, [[asked, 'And the port?', []], [asked, 'And the port?', ['Which clock?']]]);
 });
+
+test('A question refused stays so over a reload, not asked for again, and is kept with its reason among those answered as another takes its place', async () => {
+  const viewer = createViewerByHand();
+  const side = sideOf('s1');
+  const reply = side.ask('Which clock?');
+  await viewer.next('POST /api/btw').answer({ ok: false, error: 'box-not-empty' });
+  await reply;
+  side.leaveRefused('Which clock?', 'Clear the box there first.');
+
+  const reloaded = sideOf('s1');
+  const seen = [reloaded.now(), reloaded.leftAsking(), reloaded.answered()];
+  await answered(reloaded, 'And the port?', '8080.');
+
+  assert.deepEqual(seen, [{ question: 'Which clock?', answer: undefined, refused: 'Clear the box there first.' }, undefined, []]);
+  assert.deepEqual(reloaded.answered(), [{ question: 'Which clock?', answer: 'Clear the box there first.' }, { question: 'And the port?', answer: '8080.' }]);
+});

@@ -636,6 +636,32 @@ test('A prompt set aside and taken into the box again, or dropped, before the vi
   assert.deepEqual(seen, [['Then commit', 'Then commit'], ['', '']]);
 });
 
+test('A side question refused is back in the box when that is empty; beside words written there since it stays over the box with the reason, to be asked again', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  const refuse = () => page.viewer.next('POST /api/btw').answer({ ok: false, error: 'box-not-empty' });
+  const seen = () => [page.shown().text, page.shown().sideQuestion];
+
+  await page.write('/btw Which clock?');
+  await refuse();
+  const inEmpty = [...seen(), page.shown().notice?.text];
+  await page.send();
+  page.box.type('Then commit');
+  await refuse();
+  const beside = [...seen(), page.shown().can.send];
+  page.box.askAgain();
+  const again = page.viewer.next('POST /api/btw');
+  const asked = seen();
+  await again.answer({ ok: true, answer: 'A real one.' });
+
+  const question = 'Which clock?';
+  const why = 'The terminal’s input box holds text — send or clear it there first.';
+  assert.deepEqual(inEmpty, ['/btw Which clock?', undefined, `${why} The question is back in the box.`]);
+  assert.deepEqual(beside, ['Then commit', { question, answer: undefined, refused: why }, true]);
+  assert.deepEqual([again.body.question, asked], [question, ['Then commit', { question, answer: undefined }]]);
+  assert.deepEqual(seen(), ['Then commit', { question, answer: 'A real one.' }]);
+});
+
 test('Nothing is set aside from an empty box, and one set aside is not sent over the words in the box', async (t) => {
   const page = openPage(t);
   await page.open();

@@ -358,7 +358,7 @@ export function outcomeMessage(outcome) {
 }
 
 /**
- * Why a side question got no answer; the question stays in the box.
+ * Why a side question got no answer.
  * @param {BtwRefusal} error
  * @returns {string}
  */
@@ -367,9 +367,9 @@ export function btwMessage(error) {
     case 'empty':
       return 'Write the question after /btw.';
     case 'screen-unreadable':
-      return 'Claude Code shows a menu or a question in the terminal — answer it there first. The question stays in the box.';
+      return 'Claude Code shows a menu or a question in the terminal — answer it there first.';
     case 'box-not-empty':
-      return 'The terminal’s input box holds text — send or clear it there first. The question stays in the box.';
+      return 'The terminal’s input box holds text — send or clear it there first.';
     case 'not-asked':
       return 'Claude Code did not open the side question: it was left in the terminal’s input box.';
     case 'no-answer':
@@ -379,7 +379,7 @@ export function btwMessage(error) {
     case 'panel-closed':
       return 'The connection to the viewer was lost, and the side panel is no longer open in the terminal — its answer, if it came, is there.';
     case 'side-open':
-      return 'Codex has a side conversation open already — ask in it, or archive it to open another. The question stays in the box.';
+      return 'Codex has a side conversation open already — ask in it, or archive it to open another.';
     default:
       return outcomeMessage({ ok: false, error });
   }

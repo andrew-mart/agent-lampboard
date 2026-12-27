@@ -265,7 +265,7 @@ function createPromptBox(session, page) {
     const can = whatCan(held);
     if (!can.send && !(isNow && can.sendQueue)) return;
     const question = sideQuestionOf(text);
-    if (question !== undefined) return void askAside(question);
+    if (question !== undefined) return askAside(question);
     if (images.length > 0 && !terminal.isReachable) return say('Images go only while the viewer answers — the text and the images stay in the box.', 'error');
     if (!terminal.isReachable) return lineUp(text, 'The viewer is out of reach: the prompt waits here and goes once the viewer is back.');
     // the outbox keeps words alone, not the way they were to go
@@ -317,31 +317,38 @@ function createPromptBox(session, page) {
   };
 
   const side = createSideQuestion(session, { onChange: () => set({ sideQuestion: side.now(), answered: side.answered() }) });
-  /** @param {string} question — none: the answers so far are shown again */
-  const askAside = async (question) => {
+  /** @param {string} question */
+  const ask = async (question) => {
+    const reply = side.ask(question);
+    set({ notice: undefined });
+    takeReply(question, await reply);
+  };
+  /** The side question in the box asked. @param {string} question — none: the answers so far are shown again */
+  const askAside = (question) => {
     if (question === '') {
       if (side.showLatest()) set({ text: '', notice: undefined });
       else say('No side answers to show yet: write the question after /btw.', 'error');
       return;
     }
     if (held.images.length > 0) return say('A side question takes no images.', 'error');
-    const words = held.text;
-    const reply = side.ask(question);
-    set({ text: '', notice: undefined });
-    takeReply(words, await reply);
+    void ask(question);
+    set({ text: '' });
   };
   /**
-   * What came of a side question: not answered, it is back in the box, to be asked again.
-   * @param {string} words — as it stood there
+   * What came of a side question: not answered, it is in the box again, to be asked once more — but not among words written
+   * there since: Enter would ask them aside with it. It stays over the box then.
+   * @param {string} question
    * @param {import('../model/composer.js').BtwReply | undefined} reply
    */
-  const takeReply = (words, reply) => {
+  const takeReply = (question, reply) => {
     if (reply?.ok === true) {
       if ('side' in reply) page.onSideOpened(reply.side);
       return;
     }
-    putBefore(words);
-    say(reply === undefined ? `${noAnswer} The question is back in the box.` : btwMessage(reply.error), 'error');
+    const why = reply === undefined ? noAnswer : btwMessage(reply.error);
+    if (held.text.trim() !== '' || held.images.length > 0) return side.leaveRefused(question, why);
+    set({ text: `/btw ${question}` });
+    say(`${why} The question is back in the box.`, 'error');
   };
 
   // ---------- The looks at the terminal
@@ -411,7 +418,7 @@ function createPromptBox(session, page) {
       void leaving.takeLeft(putBefore);
       // asked by a page before this one, reloaded since: its request went with it
       const left = side.leftAsking();
-      if (left !== undefined) void side.askForAnswer(left).then((reply) => takeReply(`/btw ${left}`, reply));
+      if (left !== undefined) void side.askForAnswer(left).then((reply) => takeReply(left, reply));
       const looking = pollWhileShown(window, { ask: look, everyMs: lookEveryMs, first: 'now' });
       poke = () => looking.poke();
       // online again, what waits is not to wait for the next look
@@ -467,6 +474,11 @@ function createPromptBox(session, page) {
     sendWaitingAgain: (id) => void outbox.sendAgain(id),
     /** One that waits taken back into the box, after what it holds. @param {string} id */
     takeWaiting: (id) => void takeWaiting(id),
+    /** The side question over the box that was refused asked once more: what is in the box stays there. */
+    askAgain() {
+      const asked = held.sideQuestion;
+      if (asked?.refused !== undefined && whatCan(held).drive) void ask(asked.question);
+    },
     closeSideQuestion: side.close,
     ...commands,
   };
