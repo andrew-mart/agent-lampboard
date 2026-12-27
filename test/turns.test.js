@@ -37,21 +37,26 @@ test('Work that fails tells whoever asked for it, and the next goes on', async (
   assert.equal(await next, 'watered');
 });
 
-// Something hangs at the place: work that has patience for so long alone is done all the same, and the next is not held up either
-test('Work with patience for so long begins though the work before it goes on, and later work waits for it', async () => {
+// Something goes on and on at the place, and more waits behind it: work that has patience for so long alone does not begin beside it
+test('Work with patience for so long has all that is ahead of it give up then, and begins once that is over', async () => {
   const turns = createTurnsByPlace();
   /** @type {string[]} */
   const done = [];
-  void turns.take('bed', () => new Promise(() => undefined));
+  /** @param {string} what @returns {(signal: AbortSignal) => Promise<void>} */
+  const untilToldToGiveUp = (what) => async (signal) => {
+    while (!signal.aborted) await delay(1);
+    done.push(what);
+  };
 
-  const impatient = turns.take('bed', async () => {
-    await delay(5);
-    done.push('impatient');
-  }, 5);
-  await turns.take('bed', async () => void done.push('later'));
-  await impatient;
+  const all = [
+    turns.take('bed', untilToldToGiveUp('first')),
+    turns.take('bed', untilToldToGiveUp('second')),
+    turns.take('bed', async () => void done.push('impatient'), 5),
+    turns.take('bed', async (signal) => void done.push(signal.aborted ? 'given up' : 'later')),
+  ];
+  await Promise.all(all);
 
-  assert.deepEqual(done, ['impatient', 'later']);
+  assert.deepEqual(done, ['first', 'second', 'impatient', 'later']);
 });
 
 // Whoever looks at a place while work goes on there may see it half done

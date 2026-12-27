@@ -48,18 +48,18 @@ export const briefLooks = 8;
  * pane is scrolled up in herdr; recent — what it showed lately, lines scrolled off the screen included; paste — a text that
  * comes in whole; typed all the same where herdr is reached by its program alone (herdr.js).
  * @param {import('./composer.js').RunHerdr} herdr
- * @param {string} pane
+ * @param {import('./pane-turns.js').HeldPane} held — nothing is typed there once it is not; told to give up, nothing is read, either
  * @param {AgentTerminal['status']} status
  * @typedef {ReturnType<typeof paneTerminal>} PaneTerminal
  */
-export function paneTerminal(herdr, pane, status) {
+export function paneTerminal(herdr, { place: { pane }, isHeld, signal }, status) {
   /** @param {readonly string[]} source */
   const shown = async (...source) => {
-    const reply = await herdr(['pane', 'read', pane, '--source', ...source]);
-    return reply.ok ? reply.text : undefined;
+    const reply = signal.aborted ? undefined : await herdr(['pane', 'read', pane, '--source', ...source]);
+    return reply?.ok ? reply.text : undefined;
   };
   /** @param {'send-keys' | 'send-text' | 'paste-text'} command @param {readonly string[]} what */
-  const sent = async (command, ...what) => succeeded(await herdr(['pane', command, pane, ...what]));
+  const sent = async (command, ...what) => (await isHeld()) && succeeded(await herdr(['pane', command, pane, ...what]));
   return {
     pane,
     status,
@@ -73,7 +73,7 @@ export function paneTerminal(herdr, pane, status) {
     /** @param {string} text */
     paste: (text) => sent('paste-text', text),
     /** @param {number} ms */
-    wait: (ms) => delay(ms),
+    wait: (ms) => delay(ms, undefined, { signal }).catch(() => undefined), // not for long, once told to give up
   };
 }
 

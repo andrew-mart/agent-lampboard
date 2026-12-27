@@ -758,14 +758,13 @@ test('A prompt is not typed into what Claude Code asks, however it shows', async
 
 // Its agent is suspended with Ctrl+Z, or ended, just as a prompt comes: the text stands on the line of a shell, which Enter would
 // have run it
-for (const [agent, name] of /** @type {const} */ ([['Claude Code', 'claude'], ['Codex', 'codex'], ['agy', 'agy']])) {
+for (const [agent, name, error] of /** @type {const} */ ([['Claude Code', 'claude', 'send-failed'], ['Codex', 'codex', 'not-typed'], ['agy', 'agy', 'send-failed']])) {
   test(`${agent}: a prompt that came to a shell is not entered there`, async () => {
     const terminal = atWork[agent].starts();
     const shell = showing(terminal, ({ sent }) => (sent > 0 ? ['$ touch the beans'] : undefined));
-    const inItsPane = inPane({ agent: name, pane: 'w1:p1', status: 'busy' });
-    const composer = createComposer({ herdr: shell.run, find: async (id) => (terminal.sent.length === 0 ? inItsPane(id) : { kind: 'outside-herdr', status: 'busy' }) });
+    const composer = createComposer({ herdr: shell.run, find: inPane({ agent: name, pane: 'w1:p1', status: 'busy' }), isThere: async () => terminal.sent.length === 0 });
 
-    assert.deepEqual([await composer.send(session, 'touch the beans'), terminal.sent], [{ ok: false, error: 'outside-herdr' }, ['touch the beans']]);
+    assert.deepEqual([await composer.send(session, 'touch the beans'), terminal.sent], [{ ok: false, error }, ['touch the beans']]);
   });
 }
 

@@ -22,6 +22,7 @@ import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, suc
  * @property {string} session
  * @property {AgentName} agent
  * @property {string} pane
+ * @property {readonly number[]} pids — the agent's processes that have the pane's keys
  * @property {string} status — busy, idle; or as Claude Code has it
  * @property {'side'} [column] - its column of the terminal, for a side conversation Codex draws beside the thread it forks
  * @property {string} [side] - the side conversation open beside it
@@ -135,7 +136,8 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
     const [now, open] = await Promise.all([fronts.now(pane), agent.stillIn(session, pane)]);
     if (now === undefined || open === undefined) return undefined;
     const own = open.pid === undefined ? inFront.get(pane.paneId)?.pids ?? [] : [open.pid];
-    if (!own.some((pid) => now.pids.includes(pid))) return undefined;
+    const pids = own.filter((pid) => now.pids.includes(pid));
+    if (pids.length === 0) return undefined;
     const isWorking = pane.status === 'working' || run.working?.has(pane.paneId) === true;
     const side = run.sides?.get(pane.paneId);
     return {
@@ -143,6 +145,7 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
       session,
       agent: agent.name,
       pane: now.pane,
+      pids,
       status: open.status ?? (isWorking ? 'busy' : 'idle'),
       ...(besideThread === undefined ? {} : { column: 'side' }),
       ...(side === undefined || side === session ? {} : { side }),
@@ -207,6 +210,15 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
         if (open !== undefined) return lookedForAnew(last, agent, session, open.status ?? 'idle');
       }
       return { kind: 'offline' };
+    },
+    /**
+     * Whether what find found holds still: one of those processes has the pane's keys. The pane may be another one's by now,
+     * or its shell's.
+     * @param {SessionPlace} place
+     */
+    async isThere({ pane, pids }) {
+      const info = await herdr(['pane', 'process-info', '--pane', pane]);
+      return succeeded(info) && foregroundPids(info.json).some((pid) => pids.includes(pid));
     },
   };
 }
