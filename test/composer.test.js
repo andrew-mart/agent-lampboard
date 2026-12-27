@@ -397,6 +397,7 @@ test('liveState_Should_TellChoiceClaudeCodeWaitsFor', async () => {
     pane: 'w3D:p1',
     dialog: {
       id: live.dialog.id,
+      question: live.dialog.question,
       lines: ['Which colour do you prefer?'],
       options: [
         { number: '1', label: 'Red', current: true, takesWords: false },

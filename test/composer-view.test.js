@@ -190,7 +190,8 @@ test('parseDialogReply_Should_TakeMessagePutBack_ForThePagesBox', () => {
 
 /** Claude Code's AskUserQuestion dialog, as the viewer tells it. @type {import('../public/model/dialog.js').Dialog} */
 const asking = {
-  id: 'which-colour',
+  id: 'which-colour, the cursor on red',
+  question: 'which-colour',
   lines: ['Which colour do you prefer?'],
   options: [
     { number: '1', label: 'Red', detail: 'Warm', checked: undefined, current: true, takesWords: false },
