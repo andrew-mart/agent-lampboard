@@ -5,7 +5,7 @@
 // unsaved when the panel shows something else are kept, and come back when the file is edited again. The name at the
 // cursor is looked up in the project: its definition, what implements it, its uses.
 import { isRecord, text } from '../model/narrow.js';
-import { refusalIn, tellViewer } from './ask-viewer.js';
+import { refusalIn, tellViewer, whyPartIsMissing } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { readFile } from './read-file.js';
@@ -27,6 +27,8 @@ import { readFile } from './read-file.js';
  * @typedef {{ title: () => string, switch: () => void }} NotesEngine — the notes' editor, a live preview or blocks: title
  *   names what a switch does; switch: the other one chosen — for the notes and the markdown files alike
  */
+
+const editorIsMissing = `The editor could not load: ${whyPartIsMissing}.`;
 
 /** Why a save did not happen. */
 /** @type {Readonly<Record<string, string>>} */
@@ -60,7 +62,7 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
   const status = h('span', { className: 'code-edit-status', attrs: { role: 'status' } });
   const note = h('div', { className: 'code-edit-note' });
   note.hidden = true;
-  const host = h('div', { className: 'code-edit-host' });
+  let host = h('div', { className: 'code-edit-host' });
   const element = h('div', { className: 'code-edit' }, [h('div', { className: 'code-edit-bar' }, [save, undo, redo, find, definition, implementations, uses, notesSwitch, status]), note, host]);
   /** @type {Editing | undefined} */
   let editing;
@@ -111,14 +113,18 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
       return;
     }
     const draft = drafts.get(target.path);
-    drafts.delete(target.path);
-    const editor = await makeEditor(host, { text: draft?.text ?? read.text, path: target.path, line: target.line, onChange: showChanged, onSave: () => void saveNow(), onLook: lookUp });
+    const editor = await makeEditor(host, { text: draft?.text ?? read.text, path: target.path, line: target.line, onChange: showChanged, onSave: () => void saveNow(), onLook: lookUp }).catch(() => undefined);
     if (turn !== opens) {
-      // overtaken while the editor was made: its text goes back to the drafts, as leaving would keep it
-      if (draft !== undefined) drafts.set(target.path, draft);
-      editor.dispose();
+      // overtaken while the editor was made
+      editor?.dispose();
       return;
     }
+    if (editor === undefined) {
+      status.textContent = '';
+      say(editorIsMissing);
+      return;
+    }
+    drafts.delete(target.path);
     // the file unchanged is its text as the editor writes it: Milkdown writes markdown its own way, and a file only
     // opened in it is not to be saved
     editing = { path: target.path, editor, version: draft?.version ?? read.version, saved: draft?.saved ?? editor.text() };
@@ -140,18 +146,24 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     if (at === undefined || at.editor.tools !== 'prose') return;
     opens++;
     const turn = opens;
-    const typed = at.editor.text();
-    const unchanged = typed === at.saved;
-    at.editor.dispose();
-    editing = undefined;
-    host.replaceChildren();
-    const editor = await makeEditor(host, { text: typed, path: at.path, line: undefined, onChange: showChanged, onSave: () => void saveNow(), onLook: lookUp });
+    // the one there is stays until the other has come, and if it does not: it has what was typed
+    const place = h('div', { className: 'code-edit-host' });
+    const given = at.editor.text();
+    const editor = await makeEditor(place, { text: given, path: at.path, line: undefined, onChange: showChanged, onSave: () => void saveNow(), onLook: lookUp }).catch(() => undefined);
     if (turn !== opens) {
-      // overtaken while the editor was made: what was typed goes to the drafts, as leaving would keep it
-      if (!unchanged) drafts.set(at.path, { text: typed, version: at.version, saved: at.saved });
-      editor.dispose();
+      editor?.dispose();
       return;
     }
+    if (editor === undefined) {
+      say(editorIsMissing);
+      return;
+    }
+    const typed = at.editor.text();
+    const unchanged = typed === at.saved;
+    if (typed !== given) editor.replace(typed);
+    at.editor.dispose();
+    host.replaceWith(place);
+    host = place;
     // untouched, it is the file as the new editor writes it: nothing to save
     editing = { path: at.path, editor, version: at.version, saved: unchanged ? editor.text() : at.saved };
     dressFor(editor);

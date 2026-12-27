@@ -14,8 +14,9 @@ const { createNoteEditor } = await import('../public/view/note-editor.js');
  * typed is undone and done again as an editor does it — not told by onChange, as Milkdown does not tell it of a note not
  * being typed in — back to the text it was made with, or last given.
  * @param {string} text
+ * @param {{ isThere: boolean }} [module] - whether the editor's module comes at first
  */
-function editorOver(text) {
+function editorOver(text, { isThere } = { isThere: true }) {
   /** @type {string[]} */
   const saved = [];
   /** What each was written over. @type {string[]} */
@@ -31,6 +32,7 @@ function editorOver(text) {
   const done = [];
   /** @type {string[]} */
   const undone = [];
+  let doesEditorCome = isThere;
   /** @param {string[]} from @param {string[]} to */
   const step = (from, to) => {
     const back = from.pop();
@@ -48,6 +50,7 @@ function editorOver(text) {
     },
     onOpen: () => undefined,
     mount: async (host, given) => {
+      if (!doesEditorCome) throw new TypeError('Failed to fetch dynamically imported module');
       options = given;
       mounted.push(`${given.shown}: ${given.text}`);
       const area = window.document.createElement('textarea');
@@ -88,7 +91,9 @@ function editorOver(text) {
     options?.onBlur();
   };
   const shown = () => box?.value;
-  return { editor, saved, writtenOver, mounted, type, leave, shown };
+  /** Whether the module comes from now on. @param {boolean} does */
+  const editorComes = (does) => void (doesEditorCome = does);
+  return { editor, saved, writtenOver, mounted, type, leave, shown, editorComes };
 }
 
 /** The editor made: its making's promises settled — setImmediate, not the timers a test may have taken over. */
@@ -299,4 +304,35 @@ test('noteEditor_Should_RemakeEditor_WithTextAsItStands', async () => {
   await mounting();
 
   assert.deepEqual({ mounted, saved, now: editor.shown() }, { mounted: ['preview: # Plan', 'preview: # Plan\n- one'], saved: ['# Plan\n- one'], now: 'preview' });
+});
+
+// A page open since before an update of the viewer is refused what it has not loaded yet
+test('A note whose editor does not come is shown as it reads, and says why; made anew it is there once that comes', async () => {
+  const { editor, mounted, editorComes } = editorOver('# Plan', { isThere: false });
+  await mounting();
+  const [says, heading] = [editor.element.querySelector('.note-editor-missing')?.textContent, editor.element.querySelector('h1')?.textContent];
+
+  editorComes(true);
+  editor.remake();
+  await mounting();
+
+  assert.deepEqual(
+    [says, heading, mounted, editor.element.querySelector('.note-editor-missing')],
+    ['The editor could not load: the viewer is out of reach, or was updated since this page was opened.', 'Plan', ['preview: # Plan'], null],
+  );
+});
+
+test('A note stays in the editor it is in, to be typed in, when the one switched to does not come', async () => {
+  const { editor, saved, type, leave, shown, editorComes } = editorOver('# Plan');
+  await mounting();
+  type('# Plan\n- one');
+  editorComes(false);
+
+  editor.remake();
+  await mounting();
+  type('# Plan\n- one\n- two');
+  leave();
+
+  assert.deepEqual([shown(), saved], ['# Plan\n- one\n- two', ['# Plan\n- one', '# Plan\n- one\n- two']]);
+  assert.ok(editor.element.querySelector('textarea')?.isConnected);
 });

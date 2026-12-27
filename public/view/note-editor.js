@@ -7,6 +7,7 @@
 // undo what was typed and do it again, as Ctrl+Z and Ctrl+Shift+Z do.
 import { fileRefFromHref, findFileRefs } from '../model/file-ref.js';
 import { actionLabel, nextChoice } from '../model/view-settings.js';
+import { whyPartIsMissing } from './ask-viewer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { renderMarkdown } from './markdown.js';
@@ -109,6 +110,7 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
   let shownAs = shown;
   /** @type {MountedEditor | undefined} */
   let mounted;
+  let mountedAs = shown;
   let wantsFocus = false;
   let disposed = false;
   /** Each making of the editor after the one before it: shown the other way while it is made, it is made after. */
@@ -157,12 +159,23 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     made = made.then(async () => {
       if (disposed) return;
       const host = h('div', { className: `note-editor-host ${shownAs}` });
-      const editor = await mount(host, { text: words.now(), shown: shownAs, placeholder, onChange: changed, onBlur: left, onOpen });
+      const given = words.now();
+      const editor = await mount(host, { text: given, shown: shownAs, placeholder, onChange: changed, onBlur: left, onOpen }).catch(() => undefined);
       if (disposed) {
-        editor.destroy();
+        editor?.destroy();
         return;
       }
+      if (editor === undefined) {
+        // the one there is stays, to go on typing in
+        if (mounted !== undefined) shownAs = mountedAs;
+        else element.append(h('div', { className: 'note-editor-missing', text: `The editor could not load: ${whyPartIsMissing}.` }));
+        return;
+      }
+      if (words.now() !== given) editor.replace(words.now());
+      if (mounted?.hasFocus() === true) wantsFocus = true;
+      mounted?.destroy();
       mounted = editor;
+      mountedAs = shownAs;
       showPressable();
       element.replaceChildren(host);
       if (wantsFocus) editor.focus();
@@ -170,12 +183,9 @@ export function createNoteEditor({ text, shown, placeholder, save, onOpen, mount
     });
   };
   makeEditor();
-  /** The editor made anew, what was typed saved first, the cursor kept in it if it was. */
+  /** The editor made anew, what was typed saved first, the cursor kept in it if it is there. */
   const remake = () => {
     words.saveNow();
-    wantsFocus = mounted?.hasFocus() ?? wantsFocus;
-    mounted?.destroy();
-    mounted = undefined;
     makeEditor();
   };
 

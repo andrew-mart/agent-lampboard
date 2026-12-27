@@ -7656,6 +7656,12 @@ table.diff tr.gap td {
   margin: 0;
 }
 
+.note-editor-missing {
+  margin-top: 6px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
 .note-editor .cm-editor {
   background: transparent;
   color: inherit;

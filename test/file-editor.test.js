@@ -32,6 +32,7 @@ function editing(files, { writes, tools } = { writes: (same) => same, tools: 'co
   const disk = new Map(Object.entries(files).map(([path, text]) => [path, { text, version: 1 }]));
   /** @type {unknown[]} */
   const saves = [];
+  let doesEditorCome = true;
   /** @type {FakeEditor | undefined} */
   let editor;
   /** Every editor made, and whether it was let go of. @type {{ text: string, disposed: boolean }[]} */
@@ -66,6 +67,7 @@ function editing(files, { writes, tools } = { writes: (same) => same, tools: 'co
       },
     },
     makeEditor: async (_host, { text, line, onChange, onLook }) => {
+      if (!doesEditorCome) throw new TypeError('Failed to fetch dynamically imported module');
       madeIn.push(notes);
       const made = {
         text: writes(text, notes),
@@ -98,7 +100,10 @@ function editing(files, { writes, tools } = { writes: (same) => same, tools: 'co
     const text = editor?.text ?? '';
     cursor = word === undefined ? text.length : text.indexOf(word) + 1;
   };
-  return { files: files_, disk, saves, editor: () => editor, editors: () => madeEditors, madeIn, press, status, settle, named, cursorOn };
+  const says = () => files_.element.querySelector('.code-edit-note:not([hidden])')?.textContent ?? '';
+  /** Whether the module of an editor comes, one asked for from now on. @param {boolean} does */
+  const editorComes = (does) => void (doesEditorCome = does);
+  return { files: files_, disk, saves, editor: () => editor, editors: () => madeEditors, madeIn, press, status, says, settle, named, cursorOn, editorComes };
 }
 
 // A file opened for editing shows its text at the line asked for; what is typed is saved from the viewer's page with
@@ -338,4 +343,50 @@ test('A file that does not open for editing says why, and so does a text the vie
   await page.settle();
 
   assert.deepEqual([notOpened, said()], ['File not found: it was deleted, renamed, or the path is not exact.', 'Not saved: the viewer may not write this file.']);
+});
+
+// A page open since before an update of the viewer is refused what it has not loaded yet
+const missing = 'The editor could not load: the viewer is out of reach, or was updated since this page was opened.';
+
+test('An editor that does not come says why, and a text left unsaved before is there once it does', async () => {
+  const page = editing({ 'D:/dev/shop/limits.ts': 'one\n', 'D:/dev/shop/other.ts': 'other\n' });
+  const open = (/** @type {string} */ path) => page.files.open({ path, line: undefined, endLine: undefined });
+  await open('D:/dev/shop/limits.ts');
+  page.editor()?.typed('one, two\n');
+  page.editorComes(false);
+  await open('D:/dev/shop/limits.ts');
+  const refused = [page.status(), page.says()];
+  page.editorComes(true);
+
+  await open('D:/dev/shop/other.ts');
+  await open('D:/dev/shop/limits.ts');
+
+  assert.deepEqual([refused, page.editor()?.text, page.says()], [['', missing], 'one, two\n', '']);
+});
+
+test('A markdown file goes on in the editor it is in, with all that is typed, when the one switched to does not come', async () => {
+  const page = editing({ 'D:/dev/shop/plan.md': '- one\n' }, { writes: (same) => same, tools: 'prose' });
+  await page.files.open({ path: 'D:/dev/shop/plan.md', line: undefined, endLine: undefined });
+  page.editor()?.typed('- one\n- two\n');
+  page.editorComes(false);
+
+  page.press(switchTitles.live);
+  await page.settle();
+  const said = page.says();
+  page.press('Save');
+  await page.settle();
+
+  assert.deepEqual([said, page.editors()[0]?.disposed, page.files.text(), page.disk.get('D:/dev/shop/plan.md')?.text], [missing, false, '- one\n- two\n', '- one\n- two\n']);
+});
+
+test('What is typed while the editor switched to is on its way is in it once it has come', async () => {
+  const page = editing({ 'D:/dev/shop/plan.md': '- one\n' }, { writes: (same) => same, tools: 'prose' });
+  await page.files.open({ path: 'D:/dev/shop/plan.md', line: undefined, endLine: undefined });
+  const first = page.editor();
+
+  page.press(switchTitles.live);
+  first?.typed('- one\n- two\n');
+  await page.settle();
+
+  assert.deepEqual([page.madeIn, page.editor()?.text, page.status()], [['live', 'blocks'], '- one\n- two\n', 'Unsaved changes']);
 });

@@ -185,7 +185,7 @@ test('The first terminal of a page, opened out of reach of the viewer, is there 
   const back = terminal(page);
   await page.press('logs', { in: '.herdr-tab-bar' });
 
-  assert.deepEqual([away, back], [{ screen: '', says: 'The terminal could not load: the viewer is out of reach.' }, { screen: '$ npm start', says: '' }]);
+  assert.deepEqual([away, back], [{ screen: '', says: 'The terminal could not load: the viewer is out of reach, or was updated since this page was opened.' }, { screen: '$ npm start', says: '' }]);
   assert.deepEqual(terminal(page), { screen: '$ tail -f', says: '' });
 });
 
