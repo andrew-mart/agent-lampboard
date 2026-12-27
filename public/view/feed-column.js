@@ -25,7 +25,6 @@ const keptAtMost = 20;
 const placeKey = 'viewer.readingPlace';
 
 /**
- * @typedef {import('../model/herdr.js').Opened} Opened
  * @typedef {import('./feed-pager.js').Direction} Direction
  * @typedef {import('./session-view.js').ReadingPlace} ReadingPlace
  */

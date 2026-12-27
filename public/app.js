@@ -69,8 +69,6 @@ import { browsedProjectAt, lookAt, projectAt } from './view/viewer-files.js';
 import { createVoiceDock } from './view/voice.js';
 import { lockPageZoom } from './view/zoom-lock.js';
 
-/** @typedef {import('./model/herdr.js').Opened} Opened */
-
 /**
  * The sessions, herdr's workspaces and tabs, the answers seen and kept: the viewer tells the page over its stream when
  * they change (server/changes.js), and they are asked for then — and this often anyway, in case a word of it went
