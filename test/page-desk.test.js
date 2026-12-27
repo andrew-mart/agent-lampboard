@@ -223,6 +223,35 @@ test('A note put away stands under any session, over a reload too, and opens aga
   assert.deepEqual([elsewhere, itsOwn, where()], [[icons.title, '', note], inPanel, underIt]);
 });
 
+for (const { where, open } of [
+  { where: 'in its session', open: checkout },
+  { where: 'under another session', open: icons },
+]) {
+  test(`A note put away and removed since the page was left goes from the dock as its card is pressed ${where}`, async (t) => {
+    const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+    await page.press('Freeze on Friday');
+    await page.key('Escape');
+    await page.open(open);
+    await page.viewer.noteIsChangedElsewhere(checkout, { action: 'remove', id: 'Release-1' });
+    await page.reload();
+    const cards = page.texts('.doc-card');
+
+    await page.press('Open Freeze on Friday');
+
+    assert.deepEqual([cards, page.title(), page.texts('.panel-name'), page.texts('.doc-card')], [['Freeze on Friday'], checkout.title, [], []]);
+  });
+}
+
+test('With a desk there, what is written at it does not have the desk read anew', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  const reads = page.viewer.asked('GET /api/desk').length;
+
+  await page.press('Write a note');
+  await page.press('Unpin CHANGELOG.md');
+
+  assert.deepEqual([page.viewer.asked('POST /api/notes').length, page.viewer.asked('POST /api/pins').length, page.viewer.asked('GET /api/desk').length], [1, 1, reads]);
+});
+
 test('A note is saved as it is written, and listed by its first line', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
 

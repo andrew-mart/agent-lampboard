@@ -531,7 +531,7 @@ function storageOrNone() {
 }
 
 function createPage() {
-  /** A note kept in the dock from before a reload, to open once its session's notes are read. */
+  /** A note kept in the dock from before a reload, its card pressed: to open once the notes it is among are read. */
   /** @type {{ noteId: string, sessionId: string } | undefined} */
   let noteToOpen;
   /** The history of the notes opened in the side panel last, and the session it was opened from. */
@@ -1125,8 +1125,7 @@ function createPage() {
    * @typedef {object} OpenSession
    * @property {string} id
    * @property {ReturnType<typeof createPinsStore>} pins
-   * @property {(noteId: string) => boolean} openNote — a note on its desk shown in the side panel: false for one its desk
-   *   does not hold
+   * @property {() => void} openKeptNote — the note that waits to be opened, if it is on its desk
    * @property {(point: string) => void} answerPoint
    * @property {(command: string) => void} putCommand
    * @property {() => void} dispose
@@ -1313,15 +1312,22 @@ function createPage() {
         filePanel.showNotesHistory(list);
       },
     }, overlays);
+    let isRead = false;
     const notes = createNotesStore(id, (list) => {
-      // a note kept in the dock from before a reload, its session opened for it: shown once the notes are read
-      const waiting = noteToOpen;
-      if (waiting !== undefined && waiting.sessionId === id && list.some((one) => one.id === waiting.noteId)) {
-        noteToOpen = undefined;
-        openNote(waiting.noteId);
-      }
+      isRead = true;
+      openKeptNote();
       notesView.show(list);
     }, afterDeskWrite);
+    /** The note whose card was pressed, if it is here. Gone from the desk it was on, it has no card any more. */
+    const openKeptNote = () => {
+      if (noteToOpen === undefined) return;
+      const { noteId, sessionId } = noteToOpen;
+      const isHere = notes.now().some((one) => one.id === noteId);
+      if (!isHere && (sessionId !== id || !isRead)) return;
+      noteToOpen = undefined;
+      if (isHere) openNote(noteId);
+      else filePanel.forgetDoc(`note:${noteId}`);
+    };
     if (!notesTold.has(id)) {
       notesTold.add(id);
       notes.hearForGood(() => tellNotes(id));
@@ -1517,11 +1523,7 @@ function createPage() {
     current = {
       id,
       pins,
-      openNote: (noteId) => {
-        if (!notes.now().some((one) => one.id === noteId)) return false;
-        openNote(noteId);
-        return true;
-      },
+      openKeptNote,
       place: () => view.place(),
       keepPlace: (change) => view.keepPlace(change),
       step: (direction) => {
@@ -1684,9 +1686,9 @@ function createPage() {
      * @param {string} sessionId
      */
     openNote(noteId, sessionId) {
-      if (current?.openNote(noteId) === true) return;
       noteToOpen = { noteId, sessionId };
-      if (current?.id !== sessionId) address.go(`#/${sessionId}`);
+      current?.openKeptNote();
+      if (noteToOpen !== undefined && current?.id !== sessionId) address.go(`#/${sessionId}`);
     },
   };
 }
