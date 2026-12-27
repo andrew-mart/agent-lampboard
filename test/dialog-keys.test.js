@@ -390,6 +390,38 @@ const manyMessages = (sent) => {
   ];
 };
 
+/**
+ * The same in a very low terminal, where the messages stand one right under another, without what rewinding them does to the code, and
+ * the keys take two lines of a narrow one.
+ * @param {number} start — the message the cursor is on at first
+ * @returns {Drawn}
+ */
+const messagesInLines = (start) => (sent) => [
+  edge,
+  '  Rewind',
+  '',
+  '  Restore the code and/or conversation to',
+  '  the point before…',
+  '',
+  ...lowList(['Water the tomatoes', 'Water the beans', 'Water the peas', '(current)'], { room: 2, cursor: start }, sent),
+  '',
+  '  enter to continue · esc to',
+  '  cancel',
+];
+
+/**
+ * What to do with a plan in a very low terminal: the row under the cursor alone, with no word of the others.
+ * @param {number} start — the row the cursor is on at first
+ * @returns {Drawn}
+ */
+const lowPlan = (start) => (sent) => {
+  const cursor = start + moved(sent, 'down', 'up');
+  const row = ['1. Yes, and use auto mode', '2. Yes, manually approve edits', sent.length > 0 && start === 2 ? '3. Purple' : '3. Tell Claude what to change'][cursor];
+  // under the last one there is no room for the keys
+  const under = cursor === 2 ? ['        shift+tab to approve with this feedback'] : ['', '   ctrl+g to edit in VS Code · ~/.claude/plans/water-the-beds.md · esc to cancel'];
+  return ['● Here is my plan.', edge, '   Ready to code?                       ↓', `  ${'─'.repeat(56)}`, '   Would you like to proceed?', '', `   ❯ ${row}`, ...under];
+};
+
 const beds = ['Tomatoes', 'Beans', 'Peas', 'Carrots', 'Onions', 'Beets', 'Leeks', 'Chard', 'Kale', 'Basil'];
 
 /**
@@ -701,6 +733,18 @@ const questions = [
     agent: 'claude',
     screen: plan({ cursor: '3. Tell Claude what to change' }),
     keys: { 'Yes, and use auto mode': 'up up enter', 'Yes, manually approve edits': 'up enter', Answer: '"Purple" enter', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a plan to approve in a very low terminal, the cursor on its first row',
+    agent: 'claude',
+    screen: lowPlan(0),
+    keys: { 'Yes, and use auto mode': 'enter', '↓ more': 'down', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: a plan to approve in a very low terminal, the cursor on the line for what to change',
+    agent: 'claude',
+    screen: lowPlan(2),
+    keys: { Answer: '"Purple" enter', '↑ 2 more': 'up', 'Cancel (Esc)': 'esc' },
   },
   // in a narrow terminal what stands there is cut
   {
@@ -1281,6 +1325,18 @@ const questions = [
     agent: 'claude',
     screen: manyMessages,
     keys: { 'Water the beans': 'up enter', 'Water the peas': 'enter', '↑ 1 more': 'up up', '↓ 2 more': 'down down', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: the messages of /rewind in a very low terminal, the cursor on the last',
+    agent: 'claude',
+    screen: messagesInLines(3),
+    keys: { 'Water the peas': 'up enter', '(current)': 'enter', '↑ 2 more': 'up up up', 'Cancel (Esc)': 'esc' },
+  },
+  {
+    what: 'Claude Code: the messages of /rewind in a very low terminal, the cursor on the second',
+    agent: 'claude',
+    screen: messagesInLines(1),
+    keys: { 'Water the tomatoes': 'up enter', 'Water the beans': 'enter', '↓ 2 more': 'down down', 'Cancel (Esc)': 'esc' },
   },
   {
     what: 'Claude Code: a message of /rewind',

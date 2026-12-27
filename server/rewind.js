@@ -171,6 +171,8 @@ const listKeys = /Enter to continue · Esc to cancel/i;
 const confirmKeys = /^enter to confirm · esc to go back$/;
 /** An action of the confirmation: its digit — the cursor ❯ on the one chosen, ↓ on the last shown of more. */
 const actionLine = /^\s*([❯↓])?\s*(\d)\.\s+(.*\S)\s*$/;
+/** What rewinding to a message does to the code, as it stands under it: "note.txt +1", "No code changes". */
+const codeChanges = /\s[+-]\d+(?:\s|$)|^(?:No code (?:changes|restore)|Checking for code changes|Code changes unknown)\b|can't restore/;
 /** What stands behind a summary under the cursor, where one's own words can be typed. */
 const contextHint = /: add context \(optional\)$/;
 
@@ -203,16 +205,18 @@ function nothingDialog(panel) {
 
 /**
  * The list of messages: the lines over them, then each message a block of its own — its words, the cursor on the one
- * chosen, and under them what rewinding it does to the code.
+ * chosen, and under them what rewinding it does to the code. In a very low terminal all of them are one block, of their words alone.
  * @param {readonly string[]} panel — the menu's lines under its title
  * @returns {TerminalDialog | undefined}
  */
 function messagesDialog(panel) {
   const head = panel.findIndex((line) => line.includes(listMarker));
-  const keys = panel.findLastIndex((line) => listKeys.test(line));
+  const keys = panel.findLastIndex((line, at) => listKeys.test(`${line.trim()} ${(panel[at + 1] ?? '').trim()}`));
   if (head === -1 || keys < head) return undefined;
-  const { inView, above, below } = rowsInView(panel.slice(head, keys));
-  const [said = [], ...messages] = blocksOf(inView);
+  const { above, below } = rowsInView(panel.slice(head, keys));
+  const [said = [], ...listed] = blocksOf(panel.slice(head, keys));
+  const blocks = listed.map((block) => rowsInView(block).inView).filter((block) => block.length > 0);
+  const messages = blocks.length === 1 ? blocks.flatMap(messagesIn) : blocks;
   const options = messages.map(([first = '', ...under]) => {
     const words = first.trim();
     const detail = under.length === 0 ? undefined : under.map((line) => line.trim()).join(' ');
@@ -221,6 +225,22 @@ function messagesDialog(panel) {
   if (options.length === 0) return undefined;
   const rows = wholeList(options, { above, below });
   return { lines: ['Rewind', said.map((line) => line.trim()).join(' ')], options: byArrows(options), rows, ways: [...toRowsOutOfView(rows), cancelling] };
+}
+
+/**
+ * The messages in a block of lines, each with what stands under it.
+ * @param {readonly string[]} block
+ * @returns {string[][]}
+ */
+function messagesIn(block) {
+  /** @type {string[][]} */
+  const messages = [];
+  for (const line of block) {
+    const last = messages.at(-1);
+    if (last?.length === 1 && codeChanges.test(line.trim())) last.push(line);
+    else messages.push([line]);
+  }
+  return messages;
 }
 
 /**

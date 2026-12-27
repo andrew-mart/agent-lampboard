@@ -7,7 +7,7 @@
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js). Each answer comes with the keys Claude Code takes for it.
 import { endsInDialogKeys, isBoxCutAbove, rowsInView, showsTranscript, shownInBox } from './claude-screen.js';
-import { besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, isOutOfView, labelAndDetail, onRow, rowsOver, toNext, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
+import { besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, isOutOfView, labelAndDetail, onRow, rowsOver, toNext, toNextRow, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { rewindDialog } from './rewind.js';
 
 /**
@@ -97,12 +97,14 @@ function numberedDialog(screen) {
   const { options, ways } = list.some((answer) => answer.checked !== undefined)
     ? tickedAnswers(rows, { line, isOneOfSeveral })
     : pickedAnswers(rows, { line, isOneOfSeveral, takesDigits });
+  // of what to do with a plan a very low terminal shows the row under the cursor alone, with no word of the others
+  const goesOn = !hasLine && rows.at(-1)?.current === true && options.length === 1;
   return {
     lines: said,
     question: isOneOfSeveral ? said.at(-1) : [...lines.slice(beginningOf(lines, top), top + 1), ...over].join('\n'),
     options,
     rows,
-    ways: [...toRowsOutOfView(rows, list.length), ...ways, wayOut(keys)],
+    ways: [...toRowsOutOfView(rows, list.length), ...(goesOn ? [toNextRow(rows)] : []), ...ways, wayOut(keys)],
   };
 }
 
@@ -403,8 +405,8 @@ function wayOut(footer) {
 }
 
 /**
- * Where the dialog ends: at the keys told under it, or — the review of the answers has none — with its last choice, ending the screen.
- * In a narrow terminal the keys take several lines, set in alike.
+ * Where the dialog ends: at the keys told under it, or — the review of the answers has none, and there is no room for them in a very low
+ * terminal — with its last choice, ending the screen. In a narrow terminal the keys take several lines, set in alike.
  * @param {readonly string[]} lines
  * @returns {{ end: number, keys: string }} — end: the line after the dialog; -1 when the screen ends in no dialog
  */
@@ -412,7 +414,8 @@ function endOf(lines) {
   const footer = lines.findLastIndex((_, at) => footerLine.test(withNext(lines, at)));
   if (footer < 0) {
     const last = lines.findLastIndex((line) => line.trim() !== '');
-    return { end: last >= 0 && optionLine.test(lines[last] ?? '') ? last + 1 : -1, keys: '' };
+    const isChoice = optionLine.test(lines[last] ?? '') || feedbackKey.test(lines[last] ?? '');
+    return { end: isChoice ? last + 1 : -1, keys: '' };
   }
   const isBroken = (line = '') => line.trim() !== '' && !optionLine.test(line) && indentOf(line) === indentOf(lines[footer] ?? '');
   let end = footer;

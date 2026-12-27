@@ -148,6 +148,13 @@ export function toRowsOutOfView(rows, end = rows.length) {
   ];
 }
 
+/**
+ * The way to the row after the last one in view, in a list that goes on but does not tell how far.
+ * @param {readonly ScreenOption[]} rows
+ * @returns {TerminalWay}
+ */
+export const toNextRow = (rows) => ({ label: '↓ more', leaves: false, steps: onRow(rows, rows.length, []) });
+
 /** @type {TerminalWay} */
 export const cancelling = { label: 'Cancel (Esc)', leaves: true, steps: ['esc'] };
 /** Back to the screen before. @type {TerminalWay} */

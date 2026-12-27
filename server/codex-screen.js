@@ -4,7 +4,7 @@
 // the blank line over the footer. A
 // picker — an update offer, a choice of model — marks its chosen option with › as well, numbered: no box then, unless
 // Codex's footer is under it — a numbered list typed into the box.
-import { besideQuestions, byArrows, cancelling, labelAndDetail, onRow, rowsOver, toNext, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
+import { besideQuestions, byArrows, cancelling, labelAndDetail, rowsOver, toNext, toNextRow, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
 
 /**
  * @typedef {import('./dialog-steps.js').ScreenOption} ScreenOption
@@ -247,15 +247,13 @@ export function codexDialog(screen) {
   const above = rowsOver(list.options);
   const count = Number(optionCount.exec(under)?.[1] ?? 0);
   const rows = wholeList(list.options, { above, below: Math.max(0, count - above - list.options.length) });
-  // how many there are is not told of every list: the one after those in view is as far as one can go then
-  const further = list.goesOn ? [{ label: '↓ more', leaves: false, steps: onRow(rows, rows.length, []) }] : [];
   return {
     lines: said,
     // how many are not answered yet stands over one of several
     question: isOneOfSeveral ? said.at(-1) : whole,
     options: byArrows(list.options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) }),
     rows,
-    ways: [...toRowsOutOfView(rows), ...further, ...(beside === undefined ? [...(isOneOfSeveral ? besideQuestions : []), cancelling] : waysFromAsync(beside))],
+    ways: [...toRowsOutOfView(rows), ...(list.goesOn ? [toNextRow(rows)] : []), ...(beside === undefined ? [...(isOneOfSeveral ? besideQuestions : []), cancelling] : waysFromAsync(beside))],
   };
 }
 

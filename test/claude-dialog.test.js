@@ -487,6 +487,24 @@ test('choiceDialog_Should_ReadRewindMenusMessages', () => {
   });
 });
 
+// In a low terminal no blank line may set the messages apart. What stands under one is told from the next message by its words
+test('What rewinding does to the code stands under its message, in a low terminal too', () => {
+  const menu = (/** @type {readonly string[]} */ list) => read(['▔'.repeat(60), '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', ...list, '', '  ↑/↓ to navigate · enter to continue · esc to cancel'].join('\n'));
+
+  assert.deepEqual(
+    [
+      menu(['    ↑ 3 more', '  ❯ Water the beans', '    No code changes', '    ↓ 2 more']),
+      menu(['  ❯ Water the beans', '    beds.md +1']),
+      menu(['  ❯ Water the beans', '    Water the peas', '    ↓ 2 more']),
+    ].map((menu) => [menu?.options.map(({ label, detail }) => [label, detail]), menu?.ways]),
+    [
+      [[['Water the beans', 'No code changes']], ['↑ 3 more', '↓ 2 more', 'Cancel (Esc)']],
+      [[['Water the beans', 'beds.md +1']], ['Cancel (Esc)']],
+      [[['Water the beans', undefined], ['Water the peas', undefined]], ['↓ 2 more', 'Cancel (Esc)']],
+    ],
+  );
+});
+
 // A message opened in /rewind: the confirmation — the message, how long ago it was sent, what rewinding does — with no
 // keys told under it; its actions numbered; Esc goes back to the messages
 test('choiceDialog_Should_ReadRewindConfirmation_AndItsActions', () => {
