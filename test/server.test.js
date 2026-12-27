@@ -4154,6 +4154,18 @@ async function voiceViewer(t, {meeting = false, trigger = 'manual', frames = fal
   return { call, stopped, methods, base, images, loseDaemon, watchUrl: base.replace('http:', 'ws:') + '/api/voice?session=' + emptyThread + '&watch=1' };
 }
 
+test('Voice is not joined with a session of another agent, though it runs in a pane', { timeout: 5000 }, async (t) => {
+  const { base } = await withServer(t);
+  const socket = new WebSocket(`${base.replace('http:', 'ws:')}/api/voice?session=${sessionId}`, { origin: base });
+
+  const status = await new Promise((done) => {
+    socket.on('unexpected-response', (_, reply) => done(reply.resume().statusCode));
+    socket.on('open', () => done('joined'));
+  });
+
+  assert.equal(status, 404);
+});
+
 // There is no call to follow, so it is closed at once; what it had sent by then is more than the line takes
 test('A reader of a voice call that is turned away ends nothing but itself', { timeout: 5000 }, async (t) => {
   const { base } = await withServer(t, { paneFolder: 'D:/shop' });
