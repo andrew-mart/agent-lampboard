@@ -31,8 +31,17 @@ export function nameOf(opened, { sessions, layout }) {
  * @returns {string} — its workspace and tab, its id until herdr is heard from
  */
 export function terminalName(paneId, layout) {
-  const place = placeOf(layout, { kind: 'pane', id: paneId });
-  return place === undefined ? paneId : `${place.workspace.label} · ${tabName(place.workspace, place.tab)}`;
+  return whereItRuns({ kind: 'pane', id: paneId }, layout) ?? paneId;
+}
+
+/**
+ * @param {Opened} opened
+ * @param {import('./herdr.js').HerdrLayout} layout
+ * @returns {string | undefined} — the workspace and the tab it is in, none for what is in no pane
+ */
+export function whereItRuns(opened, layout) {
+  const place = placeOf(layout, opened);
+  return place && `${place.workspace.label} · ${tabName(place.workspace, place.tab)}`;
 }
 
 /**
