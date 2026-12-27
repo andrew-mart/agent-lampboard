@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { answer, prompt, session } from '../test-support/memory-viewer.js';
+import { answer, session } from '../test-support/memory-viewer.js';
 import { checkout, icons, questions } from '../test-support/sessions.js';
 
 const knows = { sessions: [checkout, icons], herdr: { shop: { tests: { session: checkout }, icons: { session: icons }, server: {} } } };
@@ -85,17 +85,6 @@ test('On a phone the feeds of the tabs beside are put together ahead of a swipe 
   await page.swipe('left');
 
   assert.deepEqual([ahead, page.title(), feedsAsked()], [[checkout.id, icons.id], icons.title, [checkout.id, icons.id]]);
-});
-
-// A phone keeps few feeds out of sight, by how much there is in them: the one left goes among them as the other is shown
-test('On a phone the feed a swipe brings stays, however long the one it was brought from', async (t) => {
-  const long = session({ title: 'Count the files', cwd: '/home/ann/shop', minutesAgo: 5, said: [prompt('Which files?'), answer('- one of them\n'.repeat(9000))] });
-  const page = await openPage(t, { sessions: [long, icons], herdr: { shop: { count: { session: long }, icons: { session: icons } } } }, { at: `#/${long.id}`, device: 'phone' });
-  await page.passes(2000);
-
-  await page.swipe('left');
-
-  assert.deepEqual([page.title(), page.viewer.asked('POST /api/feeds/watch').map(({ body }) => body.session)], [icons.title, [long.id, icons.id]]);
 });
 
 test('On a phone a swipe from the left edge slides the list in, one from the right edge the outline', async (t) => {

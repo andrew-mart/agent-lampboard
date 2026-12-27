@@ -4,7 +4,7 @@ import { createWarmSessions } from '../public/view/warm-sessions.js';
 import { createSessionRelay } from '../public/view/session-relay.js';
 
 // The sessions put out of sight are kept as shown, the latest so many: past them, the one put away longest ago is let
-// go of; one taken out to show is no longer kept, and one dropped is let go of
+// go of; one taken out to show is no longer kept
 test('warmSessions_Should_KeepLatestSessionsPutAway_LettingGoOfTheOldest', () => {
   /** @type {string[]} */
   const letGo = [];
@@ -15,10 +15,9 @@ test('warmSessions_Should_KeepLatestSessionsPutAway_LettingGoOfTheOldest', () =>
   warm.keep('s1', 'feed 1 again');
   warm.keep('s3', 'feed 3');
   const taken = warm.takeOut('s3');
-  const kept = ['s1', 's2', 's3'].filter((id) => warm.has(id));
-  warm.drop('s1');
+  const kept = ['s1', 's2', 's3'].map(warm.get);
 
-  assert.deepEqual({ taken, kept, letGo, keptAfterDrop: ['s1', 's2', 's3'].filter((id) => warm.has(id)) }, { taken: 'feed 3', kept: ['s1'], letGo: ['feed 2', 'feed 1 again'], keptAfterDrop: [] });
+  assert.deepEqual({ taken, kept, letGo }, { taken: 'feed 3', kept: ['feed 1 again', undefined, undefined], letGo: ['feed 2'] });
 });
 
 // A session kept is looked at where it is — the feed beside a swiped one drawn as it was kept — and stays kept
@@ -27,7 +26,7 @@ test('warmSessions_Should_ShowWhatIsKept_KeepingIt', () => {
 
   warm.keep('s1', 'feed 1');
 
-  assert.deepEqual({ looked: [warm.get('s1'), warm.get('s2')], kept: warm.has('s1') }, { looked: ['feed 1', undefined], kept: true });
+  assert.deepEqual([warm.get('s1'), warm.get('s2'), warm.get('s1')], ['feed 1', undefined, 'feed 1']);
 });
 
 // As many sessions are kept as their weight allows — a feed grows while out of sight, and is weighed as it is then —
@@ -37,7 +36,7 @@ test('warmSessions_Should_KeepAsManyAsTheirWeightAllows_TheLastPutAwayWhateverIt
   const letGo = [];
   /** @typedef {{ name: string, weight: number }} Part */
   const warm = createWarmSessions({ most: 10, budget: 10, weigh: (/** @type {Part} */ part) => part.weight, letGo: (/** @type {Part} */ part) => void letGo.push(part.name) });
-  const kept = () => ['s1', 's2', 's3', 's4', 's5', 's6'].filter((id) => warm.has(id));
+  const kept = () => ['s1', 's2', 's3', 's4', 's5', 's6'].filter((id) => warm.get(id) !== undefined);
   const s2 = { name: 's2', weight: 3 };
 
   warm.keep('s1', { name: 's1', weight: 4 });

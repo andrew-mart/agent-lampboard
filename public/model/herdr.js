@@ -150,6 +150,11 @@ export function openedAt(hash) {
   return pane === undefined ? undefined : { kind: 'pane', id: pane };
 }
 
+/** The address that opens it, as openedAt reads it. @param {Opened} opened */
+export function addressOf({ kind, id }) {
+  return kind === 'session' ? `#/${id}` : `#/pane/${id}`;
+}
+
 /**
  * @param {unknown} json — the /api/herdr reply
  * @returns {HerdrLayout} — what does not fit the contract is left out

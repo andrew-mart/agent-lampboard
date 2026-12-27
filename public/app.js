@@ -22,13 +22,12 @@ import { revalidatedPoll } from './view/revalidated-polls.js';
 import { createDrawers } from './view/drawers.js';
 import { afterDrawing } from './view/after-drawing.js';
 import { pollWhileShown } from './view/polling.js';
-import { watchCloseSwipe, watchEdgeSwipe, watchFeedSwipe, watchPullDown, watchTableScroll } from './view/edge-swipe.js';
-import { createFeedPager } from './view/feed-pager.js';
-import { createSwipeAlong } from './view/swipe-along.js';
+import { watchCloseSwipe, watchEdgeSwipe, watchPullDown, watchTableScroll } from './view/edge-swipe.js';
+import { createFeedColumn } from './view/feed-column.js';
 import { createPageAddress, isHomeScreenApp } from './view/page-address.js';
 import { createListCatchUp } from './view/list-catch-up.js';
 import { createPageState } from './view/page-state.js';
-import { sideLinks, openedAt, parseHerdrLayout, placeOf, runningSessionFolder, tabBeside } from './model/herdr.js';
+import { sideLinks, openedAt, parseHerdrLayout, placeOf, runningSessionFolder } from './model/herdr.js';
 import { createFolders } from './view/folder-offers.js';
 import { parseHistory, tabNeighbours, tabToContinue } from './model/history.js';
 import { parseUsage, usageView } from './model/usage.js';
@@ -42,7 +41,7 @@ import { createOtherComputers } from './view/other-computers.js';
 import { createPathOpener } from './view/path-opener.js';
 import { createSystemMeters } from './view/system-meters.js';
 import { parseSystemProcesses, parseSystemUsage } from './model/system-usage.js';
-import { afterLook, agentTold } from './model/after-look.js';
+import { afterLook } from './model/after-look.js';
 import { answersSeen, keepToggled } from './model/lamps.js';
 import { createChime } from './view/chime.js';
 import { createKeptLamps, createSeenAnswers } from './view/lamp-marks.js';
@@ -85,7 +84,6 @@ import { jumpMarginPx, mountSession, openSubagentTranscript } from './view/sessi
 import { createFeedHub } from './view/feed-hub.js';
 import { createFeedKeeper } from './view/feed-keeper.js';
 import { createSessionRelay } from './view/session-relay.js';
-import { createWarmSessions } from './view/warm-sessions.js';
 import { createDiagnostics } from './view/diagnostics.js';
 import { createSessionList } from './view/session-list.js';
 import { createSidebarHead } from './view/sidebar-head.js';
@@ -295,10 +293,6 @@ const machine = askViewer('/api/machine').then(parseMachine);
 const folders = createFolders(machine, () => state.now().history);
 /** The other computers whose files open here. */
 const otherComputers = createOtherComputers(machine, async () => parseComputersNow(await askViewer('/api/computers')));
-/** How long after a session is shown on a phone the feeds of the tabs beside it are put together, for a swipe. */
-const besideAfterMs = 1500;
-/** How long after a swipe is let go of the feeds' events are held at most, whatever became of it. */
-const feedsHeldMostMs = 2000;
 const page = createPage();
 state.watch(['build'], ({ build }) => updateNotice.check(build));
 state.watch(['isInReach'], ({ isInReach }) => {
@@ -528,32 +522,6 @@ function storageOrNone() {
 function createPage() {
   /** The session open, none while a terminal is, or nothing yet. @type {OpenSession | undefined} */
   let current;
-  /** The session the feed was swiped to, until it is shown. */
-  /** @type {string | undefined} */
-  let swipedTo;
-  /** Where the reader left each session opened in this tab: coming back returns there. */
-  /** @type {Map<string, import('./view/session-view.js').ReadingPlace>} */
-  const places = new Map();
-  if (standalone) {
-    // The phone may discard the entire page while it is away. Restore only the conversation in the URL.
-    const key = 'viewer.readingPlace';
-    const opened = openedAt(location.hash);
-    const saved = keptJson(readStorage(key));
-    if (opened?.kind === 'session' && isRecord(saved) && saved.session === opened.id &&
-        typeof saved.id === 'string' && typeof saved.offset === 'number' && Number.isFinite(saved.offset)) {
-      places.set(opened.id, { kind: 'message', id: saved.id, offset: saved.offset });
-    }
-    const remember = () => {
-      if (current === undefined) return;
-      writeStorage(key, JSON.stringify({ session: current.id, ...current.place() }));
-    };
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') remember();
-    });
-    window.addEventListener('pagehide', () => {
-      if (document.visibilityState === 'visible') remember();
-    });
-  }
   const rewindDialog = createRewindDialog({
     // like the terminal, the message rewound to comes back into the box of its session, to be edited and sent again
     onDone: (session, reply) => {
@@ -697,8 +665,7 @@ function createPage() {
   const boxes = createPromptBoxes({
     onTaken: (session, text) => {
       // it shows in the feed at once, as sent, until the agent writes it down
-      if (session === current?.id) current.expectPrompt(text);
-      else warm.get(session)?.view.expectPrompt(text);
+      column.feedOf(session)?.view.expectPrompt(text);
       // and may be among the phrases sent most now
       if (settings.get('phrases') === 'on') void phraseCount.reread();
     },
@@ -708,7 +675,7 @@ function createPage() {
     },
   });
   /** The herdr pane whose terminal the page shows (#/pane/<id>) instead of a session. */
-  /** @type {{ id: string, terminal: ReturnType<typeof mountTerminal>, dispose: () => void } | undefined} */
+  /** @type {{ id: string, close: () => void } | undefined} */
   let currentPane;
   /**
    * The session following the active one switched to: its box does not take the focus — what the user was typing
@@ -716,8 +683,6 @@ function createPage() {
    * @type {string | undefined}
    */
   let followedTo;
-  /** Whose session it is: one nobody has told of is taken for Claude Code's. @param {string} id */
-  const agentOf = (id) => agentTold(state.now(), id) ?? 'claude';
   /**
    * Codex writes the session only with its first message. Until then the live pane tells the folder.
    * @param {string} id
@@ -759,9 +724,7 @@ function createPage() {
    */
   const openPane = (paneId) => {
     if (currentPane?.id === paneId) return;
-    current?.putAway();
-    current = undefined;
-    currentPane?.dispose();
+    leave();
     const { title, folder: startFolder, status, size } = paneTold(paneId, state.now());
     const terminal = mountTerminal({ pane: paneId, size });
     /** @type {import('./model/herdr.js').Opened} */
@@ -790,7 +753,7 @@ function createPage() {
       details: [system.row],
       going: going.element,
     }, overlays);
-    showPaneParts(header.element, terminal.element);
+    column.showTerminal(terminal.element, header.element);
     const parts = [
       state.watch(['layout'], (now) => {
         const { size, ...told } = paneTold(paneId, now);
@@ -806,8 +769,7 @@ function createPage() {
     ];
     currentPane = {
       id: paneId,
-      terminal,
-      dispose() {
+      close() {
         for (const letGo of parts) letGo();
         terminal.dispose();
         header.dispose();
@@ -815,232 +777,20 @@ function createPage() {
       },
     };
     state.change({ shown: { kind: 'pane', id: paneId, session: placeOf(state.now().layout, opened)?.pane.session } });
-    prepareBeside(() => currentPane?.id === paneId);
   };
 
-  /**
-   * A session's feed, mounted: what is kept of it as it was shown while it is out of sight (warm-sessions.js), its feed
-   * going on — its header, outline and box are made anew each time it is shown.
-   * @typedef {{ scroller: HTMLElement, view: import('./view/session-view.js').MountedSession, bookmarks: ReturnType<typeof createBookmarkStore>, relay: ReturnType<typeof createSessionRelay>, agent: SessionInfo['agent'], dispose: () => void }} FeedPart
-   *   relay: what the feed tells, passed on to what shows it now
-   */
-  /**
-   * The page's body for sessions, made once: in its feed column the feeds of the sessions kept out of sight stay where
-   * they are, laid out and hidden — taken out of the page and put back, a long feed is laid out anew, for seconds on a
-   * phone. A session shows its feed there, its tasks and box under it, its outline beside.
-   */
-  const mainBody = h('div', { className: 'main-body' });
-  const feedColumn = h('div', { className: 'feed-column' });
   const voices = createVoiceDock((session) => {
     const place = placeOf(state.now().layout, { kind: 'session', id: session });
     return place === undefined ? 'Codex · ' + session.slice(0, 8) : place.workspace.label + ' · ' + tabName(place.workspace, place.tab);
   }, (calls) => state.change({ calls }));
-  feedColumn.append(voices.element);
-  mainBody.append(feedColumn);
   /**
-   * @param {HTMLElement} headerElement
-   * @param {HTMLElement} scroller — the session's feed
-   * @param {readonly HTMLElement[]} under — under the feed: its tasks, its box
-   * @param {readonly HTMLElement[]} beside — beside the feed column: the outline
-   */
-  const showSessionParts = (headerElement, scroller, under, beside) => {
-    if (main.children[0] === tabBar.element && main.children[2] === mainBody) main.children[1]?.replaceWith(headerElement);
-    else main.replaceChildren(tabBar.element, headerElement, mainBody);
-    for (const child of [...feedColumn.children]) if (child !== voices.element && !child.classList.contains('scroller')) child.remove();
-    // on a phone the feed left stays laid out though unseen — its tab is beside the one shown, a swipe back brings it out
-    // at once; on a computer it is parked as every other
-    const besides = matchMedia('(max-width: 820px)').matches;
-    for (const other of feedColumn.querySelectorAll(':scope > .scroller')) {
-      other.classList.toggle('beside', besides && other !== scroller && !other.classList.contains('parked'));
-      other.classList.toggle('parked', other !== scroller);
-    }
-    scroller.classList.remove('parked');
-    if (scroller.parentElement !== feedColumn) feedColumn.append(scroller);
-    feedColumn.append(...under);
-    for (const child of [...mainBody.children]) if (child !== feedColumn) child.remove();
-    mainBody.append(...beside);
-    // swiped to: the feed beside, drawn in its place already, is the one shown
-    pager.clear();
-  };
-  /**
-   * A pane's terminal in the feeds' cell, where a session shows its feed — a swipe goes from it to the tab beside as from
-   * a feed — the feeds kept parked under it.
-   * @param {HTMLElement} headerElement — the terminal's header, in the same place as a session's
-   * @param {HTMLElement} terminalElement
-   */
-  const showPaneParts = (headerElement, terminalElement) => {
-    if (main.children[0] === tabBar.element && main.children[2] === mainBody) main.children[1]?.replaceWith(headerElement);
-    else main.replaceChildren(tabBar.element, headerElement, mainBody);
-    for (const child of [...feedColumn.children]) if (child !== voices.element && !child.classList.contains('scroller')) child.remove();
-    // on a phone the feed left stays laid out though unseen, as when a feed takes its place
-    const besides = matchMedia('(max-width: 820px)').matches;
-    for (const other of feedColumn.querySelectorAll(':scope > .scroller')) {
-      other.classList.toggle('beside', besides && !other.classList.contains('parked'));
-      other.classList.add('parked');
-    }
-    feedColumn.append(terminalElement);
-    for (const child of [...mainBody.children]) if (child !== feedColumn) child.remove();
-    pager.clear();
-  };
-  /** The tab beside the one shown, in herdr's order of its workspace's tabs: none past the workspace's first or last. */
-  const tabTo = (/** @type {'previous' | 'next'} */ direction) => {
-    const opened = openedAt(location.hash);
-    return opened === undefined ? undefined : tabBeside(state.now().lit, opened, direction);
-  };
-  /**
-   * What the tab beside the one shown opens: its session's feed, or its pane's terminal — none past the workspace's ends.
-   * @param {'previous' | 'next'} direction
-   */
-  const openedBeside = (direction) => {
-    const target = tabTo(direction);
-    return target === undefined ? undefined : openedAt(target);
-  };
-  /**
-   * The feed of the session of the tab beside the one shown, parked in the column: kept as it was shown, or mounted for
-   * it now and kept. None for a tab with a terminal, or past the workspace's ends.
-   * @param {'previous' | 'next'} direction
-   */
-  const sessionFeedBeside = (direction) => {
-    const opened = openedBeside(direction);
-    if (opened?.kind !== 'session') return undefined;
-    const kept = warm.get(opened.id);
-    if (kept !== undefined) return kept.scroller;
-    const part = mountFeed(opened.id, agentOf(opened.id));
-    part.scroller.classList.add('parked');
-    feedColumn.prepend(part.scroller);
-    warm.keep(opened.id, part);
-    return part.scroller;
-  };
-  /**
-   * What a swipe brings in from the tab beside: its session's feed, put together already — none is put together as the
-   * finger moves, its loading would hold the page up — or else a card in the feeds' cell naming the session, or the
-   * terminal, whose live screen is not drawn ahead: what it names is shown once swiped to.
-   * @param {'previous' | 'next'} direction
-   */
-  const feedBeside = (direction) => {
-    const opened = openedBeside(direction);
-    if (opened === undefined) return undefined;
-    const kept = opened.kind === 'session' ? warm.get(opened.id) : undefined;
-    if (kept !== undefined) return kept.scroller;
-    for (const old of feedColumn.querySelectorAll(':scope > .tab-card')) old.remove();
-    const [kind, name] = opened.kind === 'pane' ? ['Terminal', paneTold(opened.id, state.now()).title] : ['Session', listedSession(opened.id, state.now())?.title ?? 'Untitled'];
-    const card = h('div', { className: `tab-card ${opened.kind}` }, [h('span', { className: 'tab-card-kind', text: kind }), h('span', { className: 'tab-card-name', text: name })]);
-    feedColumn.append(card);
-    return card;
-  };
-  /**
-   * On a phone, the feeds of the tabs beside put together once what is shown has settled, while nothing is swiped, and
-   * laid out though unseen: a swipe brings one along at once, not making it or laying it out as the finger moves.
-   * @param {() => boolean} stillShown — whether what was shown is still
-   */
-  const prepareBeside = (stillShown) => {
-    if (!matchMedia('(max-width: 820px)').matches) return;
-    const put = () => {
-      if (!stillShown() || !swipeOpens()) return;
-      // not while a feed is swiped: what is put together would hold it up
-      if (feedColumn.classList.contains('swiping')) {
-        setTimeout(put, besideAfterMs);
-        return;
-      }
-      const beside = [sessionFeedBeside('next'), sessionFeedBeside('previous')];
-      for (const feed of feedColumn.querySelectorAll(':scope > .scroller.parked')) feed.classList.toggle('beside', beside.some((one) => one === feed));
-    };
-    setTimeout(put, besideAfterMs);
-  };
-  /**
-   * While a feed is swiped — drawn, then sliding — what the feeds are told waits (feed-hub.js: hold): a feed loading, laid
-   * out as it comes, would hold the page up under the finger. Let go once the pager is cleared, or a while after it is let
-   * go of, whatever became of it.
-   * @type {(() => void) | undefined}
-   */
-  let feedsHeld;
-  const holdFeeds = () => {
-    feedsHeld ??= feedHub.hold();
-  };
-  const letFeedsGo = () => {
-    feedsHeld?.();
-    feedsHeld = undefined;
-  };
-  // the open tab's mark in the tabs' row and the title go along with the feed swiped (swipe-along.js)
-  const along = createSwipeAlong({
-    strip: () => {
-      const row = tabBar.element.querySelector('.herdr-tab-strip');
-      return row instanceof HTMLElement ? row : undefined;
-    },
-    tabBeside: (direction) => {
-      const opened = openedBeside(direction);
-      return opened === undefined ? undefined : placeOf(state.now().layout, opened)?.tab.id;
-    },
-    title: () => {
-      const heading = main.querySelector('.session-head > .title');
-      return heading instanceof HTMLElement ? heading : undefined;
-    },
-    titleBeside: (direction) => {
-      const opened = openedBeside(direction);
-      if (opened === undefined) return undefined;
-      return opened.kind === 'pane' ? paneTold(opened.id, state.now()).title : listedSession(opened.id, state.now())?.title;
-    },
-  });
-  // On a phone showing a session, its feed drawn sideways goes to the tab beside, as a pager's: drawn left, the next
-  // one; drawn right, the one before — its feed coming along beside, then shown at once (feed-pager.js)
-  const pager = createFeedPager({
-    column: feedColumn,
-    // a session's feed, or a pane's terminal
-    shown: () => {
-      if (currentPane !== undefined) return currentPane.terminal.element;
-      const feed = feedColumn.querySelector(':scope > .scroller:not(.parked)');
-      return feed instanceof HTMLElement ? feed : undefined;
-    },
-    beside: feedBeside,
-    go: (direction) => {
-      const target = tabTo(direction);
-      const opened = openedBeside(direction);
-      swipedTo = opened?.kind === 'session' ? opened.id : undefined;
-      // adding nothing to go back to in the iPhone's home-screen app: there the swipe from an edge stays the drawers'
-      if (target !== undefined) address.go(target);
-    },
-    width: () => feedColumn.clientWidth,
-    frame: (draw) => void requestAnimationFrame(draw),
-    later: (ms, done) => void setTimeout(done, ms),
-    along: {
-      follow: along.follow,
-      settle: along.settle,
-      clear: () => {
-        along.clear();
-        letFeedsGo();
-      },
-    },
-  });
-  watchFeedSwipe(window, feedColumn, {
-    holds: (target) => swipeOpens() && target instanceof Element && target.closest('.feed-column > .scroller:not(.parked), .feed-column > .terminal-pane') !== null,
-    follow: (across) => {
-      holdFeeds();
-      pager.follow(across);
-    },
-    settle: (direction) => {
-      pager.settle(direction);
-      setTimeout(letFeedsGo, feedsHeldMostMs);
-    },
-  });
-  /**
-   * The sessions opened lately, kept as shown while out of sight, their feeds going on: one opened again shows at once,
-   * up to date. As many as their feeds' elements allow — each costs the page about 3 KB, a long session's feed some
-   * 20,000 of them — a phone far fewer: an iPhone's Safari let go of a page that kept seven feeds of some 17,000
-   * elements together beside its own, and opened it anew — every feed gone, the one shown too. A tablet, wide as it
-   * is, has a phone's Safari behind it: more than a phone, far fewer than a computer.
-   */
-  const warm = createWarmSessions({
-    most: 20,
-    budget: matchMedia('(max-width: 820px)').matches ? 8_000 : matchMedia('(pointer: coarse)').matches ? 20_000 : 200_000,
-    weigh: (/** @type {FeedPart} */ part) => part.scroller.getElementsByTagName('*').length,
-    letGo: (/** @type {FeedPart} */ part) => part.dispose(),
-  });
-  /**
+   * A session's feed: it goes on for as long as the page keeps it, shown or out of sight, while its head, its outline and its
+   * box are made anew each time it is shown.
    * @param {string} id
    * @param {SessionInfo['agent']} agent
-   * @returns {FeedPart}
+   * @param {import('./view/session-view.js').ReadingPlace | undefined} startAt
    */
-  const mountFeed = (id, agent) => {
+  const mountFeed = (id, agent, startAt) => {
     const scroller = h('div', { className: 'scroller' });
     const bookmarks = createBookmarkStore(id);
     const relay = createSessionRelay();
@@ -1055,7 +805,7 @@ function createPage() {
       // Antigravity CLI is rewound in its terminal alone
       onRewind: (prompt) => rewindDialog.open(id, prompt, agent),
       queue: { sendNow: boxes.of(id).sendQueue, takeBack: boxes.of(id).takeBackQueue },
-      startAt: places.get(id),
+      startAt,
       openFeed: feedHub.open,
       // the skills a Codex answer may name by $ — $show — made buttons as its slash commands are, once the viewer tells
       // the session's (server/commands.js)
@@ -1072,6 +822,7 @@ function createPage() {
       scroller,
       view,
       bookmarks,
+      /** What the feed tells, passed on to what shows it now. */
       relay,
       agent,
       dispose() {
@@ -1082,37 +833,43 @@ function createPage() {
     };
   };
 
+  const column = createFeedColumn({
+    main,
+    tabs: tabBar.element,
+    calls: voices.element,
+    state,
+    mount: mountFeed,
+    go: address.go,
+    hold: feedHub.hold,
+    canSwipe: swipeOpens,
+    isApp: standalone,
+  });
+  /** What stands around the session shown, or the terminal shown itself, is let go of: something else is to be shown. */
+  const leave = () => {
+    current?.close();
+    current = undefined;
+    currentPane?.close();
+    currentPane = undefined;
+  };
+
   /**
    * @typedef {object} OpenSession
    * @property {string} id
    * @property {(point: string) => void} answerPoint
    * @property {(command: string) => void} putCommand
-   * @property {() => void} dispose
-   * @property {() => void} putAway — out of sight, kept as shown (warm)
    * @property {(direction: 'previous' | 'next') => void} step
-   * @property {() => import('./view/session-view.js').ReadingPlace} place
-   * @property {(change: () => void) => void} keepPlace
    * @property {() => boolean} stop
-   * @property {(text: string) => void} expectPrompt — one the terminal took shows in the feed until the agent writes it down
-   * @property {() => void} forgetSent
+   * @property {() => void} close — all that stands around its feed let go of
    */
 
   /** @param {string} id */
   const open = (id) => {
     if (current?.id === id) return;
-    const agent = agentOf(id);
-    // kept as it was shown, unless it was taken for another's then; taken out before the one left is kept, for which others
-    // may be let go of
-    const kept = warm.takeOut(id);
-    currentPane?.dispose();
-    currentPane = undefined;
-    current?.putAway();
-    current = undefined;
-    if (kept !== undefined && kept.agent !== agent) kept.dispose();
-    const part = kept !== undefined && kept.agent === agent ? kept : mountFeed(id, agent);
-    const { scroller, view, bookmarks } = part;
+    const feed = column.take(id);
+    leave();
+    const { scroller, view, bookmarks, agent } = feed;
     const box = boxes.of(id);
-    const tables = sessionTables(id, scroller, (change) => (current === undefined ? change() : current.keepPlace(change)));
+    const tables = sessionTables(id, scroller, column.keepPlace);
     tables.apply();
     /** @type {import('./model/herdr.js').Opened} */
     const opened = { kind: 'session', id };
@@ -1226,11 +983,11 @@ function createPage() {
       label: 'Outline width',
       className: 'outline-resizer',
     });
-    showSessionParts(header.element, scroller, [tasks.element, dock.element, composer.element, tabsGrip], [outlineResizer, outlineElement]);
-    // shown at once as it was, the reader where they were
-    // swiped to, it shows already where it is to be: not scrolled there again
-    if (part === kept && swipedTo !== id) view.restore(places.get(id) ?? { kind: 'bottom' });
-    swipedTo = undefined;
+    column.showFeed(id, feed, {
+      head: header.element,
+      under: [tasks.element, dock.element, composer.element, tabsGrip],
+      beside: [outlineResizer, outlineElement],
+    });
     // what the feed told while out of sight — or before — told to the header and outline first, then what comes
     // What the box, the tasks and the branch show is asked for as the session's status changes — a turn begun or ended,
     // the feed back — not every few seconds; what the box shows also as herdr's tabs change: a dialog open in the
@@ -1240,7 +997,7 @@ function createPage() {
     const stopHearing = feedHub.onChanged((topics) => {
       if (topics === 'all' || topics.includes('herdr')) box.poke();
     });
-    part.relay.attach({
+    feed.relay.attach({
       onMeta(next) {
         header.onMeta(next);
         modelPicker.showCurrent(next.model, next.effort);
@@ -1285,54 +1042,37 @@ function createPage() {
       state.watch(['layout', 'history'], ({ layout, history }) => restart.show(layout, history[id]?.claudeGpt === true)),
       state.watch(['layout'], ({ layout }) => modelPicker.show(layout)),
     ];
-    /** What shows the session — its header, outline, box — let go of. */
-    const closeShown = () => {
-      for (const letGo of parts) letGo();
-      stopHearing();
-      part.relay.detach();
-      header.dispose();
-      modelPicker.dispose();
-      system.dispose();
-      composer.dispose();
-      tasks.dispose();
-      unsubscribe();
-      desk.dispose();
-      spy.dispose();
-    };
     current = {
       id,
-      place: () => view.place(),
-      keepPlace: (change) => view.keepPlace(change),
       step: (direction) => {
         const target = spy.target(direction);
         if (target !== undefined) void view.scrollToAnchor(target);
       },
       stop: box.stop,
-      expectPrompt: (text) => view.expectPrompt(text),
-      answerPoint: (point) => composer.answerPoint(point),
-      putCommand: (command) => composer.putCommand(command),
-      forgetSent: () => view.forgetSent(),
-      putAway() {
-        places.set(id, view.place());
-        closeShown();
-        warm.keep(id, part);
-      },
-      dispose() {
-        closeShown();
-        part.dispose();
+      answerPoint: composer.answerPoint,
+      putCommand: composer.putCommand,
+      close() {
+        for (const letGo of parts) letGo();
+        stopHearing();
+        feed.relay.detach();
+        header.dispose();
+        modelPicker.dispose();
+        system.dispose();
+        composer.dispose();
+        tasks.dispose();
+        unsubscribe();
+        desk.dispose();
+        spy.dispose();
       },
     };
     state.change({ shown: { kind: 'session', id, agent } });
-    prepareBeside(() => current?.id === id);
   };
 
   /** Opens the open session anew: its box, rewinds and hints as whose the list tells it is now. */
   const openAgain = () => {
     if (current === undefined) return;
     const { id } = current;
-    places.set(id, current.place());
-    current.dispose();
-    current = undefined;
+    leave();
     open(id);
   };
 
@@ -1377,7 +1117,7 @@ function createPage() {
     if (goTo === undefined) return;
     if (current !== undefined) {
       // what was sent to it and not written down never will be; the history of its tab tells it as the one before
-      current.forgetSent();
+      column.feedOf(current.id)?.view.forgetSent();
       void refreshHistory();
     }
     address.go(`#/${goTo}`);
@@ -1388,14 +1128,7 @@ function createPage() {
     openId: () => current?.id,
     /** The open session's folder, none while no session is open or its folder is not known. */
     folder: () => (current === undefined ? undefined : sessionPlace(current.id, state.now()).cwd),
-    /**
-     * Runs a change that resizes the open session's feed, keeping the reader at the message they were at.
-     * @param {() => void} change
-     */
-    keepPlace(change) {
-      if (current === undefined) change();
-      else current.keepPlace(change);
-    },
+    keepPlace: column.keepPlace,
     /** The prompts that wait for the viewer sent, those of sessions not open too. */
     sendWaiting: boxes.sendWaiting,
     /** Stops Claude in the open session, if it is working: the page's Esc. */
@@ -1430,7 +1163,7 @@ function createPage() {
     },
     /** The list of sessions is as the viewer has it now. */
     caughtUp() {
-      void feedKeeper.keepUp(state.now().sessions, (id) => id === current?.id || warm.has(id));
+      void feedKeeper.keepUp(state.now().sessions, (id) => column.feedOf(id) !== undefined);
       this.followLatest();
     },
     followLatest() {

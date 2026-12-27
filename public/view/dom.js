@@ -32,6 +32,11 @@ export function link(target, className, children) {
   return target === undefined ? h('span', { className: `${className} empty` }, children) : h('a', { className, attrs: { href: target } }, children);
 }
 
+/** Whether the page is as narrow as a phone: what stands beside the feed on a wider one slides over it there (style.css). */
+export function isNarrow() {
+  return matchMedia('(max-width: 820px)').matches;
+}
+
 /**
  * Gives an element these children, in this order, and no others. A child that already stands in its place is left alone:
  * taken out of the page, even to be put back at once, it would lose the focus and show everything scrolled in it from the
