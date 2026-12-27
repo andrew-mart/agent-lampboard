@@ -747,19 +747,64 @@ for (const [agent, what, left] of leftInTheBox) {
 }
 
 // Of a tall one the end alone shows, and what someone wrote before it, out of view even, is theirs
+const tallWithKeys = `${tall}\n\tand the path C:\\beds\\`;
 for (const [place, screen] of screensOfClaude) {
-  for (const [what, draft] of [['', ''], [', behind a draft,', 'Mind the frost. ']]) {
-    test(`Claude Code: a prompt taller than ${place}${what} changed since something was asked over it goes in its place`, async () => {
+  for (const [what, draft, left] of /** @type {const} */ ([
+    [`a prompt taller than ${place}`, '', tallWithKeys],
+    [`a prompt taller than ${place}, behind a draft,`, 'Mind the frost. ', tallWithKeys],
+    [`a prompt behind a draft taller than ${place}`, `${tall} `, 'Rake the paths'],
+  ])) {
+    test(`Claude Code: ${what} changed since something was asked over it goes in its place`, async () => {
       const terminal = simulatedClaude({ ...screen, box: draft, trouble: { at: 1, what: 'asked' } });
       const composer = claudeIs('busy')(terminal);
 
-      const first = await composer.send(session, `${tall}\n\tand the path C:\\beds\\`);
+      const first = await composer.send(session, left);
       await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
       const second = await composer.send(session, 'Water the pots');
 
       assert.deepEqual({ first, second, queued: terminal.queued(), left: terminal.box() }, { first: refused, second: queued, queued: [`${draft}Water the pots`], left: '' });
     });
   }
+}
+
+// Claude Code takes away whole what reads as its mark for a paste, whoever wrote it; and the words of a draft may stand in the prompt, too
+for (const [what, draft, left] of [
+  ['that quotes a mark', 'Mind the frost, and the mice. ', 'What is [Pasted text #1 +3 lines] in the box?'],
+  ['that has the words before it, too,', 'Water ', 'Water the pots'],
+]) {
+  test(`Claude Code: somebody's words stay whole as a prompt ${what} is taken out from behind them`, async () => {
+    const terminal = simulatedClaude({ box: draft, trouble: { at: 1, what: 'asked' } });
+    const composer = claudeIs('busy')(terminal);
+    await composer.send(session, left ?? '');
+    await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+
+    const second = await composer.send(session, 'the roses');
+
+    assert.deepEqual({ second, queued: terminal.queued() }, { second: queued, queued: [`${draft}the roses`] });
+  });
+}
+
+// It cannot be taken out from among other words, and both would go as one. From behind them it can in Claude Code, where what a Backspace
+// takes is known
+/** @type {readonly [Agent, where: string, before: string, behind: string][]} */
+const amongWords = [
+  ['Claude Code', 'before', '', ' and the beans'],
+  ['Claude Code', 'between', 'Mind the frost. ', ' and the beans'],
+  ['agy', 'before', '', ' and the beans'],
+  ['agy', 'behind', 'Mind the frost. ', ''],
+];
+for (const [agent, where, before, behind] of amongWords) {
+  test(`${agent}: a changed prompt does not go with the one that stands ${where} somebody's words`, async () => {
+    const terminal = atWork[agent].starts({ box: before, trouble: { at: 1, what: 'asked' } });
+    const composer = atWork[agent].over(terminal);
+    await composer.send(session, 'Water the pots');
+    await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+    if (behind !== '') await terminal.run(['pane', 'send-text', 'w1:p1', behind]);
+
+    const second = await composer.send(session, 'Rake the paths');
+
+    assert.deepEqual({ second, queued: terminal.queued(), left: terminal.box() }, { second: { ok: false, error: 'box-not-empty' }, queued: [], left: `${before}Water the pots${behind}` });
+  });
 }
 
 // Both would go as one

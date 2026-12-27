@@ -32,12 +32,16 @@ export function asTyped(text) {
   return asPaste(first) + runs.join(insert);
 }
 
+/** What reads as a mark of Claude Code's own, for a picture or a paste. */
+const markLike = /\[(?:(?:Image|Pasted text) #\d+(?: \+\d+ lines?)?|\.{3}Truncated text #\d+ \+\d+ lines?\.{3})\]/g;
+
 /**
- * How many Backspaces take a text out of the box again: one for each letter as it is read, its accents with it, or an emoji of several.
+ * How many Backspaces take a text out of the box again: one for each letter as it is read, its accents with it, or an emoji of several;
+ * and one for what reads as a mark, whoever wrote it.
  * @param {string} text
  */
 export function backspacesFor(text) {
-  return [...new Intl.Segmenter().segment(wordsOf(text))].length;
+  return [...new Intl.Segmenter().segment(wordsOf(text).replace(markLike, '\u25aa'))].length;
 }
 
 /** The words that stand in the box for a text. @param {string} text */

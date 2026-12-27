@@ -1,13 +1,13 @@
 // @ts-check
 // Claude Code in a herdr pane, as the page drives it.
-import { briefLooks, endsDrawn, hasDrawn, settleOn, settleWhileChanging } from './agent-terminal.js';
+import { briefLooks, hasDrawn, isSameDrawn, settleOn, settleWhileChanging } from './agent-terminal.js';
 import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
-import { holdsQueued, inputBox, isBoxCutAbove, plainScreen, shownInBox, textInBox } from './claude-screen.js';
+import { holdsQueued, inputBox, plainScreen, shownInBox, textInBox } from './claude-screen.js';
 import { asTyped, backspacesFor } from './claude-typing.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
-import { byLetters, clearDraft, emptyBox, erase, erasedLooks, isEmpty, isEndOf, isInBox, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
+import { byLetters, clearDraft, emptyBox, erase, erasedLooks, isAtItsEnd, isEmpty, isInBox, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
 import { clearBox, confirmedMessage, driveRewind, isPutBack, messagePutBackBy } from './rewind.js';
 import { driveStop } from './stop.js';
 
@@ -131,19 +131,19 @@ async function typePrompt(terminal, prompt, how) {
  * Takes a prompt of the page's out of the box, where it was left. Somebody's words may stand before it, out of view even: they stay.
  * @param {ClaudeTerminal} terminal
  * @param {string} prompt
- * @returns {Promise<boolean>} — whether it is out; false: it stands there still, or a part of it
+ * @returns {Promise<boolean>} — whether it is out; false: it stands there still, or a part of it, or other words are behind it
  */
 async function takeOut(terminal, prompt) {
   const screen = (await terminal.read()) ?? '';
   const shown = shownInBox(screen) ?? '';
-  const isThere = shown !== '' && (isBoxCutAbove(screen) ? isEndOf(shown, prompt) : endsDrawn(shown, prompt));
-  if (!isThere) return true;
+  if (!isAtItsEnd(terminal.box, screen, prompt)) return !hasDrawn(shown, prompt);
+  // the words before it may stand in the prompt, too
+  const isOut = (/** @type {string} */ now) => inputBox(now) === '' || isSameDrawn(`${shownInBox(now) ?? ''}${prompt}`, shown);
   const count = backspacesFor(prompt);
   await erase(terminal, count);
-  // with somebody's words in it the box stands still at last
-  await settleWhileChanging(terminal, (now) => inputBox(now) === '', shownInBox, erasedLooks(count, briefLooks));
-  const after = (await terminal.read()) ?? '';
-  return inputBox(after) === '' || !hasDrawn(prompt, shownInBox(after) ?? '');
+  if ((await settleWhileChanging(terminal, isOut, shownInBox, erasedLooks(count, briefLooks))) !== undefined) return true;
+  // of a draft taller than the box more shows then
+  return !hasDrawn(prompt, shownInBox((await terminal.read()) ?? '') ?? '');
 }
 
 /**

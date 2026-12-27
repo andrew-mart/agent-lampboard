@@ -3,7 +3,7 @@
 // or a queue taken out of it. How its box is drawn, and what the agent asks in the box's place, each agent knows of itself.
 // An agent at work may ask something at any moment — whether to run a command — and a key meant for the box would answer
 // it. So a key goes to the box only right after a look that shows the text the key is for.
-import { briefLooks, endsDrawn, isSameDrawn, lettersDrawn, settleLooks, settleOn, settleWhileChanging, showsEndOf, startsDrawn, stepMs } from './agent-terminal.js';
+import { briefLooks, endsDrawn, hasDrawn, isSameDrawn, lettersDrawn, settleLooks, settleOn, settleWhileChanging, showsEndOf, startsDrawn, stepMs } from './agent-terminal.js';
 
 /**
  * @typedef {import('./agent-terminal.js').Terminal} Terminal
@@ -161,8 +161,18 @@ export function isInBox(box, screen, prompt, { wasLeft }) {
   const shown = box.textIn(screen) ?? '';
   if (wouldRun(box, screen, prompt)) return false;
   if (!wasLeft) return isSameWords(shown, prompt);
-  if (startsDrawn(shown, prompt) || endsDrawn(shown, prompt)) return true;
-  return box.isCutAbove(screen) && isEndOf(shown, prompt);
+  return startsDrawn(shown, prompt) || isAtItsEnd(box, screen, prompt);
+}
+
+/**
+ * Whether what is in the box ends with a prompt: as much of either as shows.
+ * @param {PromptBox} box
+ * @param {string} screen
+ * @param {string} prompt
+ */
+export function isAtItsEnd(box, screen, prompt) {
+  const shown = box.textIn(screen) ?? '';
+  return endsDrawn(shown, prompt) || (box.isCutAbove(screen) && isEndOf(shown, prompt));
 }
 
 /** @param {string} one @param {string} other */
@@ -177,11 +187,11 @@ export function isSameWords(one, other) {
  * edge of the box.
  * @param {AgentTerminal} terminal
  * @param {string} text
- * @returns {Promise<boolean>} — false: it holds the text still, or a part of it
+ * @returns {Promise<boolean>} — whether it is out; false: it stands there still, or a part of it, or somebody's words are beside it
  */
 export async function takeOut(terminal, text) {
   const shown = terminal.box.textIn((await terminal.read()) ?? '') ?? '';
-  return shown === '' || !isSameDrawn(text, shown) || emptyBox(terminal, shown);
+  return !hasDrawn(shown, text) || (isSameDrawn(text, shown) && emptyBox(terminal, shown));
 }
 
 /**
