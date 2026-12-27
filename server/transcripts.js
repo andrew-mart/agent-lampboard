@@ -44,7 +44,9 @@ const keptRead = 8;
  * @typedef {object} PageRewind
  * @property {number | undefined} openSince Since when the agent had the session open, if it tells. An agent that opens the
  *   session anew reads the transcript, and has back what was rewound.
- * @property {ReturnType<typeof createPageRewind>} firstGone It gives the first entry taken away while the rewind stands.
+ * @property {string} path The transcript that the session had then.
+ * @property {string} rewoundFrom The first entry taken away.
+ * @property {ReturnType<typeof createPageRewind>} phaseIn It tells whether the rewind stands in a transcript.
  *
  * What the module works with.
  * @typedef {object} TranscriptsDeps
@@ -94,14 +96,18 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
   /**
    * Gives the first entry that a rewind on a page took away, while the rewind stands.
    * @param {string} session
+   * @param {TranscriptFile} file
    * @param {readonly CachedEntry[]} entries
    */
-  const rewoundOnPage = async (session, entries) => {
+  const rewoundOnPage = async (session, file, entries) => {
     const rewind = await pageRewindOf(session);
-    const rewoundFrom = rewind?.firstGone(entries);
-    // the transcript tells of the rewind itself now, unless the session was rewound again meanwhile
-    if (rewind !== undefined && rewoundFrom === undefined && pageRewinds.get(session) === rewind) pageRewinds.delete(session);
-    return rewoundFrom;
+    if (rewind === undefined) return undefined;
+    const phase = rewind.phaseIn(entries);
+    // the transcript tells of the rewind itself now, or the session is a fork and has one of its own without what was rewound
+    const isOver = phase === 'over' || (phase === 'missing' && file.parts[0].path !== rewind.path);
+    // it may have been rewound again meanwhile
+    if (isOver && pageRewinds.get(session) === rewind) pageRewinds.delete(session);
+    return phase === 'standing' ? rewind.rewoundFrom : undefined;
   };
 
   /**
@@ -118,7 +124,7 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
    * @param {readonly CachedEntry[]} entries
    */
   const findRewoundFrom = async (session, file, entries) => {
-    const onPage = await rewoundOnPage(session, entries);
+    const onPage = await rewoundOnPage(session, file, entries);
     if (onPage !== undefined) return onPage;
     const logged = await loggedRewind(session, file);
     return logged === undefined ? undefined : agyRewoundFrom(entries, logged);
@@ -293,7 +299,10 @@ export function createTranscripts({ index, forkedFrom, agyRewound, maxRead = kep
           const file = await shownBy(session);
           if (file === undefined || !formats[file.agent].keepsRewound) return;
           const { entries } = await cache.read(file, 'main');
-          pageRewinds.set(session, { openSince: await index.openSince(session), firstGone: createPageRewind(rewind, entries.length) });
+          const phaseIn = createPageRewind(rewind, entries.length);
+          // a fork may have got a transcript of its own with this rewind, and has nothing to hide in it
+          if (phaseIn(entries) === 'missing') return;
+          pageRewinds.set(session, { openSince: await index.openSince(session), path: file.parts[0].path, rewoundFrom: rewind.rewoundFrom, phaseIn });
         },
       };
     },
