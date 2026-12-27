@@ -74,12 +74,13 @@ export function isEndOf(shown, text) {
 }
 
 /**
- * Whether a text stands behind the ! of a shell command that is none of its own: it would run there, whoever typed the !.
- * @param {string} shown
+ * Whether a text that is no command for the shell stands behind the ! of one: it would run there, whoever typed the !.
+ * @param {PromptBox} box
+ * @param {string} screen
  * @param {string} text
  */
-function isForTheShell(shown, text) {
-  return shown.trimStart().startsWith('!') && !text.trimStart().startsWith('!');
+function wouldRun(box, screen, text) {
+  return box.isForShell(screen) && !text.trimStart().startsWith('!');
 }
 
 /**
@@ -112,7 +113,7 @@ export async function typeIntoBox(terminal, text) {
     await takeOutOfQuestion(terminal, seen, text);
     return { ok: false, error: 'asking', isTyped: true };
   }
-  if (isForTheShell(box.textIn(seen) ?? '', text)) return { ok: false, error: 'box-not-empty', isTyped: true };
+  if (wouldRun(box, seen, text)) return { ok: false, error: 'box-not-empty', isTyped: true };
   return { ok: true, screen: seen };
 }
 
@@ -158,7 +159,7 @@ function showsTyped(box, screen, text) {
  */
 export function isInBox(box, screen, prompt, { wasLeft }) {
   const shown = box.textIn(screen) ?? '';
-  if (isForTheShell(shown, prompt)) return false;
+  if (wouldRun(box, screen, prompt)) return false;
   if (!wasLeft) return isSameWords(shown, prompt);
   if (startsDrawn(shown, prompt) || endsDrawn(shown, prompt)) return true;
   return box.isCutAbove(screen) && isEndOf(shown, prompt);

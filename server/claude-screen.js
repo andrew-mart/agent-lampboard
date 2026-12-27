@@ -45,6 +45,11 @@ export function isBoxCutAbove(screen) {
   return boxOn(screen)?.isCutAbove === true;
 }
 
+/** Whether that draft is a command for the shell. @param {string} screen */
+export function isBoxForShell(screen) {
+  return boxOn(screen)?.isForShell === true;
+}
+
 /**
  * The text in Claude Code's prompt box as it was put there. The box may show its end alone, or a mark for a part of it, and the breaks
  * of its lines look like those of the box: the exact words are those of a text known otherwise, if the box shows that.
@@ -99,7 +104,11 @@ function showsByMarks({ text, isCutAbove, isCutBelow }, known) {
 }
 
 /**
- * @typedef {{ text: string, isCutAbove: boolean, isCutBelow: boolean }} BoxInView
+ * @typedef {object} BoxInView
+ * @property {string} text — the lines in view joined by spaces, the ! of a shell command before them
+ * @property {boolean} isForShell
+ * @property {boolean} isCutAbove — whether the draft has more over them, out of view
+ * @property {boolean} isCutBelow — or under them
  */
 
 /**
@@ -117,7 +126,10 @@ function boxOn(screen) {
   const isCutAbove = linesOutOfView.test(lines[top] ?? '');
   const isDialog = dialogKeys.test(joined(lines.slice(bottom + 1)));
   const isBox = first.trimStart().startsWith('❯') || (!isDialog && (isCutAbove || opening.test(first.trimStart())));
-  return isBox ? { text: textOf([first, ...rest]), isCutAbove, isCutBelow: linesOutOfView.test(lines[bottom] ?? '') } : undefined;
+  if (!isBox) return undefined;
+  // the mark stands under the beginning of the rule. The first line in view of a draft may open with a !, too, two blanks in
+  const isForShell = first.startsWith('!', lines[top]?.search(/\S/));
+  return { text: textOf([first, ...rest]), isForShell, isCutAbove, isCutBelow: linesOutOfView.test(lines[bottom] ?? '') };
 }
 
 /**
@@ -138,9 +150,9 @@ function boxTallerThanScreen(lines, bottom) {
   const isOfAnother = dialogKeys.test(joined(footer)) || footer.some((line) => transcriptFooter.test(line));
   const isFooter = joined(footer) !== '' && footer.every(isTwoBlanksIn) && !isOfAnother;
   if (!isDraft || !isFooter) return undefined;
-  // the ! of a shell command stands on its first line, or, that being out of view, on the first one in view
-  const mark = isCutAbove && footer.some((line) => shellFooter.test(line)) ? '! ' : '';
-  return { text: mark + textOf([first, ...rest]), isCutAbove, isCutBelow: false };
+  // the line under the box tells of a shell command whose ! is out of view with its first line
+  const isForShell = isCutAbove ? footer.some((line) => shellFooter.test(line)) : first.startsWith('!');
+  return { text: (isCutAbove && isForShell ? '! ' : '') + textOf([first, ...rest]), isForShell, isCutAbove, isCutBelow: false };
 }
 
 /** How the draft's first line opens: with the box's mark, or the ! of a shell command in its place. */

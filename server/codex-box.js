@@ -3,7 +3,7 @@
 // terminal's own, a prompt Codex refused, a message out of its queue, one its rewind put back, a side question it did not
 // open.
 import { isSameDrawn, lettersDrawn, settleWhileChanging } from './agent-terminal.js';
-import { codexDialog, codexDraft, showsSideConversation, showsSubagent } from './codex-screen.js';
+import { codexDialog, codexDraft, isCodexBoxForShell, showsSideConversation, showsSubagent } from './codex-screen.js';
 import { clearDraft, erase, isEndOf } from './prompt-box.js';
 
 /**
@@ -25,6 +25,7 @@ const moreAbove = / {2,}↑$/m;
 export const codexBox = {
   textIn: (screen) => codexDraft(screen)?.replace(moreMark, ''),
   isCutAbove: (screen) => moreAbove.test(codexDraft(screen) ?? ''),
+  isForShell: isCodexBoxForShell,
   dialogOf: codexDialog,
   asks: (screen) => codexDialog(screen) !== undefined,
 };

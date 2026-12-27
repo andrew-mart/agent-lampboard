@@ -1,0 +1,62 @@
+import '../test-support/quick-clock.js';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { composerOver } from '../test-support/agents.js';
+import { inPane } from '../test-support/session-place.js';
+import { simulatedClaude, simulatedCodex } from '../test-support/simulated-agents.js';
+
+/** @typedef {import('../test-support/simulated-agents.js').SimulatedAgent} SimulatedAgent */
+
+const session = '7d4e1b20-2222-4333-8444-955566667777';
+/** The page's prompt box over an agent at work. @param {'claude' | 'codex'} agent @param {SimulatedAgent} terminal */
+const composerTo = (agent, terminal) => composerOver({ herdr: terminal.run, find: inPane({ agent, pane: 'w1:p1', status: 'busy' }) });
+/** @param {number} count @param {(n: number) => string} line */
+const lines = (count, line) => Array.from({ length: count }, (_, at) => line(at + 1)).join('\n');
+const sent = { ok: true, pane: 'w1:p1' };
+
+/** The screens that Claude Code draws on: what is taller than its box there, and what than the terminal. */
+const screens = /** @type {const} */ ([['its box', { isOnOwnScreen: false }], ['the terminal', { isOnOwnScreen: true }]]);
+
+/** An agent into whose box somebody types a ! right before the page's words come there. @param {SimulatedAgent} agent @returns {SimulatedAgent} */
+function markedForTheShell(agent) {
+  let isMarked = false;
+  return {
+    ...agent,
+    async run(args) {
+      if (!isMarked && (args[1] === 'send-text' || args[1] === 'paste-text')) {
+        isMarked = true;
+        await agent.run(['pane', 'send-text', 'w1:p1', '!']);
+      }
+      return agent.run(args);
+    },
+  };
+}
+
+// The first line in view may open with a ! of its own, two blanks in. The one of a command for the shell stands in the place of the box's mark
+for (const [place, screen] of screens) {
+  test(`Claude Code: a prompt taller than ${place} is sent though its lines open with a !`, async () => {
+    const terminal = simulatedClaude(screen);
+    const prompt = `Put these into the page:\n${lines(60, (n) => `![Bed ${n}](pictures/bed-${n}.png)`)}`;
+
+    const told = await composerTo('claude', terminal).send(session, prompt);
+
+    assert.deepEqual({ told, queued: terminal.queued(), left: terminal.box() }, { told: sent, queued: [prompt], left: '' });
+  });
+
+  test(`Claude Code: a prompt taller than ${place} whose lines end with a ! does not run behind one typed ahead of it`, async () => {
+    const terminal = simulatedClaude(screen);
+
+    const told = await composerTo('claude', markedForTheShell(terminal)).send(session, lines(60, (n) => `Water bed ${n}!`));
+
+    assert.deepEqual({ told, queued: terminal.queued() }, { told: { ok: false, error: 'box-not-empty' }, queued: [] });
+  });
+}
+
+test('Codex: a prompt taller than its box is sent though its lines open with a !, and not behind one typed ahead of it', async () => {
+  const [terminal, marked] = [simulatedCodex(), simulatedCodex()];
+  const prompt = `Put these into the page:\n${lines(12, (n) => `![Bed ${n}](bed-${n}.png)`)}`;
+
+  const told = [await composerTo('codex', terminal).send(session, prompt), await composerTo('codex', markedForTheShell(marked)).send(session, lines(12, (n) => `Water bed ${n}!`))];
+
+  assert.deepEqual({ told, queued: [terminal.queued(), marked.queued()] }, { told: [sent, { ok: false, error: 'box-not-empty' }], queued: [[prompt], []] });
+});

@@ -123,7 +123,7 @@ async function typePrompt(terminal, prompt, how) {
   if (!free.ok) return free;
   if (isInBox(terminal.box, free.screen, prompt, how)) return { ok: true };
   // behind the ! of a shell command, alone in the box even, the prompt would run
-  if (shownInBox(free.screen)?.startsWith('!') === true) return { ok: false, error: 'box-not-empty' };
+  if (terminal.box.isForShell(free.screen)) return { ok: false, error: 'box-not-empty' };
   return typeIntoBox(terminal, prompt);
 }
 
