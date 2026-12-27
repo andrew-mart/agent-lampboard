@@ -58,7 +58,7 @@ import { createSessionRelay } from './view/session-relay.js';
 import { mountSession, openSubagentTranscript } from './view/session-view.js';
 import { createSettings } from './view/settings.js';
 import { createSidebar } from './view/sidebar.js';
-import { createSystemMeters } from './view/system-meters.js';
+import { createSystemMeters, systemEveryMs } from './view/system-meters.js';
 import { createTabBar } from './view/tab-bar.js';
 import { createTabSwitcher } from './view/tab-switcher.js';
 import { createTasksView } from './view/tasks-view.js';
@@ -163,10 +163,10 @@ watchCloseSwipe(window, {
 
 /** What the viewer says of itself: whether it has an editor, whether it runs VS Code, how its computer parts a path. */
 const machine = askForMachine();
-/** That computer: how busy it is, what is opened there, its power. */
+/** That computer: what is opened there, its power. */
 const computer = createComputer(machine);
 /** How busy it is, in the corner of the tabs' row. */
-const systemMeters = createSystemMeters({ readProcesses: computer.load.readProcesses }, overlays);
+const systemMeters = createSystemMeters(overlays);
 /** The folders there to open a new workspace or a new tab in. */
 const folders = createFolders(machine, () => state.now().history);
 /** The others whose files open here. */
@@ -685,13 +685,7 @@ feedHub.onChanged((topics) => {
   herdr.changed(topics);
 });
 pollWhileShown(window, { ask: createUsageRows().refresh, everyMs: usageEveryMs, first: 'now' });
-pollWhileShown(window, {
-  // a phone's screen has no room for them there: it shows them in a session's details, asked for while those are open
-  ask: async (patience) => (isNarrow() ? undefined : computer.load.read(patience)),
-  told: systemMeters.show,
-  everyMs: computer.load.everyMs,
-  first: 'now',
-});
+pollWhileShown(window, { ask: systemMeters.read, told: systemMeters.show, everyMs: systemEveryMs, first: 'now' });
 keepPageToOpen();
 
 /**

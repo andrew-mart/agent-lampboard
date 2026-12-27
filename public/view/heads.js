@@ -23,7 +23,7 @@ import { branchOf, changesOf, projectAt } from './viewer-files.js';
  * @property {Pick<import('./page-state.js').PageState, 'now' | 'watch'>} state
  * @property {Pick<import('./herdr-catch-up.js').HerdrCatchUp, 'carryOut' | 'toggleKept' | 'archiveSide'>} herdr
  * @property {Pick<import('./settings.js').Settings, 'controls' | 'rareControls'>} settings — of the view
- * @property {Pick<import('./computer.js').Computer, 'load' | 'folderButtons' | 'powerButtons'>} computer — the viewer's
+ * @property {Pick<import('./computer.js').Computer, 'folderButtons' | 'powerButtons'>} computer — the viewer's
  * @property {Pick<import('./file-panel.js').FilePanel, 'showProject' | 'showChanges' | 'showHistory'>} panel — the side panel
  * @property {import('./file-panel.js').ShownList} history — the conversations of herdr's tabs, for the panel
  * @property {(name: import('./drawers.js').Drawer) => void} toggleDrawer
@@ -92,7 +92,7 @@ export function createHeads({ state, herdr, settings, computer, panel, history, 
     };
   };
   /** How busy the viewer's computer is, on a phone: the tabs' row there has no room for it. */
-  const systemRow = () => createSystemRow({ page: window, ...computer.load }, overlays);
+  const systemRow = () => createSystemRow(window, overlays);
 
   return {
     /**
