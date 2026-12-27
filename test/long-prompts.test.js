@@ -61,9 +61,26 @@ test('Codex: a prompt taller than its box is sent though its lines open with a !
   assert.deepEqual({ told, queued: [terminal.queued(), marked.queued()] }, { told: [sent, { ok: false, error: 'box-not-empty' }], queued: [[prompt], []] });
 });
 
+const tall = lines(30, (n) => `Water bed ${n}`);
+
+// Brought back with ↑ in the terminal and changed there at its beginning, a prompt ends as the one that the page sent. The page's own may
+// be a later one, not written down yet
+for (const [place, screen] of screens) {
+  test(`Claude Code: of two prompts taller than ${place} that end alike the one that was stopped comes back`, async () => {
+    const [first, second] = [`Do step one:\n${tall}`, `Do step two:\n${tall}`];
+    const [changed, sentAgain] = [simulatedClaude({ ...screen, stopped: second }), simulatedClaude({ ...screen, stopped: second })];
+    const [inTerminal, onPage] = [composerTo('claude', changed), composerTo('claude', sentAgain)];
+    await inTerminal.sendNow(session, first);
+    for (const prompt of [first, second]) await onPage.sendNow(session, prompt);
+
+    const told = [await inTerminal.interrupt(session, async () => ({ uuid: 'p2', text: second })), await onPage.interrupt(session, async () => ({ uuid: 'p1', text: first }))];
+
+    assert.deepEqual(told, [{ ...sent, prompt: second }, { ...sent, prompt: second }]);
+  });
+}
+
 // On the alternate screen of a low terminal the rule under the box is out of view, and so may be the last lines of the draft
 const threeLines = 'Water the beds\nand the pots\nby the wall';
-const tall = lines(30, (n) => `Water bed ${n}`);
 for (const [rows, rowsOfBox] of /** @type {const} */ ([['11 rows', 3], ['9 rows', 2], ['7 rows', 1]])) {
   for (const [what, prompt] of /** @type {const} */ ([['three lines', threeLines], ['many lines', tall]])) {
     test(`Claude Code: in a terminal of ${rows} a prompt of ${what} is sent, taken back out of the queue, and out of the box once it is stopped`, async () => {

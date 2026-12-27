@@ -76,11 +76,13 @@ export function textInBox(screen, { typed, written }) {
   const box = boxOn(screen);
   if (box === undefined) return undefined;
   const ofTranscript = written === undefined ? [] : [written];
-  const asItStands = [...ofTranscript, ...typed].findLast((text) => showsAsItIs(box, text));
+  // of several that end alike it is the latest: the one written down, unless the page typed that, and maybe another since
+  const isPages = typed.some((text) => isSameDrawn(text, written ?? ''));
+  const known = isPages ? [...ofTranscript, ...typed] : [...typed, ...ofTranscript];
+  const asItStands = known.findLast((text) => showsAsItIs(box, text));
   if (asItStands !== undefined) return asItStands;
   if (squash(box.text).search(anyMark) === -1) return isWhole(box) ? box.text : undefined;
-  const known = holdsPaste(box.text) ? ofTranscript : [...typed, ...ofTranscript];
-  return known.findLast((text) => showsByMarks(box, text));
+  return (holdsPaste(box.text) ? ofTranscript : known).findLast((text) => showsByMarks(box, text));
 }
 
 /** @param {BoxInView} box @param {string} text */
