@@ -92,14 +92,15 @@ export function createPromptField({ agent, isTouch, onType }) {
     if (text === '') stand();
   };
 
-  /** @param {string} text @param {string} before — the words the box held till now */
-  const write = (text, before) => {
-    // the cursor stays in the words it is in: others come before them — or after them, asked for, to go on with
+  /**
+   * @param {string} text
+   * @param {{ words: string, fromEnd: number }} own — the reader's words till now, and how far from their end the cursor is
+   */
+  const write = (text, { words, fromEnd }) => {
     const isCursorHere = document.activeElement === input;
-    const isAfter = text.startsWith(before.trimEnd());
-    const fromEnd = isAfter ? 0 : input.value.length - input.selectionEnd;
     input.value = text;
-    const at = Math.max(0, text.length - fromEnd);
+    // the cursor stays in the words it is in: others came before them — or after them, asked for, to go on with
+    const at = input.value.length - (text.endsWith(words) ? fromEnd : 0);
     if (isCursorHere) input.setSelectionRange(at, at);
     fit();
   };
@@ -127,10 +128,11 @@ export function createPromptField({ agent, isTouch, onType }) {
       const wasStanding = standing !== undefined;
       if (sending !== undefined && ownWords() === text) return;
       const isBack = wasStanding && text === input.value;
+      const fromEnd = cursorFromEnd(standing, input.value, input.selectionEnd);
       standing = undefined;
       if (isBack) return selectAgain();
       if (text === input.value || (!wasStanding && text === before)) return;
-      write(text, before);
+      write(text, { words: before, fromEnd });
       // the reader goes on with words that came — unless they are writing somewhere else
       if (text !== '' && !isTouch && !isOtherField(document.activeElement, input)) input.focus();
     },
@@ -192,7 +194,22 @@ function afterTyping({ text, at, fieldLength }, { words, caret }) {
 
 /** The words before the prompt and after it, one after another. @param {Standing} standing @param {string} words — of the field */
 function wordsAround({ text, at }, words) {
-  return at === undefined ? words : oneAfterAnother(words.slice(0, at), words.slice(at + text.length).trimStart());
+  return at === undefined ? words : oneAfterAnother(words.slice(0, at), wordsAfter(text, at, words));
+}
+/** @param {string} text — of the prompt @param {number} at @param {string} words */
+const wordsAfter = (text, at, words) => words.slice(at + text.length).trimStart();
+
+/**
+ * How far the cursor is from the end of the reader's words: within the prompt that stands there, it is right before those after it.
+ * @param {Standing | undefined} standing
+ * @param {string} words — of the field
+ * @param {number} cursor
+ */
+function cursorFromEnd(standing, words, cursor) {
+  const fromEnd = words.length - cursor;
+  if (standing?.at === undefined) return fromEnd;
+  const { text, at } = standing;
+  return cursor <= at ? wordsAround(standing, words).length - cursor : Math.min(fromEnd, wordsAfter(text, at, words).length);
 }
 
 /**

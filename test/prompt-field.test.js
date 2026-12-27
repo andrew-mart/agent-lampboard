@@ -161,6 +161,28 @@ test('The cursor of a reader who changed a prompt on its way stays at the end of
   assert.deepEqual([input.selectionStart, input.selectionEnd], [input.value.length, input.value.length]);
 });
 
+test('The cursor stays where it is among the words typed since a prompt was sent, after it or before it, as that is taken or comes back', () => {
+  const seen = [];
+  for (const isBefore of [false, true]) {
+    for (const comesBack of [false, true]) {
+      const { input, holds, type, box } = fieldOver();
+      type('Run the tests');
+      holds({ text: '', sending: { text: 'Run the tests' } });
+      if (isBefore) input.setSelectionRange(0, 0);
+      type('Then comit ');
+      const mended = input.value.indexOf('it ');
+      input.setSelectionRange(mended, mended);
+
+      holds({ sending: undefined, text: `${comesBack ? 'Run the tests\n\n' : ''}${box().text}` });
+      type('m');
+      seen.push(input.value);
+    }
+  }
+
+  const [taken, back] = ['Then commit ', 'Run the tests\n\nThen commit '];
+  assert.deepEqual(seen, [taken, back, taken, back]);
+});
+
 test('A prompt that comes back refused is in the field once, before what was typed meanwhile', () => {
   const { input, holds, type } = fieldOver();
   type('Run the tests');
