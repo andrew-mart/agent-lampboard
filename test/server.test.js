@@ -1436,6 +1436,27 @@ test('A page of an older version, which does not say which prompt cut short it t
   assert.equal(await cutHeld(base, sessionId), undefined);
 });
 
+// It goes back into the terminal's box as it came, where a tall one shows in part alone. Left there, it would go ahead of the whole one
+test('What came of a prompt cut short is told by the transcript as Claude is stopped on it', async (t) => {
+  /** @type {(string | undefined)[]} */
+  const told = [];
+  const { base, port, file } = await withServer(t, {
+    terminal: {
+      async interrupt(_, unanswered = async () => undefined) {
+        told.push((await unanswered())?.text);
+        return { ok: true, pane: 'w3D:p1', prompt: undefined };
+      },
+    },
+  });
+  const [first, second, third] = longLines;
+
+  await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: [first, second, third].join('\n') }));
+  await appendFile(file, promptLine('u2', [first, third].join('\n')));
+  await cutHeldSoon(base, sessionId);
+
+  assert.deepEqual(told, [[first, third].join('\n')]);
+});
+
 /** Makes the line of a prompt that Claude Code writes down now. @param {string} uuid @param {string} text */
 const promptWrittenNow = (uuid, text) => promptLine(uuid, text).replace(at, new Date().toISOString());
 

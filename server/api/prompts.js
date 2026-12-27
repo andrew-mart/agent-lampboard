@@ -58,7 +58,7 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
   const cuts = createCutWatch({
     /** @param {string} session @param {import('../transcripts.js').Mark} mark */
     written: (session, mark) => transcripts.of(session).promptsSince(mark),
-    stop: (session) => composer.interrupt(session),
+    stop: (session) => composer.interrupt(session, unansweredIn(session)),
     // a watch keeps nothing running: the server closed, it goes with it
     wait: (ms) => delay(ms, undefined, { ref: false }),
     now: Date.now,
@@ -196,13 +196,18 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
    * @param {ToldOfSession} told
    */
   async function interrupt({ session, response }) {
-    const reply = await composer.interrupt(session, async () => unansweredPrompt((await conversationOf(session)).entries));
+    const reply = await composer.interrupt(session, unansweredIn(session));
     const staysInFeed = async () => (await sessions.info(session))?.agent === 'agy';
     if (!reply.ok || reply.prompt === undefined || (await staysInFeed())) return sendJson(response, reply);
     const stopped = stoppedPrompt((await conversationOf(session)).entries, reply.prompt);
     // the stopped prompt is the latest there is
     if (stopped !== undefined) await transcripts.of(session).noteRewind({ rewoundFrom: stopped, lastPrompt: stopped });
     return sendJson(response, reply);
+  }
+
+  /** @param {string} session @returns {import('../composer.js').Unanswered} */
+  function unansweredIn(session) {
+    return async () => unansweredPrompt((await conversationOf(session)).entries);
   }
 
   /** The prompts in Claude Code's queue, as its transcript tells of them. @param {string} session */
