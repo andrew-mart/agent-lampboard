@@ -295,6 +295,9 @@ test('A list quoted in the conversation, or typed into the box, is nothing that 
   const under = (/** @type {readonly string[]} */ box, /** @type {readonly string[]} */ hints) => ['──────', ...box, '──────', '  GPT-6.3-Astra default · ~/garden · Water the beds', ...hints];
   const screens = [
     [...quoted('enter select · esc back'), ...under(['› Ask Codex to do anything'], ['  ← for agents · ? for shortcuts'])],
+    // a narrow terminal has no room for all it tells there
+    [...quoted('enter select · esc back'), ...under(['› Ask Codex to do anything'], ['  ← for agents          ⚠ 2 · f2'])],
+    [...quoted('enter select · esc back'), ...under(['› Ask Codex to do anything'], ['  esc to interrupt'])],
     [...quoted('enter to submit answer | esc to interrupt'), ...under(['› Ask Codex to do anything'], ['  ← for agents · ? for shortcuts'])],
     [...quoted('enter select · esc back'), ...under(['› Why this one?'], ['  tab to queue message'])],
     under(['› It asks this:', '  › 1. Yes, continue anyway', '    2. Cancel', '', '  enter to submit answer | esc to interrupt'], []),
@@ -302,7 +305,7 @@ test('A list quoted in the conversation, or typed into the box, is nothing that 
 
   assert.deepEqual(
     screens.map((screen) => [codexInputBox(screen)?.split('\n')[0], codexDialog(screen)]),
-    [['Ask Codex to do anything', undefined], ['Ask Codex to do anything', undefined], ['Why this one?', undefined], ['It asks this:', undefined]],
+    [...Array.from({ length: 4 }, () => ['Ask Codex to do anything', undefined]), ['Why this one?', undefined], ['It asks this:', undefined]],
   );
 });
 

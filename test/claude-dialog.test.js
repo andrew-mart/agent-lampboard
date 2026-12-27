@@ -186,8 +186,7 @@ test('A question that begins with a number is asked, not offered as an answer', 
     '       about Sunny',
     '    2. Shady',
     '       3. in the list of beds',
-    '    3. Type something else',
-    '',
+    '  +1 more option',
     '  ↑/↓ to navigate · enter to select · esc to cancel',
   ];
 
@@ -196,9 +195,8 @@ test('A question that begins with a number is asked, not offered as an answer', 
     options: [
       { number: '1', label: 'Sunny', detail: 'about Sunny', current: true },
       { number: '2', label: 'Shady', detail: '3. in the list of beds', current: false },
-      { number: '3', label: 'Type something else', current: false },
     ],
-    ways: ['Cancel (Esc)'],
+    ways: ['↓ 1 more', 'Cancel (Esc)'],
   });
 });
 

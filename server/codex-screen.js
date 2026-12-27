@@ -184,10 +184,12 @@ function asksSetIn(lines) {
 
 /** The keys told under what Codex asks over the conversation. */
 const keysOver = 'enter select · esc back';
+/** Those told under its box, some of them in a narrow terminal, while the box has the keys. */
+const keysOfBox = /\? for shortcuts|← for agents|esc to interrupt/;
 
 /**
  * What Codex asks over the conversation — whether to give it full access — as it would stand at the screen's edge, without what is left of
- * the conversation beside it. Its empty box is still drawn under it, but tells of no shortcuts then.
+ * the conversation beside it. Its empty box is still drawn under it, but tells of no keys then.
  * @param {readonly string[]} lines
  * @returns {string[] | undefined}
  */
@@ -195,7 +197,7 @@ function askedOver(lines) {
   const keys = lines.findLastIndex((line) => line.trimEnd().endsWith(keysOver));
   const edge = (lines[keys] ?? '').indexOf(keysOver) - 2;
   const under = lines.slice(keys + 1);
-  const isOverEmptyBox = under.includes(promptMark + codexPlaceholder) && !under.some((line) => boxFooter.test(line));
+  const isOverEmptyBox = under.includes(promptMark + codexPlaceholder) && !under.some((line) => keysOfBox.test(line));
   return edge > 0 && isOverEmptyBox ? lines.slice(0, keys + 1).map((line) => line.slice(edge)) : undefined;
 }
 
