@@ -414,6 +414,18 @@ function post(port, path, headers, body) {
   });
 }
 
+/** Until the end of the test the home folder is this one. @param {import('node:test').TestContext} t @param {string} folder */
+function haveHomeAt(t, folder) {
+  for (const name of ['USERPROFILE', 'HOME']) {
+    const before = process.env[name];
+    process.env[name] = folder;
+    t.after(() => {
+      if (before === undefined) delete process.env[name];
+      else process.env[name] = before;
+    });
+  }
+}
+
 /** @param {number} port */
 const pageHeaders = (port) => ({ 'content-type': 'application/json', origin: `http://127.0.0.1:${port}`, 'x-viewer': '1' });
 
@@ -1402,6 +1414,20 @@ test('pins_Should_ShowFolderPinsBesideEverySessionInIt_AndSessionPinsBesideItAlo
       after: { folder: [spec], session: [design] },
     },
   );
+});
+
+// As it is typed, the page offers what is there. A desk keeps the paths of its pins from its own folder on.
+test('What is pinned by its path from the home folder is that file, pinned once', async (t) => {
+  const { base, port, root } = await withServer(t);
+  haveHomeAt(t, root);
+  await writeFile(join(root, 'plan.md'), '# Plan\n');
+
+  for (const scope of ['folder', 'session', 'folder', 'session']) {
+    await post(port, '/api/pins', pageHeaders(port), JSON.stringify({ session: sessionId, scope, change: { action: 'add', pin: { path: '~/plan.md', at } } }));
+  }
+
+  const plan = { path: join(root, 'plan.md'), at };
+  assert.deepEqual(await (await fetch(`${base}/api/pins?session=${sessionId}`)).json(), { folder: [plan], session: [plan] });
 });
 
 // A note written beside a session is its project folder's: another session started in the same folder shows it, one in
@@ -2993,15 +3019,7 @@ test('folderFile_Should_SendPageInSandbox_And_RefuseWhatLiesOutsideItsFolder', a
 // text file linked so does
 test('folderFile_Should_SendDocumentOfFolderNamedFromHome', async (t) => {
   const { root, base } = await withServer(t);
-  const saved = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
-  process.env.USERPROFILE = root;
-  process.env.HOME = root;
-  t.after(() => {
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  });
+  haveHomeAt(t, root);
   await mkdir(join(root, 'docs'));
   await writeFile(join(root, 'docs', 'page.html'), '<p>from home</p>');
 
