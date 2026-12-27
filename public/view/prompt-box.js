@@ -367,10 +367,9 @@ function createPromptBox(session, page) {
     const cut = parseHeldCut(json);
     if (cut !== undefined) takeCut(cut);
     else if (live !== undefined) cutTaken = undefined;
-    // not while the agent asks something, or its terminal shows a thread that takes no prompt: it would go to that. What
-    // waits for a session that does not run, and is not shown, is refused: it says why once the session is opened
-    const isTime = live?.state === 'live' ? terminal.view.enabled : live !== undefined && draw === undefined;
-    if (isTime) void outbox.flush();
+    // not while the agent asks something, or its terminal shows a thread that takes no prompt: it would go to that. Nor while
+    // the session does not run, or herdr is away: it may be for a moment, and what was refused then would wait for the reader
+    if (live?.state === 'live' && terminal.view.enabled) void outbox.flush();
   };
 
   const commands = createTerminalCommands(session, { agent: () => agent, held: () => held, set, say, giveBack, look });

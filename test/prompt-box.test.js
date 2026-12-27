@@ -280,37 +280,30 @@ test('A prompt on its way from another tab is not taken back here, and the box s
   assert.deepEqual([elsewhere.shown().text, here.shown().text, here.shown().waiting, here.told()], ['Run the tests', '', [], []]);
 });
 
-test('What waits for a session not shown is refused once, and told why, where the session does not run', async (t) => {
+test('What waits stays so while the viewer, herdr or the agent is away, its session shown or not, and goes by itself once the session runs again', async (t) => {
   const page = openPage(t);
+  const away = [outOfReach, ended, { state: 'no-herdr', status: 'idle' }];
   await page.open(outOfReach);
   await page.write('Run the tests');
+  await page.write('Then commit');
+
+  for (const live of away) await page.isLookedAt(live);
+  const inTheBox = page.shown().waiting.map(({ refused: why }) => why);
   page.leave();
+  /** The page has what waits go, the terminal showing this. @param {unknown} live */
+  const triesAgain = async (live) => {
+    page.boxes.sendWaiting();
+    await page.viewer.next('GET /api/live').answer(live);
+    await settled();
+  };
+  for (const live of away) await triesAgain(live);
+  const meanwhile = page.told();
+  await triesAgain(idle);
+  await page.viewer.next('POST /api/send').answer(taken);
+  await page.viewer.next('POST /api/send').answer(taken);
 
-  page.boxes.sendWaiting();
-  await page.viewer.next('GET /api/live').answer(ended);
-  await settled();
-  await page.viewer.next('POST /api/send').answer(refused);
-  page.boxes.sendWaiting();
-  const asked = page.viewer.waiting().filter((name) => name !== 'GET /api/later');
-  await page.open(ended);
-
-  assert.deepEqual(asked, []);
-  assert.deepEqual(page.shown().waiting.map(({ refused: why }) => why), ['The session is no longer running.']);
-});
-
-test('What waits stays so while the viewer is out of reach, and in the box shown while its session does not run: it may be opened again', async (t) => {
-  const page = openPage(t);
-  await page.open(outOfReach);
-  await page.write('Run the tests');
-  await page.isLookedAt(ended);
-  const shown = page.told();
-  page.leave();
-
-  page.boxes.sendWaiting();
-  await page.viewer.next('GET /api/live').answer(outOfReach);
-  await settled();
-
-  assert.deepEqual([shown, page.told()], [[], []]);
+  assert.deepEqual([inTheBox, meanwhile], [[undefined, undefined], []]);
+  assert.deepEqual(page.inFeed, ['Run the tests', 'Then commit']);
 });
 
 // ---------- Pictures
