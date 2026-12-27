@@ -182,7 +182,7 @@ async function antigravity({ folder, command }, home, shared) {
   void models?.list().catch(() => undefined);
   /** @type {Agent} */
   const agent = {
-    inTabs: agyInTabs({ command: isInstalled ? command : undefined, runs: processes.open, seen: check.vouch }, shared),
+    inTabs: agyInTabs({ command: isInstalled ? command : undefined, runs: processes.open, runsNow: processes.openNow, seen: check.vouch }, shared),
     inPane: agySessions(() => readAgyQueuedMode(home)),
     holds: processes.holds,
     started: async () => agyStartedSessions(await processes.open()),

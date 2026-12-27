@@ -110,8 +110,8 @@ function fakeComposer(takenBack, refused) {
         calls.push(['archiveSide', id]);
         return { ok: true };
       },
-      /** @param {string} id @returns {Promise<import('../server/composer.js').StopReply>} */
-      interrupt: async (id) => {
+      /** @param {string} id @param {import('../server/composer.js').Unanswered} [_unanswered] @returns {Promise<import('../server/composer.js').StopReply>} */
+      interrupt: async (id, _unanswered) => {
         calls.push(['interrupt', id]);
         return { ok: true, pane: 'w3D:p1', prompt: takenBack };
       },
@@ -2760,7 +2760,7 @@ test('interrupt_Should_GiveAgysPromptBack_When_AgyHadDoneNothingForItYet', { tim
   });
   const thinking = { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-11-10T06:35:01Z', thinking: 'The list is long' };
   await appendFile(join(home, 'brain', started, '.system_generated', 'logs', 'transcript_full.jsonl'), `${JSON.stringify(thinking)}\n`);
-  const { port } = await withServer(t, { agy: home });
+  const { port } = await withServer(t, { agy: home, terminal: { interrupt: async (_, unanswered = async () => undefined) => ({ ok: true, pane: 'w3D:p1', prompt: (await unanswered())?.text }) } });
   const stop = async (/** @type {string} */ session) => JSON.parse((await post(port, '/api/interrupt', pageHeaders(port), JSON.stringify({ session }))).body);
 
   assert.deepEqual([await stop(waiting), await stop(started)], [

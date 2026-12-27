@@ -5,7 +5,7 @@
 // meanwhile, or taken back by the agent, and another asked in its place. A key goes there only right after a look that shows
 // the question it answers, and the cursor on what the key is for.
 import { createHash } from 'node:crypto';
-import { briefLooks, settleOn, squash } from './agent-terminal.js';
+import { briefLooks, hasDrawn, lettersDrawn, settleOn } from './agent-terminal.js';
 import { isWhereMeant } from './dialog-steps.js';
 
 /**
@@ -144,8 +144,8 @@ const tellingLetters = 24;
  */
 function holdsWords(terminal, screen, words) {
   if (terminal.box.textIn(screen) !== undefined) return false;
-  const typed = squash(terminal.box.ownWordsIn?.(screen) ?? '');
-  return typed.length >= tellingLetters && squash(words).includes(typed);
+  const typed = terminal.box.ownWordsIn?.(screen) ?? '';
+  return lettersDrawn(typed) >= tellingLetters && hasDrawn(words, typed);
 }
 
 /**

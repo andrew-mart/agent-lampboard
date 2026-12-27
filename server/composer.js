@@ -3,6 +3,7 @@
 // commands in its terminal. Here a session's terminal is given one command at a time, and the prompts the page sent are
 // remembered. Where the session runs is told by session-panes.js; how a command is carried out is each agent's own
 // (agents.js): claude-terminal.js, codex-terminal.js, agy-terminal.js.
+import { onOneLine } from '../public/model/herdr.js';
 import { paneTerminal } from './agent-terminal.js';
 import { toldOf } from './dialog-answer.js';
 import { toTerminalInput } from './herdr.js';
@@ -48,12 +49,12 @@ import { toTerminalInput } from './herdr.js';
  * @property {(text: string) => Promise<void>} takeOut — out of the box, where it holds this and nothing else
  * @property {(asked: QueueAsked) => Promise<TakeBackOutcome>} takeBackQueue
  * @property {() => Promise<ClearInputOutcome>} clearInput
- * @property {(question: string) => Promise<BtwReply>} btw
+ * @property {(question: string) => Promise<BtwReply>} btw — question: on one line
  * @property {(question: string) => Promise<BtwReply>} [resumeBtw] - the answer read off the panel open for the question
  * @property {(answer: import('../public/model/dialog.js').DialogAnswer, menu: RewindMenu) => Promise<AnswerOutcome>} answer
  * @property {() => Promise<ArchiveReply>} [archiveSide]
- * @property {(sent: readonly string[]) => Promise<import('./stop.js').StopOutcome>} interrupt — sent: the prompts the page
- *   sent the session, the latest last
+ * @property {(sent: readonly string[], unanswered: Unanswered) => Promise<import('./stop.js').StopOutcome>} interrupt — sent: the
+ *   prompts the page sent the session, the latest last
  * @property {(request: RewindRequest) => Promise<RewindReply>} rewind
  */
 
@@ -69,6 +70,8 @@ import { toTerminalInput } from './herdr.js';
  *   session, the latest last; offered: the message the page offered to edit, where it is one
  * @typedef {() => Promise<readonly import('./rewind.js').MenuMessage[]>} RewindMenu — the messages the rewind menu lists; read only
  *   when an answer puts one back
+ * @typedef {() => Promise<{ uuid: string, text: string } | undefined>} Unanswered — the last prompt of the conversation, where the
+ *   agent has written nothing after it; read only for one that puts nothing back into its box when it is stopped
  */
 
 /** How many of the latest prompts from the page are kept per session: Esc gives back the one Claude had not started on. */
@@ -216,9 +219,10 @@ export function createComposer({ herdr, panes, agents }) {
      * @returns {Promise<BtwReply>}
      */
     async btw(sessionId, question) {
-      if (question.trim() === '') return { ok: false, error: 'empty' };
-      const reply = drive(sessionId, (session) => session.btw(question));
-      asidesAnswered.set(sessionId, { question, reply });
+      const asked = asideOf(question);
+      if (asked === '') return { ok: false, error: 'empty' };
+      const reply = drive(sessionId, (session) => session.btw(asked));
+      asidesAnswered.set(sessionId, { question: asked, reply });
       try {
         return await reply;
       } finally {
@@ -234,9 +238,10 @@ export function createComposer({ herdr, panes, agents }) {
      * @returns {Promise<BtwReply>}
      */
     resumeBtw(sessionId, question) {
+      const asked = asideOf(question);
       const answering = asidesAnswered.get(sessionId);
-      if (answering !== undefined && answering.question === question) return answering.reply;
-      return drive(sessionId, async (session) => session.resumeBtw?.(question) ?? { ok: false, error: 'panel-closed' });
+      if (answering !== undefined && answering.question === asked) return answering.reply;
+      return drive(sessionId, async (session) => session.resumeBtw?.(asked) ?? { ok: false, error: 'panel-closed' });
     },
     /**
      * An answer to the choice the agent waits for — Claude Code's AskUserQuestion dialog, what Codex asks — typed as the
@@ -257,11 +262,12 @@ export function createComposer({ herdr, panes, agents }) {
      * Interrupt the current turn — Esc in the session's terminal. A prompt Claude had not started on comes back, as
      * the page sent it, and leaves the terminal's box.
      * @param {string} sessionId
+     * @param {Unanswered} [unanswered]
      * @returns {Promise<StopReply>}
      */
-    interrupt: (sessionId) =>
+    interrupt: (sessionId, unanswered = async () => undefined) =>
       drive(sessionId, async (session) => {
-        const stopped = await session.interrupt(sentTo(sessionId));
+        const stopped = await session.interrupt(sentTo(sessionId), unanswered);
         return stopped.ok ? { ok: true, pane: session.pane, prompt: stopped.prompt } : stopped;
       }),
     /**
@@ -273,6 +279,11 @@ export function createComposer({ herdr, panes, agents }) {
      */
     rewind: (sessionId, request) => drive(sessionId, (session) => session.rewind(request)),
   };
+}
+
+/** A side question as it is asked in the terminal: a command is one line, and Enter in it would ask too early. @param {string} question */
+function asideOf(question) {
+  return onOneLine(toTerminalInput(question));
 }
 
 /**

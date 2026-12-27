@@ -246,7 +246,7 @@ export function latestPrompt(entries) {
  */
 export function stoppedPrompt(entries, text) {
   const unanswered = unansweredPrompt(entries);
-  return unanswered !== undefined && sameWords(unanswered.text, text) ? unanswered.uuid : undefined;
+  return unanswered !== undefined && sameLetters(unanswered.text, text) ? unanswered.uuid : undefined;
 }
 
 /**
@@ -267,6 +267,6 @@ export function unansweredPrompt(entries) {
  * @param {string} a
  * @param {string} b
  */
-function sameWords(a, b) {
+function sameLetters(a, b) {
   return a.replace(/\s+/g, '') === b.replace(/\s+/g, '');
 }

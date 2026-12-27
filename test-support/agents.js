@@ -22,6 +22,8 @@ import { acceptTrust } from '../server/trust.js';
  * @property {() => Promise<readonly import('../server/codex-live.js').LiveThread[]>} [codexThreads] - those Codex has open
  * @property {import('../server/codex-live.js').CodexPrompts} [codexPrompts] - what was said in them: nothing, unless told
  * @property {() => Promise<readonly import('../server/agy-live.js').AgyRun[]>} [agyRuns] - agy's processes that are alive
+ * @property {() => Promise<readonly import('../server/agy-live.js').AgyRun[]>} [agyRunsNow] - the same asked anew, where agyRuns
+ *   may tell them as they were a moment ago
  * @property {(pids: readonly number[]) => void} [agySeen] - is told the processes that herdr names agy
  * @property {string} [claudeCommand]
  * @property {string} [claudeGptCommand] - starts Claude Code through GPT, which is offered only when it is told
@@ -44,6 +46,7 @@ export function herdrViewOver({
   codexThreads = async () => [],
   codexPrompts = { last: async () => undefined, has: async () => false },
   agyRuns = async () => [],
+  agyRunsNow = agyRuns,
   agySeen = () => undefined,
   claudeCommand = 'claude',
   claudeGptCommand,
@@ -60,7 +63,7 @@ export function herdrViewOver({
   const trustFolder = (pane) => void acceptTrust(herdr, pane, trust).catch(() => undefined);
   const shared = { herdr, state, sessions: { find, claudeModelOf, codexPrompts }, restart, trustFolder };
   const claude = claudeInTabs({ command: claudeCommand, gptCommand: claudeGptCommand, readRecords }, shared);
-  const agy = agyInTabs({ command: agyCommand, runs: agyRuns, seen: agySeen }, shared);
+  const agy = agyInTabs({ command: agyCommand, runs: agyRuns, runsNow: agyRunsNow, seen: agySeen }, shared);
   const codex = codexInTabs({ command: codexCommand, threads: codexThreads }, shared);
   const agents = { claude: { inTabs: claude }, agy: { inTabs: agy }, codex: { inTabs: codex } };
   return { ...createHerdrView({ herdr, agents, state, sessions, refreshMs, restart }), forkedFrom: claude.forkedFrom };

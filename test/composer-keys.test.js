@@ -788,6 +788,41 @@ test('A side conversation is told archived only once it is gone', async () => {
   assert.deepEqual([await composer.archiveSide(side), terminal.sent], [{ ok: false, error: 'not-taken' }, ['ctrl+c', 'right', 'enter']]);
 });
 
+// agy puts nothing back into its box: what it had not begun on is the last prompt of its conversation, till the next one is there
+const [stoppedAt, next] = [{ uuid: 'p1', text: 'Count the shop tests' }, { uuid: 'p2', text: 'Water the beans' }];
+
+test('The prompt agy was stopped at is told before another goes in from the page', async () => {
+  const terminal = simulatedAgy();
+  const composer = agyIs('busy')(terminal);
+  const conversation = [stoppedAt];
+  // a long conversation is read for longer than a prompt takes to be sent
+  const last = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    return conversation.at(-1);
+  };
+
+  const stopping = composer.interrupt(session, last);
+  const sending = composer.send(session, next.text).finally(() => conversation.push(next));
+
+  assert.deepEqual([await stopping, (await sending).ok, terminal.sent], [{ ok: true, pane: 'w1:p1', prompt: 'Count the shop tests' }, true, ['esc', 'Water the beans', 'enter']]);
+});
+
+test('A prompt that agy takes out of its queue once it is stopped is not told back as the one it was stopped at', async () => {
+  const terminal = simulatedAgy({ queue: [next.text] });
+
+  const told = await agyIs('busy')(terminal).interrupt(session, async () => (terminal.sent.includes('esc') ? next : stoppedAt));
+
+  assert.deepEqual(told, { ok: true, pane: 'w1:p1', prompt: undefined });
+});
+
+test('agy is stopped though its conversation cannot be read', async () => {
+  const terminal = simulatedAgy();
+
+  const told = await agyIs('busy')(terminal).interrupt(session, async () => { throw new Error('EACCES'); });
+
+  assert.deepEqual([told, terminal.sent], [{ ok: true, pane: 'w1:p1', prompt: undefined }, ['esc']]);
+});
+
 // Its shortcuts closed by the first Esc, Codex draws its box, and its working line a moment later: a frame without that line is
 // no sign that the turn was stopped
 test('A turn of Codex is not taken for stopped by a frame without its working line', async () => {
@@ -818,6 +853,18 @@ test('A prompt that quotes a question is sent', async () => {
 
   assert.deepEqual([await agyIs('busy')(terminal).send(session, prompt), terminal.sent], [{ ok: true, pane: 'w1:p1' }, [prompt, 'enter']]);
 });
+
+// Its command is one line: a line break in it would ask before the question is whole. An Esc copied with the colours of a log shows
+// nowhere in the box: the question was looked for there with it, and not asked
+for (const agent of agents) {
+  test(`${agent}: a side question is asked on one line, with nothing in it that is a key`, async () => {
+    const terminal = atWork[agent].starts();
+
+    await atWork[agent].over(terminal).btw(session, 'is it \u001b[31mdry?\n\nor  wet ');
+
+    assert.equal(terminal.sent[0], '/btw is it [31mdry? or wet');
+  });
+}
 
 // A side question of many words is taken for a paste, and a paste is a prompt to the agent, no command: it is not entered, to go
 // into the conversation, but taken out again

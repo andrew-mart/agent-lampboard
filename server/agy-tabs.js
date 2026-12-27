@@ -17,15 +17,18 @@ const compactVariable = 'AGY_CLI_AUTO_COMPACT_OVERRIDE';
 /**
  * @param {object} agy
  * @param {string | undefined} agy.command — none: the viewer starts no agy
- * @param {() => Promise<readonly AgyRun[]>} agy.runs — its processes alive now
+ * @param {() => Promise<readonly AgyRun[]>} agy.runs — its processes alive, as they were a moment ago at most
+ * @param {() => Promise<readonly AgyRun[]>} agy.runsNow — as they are now
  * @param {(pids: readonly number[]) => void} agy.seen — told the processes herdr names agy in agy panes: they are agy's, though
  *   the system's list of processes has not said so yet (agy-live.js createAgyCheck)
  * @param {import('./herdr-view.js').TabAgentDeps} deps
  * @returns {import('./herdr-view.js').TabAgent}
  */
-export function agyInTabs({ command, runs, seen }, { herdr, state, restart, trustFolder }) {
+export function agyInTabs({ command, runs, runsNow, seen }, { herdr, state, restart, trustFolder }) {
   /** agy's runs open at the last look, each by its process and when it started. @type {ReadonlySet<string>} */
   let runsSeen = new Set();
+  /** The run each pane had then, by the panes' ids. @type {ReadonlyMap<string, AgyRun>} */
+  let runIn = new Map();
   /** The panes agy was ended in since the last look, by their ids. @type {Set<string>} */
   const justEnded = new Set();
 
@@ -78,12 +81,18 @@ export function agyInTabs({ command, runs, seen }, { herdr, state, restart, trus
       // agy's runs are looked at only while a pane runs agy
       if (agyOnes.length === 0) return { sessions: new Map() };
       const open = await runs();
-      const { conversations, started } = agyPanes(panes, open, await processesIn(agyOnes, open, fronts));
-      return { sessions: conversations, fresh: started };
+      const found = agyPanes(panes, open, await processesIn(agyOnes, open, fronts));
+      runIn = found.runs;
+      return { sessions: found.conversations, fresh: found.started };
     },
     tellsWhatIsOpen: true,
-    // a run goes by an id of its own until its first message, and the page by that one a moment longer
-    stillIn: async (session) => ((await runs()).some((run) => run.conversation === session || agyStartedId(run) === session) ? {} : undefined),
+    // after /resume the same process has another conversation, and this one may be open in another pane. A run goes by an id of
+    // its own until its first message, and the page by that one a moment longer
+    async stillIn(session, pane) {
+      const before = runIn.get(pane.paneId);
+      const run = (await runsNow()).find(({ serverPid }) => serverPid === before?.serverPid);
+      return run !== undefined && (run.conversation === session || agyStartedId(run) === session) ? { pid: run.serverPid } : undefined;
+    },
     open: async (session) => ((await runs()).some((run) => run.conversation === session) ? {} : undefined),
     async startOf({ goOn }) {
       if (command === undefined) return undefined;

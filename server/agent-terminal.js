@@ -135,8 +135,37 @@ export async function settleWhileChanging(terminal, ready, watched, { still, mos
  * accent, two characters in the name of a file on a Mac, are the one letter they make: an agent may show them so.
  * @param {string} text
  */
-export function squash(text) {
+function squash(text) {
   return text.normalize('NFC').replace(/[\s│…]/g, '');
+}
+
+// What a screen shows is compared with a text known to have gone there, or to be in the conversation, as a terminal draws it:
+// "re sign" may be "resign", broken at the edge of a narrow one. Whose draft stands in a box, before Enter sends it, is told by its
+// words: "Deploy nowhere" is not "Deploy now here", whoever typed it (prompt-box.js: isSameWords).
+
+/** Whether two texts are the same, as drawn. @param {string} one @param {string} other */
+export function isSameDrawn(one, other) {
+  return squash(one) === squash(other);
+}
+
+/** Whether a text starts so, or is no more than that, as drawn. @param {string} text @param {string} start */
+export function startsDrawn(text, start) {
+  return squash(text).startsWith(squash(start));
+}
+
+/** Whether it ends so. @param {string} text @param {string} end */
+export function endsDrawn(text, end) {
+  return squash(text).endsWith(squash(end));
+}
+
+/** Whether another one is a part of it. @param {string} text @param {string} part */
+export function hasDrawn(text, part) {
+  return squash(text).includes(squash(part));
+}
+
+/** How many letters of it are drawn. @param {string} text */
+export function lettersDrawn(text) {
+  return squash(text).length;
 }
 
 /**
