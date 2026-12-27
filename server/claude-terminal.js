@@ -4,7 +4,7 @@ import { briefLooks, hasDrawn, isSameDrawn, settleOn, settleWhileChanging } from
 import { driveBtw, hasBtwPanel, isBoxCovered, readBtw, withBoxUncovered } from './btw.js';
 import { choiceDialog, claudeBox } from './claude-dialog.js';
 import { openModelPicker, showsModelPicker } from './claude-model-picker.js';
-import { holdsQueued, inputBox, plainScreen, shownInBox, textInBox } from './claude-screen.js';
+import { holdsQueued, inputBox, isBoxAtTheEdge, plainScreen, shownInBox, textInBox } from './claude-screen.js';
 import { asTyped, backspacesFor, wordsOf } from './claude-typing.js';
 import { answerDialog, answerWhileShown, typeAnswer } from './dialog-answer.js';
 import { byLetters, clearDraft, emptyBox, erase, erasedLooks, isAtItsEnd, isEmpty, isInBox, lastOnesOf, sendTyped, typeIntoBox } from './prompt-box.js';
@@ -48,11 +48,12 @@ function claudeTerminal(pane, waitingSince) {
 }
 
 /**
- * Whether the screen shows what takes Claude Code's keys: its box, something it asks, a side question's panel.
+ * Whether the screen shows what takes Claude Code's keys: its box, something it asks, a side question's panel. A box that its end
+ * cuts off may be in the view of a pane that is scrolled up.
  * @param {string} screen
  */
 function takesKeysOn(screen) {
-  return shownInBox(screen) !== undefined || choiceDialog(screen) !== undefined || hasBtwPanel(screen);
+  return (shownInBox(screen) !== undefined && !isBoxAtTheEdge(screen)) || choiceDialog(screen) !== undefined || hasBtwPanel(screen);
 }
 
 /** @type {import('./composer.js').ComposedAgent} */

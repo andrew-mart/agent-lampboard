@@ -60,3 +60,33 @@ test('Codex: a prompt taller than its box is sent though its lines open with a !
 
   assert.deepEqual({ told, queued: [terminal.queued(), marked.queued()] }, { told: [sent, { ok: false, error: 'box-not-empty' }], queued: [[prompt], []] });
 });
+
+// On the alternate screen of a low terminal the rule under the box is out of view, and so may be the last lines of the draft
+const threeLines = 'Water the beds\nand the pots\nby the wall';
+const tall = lines(30, (n) => `Water bed ${n}`);
+for (const [rows, rowsOfBox] of /** @type {const} */ ([['11 rows', 3], ['9 rows', 2], ['7 rows', 1]])) {
+  for (const [what, prompt] of /** @type {const} */ ([['three lines', threeLines], ['many lines', tall]])) {
+    test(`Claude Code: in a terminal of ${rows} a prompt of ${what} is sent, taken back out of the queue, and out of the box once it is stopped`, async () => {
+      const [terminal, stopped] = [simulatedClaude({ rowsOfBox }), simulatedClaude({ rowsOfBox, stopped: prompt })];
+
+      const told = {
+        sent: await composerTo('claude', terminal).send(session, prompt),
+        takenBack: await composerTo('claude', terminal).takeBackQueue(session, undefined, async () => [prompt]),
+        stopped: await composerTo('claude', stopped).interrupt(session, async () => ({ uuid: 'p1', text: prompt })),
+      };
+
+      assert.deepEqual({ told, left: [terminal.box(), stopped.box()] }, { told: { sent, takenBack: { ok: true, text: prompt }, stopped: { ...sent, prompt } }, left: ['', ''] });
+    });
+  }
+
+  test(`Claude Code: in a terminal of ${rows} a draft is cleared, and a corrected prompt goes in the place of the one left there`, async () => {
+    const [draft, terminal] = [simulatedClaude({ rowsOfBox, box: tall }), simulatedClaude({ rowsOfBox, trouble: { at: 1, what: 'asked' } })];
+    const composer = composerTo('claude', terminal);
+    await composer.send(session, tall);
+    await terminal.run(['pane', 'send-keys', 'w1:p1', 'down', 'enter']);
+
+    const told = [await composerTo('claude', draft).clearInput(session), await composer.send(session, threeLines)];
+
+    assert.deepEqual({ told, left: draft.box(), queued: terminal.queued() }, { told: [{ ok: true, cleared: true }, sent], left: '', queued: [threeLines] });
+  });
+}

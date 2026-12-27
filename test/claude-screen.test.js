@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inputBox, plainScreen, shownInBox, showsTranscript, textInBox } from '../server/claude-screen.js';
+import { inputBox, isBoxCutAbove, isBoxForShell, plainScreen, shownInBox, showsTranscript, textInBox } from '../server/claude-screen.js';
 
 // Claude Code's prompt box is between two rules; browsing its prompt history it titles the top one — still its box,
 // not a menu over it
@@ -57,12 +57,42 @@ test('A draft taller than the terminal is known by the rule under it alone', () 
   );
 });
 
+// On the alternate screen the box has three lines of a draft at most in a terminal of 13 rows and fewer. With 11 rows or 10 there is no
+// room for the rule under three of them, with 9 or 8 none for the last one either
+test('A draft goes down to the edge of a low terminal, and is known by the rule over it alone', () => {
+  const over = ['  an answer of a few lines, each', '  two blanks in', '', '  ✻ Baked for 3s'];
+  const [elevenRows, cut, nineRows, cutInNine] = [
+    [rule, '❯ first open the tap,', '  then water the beans', '  and the peas'],
+    ['─── ↑ 5 more ───', '  then water the beans', '', '  and the peas'],
+    [rule, '❯ first open the tap,', '  then water the beans'],
+    ['─── ↑ 5 more ───', '! then water the beans', '  and the peas'],
+  ];
+
+  assert.deepEqual(
+    [elevenRows, cut, nineRows, cutInNine].map((box) => [...over, ...box].join('\n')).map((screen) => [shownInBox(screen), inputBox(screen), isBoxCutAbove(screen), isBoxForShell(screen)]),
+    [
+      // whether it has more lines there is no telling
+      ['first open the tap, then water the beans and the peas', undefined, false, false],
+      ['then water the beans  and the peas', undefined, true, false],
+      ['first open the tap, then water the beans', undefined, false, false],
+      ['! then water the beans and the peas', undefined, true, true],
+    ],
+  );
+});
+
+// A question may end there as well, the cursor on its last answer; and so does the view of a pane that is scrolled up in herdr
+test('What ends at the edge of a terminal is no draft for the rule over it', () => {
+  const answer = ['  2. Green', '  3. Type something.', rule, '❯ 4. Chat about this'];
+  const scrolledUp = [...Array.from({ length: 10 }, (_, at) => `Line ${at + 1}`), rule, '❯ first open the tap,'];
+
+  assert.deepEqual([answer, scrolledUp].map((lines) => shownInBox(lines.join('\n'))), [undefined, undefined]);
+});
+
 // An answer of Claude's is two blanks in as well, and may fill the screen over something else that has one rule
 /** @type {readonly [what: string, under: readonly string[]][]} */
 const underOneRule = [
   ['a question', [' Bash command', '', '   npm test', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel · Tab to amend']],
   ['the view of the conversation', ['  working · Showing detailed transcript · ctrl+o to toggle · ? for shortcuts']],
-  ['a box that goes on out of view', ['❯ first open the tap,', '  then water the beans']],
   ['nothing', ['']],
 ];
 for (const [what, under] of underOneRule) {

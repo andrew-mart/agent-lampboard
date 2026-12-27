@@ -6,7 +6,7 @@
 // drawn their own way: the /model picker; lists with no digits — /mcp's servers, a server's tools, /cd's question
 // whether to move to a folder the session has not worked in — and /mcp's page of a tool, with nothing to choose; and
 // /rewind's messages and its confirmation of one (rewind.js). Each answer comes with the keys Claude Code takes for it.
-import { endsInDialogKeys, isBoxCutAbove, isBoxForShell, rowsInView, showsTranscript, shownInBox } from './claude-screen.js';
+import { endsInDialogKeys, isBoxCutAbove, isBoxForShell, lettersBelowBox, rowsInView, showsTranscript, shownInBox } from './claude-screen.js';
 import { besideQuestions, byArrows, byDigits, cancelling, digitOf, effortLevels, goingBack, isOutOfView, labelAndDetail, onRow, rowsOver, toNext, toNextRow, toPrevious, toRowsOutOfView, wholeList } from './dialog-steps.js';
 import { rewindDialog } from './rewind.js';
 
@@ -471,6 +471,7 @@ function ownWordsIn(screen) {
 export const claudeBox = {
   textIn: shownInBox,
   isCutAbove: isBoxCutAbove,
+  lettersBelow: lettersBelowBox,
   isForShell: isBoxForShell,
   dialogOf: choiceDialog,
   // the transcript asks nothing, but takes the keys all the same

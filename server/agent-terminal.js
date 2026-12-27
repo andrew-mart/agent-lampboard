@@ -17,6 +17,8 @@ import { succeeded } from './herdr.js';
  * @property {(screen: string) => string | undefined} textIn — the text in it, or the part in view of one taller than it; none
  *   while something else takes its place
  * @property {(screen: string) => boolean} isCutAbove — whether the text begins out of view, over the part that shows
+ * @property {(screen: string) => number} [lettersBelow] - how many letters of it may be out of view under that part, where a low
+ *   terminal cuts the box off
  * @property {(screen: string) => boolean} isForShell — whether it is a command that the agent has its shell run: a ! was typed first
  * @property {(screen: string) => import('./dialog-steps.js').TerminalDialog | undefined} dialogOf — what the agent asks
  *   there instead
@@ -171,6 +173,13 @@ export function endsDrawn(text, end) {
 /** Whether another one is a part of it. @param {string} text @param {string} part */
 export function hasDrawn(text, part) {
   return squash(text).includes(squash(part));
+}
+
+/** How many letters of it follow such a part, where that stands last; Infinity where it has none. @param {string} text @param {string} part */
+export function lettersBehind(text, part) {
+  const [whole, shown] = [squash(text), squash(part)];
+  const at = whole.lastIndexOf(shown);
+  return at === -1 ? Infinity : whole.length - at - shown.length;
 }
 
 /** How many letters of it are drawn. @param {string} text */

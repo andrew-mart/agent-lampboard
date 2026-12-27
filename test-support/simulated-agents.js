@@ -267,6 +267,8 @@ const boxLines = (mark, text) => text.split('\n').map((line, at) => `${at === 0 
 const linesInView = 7;
 /** The rows of a terminal that Claude Code draws on without the alternate screen. */
 const terminalRows = 20;
+/** The lines of a draft that its box has in view in a low terminal. */
+const linesInLowView = 3;
 /** What Claude Code takes for words of its user's: so many characters with no key among them, and of a paste so many lines. */
 const wordsAtMost = { characters: 800, pastedLines: 3 };
 
@@ -328,6 +330,8 @@ function beginning(message) {
  * @param {string} [start.name] - the session's, as /rename gives it one
  * @param {boolean} [start.isOnOwnScreen] - it draws on the terminal's own screen, not on the alternate one: a draft whole, and all but
  *   the last lines of a tall one are scrolled away
+ * @param {number} [start.rowsOfBox] - a low terminal ends so many rows under the rule over its box, on the alternate screen: with 11 rows
+ *   or 10 there are three, with 9 or 8 two, and one with 7 or 6
  * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript' | 'help'} [start.shows] - question: of its
  *   own, answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
  *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in; help: /help's
@@ -338,7 +342,7 @@ function beginning(message) {
  * @param {number} [start.action] - where the cursor is among the actions of the confirmation; the second takes what is typed
  * @param {Trouble} [start.trouble]
  */
-export function simulatedClaude({ box: draft = '', behind = '', queue: waiting = [], name, isOnOwnScreen = false, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', pasted = '', action = 0, trouble } = {}) {
+export function simulatedClaude({ box: draft = '', behind = '', queue: waiting = [], name, isOnOwnScreen = false, rowsOfBox, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', pasted = '', action = 0, trouble } = {}) {
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
   let box = draft;
@@ -395,9 +399,12 @@ export function simulatedClaude({ box: draft = '', behind = '', queue: waiting =
   /** @param {Question} question */
   const asking = (question) => ['● Working on it', rule, ...question.lines, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
   /** @param {string} text */
-  const boxWith = (text) => claudeBox(text, name, isOnOwnScreen ? Infinity : linesInView);
+  const boxWith = (text) => claudeBox(text, name, isOnOwnScreen ? Infinity : rowsOfBox === undefined ? linesInView : linesInLowView);
   /** What of its lines the terminal shows. @param {readonly string[]} lines */
-  const inView = (lines) => lines.slice(isOnOwnScreen ? -terminalRows : 0).join('\n');
+  const inView = (lines) => {
+    const end = rowsOfBox === undefined ? undefined : lines.findIndex((line) => line.startsWith('─')) + 1 + rowsOfBox;
+    return lines.slice(isOnOwnScreen ? -terminalRows : 0, end).join('\n');
+  };
   const listed = ['  ! for shell mode        esc twice to clear input', '  / for commands          shift+tab to cycle modes'];
   const boxShown = () => {
     if (whole() === '' && queue.length > 0) return [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'];

@@ -3,7 +3,7 @@
 // or a queue taken out of it. How its box is drawn, and what the agent asks in the box's place, each agent knows of itself.
 // An agent at work may ask something at any moment — whether to run a command — and a key meant for the box would answer
 // it. So a key goes to the box only right after a look that shows the text the key is for.
-import { briefLooks, endsDrawn, hasDrawn, isSameDrawn, lettersDrawn, settleLooks, settleOn, settleWhileChanging, showsEndOf, startsDrawn, stepMs } from './agent-terminal.js';
+import { briefLooks, endsDrawn, hasDrawn, isSameDrawn, lettersBehind, lettersDrawn, settleLooks, settleOn, settleWhileChanging, showsEndOf, startsDrawn, stepMs } from './agent-terminal.js';
 
 /**
  * @typedef {import('./agent-terminal.js').Terminal} Terminal
@@ -59,7 +59,18 @@ const pasteMark = /\[Pasted (?:text|Content) \d+ chars\]/;
 export function boxHolds(box, screen, text) {
   const shown = box.textIn(screen);
   if (shown === undefined) return false;
-  return pasteMark.test(shown) || showsEndOf(shown, text) || (box.isCutAbove(screen) && isEndOf(shown, text));
+  return pasteMark.test(shown) || showsEndOf(shown, text) || showsEndAlone(box, screen, text);
+}
+
+/**
+ * Whether the box has the end of a text in view, and no room for the rest of it.
+ * @param {PromptBox} box
+ * @param {string} screen
+ * @param {string} text
+ */
+function showsEndAlone(box, screen, text) {
+  const lettersBelow = box.lettersBelow?.(screen) ?? 0;
+  return (box.isCutAbove(screen) || lettersBelow > 0) && isEndOf(box.textIn(screen) ?? '', text, lettersBelow);
 }
 
 /**
@@ -67,10 +78,11 @@ export function boxHolds(box, screen, text) {
  * whichever that is; before any other text it is not the text's own.
  * @param {string} shown
  * @param {string} text
+ * @param {number} [lettersBelow] - so many letters at most may be out of view under it: none, unless told
  */
-export function isEndOf(shown, text) {
+export function isEndOf(shown, text, lettersBelow = 0) {
   const seen = text.startsWith('!') ? shown.replace(/^\s*!/, '') : shown;
-  return lettersDrawn(seen) > 0 && endsDrawn(text, seen);
+  return lettersDrawn(seen) > 0 && lettersBehind(text, seen) <= lettersBelow;
 }
 
 /**
@@ -172,8 +184,7 @@ export function isInBox(box, screen, prompt, { wasLeft }) {
  * @param {string} prompt
  */
 export function isAtItsEnd(box, screen, prompt) {
-  const shown = box.textIn(screen) ?? '';
-  return endsDrawn(shown, prompt) || (box.isCutAbove(screen) && isEndOf(shown, prompt));
+  return endsDrawn(box.textIn(screen) ?? '', prompt) || showsEndAlone(box, screen, prompt);
 }
 
 /** @param {string} one @param {string} other */
