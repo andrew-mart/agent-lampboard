@@ -255,6 +255,24 @@ test('A file put away as it is being saved, and refused then, is said not to be 
   assert.deepEqual([onItsWay, refused, page.texts('.unsaved-notice')], [[], ['Not saved yet: limits.ts'], []]);
 });
 
+// A table is drawn as one while it is edited, and a cell of it written in a box in its place, until the cursor is elsewhere
+test('A cell of a table being written in a markdown file is saved by Ctrl+S, and asked over before the page is closed until it is', async (t) => {
+  const readme = { '/home/ann/shop/README.md': 'Prices\n\n| a | b |\n|---|---|\n| 1 | 2 |' };
+  const page = await openPage(t, { sessions: [limits], files: readme }, { at: `#/${limits.id}` });
+  await page.press("The project's files");
+  await page.press('README.md');
+  await page.press('Edit the file here');
+
+  await page.press('1', { in: '.cm-lp-table' });
+  const opened = await page.isAskedBeforeClosing();
+  await page.type('9');
+  const written = await page.isAskedBeforeClosing();
+  await page.key('Ctrl+S');
+
+  assert.deepEqual([opened, written, await page.isAskedBeforeClosing()], [false, true, false]);
+  assert.deepEqual(page.viewer.asked('POST /api/file/save').map(({ body }) => body.content), ['Prices\n\n| a | b |\n|---|---|\n| 19 | 2 |']);
+});
+
 // Milkdown writes markdown its own way
 test('The page is closed without a question over a markdown file only opened to be edited, whichever editor it is in', async (t) => {
   const readme = { '/home/ann/shop/README.md': 'A shop.\r\n\r\n- one\r\n- two\r\n' };

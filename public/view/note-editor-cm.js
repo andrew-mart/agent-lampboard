@@ -11,7 +11,7 @@ import { tags } from '@lezer/highlight';
 import { languageOfFence } from '../model/code-language.js';
 import { withLinesOf } from './edited-text.js';
 import { languageSupport } from './language-support.js';
-import { livePreview } from './live-preview.js';
+import { keepCell, livePreview, noteByNow } from './live-preview.js';
 
 /**
  * @typedef {import('./note-editor.js').MountOptions} MountOptions
@@ -87,7 +87,8 @@ export async function mountNoteEditor(host, { text, shown, placeholder, onChange
     syntaxHighlighting(shown === 'preview' ? previewColours : sourceColours),
     ...(shown === 'preview' ? [livePreview] : []),
     EditorView.updateListener.of((update) => {
-      if (update.docChanged) onChange();
+      // what is written in a cell of a table is told of at each key, and not once more as the cell is left
+      if (!noteByNow(update.state).eq(noteByNow(update.startState))) onChange();
     }),
     // a link Ctrl+clicked opens what it names; a plain click puts the cursor in it, to edit it
     EditorView.domEventHandlers({
@@ -107,16 +108,23 @@ export async function mountNoteEditor(host, { text, shown, placeholder, onChange
   /** The text given, and as CodeMirror has it: its lines broken its own way. */
   let given = { text, doc: view.state.doc };
   return {
-    text: () => (view.state.doc.eq(given.doc) ? given.text : withLinesOf(given.text, view.state.sliceDoc())),
+    text() {
+      const note = noteByNow(view.state);
+      return note.eq(given.doc) ? given.text : withLinesOf(given.text, note.toString());
+    },
     replace(next) {
       // the note as it came again, with nothing to undo: undone, this device's text would be put back over the other's
       view.setState(EditorState.create({ doc: next, extensions }));
       given = { text: next, doc: view.state.doc };
     },
     focus: () => view.focus(),
-    undo: () => void undo(view),
+    undo() {
+      // what is written in a cell was typed last
+      keepCell(view);
+      undo(view);
+    },
     redo: () => void redo(view),
-    canUndo: () => undoDepth(view.state) > 0,
+    canUndo: () => undoDepth(view.state) > 0 || noteByNow(view.state) !== view.state.doc,
     canRedo: () => redoDepth(view.state) > 0,
     dispose: () => view.destroy(),
   };
