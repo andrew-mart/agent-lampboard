@@ -245,21 +245,23 @@ function beginning(message) {
  * @param {string} [start.box]
  * @param {readonly string[]} [start.queue]
  * @param {string} [start.name] - the session's, as /rename gives it one
- * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript'} [start.shows] - question: of its own,
- *   answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
- *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in
+ * @param {'box' | 'question' | 'models' | 'panel' | 'confirmation' | 'transcript' | 'help'} [start.shows] - question: of its
+ *   own, answered by the page; models: /model's picker; panel: a side question's; confirmation: /rewind's of the message;
+ *   transcript: Ctrl+O's view of the conversation, which q closes, whatever it is typed in; help: /help's
+ * @param {boolean} [start.isHelpOpen] - its shortcuts, under the box, till an Esc closes them
  * @param {string} [start.stopped] - the prompt it puts back into its box when it is stopped
  * @param {string} [start.message] - the one waiting to be rewound to
  * @param {Trouble} [start.trouble]
  */
-export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', stopped, message = 'Add a price filter', trouble } = {}) {
+export function simulatedClaude({ box: draft = '', queue: waiting = [], name, shows = 'box', isHelpOpen = false, stopped, message = 'Add a price filter', trouble } = {}) {
   const models = ['Sonnet', 'Opus'];
   const own = createQuestion(['Which colour do you prefer?'], ['Red', 'Green', ownWords]);
   let box = draft;
   let pasted = false;
   let queue = [...waiting];
   let back = stopped;
-  /** @type {'box' | 'question' | 'models' | 'panel' | 'messages' | 'confirmation' | 'transcript'} */
+  let shortcuts = isHelpOpen;
+  /** @type {'box' | 'question' | 'models' | 'panel' | 'messages' | 'confirmation' | 'transcript' | 'help'} */
   let view = shows;
   /** Where the cursor is in a list: the models, or the messages from "(current)" up. */
   let cursor = 0;
@@ -270,8 +272,15 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
 
   /** @param {Question} question */
   const asking = (question) => ['● Working on it', rule, ...question.lines, ...question.rows('❯').map(({ answer, mark }, at) => `${mark} ${at + 1}. ${answer}`), '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'];
+  const listed = ['  ! for shell mode        esc twice to clear input', '  / for commands          shift+tab to cycle modes'];
+  const boxShown = () => {
+    if (box === '' && queue.length > 0) return [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'];
+    const drawn = claudeBox(pasted ? '[Pasted text #1]' : box, name);
+    return shortcuts ? [...drawn.slice(0, -1), ...listed] : drawn;
+  };
   const screens = {
-    box: () => ['● Working on it', ...(box === '' && queue.length > 0 ? [rule, '❯ \u001b[7mP\u001b[27m\u001b[2mress up to edit queued messages\u001b[22m', rule, '  ⏵⏵ auto mode on'] : claudeBox(pasted ? '[Pasted text #1]' : box, name))],
+    box: () => ['● Working on it', ...boxShown()],
+    help: () => ['● Working on it', '▔'.repeat(40), '  Help  General   Commands   Custom commands', '', '  Shortcuts', ...listed, '', '  ←/→ to switch · esc to close'],
     transcript: () => ['❯ fix the flaky test', '', '● Fixed.', '', rule, '  working · Showing detailed transcript · ctrl+o to toggle · ? for shortcuts'],
     question: () => asking(own),
     models: () => ['Select model', ...models.map((model, at) => `${at === cursor ? '❯' : ' '} ${at + 1}. ${model}`), '  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel'],
@@ -296,6 +305,10 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
       if (key === 'up' && box === '') [box, queue] = [queue.join('\n'), []];
       if (key === 'backspace') box = box.slice(0, -1);
       if (key !== 'esc') return;
+      if (shortcuts) {
+        shortcuts = false;
+        return;
+      }
       // Esc stops the turn and gives the prompt back; twice, it empties the box
       if (back !== undefined) [box, back] = [back, undefined];
       else if (escaped) [box, pasted] = ['', false];
@@ -321,6 +334,10 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
       if (key === 'down') cursor = 0;
       if (key === 'up') cursor = 1;
       if (key === 'enter') view = cursor === 1 ? 'confirmation' : 'box';
+      if (key === 'esc') view = 'box';
+    },
+    /** @param {string} key */
+    help(key) {
       if (key === 'esc') view = 'box';
     },
     /** @param {string} key */

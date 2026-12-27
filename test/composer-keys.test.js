@@ -105,6 +105,9 @@ const inClaude = [
   claude('its rewind answered', { start: { shows: 'confirmation' }, status: 'idle', command: answering([{ key: '1' }]), sent: ['1', 'esc×2'], refused: ['send-failed', 'ok'] }),
   claude('stopped', { start: { stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc×2'], refused: ['send-failed', 'box-not-cleared'] }),
   claude('stopped, a side question open', { start: { shows: 'panel', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
+  // what Claude Code has open of its own takes an Esc, and the turn goes on
+  claude('stopped, its shortcuts open', { start: { isHelpOpen: true, stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['send-failed', 'send-failed', 'box-not-cleared'] }),
+  claude('stopped, its help open', { start: { shows: 'help', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['send-failed', 'send-failed', 'box-not-cleared'] }),
   // the view of the whole conversation, Ctrl+O's, in the box's place, closes with Esc, as a side question's panel does
   claude('stopped, the transcript open', { start: { shows: 'transcript', stopped: 'fix the flaky test' }, command: (c) => c.interrupt(session), sent: ['esc', 'esc', 'esc×2'], refused: ['asking', 'send-failed', 'box-not-cleared'] }),
   claude('a prompt, the transcript open', { start: { shows: 'transcript' }, command: (c) => c.send(session, 'Water the quince'), sent: ['esc', 'Water the quince', 'enter'], refused: ['asking', 'send-failed', 'send-failed'] }),
@@ -295,6 +298,16 @@ test('A key herdr refuses stops the command, and the page is told', async () => 
   })));
 
   assert.deepEqual(seen, commands.map(({ name, refused }) => ({ name, refused })));
+});
+
+// Asked over Claude Code's help, a question comes into view once Esc has closed that: the turn waits for its answer
+test('A turn that waits for an answer behind what Stop closed is not told stopped', async () => {
+  const terminal = simulatedClaude({ shows: 'help', trouble: { at: 1, what: 'asked' } });
+  const composer = createComposer({ herdr: terminal.run, find: (id) => inPane({ agent: 'claude', pane: 'w1:p1', status: terminal.isAsking() ? 'waiting' : 'busy' })(id) });
+
+  const told = await composer.interrupt(session);
+
+  assert.deepEqual({ told, sent: terminal.sent, answered: terminal.answer() }, { told: { ok: false, error: 'asking' }, sent: ['esc'], answered: undefined });
 });
 
 for (const { name, starts, over, command } of commands.filter((one) => one.name === 'Claude Code: a prompt' || one.name === 'agy: a prompt')) {

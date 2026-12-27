@@ -231,7 +231,7 @@ function fakeClaude(prompts, typed = '') {
     terminal: {
       pane: 'w3:p1',
       box: claudeBox,
-      isInFront: async () => true,
+      status: async () => 'idle',
       read: async () => screen(),
       wait: async () => undefined,
       text: async (/** @type {string} */ text) => {

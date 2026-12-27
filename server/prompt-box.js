@@ -81,7 +81,8 @@ export async function typeIntoBox(terminal, text) {
     await takeOutOfQuestion(terminal, seen, text);
     return { ok: false, error: 'asking' };
   }
-  return box.textIn(seen) !== undefined || (await terminal.isInFront()) ? { ok: true, screen: seen } : { ok: false, error: 'outside-herdr' };
+  const isAtAgent = box.textIn(seen) !== undefined || (await terminal.status()) !== undefined;
+  return isAtAgent ? { ok: true, screen: seen } : { ok: false, error: 'outside-herdr' };
 }
 
 /**

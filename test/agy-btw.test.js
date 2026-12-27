@@ -50,7 +50,7 @@ function fakeAgy({ answer, preview = 6, height = 10, answeringLooks = 2, box = '
   const terminal = {
     pane: 'w2:p1',
     box: agyBox,
-    isInFront: async () => true,
+    status: async () => 'idle',
     read: async () => screen(),
     styled: async () => undefined,
     wait: noWait,
@@ -374,7 +374,7 @@ test('driveAgyBtw_Should_RecoverMarkdownFormatting_FromVisibleAnsiOverlay_AndFal
     const terminal = {
       pane: 'w2:p1',
       box: agyBox,
-      isInFront: async () => true,
+      status: async () => 'idle',
       read: async () => {
         if (open) looks += 1;
         return render(plainOverlay);
