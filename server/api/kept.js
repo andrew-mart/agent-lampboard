@@ -117,12 +117,12 @@ export function keptAddresses({ state, desks, computersOf }) {
   }
 
   /**
-   * The files pinned beside a session: its desk's, and its own.
+   * The files pinned beside a session: its desk's, and its own. The page may know one by its path from the home folder.
    * @param {string} session
    * @param {import('../desks.js').DeskShown} desk
    */
   async function pinsWith(session, { path, pins }) {
-    return { desk: path, folder: pins, session: await state.pins.list(session) };
+    return { desk: path, home: homedir(), folder: pins, session: await state.pins.list(session) };
   }
 
   /**

@@ -1,6 +1,10 @@
 // The disk of the computer a viewer in memory is on (memory-viewer.js): the files a test puts there and the folders, those
 // of its files and those it is told of — where its sessions run, its tabs are, its desks lie.
 
+/** The home folder of who works at the computer. */
+export const home = '/home/ann';
+/** A path from the home folder (~/…) made whole, as the server makes it (server/files.js). @param {string} path */
+export const wholePath = (path) => path.replace(/^~(?=\/)/, home);
 /** The folder something is in. @param {string} path */
 export const folderOf = (path) => path.slice(0, path.lastIndexOf('/'));
 /** @param {string} path */
@@ -29,11 +33,12 @@ export function createMemoryDisk(files) {
     },
     /** What is at a path, none where nothing is. @param {string} path @returns {'file' | 'folder' | undefined} */
     kindAt(path) {
-      if (texts.has(path)) return 'file';
-      return folders.has(trimmed(path)) ? 'folder' : undefined;
+      const whole = wholePath(path);
+      if (texts.has(whole)) return 'file';
+      return folders.has(trimmed(whole)) ? 'folder' : undefined;
     },
     /** The text of a file, none where there is no file. @param {string} path */
-    textOf: (path) => texts.get(path),
+    textOf: (path) => texts.get(wholePath(path)),
     /** What is in a folder: its folders, then its files. @param {string} folder */
     entriesOf: (folder) => [
       ...namesIn(folders, trimmed(folder)).map((name) => ({ name, kind: 'folder' })),

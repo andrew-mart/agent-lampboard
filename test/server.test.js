@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { readdirSync, readlinkSync } from 'node:fs';
 import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +18,7 @@ import {execFileSync} from 'node:child_process';
 import { agyHome, agyTranscript } from '../test-support/agy-home.js';
 import { lockForReading } from '../test-support/file-system.js';
 import { gitRepo } from '../test-support/git-repo.js';
+import { haveHomeAt } from '../test-support/home-folder.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
 import { folderAddress } from '../public/model/folder-address.js';
 import { readReply } from '../public/model/herdr-commands.js';
@@ -39,6 +41,7 @@ const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
 /** A session forked from it — a tab duplicated from the page — with no transcript of its own yet. */
 const forkedSession = '6f0e1d2c-3333-4444-8555-966677788899';
 const at = '2026-10-09T07:02:11.686Z';
+const home = homedir();
 
 test('stream_Should_SendLiveModelAndWindowBeforeAnyMessages', async (t) => {
   const status = { at: 1000, model: 'gpt-6-sol', contextTokens: 0, contextWindow: 1_050_000 };
@@ -414,18 +417,6 @@ function post(port, path, headers, body) {
     request.on('error', reject);
     request.end(body);
   });
-}
-
-/** Until the end of the test the home folder is this one. @param {import('node:test').TestContext} t @param {string} folder */
-function haveHomeAt(t, folder) {
-  for (const name of ['USERPROFILE', 'HOME']) {
-    const before = process.env[name];
-    process.env[name] = folder;
-    t.after(() => {
-      if (before === undefined) delete process.env[name];
-      else process.env[name] = before;
-    });
-  }
 }
 
 /** @param {number} port */
@@ -1481,8 +1472,8 @@ test('pins_Should_PinFolderToo_MarkedFolderByWhatIsThere', async (t) => {
   assert.deepEqual(
     { folder: [folder.status, JSON.parse(folder.body)], file: JSON.parse(file.body) },
     {
-      folder: [200, { folder: [], session: [{ path: join(root, 'docs'), at, kind: 'folder' }] }],
-      file: { folder: [], session: [{ path: join(root, 'docs', 'spec.md'), at }, { path: join(root, 'docs'), at, kind: 'folder' }] },
+      folder: [200, { home, folder: [], session: [{ path: join(root, 'docs'), at, kind: 'folder' }] }],
+      file: { home, folder: [], session: [{ path: join(root, 'docs', 'spec.md'), at }, { path: join(root, 'docs'), at, kind: 'folder' }] },
     },
   );
 });
@@ -1518,15 +1509,15 @@ test('pins_Should_ShowFolderPinsBesideEverySessionInIt_AndSessionPinsBesideItAlo
   assert.deepEqual(
     { pinned: [pinned.status, JSON.parse(pinned.body)], listed, refused: refused.status, nothingThere: [nothingThere.status, JSON.parse(nothingThere.body)], after },
     {
-      pinned: [200, { desk, folder: [spec], session: [] }],
+      pinned: [200, { desk, home, folder: [spec], session: [] }],
       listed: [
-        { desk, folder: [spec], session: [design] },
-        { desk, folder: [spec], session: [] },
-        { folder: [], session: [] },
+        { desk, home, folder: [spec], session: [design] },
+        { desk, home, folder: [spec], session: [] },
+        { home, folder: [], session: [] },
       ],
       refused: 400,
       nothingThere: [404, { ok: false, error: 'not-found' }],
-      after: { desk, folder: [spec], session: [design] },
+      after: { desk, home, folder: [spec], session: [design] },
     },
   );
 });
@@ -1542,7 +1533,30 @@ test('What is pinned by its path from the home folder is that file, pinned once'
   }
 
   const plan = { path: join(root, 'plan.md'), at };
-  assert.deepEqual(await (await fetch(`${base}/api/pins?session=${sessionId}`)).json(), { desk: join(work, 'x', '.desks', 'x.json'), folder: [plan], session: [plan] });
+  assert.deepEqual(await (await fetch(`${base}/api/pins?session=${sessionId}`)).json(), { desk: join(work, 'x', '.desks', 'x.json'), home: root, folder: [plan], session: [plan] });
+});
+
+// What waits behind the pin names it as it was typed: the page had not been told the whole path by then
+test('What was pinned by its path from the home folder is named, moved and unpinned by that path too', async (t) => {
+  const { port, root } = await withServer(t);
+  haveHomeAt(t, root);
+  await writeFile(join(root, 'plan.md'), '# Plan\n');
+  await mkdir(join(root, 'docs'));
+  /** What is pinned after a change. @param {'folder' | 'session'} scope @param {Record<string, unknown>} change */
+  const after = async (scope, change) => {
+    const { body } = await post(port, '/api/pins', pageHeaders(port), JSON.stringify({ session: sessionId, scope, change }));
+    return JSON.parse(body)[scope];
+  };
+
+  const [plan, docs] = [{ path: join(root, 'plan.md'), at, name: 'Plan' }, { path: join(root, 'docs'), at, kind: 'folder' }];
+  for (const scope of /** @type {const} */ (['folder', 'session'])) {
+    for (const path of ['~/plan.md', '~/docs/']) await after(scope, { action: 'add', pin: { path, at } });
+    await after(scope, { action: 'name', path: '~/plan.md', name: 'Plan' });
+    const moved = await after(scope, { action: 'move', path: '~/plan.md', before: '~/docs/' });
+    const unpinned = await after(scope, { action: 'remove', path: '~/docs/' });
+
+    assert.deepEqual([moved, unpinned], [[plan, docs], [plan]], scope);
+  }
 });
 
 // A note written beside a session is its project folder's: another session started in the same folder shows it, one in
@@ -1583,8 +1597,8 @@ test('Notes and pins are told with their desk, and what was changed at one is ch
   const unpinned = await tell('/api/pins', { desk: first, scope: 'folder', change: { action: 'remove', path: pin.path } });
   const history = [await ask('/api/notes/history', { desk: String(first) }), await ask('/api/notes/history')].map((steps) => steps.length);
 
-  assert.deepEqual([before, made], [[{ notes: [] }, { folder: [], session: [] }], { desk: first, notes: [note] }]);
-  assert.deepEqual([added, unpinned, history], [Array(2).fill({ desk: next, notes: [] }), { desk: next, folder: [], session: [] }, [2, 0]]);
+  assert.deepEqual([before, made], [[{ notes: [] }, { home, folder: [], session: [] }], { desk: first, notes: [note] }]);
+  assert.deepEqual([added, unpinned, history], [Array(2).fill({ desk: next, notes: [] }), { desk: next, home, folder: [], session: [] }, [2, 0]]);
 
   await tell('/api/notes/move', { desk: first, id: note.id, to: next });
   const onNext = await ask('/api/notes', { with: 'desk' });
@@ -1594,7 +1608,7 @@ test('Notes and pins are told with their desk, and what was changed at one is ch
 
   const there = join(work, '.desks', 'x.json');
   assert.deepEqual([onNext, moved.current.path], [{ desk: next, notes: [note] }, there]);
-  assert.deepEqual(ofFirst, [{ desk: there, notes: [second] }, [second], [second], { desk: there, folder: [], session: [] }]);
+  assert.deepEqual(ofFirst, [{ desk: there, notes: [second] }, [second], [second], { desk: there, home, folder: [], session: [] }]);
 });
 
 test('What goes on a desk is refused for a session that no folder is known of', async (t) => {
@@ -1619,7 +1633,7 @@ const changesTakenBack = [
   ['/api/bookmarks', { change: { action: 'add', bookmark: report } }, { change: { action: 'remove', id: report.id } }, []],
   ['/api/checks', { change: { action: 'check', id: 'a1' } }, { change: { action: 'uncheck', id: 'a1' } }, []],
   ['/api/later', { change: { action: 'add', prompt: setAside } }, { change: { action: 'remove', id: setAside.id } }, []],
-  ['/api/pins', { scope: 'session', change: { action: 'add', pin: { path: thisFile, at: note.at } } }, { scope: 'session', change: { action: 'remove', path: thisFile } }, { folder: [], session: [] }],
+  ['/api/pins', { scope: 'session', change: { action: 'add', pin: { path: thisFile, at: note.at } } }, { scope: 'session', change: { action: 'remove', path: thisFile } }, { home, folder: [], session: [] }],
 ];
 
 // Its answer lost on the way, a change is told again; the one told first may come after all, late, over a slow line
@@ -4883,7 +4897,7 @@ test('A file or a folder on another computer is pinned beside a session as what 
   const away = await pin('Q:/dev/later.md');
 
   const [pinnedFile, pinnedFolder] = [{ path: 'Q:/dev/plan.md', at }, { path: 'Q:/dev/shop', at, kind: 'folder' }];
-  assert.deepEqual([file, folder], [[200, { folder: [], session: [pinnedFile] }], [200, { folder: [], session: [pinnedFolder, pinnedFile] }]]);
+  assert.deepEqual([file, folder], [[200, { home, folder: [], session: [pinnedFile] }], [200, { home, folder: [], session: [pinnedFolder, pinnedFile] }]]);
   assert.deepEqual([gone, away], [[404, { ok: false, error: 'not-found' }], [502, { ok: false, error: 'computer-away' }]]);
 });
 

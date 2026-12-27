@@ -10,6 +10,7 @@
 // A page names the desk that it showed as something was changed there, or asked for: it may be heard late, and its session be
 // at another desk by then.
 import { stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, dirname, parse } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord, recordOf, text } from '../public/model/narrow.js';
@@ -232,7 +233,7 @@ export function createDesks({ registry, files, place }) {
      */
     async changePins(sessionId, change, named) {
       const where = await place(sessionId);
-      return where && changeDesk({ where, named }, (desk, { isInstead }) => (isInstead && change.action !== 'add' ? desk : { ...desk, pins: changePins(desk.pins, change) }));
+      return where && changeDesk({ where, named }, (desk, { isInstead }) => (isInstead && change.action !== 'add' ? desk : { ...desk, pins: changePins(desk.pins, change, homedir()) }));
     },
     /**
      * A desk taken up by the session — its workspace, else its folder. One that cannot be read is not.

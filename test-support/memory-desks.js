@@ -6,6 +6,7 @@
 import { stepOf } from '../public/model/notes-history.js';
 import { changeNotes, changesFrom, parseNoteChange } from '../public/model/notes.js';
 import { changePins, parsePinChange, pinAsFound } from '../public/model/pins.js';
+import { home, wholePath } from './memory-disk.js';
 import { notFound, ofSession, refusal } from './memory-line.js';
 
 /**
@@ -124,7 +125,7 @@ export function createMemoryDesks(known, { placeOf, disk }) {
   /** @param {string} session */
   const pinsOf = (session) => {
     const { path, pins = [] } = at(session) ?? {};
-    return { desk: path, folder: pins, session: ownPins.get(session) ?? [] };
+    return { desk: path, home, folder: pins, session: ownPins.get(session) ?? [] };
   };
 
   return {
@@ -167,14 +168,14 @@ export function createMemoryDesks(known, { placeOf, disk }) {
       if (change === undefined || (scope !== 'folder' && scope !== 'session')) return undefined;
       const found = change.action === 'add' ? disk.kindAt(change.pin.path) : undefined;
       if (change.action === 'add' && found === undefined) {
-        return change.pin.path.startsWith('/') ? refusal('not-found', 404) : refusal('not-absolute', 400);
+        return wholePath(change.pin.path).startsWith('/') ? refusal('not-found', 404) : refusal('not-absolute', 400);
       }
-      const made = change.action === 'add' && found !== undefined ? { ...change, pin: pinAsFound(change.pin, found) } : change;
-      if (scope === 'session') ownPins.set(session, changePins(ownPins.get(session) ?? [], made));
+      const made = change.action === 'add' && found !== undefined ? { ...change, pin: pinAsFound({ ...change.pin, path: wholePath(change.pin.path) }, found) } : change;
+      if (scope === 'session') ownPins.set(session, changePins(ownPins.get(session) ?? [], made, home));
       else {
         const desk = byPath(named) ?? toChange(session);
         if (desk === undefined) return notFound;
-        desk.pins = changePins(desk.pins, made);
+        desk.pins = changePins(desk.pins, made, home);
       }
       return pinsOf(session);
     }),

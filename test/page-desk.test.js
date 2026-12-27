@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openPage } from '../test-support/page.js';
-import { session } from '../test-support/memory-viewer.js';
+import { answer, prompt, session } from '../test-support/memory-viewer.js';
 import { checkout, icons } from '../test-support/sessions.js';
 
 const release = {
@@ -333,6 +333,20 @@ for (const [how, becomes] of unheard) {
     assert.deepEqual([meanwhile, openedAgain, desk(page).notes], [written, written, written]);
   });
 }
+
+// An agent writes of a file by its path from the home folder, the page opens it by that, and the viewer pins it by its whole one
+test('A file opened by its path from the home folder is shown to be pinned in the side panel, and is unpinned there', async (t) => {
+  const plan = session({ title: 'Plan it', cwd: '/home/ann/shop', minutesAgo: 1, said: [prompt('Plan it'), answer('It is all in ~/plans/release.md now.')] });
+  const page = await openPage(t, { sessions: [plan], desks: [release], files: { '/home/ann/plans/release.md': 'Freeze on Friday' } }, { at: `#/${plan.id}` });
+  await page.press('~/plans/release.md');
+
+  await page.press('Pin the file release.md beside the session, in its outline');
+  await page.press('To the desk');
+  const pinned = desk(page).pins;
+  await page.press('Unpin the file release.md — pinned to the desk');
+
+  assert.deepEqual([pinned, desk(page).pins], [['release.md', 'CHANGELOG.md'], ['CHANGELOG.md']]);
+});
 
 /** The files of the desks. */
 const [atRelease, atIdeas] = ['/home/ann/shop/.desks/Release.json', '/home/ann/.desks/Ideas.json'];

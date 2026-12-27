@@ -121,6 +121,10 @@ const questions = [
   ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'add', pin: { ...todo, path: '/home/ann/none' } } }],
   ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'add', pin: { ...todo, path: 'todo.md' } } }],
   ['POST /api/pins', { ...there, change: { action: 'add', pin: todo } }],
+  // by paths from the home folder
+  ['POST /api/pins', { ...there, scope: 'session', change: { action: 'add', pin: { ...todo, path: '~/shop/CHANGELOG.md' } } }],
+  ['POST /api/pins', { ...there, scope: 'session', change: { action: 'add', pin: { ...todo, path: '~/none' } } }],
+  ['POST /api/pins', { ...there, scope: 'folder', change: { action: 'remove', path: '~/shop/CHANGELOG.md' } }],
   ['GET /api/pins', { session: older.id }],
   ['POST /api/desk', { ...there, action: 'choose', path: '/home/ann/.desks/Ideas.json' }],
   ['GET /api/notes', { ...there, with: 'desk' }],
@@ -133,6 +137,7 @@ const questions = [
   ['POST /api/desk', there],
   // the files
   ['GET /api/file', { path: todo.path }],
+  ['GET /api/file', { path: '~/shop/todo.md' }],
   ['GET /api/file', { path: '/home/ann/shop/none.md' }],
   ['GET /api/dir', { path: '/home/ann/shop', order: 'name' }],
   ['GET /api/dir', { path: '/home/ann/none', order: 'name' }],

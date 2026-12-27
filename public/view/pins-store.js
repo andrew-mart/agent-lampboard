@@ -4,7 +4,7 @@
 // of the notes does (notes-store.js).
 import { isAtDesk, onDeskLeft } from '../model/desks.js';
 import { isRecord } from '../model/narrow.js';
-import { changePins, parseSessionPins, pinKey, pinMoves, scopesOf } from '../model/pins.js';
+import { changePins, parseSessionPins, pinMoves, scopesOf } from '../model/pins.js';
 import { createViewerStore } from './viewer-store.js';
 
 /**
@@ -43,13 +43,13 @@ export function createPinsStore(sessionId, onChange, onDeskWrite) {
     isKept: (answer) => isRecord(answer) && Array.isArray(answer.folder),
     parse: parseSessionPins,
     /** @param {SessionPins} now @param {PinChangeMade} made @returns {SessionPins} */
-    apply: (now, { scope, desk, change }) => (isAtDesk(desk, now.desk) ? { ...now, [scope]: changePins(now[scope], change) } : now),
+    apply: (now, { scope, desk, change }) => (isAtDesk(desk, now.desk) ? { ...now, [scope]: changePins(now[scope], change, now.home) } : now),
     body: (made) => made,
     refusals: pinRefusals,
-    elsewhere({ desk: now, folder }, { desk, change }) {
-      if (desk === undefined || isAtDesk(desk, now) || change.action !== 'add') return undefined;
+    elsewhere(told, { desk, change }) {
+      if (desk === undefined || isAtDesk(desk, told.desk) || change.action !== 'add') return undefined;
       // a desk that was moved has another file, and its pins
-      return folder.some((pin) => pinKey(pin.path) === pinKey(change.pin.path)) ? undefined : `What you pinned ${onDeskLeft(desk)}`;
+      return scopesOf(told, change.pin.path).includes('folder') ? undefined : `What you pinned ${onDeskLeft(desk)}`;
     },
   });
   pins.onChange(onChange);

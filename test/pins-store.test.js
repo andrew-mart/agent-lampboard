@@ -153,3 +153,22 @@ for (const { how, by, said } of [
     assert.deepEqual(where, said);
   });
 }
+
+test('A file pinned by its path from the home folder and unpinned at once does not come back under its whole path', async (t) => {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  /** @type {string[][]} */
+  const shown = [];
+  const store = createPinsStore(t.name, ({ session }) => shown.push(session.map(({ path }) => path)), nothing);
+  const kept = { home: '/home/ann', folder: [], session: [] };
+  await viewer.next('GET /api/pins').answer(kept);
+
+  store.pin('session', '~/plan.md');
+  store.unpin('~/plan.md');
+  await viewer.next('POST /api/pins').answer({ ...kept, session: [{ path: '/home/ann/plan.md', at: '2026-10-28T09:00:00.000Z' }] });
+  const removing = viewer.next('POST /api/pins');
+  await removing.answer(kept);
+
+  assert.deepEqual(shown, [[], ['~/plan.md'], [], [], []]);
+  assert.deepEqual(removing.body.change, { action: 'remove', path: '~/plan.md' });
+});
