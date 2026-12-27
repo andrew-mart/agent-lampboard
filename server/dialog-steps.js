@@ -17,7 +17,9 @@
  *
  * @typedef {object} TerminalDialog
  * @property {readonly string[]} lines
- * @property {boolean} [isOneOfSeveral] - one of several questions: over it, among its lines, stand their tabs, or how many are left
+ * @property {string | undefined} [question] - what tells it from the next: all that is asked, as the terminal draws it, though the page is
+ *   told less, and the same for as long as it is asked — of one of several questions, whose tabs over it are ticked, its last line.
+ *   Its lines, unless told
  * @property {readonly TerminalOption[]} options
  * @property {readonly ScreenOption[]} [rows] - all that the arrows go along, where the options are only some of it
  * @property {{ levels: readonly TerminalLevel[], about?: string | undefined } | undefined} [effort]

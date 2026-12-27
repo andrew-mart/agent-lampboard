@@ -74,6 +74,46 @@ test('codexDialog_Should_ReadWhatCodexAsks_WithItsOptions_AndNothingWhileItsBoxS
   ]);
 });
 
+// A command may take paragraphs, and one of them may read as if Codex asked there: the card has all of it, set in as it is, from where
+// Codex begins to ask — over that stands what it is at, as it does in the conversation
+test('codexDialog_Should_ReadCommandWhole_FromWhereCodexBeginsToAsk', () => {
+  const asked = [
+    '› Make the file',
+    '',
+    '• I will write it with python.',
+    '',
+    "    ▸ Running python3 - <<'EOF' …",
+    '',
+    '  Would you like to run the following command?',
+    '',
+    '  Reason: Make a file?',
+    '',
+    "  $ python3 - <<'EOF'",
+    '  if True:',
+    '      remove()',
+    '',
+    '  Would you like to run the following command?',
+    '  $ touch nothing',
+    '  EOF',
+    '',
+    '› 1. Yes, proceed (y)',
+    '  2. No, and tell Codex what to do differently (esc)',
+    '',
+    '  Press enter to confirm or esc to cancel',
+  ];
+
+  assert.deepEqual(codexDialog(asked.join('\n'))?.lines, [
+    'Would you like to run the following command?',
+    'Reason: Make a file?',
+    "$ python3 - <<'EOF'",
+    'if True:',
+    '    remove()',
+    'Would you like to run the following command?',
+    '$ touch nothing',
+    'EOF',
+  ]);
+});
+
 // Codex lists the follow-up inputs it queued — Tab while it works — above its box, each a line or more: none without
 test('codexQueued_Should_ReadFollowUpInputsCodexQueued', () => {
   const queued = [
@@ -171,7 +211,7 @@ test('What stands set in over the first option belongs to the question', () => {
   const asked = codexDialog(['  Which path should we use?', '     The fast one skips validation.', '› 1. Fast path', '  2. Safe path', '', '  enter to submit answer · esc to interrupt'].join('\n'));
 
   assert.deepEqual(factsOf(asked), {
-    lines: ['Which path should we use?', 'The fast one skips validation.'],
+    lines: ['Which path should we use?', '   The fast one skips validation.'],
     options: [{ number: '1', label: 'Fast path', current: true }, { number: '2', label: 'Safe path', current: false }],
     ways: ['Cancel (Esc)'],
   });
@@ -229,7 +269,7 @@ for (const skip of ['ctrl+]', '^]']) {
       `  enter submit   ${skip} skip   shift+→ main prompt   shift+← next question`,
     ].join('\n');
     const dialog = codexDialog(screen);
-    assert.deepEqual(dialog?.lines, ['👉 Where did you copy the path?']);
+    assert.deepEqual(dialog?.lines, ['1 of 2', '👉 Where did you copy the path?']);
     assert.deepEqual(dialog?.options.map(({ label, current }) => [label, current]), [['Editor', false], ['Browser', true], ['Other', false]]);
     assert.deepEqual(dialog?.ways.map(({ label }) => label), ['Next →', 'Skip']);
   });

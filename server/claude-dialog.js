@@ -18,7 +18,10 @@ import { rewindDialog } from './rewind.js';
  * @typedef {Pick<TerminalDialog, 'options' | 'ways'>} OptionsAndWays
  */
 
-const rule = /^\s*[─▔]{4,}\s*$/;
+/** The edge of what is asked, or a rule in it. A line of dashes in a file to be written is set in further, under the number of its line. */
+const rule = /^ {0,2}[─▔]{4,}\s*$/;
+/** The edge of a screen of its own, which may have rules in it: a plan stands over the one above what to do with it. */
+const ownEdge = /^▔{4,}\s*$/;
 // later versions write it, and the other footers here, in lower case
 const footerLine = /Enter to select|Esc to cancel/i;
 /** A footer where Esc goes back to the screen before — /mcp's, under its first — not out of the dialog. */
@@ -80,7 +83,8 @@ function numberedDialog(screen) {
   const footer = endOf(lines);
   const top = footer < 0 ? -1 : topOf(lines, footer);
   if (top < 0) return undefined;
-  const { said, answers, outOfView, under, isBesidePreviews } = rowsIn(lines.slice(top + 1, footer));
+  const body = lines.slice(top + 1, footer);
+  const { said, answers, outOfView, under, isBesidePreviews } = rowsIn(body);
   if (answers.length === 0) return undefined;
   const isOneOfSeveral = said.some((line) => questionTabs.test(line));
   const above = rowsOver(answers);
@@ -90,7 +94,14 @@ function numberedDialog(screen) {
   const { options, ways } = answers.some((answer) => answer.checked !== undefined)
     ? tickedAnswers(rows, { line, isOneOfSeveral })
     : pickedAnswers(rows, { line, isOneOfSeveral, takesDigits: !isBesidePreviews && said[0] !== 'Switch model?' });
-  return { lines: said, isOneOfSeveral, options, rows, ways: [...toRowsOutOfView(rows, list.length), ...ways, wayOut(withNext(lines, footer))] };
+  const firstAnswer = top + 1 + body.findIndex((line) => optionLine.test(line));
+  return {
+    lines: said,
+    question: isOneOfSeveral ? said.at(-1) : lines.slice(beginningOf(lines, top), firstAnswer).join('\n'),
+    options,
+    rows,
+    ways: [...toRowsOutOfView(rows, list.length), ...ways, wayOut(withNext(lines, footer))],
+  };
 }
 
 /**
@@ -377,6 +388,17 @@ function topOf(lines, footer) {
     if (below.some((line) => optionLine.test(line)) && below.some((line) => !optionLine.test(line))) return at;
   }
   return -1;
+}
+
+/**
+ * Where all that is asked begins: under the rule above the question or, that one being a rule within a screen of its own, under the edge
+ * of that — out of view in a low terminal, all that is in view is of it.
+ * @param {readonly string[]} lines
+ * @param {number} top — the rule above the question
+ */
+function beginningOf(lines, top) {
+  if (indentOf(lines[top] ?? '') === 0) return top + 1;
+  return lines.findLastIndex((line, at) => at < top && ownEdge.test(line)) + 1;
 }
 
 /** Claude Code's prompt box, or what it asks in the box's place. @type {import('./agent-terminal.js').PromptBox} */

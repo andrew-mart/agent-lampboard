@@ -238,7 +238,14 @@ function confirmationDialog(panel) {
     return action === null ? [] : [{ number: action[2], label: action[3] ?? '', current: action[1] === '❯' }];
   });
   const warned = panel.slice(last + 1).map((line) => line.trim()).filter((line) => line !== '' && !confirmKeys.test(line));
-  return { lines: ['Rewind', ...framedJoined(panel.slice(opening, first)), ...warned], options: byDigits(options), ways: [goingBack] };
+  const over = panel.slice(opening, first);
+  return {
+    lines: ['Rewind', ...framedJoined(over), ...warned],
+    // what the action under the cursor does is told under the message
+    question: over.slice(0, over.findLastIndex((line) => line.trim().startsWith('│')) + 1).join('\n'),
+    options: byDigits(options),
+    ways: [goingBack],
+  };
 }
 
 /**

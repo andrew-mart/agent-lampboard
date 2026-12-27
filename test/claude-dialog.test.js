@@ -57,7 +57,22 @@ const screen = (dialog) => [...above, rule, ...dialog, '', footer, ''].join('\n'
 // shows what is asked, not the keys
 for (const keys of [['ctrl+g to edit in VS Code · …y-alpaca.md · esc to cancel'], ['ctrl+g to edit in VS Code · …y-alpaca.md · esc', 'to cancel'], ['enter to submit · ctrl+g to edit in VS Code · esc to', 'cancel']]) {
   test(`A question is made out over the keys "${keys.join(' ⏎ ')}"`, () => {
-    const plan = ['● Here is my plan.', '', ` ${rule}`, '  Would you like to proceed?', '', '  ❯ 1. Yes, and use auto mode', '    2. Yes, manually approve edits', '    3. Tell Claude what to change', '', ...keys.map((line) => `  ${line}`)].join('\n');
+    const plan = [
+      '● Here is my plan.',
+      '▔'.repeat(60),
+      '   Ready to code?',
+      '',
+      '   1. Water the beds',
+      '',
+      `  ${'─'.repeat(56)}`,
+      '   Would you like to proceed?',
+      '',
+      '   ❯ 1. Yes, and use auto mode',
+      '     2. Yes, manually approve edits',
+      '     3. Tell Claude what to change',
+      '',
+      ...keys.map((line) => `   ${line}`),
+    ].join('\n');
     const dialog = claudeBox.dialogOf(plan);
 
     assert.deepEqual(
@@ -66,6 +81,33 @@ for (const keys of [['ctrl+g to edit in VS Code · …y-alpaca.md · esc to canc
     );
   });
 }
+
+// A file it asks to write may hold a line of dashes, broken at the terminal's edge as the dialog's own is drawn: that one begins at the
+// edge, and the card has all that stands under it
+test('choiceDialog_Should_TellFileToWriteWhole_ThoughThereAreLinesOfDashesInIt', () => {
+  const asked = [
+    '● Write(notes.md)',
+    '',
+    rule,
+    ' Create file',
+    ' notes.md',
+    '',
+    '╌'.repeat(60),
+    '  1 # Beds',
+    `  2 ${'─'.repeat(56)}`,
+    `    ${'─'.repeat(20)}`,
+    '  3 Water them',
+    '╌'.repeat(60),
+    '',
+    ' Do you want to create notes.md?',
+    ' ❯ 1. Yes',
+    '   2. No',
+    '',
+    ' tab to amend · esc to cancel',
+  ];
+
+  assert.deepEqual(read(asked.join('\n'))?.lines.filter((line) => !/^[─╌]/.test(line)), ['Create file', 'notes.md', '1 # Beds', `2 ${'─'.repeat(56)}`, '3 Water them', 'Do you want to create notes.md?']);
+});
 
 // Claude Code asks with AskUserQuestion: the page gets what the dialog says above its choices, and the choices by their
 // numbers — the one under the cursor, a ticked one, the description under one

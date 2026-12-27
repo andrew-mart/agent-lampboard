@@ -39,7 +39,7 @@ export function toldOf(asked) {
 }
 
 /**
- * The id of what is asked: of the words, the answers, the ticks, the cursor's place, and the keys counted from it. An agent
+ * The id of what is asked: of all its words, the answers, the ticks, the cursor's place, and the keys counted from it. An agent
  * asks about one command after another with the same answers; an answer to the first is none to the second.
  * @param {TerminalDialog} asked
  */
@@ -138,13 +138,14 @@ function holdsWords(terminal, screen, words) {
 }
 
 /**
- * Whether what the agent asks now is what was asked: all it said over the answers it says still. Of one of several questions the
- * last line alone: their tabs over it are ticked as they are answered, and a long one loses its first line in a low terminal. The
- * answers change with the keys: the cursor goes along them, one is ticked, own words take a choice's place.
+ * Whether what the agent asks now is what was asked. The answers change with the keys: the cursor goes along them, one is ticked, own
+ * words take a choice's place.
  * @param {TerminalDialog} now
  * @param {TerminalDialog} asked
  */
-function asksStill(now, { lines, isOneOfSeveral }) {
-  const stays = isOneOfSeveral ? lines.slice(-1) : lines;
-  return stays.every((line) => now.lines.includes(line));
+function asksStill(now, asked) {
+  return questionOf(now) === questionOf(asked);
 }
+
+/** @param {TerminalDialog} dialog */
+const questionOf = ({ question, lines }) => question ?? lines.join('\n');

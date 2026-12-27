@@ -163,6 +163,12 @@ const ownWords = /^(?:Type your answer|Other(?:\s*\(write an answer\))?)$/;
 
 /** The keys between several questions, in the footer under one. */
 const betweenQuestions = /←\/→ to navigate questions/;
+/** How Codex begins to ask: whether it may run a command, edit files, let a tool go on; and a question of its own. */
+const opening = /^\s*(?:(?:Would you like to|Do you want to|Approve|Allow)\b|Question \d+\/\d+ \()|needs your approval/;
+/** What Codex would write stands in the conversation, right over this. */
+const aboutEdits = /^\s*Would you like to make the following edits/;
+/** What Codex asks is set in under the conversation, whose lines begin at the edge. */
+const setIn = /^(?: {2}|\s*$)/;
 
 /**
  * What Codex asks in its terminal: the question, and the options under it, the chosen one under the cursor. The arrows go to one,
@@ -173,16 +179,27 @@ const betweenQuestions = /←\/→ to navigate questions/;
 export function codexDialog(screen) {
   const beside = questionFooter(screen);
   if (beside === undefined && codexInputBox(screen) !== undefined) return undefined;
+  const drawn = screen.split('\n');
   // a question asked while Codex works is set in, all of it, by two columns
-  const lines = screen.split('\n').map((line) => (beside === undefined ? line : line.replace(/^  /, '')));
+  const lines = drawn.map((line) => (beside === undefined ? line : line.replace(/^  /, '')));
   const list = openLineIn(lines, beside) ?? optionsIn(lines);
   if (list === undefined) return undefined;
-  const said = saidOver(lines, list.first);
+  const { edge, begins, end } = whereAsked(drawn, list.first, { isSetApart: beside !== undefined });
+  const said = drawn.slice(begins, end).map((line) => line.replace(/^  /, '').trimEnd()).filter((line) => line !== '');
+  const whole = drawn.slice(aboutEdits.test(drawn[begins] ?? '') ? edge : begins, end).join('\n');
+  // how many questions there are may stand at the end of the first line
+  const asked = said.map((line, at) => (at === 0 ? line.replace(/\s{2,}\d+ of \d+$/, '') : line));
   const options = byArrows(list.options, { pick: ({ label }) => (ownWords.test(label) ? ['words', 'enter'] : ['enter']) });
   const rows = wholeList(list.options, { above: rowsOver(list.options), below: 0 });
-  if (beside !== undefined) return { lines: said, options, rows, ways: waysFromAsync(beside) };
+  if (beside !== undefined) return { lines: asked, question: whole, options, rows, ways: waysFromAsync(beside) };
   const isOneOfSeveral = lines.slice(list.last + 1).some((line) => betweenQuestions.test(line));
-  return { lines: said, isOneOfSeveral, options, rows, ways: [...(isOneOfSeveral ? besideQuestions : []), cancelling] };
+  return {
+    lines: asked,
+    question: isOneOfSeveral ? asked.at(-1) : whole,
+    options,
+    rows,
+    ways: [...(isOneOfSeveral ? besideQuestions : []), cancelling],
+  };
 }
 
 /** What a question can be answered with, and the lines it stands on. @typedef {{ options: ScreenOption[], first: number, last: number }} OptionList */
@@ -220,15 +237,19 @@ function optionsIn(lines) {
 }
 
 /**
- * The question: the block of lines over what answers it, a blank line or two between them.
+ * Where what stands over the options begins, and ends: where Codex begins to ask — a command comes in paragraphs, and may hold a line as
+ * Codex begins with, so it is the first of those — or, of anything else, with the block of lines right over the options.
  * @param {readonly string[]} lines
  * @param {number} first — the line of the first option
+ * @param {{ isSetApart: boolean }} question - isSetApart: asked while Codex works, it is all that is set in there
+ * @returns {{ edge: number, begins: number, end: number }} — edge: the last line of the conversation over it that is not set in
  */
-function saidOver(lines, first) {
+function whereAsked(lines, first, { isSetApart }) {
   const end = lines.findLastIndex((line, at) => at < first && line.trim() !== '') + 1;
-  const top = lines.findLastIndex((line, at) => at < end && line.trim() === '') + 1;
-  // how many there are may stand at the end of its first line
-  return lines.slice(top, end).map((line, at) => (at === 0 ? line.trim().replace(/\s{2,}\d+ of \d+$/, '') : line.trim()));
+  const edge = Math.max(0, lines.findLastIndex((line, at) => at < end && !setIn.test(line)));
+  const from = lines.findIndex((line, at) => at >= edge && at < end && setIn.test(line) && (isSetApart ? line.trim() !== '' : opening.test(line)));
+  const block = lines.findLastIndex((line, at) => at < end && line.trim() === '') + 1;
+  return { edge, begins: from === -1 ? block : from, end };
 }
 
 /**

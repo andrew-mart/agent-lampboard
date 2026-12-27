@@ -31,6 +31,8 @@ const writeInKeys = /^\s*enter Submit(?: All)? · esc Back\s*$/;
 const tickingKeys = /space Toggle · enter ([^·]+?)\s*·/;
 /** An answer's box, ticked or not, ahead of its words. */
 const tickBox = /^\[([ xX✓✔])\]\s+/;
+/** The keys of a question of its own, not of a permission. */
+const questionKeys = /esc Skip/;
 /** The keys between several questions, in their row. */
 const betweenQuestions = /← Back|→ Next/;
 /** The choice that opens a line for one's own words, "Your answer:". */
@@ -136,15 +138,17 @@ export function agyDialog(screen) {
   const keys = lines[footer];
   if (keys === undefined || chosen === -1) return mcpPanel(lines) ?? rewindPanel(screen) ?? modelPanel(lines);
   const { rows, first } = rowsAround(lines, chosen);
-  const said = saidOver(lines, first);
-  if (writeInKeys.test(keys)) return { lines: said, options: [writingLine], ways: [goingBack] };
+  const over = linesOver(lines, first);
+  const said = over.map((line) => line.trim()).filter((line) => line !== '');
+  if (writeInKeys.test(keys)) return { lines: said, question: said.at(-1), options: [writingLine], ways: [goingBack] };
   /** What Enter does in a question of several answers, which are ticked with Space. */
   const sending = tickingKeys.exec(keys)?.[1];
   const options = rows.map((row) => choiceIn(row, { hasBox: sending !== undefined }));
   const isOneOfSeveral = betweenQuestions.test(keys);
   return {
     lines: said,
-    isOneOfSeveral,
+    // a question of its own loses its first lines in a low terminal, once the line for one's own words opens under it
+    question: questionKeys.test(keys) ? said.at(-1) : over.join('\n'),
     options: byArrows(options, { pick: pickOf }),
     ways: [...(isOneOfSeveral ? besideQuestions : []), ...(sending === undefined ? [] : [toSend(sending)]), cancelling],
   };
@@ -189,10 +193,10 @@ const indentOf = (line) => line.length - line.trimStart().length;
  * @param {readonly string[]} lines
  * @param {number} first — the line the first row is on
  */
-function saidOver(lines, first) {
+function linesOver(lines, first) {
   const ruleAbove = lines.findLastIndex((line, at) => at < first && rule.test(line));
   const top = ruleAbove !== -1 ? ruleAbove : lines.findLastIndex((line, at) => at < first - 1 && line.trim() === '');
-  return lines.slice(top + 1, first).map((line) => line.trim()).filter((line) => line !== '');
+  return lines.slice(top + 1, first);
 }
 
 /**

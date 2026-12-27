@@ -265,6 +265,94 @@ for (const agent of agents) {
   });
 }
 
+// What tells it from the next may stand far over its answers — a command ends as the one before it did — or over the words it is asked
+// in, as a plan does: approved in the terminal, the first one's card on the page is no answer to the second
+/** @type {readonly [Agent, what: string, asked: (about: string) => readonly string[], pressed: string][]} */
+const alikeAtTheirEnd = [
+  [
+    'Codex',
+    'commands',
+    (file) => [
+      '› Make the file',
+      '',
+      "    ▸ Running python3 - <<'EOF' …",
+      '',
+      '  Would you like to run the following command?',
+      '',
+      '  Reason: Make a file?',
+      '',
+      "  $ python3 - <<'EOF'",
+      `  open('${file}', 'w')`,
+      '',
+      "  print('done')",
+      '  EOF',
+      '',
+      '› 1. Yes, proceed (y)',
+      '  2. No, and tell Codex what to do differently (esc)',
+      '',
+      '  Press enter to confirm or esc to cancel',
+    ],
+    'Yes, proceed',
+  ],
+  // what it would write stands in the conversation, over the question about it
+  [
+    'Codex',
+    'edits',
+    (line) => [
+      '› Write them down',
+      '',
+      '• Edited beds.md (+1 -0)',
+      `    1 +${line}`,
+      '    + Show details',
+      '',
+      '  Would you like to make the following edits?',
+      '',
+      '  Destination:',
+      '  /home/ann/garden/beds.md',
+      '',
+      '› 1. Yes, proceed (y)',
+      '  2. No, and tell Codex what to do differently (esc)',
+      '',
+      '  Press enter to confirm or esc to cancel',
+    ],
+    'Yes, proceed',
+  ],
+  [
+    'Claude Code',
+    'plans',
+    (bed) => [
+      '● Here is my plan.',
+      '▔'.repeat(60),
+      '   Ready to code?',
+      '',
+      `   1. Water the ${bed}`,
+      '',
+      `  ${'─'.repeat(56)}`,
+      '   Would you like to proceed?',
+      '',
+      '   ❯ 1. Yes, and use auto mode',
+      '     2. Yes, manually approve edits',
+      '     3. Tell Claude what to change',
+      '        shift+tab to approve with this feedback',
+      '',
+      '   esc to cancel',
+    ],
+    'Yes, and use auto mode',
+  ],
+];
+for (const [agent, what, asked, pressed] of alikeAtTheirEnd) {
+  test(`${agent}: an answer to one of two ${what} that end alike is not given to the other`, async () => {
+    const terminal = atWork[agent].starts();
+    let about = 'beds.md';
+    const composer = atWork[agent].over(showing(terminal, () => asked(about)));
+    const answer = pressing(await askedIn(composer), pressed);
+
+    about = 'pots.md';
+
+    assert.deepEqual([await composer.answer(session, answer, async () => []), terminal.sent], [{ ok: false, error: 'no-dialog' }, []]);
+  });
+}
+
 // The question may be answered in the terminal between the keys of an answer, and the next one asked in the same words about
 // another command: the keys left are not for it. Claude Code takes one key for either answer
 /** @type {readonly Agent[]} */
