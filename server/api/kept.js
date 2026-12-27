@@ -119,8 +119,9 @@ export function keptAddresses({ state, desks, computersOf }) {
    * @param {ToldOfSession} told — { scope: 'folder' | 'session', change }
    */
   async function changePins({ session, body, request, response }) {
-    const { scope, change: told } = fieldsOf(body);
-    const asked = parsePinChange(told);
+    const fields = fieldsOf(body);
+    const { scope } = fields;
+    const asked = parsePinChange(fields.change);
     if ((scope !== 'folder' && scope !== 'session') || asked === undefined) return refuse(response, 400, 'Bad change of the pinned files');
     let change = asked;
     if (asked.action === 'add') {
@@ -156,13 +157,13 @@ export function keptAddresses({ state, desks, computersOf }) {
    *   { action: 'move', folder }
    */
   async function changeDesk({ session, body, response }) {
-    const told = fieldsOf(body);
-    const [path, name, folder] = [told.path, told.name, told.folder].map((value) => text(value)?.trim() || undefined);
-    if (told.action === 'choose' && path !== undefined) {
+    const fields = fieldsOf(body);
+    const [path, name, folder] = [fields.path, fields.name, fields.folder].map((value) => text(value)?.trim() || undefined);
+    if (fields.action === 'choose' && path !== undefined) {
       if ((await desks.choose(session, path)) === undefined) return sendJson(response, { ok: false, error: 'no-desk' }, 404);
-    } else if (told.action === 'create' && name !== undefined) {
+    } else if (fields.action === 'create' && name !== undefined) {
       if ((await desks.create(session, name)) === undefined) return sendJson(response, { ok: false, error: 'no-folder' }, 404);
-    } else if (told.action === 'move' && folder !== undefined) {
+    } else if (fields.action === 'move' && folder !== undefined) {
       const there = await folderAt(folder, homedir());
       if (!there.ok) return sendJson(response, { ok: false, error: there.error }, 404);
       const moved = await desks.move(session, there.path);

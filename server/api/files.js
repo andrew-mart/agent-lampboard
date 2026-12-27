@@ -209,7 +209,7 @@ export function fileAddresses({ computersOf, browse, languageServers }) {
   }
 
   /**
-   * Each of the paths told whose file or folder is there, on the computer it is on.
+   * Answers which of the paths are there, each looked for on the computer it is on.
    * @param {Told} told — { paths: string[] }
    * @param {{ most: number, address: string, isHere: (path: string) => Promise<boolean> }} what
    */

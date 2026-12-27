@@ -61,7 +61,8 @@ export function sessionAddresses({ sessions, agents, herdrView }) {
 
   /**
    * What each agent tells of itself, at addresses of its own. Its account's usage: /api/usage is Claude Code's, /api/usage/codex
-   * Codex's. The models to choose from in a session, with their efforts, where it lists them: /api/codex/models.
+   * and /api/usage/agy the others'. The models to choose from in a session, with their efforts, where it lists them:
+   * /api/codex/models and /api/agy/models.
    */
   function ofAgents() {
     /** @type {Record<string, (asked: Asked) => Promise<void>>} */

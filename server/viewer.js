@@ -24,12 +24,12 @@ import { createLocalVsCode } from './vscode.js';
  * What a viewer is made of.
  * @typedef {object} ViewerParts
  * @property {import('./viewer-state.js').ViewerState} state What it keeps, in its folder.
- * @property {import('./agents.js').AgentSettings} agents Where each agent keeps its files, and what starts it.
+ * @property {import('./agents.js').AgentSettings} agentSettings Where each agent keeps its files, and what starts it.
  * @property {import('./herdr-socket.js').ReachedHerdr} herdr What carries out its commands.
  * @property {readonly import('./herdr-view.js').ShellVariable[]} restartEnv Claude Code starts again with these.
  * @property {import('./this-computer.js').ThisComputer} computer
  * @property {import('./editor.js').OpenEditor | undefined} openInEditor Without it the page offers no editor of the computer's.
- * @property {string | undefined} vscode VS Code's command line, for VS Code in the browser and the computer's own.
+ * @property {string | undefined} vscodeCli VS Code's command line, for VS Code in the browser and the computer's own.
  * @property {string | undefined} csharpServer Roslyn's language server. Without it names in C# are looked for as words.
  * @property {import('./api/computer.js').Power | undefined} power
  * @property {readonly string[]} browse The folders whose files open by a path typed into the page.
@@ -63,12 +63,12 @@ const languageServerLimits = { idleMs: 20 * 60_000, answerMs: 20_000, retryMs: 6
  */
 export async function startViewer({
   state,
-  agents: settings,
+  agentSettings,
   herdr: { run: herdr, isQuick },
   restartEnv,
   computer,
   openInEditor,
-  vscode: vscodeCli,
+  vscodeCli,
   csharpServer,
   power,
   browse,
@@ -82,7 +82,7 @@ export async function startViewer({
   const restart = { env: restartEnv, shell: process.platform === 'win32' ? 'powershell' : 'posix', endProcess: computer.endProcess };
   // herdr's view is made of the agents, and Codex asks it in turn where a session was seen
   const seenIn = (/** @type {string} */ session) => herdrView.seenIn(session);
-  const { agents, sessions, transcripts } = await createAgents(settings, { herdr, seenIn, state, computer, restart });
+  const { agents, sessions, transcripts } = await createAgents(agentSettings, { herdr, seenIn, state, computer, restart });
   const herdrView = createHerdrView({ herdr, agents, state, sessions, refreshMs: herdrRefreshMs, restart });
 
   const deskFiles = createDeskFiles();
@@ -116,7 +116,7 @@ export async function startViewer({
     languageServers,
     browse: browse.map((folder) => resolve(wholePath(folder, homedir()))),
     computers,
-    connectCodex: () => connectCodex(settings.codex.folder),
+    connectCodex: () => connectCodex(agentSettings.codex.folder),
     ...readPace,
   });
   return {

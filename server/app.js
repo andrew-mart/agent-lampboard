@@ -46,7 +46,7 @@ import { createToldOnce } from './told-once.js';
  *   & import('./api/computer.js').ComputerDeps
  *   & import('./api/vscode.js').VsCodeDeps} AddressesDeps
  *
- * @typedef {ServerOptions & Omit<AddressesDeps, 'computersOf' | 'origins' | 'isFromPage'>} ServerParts
+ * @typedef {ServerOptions & Omit<AddressesDeps, 'computersOf' | 'origins' | 'isFromViewer'>} ServerParts
  */
 
 /** A body larger than this is not a change told by a page but something else. */
@@ -65,7 +65,7 @@ export async function startServer({ host, port, publicAddresses, palette, comput
   const origins = new Set();
   const page = await createPageFiles(palette);
   /** @type {AddressesDeps} */
-  const deps = { ...parts, computersOf: computersByRequest(computers), origins, isFromPage: (request) => isFromViewer(request, 'request') };
+  const deps = { ...parts, computersOf: computersByRequest(computers), origins, isFromViewer: (request) => isFromViewer(request, 'request') };
   const groups = [
     await feedAddresses(deps),
     promptAddresses(deps),
@@ -163,15 +163,15 @@ export async function startServer({ host, port, publicAddresses, palette, comput
    */
   async function takeTold(url, request, response) {
     const isFromPage = origins.has(request.headers.origin ?? '') && request.headers['x-viewer'] === '1';
-    const bytes = answers.bytes(url.pathname);
-    const isAsExpected = bytes !== undefined || (request.headers['content-type'] ?? '').startsWith('application/json');
+    const asItIs = answers.bytes(url.pathname);
+    const isAsExpected = asItIs !== undefined || (request.headers['content-type'] ?? '').startsWith('application/json');
     if (!isFromPage || !isAsExpected) return refuseStranger({ request, response });
-    if (bytes !== undefined) return bytes.answer({ url, rest: bytes.rest, request, response });
+    if (asItIs !== undefined) return asItIs.answer({ url, rest: asItIs.rest, request, response });
 
     const limit = maxBytes[url.pathname] ?? maxBodyBytes;
-    const told = await readBody(request, limit);
-    if (told === undefined) return refuse(response, 413, `Too long: the viewer takes ${limit / 1024} KB at once`);
-    const body = parseJson(told);
+    const bytes = await readBody(request, limit);
+    if (bytes === undefined) return refuse(response, 413, `Too long: the viewer takes ${limit / 1024} KB at once`);
+    const body = parseJson(bytes);
     const known = answers.post(url.pathname);
     if (known !== undefined) return known.answer({ url, rest: known.rest, request, response, body });
     const { session } = fieldsOf(body);

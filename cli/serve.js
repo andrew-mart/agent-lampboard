@@ -42,24 +42,24 @@ const herdrSources = {
 
 /**
  * @param {import('./args.js').Command} command
- * @param {{ about: import('../server/api/computer.js').About, computers: readonly import('../server/other-viewer.js').Computer[], power: import('../server/api/computer.js').Power | undefined }} host
- *   — computers: the other ones whose files open here; power: what puts this one to sleep, from a launcher of its own
+ * @param {Pick<import('../server/viewer.js').ViewerParts, 'about' | 'computers' | 'power'>} host — power: what puts this computer
+ *   to sleep, from a launcher of its own
  * @returns {Promise<{ url: string, close: () => void }>}
  */
 export async function serve(command, { about, computers, power }) {
   await mkdir(stateDir, { recursive: true });
   const state = openViewerState(stateDir);
   const { note, ...herdr } = await herdrToUse(command.herdr, state.savedHerdr);
-  const agents = agentSettings(command, process.env);
+  const agentSettings = agentSettingsOf(command, process.env);
   const { port, publicAddresses, editor, vscode, csharpServer, browse } = command;
   const viewer = await startViewer({
     state,
-    agents,
+    agentSettings,
     herdr,
     restartEnv: command.restartEnv,
     computer: thisComputer(),
     openInEditor: editor === undefined ? createLocalSystemEditor() : (path, line) => openInEditor(editor.command, path, line),
-    vscode,
+    vscodeCli: vscode,
     csharpServer,
     power,
     browse,
@@ -72,7 +72,7 @@ export async function serve(command, { about, computers, power }) {
   const url = `http://127.0.0.1:${viewer.port}/`;
   console.log(`Agent Lampboard ${about.version}: ${url}`);
   for (const publicAddress of publicAddresses) console.log(`Also answers at ${publicAddress.origin}/ — keep it behind a login such as Cloudflare Access`);
-  console.log(`Sessions: ${join(agents.claude.folder, 'projects')}`);
+  console.log(`Sessions: ${join(agentSettings.claude.folder, 'projects')}`);
   console.log(note);
   if (vscode !== undefined) console.log(`VS Code: ${vscode} — in the browser at ${url}vscode/ once a page asks for it.`);
   if (csharpServer !== undefined) console.log(`C# language server: ${csharpServer} — started once a name is looked up in a C# file.`);
@@ -94,7 +94,7 @@ export async function serve(command, { about, computers, power }) {
  * @param {Readonly<Record<string, string | undefined>>} env
  * @returns {import('../server/agents.js').AgentSettings}
  */
-function agentSettings({ claudeCommand, claudeGptCommand, codexCommand, chatgptUsageFile, agyCommand }, env) {
+function agentSettingsOf({ claudeCommand, claudeGptCommand, codexCommand, chatgptUsageFile, agyCommand }, env) {
   const home = homedir();
   return {
     claude: {

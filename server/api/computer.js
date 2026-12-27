@@ -146,8 +146,8 @@ export function computerAddresses({ about, computer, browse, computersOf, state,
   function changePower(action) {
     return async ({ body, response }) => {
       if (power === undefined) return sendJson(response, { ok: false }, 404);
-      const told = fieldsOf(body);
-      if (told.confirm !== true || told.instance !== instance) return sendJson(response, { ok: false }, 400);
+      const fields = fieldsOf(body);
+      if (fields.confirm !== true || fields.instance !== instance) return sendJson(response, { ok: false }, 400);
       const ok = await power[action]();
       return sendJson(response, { ok }, ok ? 200 : 503);
     };

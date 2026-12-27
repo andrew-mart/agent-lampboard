@@ -58,7 +58,7 @@ export async function startViewerIn(t, home, parts) {
   const state = parts.state ?? openViewerState(join(home, 'kept'));
   const viewer = await startViewer({
     state,
-    agents: {
+    agentSettings: {
       claude: { folder: join(home, 'claude'), stateFile: join(home, '.claude.json'), command: 'my-claude', gptCommand: undefined },
       agy: { folder: join(home, 'gemini'), command: 'my-agy' },
       codex: { folder: join(home, 'codex'), command: 'my-codex', chatgptUsageFile: undefined },
@@ -66,7 +66,7 @@ export async function startViewerIn(t, home, parts) {
     restartEnv: [],
     computer: idleComputer,
     openInEditor: undefined,
-    vscode: undefined,
+    vscodeCli: undefined,
     csharpServer: undefined,
     power: undefined,
     browse: [],

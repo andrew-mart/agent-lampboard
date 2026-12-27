@@ -12,15 +12,15 @@ import { vscodeBasePath, vscodeFolderOf } from '../vscode.js';
 /**
  * @typedef {object} VsCodeDeps
  * @property {{ vscode: import('../vscode.js').VsCode | undefined }} computer Without a VS Code the viewer runs none.
- * @property {(request: import('../http.js').IncomingMessage) => boolean} isFromPage It tells whether a page of the viewer's
- *   own sent a request. VS Code would read and write any file for another one.
+ * @property {(request: import('../http.js').IncomingMessage) => boolean} isFromViewer It turns away what a page of another site
+ *   sent, for which VS Code would read and write any file. What is sent by no browser passes, for that names no page.
  */
 
 /**
  * @param {VsCodeDeps} deps
  * @returns {import('../http.js').Addresses}
  */
-export function vscodeAddresses({ computer: { vscode }, isFromPage }) {
+export function vscodeAddresses({ computer: { vscode }, isFromViewer }) {
   return {
     get: { '/api/vscode/open': openInBrowser },
     any: { [vscodeBasePath]: passOn, [`${vscodeBasePath}/*`]: passOn },
@@ -48,7 +48,7 @@ export function vscodeAddresses({ computer: { vscode }, isFromPage }) {
    */
   async function passOn({ request, response }) {
     if (vscode === undefined) return refuse(response, 404, noVsCode);
-    if (!isFromPage(request)) return refuse(response, 403, 'Forbidden: VS Code is reached from the viewer only');
+    if (!isFromViewer(request)) return refuse(response, 403, 'Forbidden: VS Code is reached from the viewer only');
     const target = await vscode.target();
     if (target === undefined) return refuse(response, 503, 'VS Code did not start');
     // whoever asked may have left while VS Code started, which takes seconds

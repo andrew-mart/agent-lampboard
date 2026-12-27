@@ -105,10 +105,10 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
 
   /** @param {ToldOfSession} told — { text, images?, uploads?, throughFile?, now?, phrase?, id? } */
   async function takePrompt({ session, body, response }) {
-    const told = fieldsOf(body);
-    const attached = parseImages(told.images);
+    const fields = fieldsOf(body);
+    const attached = parseImages(fields.images);
     if (!attached.ok) return refuse(response, 400, attached.error);
-    const uploaded = parseUploadNames(told.uploads);
+    const uploaded = parseUploadNames(fields.uploads);
     if (!uploaded.ok) return sendJson(response, { ok: false, error: 'bad-uploads', message: uploaded.error }, 400);
     if (uploaded.names.length + attached.images.length > maxUploads) {
       return sendJson(response, { ok: false, error: 'bad-uploads', message: `Attach at most ${maxUploads} images at a time.` }, 400);
@@ -117,15 +117,15 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
     if (!found.ok) return sendJson(response, { ok: false, error: 'missing-uploads', missing: found.missing }, 409);
     const send = () =>
       sendPrompt(session, {
-        typed: text(told.text) ?? '',
+        typed: text(fields.text) ?? '',
         images: attached.images,
         uploaded: found.paths,
-        isThroughFile: told.throughFile === true,
-        isNow: told.now === true,
-        isPhrase: told.phrase !== false,
+        isThroughFile: fields.throughFile === true,
+        isNow: fields.now === true,
+        isPhrase: fields.phrase !== false,
       });
     // one sent again under the id it went by — its reply lost while the page was out of reach — is typed once
-    const id = text(told.id);
+    const id = text(fields.id);
     return sendJson(response, id === undefined ? await send() : await sentPrompts.once(session, id, send));
   }
 
@@ -196,11 +196,11 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
    * @param {ToldOfSession} told — { prompt: the message's uuid, action }
    */
   async function rewind({ session, body, response }) {
-    const told = fieldsOf(body);
-    const action = rewindActions.find((known) => known === told.action);
-    if (action === undefined || typeof told.prompt !== 'string') return refuse(response, 400, 'Bad rewind request');
+    const fields = fieldsOf(body);
+    const action = rewindActions.find((known) => known === fields.action);
+    if (action === undefined || typeof fields.prompt !== 'string') return refuse(response, 400, 'Bad rewind request');
     // the message is looked up before the terminal is rewound: a prompt sent meanwhile comes after the rewind
-    const target = rewindTarget(await conversationOf(session), told.prompt);
+    const target = rewindTarget(await conversationOf(session), fields.prompt);
     // A message sent while Claude was working joined that turn: the menu does not list it.
     if (target === undefined) return sendJson(response, { ok: false, error: 'not-listed' }, 404);
     const { stepsUp, prompt, sentAt } = target;
@@ -216,11 +216,11 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
    *   terminal shows the same
    */
   async function answer({ session, body, response }) {
-    const told = fieldsOf(body);
-    const steps = parseSteps(told.steps);
-    if (steps === undefined || typeof told.shown !== 'string') return refuse(response, 400, 'Bad answer');
+    const { steps: asked, shown } = fieldsOf(body);
+    const steps = parseSteps(asked);
+    if (steps === undefined || typeof shown !== 'string') return refuse(response, 400, 'Bad answer');
     // the answer to /rewind, typed in the page's box, puts a message back: the page gets it whole, from the transcript
-    const outcome = await composer.answer(session, steps, told.shown, async () => menuMessages(await conversationOf(session)));
+    const outcome = await composer.answer(session, steps, shown, async () => menuMessages(await conversationOf(session)));
     if (!outcome.ok) return sendJson(response, outcome);
     if (outcome.rewind !== undefined) await transcripts.of(session).noteRewind(outcome.rewind);
     return sendJson(response, { ok: true, prompt: outcome.prompt });
@@ -234,8 +234,8 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
    *   for it: its answer is read, and nothing is asked anew
    */
   async function askAside({ session, body, response }) {
-    const { question: told, resume } = fieldsOf(body);
-    const question = text(told) ?? '';
+    const { question: asked, resume } = fieldsOf(body);
+    const question = text(asked) ?? '';
     response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     const keepAlive = setInterval(() => response.write(' '), keepAliveMs);
     try {

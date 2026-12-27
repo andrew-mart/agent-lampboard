@@ -161,9 +161,9 @@ export async function feedAddresses({ transcripts, sessions, agents, herdrView, 
 
   /** A feed asked for over a page's stream: its events come marked with the page's name for it. @param {Told} told */
   function watch({ body, response }) {
-    const told = feedToWatch(body);
-    if (told === undefined) return refuse(response, 400, 'Bad feed');
-    const { page, feed, asked } = told;
+    const watched = feedToWatch(body);
+    if (watched === undefined) return refuse(response, 400, 'Bad feed');
+    const { page, feed, asked } = watched;
     const following = pages.watch(page, feed);
     if (following === undefined) return sendJson(response, { ok: false, error: 'no-stream' }, 404);
     streamTranscript({ ...feedOf(asked), send: following.send, signal: following.signal })

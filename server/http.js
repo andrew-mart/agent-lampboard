@@ -14,7 +14,8 @@ import { isRecord } from '../public/model/narrow.js';
 /**
  * What a group of addresses answers, each by its address; one that ends in a star is asked with anything after it.
  * @typedef {object} Addresses
- * @property {Answers<Asked>} [get]
+ * @property {Answers<Asked>} [get] A page of any site may have these carried out, and only cannot read the answer: so none of
+ *   them changes anything.
  * @property {Answers<Told>} [post] JSON, from a page of the viewer's own.
  * @property {Answers<Asked>} [bytes] Bytes as they are, from a page of the viewer's own as well.
  * @property {{ get?: Answers<Asked & OfSession>, post?: Answers<Told & OfSession> }} [ofSession] The same about a session:
@@ -60,7 +61,7 @@ export function refuseStranger({ request, response }) {
 }
 
 /**
- * A connection that was to go on as a socket refused.
+ * Refuses a request to go on as a WebSocket.
  * @param {import('node:stream').Duplex} socket
  * @param {'403 Forbidden' | '404 Not Found'} status
  */
