@@ -210,7 +210,7 @@ function createPromptBox(session, page) {
   });
   const setAside = () => {
     if (isWrittenElsewhere()) return catchUp();
-    if (draw === undefined || !whatCan(held).setAside) return;
+    if (!whatCan(held).setAside) return;
     later.add({ id: newId(), text: held.text.trim(), at: new Date().toISOString() });
     set({ text: '' });
   };

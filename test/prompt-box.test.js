@@ -684,6 +684,23 @@ test('What waits stays so while the viewer, herdr or the agent is away, its sess
   assert.ok(!page.viewer.waiting().includes('GET /api/live'), 'a terminal that nothing waits for is not looked at');
 });
 
+// a phone loses the requests under way as its browser is put away: such a one neither ends nor fails
+test('A look at the terminal that nothing comes of is given up, and what waits goes by the next one', async (t) => {
+  const page = openPage(t);
+  await page.open(outOfReach);
+  await page.write('Run the tests');
+  page.box.poke();
+  await settled();
+  const lost = page.viewer.next('GET /api/live');
+
+  await page.passes(10_000);
+  await page.passes(15_000);
+  await page.viewer.next('GET /api/live').answer(idle);
+
+  assert.ok(lost);
+  assert.deepEqual(page.told(), ['POST /api/send']);
+});
+
 test('What waits goes though its terminal is to be looked at more often than the viewer answers', async (t) => {
   const page = openPage(t);
   await page.open(outOfReach);
@@ -939,6 +956,17 @@ test('A picture is taken out of the box again, some of it uploaded meanwhile or 
   assert.deepEqual([back, names()], [['Look at these', ['one.png', undefined]], [undefined]]);
 });
 
+test('A picture alone that is refused is in the box again, though nothing was ever written there', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  await page.box.attach([picture('shot.png')]);
+  await page.send();
+
+  await (await uploaded(page)).answer(refused);
+
+  assert.deepEqual([page.shown().images.length, page.shown().waiting, page.shown().notice?.text], [1, [], 'The session is no longer running. The images stay in the box.']);
+});
+
 test('A prompt with a picture that is refused comes back before what was attached and typed since', async (t) => {
   const page = openPage(t);
   await page.open();
@@ -1047,7 +1075,7 @@ test('A prompt that came cut short comes back whole once each time, sent the sam
   await page.open(cut);
   // told until the viewer knows that it was taken: the box says so each time
   await page.isLookedAt(cut);
-  const once = [page.shown().text, page.told()];
+  const once = [page.shown().text, page.told(), page.viewer.next('POST /api/cut-taken').body];
   await page.send();
   await page.viewer.next('POST /api/send').answer(taken);
   await page.viewer.next('GET /api/live').answer(idle);
@@ -1055,8 +1083,9 @@ test('A prompt that came cut short comes back whole once each time, sent the sam
 
   await page.isLookedAt(cut);
 
-  assert.deepEqual([once, sent], [['Check the totals', ['POST /api/cut-taken', 'POST /api/cut-taken']], '']);
+  assert.deepEqual([once, sent], [['Check the totals', ['POST /api/cut-taken', 'POST /api/cut-taken'], { session: page.session }], '']);
   assert.deepEqual([page.shown().text, page.shown().wasCut], ['Check the totals', true]);
+  assert.equal(page.shown().notice?.text, 'Claude Code got the message without 6 characters after “Check”. The whole message is back in the box.');
 });
 
 test('A prompt that came cut short is not put back again because the viewer was out of reach before it heard so', async (t) => {
@@ -1185,6 +1214,18 @@ test('A prompt set aside that the viewer refuses is back in the box once, though
   assert.deepEqual([page.shown().text, page.draft()], ['Then commit', 'Then commit']);
 });
 
+test('A prompt set aside that the viewer refuses comes back before what another tab has written in the box since', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  page.box.type('Then commit');
+  page.box.setAside();
+  openPage(t, { after: page }).box.type('Half a thought');
+
+  await page.viewer.next('POST /api/later').answer({ ok: false, error: 'Too long' }, 413);
+
+  assert.deepEqual([page.shown().text, page.draft()], Array(2).fill('Then commit\n\nHalf a thought'));
+});
+
 test('Of two prompts set aside the browser keeps the one that was not answered for, for the next page to tell of it', async (t) => {
   const page = openPage(t);
   await page.open();
@@ -1230,6 +1271,17 @@ test('A side question refused is back in the box when that is empty; beside word
   assert.deepEqual([again.body.question, asked], [question, ['Then commit', { question, answer: undefined }]]);
   assert.deepEqual(answeredThen, ['Then commit', { question, answer: 'A real one.' }]);
   assert.deepEqual(besidePicture, ['', { question, answer: undefined, refused: why }]);
+});
+
+test('A side question refused stays over the box once another tab has written in it, too', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  await page.write('/btw Which clock?');
+  openPage(t, { after: page }).box.type('Half a thought');
+
+  await page.viewer.next('POST /api/btw').answer({ ok: false, error: 'box-not-empty' });
+
+  assert.deepEqual([page.shown().text, page.draft(), page.shown().sideQuestion?.question], ['Half a thought', 'Half a thought', 'Which clock?']);
 });
 
 test('A refused side question is not asked again while a prompt is on its way: the terminal takes one thing at a time', async (t) => {
@@ -1461,12 +1513,12 @@ test('A prompt refused after another tab wrote in the box stands beside those wo
 
 test('A prompt refused stands beside what another tab wrote in the box since, told of that or not, and before what was typed there since in this one', async (t) => {
   const seen = [];
-  for (const how of /** @type {const} */ (['not told', 'told', 'typed on'])) {
+  for (const how of /** @type {const} */ (['nothing written', 'not told', 'told', 'typed on'])) {
     const page = openPage(t);
     await page.open();
     await page.write('Run the tests');
     const other = openPage(t, { after: page });
-    other.box.type('Half a thought');
+    if (how !== 'nothing written') other.box.type('Half a thought');
     if (how !== 'not told') window.dispatchEvent(new window.StorageEvent('storage', { key: `viewer.draft.${page.session}` }));
     if (how === 'typed on') page.box.type('Half a thought more');
 
@@ -1477,6 +1529,7 @@ test('A prompt refused stands beside what another tab wrote in the box since, to
   }
 
   assert.deepEqual(seen, [
+    ['Run the tests', [], 'error'],
     ['', ['Run the tests'], undefined],
     ['Half a thought', ['Run the tests'], undefined],
     ['Run the tests\n\nHalf a thought more', [], 'error'],
