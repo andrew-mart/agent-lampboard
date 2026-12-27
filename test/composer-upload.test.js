@@ -16,7 +16,8 @@ Object.assign(globalThis, {
   requestAnimationFrame: (/** @type {FrameRequestCallback} */ cb) => setTimeout(cb, 0),
   createImageBitmap: async () => ({ width: 800, height: 600, close() {} }),
 });
-const { createComposer, sendUploadChunk } = await import('../public/view/composer-view.js');
+const { createComposer } = await import('../public/view/composer-view.js');
+const { sendUploadChunk } = await import('../public/view/upload-chunk.js');
 const { createAsideStore } = await import('../public/view/aside-store.js');
 const { createAttachmentStore } = await import('../public/view/attachment-store.js');
 const { uploadImages } = await import('../public/model/image-upload.js');

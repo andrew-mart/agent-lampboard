@@ -3,17 +3,12 @@
 // one pressed shown larger over the whole page, as a picture in the feed is (picture.js).
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { readPicture } from './read-picture.js';
 
 /**
  * An image waiting in the box to be uploaded and sent.
  * @typedef {{ readonly mediaType: string, readonly blob: Blob, uploaded: string | undefined, partial: import('../model/image-upload.js').PartialUpload | undefined }} AttachedImage
  */
-
-/** A phone photo is scaled down to this long side: enough for Claude to read it, far lighter to send. */
-const maxSide = 2048;
-/** An image already this small and in a format Claude reads is sent unchanged — a screenshot keeps its sharpness. */
-const keepBytes = 1.5 * 1024 * 1024;
-const keptTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 /**
  * @param {{ kept: { images: readonly AttachedImage[], keep: (images: readonly AttachedImage[]) => void }, onChange: () => void, onError: (message: string) => void, onPrepare?: (state: { done: number, total: number } | undefined) => void }} hooks —
@@ -106,7 +101,7 @@ export function createAttachmentPicker({ kept, onChange, onError, onPrepare }) {
     try {
       for (const file of eligible) {
         if (eligible.length > 1) onPrepare?.({ done, total: eligible.length });
-        const ready = await prepare(file).catch(() => undefined);
+        const ready = await readPicture(file);
         done++;
         if (ready === undefined) onError(`Could not read ${file.name} as an image.`);
         else {
@@ -189,34 +184,4 @@ export function createAttachmentPicker({ kept, onChange, onError, onPrepare }) {
       images = [];
     },
   };
-}
-
-/**
- * A photo from a phone weighs megabytes: it is scaled down and re-encoded as JPEG; a small image in a format Claude
- * reads goes as it is.
- * @param {File} file
- * @returns {Promise<{ mediaType: string, blob: Blob }>}
- */
-async function prepare(file) {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-  if (scale === 1 && file.size <= keepBytes && keptTypes.has(file.type)) {
-    bitmap.close();
-    return { mediaType: file.type, blob: file };
-  }
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const context = canvas.getContext('2d');
-  if (context === null) throw new Error('The browser gave no 2D canvas to scale the image on');
-  // JPEG has no transparency: transparent parts of a PNG become white, not black.
-  context.fillStyle = '#ffffff';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  /** @type {Blob} */
-  const jpeg = await new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob === null ? reject(new Error('The image could not be encoded as JPEG')) : resolve(blob)), 'image/jpeg', 0.85),
-  );
-  return { mediaType: 'image/jpeg', blob: jpeg };
 }
