@@ -55,6 +55,17 @@ test('Over a terminal a file in the side panel has no pin: there is no session t
   assert.deepEqual([beside, await pin()], [1, 0]);
 });
 
+test('A link in a document of the side panel opens there, the document a step back', async (t) => {
+  const files = { '/home/ann/shop/README.md': 'See [the plan](PLAN.md)', '/home/ann/shop/PLAN.md': 'Freeze on Friday.' };
+  const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
+  await page.press("The project's files");
+  await page.press('README.md');
+
+  await page.press('the plan');
+
+  assert.deepEqual([page.texts('.panel-name'), page.texts('.panel-back')], [['PLAN.md'], ['← README.md']]);
+});
+
 test('A link in a markdown file being edited opens by Ctrl+click, the file a step back', async (t) => {
   const files = { '/home/ann/shop/README.md': 'See /home/ann/shop/PLAN.txt', '/home/ann/shop/PLAN.txt': 'Freeze on Friday.' };
   const page = await openPage(t, { sessions: [limits], files }, { at: `#/${limits.id}` });
