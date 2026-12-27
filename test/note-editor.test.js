@@ -11,8 +11,9 @@ const { createNoteEditor } = await import('../public/view/note-editor.js');
 
 /**
  * A note's editor over a box to type in, in place of CodeMirror: what is saved, what it was mounted as, recorded. What is
- * typed is undone and done again as an editor does it, back to the text it was made with, or last given. Let go of, it has
- * no text any more, and tells that the cursor has left it.
+ * typed is undone and done again as an editor does it, back to the text it was made with, or last given. Beside the box
+ * stands a field of its own, as the cell of a table and the code of a block have, gone as the cursor leaves it. Let go of,
+ * the editor has no text any more, and the cursor is said to have left it.
  * @param {string} text
  * @param {{ isSlow: boolean }} [line] - isSlow: an editor is loaded only once the test lets it, by letIn
  */
@@ -27,6 +28,8 @@ function editorOver(text, { isSlow } = { isSlow: false }) {
   const loading = [];
   /** @type {HTMLTextAreaElement | undefined} */
   let box;
+  /** @type {HTMLInputElement | undefined} */
+  let cell;
   /** @type {MountOptions | undefined} */
   let options;
   /** The box's text before each typing, the latest last; and before each undoing. */
@@ -56,9 +59,12 @@ function editorOver(text, { isSlow } = { isSlow: false }) {
       mounted.push(`${given.shown}: ${given.text}`);
       const area = window.document.createElement('textarea');
       area.value = given.text;
-      host.replaceChildren(area);
+      const field = window.document.createElement('input');
+      field.addEventListener('blur', () => field.remove());
+      host.replaceChildren(area, field);
       if (isSlow) await new Promise((come, fail) => void loading.push({ letIn: () => come(undefined), lose: () => fail(new TypeError('Failed to fetch dynamically imported module')) }));
       box = area;
+      cell = field;
       done.length = 0;
       undone.length = 0;
       return {
@@ -69,15 +75,14 @@ function editorOver(text, { isSlow } = { isSlow: false }) {
           undone.length = 0;
         },
         focus: () => area.focus(),
-        hasFocus: () => window.document.activeElement === area,
         undo: () => step(done, undone),
         redo: () => step(undone, done),
         canUndo: () => done.length > 0,
         canRedo: () => undone.length > 0,
         dispose() {
           area.value = '';
+          area.dispatchEvent(new window.FocusEvent('blur'));
           area.remove();
-          given.onBlur();
         },
       };
     },
@@ -102,13 +107,13 @@ function editorOver(text, { isSlow } = { isSlow: false }) {
     loading[nth]?.lose();
     await mounting();
   };
-  const leave = () => {
-    box?.blur();
-    options?.onBlur();
-  };
+  const leave = () => box?.blur();
+  /** The cursor put into the field beside the box, and out of it. */
+  const goIntoCell = () => cell?.focus();
+  const leaveCell = () => cell?.blur();
   const shown = () => box?.value;
   const hasCursor = () => box !== undefined && window.document.activeElement === box;
-  return { editor, saved, writtenOver, mounted, letIn, lose, type, leave, shown, hasCursor };
+  return { editor, saved, writtenOver, mounted, letIn, lose, type, leave, goIntoCell, leaveCell, shown, hasCursor };
 }
 
 /** The editor made: its making's promises settled — setImmediate, not the timers a test may have taken over. */
@@ -265,6 +270,7 @@ test('A note come again while it was typed in is shown as it came once it is lef
   editor.show('# Plan, done');
   const typedIn = shown();
   leave();
+  await mounting();
 
   assert.deepEqual([typedIn, shown(), saved], ['# Plan, rent', '# Plan, done', ['# Plan, rent']]);
 });
@@ -282,6 +288,22 @@ test('A note told again as it was saved can still be undone, and what is undone 
   editor.show('# Plan, done');
 
   assert.deepEqual([undone, shown()], ['# Plan', '# Plan']);
+});
+
+test('A note come again waits as long as the cursor is in any field of the note, and is there once it is out of all of them', async () => {
+  const { editor, saved, type, goIntoCell, leaveCell, shown } = editorOver('# Plan');
+  await mounting();
+  type('# Plan, rent');
+
+  goIntoCell();
+  const goneInto = [...saved];
+  editor.save();
+  editor.show('# Plan, done');
+  const waiting = shown();
+  leaveCell();
+  await mounting();
+
+  assert.deepEqual([goneInto, waiting, shown()], [[], '# Plan, rent', '# Plan, done']);
 });
 
 test('The cursor asked for while the editor is made, or in it as another one is chosen, is in the one that comes', async () => {

@@ -16,7 +16,7 @@ const { mountNoteEditor } = await import('../public/view/note-editor-cm.js');
 async function noteIn(text, { shown } = { shown: 'source' }) {
   const host = window.document.createElement('div');
   window.document.body.replaceChildren(host);
-  const editor = await mountNoteEditor(host, { text, shown, placeholder: 'Write here', onChange: () => undefined, onBlur: () => undefined, onOpen: () => undefined });
+  const editor = await mountNoteEditor(host, { text, shown, placeholder: 'Write here', onChange: () => undefined, onOpen: () => undefined });
   const view = EditorView.findFromDOM(host);
   if (view === null) throw new Error('no editor in its host');
   /** @param {string} words */

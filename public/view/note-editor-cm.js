@@ -76,7 +76,7 @@ function codeLanguage(info) {
  * @param {MountOptions} options
  * @returns {Promise<MountedEditor>}
  */
-export async function mountNoteEditor(host, { text, shown, placeholder, onChange, onBlur, onOpen }) {
+export async function mountNoteEditor(host, { text, shown, placeholder, onChange, onOpen }) {
   const extensions = [
     markdown({ base: markdownLanguage, codeLanguages: codeLanguage }),
     history(),
@@ -88,7 +88,6 @@ export async function mountNoteEditor(host, { text, shown, placeholder, onChange
     ...(shown === 'preview' ? [livePreview] : []),
     EditorView.updateListener.of((update) => {
       if (update.docChanged) onChange();
-      if (update.focusChanged && !update.view.hasFocus) onBlur();
     }),
     // a link Ctrl+clicked opens what it names; a plain click puts the cursor in it, to edit it
     EditorView.domEventHandlers({
@@ -115,7 +114,6 @@ export async function mountNoteEditor(host, { text, shown, placeholder, onChange
       given = { text: next, doc: view.state.doc };
     },
     focus: () => view.focus(),
-    hasFocus: () => view.hasFocus,
     undo: () => void undo(view),
     redo: () => void redo(view),
     canUndo: () => undoDepth(view.state) > 0,

@@ -36,7 +36,7 @@ async function fileIn(host) {
           text = '# Plan\n';
           options.onChange();
         };
-        return { text: () => text, replace: (next) => void (text = next), focus: () => undefined, hasFocus: () => false, undo, redo: () => undefined, canUndo: () => true, canRedo: () => false, dispose: () => void told.push('disposed') };
+        return { text: () => text, replace: (next) => void (text = next), focus: () => undefined, undo, redo: () => undefined, canUndo: () => true, canRedo: () => false, dispose: () => void told.push('disposed') };
       },
     },
   );
