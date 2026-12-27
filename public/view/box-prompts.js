@@ -111,6 +111,7 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     stands({ id: prompt.id, text: prompt.text, images, upload: undefined }, { text: '', images: [], notice: undefined });
     if (images.length > 0) await putImagesUp(prompt, images);
     await flush();
+    if (held().sending?.id === prompt.id) staysBehind(prompt.id);
     void look();
   };
 
@@ -146,21 +147,18 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
 
   // ---------- The line told to the viewer
 
-  let isTelling = false;
-  /** Those of the line whose turn it is go, one after another, until one waits on. */
-  const flush = async () => {
-    if (isTelling) return;
-    isTelling = true;
-    try {
-      let next = line.next();
-      while (next !== undefined && (await goes(next))) next = line.next();
-    } finally {
-      isTelling = false;
-    }
-    const { sending } = held();
-    const inField = sending && line.find(sending.id);
-    // its turn has not come, or the one before it did not go
-    if (inField !== undefined && inField.picturesToCome !== true) waits(inField.refused ?? waitsForOthers);
+  /** The telling under way. @type {Promise<void> | undefined} */
+  let telling;
+  /** Those of the line whose turn it is go, one after another, until one waits on. @returns {Promise<void>} — done once one does */
+  const flush = () => {
+    telling ??= tellLine().finally(() => {
+      telling = undefined;
+    });
+    return telling;
+  };
+  const tellLine = async () => {
+    let next = line.next();
+    while (next !== undefined && (await goes(next))) next = line.next();
   };
 
   /** @param {Waiting} prompt @returns {Promise<boolean>} — whether the next one may go */
@@ -217,6 +215,14 @@ export function createBoxPrompts(session, { held, set, say, look, draftWritten, 
     stands(undefined);
     signal('arrow');
     say(why, 'busy');
+  };
+  /** The line was told as far as it goes for now, and the one in the field was not. @param {string} id */
+  const staysBehind = (id) => {
+    const inLine = line.find(id);
+    // another tab told of it, or took it back, while this page was at one before it
+    if (inLine === undefined) return goesElsewhere([]);
+    // its turn has not come, or the one before it did not go
+    waits(inLine.refused ?? waitsForOthers);
   };
   /** The one in the field is with another tab. @param {readonly AttachedImage[]} left — those of its pictures that did not go along */
   const goesElsewhere = (left) => {

@@ -849,6 +849,36 @@ test('A prompt whose pictures go up waits for the reader once they are, if the o
   assert.deepEqual(page.shown().waiting.map(({ text, uploads, refused: why }) => [text, uploads, why]), [['Look at this', ['shot.png'], 'The prompt before it did not go.']]);
 });
 
+test('A prompt behind the one that this page tells of does not stand in the field once another tab has told of it, or taken it back', async (t) => {
+  const seen = [];
+  for (const how of /** @type {const} */ (['told', 'taken back'])) {
+    const page = openPage(t);
+    await page.open(outOfReach);
+    await page.write('Run the tests');
+    await page.isLookedAt(idle);
+    const slow = page.viewer.next('POST /api/send');
+    await page.box.attach([picture('shot.png')]);
+    await page.write('Look at this');
+    await page.viewer.next('POST /api/upload').answer({ ok: true, name: 'shot.png' });
+    const other = openPage(t, { after: page });
+    other.show();
+    await isSeen(other, how === 'told' ? idle : outOfReach);
+    if (how === 'told') for (let times = 0; times < 2; times += 1) await other.viewer.next('POST /api/send').answer(taken);
+    else other.box.takeWaiting(other.shown().waiting[1]?.id ?? '');
+
+    await slow.answer(taken);
+    await settled();
+
+    const { sending, sign, text, images, notice } = page.shown();
+    seen.push([other.inFeed, other.shown().text, sending?.text, sign, text, images, notice?.text]);
+    page.leave();
+    other.leave();
+  }
+
+  const isElsewhere = [undefined, 'arrow', '', [], 'Another tab has the prompt now: it is in the box there, waits here, or was sent from there.'];
+  assert.deepEqual(seen, [[['Run the tests', 'Look at this'], '', ...isElsewhere], [[], 'Look at this', ...isElsewhere]]);
+});
+
 test('A prompt sent past the queue of the agent goes so however long its pictures went up, and stays in the field whatever becomes of one that waits', async (t) => {
   const page = openPage(t);
   await page.open(outOfReach);
