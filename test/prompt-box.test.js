@@ -14,18 +14,24 @@ async function uploaded({ viewer }) {
   return viewer.next('POST /api/send');
 }
 
+/** Every look at the terminal under way finds it so. @param {Page} page @param {unknown} live */
+async function isSeen({ viewer }, live) {
+  while (viewer.waiting().includes('GET /api/live')) await viewer.next('GET /api/live').answer(live);
+  await settled();
+}
+
 /**
  * The request that carries a prompt with a picture breaks off, and the viewer is out of reach for longer than it is looked for.
  * @param {Page} page
  * @param {ReturnType<Page['viewer']['next']>} request
  */
-async function isCutOff({ viewer, passes, isLookedAt }, request) {
+async function isCutOff(page, request) {
   await request.fail();
   for (let looks = 0; looks < 4; looks += 1) {
-    while (viewer.waiting().includes('GET /api/live')) await viewer.next('GET /api/live').answer(outOfReach);
-    await passes(3000);
+    await isSeen(page, outOfReach);
+    await page.passes(3000);
   }
-  await isLookedAt(idle);
+  await page.isLookedAt(idle);
 }
 
 eachInItsOwnBrowser();
@@ -217,15 +223,10 @@ test('A prompt sent while another is on its way goes after it, and waits for the
     const first = page.viewer.next('POST /api/send');
 
     await page.write('Then commit');
-    /** All the looks at the terminal under way. */
-    const isLookedAt = async () => {
-      while (page.viewer.waiting().includes('GET /api/live')) await page.viewer.next('GET /api/live').answer(idle);
-      await settled();
-    };
-    await isLookedAt();
+    await isSeen(page, idle);
     const meanwhile = [page.told(), page.shown().text];
     await first.answer(answer);
-    await isLookedAt();
+    await isSeen(page, idle);
     seen.push([meanwhile, page.told(), page.shown().text, page.shown().waiting.map(({ text, refused: why }) => [text, why])]);
     page.leave();
   }
@@ -235,6 +236,50 @@ test('A prompt sent while another is on its way goes after it, and waits for the
     [meanwhile, ['POST /api/send'], '', [['Then commit', undefined]]],
     [meanwhile, [], 'Run the tests', [['Then commit', 'The prompt before it did not go.']]],
   ]);
+});
+
+test('What was sent behind a prompt is held back each time that one does not go, pictures alone too, but not for the queue of the agent', async (t) => {
+  const page = openPage(t);
+  await page.open(busy);
+  /** What is on its way now is answered so, a prompt sent behind it: which of them wait then, and why. @param {string} words @param {unknown} answer */
+  const behind = async (words, answer) => {
+    const request = page.viewer.next('POST /api/send');
+    await page.write(words);
+    await request.answer(answer);
+    await isSeen(page, busy);
+    return page.shown().waiting.map(({ text, refused: why }) => [text, why]);
+  };
+  const heldBack = 'The prompt before it did not go.';
+
+  await page.write('Run the tests');
+  const taking = await behind('Then commit', taken);
+  await page.viewer.next('POST /api/send').answer(taken);
+  page.box.sendQueue();
+  await settled();
+  const queueRefused = await behind('And push', refused);
+  await page.viewer.next('POST /api/send').answer(taken);
+  await page.box.attach([picture('shot.png')]);
+  await page.send();
+  await page.viewer.next('POST /api/upload').answer({ ok: true, name: 'shot.png' });
+  const pictureRefused = await behind('Look at it', refused);
+
+  assert.deepEqual([taking, queueRefused, pictureRefused], [[['Then commit', undefined]], [['And push', undefined]], [['Look at it', heldBack]]]);
+});
+
+test('Words that are to go another way than the line has them go stay in the box while a prompt is on its way', async (t) => {
+  const page = openPage(t);
+  await page.open(busy);
+  await page.write('Run the tests');
+  page.viewer.next('POST /api/send');
+
+  const left = [];
+  for (const { words, ...how } of [{ words: 'Then commit', now: true }, { words: 'Then commit', throughFile: true }, { words: '/btw Which clock?' }]) {
+    page.box.type(words);
+    await page.send(how);
+    left.push([page.shown().text, page.shown().waiting, page.told()]);
+  }
+
+  assert.deepEqual(left, [['Then commit', [], []], ['Then commit', [], []], ['/btw Which clock?', [], []]]);
 });
 
 test('A prompt sent behind others that wait has them go at once', async (t) => {
@@ -358,9 +403,12 @@ test('What waits stays so while the viewer, herdr or the agent is away, its sess
   await triesAgain(idle);
   await page.viewer.next('POST /api/send').answer(taken);
   await page.viewer.next('POST /api/send').answer(taken);
+  page.boxes.sendWaiting();
+  await settled();
 
   assert.deepEqual([inTheBox, meanwhile], [[undefined, undefined], []]);
   assert.deepEqual(page.inFeed, ['Run the tests', 'Then commit']);
+  assert.ok(!page.viewer.waiting().includes('GET /api/live'), 'a terminal that nothing waits for is not looked at');
 });
 
 // ---------- Pictures
@@ -727,13 +775,35 @@ test('A side question refused is back in the box when that is empty; beside word
   const again = page.viewer.next('POST /api/btw');
   const asked = seen();
   await again.answer({ ok: true, answer: 'A real one.' });
+  const answeredThen = seen();
+  page.box.type('');
+  await page.write('/btw Which clock?');
+  await page.box.attach([picture('shot.png')]);
+  await refuse();
+  const besidePicture = seen();
 
   const question = 'Which clock?';
   const why = 'The terminal’s input box holds text — send or clear it there first.';
   assert.deepEqual(inEmpty, ['/btw Which clock?', undefined, `${why} The question is back in the box.`]);
   assert.deepEqual(beside, ['Then commit', { question, answer: undefined, refused: why }, true]);
   assert.deepEqual([again.body.question, asked], [question, ['Then commit', { question, answer: undefined }]]);
-  assert.deepEqual(seen(), ['Then commit', { question, answer: 'A real one.' }]);
+  assert.deepEqual(answeredThen, ['Then commit', { question, answer: 'A real one.' }]);
+  assert.deepEqual(besidePicture, ['', { question, answer: undefined, refused: why }]);
+});
+
+test('A refused side question is not asked again while a prompt is on its way: the terminal takes one thing at a time', async (t) => {
+  const page = openPage(t);
+  await page.open();
+  await page.write('/btw Which clock?');
+  page.box.type('Run the tests');
+  await page.viewer.next('POST /api/btw').answer({ ok: false, error: 'box-not-empty' });
+  await page.send();
+  page.viewer.next('POST /api/send');
+
+  page.box.askAgain();
+  await settled();
+
+  assert.deepEqual([page.told(), page.shown().sideQuestion?.question], [[], 'Which clock?']);
 });
 
 test('Nothing is set aside from an empty box, and one set aside is not sent over the words in the box', async (t) => {
