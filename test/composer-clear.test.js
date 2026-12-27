@@ -120,7 +120,7 @@ test('Opening Claude models loads the native choices at once without sending or 
   assert.ok(box instanceof window.HTMLTextAreaElement);
   box.value = 'Draft';
   box.dispatchEvent(new window.Event('input', { bubbles: true }));
-  assert.equal(await composer.box.openModels(), true);
+  assert.equal(await composer.box.typeCommand('/model'), true);
   assert.deepEqual(posts, [{ path: '/api/send', session: sessionId, text: '/model', phrase: false }]);
   assert.equal(composer.element.querySelector('.dialog-option-label')?.textContent, 'Opus');
   assert.equal(box.value, 'Draft');

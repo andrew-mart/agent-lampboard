@@ -107,7 +107,8 @@ const buttons = /** @type {const} */ ([
   ['claude', { later: [prompt] }, idle, '.later-send', ['sendLater', prompt]],
   ['claude', { waiting: [{ ...prompt, refused: 'Not now.' }] }, idle, '.composer-waiting-again', ['sendWaitingAgain', 'p1']],
   ['claude', { waiting: [prompt] }, idle, '.composer-waiting-back', ['takeWaiting', 'p1']],
-  ['claude', { aside: { question: 'Which clock?', answer: 'A real one.' } }, idle, '.side-answer-close', ['closeAside']],
+  ['claude', { sideQuestion: { question: 'Which clock?', answer: 'A real one.' } }, idle, '.side-answer-close', ['closeSideQuestion']],
+  ['claude', { sideQuestion: { question: 'Which clock?', answer: undefined, refused: 'Not now.' } }, idle, '.side-answer-again', ['askAgain']],
   ['claude', {}, ended, '.composer-reopen', ['reopen']],
 ]);
 for (const [agent, held, live, selector, asks] of buttons) {
@@ -121,13 +122,18 @@ for (const [agent, held, live, selector, asks] of buttons) {
   });
 }
 
-test('The session is gone back to in the tab it ran in by /resume typed into the conversation that runs there', (t) => {
-  const view = viewOf(t, { placeOf: () => ({ workspace: 'web', tab: 'tests', runningNow: { id: 's2', title: 'Coupons', agent: 'claude' } }) });
+test('The session is gone back to in the tab it ran in by /resume typed into the conversation that runs there now', (t) => {
+  /** @param {string} id */
+  const wentOnWith = (id) => ({ workspace: 'web', tab: 'tests', runningNow: { id, title: 'Coupons', agent: /** @type {const} */ ('claude') } });
+  let place = wentOnWith('s2');
+  const view = viewOf(t, { placeOf: () => place });
+  view.drawnAs({}, ended);
+  place = wentOnWith('s3');
   view.drawnAs({}, ended);
 
   view.press('.composer-resume-here');
 
-  assert.deepEqual(view.asked(), [['resumeIn', 's2']]);
+  assert.deepEqual(view.asked(), [['resumeIn', 's3']]);
 });
 
 test('An upload is given up by its cross; the pictures going stand in the box before those picked since, and none is taken out of it', (t) => {
@@ -295,7 +301,7 @@ test('A picture pasted on a phone does not bring its keyboard up', (t) => {
 
 test('What has not changed is not drawn anew: the button under the finger stays', (t) => {
   const view = viewOf(t);
-  const held = { waiting: [prompt], later: [prompt], aside: { question: 'Which clock?', answer: 'A real one.' }, answered: [] };
+  const held = { waiting: [prompt], later: [prompt], sideQuestion: { question: 'Which clock?', answer: 'A real one.' }, answered: [] };
   view.drawnAs(held);
   const parts = () => ['.composer-waiting-back', '.later-into', '.side-answer-text'].map(view.find);
   const before = parts();
@@ -410,9 +416,9 @@ test('Side answers are leafed through from the latest on, the one being answered
   ];
   const steps = [];
 
-  view.drawnAs({ answered: answered.slice(0, 1), aside: answered[0] });
+  view.drawnAs({ answered: answered.slice(0, 1), sideQuestion: answered[0] });
   steps.push(seen());
-  view.drawnAs({ answered, aside: { question: 'And the tests?', answer: undefined } });
+  view.drawnAs({ answered, sideQuestion: { question: 'And the tests?', answer: undefined } });
   steps.push(seen());
   for (let times = 0; times < 2; times += 1) {
     view.press('.side-answer-earlier');
@@ -427,11 +433,24 @@ test('Side answers are leafed through from the latest on, the one being answered
   ]);
 });
 
+test('A side question that was refused says why in place of an answer, and can be asked again while the terminal can be asked something', (t) => {
+  const view = viewOf(t);
+  const sideQuestion = { question: 'Which clock?', answer: undefined, refused: 'Not now.' };
+  const seen = [];
+
+  for (const held of [{}, { isDriving: true }]) {
+    view.drawnAs({ sideQuestion, ...held });
+    seen.push([view.find('.side-answer-text').textContent, view.find('.side-answer-again').matches(':disabled')]);
+  }
+
+  assert.deepEqual(seen, [['Not now.Ask again', false], ['Not now.Ask again', true]]);
+});
+
 test('A table that the terminal drew of lines in a side answer is a table again', (t) => {
   const view = viewOf(t);
   const answer = 'In config.js:\n\n┌──────┬───────┐\n│ Name │ Value │\n├──────┼───────┤\n│ port │ 8080  │\n└──────┴───────┘';
 
-  view.drawnAs({ aside: { question: 'Which port?', answer } });
+  view.drawnAs({ sideQuestion: { question: 'Which port?', answer } });
 
   const cells = [...window.document.querySelectorAll('.side-answer-table tr')].map((row) => [...row.children].map(({ tagName, textContent }) => `${tagName} ${textContent}`));
   assert.deepEqual(cells, [['TH Name', 'TH Value'], ['TD port', 'TD 8080']]);
@@ -441,7 +460,7 @@ test('What the terminal drew of lines in a side answer that is no table is shown
   const view = viewOf(t);
   const box = '┌──────┬──────┐\n│ a │ b │ c │\n└──────┴──────┘';
 
-  view.drawnAs({ aside: { question: 'Which port?', answer: box } });
+  view.drawnAs({ sideQuestion: { question: 'Which port?', answer: box } });
 
   assert.equal(view.find('pre').textContent, box);
 });
@@ -525,7 +544,7 @@ test('What cannot be done now cannot be pressed', (t) => {
   const held = { text: 'Run the tests', queued: ['Then commit'] };
   const seen = [];
 
-  for (const change of [{}, { wasCut: true, sending: { text: 'Go on', images: [], upload: undefined } }, { aside: { question: 'Which clock?', answer: undefined } }, { isStopping: true }]) {
+  for (const change of [{}, { wasCut: true, sending: { text: 'Go on', images: [], upload: undefined } }, { sideQuestion: { question: 'Which clock?', answer: undefined } }, { isStopping: true }]) {
     view.drawnAs({ ...held, ...change }, busy);
     seen.push(disabled());
   }
@@ -575,4 +594,15 @@ test('A call of Codex can be begun while its session runs, and ends with it, not
 
   assert.deepEqual(seen, [[false, false, []], [true, true, ['s1']]]);
   assert.deepEqual([view.asked(), endedCalls, isLeft], [[['attach', [screen]]], ['s1'], true]);
+});
+
+test('What is said under the box goes from there once there is nothing to say', (t) => {
+  const view = viewOf(t);
+  const said = () => [view.find('.composer-status').textContent, view.find('.composer-status').dataset.tone];
+
+  view.drawnAs({ notice: { text: 'Not stopped', tone: 'error' } });
+  const during = said();
+  view.drawnAs({});
+
+  assert.deepEqual([during, said()], [['Not stopped', 'error'], ['', 'ok']]);
 });

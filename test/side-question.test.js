@@ -85,6 +85,23 @@ test('An answer whose requests failed is asked for by one more, not by one for e
   assert.equal(viewer.next('POST /api/btw').body.resume, true, 'the question is not typed again');
 });
 
+test('An answer whose request is lost without a word is asked for again after a while: the link may be well otherwise', async () => {
+  const viewer = createViewerByHand();
+  const side = sideOf('s1');
+  const reply = side.ask('Which clock?');
+  viewer.next('POST /api/btw');
+
+  for (const ms of [46_000, 3000]) {
+    mock.timers.tick(ms);
+    await new Promise((done) => setImmediate(done));
+  }
+  const again = viewer.next('POST /api/btw');
+  await again.answer({ ok: true, answer: 'A real one.' });
+
+  assert.equal(again.body.resume, true, 'the question is not typed again');
+  assert.deepEqual([await reply, side.now()?.answer], [{ ok: true, answer: 'A real one.' }, 'A real one.']);
+});
+
 test('The first reply to a side question counts: nothing is asked for after it', async () => {
   const viewer = createViewerByHand();
   const side = sideOf('s1');
@@ -137,4 +154,44 @@ test('What becomes of a question closed before it was answered leaves the one as
 
   const asked = { question: 'And the port?', answer: undefined };
   assert.deepEqual(seen, [[asked, 'And the port?', []], [asked, 'And the port?', ['Which clock?']]]);
+});
+
+test('A question refused stays so over a reload, not asked for again, and is kept with its reason among those answered as another takes its place', async () => {
+  const viewer = createViewerByHand();
+  const side = sideOf('s1');
+  const reply = side.ask('Which clock?');
+  await viewer.next('POST /api/btw').answer({ ok: false, error: 'box-not-empty' });
+  await reply;
+  side.leaveRefused('Which clock?', 'Clear the box there first.');
+
+  const reloaded = sideOf('s1');
+  const seen = [reloaded.now(), reloaded.leftAsking(), reloaded.answered()];
+  await answered(reloaded, 'And the port?', '8080.');
+
+  assert.deepEqual(seen, [{ question: 'Which clock?', answer: undefined, refused: 'Clear the box there first.' }, undefined, []]);
+  assert.deepEqual(reloaded.answered(), [{ question: 'Which clock?', answer: 'Clear the box there first.' }, { question: 'And the port?', answer: '8080.' }]);
+});
+
+test('A question refused and asked again is kept once, as it was answered then', async () => {
+  const side = sideOf('s1');
+  side.leaveRefused('Which clock?', 'Clear the box there first.');
+
+  await answered(side, 'Which clock?', 'The one in UTC.');
+
+  assert.deepEqual(side.answered(), [{ question: 'Which clock?', answer: 'The one in UTC.' }]);
+});
+
+test('A question refused after the next one was asked leaves that over the box, and is kept with its reason', () => {
+  createViewerByHand();
+  let changes = 0;
+  const side = createSideQuestion('s1', { onChange: () => void (changes += 1) });
+  void side.ask('Which clock?');
+  side.close();
+  void side.ask('And the port?');
+  const before = changes;
+
+  side.leaveRefused('Which clock?', 'Clear the box there first.');
+
+  assert.deepEqual([side.now(), side.answered()], [{ question: 'And the port?', answer: undefined }, [{ question: 'Which clock?', answer: 'Clear the box there first.' }]]);
+  assert.equal(changes - before, 1, 'it can be leafed back to at once');
 });

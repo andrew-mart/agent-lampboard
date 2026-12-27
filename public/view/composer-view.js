@@ -1,6 +1,7 @@
 // @ts-check
 // The prompt box under the feed: it draws what the box of a session holds (prompt-box.js) and tells it what the reader did.
-// It is made anew each time its session is opened, and holds nothing itself but where the cursor is and what is folded.
+// It is made anew each time its session is opened, and holds nothing itself but where the cursor is, what is folded, and a prompt
+// that stands in the field until the terminal has it (prompt-field.js).
 // "/btw …" asks aside, as in the terminal: the answer shows over the box and never joins the feed. A choice the agent waits
 // for shows over the box too, and is answered from there. A command typed — a slash first — has the session's commands and
 // skills offered over the box (command-menu.js).
@@ -94,7 +95,7 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
   const form = h('form', { className: 'composer-box' }, [commandMenu.element, field.fold, pictures.list, input, bar]);
 
   const dialogCard = createDialogCard({ asker: askerNames[agent], answer: box.answerDialog });
-  const sideAnswer = createSideAnswerCard({ close: box.closeAside });
+  const sideAnswer = createSideAnswerCard({ askAgain: box.askAgain, close: box.closeSideQuestion });
   const queued = offers.queue && createQueuedList(offers.queue, { sendNow: box.sendQueue, takeBack: box.takeBackQueue });
   const later = createLaterList({ intoBox: box.takeLater, send: box.sendLater, remove: box.dropLater });
   const waiting = createWaitingList({ sendAgain: box.sendWaitingAgain, takeBack: box.takeWaiting });
@@ -166,7 +167,7 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
       status.textContent = state.notice?.text ?? '';
       status.dataset.tone = state.notice?.tone ?? 'ok';
     }
-    if (isNew('aside', 'answered')) sideAnswer.show(state.aside, state.answered);
+    if (isNew('sideQuestion', 'answered')) sideAnswer.show(state.sideQuestion, state.answered);
     if (isNew('waiting')) waiting.show(state.waiting);
     if (isNew('later')) later.show(state.later);
     if (isNew('terminal')) showFor(terminal.view);
@@ -176,13 +177,14 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
     if (terminal.view.canReopen) resume.show(placeOf(), { isOpening: state.isReopening });
     queued?.show(state.queued, { canUse: can.drive });
 
-    input.disabled = !can.type;
+    field.allow(can.type);
     clear.disabled = !can.type;
     clear.hidden = input.value === '';
     paste.element.disabled = !can.paste;
     pictures.button.disabled = !can.attach;
     setAside.disabled = !can.setAside;
     later.allowSend(can.sendLater);
+    sideAnswer.allowAgain(can.drive);
     send.element.disabled = !can.send;
     sendNow.disabled = !can.send;
     interrupt.disabled = state.isStopping;

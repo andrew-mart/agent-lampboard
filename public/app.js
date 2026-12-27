@@ -8,7 +8,6 @@ import { parseComputersNow } from './model/computers.js';
 import { openedAt, placeOf, sideLinks } from './model/herdr.js';
 import { whereItRan } from './model/history.js';
 import { parseMachine } from './model/machine.js';
-import { newId } from './model/new-id.js';
 import { agentOf, folderOf, whereItRuns } from './model/opened.js';
 import { projectOfFile } from './model/project.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
@@ -55,7 +54,6 @@ import { createPromptBoxes } from './view/prompt-box.js';
 import { recall, remember } from './view/remembered.js';
 import { revalidatedPoll } from './view/revalidated-polls.js';
 import { createRewindDialog } from './view/rewind-dialog.js';
-import { sendWords } from './view/send-prompt.js';
 import { createDesks } from './view/session-desk.js';
 import { createSessionRelay } from './view/session-relay.js';
 import { mountSession, openSubagentTranscript } from './view/session-view.js';
@@ -238,9 +236,9 @@ const heads = createHeads({
 const outlines = createOutlines({ layout, onJump: drawers.close });
 /** What the prompt boxes of the sessions hold, whichever of them is shown. */
 const boxes = createPromptBoxes({
-  onTaken: (id, text) => {
+  onTaken: (id, text, sentAt) => {
     // it shows in the feed at once, as sent, until the agent writes it down
-    column.feedOf(id)?.view.expectPrompt(text);
+    column.feedOf(id)?.view.expectPrompt(text, sentAt);
     phrases.onSent();
   },
   // /btw in Codex opens a side conversation: the page goes to it
@@ -408,8 +406,7 @@ function openSession(id) {
   followedTo = undefined;
   const head = heads.overSession(id, {
     feed,
-    // by /model Claude Code opens a menu of its own, which the box shows
-    typeCommand: agent === 'claude' ? box.openModels : (command) => typeCommand(id, command),
+    typeCommand: box.typeCommand,
     openers: [composer.clearCli, composer.voiceOptions].filter((button) => button !== undefined),
   });
   const tasks = createTasksView({
@@ -471,12 +468,6 @@ function openSession(id) {
     },
   };
   state.change({ shown: { kind: 'session', id, agent } });
-}
-
-/** A command typed into a session's terminal past its box, no phrase of its user's; whether that took it. @param {string} id @param {string} command */
-async function typeCommand(id, command) {
-  const sent = await sendWords(id, { id: newId(), text: command, phrase: false });
-  return sent.kind === 'taken';
 }
 
 /** The terminal of a herdr pane — a shell, nvim, another agent — in place of a session. @param {string} id */
@@ -574,12 +565,8 @@ state.watch(['layout', 'sessions', 'shown'], (now, before) => {
 function sendWaiting() {
   boxes.sendWaiting();
 }
-// the viewer answers, or answers again
-state.watch(['isInReach'], ({ isInReach }) => {
-  if (isInReach) sendWaiting();
-});
-// an agent that asked something may have been answered
-state.watch(['layout'], sendWaiting);
+// an agent that asked something may have been answered, whether herdr shows anything of it or not
+state.watch(['layout', 'minute'], sendWaiting);
 
 /**
  * The documents of the side panel changed, or it was opened or put away: those put away are in the dock, and how busy the

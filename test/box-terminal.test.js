@@ -12,10 +12,10 @@ eachInItsOwnBrowser();
 /** What is said of each command by what the viewer answers: in which tone, and a word of it. */
 const outcomes = /** @type {const} */ ([
   ['stop', 'POST /api/interrupt', taken, 'ok', /will stop/],
-  ['stop', 'POST /api/interrupt', refused, 'error', /no longer running/],
+  ['stop', 'POST /api/interrupt', refused, 'error', /no longer running\.$/],
   ['stop', 'POST /api/interrupt', outOfReach, 'error', /did not answer/],
   ['clearTerminal', 'POST /api/input/clear', { ok: true, cleared: true }, 'ok', /cleared/],
-  ['clearTerminal', 'POST /api/input/clear', refused, 'error', /no longer running/],
+  ['clearTerminal', 'POST /api/input/clear', refused, 'error', /no longer running\.$/],
   ['clearTerminal', 'POST /api/input/clear', outOfReach, 'error', /not confirm/],
   ['takeBackQueue', 'POST /api/queue/back', { ok: false, error: 'empty' }, 'error', /Nothing waits/],
   ['takeBackQueue', 'POST /api/queue/back', outOfReach, 'error', /did not answer/],
@@ -69,12 +69,12 @@ test('One thing at a time is done in the terminal: none while a prompt goes, or 
     page.box.takeBackQueue();
     page.box.clearTerminal();
     page.box.sendQueue();
-    await page.box.openModels();
+    await page.box.typeCommand('/model');
     return page.told();
   };
   const seen = [];
 
-  page.write('Run the tests');
+  await page.write('Run the tests');
   const prompt = page.viewer.next('POST /api/send');
   seen.push(await all());
   await prompt.answer(taken);
@@ -82,11 +82,12 @@ test('One thing at a time is done in the terminal: none while a prompt goes, or 
   const clearing = page.viewer.next('POST /api/input/clear');
   seen.push(await all());
   await clearing.answer({ ok: true, cleared: true });
-  page.write('/btw Which clock?');
+  await page.write('/btw Which clock?');
   page.viewer.next('POST /api/btw');
   page.box.takeBackQueue();
   page.box.clearTerminal();
-  seen.push([await page.box.openModels(), page.told()]);
+  page.box.sendQueue();
+  seen.push([await page.box.typeCommand('/model'), page.told()]);
 
   assert.deepEqual(seen, [[], [], [false, []]]);
 });
@@ -137,7 +138,7 @@ test('Nothing is taken back from Codex when nothing is queued', async (t) => {
 test('The menu of models is opened by a prompt that is counted for no phrase, the box held till it shows; refused, it is told why', async (t) => {
   const page = openPage(t);
   await page.open({ ...idle, dialog });
-  const opening = page.box.openModels();
+  const opening = page.box.typeCommand('/model');
   const request = page.viewer.next('POST /api/send');
   const held = page.shown().isDriving;
   await request.answer(taken);
@@ -145,7 +146,7 @@ test('The menu of models is opened by a prompt that is counted for no phrase, th
   const isOpen = await opening;
   const freed = page.shown().isDriving;
 
-  const again = page.box.openModels();
+  const again = page.box.typeCommand('/model');
   await page.viewer.next('POST /api/send').answer(refused);
 
   assert.deepEqual([request.body.text, request.body.phrase, held, isOpen, freed], ['/model', false, true, true, false]);
@@ -157,7 +158,7 @@ test('The menu of models is not asked for out of the reach of the viewer', async
   const page = openPage(t);
   await page.open(outOfReach);
 
-  assert.deepEqual([await page.box.openModels(), page.told()], [false, []]);
+  assert.deepEqual([await page.box.typeCommand('/model'), page.told()], [false, []]);
 });
 
 test('An answer to the agent goes with the question it is for, what comes of it is told to who gave it, and the terminal is looked at again', async (t) => {

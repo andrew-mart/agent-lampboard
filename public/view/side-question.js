@@ -16,6 +16,11 @@ import { tellViewer, viewerBackEvent } from './ask-viewer.js';
  */
 const askAgainMs = 3000;
 const failuresAtMost = 40;
+/**
+ * The viewer says every fifteen seconds that the question is being answered (server/api/prompts.js: askAside): a request that
+ * nothing comes of for so long was lost.
+ */
+const lostMs = 45_000;
 /** The questions answered kept for a session: the latest. */
 const answeredKept = 20;
 
@@ -27,6 +32,8 @@ const answeredKept = 20;
  * @property {() => string | undefined} leftAsking — a question that a page before this one left being answered: its request
  *   went with that page, and this one has not asked for the answer yet
  * @property {(question: string) => Promise<BtwReply | undefined>} askForAnswer — of a question asked before
+ * @property {(question: string, why: string) => void} leaveRefused — one that got no answer stays, with the reason, to be asked
+ *   again
  * @property {() => boolean} showLatest — the latest answer shown again; false: there is none
  * @property {() => void} close
  */
@@ -45,6 +52,7 @@ export function createSideQuestion(session, { onChange }) {
     // an answer closed is kept to read again: one a page before this one showed may not be yet
     const answered = next ?? aside;
     if (answered?.answer !== undefined) keepAnswered(session, answered);
+    if (aside?.refused !== undefined && aside.question !== next?.question) keepAnswered(session, asRead(aside.question, aside.refused));
     aside = next;
     isOurs = true;
     keep(session, next);
@@ -66,7 +74,7 @@ export function createSideQuestion(session, { onChange }) {
       const request = async (how) => {
         requests += 1;
         const turn = requests;
-        const reply = parseBtwReply(await tellViewer('/api/btw', { session, question, ...how }));
+        const reply = parseBtwReply(await tellViewer('/api/btw', { session, question, ...how }, { withinMs: lostMs }));
         if (reply === undefined) {
           // one made after it is under way: what becomes of that one counts
           if (turn !== requests) return;
@@ -108,10 +116,16 @@ export function createSideQuestion(session, { onChange }) {
       put({ question, answer: undefined });
       return answeredBy(question, replyTo(question, { isAsked: false }));
     },
-    leftAsking: () => (!isOurs && aside !== undefined && aside.answer === undefined ? aside.question : undefined),
+    leftAsking: () => (!isOurs && aside !== undefined && aside.answer === undefined && aside.refused === undefined ? aside.question : undefined),
     askForAnswer(question) {
       isOurs = true;
       return answeredBy(question, replyTo(question, { isAsked: true }));
+    },
+    leaveRefused(question, why) {
+      if (aside === undefined) return put({ question, answer: undefined, refused: why });
+      // another one was asked since: it has the place
+      keepAnswered(session, asRead(question, why));
+      onChange();
     },
     showLatest() {
       const latest = keptAnswered(session).at(-1);
@@ -121,6 +135,9 @@ export function createSideQuestion(session, { onChange }) {
     close: () => put(undefined),
   };
 }
+
+/** A question without an answer as it is kept among those answered: with the reason. @param {string} question @param {string} why */
+const asRead = (question, why) => ({ question, answer: why });
 
 /** Where the tab keeps a session's side question, and the browser those answered. */
 const storageKey = (/** @type {string} */ session) => `viewer.btw.${session}`;
@@ -134,7 +151,9 @@ function keptAside(session) {
   try {
     const kept = JSON.parse(sessionStorage.getItem(storageKey(session)) ?? 'null');
     if (typeof kept?.question !== 'string') return undefined;
-    return typeof kept.answer === 'string' ? { question: kept.question, answer: kept.answer } : { question: kept.question, answer: undefined };
+    const { question, answer, refused } = kept;
+    if (typeof answer === 'string') return { question, answer };
+    return { question, answer: undefined, ...(typeof refused === 'string' ? { refused } : {}) };
   } catch {
     return undefined; // storage is unavailable or holds something else: nothing kept
   }

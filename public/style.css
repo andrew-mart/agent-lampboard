@@ -5682,7 +5682,8 @@ table.diff tr.gap td {
 }
 
 .composer-waiting-again,
-.composer-waiting-back {
+.composer-waiting-back,
+.side-answer-again {
   flex: none;
   padding: 2px 8px;
   border: 1px solid var(--border);
@@ -5695,7 +5696,8 @@ table.diff tr.gap td {
 }
 
 .composer-waiting-again:hover,
-.composer-waiting-back:hover {
+.composer-waiting-back:hover,
+.side-answer-again:hover {
   border-color: var(--border-strong);
   color: var(--text);
 }
@@ -6111,6 +6113,10 @@ table.diff tr.gap td {
 
 .side-answer.answering .side-answer-text {
   color: var(--text-4);
+}
+
+.side-answer-again {
+  align-self: flex-start;
 }
 
 .composer-box {

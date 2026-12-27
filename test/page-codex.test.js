@@ -145,3 +145,16 @@ for (const [agent, models, command] of catalogs) {
     assert.deepEqual([page.feed(), page.texts('.phrase-chip')], [[command], []]);
   });
 }
+
+test('A model chosen over a session is told to its terminal once more when nothing comes of the request for it', async (t) => {
+  const page = await openPage(t, { sessions: [thread], herdr: { shop: { codex: { session: thread } } } }, { at: `#/${thread.id}` });
+  page.viewer.answers('GET /api/codex/models', { models: [{ slug: 'small', levels: ['low'], defaultLevel: 'low' }] });
+  page.viewer.hold('POST /api/send', { times: 1 });
+  await page.press('Choose model and effort');
+  await page.press('small');
+
+  await page.passes(31_000);
+
+  const ids = page.viewer.asked('POST /api/send').map(({ body }) => body.id);
+  assert.deepEqual([ids.length, new Set(ids).size, typeof ids[0]], [2, 1, 'string']);
+});

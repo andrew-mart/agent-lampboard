@@ -376,6 +376,11 @@ export function createMemoryViewer({ sessions = [], herdr: workspaces, groups = 
         typed.delete(session.id);
         await write(session, prompts.map(prompt));
       },
+      /** The viewer is started again: what it was asked is broken off, what it did under an id it knows still (server/told-once.js). */
+      async restarts() {
+        await line.byTest.leaves();
+        await line.byTest.comesBack();
+      },
       /** A session is deleted from the computer. @param {Session} session */
       async forgets({ id }) {
         listed.delete(id);
