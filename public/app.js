@@ -7,7 +7,6 @@ import { askerNames } from './model/composer.js';
 import { parseComputersNow } from './model/computers.js';
 import { openedAt, placeOf, sideLinks } from './model/herdr.js';
 import { whereItRan } from './model/history.js';
-import { parseMachine } from './model/machine.js';
 import { folderOf, whereItRuns } from './model/opened.js';
 import { projectOfFile } from './model/project.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
@@ -17,7 +16,7 @@ import { createBookmarkStore, moveLocalBookmarksToServer } from './view/bookmark
 import { createChime } from './view/chime.js';
 import { commandOf } from './view/command-mentions.js';
 import { createComposer } from './view/composer-view.js';
-import { createComputer } from './view/computer.js';
+import { askForMachine, createComputer } from './view/computer.js';
 import { createDiagnostics } from './view/diagnostics.js';
 import { createDocDock } from './view/doc-dock.js';
 import { byId, h, isByTouch, isNarrow } from './view/dom.js';
@@ -162,7 +161,7 @@ watchCloseSwipe(window, {
 // ---------- The viewer's computer
 
 /** What the viewer says of itself: whether it has an editor, whether it runs VS Code, how its computer parts a path. */
-const machine = askViewer('/api/machine').then(parseMachine);
+const machine = askForMachine();
 /** That computer: how busy it is, what is opened there, its power. */
 const computer = createComputer(machine);
 /** How busy it is, in the corner of the tabs' row. */
@@ -315,7 +314,7 @@ const tabSwitcher = createTabSwitcher({
 document.body.append(tabSwitcher.element);
 /** A file or folder opened by its path, in the folders the viewer was given for it (--browse). */
 const pathOpener = createPathOpener({
-  folders: machine.then((known) => known?.browse ?? []),
+  folders: machine.then(({ browse }) => browse),
   foldersElsewhere: otherComputers.browse,
   look: browsed,
   openFile: filePanel.open,

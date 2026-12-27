@@ -16,15 +16,15 @@ const keptKey = 'viewer.browserPlace';
  * @typedef {import('../model/machine.js').EditorReach} EditorReach
  * @typedef {{ known: () => Promise<EditorReach>, find: () => Promise<EditorReach> }} PlaceFinder — where the browser is:
  *   known: what is known without asking the user; find: asks the viewer at 127.0.0.1, the browser may ask the user
- *   first; none: the viewer did not say what it is, or a phone's browser
+ *   first; none: a phone's browser
  * @typedef {{ ok: true } | { ok: false, error: string }} EditorReply
  * @typedef {{ reach: () => Promise<EditorReach>, check: () => Promise<EditorReach>, open: (path: string, line: number) => Promise<EditorReply> }} EditorOpener —
  *   reach, check: where the browser is, as the place finder's known and find — none with no editor to open the file in
  */
 
 /**
- * @param {Promise<import('../model/machine.js').Machine | undefined>} own — what the viewer that served the page says of
- *   itself
+ * @param {Promise<import('../model/machine.js').Machine>} own — what the viewer that served the page says of itself, once it
+ *   has: nothing is known, or found, before
  * @returns {PlaceFinder}
  */
 export function createPlaceFinder(own) {
@@ -33,7 +33,6 @@ export function createPlaceFinder(own) {
   let found;
   const find = async () => {
     const machine = await own;
-    if (machine === undefined) return 'none';
     found ??= askLocal(machine.port).then((local) => {
       const place = browserPlace(machine, { hostname: location.hostname, local });
       // a refusal tells nothing of where the browser is: the next press asks again, the page let in by then
@@ -46,7 +45,7 @@ export function createPlaceFinder(own) {
   return {
     async known() {
       const machine = await own;
-      if (machine === undefined || isByTouch()) return 'none';
+      if (isByTouch()) return 'none';
       const known = browserPlace(machine, { hostname: location.hostname, local: 'unasked' });
       if (known !== 'unknown') return known;
       if (found !== undefined) return found;
@@ -60,13 +59,12 @@ export function createPlaceFinder(own) {
 }
 
 /**
- * @param {Promise<import('../model/machine.js').Machine | undefined>} own — what the viewer that served the page says of
- *   itself
+ * @param {Promise<import('../model/machine.js').Machine>} own — as for the place finder
  * @param {PlaceFinder} [places] - where the browser is, found out once for the page
  * @returns {EditorOpener}
  */
 export function createEditorOpener(own, places = createPlaceFinder(own)) {
-  const withEditor = async (/** @type {() => Promise<EditorReach>} */ place) => ((await own)?.editor === true ? place() : 'none');
+  const withEditor = async (/** @type {() => Promise<EditorReach>} */ place) => ((await own).editor ? place() : 'none');
   return {
     reach: () => withEditor(places.known),
     check: () => withEditor(places.find),
