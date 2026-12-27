@@ -16,6 +16,11 @@ import { tellViewer, viewerBackEvent } from './ask-viewer.js';
  */
 const askAgainMs = 3000;
 const failuresAtMost = 40;
+/**
+ * The viewer says every fifteen seconds that the question is being answered (server/api/prompts.js: askAside): a request that
+ * nothing comes of for so long was lost.
+ */
+const lostMs = 45_000;
 /** The questions answered kept for a session: the latest. */
 const answeredKept = 20;
 
@@ -69,7 +74,7 @@ export function createSideQuestion(session, { onChange }) {
       const request = async (how) => {
         requests += 1;
         const turn = requests;
-        const reply = parseBtwReply(await tellViewer('/api/btw', { session, question, ...how }));
+        const reply = parseBtwReply(await tellViewer('/api/btw', { session, question, ...how }, { withinMs: lostMs }));
         if (reply === undefined) {
           // one made after it is under way: what becomes of that one counts
           if (turn !== requests) return;

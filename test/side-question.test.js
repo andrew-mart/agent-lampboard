@@ -85,6 +85,23 @@ test('An answer whose requests failed is asked for by one more, not by one for e
   assert.equal(viewer.next('POST /api/btw').body.resume, true, 'the question is not typed again');
 });
 
+test('An answer whose request is lost without a word is asked for again after a while: the link may be well otherwise', async () => {
+  const viewer = createViewerByHand();
+  const side = sideOf('s1');
+  const reply = side.ask('Which clock?');
+  viewer.next('POST /api/btw');
+
+  for (const ms of [46_000, 3000]) {
+    mock.timers.tick(ms);
+    await new Promise((done) => setImmediate(done));
+  }
+  const again = viewer.next('POST /api/btw');
+  await again.answer({ ok: true, answer: 'A real one.' });
+
+  assert.equal(again.body.resume, true, 'the question is not typed again');
+  assert.deepEqual([await reply, side.now()?.answer], [{ ok: true, answer: 'A real one.' }, 'A real one.']);
+});
+
 test('The first reply to a side question counts: nothing is asked for after it', async () => {
   const viewer = createViewerByHand();
   const side = sideOf('s1');
