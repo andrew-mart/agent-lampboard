@@ -40,6 +40,8 @@ export function createPromptField({ placeholder, isTouch, onType }) {
   /** The words as the box holds them; none before it was shown. @type {string | undefined} */
   let known;
   let wasSending = false;
+  /** Whether the cursor was in the field as it was shut. */
+  let isCursorDue = false;
   /** The prompt sent from here that stands here still. @type {Standing | undefined} */
   let standing;
   /** The words of the reader in the field: all but that prompt. */
@@ -94,6 +96,17 @@ export function createPromptField({ placeholder, isTouch, onType }) {
       write(text, before);
       // the reader goes on with words that came — unless they are writing somewhere else
       if (text !== '' && !isTouch && !isOtherField(document.activeElement, input)) input.focus();
+    },
+    /**
+     * Whether it can be written in. Shut under the reader's hands — the agent asks something — it has the cursor again once it
+     * opens, unless they are writing somewhere else by then.
+     * @param {boolean} isAllowed
+     */
+    allow(isAllowed) {
+      if (input.disabled === !isAllowed) return;
+      if (!isAllowed) isCursorDue = !isTouch && document.activeElement === input;
+      input.disabled = !isAllowed;
+      if (isAllowed && isCursorDue && !isOtherField(document.activeElement, input)) input.focus({ preventScroll: true });
     },
     /**
      * The words changed by a button the reader pressed, the cursor put in them.

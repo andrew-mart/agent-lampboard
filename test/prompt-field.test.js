@@ -28,6 +28,7 @@ function fieldOver({ text = '', sending, isTouch = false } = {}) {
     input: field.input,
     fold: field.fold,
     put: field.put,
+    allow: field.allow,
     /** The box holds something else now. */
     holds,
     /** Words typed where the cursor is. @param {string} words */
@@ -194,6 +195,27 @@ test('Words that come take the cursor from a button, not from a field the reader
   }
 
   assert.deepEqual(seen, ['textarea', 'search', 'edit']);
+});
+
+test('The cursor of a reader whose field was shut under their hands is where it was once it opens, unless they went elsewhere', () => {
+  const seen = [];
+  for (const [from, to, isTouch] of /** @type {const} */ ([['field', undefined, false], ['field', 'edit', false], ['field', 'search', false], ['edit', undefined, false], ['field', undefined, true]])) {
+    const { input, type, allow } = fieldOver({ isTouch });
+    type('Run the tests');
+    input.setSelectionRange(4, 4);
+    if (from !== 'field') focus(from);
+
+    allow(false);
+    allow(false);
+    // a browser takes the cursor out of a field that is shut
+    focus('edit');
+    if (to === undefined) window.document.getElementById('edit')?.blur();
+    else focus(to);
+    allow(true);
+    seen.push([focused(), input.selectionStart, input.disabled]);
+  }
+
+  assert.deepEqual(seen, [['textarea', 4, false], ['textarea', 4, false], ['search', 4, false], ['body', 4, false], ['body', 4, false]]);
 });
 
 test('A box emptied, its prompt taken, leaves the cursor where it is', () => {

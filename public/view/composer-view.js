@@ -177,7 +177,7 @@ export function createComposer(box, { agent, takesFocus, placeOf, phrases, voice
     if (terminal.view.canReopen) resume.show(placeOf(), { isOpening: state.isReopening });
     queued?.show(state.queued, { canUse: can.drive });
 
-    input.disabled = !can.type;
+    field.allow(can.type);
     clear.disabled = !can.type;
     clear.hidden = input.value === '';
     paste.element.disabled = !can.paste;
