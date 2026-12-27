@@ -1425,6 +1425,8 @@ test('Own words are sent though they push the question out of view', async () =>
   const one = claudeAsks(['    1. The beds', '  ❯ 2. Type something else']);
   const several = claudeAsks(['    1. [ ] The beds', '  ❯ 2. [ ] Type something else', '       Submit']);
   const plan = ['▔▔▔▔▔▔▔▔', '   Ready to code?', '   Water the beds', '  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', '   ❯ 2. Tell Claude what to change', '        shift+tab to approve with this feedback', '', '   esc to cancel'];
+  const [toCode, ...toProceed] = plan.slice(1);
+  const tallPlan = ['▔▔▔▔▔▔▔▔', toCode ?? '', '', '   1. Rake the paths', '   2. Mind the frost', '', ...toProceed];
   const agyAsks = ['Question', '────────', '', 'Question 1/1: What first?', '', '  1. The beds', '> 2. Write-in...', '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'];
   const [ofClaude, ofAgy] = [() => simulatedClaude({ shows: 'question' }), () => simulatedAgy({ shows: 'question' })];
   /** @type {readonly { what: string, starts: () => SimulatedAgent, over: (agent: SimulatedAgent) => Composer, asked: readonly string[], typed: readonly string[], key?: string }[]} */
@@ -1434,6 +1436,10 @@ test('Own words are sent though they push the question out of view', async () =>
     { what: 'Claude Code, among answers to tick', starts: ofClaude, over: claudeIs('busy'), asked: several, typed: [...rest.map((row) => `           ${row}`), '       Submit', ' ↑ 5 more lines · +1 more option · Option 2 selected', '  enter to confirm · esc to cancel'], key: 'up' },
     { what: 'Claude Code 2.1.296', starts: ofClaude, over: claudeIs('busy'), asked: one, typed: [...rest.map((row) => `     ${row}`), '────────', '  3. Chat about this', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'] },
     { what: 'Claude Code, a plan', starts: ofClaude, over: claudeIs('busy'), asked: plan, typed: ['▔▔▔▔▔▔▔▔', '   Ready to code?       ↓', '  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', `   ❯ 2. ${first}`, `        ${rest[0]}`] },
+    // the more rows they take, the fewer of the plan are in view: its blank lines go first, then its end
+    ...[['   1. Rake the paths', '   2. Mind the frost', '   Water the beds'], ['   1. Rake the paths                     ↓'], ['                     ↓']].map((inView) => (
+      { what: `Claude Code, a plan, ${inView.length} lines of it in view`, starts: ofClaude, over: claudeIs('busy'), asked: tallPlan, typed: ['▔▔▔▔▔▔▔▔', toCode ?? '', '', ...inView, '  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', `   ❯ 2. ${first}`, ...rest.map((row) => `        ${row}`), '        shift+tab to approve with this feedback', '', '   esc to cancel'] }
+    )),
     { what: 'Claude Code, a plan, all of them in view', starts: ofClaude, over: claudeIs('busy'), asked: plan, typed: ['  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', `   ❯ 2. ${first}`, ...rest.map((row) => `        ${row}`), '        shift+tab to approve with'] },
     { what: 'agy', starts: ofAgy, over: agyIs('busy'), asked: agyAsks, typed: ['  Your answer:', ...rows.map((row) => `  ${row}`), '', '  enter Submit · esc Back', 'esc to cancel'] },
     { what: 'agy, their beginning out of view', starts: ofAgy, over: agyIs('busy'), asked: agyAsks, typed: [...rest.map((row) => `  ${row}`), '', '  enter Submit · esc Back', 'esc to cancel'] },
@@ -1452,6 +1458,7 @@ test('Own words are sent though they push the question out of view', async () =>
 // thing, which may have the same words among its answers, or be too tall for the screen with but the row under its cursor in view
 test('The key that sends own words is not pressed once the question they answer is gone', async () => {
   const claudeRow = ['────────', '  Ask · Beds', '', '  Water them?', '    1. Yes, all of them', '  ❯ 2. Type something else', '', '  enter to submit · esc to cancel'];
+  const planWith = (/** @type {string} */ step, /** @type {string} */ words) => ['▔▔▔▔▔▔▔▔', '   Ready to code?', `   ${step}`, '  ────────', '   Would you like to proceed?', '     1. Yes, manually approve edits', `   ❯ 2. ${words}`, '        shift+tab to approve with this feedback', '', '   esc to cancel'];
   const agyRow = ['Question', '────────', '', 'Question 1/1: Water them?', '', '  1. Yes', '> 2. Write-in...', '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'];
   const codexRow = ['', '  Water them?', '', '  Type your answer', '', '  enter submit   ^] skip   shift+→ main prompt'];
   /** @type {readonly { agent: Agent, asked: readonly string[], words: string, next: readonly string[] }[]} */
@@ -1459,6 +1466,8 @@ test('The key that sends own words is not pressed once the question they answer 
     { agent: 'Claude Code', asked: claudeRow, words: 'No, let them be until the evening', next: ['────────', '❯ No, let them be until the evening', '────────'] },
     { agent: 'Claude Code', asked: claudeRow, words: 'No', next: ['────────', ' Bash command', ' rm -rf garden', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' tab to amend · esc to cancel'] },
     { agent: 'Claude Code', asked: claudeRow, words: 'Yes', next: [' rm -rf garden', '╌╌╌╌╌╌╌╌', ' Do you want to proceed?', ' ❯ 1. Yes', ' ↑ 3 more lines', ' esc to cancel'] },
+    // another plan, though someone typed the same there
+    { agent: 'Claude Code', asked: planWith('1. Rake the paths', 'Tell Claude what to change'), words: 'Mind the frost', next: planWith('1. Water the beds', 'Mind the frost') },
     { agent: 'Claude Code', asked: claudeRow, words: 'No, let them be until the evening', next: [' Water the beds by the wall?', ' ❯ 1. Yes', '   2. No, let them be until the evening', ' ↑ 3 more lines', ' esc to cancel'] },
     { agent: 'agy', asked: agyRow, words: 'No', next: ['────────', 'Run command?', '  rm -rf garden', '', '> Yes', '  No', '', '  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command', 'esc to cancel'] },
     { agent: 'agy', asked: agyRow, words: 'No', next: ['  2. No', '', '  Your answer:', '  ', '', '  enter Submit · esc Back', 'esc to cancel'] },
