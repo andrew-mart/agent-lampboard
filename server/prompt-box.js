@@ -251,12 +251,17 @@ export async function clearDraft(terminal, { draftOf, eraseAround, lookToPress =
   for (let pass = 0; pass < clearPasses; pass++) {
     const draft = await steadyDraft({ read: lookToPress, wait: terminal.wait }, draftOf);
     if (!draft.ok) return draft;
-    if (draft.text === '') return { ok: true, cleared: pass > 0 };
+    if (isEmpty(draft)) return { ok: true, cleared: pass > 0 };
     if (!(await eraseAround(draft.text))) return { ok: false, error: 'send-failed' };
     if (await emptied(terminal, draftOf, draft.isCut === true ? scrolledStill : briefLooks)) return { ok: true, cleared: true };
     if (draft.isCut !== true) break;
   }
   return { ok: false, error: 'box-not-cleared' };
+}
+
+/** Whether there is none: of a draft taller than its box the part in view may be blank. @param {Draft} draft */
+export function isEmpty(draft) {
+  return draft.ok && draft.text === '' && draft.isCut !== true;
 }
 
 /**
@@ -280,7 +285,7 @@ export function byLetters(terminal) {
  */
 async function steadyDraft(terminal, draftOf) {
   const draft = draftOf(await terminal.read());
-  if (!draft.ok || draft.text === '') return draft;
+  if (!draft.ok || isEmpty(draft)) return draft;
   await terminal.wait(stepMs);
   const again = draftOf(await terminal.read());
   return again.ok && again.text !== draft.text ? { ok: false, error: 'input-changed' } : again;
@@ -298,7 +303,7 @@ async function emptied(terminal, draftOf, still) {
     const draft = draftOf(screen);
     return draft.ok ? draft.text : undefined;
   };
-  return (await settleWhileChanging(terminal, (screen) => text(screen) === '', text, { still, most: erasedMost })) !== undefined;
+  return (await settleWhileChanging(terminal, (screen) => isEmpty(draftOf(screen)), text, { still, most: erasedMost })) !== undefined;
 }
 
 /**
