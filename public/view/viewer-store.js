@@ -53,8 +53,8 @@ export const unsavedEvent = 'viewer:unsaved';
  * @template Value, Change
  * @typedef {object} ViewerStore
  * @property {() => Value} now — as it shows
- * @property {(change: Change) => Promise<ChangeOutcome>} change — made on what shows, and told to the viewer; how it went,
- *   once the viewer has answered
+ * @property {(change: Change, id?: string) => Promise<ChangeOutcome>} change — made on what shows, and told to the viewer; how it
+ *   went, once the viewer has answered. id: the one it was told under before, by a page that is gone
  * @property {() => Promise<boolean>} flush — what waits told at once: whether the viewer has all of it, or something waits on.
  *   What is to come after the changes made here waits for this
  * @property {() => void} reload — read anew: it is another desk's now, or was changed in some other way. An answer to what
@@ -210,16 +210,17 @@ function createUnsavedTeller(of, refusals) {
 /**
  * @template Change
  * @param {Change} change
+ * @param {string} id
  * @returns {Waiting<Change>}
  */
-function waitingOf(change) {
+function waitingOf(change, id) {
   /** @type {Waiting<Change>['answered']} */
   let answered = () => undefined;
   /** @type {Promise<ChangeOutcome>} */
   const outcome = new Promise((resolve) => {
     answered = resolve;
   });
-  return { id: newId(), change, outcome, answered };
+  return { id, change, outcome, answered };
 }
 
 /**
@@ -330,11 +331,11 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
 
   return {
     now: () => value,
-    change(change) {
+    change(change, id = newId()) {
       // the first was told, and may be made already
       const last = waiting.length > 1 ? waiting.at(-1) : undefined;
       const joined = last && join?.(last.change, change);
-      const next = last && joined ? { ...last, change: joined, before: last } : waitingOf(change);
+      const next = last && joined ? { ...last, change: joined, before: last } : waitingOf(change, id);
       waiting = [...(joined ? waiting.slice(0, -1) : waiting), next];
       onWaiting();
       show();

@@ -5,10 +5,10 @@
 // reader did. All that the viewer answers comes here, whichever session the page shows by then.
 import { boxWith, notHeard, outOfReach, whatCan } from '../model/box-state.js';
 import { btwMessage, composerState, noAnswer, oneAfterAnother, parseHeldCut, parseLiveState, promptCutMessage, promptForBox, sideQuestionOf } from '../model/composer.js';
-import { changeLaterPrompts, parseLaterPrompts } from '../model/later.js';
 import { newId } from '../model/new-id.js';
 import { askViewer, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { createTerminalCommands } from './box-terminal.js';
+import { createLaterStore } from './later-store.js';
 import { createLeaving } from './leaving.js';
 import { browserLocks, browserStorage, createOutbox, waitingSessions } from './outbox.js';
 import { pollWhileShown } from './polling.js';
@@ -16,7 +16,6 @@ import { pictureSent, readPicture } from './read-picture.js';
 import { recall, remember } from './remembered.js';
 import { sendWithPictures, sendWords } from './send-prompt.js';
 import { createSideQuestion } from './side-question.js';
-import { createViewerStore } from './viewer-store.js';
 
 /** How often the session's terminal is looked at while its box is shown — and at once whenever told that something changed. */
 const lookEveryMs = 15_000;
@@ -32,7 +31,6 @@ const saidMs = 4000;
  * @typedef {import('./send-prompt.js').Sent} Sent
  * @typedef {import('../model/box-state.js').Held} Held
  * @typedef {import('../model/later.js').LaterPrompt} LaterPrompt
- * @typedef {import('../model/later.js').LaterChange} LaterChange
  * @typedef {NonNullable<ReturnType<typeof parseHeldCut>>} HeldCut — a prompt cut short, held whole by the viewer
  */
 
@@ -293,37 +291,17 @@ function createPromptBox(session, page) {
 
   // ---------- The prompts set aside, and the side question
 
-  /** Those the viewer keeps for the session, read while the box is shown. */
-  /** @type {import('./viewer-store.js').ViewerStore<readonly LaterPrompt[], LaterChange> | undefined} */
-  let laterStore;
-  const openLater = () => {
-    const store = createViewerStore({
-      address: '/api/later',
-      session,
-      parse: parseLaterPrompts,
-      apply: changeLaterPrompts,
-      // one that is not set aside is in the box again, which says why
-      isSaidThere: ({ action }) => action === 'add',
-    });
-    store.onChange((later) => set({ later }));
-    return store;
-  };
+  const later = createLaterStore(session, {
+    onChange: (prompts) => set({ later: prompts }),
+    onRefused(words, why) {
+      putBefore(words);
+      say(`Not set aside: ${why}. The text is back in the box.`, 'error');
+    },
+  });
   const setAside = () => {
-    if (laterStore === undefined || !whatCan(held).setAside) return;
-    const prompt = { id: newId(), text: held.text.trim(), at: new Date().toISOString() };
-    const isOver = laterStore.change({ action: 'add', prompt }).then((outcome) => {
-      // the reader may have taken it out of the list again
-      if (outcome.ok || !leaving.has(prompt.id)) return;
-      putBefore(prompt.text);
-      say(`Not set aside: ${outcome.error}. The text is back in the box.`, 'error');
-    });
-    void leaving.during(prompt, isOver);
+    if (draw === undefined || !whatCan(held).setAside) return;
+    later.add({ id: newId(), text: held.text.trim(), at: new Date().toISOString() });
     set({ text: '' });
-  };
-  /** @param {LaterPrompt} prompt */
-  const takeOut = ({ id }) => {
-    leaving.letGo(id);
-    void laterStore?.change({ action: 'remove', id });
   };
 
   const side = createSideQuestion(session, { onChange: () => set({ sideQuestion: side.now(), answered: side.answered() }) });
@@ -415,12 +393,11 @@ function createPromptBox(session, page) {
       agent = whose;
       draw = drawIt;
       const kept = recall(draftKey);
-      laterStore = openLater();
       set({
         ...(isDraftKept && kept !== draft ? { text: kept } : {}),
         terminal: notHeard(agent),
         queued: [],
-        later: laterStore.now(),
+        later: later.open(),
         waiting: lineNow(),
         sideQuestion: side.now(),
         answered: side.answered(),
@@ -438,8 +415,7 @@ function createPromptBox(session, page) {
         window.removeEventListener('online', onOnline);
         looking.stop();
         poke = () => {};
-        laterStore?.dispose();
-        laterStore = undefined;
+        later.close();
         draw = undefined;
         // what was said has been read; what is said from now on waits for the box to be shown
         set({ notice: undefined });
@@ -468,18 +444,18 @@ function createPromptBox(session, page) {
     setAside,
     /** A prompt set aside taken into the box, after what it holds. @param {LaterPrompt} prompt */
     takeLater(prompt) {
-      takeOut(prompt);
+      later.remove(prompt.id);
       putAfter(prompt.text);
     },
     /** A prompt set aside sent, by the box: not taken, it stays there. @param {LaterPrompt} prompt */
     sendLater(prompt) {
       if (!whatCan(held).sendLater) return;
-      takeOut(prompt);
+      later.remove(prompt.id);
       set({ text: prompt.text });
       send();
     },
-    /** A prompt set aside let go of. */
-    dropLater: takeOut,
+    /** A prompt set aside let go of. @param {LaterPrompt} prompt */
+    dropLater: (prompt) => later.remove(prompt.id),
     /** One that waits, refused, sent again. @param {string} id */
     sendWaitingAgain: (id) => void outbox.sendAgain(id),
     /** One that waits taken back into the box, after what it holds. @param {string} id */

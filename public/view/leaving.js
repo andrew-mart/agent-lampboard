@@ -1,8 +1,7 @@
 // @ts-check
 // Words that have left a session's box and are not known to be anywhere else yet: those of a prompt with pictures, which the
-// browser cannot keep to send it again by itself, and of one being set aside. The browser keeps the words until that is
-// known, under a lock of the page that is at it. Another tab leaves them to it; once that page is gone, the next one that
-// shows the box has them in it again.
+// browser cannot keep to send it again by itself. The browser keeps the words until that is known, under a lock of the page
+// that is at it. Another tab leaves them to it; once that page is gone, the next one that shows the box has them in it again.
 import { isRecord, text } from '../model/narrow.js';
 import { recall, remember } from './remembered.js';
 
@@ -40,9 +39,6 @@ export function createLeaving(session, locks) {
       write([...read(), { id, text: words }]);
       return isOver;
     },
-    /** Whether they are kept still: the reader may have taken them back. @param {string} id */
-    has: (id) => ours.has(id),
-    letGo,
     /** Those that a page gone by now was at, the last of them first. @param {(words: string) => void} into */
     async takeLeft(into) {
       for (const { id, text: words } of read().toReversed()) {

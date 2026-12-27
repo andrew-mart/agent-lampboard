@@ -962,22 +962,15 @@ test('What left the box for the viewer is the page\'s until the viewer has it: a
   const page = openPage(t);
   await page.open();
   await page.box.attach([picture('shot.png')]);
-  const setAside = (/** @type {string} */ words) => {
-    page.box.type(words);
-    page.box.setAside();
-  };
 
-  setAside('First this');
   await page.write('Look at this');
-  setAside('Then commit');
   page.box.type('And push');
   const beside = openPage(t, { after: page });
   await beside.open();
   await settled();
-  // the session looked at again in the page that is at it, and the first of them at the viewer
+  // the session looked at again in the page that is at it
   page.leave();
   await page.open();
-  await page.viewer.next('POST /api/later').answer([]);
   const inEach = [beside.shown().text, page.shown().text];
   page.isGone();
   const after = openPage(t, { after: page });
@@ -989,24 +982,21 @@ test('What left the box for the viewer is the page\'s until the viewer has it: a
   await settled();
 
   assert.deepEqual(inEach, ['And push', 'And push']);
-  assert.deepEqual([back, after.shown().text, after.draft()], Array(3).fill('Look at this\n\nThen commit\n\nAnd push'));
+  assert.deepEqual([back, after.shown().text, after.draft()], Array(3).fill('Look at this\n\nAnd push'));
 });
 
-test('Of two tabs that show the session after a page was gone, one has each of its prompts in the box', async (t) => {
+test('Of two tabs that show the session after a page was gone, one has its prompt in the box', async (t) => {
   const page = openPage(t);
   await page.open();
-  for (const words of ['Then commit', 'And push']) {
-    page.box.type(words);
-    page.box.setAside();
-  }
+  await page.box.attach([picture('shot.png')]);
+  await page.write('Look at this');
   page.isGone();
 
   const tabs = [openPage(t, { after: page }), openPage(t, { after: page })];
   for (const tab of tabs) tab.show();
   await settled();
 
-  const prompts = tabs.flatMap((tab) => tab.shown().text.split('\n\n')).filter((words) => words !== '');
-  assert.deepEqual(prompts.toSorted(), ['And push', 'Then commit']);
+  assert.deepEqual(tabs.map((tab) => tab.shown().text).toSorted(), ['', 'Look at this']);
 });
 
 test('A prompt with a picture on its way is not in the box as its session is come back to, in a browser without locks either', async (t) => {
@@ -1040,7 +1030,7 @@ test('Nothing of a prompt with pictures or of one set aside is left in the brows
   }
 
   assert.deepEqual(page.shown().text.split('\n\n'), ['Look at this', 'Then commit']);
-  assert.deepEqual([kept, page.draft()], [[1, 0, 1, 1], page.shown().text]);
+  assert.deepEqual([kept, page.draft()], [[2, 0, 2, 1], page.shown().text]);
 });
 
 test('Words are kept with the page where the browser keeps none, and go from there', async (t) => {

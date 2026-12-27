@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { isRecord } from '../public/model/narrow.js';
 import { openPage } from '../test-support/page.js';
 import { queued } from '../test-support/memory-viewer.js';
 import { checkout, icons, questions } from '../test-support/sessions.js';
@@ -292,6 +293,41 @@ test('A prompt set aside that the viewer refused is back in the box, which says 
 
   assert.deepEqual([page.box().text, page.texts('.later-text')], ['Then commit', []]);
   assert.deepEqual([page.texts('.composer-status'), page.texts('.unsaved-notice')], [['Not set aside: Too long. The text is back in the box.'], []]);
+});
+
+for (const { how, answer, holds } of [
+  { how: 'had taken it is in the list alone', answer: undefined, holds: ['', ['Then commit']] },
+  { how: 'refuses it is in the box again', answer: { ok: false, error: 'Too long' }, holds: ['Then commit', []] },
+]) {
+  test(`A prompt set aside by a page that was gone before the viewer answered, which ${how}`, async (t) => {
+    const page = await openPage(t, knows, atCheckout);
+    page.viewer.hold('POST /api/later', { times: 1 });
+    if (answer !== undefined) page.viewer.answers('POST /api/later', answer, { status: 413 });
+    await page.type('Then commit');
+    await page.press('Set aside for later');
+
+    await page.reload();
+    await page.reload();
+
+    const [first, again, ...more] = page.viewer.asked('POST /api/later').map(({ changeId }) => changeId);
+    assert.deepEqual([typeof first, again, more], ['string', first, []], 'the viewer tells by the id that it is the same change');
+    assert.deepEqual([page.box().text, page.texts('.later-text')], holds);
+  });
+}
+
+// told of the second alone, the viewer would make the first, still on its way, after it
+test('A prompt set aside and taken into the box again, neither answered as the page is gone: the next page tells of both, in their order', async (t) => {
+  const page = await openPage(t, knows, atCheckout);
+  page.viewer.hold('POST /api/later', { times: 1 });
+  await page.type('Then commit');
+  await page.press('Set aside for later');
+  await page.press('Into the box');
+
+  await page.reload();
+
+  const told = page.viewer.asked('POST /api/later').map(({ body }) => (isRecord(body.change) ? body.change.action : undefined));
+  assert.deepEqual(told, ['add', 'add', 'remove']);
+  assert.deepEqual([page.box().text, page.texts('.later-text')], ['Then commit', []]);
 });
 
 test('Only what was typed since a prompt went is set aside while it is on its way', async (t) => {
