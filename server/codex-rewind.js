@@ -3,7 +3,7 @@
 // prompts, the newest first; ← and → step between them; Enter reverts the conversation to before the one browsed and
 // puts it back into the box. The one browsed — drawn in reverse video — is checked by its text before Enter: on any
 // surprise Esc leaves, and nothing is reverted. Codex reverts the conversation alone: files stay as they are.
-import { settleOn, squash, withoutStyles } from './agent-terminal.js';
+import { endsDrawn, isSameDrawn, settleOn, startsDrawn, withoutStyles } from './agent-terminal.js';
 import { takeOut } from './codex-box.js';
 import { codexBrowsedPrompt, codexDraft, codexInputBox } from './codex-screen.js';
 
@@ -100,8 +100,7 @@ async function browsedOnceDrawn(terminal) {
  * @param {string} prompt
  */
 function isPrompt({ text, isWhole }, prompt) {
-  const [shown, own] = [squash(text), squash(prompt)];
-  return isWhole ? shown === own : shown !== '' && (own.startsWith(shown) || own.endsWith(shown));
+  return isWhole ? isSameDrawn(prompt, text) : text.trim() !== '' && (startsDrawn(prompt, text) || endsDrawn(prompt, text));
 }
 
 /**

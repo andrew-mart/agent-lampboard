@@ -3,13 +3,13 @@
 // takes it back into its prompt box; the page takes it over from there and the box is emptied (the text stays in the
 // terminal's history). What Claude Code has open of its own — its help, a list, a search — takes an Esc for itself, and the
 // turn goes on: its screen does not always tell so, its record of the session does.
-import { briefLooks, settleLooks, squash, stepMs } from './agent-terminal.js';
+import { briefLooks, isSameDrawn, settleLooks, stepMs } from './agent-terminal.js';
 import { isBoxCovered, withBoxUncovered } from './btw.js';
 import { inputBox } from './claude-screen.js';
 import { clearBox } from './rewind.js';
 
 /**
- * @typedef {{ ok: true, prompt: string | undefined } | { ok: false, error: 'asking' | 'send-failed' | 'box-not-cleared' }} StopOutcome
+ * @typedef {{ ok: true, prompt: string | undefined } | import('../public/model/refusals.js').Refused<'interrupt'>} StopOutcome
  *   asking: something else would take the Esc, or took it
  */
 
@@ -84,7 +84,7 @@ export async function stopByEsc(terminal) {
  * @returns {string}
  */
 function exactText(box, sent) {
-  const original = sent.findLast((text) => squash(text) === squash(box));
+  const original = sent.findLast((text) => isSameDrawn(text, box));
   return original === undefined ? box : original;
 }
 

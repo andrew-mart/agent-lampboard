@@ -38,9 +38,9 @@ import { splitTabIcon } from './tab-icon.js';
  *   feed, or a pane's terminal
  */
 
-/** A name typed on the page as the viewer keeps it, on one line. @param {string} name */
-export function onOneLine(name) {
-  return name.replace(/\s+/g, ' ').trim();
+/** What was typed on the page, on one line: a name as the viewer keeps it, a side question as an agent takes it. @param {string} text */
+export function onOneLine(text) {
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 /**

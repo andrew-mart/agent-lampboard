@@ -1,7 +1,7 @@
 // @ts-check
 // The field a prompt is written in: as tall as its words, folded to a few lines when asked. A prompt sent from it stands
 // there until the terminal has it, though the box does not hold it any more: what is typed meanwhile is told from it.
-import { oneAfterAnother } from '../model/composer.js';
+import { agentNames, oneAfterAnother } from '../model/composer.js';
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
@@ -9,12 +9,12 @@ import { icon } from './icons.js';
 const foldedHeightPx = 80;
 
 /**
- * @param {{ placeholder: string, isTouch: boolean, onType: (text: string) => void }} parts — isTouch: a phone, whose keyboard
- *   would cover the feed; onType: told the words the box is to hold as the reader writes
+ * @param {{ agent: import('../model/composer.js').Agent, isTouch: boolean, onType: (text: string) => void }} parts — agent: whom it is
+ *   written to; isTouch: a phone, whose keyboard would cover the feed; onType: told the words the box is to hold as the reader writes
  */
-export function createPromptField({ placeholder, isTouch, onType }) {
+export function createPromptField({ agent, isTouch, onType }) {
   // two lines at least: room for what is typed
-  const input = h('textarea', { className: 'composer-input', attrs: { rows: '2', 'aria-label': 'Prompt for Claude', placeholder } });
+  const input = h('textarea', { className: 'composer-input', attrs: { rows: '2', 'aria-label': `Prompt for ${agentNames[agent]}` } });
   // a long text pasted in need not cover the conversation
   const fold = h('button', { className: 'icon-button composer-fold', attrs: { type: 'button', hidden: '' } });
   let isFolded = false;

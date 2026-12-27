@@ -167,12 +167,45 @@ test('choiceDialog_Should_ReadQuestionsInTabs_And_TheRowUnderAnswersThatGoesOn',
   const dialogs = [
     several('Ask  Sizes ✔   Finish   Submit', ['  ❯ 1. [✔] Small', '           Fits a pocket', '    2. [ ] Type something else'], '       Next'),
     several('Ask · Sizes', ['    1. [✔] Small', '           Fits a pocket', '    2. [ ] Type something else'], '  ❯    Submit'),
+    // in a low terminal
+    several('Ask · Sizes', ['    1. [✔] Small', '           2. in the list', '    ↓ 1 more'], '  ❯    Submit'),
   ];
 
   assert.deepEqual(dialogs, [
     { lines: ['Ask  Sizes ✔   Finish   Submit', 'Which sizes?'], options: [small, own], ways: ['← Previous', 'Next →', 'Cancel (Esc)'] },
     { lines: ['Ask · Sizes', 'Which sizes?'], options: [{ ...small, current: false }, own], ways: ['Submit', 'Cancel (Esc)'] },
+    { lines: ['Ask · Sizes', 'Which sizes?'], options: [{ ...small, detail: '2. in the list', current: false }], ways: ['↓ 1 more', 'Submit', 'Cancel (Esc)'] },
   ]);
+});
+
+// Where no cursor shows nobody knows what a digit would come to: it may be typed into one's own words
+test('Numbered answers with the cursor on none are not told of', () => {
+  assert.equal(choiceDialog([rule, '  Ask · Beds', '', '  Which bed?', '    1. Sunny', '    2. Type something else', '', '  ↑/↓ to navigate · esc to cancel'].join('\n')), undefined);
+});
+
+// What is asked may begin with a number as its answers do, and so may what is told of one: neither stands in the column of theirs
+test('A question that begins with a number is asked, not offered as an answer', () => {
+  const asked = [
+    rule,
+    '  Ask · Beds',
+    '',
+    '  2. And which bed after that?',
+    '  ❯ 1. Sunny',
+    '       about Sunny',
+    '    2. Shady',
+    '       3. in the list of beds',
+    '  +1 more option',
+    '  ↑/↓ to navigate · enter to select · esc to cancel',
+  ];
+
+  assert.deepEqual(read(asked.join('\n')), {
+    lines: ['Ask · Beds', '2. And which bed after that?'],
+    options: [
+      { number: '1', label: 'Sunny', detail: 'about Sunny', current: true },
+      { number: '2', label: 'Shady', detail: '3. in the list of beds', current: false },
+    ],
+    ways: ['↓ 1 more', 'Cancel (Esc)'],
+  });
 });
 
 // A low terminal has room for a few of the answers: an arrow stands at the edge beyond which there are more, and under them how many
@@ -202,9 +235,34 @@ test('choiceDialog_Should_ReadTheAnswersInView_InLowTerminal', () => {
   });
 });
 
-// Answers with a preview are drawn beside it: the question set off by a bar, each answer's line running on into the
-// preview's frame, the frame and a note on notes under them, and "Chat about this" alone under a rule, unnumbered. The
-// page gets the question and the answers — not the frame
+// Where answers take several lines each, a line over those in view tells how many more there are, and one under them
+test('The lines that tell of answers out of view are no part of the question, nor of an answer', () => {
+  const asked = [
+    rule,
+    '  Ask · Week',
+    '',
+    '  │ Which of these should I do',
+    '  │ this week?',
+    '    ↑ 1 more',
+    '    2. [ ] Lay the new pipe along the',
+    '           fence',
+    '  ❯ 3. [ ] Water by hand',
+    '    ↓ 2 more',
+    '       Submit',
+    '',
+    '  space to toggle · esc to cancel',
+  ];
+
+  assert.deepEqual(read(asked.join('\n')), {
+    lines: ['Ask · Week', 'Which of these should I do', 'this week?'],
+    options: [
+      { number: '2', label: 'Lay the new pipe along the', detail: 'fence', checked: false, current: false },
+      { number: '3', label: 'Water by hand', checked: false, current: true },
+    ],
+    ways: ['↑ 1 more', '↓ 2 more', 'Submit', 'Cancel (Esc)'],
+  });
+});
+
 // Claude Code of later versions draws the question under its header — "Ask · …" — with a bar beside its lines, and
 // writes its footer in lower case: the page reads it as it read the earlier one
 test('choiceDialog_Should_ReadQuestion_DrawnUnderItsHeader_WithFooterInLowerCase', () => {
@@ -221,6 +279,9 @@ test('choiceDialog_Should_ReadQuestion_DrawnUnderItsHeader_WithFooterInLowerCase
   });
 });
 
+// Answers with a preview are drawn beside it: the question set off by a bar, each answer's line running on into the
+// preview's frame, the frame and a note on notes under them, and "Chat about this" alone under a rule, unnumbered. The
+// page gets the question and the answers — not the frame
 test('choiceDialog_Should_ReadQuestionAndChoices_DrawnBesidePreviews', () => {
   const pad = ' '.repeat(34);
   const withPreviews = [
@@ -430,6 +491,27 @@ test('choiceDialog_Should_ReadRewindMenusMessages', () => {
     ],
     ways: ['Cancel (Esc)'],
   });
+});
+
+// Set apart by blank lines a message has all under it for its own. In a low terminal nothing may set them apart: what stands under one is
+// told from the next message by its words
+test('What rewinding does to the code stands under its message, in a low terminal too', () => {
+  const menu = (/** @type {readonly string[]} */ list) => read(['▔'.repeat(60), '  Rewind', '', '  Restore the code and/or conversation to the point before…', '', ...list, '', '  ↑/↓ to navigate · enter to continue · esc to cancel'].join('\n'));
+
+  assert.deepEqual(
+    [
+      menu(['    ↑ 3 more', '  ❯ Water the beans', '    No code changes', '    ↓ 2 more']),
+      menu(['  ❯ Water the beans', '    beds.md +1']),
+      menu(['  ❯ Water the beans', '    Water the peas', '    ↓ 2 more']),
+      menu(['  ❯ Water the beans', "    beds.md won't be changed: no backup from then", '', '    (current)']),
+    ].map((menu) => [menu?.options.map(({ label, detail }) => [label, detail]), menu?.ways]),
+    [
+      [[['Water the beans', 'No code changes']], ['↑ 3 more', '↓ 2 more', 'Cancel (Esc)']],
+      [[['Water the beans', 'beds.md +1']], ['Cancel (Esc)']],
+      [[['Water the beans', undefined], ['Water the peas', undefined]], ['↓ 2 more', 'Cancel (Esc)']],
+      [[['Water the beans', "beds.md won't be changed: no backup from then"], ['(current)', undefined]], ['Cancel (Esc)']],
+    ],
+  );
 });
 
 // A message opened in /rewind: the confirmation — the message, how long ago it was sent, what rewinding does — with no

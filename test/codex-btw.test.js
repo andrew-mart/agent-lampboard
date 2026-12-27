@@ -72,7 +72,7 @@ test('driveCodexBtw_Should_ReadSideAnswer_AndSwitchBackWithKeyCodexNames', async
   const f12 = fakeCodex({ answer: ['• The word was one,', '  as asked.'] });
   const ctrlSlash = fakeCodex({ answer: ['• one'], switchKey: 'ctrl+/' });
 
-  const outcomes = [await driveCodexBtw(f12.terminal, { question: 'which word did\nyou reply with?', beside }), await driveCodexBtw(ctrlSlash.terminal, { question: 'which word?', beside })];
+  const outcomes = [await driveCodexBtw(f12.terminal, { question: 'which word did you reply with?', beside }), await driveCodexBtw(ctrlSlash.terminal, { question: 'which word?', beside })];
 
   assert.deepEqual(
     { outcomes, keys: [f12.keys, ctrlSlash.keys], views: [f12.view(), ctrlSlash.view()] },

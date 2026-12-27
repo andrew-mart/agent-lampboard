@@ -3,12 +3,13 @@
 // in its own file. The address names what is shown: a session, #/<id>, or the terminal of a herdr pane, #/pane/<id>.
 import { afterLook } from './model/after-look.js';
 import { parseSkills } from './model/command-suggest.js';
+import { askerNames } from './model/composer.js';
 import { parseComputersNow } from './model/computers.js';
 import { openedAt, placeOf, sideLinks } from './model/herdr.js';
 import { whereItRan } from './model/history.js';
 import { parseMachine } from './model/machine.js';
 import { newId } from './model/new-id.js';
-import { folderOf, whereItRuns } from './model/opened.js';
+import { agentOf, folderOf, whereItRuns } from './model/opened.js';
 import { projectOfFile } from './model/project.js';
 import { noteOpened, parseRecent, switcherEntries } from './model/recent-tabs.js';
 import { rewindMessage } from './model/rewind.js';
@@ -255,7 +256,7 @@ const rewindDialog = createRewindDialog({
   // like the terminal, the message rewound to comes back into the box of its session, to be edited and sent again
   onDone: (id, reply) => {
     const box = boxes.of(id);
-    box.say(rewindMessage(reply), 'ok');
+    box.say(rewindMessage(reply, agentOf(id, state.now()) ?? 'claude'), 'ok');
     if (reply.prompt !== undefined) box.giveBack(reply.prompt);
     box.poke();
   },
@@ -278,6 +279,7 @@ function mountFeed(id, agent, startAt) {
     scroller,
     sessionId: id,
     agentId: undefined,
+    program: askerNames[agent],
     bookmarks,
     // the check beside each bookmark flag hidden, as its user asked: the checks kept stay on the viewer (/api/checks),
     // shown again once the feed is given their store (check-store.js)
@@ -415,7 +417,7 @@ function openSession(id) {
     askForTasks: revalidatedPoll(`/api/tasks?session=${id}`, (tasks) => tasks),
     askForOutput: (task, from) => askViewer('/api/tasks/output', { session: id, task, from }),
     openSubagent: (toolUseId, holder, signal) => {
-      void openSubagentTranscript({ sessionId: id, toolUseId, holder, openFeed: feedHub.open, signal });
+      void openSubagentTranscript({ sessionId: id, program: askerNames[agent], toolUseId, holder, openFeed: feedHub.open, signal });
     },
   });
   column.showFeed(id, feed, {

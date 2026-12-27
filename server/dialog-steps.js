@@ -25,6 +25,9 @@
  * @property {{ levels: readonly TerminalLevel[], about?: string | undefined } | undefined} [effort]
  * @property {readonly TerminalWay[]} ways
  * @property {boolean} [sessionOnly]
+ * @property {boolean} [isPart] - the terminal shows a part of what is asked alone, and says so
+ * @property {number | undefined} [since] - when the agent began to wait for an answer, in ms, where it tells that: a question drawn as the
+ *   one before it has another time
  */
 
 /** The arrows a list is gone along with. @typedef {readonly [back: Key, ahead: Key]} Direction */
@@ -145,6 +148,13 @@ export function toRowsOutOfView(rows, end = rows.length) {
     ...(below > 0 ? [{ label: `↓ ${below} more`, leaves: false, steps: onRow(rows, Math.min(end - 1, last + inView), []) }] : []),
   ];
 }
+
+/**
+ * The way to the row after the last one in view, in a list that goes on but does not tell how far.
+ * @param {readonly ScreenOption[]} rows
+ * @returns {TerminalWay}
+ */
+export const toNextRow = (rows) => ({ label: '↓ more', leaves: false, steps: onRow(rows, rows.length, []) });
 
 /** @type {TerminalWay} */
 export const cancelling = { label: 'Cancel (Esc)', leaves: true, steps: ['esc'] };

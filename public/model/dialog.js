@@ -3,6 +3,7 @@
 // pick from — as the viewer tells it to the page, and the answer the page gives: which question, and what was pressed there.
 // The keys the terminal takes for that are the viewer's to know (server/dialog-steps.js).
 import { isRecord, text } from './narrow.js';
+import { readRefusal, refusals } from './refusals.js';
 
 /**
  * @typedef {object} DialogOption — an answer of the terminal's list
@@ -30,13 +31,13 @@ import { isRecord, text } from './narrow.js';
  * @property {DialogEffort | undefined} [effort]
  * @property {readonly DialogWay[]} ways
  * @property {boolean} sessionOnly — a model is picked, for this session alone
+ * @property {boolean | undefined} [isPart] - the terminal shows a part of what is asked alone: the next question may look the same
  *
  * @typedef {{ option: number } | { level: number } | { way: number }} Pressed — by its place in the dialog's list of these
  * @typedef {{ dialog: string, pressed: Pressed, words: string }} DialogAnswer — dialog: the id of the one answered; words: one's
  *   own, on one line; empty for what takes none
- * @typedef {{ ok: true, prompt?: string } | { ok: false, error: 'no-dialog' | 'send-failed' | 'herdr-missing' | 'offline' | 'no-herdr' | 'outside-herdr' | 'parked' }} DialogReply
- *   prompt: the message Claude Code's rewind put back, taken out of its box for the page's; no-dialog: the terminal shows
- *   that dialog no more — answered there, or gone, or changed
+ * @typedef {{ ok: true, prompt?: string } | import('./refusals.js').Refused<'answer'>} DialogReply — prompt: the message Claude
+ *   Code's rewind put back, taken out of its box for the page's
  */
 
 /**
@@ -69,9 +70,6 @@ export function parseDialogAnswer(json) {
   return { dialog, pressed, words };
 }
 
-/** @type {ReadonlySet<string>} */
-const replyErrors = new Set(['no-dialog', 'send-failed', 'herdr-missing', 'offline', 'no-herdr', 'outside-herdr', 'parked']);
-
 /**
  * Reply of /api/dialog; any other — or none, the viewer out of reach — is an answer that did not reach the terminal.
  * @param {unknown} json
@@ -79,15 +77,7 @@ const replyErrors = new Set(['no-dialog', 'send-failed', 'herdr-missing', 'offli
  */
 export function parseDialogReply(json) {
   if (isRecord(json) && json.ok === true) return typeof json.prompt === 'string' ? { ok: true, prompt: json.prompt } : { ok: true };
-  return { ok: false, error: isRecord(json) && isReplyError(json.error) ? json.error : 'send-failed' };
-}
-
-/**
- * @param {unknown} value
- * @returns {value is Exclude<DialogReply, { ok: true }>['error']}
- */
-function isReplyError(value) {
-  return typeof value === 'string' && replyErrors.has(value);
+  return readRefusal(json, refusals.answer) ?? { ok: false, error: 'send-failed' };
 }
 
 /**

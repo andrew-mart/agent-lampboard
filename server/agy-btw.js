@@ -6,7 +6,7 @@
 // overlay cleanly without ever interrupting a main turn in progress. agy's SGR formatting (bold headings/prose, italic,
 // color-12 inline code, syntax-highlighted code blocks, bullets) is recovered from its styled screen back into Markdown
 // for the web page.
-import { settleOn, squash, withoutStyles } from './agent-terminal.js';
+import { isSameDrawn, settleOn, withoutStyles } from './agent-terminal.js';
 import { agyBoxBounds, agyInputBox } from './agy-screen.js';
 import { enterCommand } from './prompt-box.js';
 
@@ -53,11 +53,10 @@ const maxScrolls = 200;
  * Ask a side question in agy's terminal via /btw, expand/scroll if needed, recover Markdown from ANSI when available,
  * unwrap wrapped prose lines, and dismiss the overlay with Enter so the terminal is left clean.
  * @param {import('./agent-terminal.js').AgentTerminal & import('./agent-terminal.js').StyledTerminal} terminal
- * @param {string} question
- * @returns {Promise<import('./btw.js').BtwOutcome>}
+ * @param {string} asked — on one line
+ * @returns {Promise<import('../public/model/composer.js').BtwReply>}
  */
-export async function driveAgyBtw(terminal, question) {
-  const asked = question.replace(/\s+/g, ' ').trim();
+export async function driveAgyBtw(terminal, asked) {
   const screen = await withAgyBtwClosed(terminal);
   const box = screen === undefined ? undefined : agyInputBox(screen);
   if (box === undefined) return { ok: false, error: 'screen-unreadable' };
@@ -71,11 +70,10 @@ export async function driveAgyBtw(terminal, question) {
  * Read the answer of a /btw question already open in agy's terminal (e.g. after a reload or reconnect): nothing is
  * typed, and nothing is pressed if no overlay for that question is open.
  * @param {import('./agent-terminal.js').StyledTerminal} terminal
- * @param {string} question
- * @returns {Promise<import('./btw.js').BtwOutcome>}
+ * @param {string} asked — on one line
+ * @returns {Promise<import('../public/model/composer.js').BtwReply>}
  */
-export async function readAgyBtw(terminal, question) {
-  const asked = question.replace(/\s+/g, ' ').trim();
+export async function readAgyBtw(terminal, asked) {
   const screen = await terminal.read();
   if (screen === undefined || agySidePanel(screen, asked) === undefined) return { ok: false, error: 'panel-closed' };
   return answerOf(terminal, asked);
@@ -99,7 +97,7 @@ export async function withAgyBtwClosed(terminal) {
  * the viewport, dismiss with Enter, and return the unwrapped (and Markdown-recovered) text.
  * @param {import('./agent-terminal.js').StyledTerminal} terminal
  * @param {string} asked
- * @returns {Promise<import('./btw.js').BtwOutcome>}
+ * @returns {Promise<import('../public/model/composer.js').BtwReply>}
  */
 async function answerOf(terminal, asked) {
   const first = await answerShown(terminal, asked);
@@ -305,9 +303,7 @@ function parsePanelBlock(block, question) {
   if (!(content[0] ?? '').trimStart().startsWith('/btw')) return undefined;
   const blankAt = content.findIndex((line, at) => at > 0 && line.trim() === '');
   if (blankAt < 0) return undefined;
-  const echoed = squash(content.slice(0, blankAt).join(' '));
-  const asked = squash(`/btw ${question}`);
-  if (echoed !== asked) return undefined;
+  if (!isSameDrawn(content.slice(0, blankAt).join(' '), `/btw ${question}`)) return undefined;
   const rest = content.slice(blankAt + 1);
   if (rest.length === 0) return { state: 'answering' };
   const footer = rest.at(-1) ?? '';

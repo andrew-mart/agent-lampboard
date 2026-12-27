@@ -17,13 +17,11 @@ const openLooks = 60;
 /**
  * @param {import('./agent-terminal.js').AgentTerminal & { recent: () => Promise<string | undefined> }} terminal — recent:
  *   what it showed lately, lines scrolled off its screen included: an answer taller than it
- * @param {{ question: string, beside: () => Promise<string | undefined> }} options — beside: the side conversation Codex
- *   drew beside the thread for it — a session of its own — once Codex wrote it
- * @returns {Promise<import('./btw.js').BtwOutcome>}
+ * @param {{ question: string, beside: () => Promise<string | undefined> }} options — question: on one line; beside: the side
+ *   conversation Codex drew beside the thread for it — a session of its own — once Codex wrote it
+ * @returns {Promise<import('../public/model/composer.js').BtwReply>}
  */
-export async function driveCodexBtw(terminal, { question, beside }) {
-  // the box takes one line: Enter in it would ask too early
-  const asked = question.replace(/\s+/g, ' ').trim();
+export async function driveCodexBtw(terminal, { question: asked, beside }) {
   const screen = await terminal.read();
   const box = screen === undefined ? undefined : codexInputBox(screen);
   if (screen === undefined || box === undefined || showsSideConversation(screen)) return { ok: false, error: 'screen-unreadable' };
@@ -64,7 +62,7 @@ export async function driveCodexBtw(terminal, { question, beside }) {
  * Takes the question back out of the box, where Codex left it — its command taken, or not even that.
  * @param {import('./agent-terminal.js').AgentTerminal} terminal
  * @param {string} asked
- * @returns {Promise<import('./btw.js').BtwOutcome>}
+ * @returns {Promise<import('../public/model/composer.js').BtwReply>}
  */
 async function notAsked(terminal, asked) {
   if (!(await takeOut(terminal, asked))) await takeOut(terminal, `/btw ${asked}`);

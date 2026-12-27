@@ -208,7 +208,7 @@ async function stopTurn(terminal) {
  * The thread rewound through Codex's backtrack; a sub-agent's thread, in its place, is not.
  * @param {CodexTerminal} terminal
  * @param {{ stepsUp: number, prompt: string }} to
- * @returns {Promise<import('./composer.js').RewindReply>}
+ * @returns {Promise<import('./rewind.js').RewindOutcome>}
  */
 async function rewindThread(terminal, to) {
   const screen = await terminal.read();

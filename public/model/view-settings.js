@@ -41,7 +41,7 @@ const resultNames = {
   edits: { folded: 'Fold edits into the brief summary', shown: 'Show edits even when brief' },
   outline: { shown: 'Show outline', hidden: 'Hide outline' },
   theme: { auto: 'System theme', light: 'Light theme', dark: 'Dark theme' },
-  service: { hidden: 'Hide Claude Code service messages', shown: 'Show Claude Code service messages' },
+  service: { hidden: 'Hide service messages', shown: 'Show service messages' },
   tables: { fit: 'Fit tables to the width everywhere', wide: 'Widen tables everywhere' },
   width: { column: 'Show the conversation in a column', full: 'Show the conversation at full width' },
   copy: { markdown: 'Ctrl+C copies selections as markdown, as Ctrl+Shift+C does', plain: 'Ctrl+C copies selections as plain text — Ctrl+Shift+C as markdown' },

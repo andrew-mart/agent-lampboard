@@ -6,8 +6,8 @@ import { actionLabel, choices, textSizeStep } from '../public/model/view-setting
 const labels = [
   ['activity', 'compact', 'Show in detail'],
   ['activity', 'detailed', 'Show briefly'],
-  ['service', 'hidden', 'Show Claude Code service messages'],
-  ['service', 'shown', 'Hide Claude Code service messages'],
+  ['service', 'hidden', 'Show service messages'],
+  ['service', 'shown', 'Hide service messages'],
   ['theme', 'auto', 'Light theme'],
   ['theme', 'light', 'Dark theme'],
   ['theme', 'dark', 'System theme'],

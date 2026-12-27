@@ -8,11 +8,12 @@ import { icon } from './icons.js';
  * A prompt sent from the page that Claude Code has not written down yet: the terminal took it — under a heavy load it
  * may take a while to show as the prompt itself.
  * @param {string} text
+ * @param {string} program — that writes it down, by name
  * @returns {HTMLElement}
  */
-export function sentBubble(text) {
+export function sentBubble(text, program) {
   return h('div', { className: 'msg user waiting sent' }, [
-    h('div', { className: 'bubble' }, [h('div', { className: 'bubble-text', text: text === '' ? 'Images' : text }), h('div', { className: 'queued', text: 'Sent — the terminal took it; waiting for Claude Code to write it down' })]),
+    h('div', { className: 'bubble' }, [h('div', { className: 'bubble-text', text: text === '' ? 'Images' : text }), h('div', { className: 'queued', text: `Sent — the terminal took it; waiting for ${program} to write it down` })]),
   ]);
 }
 

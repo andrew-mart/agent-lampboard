@@ -24,13 +24,13 @@ import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, suc
  * @property {string} pane
  * @property {readonly number[]} pids — the agent's processes that have the pane's keys
  * @property {string} status — busy, idle; or as Claude Code has it
+ * @property {number | undefined} [statusSince] - since when, in ms, where its agent tells that
  * @property {'side'} [column] - its column of the terminal, for a side conversation Codex draws beside the thread it forks
  * @property {string} [side] - the side conversation open beside it
  *
- * @typedef {{ kind: 'herdr-missing' | 'offline' } | { kind: 'no-herdr' | 'outside-herdr' | 'parked', status: string }} NoPlace —
- *   why nothing can be typed into a session: herdr is not installed; no agent has the session open; herdr does not answer, or
- *   does not tell what a pane runs where the session may be; it is in front of no pane of herdr's, or of one not told apart from
- *   others; its agent moved it to the background
+ * @typedef {import('../public/model/refusals.js').NoPaneAlone} NoPaneAlone
+ * @typedef {import('../public/model/refusals.js').NoPaneWithStatus} NoPaneWithStatus
+ * @typedef {{ kind: NoPaneAlone } | { kind: NoPaneWithStatus, status: string }} NoPlace — why nothing can be typed into a session
  */
 
 /**
@@ -43,9 +43,9 @@ import { foregroundPids, foregroundPrograms, paneIdIn, shellPid, snapshotOf, suc
  * @property {(session: string) => Promise<OpenSession | undefined>} open — a session as the agent has it open now, in a pane
  *   or not
  *
- * @typedef {{ status?: string, pid?: number, isParked?: boolean }} OpenSession — what an agent itself keeps of a session it has
- *   open, each left out by one that does not keep it: what it does there, its process, and whether it moved the session to
- *   the background, its terminal showing another now
+ * @typedef {{ status?: string, statusSince?: number | undefined, pid?: number, isParked?: boolean }} OpenSession — what an agent itself
+ *   keeps of a session it has open, each left out by one that does not keep it: what it does there, and since when, its process,
+ *   and whether it moved the session to the background, its terminal showing another now
  */
 
 /**
@@ -147,6 +147,7 @@ export function createSessionPanes({ herdr, agents, refreshMs }) {
       pane: now.pane,
       pids,
       status: open.status ?? (isWorking ? 'busy' : 'idle'),
+      ...(open.statusSince === undefined ? {} : { statusSince: open.statusSince }),
       ...(besideThread === undefined ? {} : { column: 'side' }),
       ...(side === undefined || side === session ? {} : { side }),
     };

@@ -39,7 +39,6 @@ function fakeHerdr({ initial, picker, stuck, blank = 0, long } = {}) {
   const run = async (args) => {
     const [, command, pane, argument] = args;
     const keys = args.slice(3);
-    if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'codex', pane_id: 'w4:p1' }] } }, text: '' };
     if (command === 'read' && blanks > 0) {
       blanks -= 1;
       return { ok: true, json: undefined, text: '' };
@@ -273,7 +272,6 @@ const queuedHerdr = (queue) => {
   const run = async (args) => {
     const [, command, pane] = args;
     const keys = args.slice(3);
-    if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'codex', pane_id: 'w4:p1' }] } }, text: '' };
     const queued = state.queue.length === 0 ? [] : ['• Queued follow-up inputs', ...state.queue.map((input) => `  ↳ ${input.replaceAll('\n', '\n    ')}`), '    shift+← edit last queued message'];
     if (command === 'read') return { ok: true, json: undefined, text: ['Working (7s • esc to interrupt)', ...queued, `› ${state.box === '' ? 'Ask Codex to do anything' : state.box}`, ...footer].join('\n') };
     if (keys.includes('shift+left')) state.box = state.queue.pop() ?? state.box;
@@ -568,7 +566,6 @@ test('liveState_Should_OpenCodexsQueuedQuestionWithShiftLeft_ForThePageToAnswer'
     run: async (args) => {
       const [, command, pane] = args;
       const keys = args.slice(3);
-      if (command === 'list') return { ok: true, json: { result: { panes: [{ agent: 'codex', pane_id: 'w4:p1' }] } }, text: '' };
       if (command === 'read') return { ok: true, json: undefined, text: opened ? question(changes.length - 1) : waiting };
       if (keys.includes('shift+left')) opened = true;
       changes.push(`${command} ${pane} ${keys.join(' ')}`);

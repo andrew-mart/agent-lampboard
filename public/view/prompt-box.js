@@ -333,7 +333,7 @@ function createPromptBox(session, page) {
       return;
     }
     putBefore(words);
-    say(reply === undefined ? `${noAnswer} The question is back in the box.` : btwMessage(reply.error), 'error');
+    say(reply === undefined ? `${noAnswer} The question is back in the box.` : btwMessage(reply.error, agent), 'error');
   };
 
   // ---------- The looks at the terminal

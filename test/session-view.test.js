@@ -81,11 +81,13 @@ const cursor = (token, held, earlier = 0) => ({ token, shown: earlier + held.len
  * is let go of when the test ends, a failed one too: its timers would keep the tests running.
  * @param {import('node:test').TestContext} t
  * @param {import('../public/view/offline-store.js').SavedFeed | undefined} saved
- * @param {import('../public/view/bookmark-store.js').BookmarkStore} [bookmarks]
- * @param {import('../public/view/check-store.js').CheckStore} [checks]
- * @param {Promise<ReadonlySet<string>>} [skills] the session's skills called by $, as they come
+ * @param {object} [how]
+ * @param {import('../public/view/bookmark-store.js').BookmarkStore} [how.bookmarks]
+ * @param {import('../public/view/check-store.js').CheckStore} [how.checks]
+ * @param {Promise<ReadonlySet<string>>} [how.skills] - the session's skills called by $, as they come
+ * @param {string} [how.program] - that writes the session down: Claude Code, unless told
  */
-async function mounted(t, saved, bookmarks, checks, skills) {
+async function mounted(t, saved, { bookmarks, checks, skills, program = 'Claude Code' } = {}) {
   /** The feeds asked for, the latest last. @type {FakeFeed[]} */
   const feeds = [];
   /** The copies kept. @type {import('../public/view/offline-store.js').SavedFeed[]} */
@@ -102,6 +104,7 @@ async function mounted(t, saved, bookmarks, checks, skills) {
     scroller,
     sessionId: '3f2c9a50-1111-4222-8333-944455556666',
     agentId: undefined,
+    program,
     bookmarks,
     checks,
     ...(skills === undefined ? {} : { skills }),
@@ -451,7 +454,7 @@ test('mountSession_Should_OfferAnswersBookmarkUnderItToo_BothFlagsShowingIt', as
     },
     dispose: () => undefined,
   };
-  const { view, source } = await mounted(t, undefined, bookmarks);
+  const { view, source } = await mounted(t, undefined, { bookmarks });
   source.emit('open');
   source.emit('entries', [prompt('u1', 'Question'), answer('a1', 'The answer.')]);
   source.emit('ready');
@@ -545,7 +548,7 @@ test('mountSession_Should_OfferACheckBesideEachBookmarkFlag_AllShowingTheMessage
   };
   /** @type {import('../public/view/bookmark-store.js').BookmarkStore} */
   const bookmarks = { list: () => [], has: () => false, toggle: () => undefined, onChange: () => () => undefined, dispose: () => undefined };
-  const { view, source } = await mounted(t, undefined, bookmarks, checks);
+  const { view, source } = await mounted(t, undefined, { bookmarks, checks });
   source.emit('open');
   source.emit('entries', [prompt('u1', 'Question'), answer('a1', 'The answer.')]);
   source.emit('ready');
@@ -601,7 +604,7 @@ test('mountSession_Should_MakeSkillsAnAnswerNamesButtons_OnceTheSessionsSkillsCo
   const skills = new Promise((done) => {
     tell = done;
   });
-  const { view, source } = await mounted(t, undefined, undefined, undefined, skills);
+  const { view, source } = await mounted(t, undefined, { skills });
   source.emit('open');
   source.emit('entries', [prompt('u1', 'Fix the buttons'), answer('a1', 'Fixed.\n\n👉 `$show` — update the page.')]);
   source.emit('ready');
@@ -1158,6 +1161,25 @@ test("A subagent's transcript opened in the copy kept from before goes with the 
   left.view.dispose();
 
   assert.deepEqual({ inCopy, after: [come.feed.letGo, left.feed.letGo] }, { inCopy: [false, false], after: [true, true] });
+});
+
+// Codex gives its model instructions of its own as well, and may be a while writing a prompt down
+test('What the program of a session says on its own, and what it has yet to write down, is told in its name', async (t) => {
+  serve(t, subagentsListed);
+  const instructions = { type: 'user', uuid: 'm1', timestamp: at, isMeta: true, message: { role: 'user', content: 'Read AGENTS.md first' } };
+  const { view, source, feeds } = await mounted(t, { entries: [instructions], earlier: 0, lastActivity: undefined, savedAt: 1 }, { program: 'Codex' });
+  const told = () => [...view.element.querySelectorAll('.card.meta summary, .msg.sent .queued')].map((one) => one.textContent);
+  const inCopy = told();
+
+  source.emit('open');
+  source.emit('entries', [instructions, agentCall]);
+  source.emit('ready');
+  await askForTranscript(view.element);
+  const subagents = feeds.find((one) => one.wanted.agent === 'a1');
+  for (const [type, data] of /** @type {const} */ ([['open'], ['entries', [instructions]], ['ready']])) subagents?.emit(type, data);
+  view.expectPrompt('Check the limits');
+
+  assert.deepEqual([inCopy, told()], [['Codex service message'], ['Codex service message', 'Codex service message', 'Sent — the terminal took it; waiting for Codex to write it down']]);
 });
 
 test("A subagent's transcript the viewer does not give is told of in its place", async (t) => {

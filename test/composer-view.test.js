@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { composerState, oneAfterAnother, outcomeMessage, parseArchiveReply, parseBtwReply, parseLiveState, parseOutcome, parseStopOutcome, promptCut, promptCutMessage, promptForBox, sideQuestionOf, withCommand, withPoint } from '../public/model/composer.js';
+import { composerState, oneAfterAnother, outcomeMessage, parseBtwReply, parseClearInput, parseLiveState, parseOutcome, parseStopOutcome, parseTakeBack, promptCut, promptCutMessage, promptForBox, sideQuestionOf, withCommand, withPoint } from '../public/model/composer.js';
 import { parseDialogReply } from '../public/model/dialog.js';
 
 const sessionId = '3f2c9a50-1111-4222-8333-944455556666';
@@ -101,29 +101,32 @@ test('promptCutMessage_Should_SayWhichAgentLostHowMuchAndWhere', () => {
   ]);
 });
 
-test('parseLiveState_Should_AcceptOnlyKnownServerReplies', () => {
+test('parseLiveState_Should_TakeNoState_WithoutWhatIsToldWithIt', () => {
   assert.deepEqual(parseLiveState({ state: 'live', status: 'idle', pane: 'w3D:p1' }), { state: 'live', status: 'idle', pane: 'w3D:p1', dialog: undefined, queued: [] });
-  assert.deepEqual(parseLiveState({ state: 'offline' }), { state: 'offline' });
-  assert.deepEqual(parseLiveState({ state: 'herdr-missing' }), { state: 'herdr-missing' });
-  assert.deepEqual(parseLiveState({ state: 'no-herdr', status: 'busy' }), { state: 'no-herdr', status: 'busy' });
-  assert.deepEqual(parseLiveState({ state: 'parked', status: 'idle' }), { state: 'parked', status: 'idle' });
-  assert.equal(parseLiveState({ state: 'live', status: 'idle' }), undefined);
-  assert.equal(parseLiveState('Forbidden host'), undefined);
+  const unread = [{ state: 'live', status: 'idle' }, { state: 'live', pane: 'w3D:p1' }, { state: 'parked' }, { state: 'gone', status: 'idle', pane: 'w3D:p1' }, 'Forbidden host'];
+  assert.deepEqual(unread.map(parseLiveState), unread.map(() => undefined));
 });
 
-test('parseOutcome_Should_AcceptOnlyKnownServerReplies', () => {
-  assert.deepEqual(parseOutcome({ ok: true, pane: 'w3D:p1' }), { ok: true, pane: 'w3D:p1' });
-  assert.deepEqual(parseOutcome({ ok: false, error: 'offline' }), { ok: false, error: 'offline' });
-  assert.deepEqual(parseOutcome({ ok: false, error: 'parked' }), { ok: false, error: 'parked' });
-  assert.equal(parseOutcome({ ok: false, error: 'unknown' }), undefined);
-});
+// The pane a prompt went to, the words taken back, a side answer — or the side conversation Codex opened for the question, to go to
+test('A command that was carried out is read with what came of it, and is no reply without', () => {
+  const nothingWithIt = { ok: true };
 
-test('parseStopOutcome_Should_AcceptPromptGivenBackAndKnownRefusalsOnly', () => {
-  assert.deepEqual(parseStopOutcome({ ok: true, pane: 'w3D:p1', prompt: 'Now test it' }), { ok: true, pane: 'w3D:p1', prompt: 'Now test it' });
-  assert.deepEqual(parseStopOutcome({ ok: true, pane: 'w3D:p1' }), { ok: true, pane: 'w3D:p1', prompt: undefined });
-  assert.deepEqual(parseStopOutcome({ ok: false, error: 'box-not-cleared' }), { ok: false, error: 'box-not-cleared' });
-  assert.deepEqual(parseStopOutcome({ ok: false, error: 'offline' }), { ok: false, error: 'offline' });
-  assert.equal(parseStopOutcome({ ok: false, error: 'unknown' }), undefined);
+  assert.deepEqual(
+    {
+      sent: [{ ok: true, pane: 'w3D:p1' }, nothingWithIt].map(parseOutcome),
+      stopped: [{ ok: true, pane: 'w3D:p1', prompt: 'Now test it' }, { ok: true, pane: 'w3D:p1' }, nothingWithIt].map(parseStopOutcome),
+      cleared: [{ ok: true, cleared: false }, nothingWithIt].map(parseClearInput),
+      takenBack: [{ ok: true, text: 'Also check the logs' }, nothingWithIt].map(parseTakeBack),
+      askedAside: [{ ok: true, answer: 'In src/config.ts.' }, { ok: true, side: '01a292ae-3e02-7252-9e03-e31e82094a06' }, nothingWithIt].map(parseBtwReply),
+    },
+    {
+      sent: [{ ok: true, pane: 'w3D:p1' }, undefined],
+      stopped: [{ ok: true, pane: 'w3D:p1', prompt: 'Now test it' }, { ok: true, pane: 'w3D:p1', prompt: undefined }, undefined],
+      cleared: [{ ok: true, cleared: false }, undefined],
+      takenBack: [{ ok: true, text: 'Also check the logs' }, undefined],
+      askedAside: [{ ok: true, answer: 'In src/config.ts.' }, { ok: true, side: '01a292ae-3e02-7252-9e03-e31e82094a06' }, undefined],
+    },
+  );
 });
 
 test('promptForBox_Should_PutPromptBeforeDraftAndItsSavedImagesBackAsAttachments', () => {
@@ -173,42 +176,10 @@ test('promptForBox_Should_LeaveImageListAsTextWhenViewerDidNotSaveEveryImage', (
 
 // "/btw" in the box asks aside, as in the terminal; bare "/btw" is a side question with nothing asked yet — sent to the
 // terminal it would reopen the last answer there and leave the panel open. Claude, Codex and agy all ask aside
-test('sideQuestionOf_Should_TakeQuestionAfterBtw_OnlyAtStartOfBox_ForAgentsThatAskAside', () => {
+test('sideQuestionOf_Should_TakeQuestionAfterBtw_OnlyAtStartOfBox', () => {
   assert.deepEqual(
-    {
-      claude: ['/btw where is the retry limit?', '  /btw  which file\nand which line? ', '/btw', '/btwx go on', 'Fix it, /btw keep the tests'].map((text) => sideQuestionOf(text, 'claude')),
-      codex: sideQuestionOf('/btw where is the retry limit?', 'codex'),
-      agy: sideQuestionOf('/btw where is the retry limit?', 'agy'),
-    },
-    { claude: ['where is the retry limit?', 'which file\nand which line?', '', undefined, undefined], codex: 'where is the retry limit?', agy: 'where is the retry limit?' },
-  );
-});
-
-// The archive of a side conversation done, or refused for a known reason; anything else is no reply
-test('parseArchiveReply_Should_TakeDoneOrKnownRefusal_And_NothingElse', () => {
-  assert.deepEqual(
-    [{ ok: true }, { ok: false, error: 'not-taken' }, { ok: false, error: 'exploded' }, 'a proxy error page'].map(parseArchiveReply),
-    [{ ok: true }, { ok: false, error: 'not-taken' }, undefined, undefined],
-  );
-});
-
-// Codex opened a side conversation for the question: the page is told which, to go to it
-test('parseBtwReply_Should_TakeSideConversationCodexOpened', () => {
-  assert.deepEqual(parseBtwReply({ ok: true, side: '01a292ae-3e02-7252-9e03-e31e82094a06' }), { ok: true, side: '01a292ae-3e02-7252-9e03-e31e82094a06' });
-});
-
-test('parseBtwReply_Should_TakeAnswerOrKnownRefusal_And_NothingElse', () => {
-  assert.deepEqual(
-    [{ ok: true, answer: 'In src/config.ts.' }, { ok: false, error: 'box-not-empty' }, { ok: true }, { ok: false, error: 'exploded' }].map(parseBtwReply),
-    [{ ok: true, answer: 'In src/config.ts.' }, { ok: false, error: 'box-not-empty' }, undefined, undefined],
-  );
-});
-
-// What the viewer says to an answer; any other reply — or none — is an answer that did not reach the terminal
-test('parseDialogReply_Should_TakeKnownReplies_And_CountAnyOtherAsNotSent', () => {
-  assert.deepEqual(
-    [{ ok: true }, { ok: false, error: 'no-dialog' }, { ok: false, error: 'exploded' }, undefined].map(parseDialogReply),
-    [{ ok: true }, { ok: false, error: 'no-dialog' }, { ok: false, error: 'send-failed' }, { ok: false, error: 'send-failed' }],
+    ['/btw where is the retry limit?', '  /btw  which file\nand which line? ', '/btw', '/btwx go on', 'Fix it, /btw keep the tests'].map(sideQuestionOf),
+    ['where is the retry limit?', 'which file\nand which line?', '', undefined, undefined],
   );
 });
 
