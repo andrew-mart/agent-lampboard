@@ -183,6 +183,19 @@ test('A note written as soon as another desk is taken up is on that one, though 
   assert.deepEqual([desk(page).notes, page.texts('.panel-name'), page.texts('.unsaved-notice')], [['Count the icons', 'A dark theme'], ['Count the icons'], []]);
 });
 
+test('A note of the desk before opens no more once another one is taken up, though it stands there until the notes of that have come', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  page.viewer.hold('GET /api/notes');
+  await page.press('Release');
+  await page.press(atIdeas);
+
+  await page.press('Freeze on Friday');
+  const opened = page.texts('.panel-name');
+  await page.viewer.release('GET /api/notes');
+
+  assert.deepEqual([opened, page.texts('.panel-name'), desk(page).notes], [[], [], ['A dark theme']]);
+});
+
 test('Notes and pins read before a change, told late, do not undo it', async (t) => {
   const page = await openPage(t, knows, { at: `#/${checkout.id}` });
   page.viewer.hold('GET /api/notes');

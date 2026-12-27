@@ -160,7 +160,10 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
       add: () => openNote(notes.add('', 'panel', '')).focus(),
       edit: notes.edit,
       remove: notes.remove,
-      open: openNote,
+      // those of the desk before stand until the notes of another one taken up have come
+      open(id) {
+        if (notes.now().some((note) => note.id === id)) openNote(id);
+      },
       setShown: notes.setShown,
       move: notes.move,
       editorOf: editing.editorIn('outline'),
