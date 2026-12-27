@@ -116,28 +116,74 @@ test('Typed on over a slow line, the keys wait for the viewer to hear that, and 
   assert.deepEqual([waiting, told(page)], [['c', ''], ['c', '', 'ls\r']]);
 });
 
+/** The terminal of another tab opened, and this one again. @param {Page} page */
+const leavesAndComesBack = async (page) => {
+  await page.press('logs', { in: '.herdr-tab-bar' });
+  await page.press('server', { in: '.herdr-tab-bar' });
+};
+
 // What it shows may be old: the line that lost the key may have lost its stream as well, unnoticed
-test('A key lost, the terminal shows its screen anew for its reader to look at', async (t) => {
-  const page = await openedAtTerminal(t);
-  page.viewer.dropsStreams();
-  await page.viewer.tab('server', { screen: '$ npm start ready' });
+for (const { how, meanwhile } of [
+  { how: 'A key lost', meanwhile: async () => {} },
+  { how: 'A key lost, its terminal opened again meanwhile', meanwhile: leavesAndComesBack },
+]) {
+  test(`${how}, the terminal shows its screen anew for its reader to look at`, async (t) => {
+    const page = await openPage(t, { herdr: { shop: { server, logs: {} } } }, { at: '#/pane/w1:p1' });
+    losesNextKeys(page.viewer);
+    await page.key('c');
+    await meanwhile(page);
+    page.viewer.dropsStreams();
+    await page.viewer.tab('server', { screen: '$ npm start ready' });
+
+    await page.passes(11_000);
+
+    assert.deepEqual(terminal(page), { screen: '$ npm start ready', says: areLost });
+  });
+}
+
+// The Enter would send off what is typed after it
+test('The keys typed in a terminal that is opened again go to it after those typed before it was left', async (t) => {
+  const page = await openPage(t, { herdr: { shop: { server, logs: {} } } }, { at: '#/pane/w1:p1' });
+  page.viewer.hold('POST /api/pane/input');
+
+  await typesKeys(page, ['a', 'Enter'], 0);
+  await leavesAndComesBack(page);
+  await typesKeys(page, ['b'], 0);
+  await page.viewer.release('POST /api/pane/input');
+
+  assert.deepEqual(told(page), ['a', '\rb']);
+});
+
+test('A key lost once its terminal is left, none goes there as that is opened again, until its reader says that they have looked', async (t) => {
+  const page = await openPage(t, { herdr: { shop: { server, logs: {} } } }, { at: '#/pane/w1:p1' });
   losesNextKeys(page.viewer);
+  await typesKeys(page, ['c', 'd'], 0);
 
-  await typesKeys(page, ['c'], 11_000);
+  await page.press('logs', { in: '.herdr-tab-bar' });
+  await page.passes(11_000);
+  const elsewhere = terminal(page).says;
+  await page.press('server', { in: '.herdr-tab-bar' });
+  await typesKeys(page, ['r', 'm', 'Enter'], 0);
+  const back = [told(page), terminal(page).says];
+  await page.press('Type on');
+  await typesKeys(page, ['l', 's', 'Enter'], 0);
 
-  assert.deepEqual(terminal(page), { screen: '$ npm start ready', says: areLost });
+  assert.deepEqual([elsewhere, back], ['', [['c'], areLost]]);
+  assert.deepEqual([toldSince(page, 1), terminal(page).says], ['ls\r', '']);
 });
 
 // By that the viewer refuses the ones given up that come all the same, after those typed since
-test('Each request with keys says where it stands among those of its terminal', async (t) => {
+test('Each request with keys says where it stands among those of its pane, though its terminal is left meanwhile', async (t) => {
   const page = await openPage(t, { herdr: { shop: { server, logs: {} } } }, { at: '#/pane/w1:p1' });
 
   await typesKeys(page, ['l', 's'], 0);
   await page.press('logs', { in: '.herdr-tab-bar' });
   await typesKeys(page, ['w'], 0);
+  await page.press('server', { in: '.herdr-tab-bar' });
+  await typesKeys(page, ['x'], 0);
 
-  const orders = page.viewer.asked('POST /api/pane/input').map(({ body: { typist, turn } }) => ({ typist: String(typist), turn }));
-  assert.deepEqual(orders.map(({ turn }) => turn), [1, 2, 1]);
+  const orders = page.viewer.asked('POST /api/pane/input').map(({ body: { pane, typist, turn } }) => ({ pane, typist: String(typist), turn }));
+  assert.deepEqual(orders.map(({ pane, turn }) => [pane, turn]), [['w1:p1', 1], ['w1:p1', 2], ['w1:p2', 1], ['w1:p1', 3]]);
   assert.equal(new Set(orders.map(({ typist }) => typist)).size, 2);
 });
 

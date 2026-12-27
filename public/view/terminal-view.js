@@ -22,18 +22,40 @@ const smallestFont = 9;
 const charWidth = 0.6;
 
 /**
- * @param {{ pane: string, size: import('../model/herdr.js').PaneSize | undefined }} options — size: unknown until the
- *   page has heard from herdr; the terminal takes it later through resize
- * @returns {{ element: HTMLElement, resize: (size: import('../model/herdr.js').PaneSize) => void, dispose: () => void }}
+ * @typedef {object} TerminalOptions
+ * @property {string} pane
+ * @property {import('../model/herdr.js').PaneSize | undefined} size — unknown until the page has heard from herdr; the terminal
+ *   takes it later through resize
+ *
+ * @typedef {{ element: HTMLElement, resize: (size: import('../model/herdr.js').PaneSize) => void, dispose: () => void }} MountedTerminal
  */
-export function mountTerminal({ pane, size }) {
+
+/**
+ * The page's terminals, one of them shown at a time. What is typed into a pane has one order for as long as the page lives: its
+ * terminal may be left while keys are on their way there, and be opened again before they have come.
+ * @returns {{ mount: (options: TerminalOptions) => MountedTerminal }}
+ */
+export function createTerminals() {
+  /** Of each pane that was opened, by its id. @type {Map<string, KeySender>} */
+  const senders = new Map();
+  return {
+    mount(options) {
+      const keys = senders.get(options.pane) ?? createKeySender(options.pane);
+      senders.set(options.pane, keys);
+      return mountTerminal(options, keys);
+    },
+  };
+}
+
+/** @param {TerminalOptions} options @param {KeySender} keys @returns {MountedTerminal} */
+function mountTerminal({ pane, size }, keys) {
   const host = h('div', { className: 'terminal-host' });
   const notice = createNotice();
   /** The terminal, once xterm.js has come. */
   /** @type {ReturnType<typeof startTerminal> | undefined} */
   let running;
   // what its reader is to look at may be old: the line that lost the keys may have lost the screen's stream as well
-  const keys = createKeySender(pane, { onLost: () => running?.lookAnew() });
+  const letGoOfKeys = keys.watchLoss(() => running?.lookAnew());
   const view = h('div', { className: 'terminal-view' }, [host, h('div', { className: 'terminal-notice', attrs: { role: 'status' } }, [notice.element, keys.notice])]);
   let disposed = false;
   /** The pane's size as last told: the terminal starts at it. */
@@ -62,7 +84,7 @@ export function mountTerminal({ pane, size }) {
       retry.stop();
       running?.dispose();
       // a key on its way may be lost yet
-      running = undefined;
+      letGoOfKeys();
     },
   };
 }
@@ -191,7 +213,8 @@ function followPane(pane, { draw, say }) {
 }
 
 /**
- * Keys to the pane in the order typed: while one request is on its way, the keys typed meanwhile wait and go together.
+ * Keys to the pane in the order typed: while one request is on its way, the keys typed meanwhile wait and go together. All of a
+ * page's to a pane go by one, whichever terminal of that pane was shown as they were typed.
  *
  * Once some are lost, none go any more, those that waited neither, until their reader says that they have looked at the
  * terminal. The rest of a command, its beginning gone, is another command: "rm -rf *" in place of "cd old && rm -rf *". No
@@ -199,12 +222,18 @@ function followPane(pane, { draw, say }) {
  *
  * A request given up may come to the viewer all the same, held up on the way. Each tells its turn, by which the viewer knows
  * one that comes after a later one, and types none of it (server/terminal.js).
+ * @typedef {object} KeySender
+ * @property {HTMLElement} notice — says that some are lost, with a button to type on
+ * @property {(keys: string) => void} send — what the terminal produced: text, Enter as \r, arrows as escape sequences
+ * @property {(onLost: () => void) => () => void} watchLoss — the terminal shown now is told once some may be lost: its reader is to
+ *   look at it. Returned: what lets go of it
+ *
  * @param {string} pane
- * @param {{ onLost: () => void }} parts — onLost: some may be lost, and their reader is told to look at the terminal
- * @returns {{ notice: HTMLElement, send: (keys: string) => void }} — notice: says so, with a button to type on; send: what the
- *   terminal produced: text, Enter as \r, arrows as escape sequences
+ * @returns {KeySender}
  */
-function createKeySender(pane, { onLost }) {
+function createKeySender(pane) {
+  /** @type {(() => void) | undefined} */
+  let tellLoss;
   const typist = newId();
   let turn = 0;
   /** Typed while a request is on its way. */
@@ -225,7 +254,7 @@ function createKeySender(pane, { onLost }) {
     }
     areLost = true;
     notice.hidden = false;
-    onLost();
+    tellLoss?.();
   };
 
   const typeOn = h('button', { className: 'terminal-type-on', text: 'Type on', attrs: { type: 'button' } });
@@ -244,6 +273,12 @@ function createKeySender(pane, { onLost }) {
       if (areLost) return;
       if (isTelling) waiting += keys;
       else void tell(keys);
+    },
+    watchLoss(onLost) {
+      tellLoss = onLost;
+      return () => {
+        tellLoss = undefined;
+      };
     },
   };
 }
