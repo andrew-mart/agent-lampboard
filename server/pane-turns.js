@@ -10,46 +10,55 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createTurnsByPlace } from './turns.js';
 
 /**
+ * @typedef {import('./session-panes.js').PanePlace} PanePlace
  * @typedef {import('./session-panes.js').SessionPlace} SessionPlace
  * @typedef {import('./session-panes.js').NoPlace} NoPlace
- *
- * @typedef {object} HeldPane — a pane as a piece of work has it
- * @property {SessionPlace} place
+ */
+
+/**
+ * A pane as a piece of work has it.
+ * @template {PanePlace} [Place=SessionPlace]
+ * @typedef {object} HeldPane
+ * @property {Place} place
  * @property {() => Promise<boolean>} isHeld — whether a key may go there now
  * @property {AbortSignal} signal — tells the work to give up: it types nothing from then on, and is waited for
- *
- * @typedef {object} Panes
- * @property {(session: string) => Promise<SessionPlace | NoPlace>} find — where a session runs now (session-panes.js)
- * @property {(place: SessionPlace) => Promise<boolean>} isThere — whether the process found there has the pane's keys still
+ */
+
+/**
+ * @typedef {object} Panes — as session-panes.js tells of them
+ * @property {(session: string) => Promise<SessionPlace | NoPlace>} find — where a session runs now
+ * @property {(pane: string) => Promise<PanePlace | NoPlace>} startedIn — where an agent runs now that was just started in a pane
+ * @property {(place: PanePlace) => Promise<boolean>} isThere — whether the process found there has the pane's keys still
  */
 
 /** @typedef {ReturnType<typeof createPaneTurns>} PaneTurns */
 
 /** @param {Panes} panes */
-export function createPaneTurns({ find, isThere }) {
+export function createPaneTurns({ find, startedIn, isThere }) {
   const turns = createTurnsByPlace();
 
   /**
+   * @template {PanePlace} Place
    * @template Done
-   * @param {string} session
-   * @param {(pane: HeldPane) => Promise<Done>} work
-   * @param {AbortSignal} signal
-   * @param {number | undefined} patienceMs
+   * @param {() => Promise<Place | NoPlace>} findNow — which pane it is
+   * @param {(pane: HeldPane<Place>) => Promise<Done>} work
+   * @param {readonly AbortSignal[]} signals — that tell the work to give up, beside the one of the pane's turn
+   * @param {number} [patienceMs]
    * @returns {Promise<Done | { ok: false, error: NoPlace['kind'] }>}
    */
-  async function inItsPane(session, work, signal, patienceMs) {
-    const place = await find(session);
+  async function inItsPane(findNow, work, signals, patienceMs) {
+    const place = await findNow();
     if (place.kind !== 'pane') return { ok: false, error: place.kind };
     const hasToWait = !turns.isFree(place.pane);
     const outcome = await turns.take(place.pane, async (inPane) => {
       // what the other session of a terminal has going on there may take minutes
-      const now = hasToWait ? await find(session) : place;
+      const now = hasToWait ? await findNow() : place;
       if (now.kind !== 'pane' || now.pane !== place.pane) return undefined;
-      const either = AbortSignal.any([signal, inPane]);
-      const isHeld = async () => !either.aborted && (await isThere(now)) && !either.aborted;
-      return { of: await work({ place: now, isHeld, signal: either }) };
+      const signal = AbortSignal.any([...signals, inPane]);
+      const isHeld = async () => !signal.aborted && (await isThere(now)) && !signal.aborted;
+      return { of: await work({ place: now, isHeld, signal }) };
     }, patienceMs);
-    return outcome === undefined ? inItsPane(session, work, signal, patienceMs) : outcome.of;
+    return outcome === undefined ? inItsPane(findNow, work, signals, patienceMs) : outcome.of;
   }
 
   return {
@@ -62,7 +71,15 @@ export function createPaneTurns({ find, isThere }) {
      * @param {number} [patienceMs] - what is under way there is told to give up then; unless told it takes as long as it does
      * @returns {Promise<Done | { ok: false, error: NoPlace['kind'] }>}
      */
-    take: (session, work, patienceMs) => turns.take(session, (signal) => inItsPane(session, work, signal, patienceMs), patienceMs),
+    take: (session, work, patienceMs) => turns.take(session, (signal) => inItsPane(() => find(session), work, [signal], patienceMs), patienceMs),
+    /**
+     * Work in a pane that an agent was just started in, which tells no session yet, in the pane's turn; refused when nothing runs there.
+     * @template Done
+     * @param {string} pane
+     * @param {(pane: HeldPane<PanePlace>) => Promise<Done>} work
+     * @returns {Promise<Done | { ok: false, error: NoPlace['kind'] }>}
+     */
+    takeIn: (pane, work) => inItsPane(() => startedIn(pane), work, []),
     watch: turns.watch,
     /** Whether nothing is under way in a pane, by its id. */
     isFree: turns.isFree,

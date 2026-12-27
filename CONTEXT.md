@@ -134,9 +134,9 @@ The rest is in `public/view/`:
 
 ## Rules that hold across modules
 
-- **The viewer presses a key in an agent's terminal only right after a look that shows what the key is for** (`server/prompt-box.js`, `server/dialog-answer.js`),
-  and while the agent has the pane's keys (`isHeld` in `server/pane-turns.js`; `server/trust.js` does not ask that). Otherwise Enter allows a command just asked about, or a shell runs the prompt.
-- **In the pane of a session the viewer does one thing at a time** (`server/pane-turns.js`). Otherwise the keys of a prompt pick something in the menu that a rewind has open.
+- **The viewer presses a key in an agent's terminal only right after a look that shows what the key is for** (`server/prompt-box.js`, `server/dialog-answer.js`, `server/trust.js`),
+  and while the agent has the pane's keys (`isHeld` in `server/pane-turns.js`). Otherwise Enter allows a command just asked about, or a shell runs the prompt.
+- **In an agent's pane the viewer does one thing at a time** (`server/pane-turns.js`). Otherwise the keys of a prompt pick something in the menu that a rewind has open.
 - **Where a session runs is asked anew before anything is typed there** (`find` in `server/session-panes.js`). A pane's id from before may be another session's by then.
 - **Only the viewer says what became of a prompt.** The page tells it a prompt under an id, as often as it takes, and the viewer types it once (`server/told-once.js`).
   Until the viewer has answered, the prompt stays in the line (`public/view/outbox.js`). Otherwise a lost answer means a prompt typed twice, or not at all.

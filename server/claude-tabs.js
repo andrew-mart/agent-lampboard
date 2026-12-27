@@ -27,7 +27,7 @@ import { latestRecords, processKey } from './registry.js';
  *   forkedFrom: the session this one goes on from as a fork of it, while it runs in a pane; until its first new message
  *   Claude Code keeps its conversation in that one's transcript alone
  */
-export function claudeInTabs({ command, gptCommand, readRecords }, { state, sessions, restart, trustFolder }) {
+export function claudeInTabs({ command, gptCommand, readRecords }, { state, sessions, restart }) {
   /** The processes of Claude Code's registry at the last look at herdr, by their keys (registry.js). @type {ReadonlySet<string>} */
   let processesSeen = new Set();
   /**
@@ -147,8 +147,8 @@ export function claudeInTabs({ command, gptCommand, readRecords }, { state, sess
         started(pane, at) {
           if (throughGpt) gptPanes.add(pane);
           if (from?.as === 'resume') launches.set(from.session, { launcher: throughGpt ? 'claude-gpt' : 'claude', at });
-          trustFolder(pane);
         },
+        trustsFolder: true,
       };
     },
     async end(pane, session) {
