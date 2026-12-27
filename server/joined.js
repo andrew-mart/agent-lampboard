@@ -58,15 +58,15 @@ export function lastPath(parts) {
 
 /**
  * Remembers the answer to a question about a transcript, and works it out again only when the transcript has changed. The
- * pages ask such questions every few seconds of every open session, and most sessions are at rest. An answer is kept for
- * each transcript ever asked about, so it should be small.
+ * pages ask such questions every few seconds of every open session, and most sessions are at rest. All who ask at once share
+ * one answer. An answer is kept for each transcript ever asked about, so it should be small.
  * @template T
  * @param {(file: TranscriptFile) => Promise<T>} tell
  * @returns {(file: TranscriptFile) => Promise<T | undefined>} It gives nothing for a transcript that is gone.
  */
 export function whileUnchanged(tell) {
   /** The answers, by the file that a transcript grows in, each with that file's time and size. */
-  /** @type {Map<string, { stamp: string, told: T }>} */
+  /** @type {Map<string, { stamp: string, told: Promise<T> }>} */
   const known = new Map();
   return async (file) => {
     const path = lastPath(file.parts);
@@ -75,9 +75,13 @@ export function whileUnchanged(tell) {
     const stamp = `${info.mtimeMs}:${info.size}`;
     const before = known.get(path);
     if (before?.stamp === stamp) return before.told;
-    const told = await tell(file);
-    known.set(path, { stamp, told });
-    return told;
+    const now = { stamp, told: tell(file) };
+    known.set(path, now);
+    return now.told.catch((error) => {
+      // whoever asks next may have an answer
+      if (known.get(path) === now) known.delete(path);
+      throw error;
+    });
   };
 }
 
