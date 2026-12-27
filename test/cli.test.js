@@ -10,6 +10,7 @@ import { main, viewerPidFromHealth } from '../cli/main.js';
 import { chooseStateDir } from '../cli/serve.js';
 import { isTemporaryInstall } from '../cli/shortcut.js';
 import { agyHome } from '../test-support/agy-home.js';
+import { listeningHerdr } from '../test-support/listening-herdr.js';
 import { tempDir } from '../test-support/temp-dir.js';
 
 test('isTemporaryInstall_Should_RecognizeNpxCacheOnEverySystem', () => {
@@ -238,19 +239,21 @@ test('A mistake in the settings of the other computers starts no viewer, and sto
 });
 
 /**
- * A viewer started by its command, in a process of its own, for a user with this home folder.
+ * A viewer started by its command, in a process of its own, for a user with this home folder and no program installed: an
+ * agent of whoever runs the tests is not to be started.
  * @param {import('node:test').TestContext} t
  * @param {string} home
  * @param {readonly string[]} options
+ * @param {Readonly<Record<string, string>>} [more] - of the environment
  * @returns {Promise<string>} — its address
  */
-async function startedFor(t, home, options) {
+async function startedFor(t, home, options, more) {
   const free = http.createServer();
   await new Promise((done) => free.listen(0, '127.0.0.1', () => done(undefined)));
   const address = free.address();
   const port = String(typeof address === 'object' && address !== null ? address.port : 0);
   await new Promise((done) => free.close(done));
-  const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex') };
+  const env = { ...process.env, PATH: join(home, 'no-programs'), HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: join(home, 'claude'), CODEX_HOME: join(home, 'codex'), ...more };
   const viewer = spawn(process.execPath, [fileURLToPath(new URL('../bin/agent-lampboard.js', import.meta.url)), '--no-open', '--port', port, ...options], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => viewer.kill());
   for await (const said of viewer.stdout.iterator({ destroyOnReturn: false })) if (String(said).includes('Press Ctrl+C')) break;
@@ -289,6 +292,30 @@ test('The viewer started by its command finds what each agent keeps, where that 
   const used = await Promise.all(['/api/usage', '/api/usage/codex', '/api/usage/agy'].map(async (address) => (await ask(address)).fiveHour?.percent));
   assert.deepEqual(used, [41, 28, 35]);
   assert.deepEqual([(await ask('/api/codex/models')).models.length, (await ask('/api/agy/models')).models.length], [1, 1]);
+});
+
+test('A new tab starts each agent by the command that the command line gives for it, in the herdr that the environment names', async (t) => {
+  const home = tempDir('cli-home-');
+  await mkdir(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+  const shell = { workspace_id: 'w1', tab_id: 'w1:t1', pane_id: 'w1:p1', terminal_id: 'terminal-1', cwd: home };
+  const tab = { workspace_id: 'w1', tab_id: 'w1:t1', number: 1, label: 'beans', agent_status: 'unknown' };
+  /** @type {Readonly<Record<string, object>>} */
+  const results = {
+    'session.snapshot': { snapshot: { workspaces: [{ workspace_id: 'w1', number: 1, label: 'garden' }], tabs: [tab], panes: [shell], agents: [], layouts: [] } },
+    'tab.create': { tab: { tab_id: 'w1:t2' }, root_pane: { pane_id: 'w1:p2' } },
+    'pane.read': { read: { text: '~ $' } },
+  };
+  const herdr = await listeningHerdr(t, ({ method }) => ({ result: results[method] ?? {} }));
+  const commands = ['--claude-command', 'my-claude', '--claude-gpt-command', 'my-claude-gpt', '--codex-command', 'my-codex', '--agy-command', 'my-agy'];
+  const origin = await startedFor(t, home, commands, { HERDR_BIN_PATH: 'no-herdr', HERDR_SOCKET_PATH: herdr.socketPath });
+
+  const headers = { Origin: origin, 'Content-Type': 'application/json', 'X-Viewer': '1' };
+  for (const start of ['claude', 'claude-gpt', 'codex', 'agy']) {
+    await fetch(`${origin}/api/herdr/createTab`, { method: 'POST', headers, body: JSON.stringify({ tab: tab.tab_id, start }) });
+  }
+
+  const typed = herdr.requests.filter(({ method }) => method === 'pane.send_text').map(({ params }) => params);
+  assert.deepEqual(typed, ['my-claude', 'my-claude-gpt', 'my-codex', 'my-agy'].map((text) => ({ pane_id: 'w1:p2', text })));
 });
 
 test('The viewer started by its command has what the command line tells of it', async (t) => {
