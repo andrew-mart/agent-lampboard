@@ -51,6 +51,8 @@ export function vscodeAddresses({ computer: { vscode }, isFromPage }) {
     if (!isFromPage(request)) return refuse(response, 403, 'Forbidden: VS Code is reached from the viewer only');
     const target = await vscode.target();
     if (target === undefined) return refuse(response, 503, 'VS Code did not start');
+    // whoever asked may have left while VS Code started, which takes seconds
+    if (response.destroyed) return;
     const upstream = http.request({ host: '127.0.0.1', port: target.port, method: request.method, path: request.url, headers: headersFor(request.headers, target) }, (reply) => {
       response.writeHead(reply.statusCode ?? 502, reply.headers);
       reply.pipe(response);
@@ -59,6 +61,8 @@ export function vscodeAddresses({ computer: { vscode }, isFromPage }) {
       if (!response.headersSent) refuse(response, 502, 'VS Code did not answer');
       else response.end();
     });
+    // whoever asked left midway: VS Code need not wait for the rest of what they send, nor finish its answer
+    response.once('close', () => upstream.destroy());
     request.pipe(upstream);
   }
 
@@ -69,6 +73,9 @@ export function vscodeAddresses({ computer: { vscode }, isFromPage }) {
   async function joinSocket({ request, socket, head }) {
     const target = await vscode?.target();
     if (target === undefined) return refuseSocket(socket, '403 Forbidden');
+    // the page may have left meanwhile: its end is told once, and was
+    if (socket.readableEnded) socket.destroy();
+    if (socket.destroyed) return;
     const upstream = net.connect(target.port, '127.0.0.1', () => {
       upstream.write(`${request.method} ${request.url} HTTP/1.1\r\n${headerLines(headersFor(request.headers, target)).join('\r\n')}\r\n\r\n`);
       if (head.length > 0) upstream.write(head);

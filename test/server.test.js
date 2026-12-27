@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { readdirSync, readlinkSync } from 'node:fs';
 import { appendFile, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { gunzipSync } from 'node:zlib';
@@ -13,6 +16,7 @@ import {execFileSync} from 'node:child_process';
 import { agyHome, agyTranscript } from '../test-support/agy-home.js';
 import { gitRepo } from '../test-support/git-repo.js';
 import { createAgyConversations } from '../server/agy-conversations.js';
+import { folderAddress } from '../public/model/folder-address.js';
 import { readReply } from '../public/model/herdr-commands.js';
 import { isRecord } from '../public/model/narrow.js';
 import { palettes } from '../public/model/palettes.js';
@@ -2961,6 +2965,96 @@ test('vendor_Should_ServeFileViewsAssets_And_NothingAboveThem', async (t) => {
     { bundle: [bundle.status, bundle.headers.get('content-type')], map: map.status, decoder: [decoder.status, decoder.headers.get('content-type')], above: above.status },
     { bundle: [200, 'text/javascript; charset=utf-8'], map: 200, decoder: [200, 'application/wasm'], above: 404 },
   );
+});
+
+// A tab is closed, a connection breaks. The system tells which files a process has open on Linux alone
+test('A file is let go of when whoever asked for it leaves in the middle, or before it begins', { skip: process.platform !== 'linux' }, async (t) => {
+  const { base, root } = await withServer(t);
+  const path = join(root, 'scan.pdf');
+  // more than waits between the two on its way
+  await writeFile(path, Buffer.alloc(50 * 1024 * 1024));
+  const timesOpen = () => readdirSync('/proc/self/fd').filter((name) => {
+    try {
+      return readlinkSync(`/proc/self/fd/${name}`) === path;
+    } catch {
+      return false; // closed meanwhile, as that of the folder just read
+    }
+  }).length;
+
+  for (const address of [folderAddress(path, 'off'), `/api/file/download?path=${encodeURIComponent(path)}`]) {
+    /** @type {http.IncomingMessage} */
+    const reply = await new Promise((done) => http.get(base + address, done));
+    assert.equal(timesOpen(), 1, address);
+    reply.destroy();
+    for (let times = 0; times < 20; times++) {
+      const asked = http.get(base + address).on('error', () => undefined);
+      asked.once('finish', () => asked.destroy());
+      await new Promise((done) => asked.once('close', done));
+    }
+    for (let looks = 0; looks < 100 && timesOpen() > 0; looks++) await delay(20);
+    assert.equal(timesOpen(), 0, address);
+  }
+});
+
+test('VS Code is let go of when whoever asks it leaves in the middle of what they send, or are sent', { timeout: 5000 }, async (t) => {
+  /** The connections to it, each once it is over. @type {Promise<unknown>[]} */
+  const over = [];
+  // it answers with the first half, and waits for the rest of what it is sent
+  const code = http.createServer((request, response) => {
+    over.push(new Promise((done) => request.socket.once('close', done)));
+    response.write('half');
+  });
+  await new Promise((done) => code.listen(0, '127.0.0.1', () => done(undefined)));
+  t.after(() => {
+    code.closeAllConnections();
+    code.close();
+  });
+  const address = code.address();
+  const target = { port: typeof address === 'object' && address !== null ? address.port : 0, token: 'token' };
+  const { base } = await withServer(t, { vscode: { target: async () => target, openDesktop: async () => false, close: () => undefined } });
+
+  for (const [method, headers, sent] of /** @type {const} */ ([['GET', {}, ''], ['POST', { 'Content-Length': '1000' }, 'half']])) {
+    const asked = http.request(`${base}/vscode/files`, { method, headers });
+    asked.write(sent);
+    if (method === 'GET') asked.end();
+    const [reply] = await once(asked, 'response');
+    reply.destroy();
+  }
+
+  await Promise.all(over);
+  assert.equal(over.length, 2);
+});
+
+// The first page to ask starts it, which takes seconds
+test('VS Code is not asked for a page that has left while it started', async (t) => {
+  let asked = 0;
+  const code = net.createServer((socket) => {
+    asked++;
+    socket.destroy();
+  });
+  await new Promise((done) => code.listen(0, '127.0.0.1', () => done(undefined)));
+  t.after(() => code.close());
+  const address = code.address();
+  const target = { port: typeof address === 'object' && address !== null ? address.port : 0, token: 'token' };
+  /** @type {(target: import('../server/vscode.js').VsCodeTarget) => void} */
+  let start = () => undefined;
+  /** @type {Promise<import('../server/vscode.js').VsCodeTarget>} */
+  const started = new Promise((done) => (start = done));
+  const { base, port } = await withServer(t, { vscode: { target: () => started, openDesktop: async () => false, close: () => undefined } });
+
+  for (const upgrade of ['', 'Connection: Upgrade\r\nUpgrade: websocket\r\n']) {
+    for (const leave of /** @type {const} */ (['destroy', 'resetAndDestroy'])) {
+      const socket = net.connect(port, '127.0.0.1');
+      socket.write(`GET /vscode/files HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${base}\r\n${upgrade}\r\n`);
+      await delay(50);
+      socket[leave]();
+    }
+  }
+  await delay(50);
+  start(target);
+  await delay(200);
+
+  assert.equal(asked, 0);
 });
 
 /**

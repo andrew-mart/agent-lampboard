@@ -312,7 +312,7 @@ async function sendDownload({ request, response }, path) {
     response.writeHead(200, { ...headers, 'Content-Length': String(found.size) });
   }
   // the device gone midway: nothing to tell it — it asks for the rest when it can
-  await pipeline(createReadStream(found.path, bytes), response).catch(() => response.destroy());
+  return sendBytes(response, createReadStream(found.path, bytes));
 }
 
 /**
@@ -372,10 +372,24 @@ async function sendFolderFile({ url, response }, folder, inside) {
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
   });
-  createReadStream(outcome.path)
-    .on('error', () => response.destroy())
-    .on('end', () => response.end(ending))
-    .pipe(response, { end: false });
+  return sendBytes(response, createReadStream(outcome.path), ending);
+}
+
+/**
+ * A file's bytes sent, and what comes after them. The file is let go of in any case: whoever asked may leave midway, or have left
+ * before it began, and then Node's pipeline closes nothing.
+ * @param {import('../http.js').ServerResponse} response
+ * @param {import('node:fs').ReadStream} file
+ * @param {Buffer} [ending]
+ */
+async function sendBytes(response, file, ending) {
+  try {
+    await pipeline(file, response, { end: false });
+    response.end(ending);
+  } catch {
+    file.destroy();
+    response.destroy();
+  }
 }
 
 /**
