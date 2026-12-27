@@ -7,6 +7,7 @@ import { uploadAddress } from '../model/attachments.js';
 import { boxWith, notHeard, outOfReach, whatCan } from '../model/box-state.js';
 import { btwMessage, composerState, noAnswer, oneAfterAnother, parseHeldCut, parseLiveState, promptCutMessage, promptForBox, sideQuestionOf } from '../model/composer.js';
 import { newId } from '../model/new-id.js';
+import { sessionAddress } from '../model/page-address.js';
 import { askViewer, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { createBoxPrompts } from './box-prompts.js';
 import { createTerminalCommands } from './box-terminal.js';
@@ -38,7 +39,8 @@ const saidMs = 4000;
  *   session, told of first when the agent had written down the one with this id last
  * @property {(session: string) => string | undefined} lastInFeed — the id of the prompt that the agent of a session wrote down
  *   last, as far as its feed on the page knows
- * @property {(side: string) => void} onSideOpened — Codex answers a question in a side conversation, a session of its own
+ * @property {import('./page-address.js').PageAddress['willLead']} willLead — asked for as a question goes aside: Codex answers in a
+ *   side conversation, a session of its own, and the page goes there if its reader waits for that still
  */
 
 /**
@@ -209,9 +211,10 @@ function createPromptBox(session, page) {
   const side = createSideQuestion(session, { onChange: () => set({ sideQuestion: side.now(), answered: side.answered() }) });
   /** @param {string} question */
   const ask = async (question) => {
+    const lead = page.willLead();
     const reply = side.ask(question);
     set({ notice: undefined });
-    takeReply(question, await reply);
+    takeReply(question, await reply, lead);
   };
   /** The side question in the box asked. @param {string} question — none: the answers so far are shown again */
   const askAside = (question) => {
@@ -229,10 +232,11 @@ function createPromptBox(session, page) {
    * there since: Enter would ask them aside with it. It stays over the box then.
    * @param {string} question
    * @param {import('../model/composer.js').BtwReply | undefined} reply
+   * @param {import('./page-address.js').Lead} lead
    */
-  const takeReply = (question, reply) => {
+  const takeReply = (question, reply, lead) => {
     if (reply?.ok === true) {
-      if ('side' in reply) page.onSideOpened(reply.side);
+      if ('side' in reply) lead(sessionAddress(reply.side));
       return;
     }
     const why = reply === undefined ? noAnswer : btwMessage(reply.error, agent);
@@ -314,7 +318,10 @@ function createPromptBox(session, page) {
       prompts.showLine();
       // asked by a page before this one, reloaded since: its request went with it
       const left = side.leftAsking();
-      if (left !== undefined) void side.askForAnswer(left).then((reply) => takeReply(left, reply));
+      if (left !== undefined) {
+        const lead = page.willLead();
+        void side.askForAnswer(left).then((reply) => takeReply(left, reply, lead));
+      }
       const polling = pollWhileShown(window, { ask: look, everyMs: lookEveryMs, first: 'now' });
       poke = () => polling.poke();
       // online again, what waits is not to wait for the next look

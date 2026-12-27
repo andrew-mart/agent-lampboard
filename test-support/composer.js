@@ -18,7 +18,7 @@ const noPhrases = { count: createPhraseCount(async () => []), shown: () => false
  * The boxes of a page: they are gone with it, and a page opened anew has others.
  * @param {{ onSent?: (text: string) => void }} [page] - onSent: a prompt the terminal took
  */
-export const boxesOfPage = ({ onSent = nothing } = {}) => createPromptBoxes({ onTaken: (_session, text) => onSent(text), lastInFeed: nothing, onSideOpened: nothing });
+export const boxesOfPage = ({ onSent = nothing } = {}) => createPromptBoxes({ onTaken: (_session, text) => onSent(text), lastInFeed: nothing, willLead: () => () => false });
 
 /**
  * The box of a session shown: Claude Code's unless told, on a page of its own unless its boxes are given.

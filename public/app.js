@@ -249,8 +249,7 @@ const boxes = createPromptBoxes({
     phrases.onSent();
   },
   lastInFeed: (id) => column.feedOf(id)?.view.lastPrompt(),
-  // /btw in Codex opens a side conversation: the page goes to it
-  onSideOpened: (side) => address.go(sessionAddress(side)),
+  willLead: address.willLead,
 });
 /** Those sent most, over whichever box is shown. */
 const phrases = createPhrases(settings);
