@@ -712,3 +712,230 @@ test('A listener that listens no more is held no more, though others go on with 
   assert.equal(await stillHeld(views), 0);
   assert.deepEqual(store.now(), []);
 });
+
+// ---------- What sessions have in common: the notes of a desk that several are at
+
+/**
+ * The lists of two sessions, each its own as yet, with what the test has them do: the first left again, as a page leaves a
+ * session for another, and the second shown.
+ * @param {import('node:test').TestContext} t
+ */
+function storesOfTwo(t) {
+  openBarePage(t);
+  const viewer = createViewerByHand();
+  const [ann, ben] = [`${t.name}, Ann's`, `${t.name}, Ben's`];
+  /** @param {string} session */
+  const open = (session) => createViewerStore({ ...words, session });
+  const [reading, change] = [() => viewer.next('GET /api/words'), () => viewer.next('POST /api/words')];
+  return { viewer, ann, ben, open, reading, change, desk: `${t.name}, the desk` };
+}
+
+test('What sessions have in common is one list: changed beside one it shows at the others at once, and is told as that one\'s', async (t) => {
+  const { ann, ben, open, reading, change, desk } = storesOfTwo(t);
+  const first = open(ann);
+  first.haveInCommon(desk);
+  await reading().answer(['A']);
+  /** What the first is told of, though it was left. @type {(readonly string[])[]} */
+  const heard = [];
+  first.hearForGood(() => void heard.push(first.now()));
+  first.dispose();
+  const second = open(ben);
+  second.haveInCommon(desk);
+  const atOnce = second.now();
+
+  void second.change({ add: 'B' });
+  void first.change({ add: 'C' });
+  const [shown, heardOf] = [[first.now(), second.now()], [...heard]];
+  const told = change();
+  await told.answer(['A', 'B']);
+
+  assert.deepEqual([atOnce, shown, heardOf], [['A'], [['A', 'B', 'C'], ['A', 'B', 'C']], [['A', 'B'], ['A', 'B', 'C']]]);
+  assert.deepEqual([told.body, change().body], [{ session: ben, change: { add: 'B' } }, { session: ann, change: { add: 'C' } }]);
+});
+
+test('What sessions have in common is read as that of the one shown', async (t) => {
+  const { viewer, ann, ben, open, reading, desk } = storesOfTwo(t);
+  const [first, second] = [open(ann), open(ben)];
+  for (const store of [first, second]) store.haveInCommon(desk);
+  first.dispose();
+  while (viewer.waiting().length > 0) await reading().answer([]);
+
+  comeBackToTheWindow();
+  const asked = reading();
+  await asked.answer(['A']);
+
+  assert.deepEqual([asked.query, viewer.waiting(), first.now()], [{ session: ben }, [], ['A']]);
+});
+
+test('What was changed before it was in common with others goes along, and is theirs too', async (t) => {
+  const { ann, ben, open, reading, change, desk } = storesOfTwo(t);
+  const [first, second] = [open(ann), open(ben)];
+  first.haveInCommon(desk);
+  await reading().answer(['A']);
+  void second.change({ add: 'B' });
+  const toldBefore = change();
+
+  second.haveInCommon(desk);
+  const inCommon = [first.now(), second.now()];
+  const toldAgain = change();
+  await toldBefore.answer(['B']);
+  const afterTheFirstAnswer = first.now();
+  await toldAgain.answer(['A', 'B', 'C']);
+
+  assert.deepEqual([inCommon, afterTheFirstAnswer], [[['A', 'B'], ['A', 'B']], ['A', 'B']]);
+  assert.equal(toldAgain.changeId, toldBefore.changeId, 'under its id, by which the viewer makes it once');
+  assert.deepEqual([first.now(), second.now()], [['A', 'B', 'C'], ['A', 'B', 'C']]);
+});
+
+test('A session that has another list in common from now on leaves the others theirs, and takes along what it changed and waits', async (t) => {
+  const { viewer, ann, ben, open, reading, change, desk } = storesOfTwo(t);
+  const [first, second] = [open(ann), open(ben)];
+  for (const store of [first, second]) store.haveInCommon(desk);
+  while (viewer.waiting().length > 0) await reading().answer(['A']);
+  void first.change({ add: 'B' });
+  void second.change({ add: 'C' });
+  const told = change();
+
+  second.haveInCommon(`${desk}, another`);
+  const left = [first.now(), second.now()];
+  const taken = change();
+  await taken.answer(['Z', 'C']);
+  await told.answer(['A', 'B']);
+
+  assert.deepEqual([left, taken.body], [[['A', 'B'], ['C']], { session: ben, change: { add: 'C' } }]);
+  assert.deepEqual([first.now(), second.now()], [['A', 'B'], ['Z', 'C']]);
+});
+
+test('Whether the viewer has all that was changed is told as a session leaves with what waits: it has not', async (t) => {
+  const { ben, open, desk } = storesOfTwo(t);
+  const store = open(ben);
+  store.haveInCommon(desk);
+  void store.change({ add: 'A' });
+  const hasAll = store.flush();
+
+  store.haveInCommon(`${desk}, another`);
+
+  assert.equal(await Promise.race([hasAll, settled().then(() => 'never told')]), false);
+});
+
+test('Nothing asked for as a session\'s before it left the others comes to them: it may be of what it has by then', async (t) => {
+  const { viewer, ann, ben, open, reading, desk } = storesOfTwo(t);
+  const [first, second] = [open(ann), open(ben)];
+  for (const store of [first, second]) store.haveInCommon(desk);
+  first.dispose();
+  while (viewer.waiting().length > 0) await reading().answer(['A']);
+  comeBackToTheWindow();
+  const asked = reading();
+
+  second.haveInCommon(`${desk}, another`);
+  await asked.answer(['Z']);
+
+  assert.deepEqual([first.now(), second.now()], [['A'], []]);
+});
+
+test('Left by all, what sessions had in common shows as it was to the next one, and is read anew as any other', async (t) => {
+  const { viewer, ann, open, reading, desk } = storesOfTwo(t);
+  const store = open(ann);
+  store.haveInCommon(desk);
+  await reading().answer(['A']);
+  store.haveInCommon(undefined);
+  await reading().answer([]);
+
+  store.haveInCommon(desk);
+  const comeBackTo = store.now();
+  await reading().answer(['A', 'B']);
+  comeBackToTheWindow();
+  await reading().answer(['A', 'B', 'C']);
+
+  assert.deepEqual([comeBackTo, store.now(), viewer.waiting()], [['A'], ['A', 'B', 'C'], []]);
+});
+
+test('Who comes to a list in common is told of it at once, unless the viewer has not told it yet', async (t) => {
+  const { viewer, ann, ben, open, reading, desk } = storesOfTwo(t);
+  const [first, second] = [open(ann), open(ben)];
+  /** @type {(readonly string[])[]} */
+  const heard = [];
+  second.onChange((list) => void heard.push(list));
+
+  first.haveInCommon(`${desk}, not told yet`);
+  second.haveInCommon(`${desk}, not told yet`);
+  const ofOneNotTold = [...heard];
+  first.haveInCommon(desk);
+  await viewer.answersEach('GET /api/words', viewer.waiting().map(() => ['A']));
+  heard.length = 0;
+  second.haveInCommon(desk);
+
+  assert.deepEqual([ofOneNotTold, heard], [[], [['A']]]);
+});
+
+test('The answer to a change that went along with its session ends none of those that wait behind it', async (t) => {
+  const { ann, ben, open, change, desk } = storesOfTwo(t);
+  const [first, second] = [open(ann), open(ben)];
+  for (const store of [first, second]) store.haveInCommon(desk);
+  void second.change({ add: 'A' });
+  void first.change({ add: 'B' });
+  const told = change();
+
+  second.haveInCommon(`${desk}, another`);
+  await change().answer(['A']);
+  await told.answer(['A']);
+
+  assert.deepEqual([first.now(), change().body], [['B'], { session: ann, change: { add: 'B' } }]);
+});
+
+test('Changes of two sessions are not told as one, though they could be: each is told as made at its own', async (t) => {
+  const { viewer, ann, ben, desk } = storesOfTwo(t);
+  /** @type {typeof words.apply} */
+  const apply = (list, { add }) => [...list, add];
+  const joining = { ...words, apply, join: (/** @type {{ add: string }} */ earlier, /** @type {{ add: string }} */ later) => ({ add: `${earlier.add}${later.add}` }) };
+  const [first, second] = [ann, ben].map((session) => createViewerStore({ ...joining, session }));
+  assert.ok(first && second);
+  for (const store of [first, second]) store.haveInCommon(desk);
+
+  void first.change({ add: 'A' });
+  for (const add of ['B', 'C']) void first.change({ add });
+  for (const add of ['D', 'E']) void second.change({ add });
+  const told = await viewer.answersEach('POST /api/words', [['A'], ['A', 'BC'], ['A', 'BC', 'DE']]);
+
+  assert.deepEqual(told, [{ session: ann, change: { add: 'A' } }, { session: ann, change: { add: 'BC' } }, { session: ben, change: { add: 'DE' } }]);
+});
+
+test('The browser is to ask before the page is closed as long as what went along with a session waits', async (t) => {
+  const { ben, open, change, desk } = storesOfTwo(t);
+  const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const store = open(ben);
+  store.haveInCommon(desk);
+  void store.change({ add: 'A' });
+  const told = change();
+
+  store.haveInCommon(`${desk}, another`);
+  const waiting = asks();
+  await change().answer(['A']);
+  await told.answer(['A']);
+
+  assert.deepEqual([waiting, asks()], [true, false]);
+});
+
+test('What a session had of its own is held no more once it has another list in common', async (t) => {
+  const { ann, ben, open, reading, desk } = storesOfTwo(t);
+  const first = open(ann);
+  first.haveInCommon(desk);
+  await reading().answer(['A']);
+  /** @type {WeakRef<object>[]} */
+  const own = [];
+  const second = createViewerStore({
+    ...words,
+    session: ben,
+    parse(answer) {
+      const list = words.parse(answer);
+      own.push(new WeakRef(list));
+      return list;
+    },
+  });
+  await reading().answer(['A']);
+
+  second.haveInCommon(desk);
+  await reading().answer(['A', 'B']);
+
+  assert.deepEqual([second.now(), await stillHeld(own)], [['A', 'B'], 0]);
+});

@@ -78,6 +78,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
     if (!told.has(sessionId)) {
       told.add(sessionId);
       notes.hearForGood(() => tellPanel(sessionId));
+      desk.hearForGood(() => notes.areAt(desk.now().current?.path));
     }
     const pins = createPinsStore(sessionId, (now) => {
       pinsView.show(now);
@@ -104,7 +105,12 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
         leave: () => panel().forgetDoc(`note:${id}`),
         toDesk: {
           others: () => desk.now().offered.filter(({ path }) => path !== desk.now().current?.path),
-          move: (path) => notes.toDesk(id, path),
+          async move(path) {
+            const outcome = await notes.toDesk(id, path);
+            // it may be at the desk of another session by now, and that be the one shown
+            if (shown?.sessionId !== sessionId) shown?.notes.reload();
+            return outcome;
+          },
         },
         editorOf: editing.editorIn('panel'),
       }, overlays);
@@ -130,8 +136,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
         const [hasNotes, hasPins] = await Promise.all([notes.flush(), pins.flush()]);
         if (!hasNotes || !hasPins) return 'unsaved';
         const outcome = await desk.change(what);
-        // whatever came of it: one the viewer did not answer may have been made all the same
-        notes.reload();
+        // whatever came of it: one the viewer did not answer may have been made all the same. The notes come with their desk
         pins.reload();
         return outcome.ok ? undefined : deskRefusalOf(outcome.error);
       },
@@ -174,6 +179,7 @@ export function createDesks({ panel, editing, iconOf, separator, goTo }, overlay
     return {
       sessionId,
       elements: [notesView.element, pinsView.element],
+      notes,
       pins,
       openAsked,
       remakeEditors: notesView.remakeEditors,

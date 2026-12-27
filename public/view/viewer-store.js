@@ -5,7 +5,8 @@
 // with the change made, takes the place of what it told before. What is changed on another device shows as the window is
 // come back to. An answer to what was asked before the latest one answered comes too late, and is dropped. The page holds
 // all of it as long as it is there: a session come back to shows at once what it showed, and a change of one that was left
-// goes on being told.
+// goes on being told. What several sessions have in common, the notes of the desk they are at, is one thing here too, whichever
+// of them it is shown and changed beside.
 import { newId } from '../model/new-id.js';
 import { answerMs, askViewer, refusalIn, tellViewer, viewerBackEvent } from './ask-viewer.js';
 import { createRetry } from './retry.js';
@@ -63,14 +64,15 @@ export const unsavedEvent = 'viewer:unsaved';
  *   already, and each time it shows anew, until the function given back is called
  * @property {(listener: () => void) => void} hearForGood — the listener called each time it shows anew from now on, whether
  *   the store is let go of or not
+ * @property {(name: string | undefined) => void} haveInCommon — the session has it in common with whichever others have it by this
+ *   name, from now on, until another is told; none: it has its own. What was changed as this session's, and waits, goes along
  * @property {() => void} dispose — it is shown here no more; what was changed is told to the viewer still
  */
 
-/**
- * What this page has of what the viewer keeps, by its address and session: one for all that show it.
- * @type {Map<string, unknown>}
- */
-const held = new Map();
+/** What this page has of what the viewer keeps, by its address and session: one for all that show it. @type {Map<string, unknown>} */
+const ofSessions = new Map();
+/** What sessions have in common, by its address and its name. @type {Map<string, unknown>} */
+const inCommon = new Map();
 
 /**
  * @template Value, Change
@@ -80,18 +82,19 @@ const held = new Map();
 export function createViewerStore(kept) {
   const key = `${kept.address} ${kept.session}`;
   // of one kind with this: what the viewer keeps at an address is changed by one module alone
-  const known = /** @type {SharedValue<Value, Change> | undefined} */ (held.get(key));
-  const shared = known ?? createHeld(key, kept);
-  held.set(key, shared);
+  const known = /** @type {OfSession<Value, Change> | undefined} */ (ofSessions.get(key));
+  const ofSession = known ?? createOfSession(key, kept);
+  ofSessions.set(key, ofSession);
   /** What ends here with the store. @type {Set<() => void>} */
-  const stops = new Set([shared.follow()]);
+  const stops = new Set([ofSession.follow()]);
   return {
-    now: shared.now,
-    change: shared.change,
-    flush: shared.flush,
-    reload: shared.reload,
+    now: ofSession.now,
+    change: ofSession.change,
+    flush: ofSession.flush,
+    reload: ofSession.reload,
+    haveInCommon: ofSession.haveInCommon,
     onChange(listener) {
-      const stopHearing = shared.onChange(listener);
+      const stopHearing = ofSession.onChange(listener);
       const stop = () => {
         stopHearing();
         stops.delete(stop);
@@ -99,9 +102,74 @@ export function createViewerStore(kept) {
       stops.add(stop);
       return stop;
     },
-    hearForGood: shared.hearForGood,
+    hearForGood: ofSession.hearForGood,
     dispose() {
       for (const stop of stops) stop();
+    },
+  };
+}
+
+/**
+ * @template Value, Change
+ * @typedef {Omit<ViewerStore<Value, Change>, 'dispose'> & { follow: () => () => void }} OfSession — follow: it is shown from now on,
+ *   and read for that, until the function given back is called
+ */
+
+/**
+ * What a session has of what the viewer keeps: its own, or what it has in common with others.
+ * @template Value, Change
+ * @param {string} own — the name of its own
+ * @param {Kept<Value, Change>} kept
+ * @returns {OfSession<Value, Change>}
+ */
+function createOfSession(own, kept) {
+  const { address, session } = kept;
+  /** @type {Set<(value: Value) => void>} */
+  const listeners = new Set();
+  /** Those that show it, for whom it is read. @type {Set<object>} */
+  const followers = new Set();
+  /** @type {Holder} */
+  const holder = {
+    session,
+    isShown: () => followers.size > 0,
+    show() {
+      // as it is by then: one of them may change it
+      for (const listener of listeners) listener(shared.now());
+    },
+  };
+  let shared = createHeld(own, kept);
+  shared.add(holder, []);
+  /** The name of what it has in common with others. @type {string | undefined} */
+  let common;
+  return {
+    now: () => shared.now(),
+    change: (change) => shared.change(change, session),
+    flush: () => shared.flush(),
+    reload: () => shared.reload(session),
+    follow() {
+      const follower = {};
+      followers.add(follower);
+      shared.look();
+      return () => void followers.delete(follower);
+    },
+    onChange(listener) {
+      listeners.add(listener);
+      if (shared.isTold()) queueMicrotask(() => listeners.has(listener) && listener(shared.now()));
+      return () => void listeners.delete(listener);
+    },
+    hearForGood: (listener) => void listeners.add(listener),
+    haveInCommon(name) {
+      const isItsOwn = common === undefined;
+      common = name;
+      const key = name === undefined ? own : `${address} ${name}`;
+      const known = /** @type {SharedValue<Value, Change> | undefined} */ (inCommon.get(key));
+      // the first there brings what it has, and the others have that
+      const next = known ?? (isItsOwn ? shared : createHeld(key, kept));
+      if (name !== undefined) inCommon.set(key, next);
+      if (next === shared) return;
+      const along = shared.remove(holder);
+      shared = next;
+      shared.add(holder, along);
     },
   };
 }
@@ -113,14 +181,14 @@ export function createViewerStore(kept) {
  * @param {Kept<Value, Change>} kept
  * @returns {SharedValue<Value, Change>}
  */
-function createHeld(of, { address, session, body = (change) => ({ change }), refusals = {}, isSaidThere, elsewhere, ...kind }) {
+function createHeld(of, { address, body = (change) => ({ change }), refusals = {}, isSaidThere, elsewhere, ...kind }) {
   /** The browser asks its user before it closes the page. @param {Event} event */
   const askBeforeClosing = (event) => event.preventDefault();
   const unsaved = createUnsavedTeller(of, refusals);
   return createSharedValue({
     ...kind,
-    ask: () => askViewer(address, { session }, { withinMs: answerMs }),
-    async tell(change, id) {
+    ask: (session) => askViewer(address, { session }, { withinMs: answerMs }),
+    async tell({ change, id, session }) {
       const answer = await tellViewer(address, { session, ...body(change) }, { withinMs: answerMs, changeId: id });
       const error = refusalIn(answer);
       // a change that does not show until it is made is its maker's to speak of
@@ -180,9 +248,8 @@ function createUnsavedTeller(of, refusals) {
 /**
  * @template Value, Change
  * @typedef {object} Shared — how it is asked for and changed; parse, apply, join: as in Kept
- * @property {() => Promise<unknown>} ask — the viewer's answer, undefined for none
- * @property {(change: Change, id: string) => Promise<unknown>} tell — its answer to a change; id: the change's own, by which
- *   the viewer makes it once, however often it is told (server/told-once.js)
+ * @property {(session: string) => Promise<unknown>} ask — the viewer's answer, undefined for none; session: whose it is asked for as
+ * @property {(told: Pick<Waiting<Change>, 'change' | 'id' | 'session'>) => Promise<unknown>} tell — its answer to a change
  * @property {(answer: unknown) => Value} parse
  * @property {(value: Value, change: Change) => Value} [apply]
  * @property {(earlier: Change, later: Change) => Change | undefined} [join]
@@ -191,16 +258,32 @@ function createUnsavedTeller(of, refusals) {
  */
 
 /**
+ * @typedef {object} Holder — a session that has it
+ * @property {string} session
+ * @property {() => boolean} isShown — it is read for those shown
+ * @property {() => void} show — it shows anew
+ */
+
+/**
  * @template Value, Change
- * @typedef {Pick<ViewerStore<Value, Change>, 'now' | 'change' | 'flush' | 'reload' | 'onChange' | 'hearForGood'> & {
- *   follow: () => () => void,
- * }} SharedValue — follow: it is shown from now on, and read for that, until the function given back is called
+ * @typedef {object} SharedValue
+ * @property {() => Value} now
+ * @property {() => boolean} isTold — whether it shows what the viewer told, or what was changed here
+ * @property {(change: Change, session: string) => Promise<ChangeOutcome>} change — session: as whose it is told
+ * @property {() => Promise<boolean>} flush
+ * @property {(session: string) => void} reload
+ * @property {() => void} look — what waits is told, or else it is read, if a session that has it is shown
+ * @property {(holder: Holder, waiting: readonly Waiting<Change>[]) => void} add — a session has it from now on; waiting: what was
+ *   changed as that one's, and is to be told yet
+ * @property {(holder: Holder) => readonly Waiting<Change>[]} remove — a session has it no more, and takes along what was changed as
+ *   that one's, and waits
  */
 
 /**
  * @template Change
  * @typedef {object} Waiting — a change the viewer has not answered
- * @property {string} id
+ * @property {string} id — by which the viewer makes it once, however often it is told (server/told-once.js)
+ * @property {string} session — as whose it is told
  * @property {Change} change
  * @property {Waiting<Change>} [before] - what it was before the latest change was joined to it
  * @property {Promise<ChangeOutcome>} outcome
@@ -210,16 +293,17 @@ function createUnsavedTeller(of, refusals) {
 /**
  * @template Change
  * @param {Change} change
+ * @param {string} session
  * @returns {Waiting<Change>}
  */
-function waitingOf(change) {
+function waitingOf(change, session) {
   /** @type {Waiting<Change>['answered']} */
   let answered = () => undefined;
   /** @type {Promise<ChangeOutcome>} */
   const outcome = new Promise((resolve) => {
     answered = resolve;
   });
-  return { id: newId(), change, outcome, answered };
+  return { id: newId(), session, change, outcome, answered };
 }
 
 /**
@@ -236,14 +320,13 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
   /** @type {readonly Waiting<Change>[]} */
   let waiting = [];
   let value = told;
-  /** @type {Set<(value: Value) => void>} */
-  const listeners = new Set();
+  /** The sessions that have it. @type {Set<Holder>} */
+  const holders = new Set();
   const show = () => {
     const next = apply === undefined ? told : waiting.reduce((list, { change }) => apply(list, change), told);
     if (next === value) return;
     value = next;
-    // as it is by then: one of them may change it
-    for (const listener of listeners) listener(value);
+    for (const holder of holders) holder.show();
   };
 
   /** What the viewer was asked and told, counted: each has its turn. */
@@ -257,12 +340,13 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     told = parse(answer);
     return true;
   };
-  /** Those that show it, for whom it is read. @type {Set<object>} */
-  const followers = new Set();
-  const read = async () => {
+  /** @param {string} session */
+  const read = async (session) => {
     turns += 1;
     const turn = turns;
-    const answer = await ask();
+    const answer = await ask(session);
+    // that session has another one by now, and this may be of that
+    if (![...holders].some((holder) => holder.session === session)) return goOn();
     if (refusalIn(answer) !== undefined) {
       // in vain, and nothing was asked or told since
       if (turn === turns) retry.later();
@@ -279,17 +363,18 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
   };
 
   /** The viewer's answer to a change. @param {Waiting<Change>} one */
-  const answerTo = async ({ change, id }) => {
-    const answer = await tell(change, id);
-    return answer === undefined && apply === undefined ? tell(change, id) : answer;
+  const answerTo = async (one) => {
+    const answer = await tell(one);
+    return answer === undefined && apply === undefined ? tell(one) : answer;
   };
   /**
    * What waits is told, or else the list read, if anybody shows it: read before the viewer has made a change on its way, it
    * would come without it, and the answer to the change brings it all.
    */
   const goOn = () => {
+    const shown = [...holders].find((holder) => holder.isShown());
     if (waiting.length > 0) void tellFirst();
-    else if (followers.size > 0) void read();
+    else if (shown !== undefined) void read(shown.session);
   };
   const retry = createRetry(goOn);
   let isTelling = false;
@@ -302,6 +387,8 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     const turn = turns;
     const answer = await answerTo(first);
     isTelling = false;
+    // gone along with its session meanwhile, it is told again where that has it
+    if (waiting[0] !== first) return goOn();
     const error = refusalIn(answer);
     if (isToCome(error) && apply !== undefined) {
       tellAsking(false);
@@ -323,18 +410,48 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
     retry.stop();
     goOn();
   };
-  window.addEventListener('focus', look);
-  window.addEventListener(viewerBackEvent, () => {
+  const lookIfInVain = () => {
     if (waiting.length > 0 || toldTurn < turns) look();
-  });
+  };
 
   return {
     now: () => value,
-    change(change) {
+    isTold: () => value !== untold,
+    look,
+    add(holder, along) {
+      if (holders.size === 0) {
+        window.addEventListener('focus', look);
+        window.addEventListener(viewerBackEvent, lookIfInVain);
+      }
+      const before = value;
+      holders.add(holder);
+      waiting = [...waiting, ...along];
+      if (along.length > 0) onWaiting();
+      show();
+      if (value === before && value !== untold) holder.show();
+      look();
+    },
+    remove(holder) {
+      const along = waiting.filter(({ session }) => session === holder.session);
+      holders.delete(holder);
+      waiting = waiting.filter((one) => !along.includes(one));
+      show();
+      if (along.length > 0 && waiting.length === 0) {
+        tellAsking(false);
+        onToldAll();
+      }
+      if (holders.size === 0) {
+        retry.stop();
+        window.removeEventListener('focus', look);
+        window.removeEventListener(viewerBackEvent, lookIfInVain);
+      }
+      return along;
+    },
+    change(change, session) {
       // the first was told, and may be made already
       const last = waiting.length > 1 ? waiting.at(-1) : undefined;
-      const joined = last && join?.(last.change, change);
-      const next = last && joined ? { ...last, change: joined, before: last } : waitingOf(change);
+      const joined = last?.session === session ? join?.(last.change, change) : undefined;
+      const next = last && joined ? { ...last, change: joined, before: last } : waitingOf(change, session);
       waiting = [...(joined ? waiting.slice(0, -1) : waiting), next];
       onWaiting();
       show();
@@ -350,22 +467,10 @@ function createSharedValue({ ask, tell, parse, apply, join, onWaiting, onToldAll
         else asking.push(tell);
       });
     },
-    follow() {
-      const follower = {};
-      followers.add(follower);
-      look();
-      return () => void followers.delete(follower);
-    },
-    reload() {
+    reload(session) {
       turns += 1;
       toldTurn = turns;
-      void read();
+      void read(session);
     },
-    onChange(listener) {
-      listeners.add(listener);
-      if (value !== untold) queueMicrotask(() => listeners.has(listener) && listener(value));
-      return () => void listeners.delete(listener);
-    },
-    hearForGood: (listener) => void listeners.add(listener),
   };
 }

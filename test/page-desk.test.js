@@ -877,3 +877,64 @@ test('A desk that cannot be read is marked among those around, and says why once
   assert.deepEqual([marked, said, markedForNote, page.texts('.note-desk-told')], [['Ideas'], [why], ['Ideas'], [why]]);
   assert.deepEqual([...page.viewer.asked('POST /api/desk'), ...page.viewer.asked('POST /api/notes/move')], []);
 });
+
+/** The desk over the folders of both sessions, one note on it. */
+const ofBoth = { name: 'Plans', folder: '/home/ann', notes: ['Freeze on Friday'] };
+
+for (const { how, isOutOfReach } of [{ how: 'at once', isOutOfReach: false }, { how: 'with the viewer out of reach too', isOutOfReach: true }]) {
+  test(`A note open in the side panel and one shown in full beside another session at the same desk are one: what is written in either shows in the other ${how}`, async (t) => {
+    const page = await openPage(t, { sessions: [checkout, icons], desks: [ofBoth] }, { at: `#/${checkout.id}` });
+    const [inPanel, besideSession] = ['.note-panel', '.note'];
+    const shown = () => [inPanel, besideSession].map((place) => page.texts(`${place} .cm-content`).join());
+    await page.press('Freeze on Friday');
+    await page.open(icons);
+    await page.press('Show the note in full here');
+    if (isOutOfReach) await page.viewer.leaves();
+
+    await page.press('Freeze on Friday', { in: besideSession });
+    await page.type('Tell Ann. ');
+    await page.passes(2000);
+    const writtenBeside = shown();
+    await page.press('Tell Ann.', { in: inPanel });
+    await page.type('And Ben. ');
+    await page.passes(2000);
+    const writtenInPanel = shown();
+    if (isOutOfReach) await page.viewer.comesBack();
+    await page.reload();
+
+    assert.deepEqual([writtenBeside, writtenInPanel], [['Tell Ann.', 'Tell Ann.'], ['And Ben.', 'And Ben.']]);
+    assert.deepEqual([desk(page).notes, shown()[1]], [[], 'And Ben.'], 'one note still, for the viewer too');
+  });
+}
+
+test('A note moved in the side panel to the desk of the session shown stands beside that at once, whichever it was opened at', async (t) => {
+  const page = await openPage(t, knows, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.open(icons);
+  const before = desk(page);
+
+  await page.press('Move the note to another desk');
+  await page.press('/home/ann/.desks/Ideas.json', { in: '.note-desks' });
+
+  assert.deepEqual([before.name, before.notes, desk(page).notes], ['Ideas', ['A dark theme'], ['Freeze on Friday', 'A dark theme']]);
+});
+
+test('Another desk taken up beside one session leaves the others at theirs: a note open from there stays, and is theirs still', async (t) => {
+  const page = await openPage(t, { sessions: [checkout, icons], desks: [ofBoth] }, { at: `#/${checkout.id}` });
+  await page.press('Freeze on Friday');
+  await page.open(icons);
+
+  await page.press('Plans');
+  await page.press('Name of a new desk');
+  await page.type('Icons');
+  await page.key('Enter');
+  const taken = desk(page);
+  await page.press('Freeze on Friday', { in: '.note-panel' });
+  await page.type('Tell Ann. ');
+  await page.passes(2000);
+  const beside = desk(page).notes;
+  await page.open(checkout);
+
+  assert.deepEqual([taken, beside], [{ name: 'Icons', notes: [], pins: [] }, []]);
+  assert.deepEqual([desk(page).name, desk(page).notes], ['Plans', ['Tell Ann.']]);
+});

@@ -42,9 +42,11 @@ export function createNotesStore(sessionId, onChange, onDeskWrite) {
     now: notes.now,
     /** Told each time they change, though the store is let go of. */
     hearForGood: notes.hearForGood,
+    /** The desk the session is at, by its file: its notes are those of the other sessions there. None: there is none yet. */
+    areAt: notes.haveInCommon,
     /** What was changed told at once: whether the viewer has all of it. */
     flush: notes.flush,
-    /** The notes read anew: another desk taken up. */
+    /** Read anew: something was put on their desk from another one. */
     reload: notes.reload,
     /**
      * A note written, shown the way asked from the start, under a name — a blank one none: its id, to open it by.
