@@ -5,6 +5,7 @@
 // its escapes; a note only read is not saved. A link opens on Ctrl+click. Its source is the other editor's
 // (note-editor-cm.js): this one has no source of its own.
 import { blockEdit, codeMirror, CrepeBuilder, cursor, editorViewCtx, linkTooltip, listItem, placeholder, redo, redoDepth, replaceAll, table, toolbar, undo, undoDepth } from '../lib/milkdown/crepe.js';
+import { withLinesOf } from './edited-text.js';
 
 /**
  * @typedef {import('./note-editor.js').MountOptions} MountOptions
@@ -54,7 +55,7 @@ export async function mountBlocksEditor(host, { text, placeholder: words, onChan
   const textNow = () => {
     if (view.state.doc !== read.of) {
       const written = crepe.getMarkdown();
-      read = { of: view.state.doc, text: written === given.written ? given.text : written };
+      read = { of: view.state.doc, text: written === given.written ? given.text : withLinesOf(given.text, written) };
     }
     return read.text;
   };

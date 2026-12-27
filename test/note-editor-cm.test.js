@@ -57,8 +57,9 @@ test('noteEditorCm_Should_HaveNothingToUndo_OnceGivenNoteAsItCameAgain', async (
   assert.deepEqual(given, { text: '# Plan from the phone', undo: false });
 });
 
-// CodeMirror parts lines its own way: a note only read would come back changed, and be saved so
-test('A note nobody has typed in reads as it was given, and so once more when what was typed is undone', async () => {
+// CodeMirror breaks lines its own way: a note only read would come back changed, and be saved so, and a file of Windows lines
+// typed in would have every one of them changed
+test('A note nobody has typed in reads as it was given, and so once more when what was typed is undone; typed in, it has lines as before', async () => {
   const given = '# Plan\r\n\r\n- one\r\n';
   const { editor, type } = await noteIn(given);
 
@@ -71,5 +72,5 @@ test('A note nobody has typed in reads as it was given, and so once more when wh
   const cameAgain = editor.text();
   editor.dispose();
 
-  assert.deepEqual([opened, typed, undone, cameAgain], [given, '# Plan\n\n- one\n- two', given, 'from\r\nthe phone']);
+  assert.deepEqual([opened, typed, undone, cameAgain], [given, '# Plan\r\n\r\n- one\r\n- two', given, 'from\r\nthe phone']);
 });

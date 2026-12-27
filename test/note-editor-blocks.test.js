@@ -120,8 +120,9 @@ test('Escape pressed in the blocks is left to the page, Enter is theirs', async 
   assert.deepEqual(kept, { Escape: false, Enter: true });
 });
 
-// Milkdown writes markdown its own way: a note only read would come back changed, and be saved so
-test('A note nobody has typed in reads as it was given, and so once more when what was typed is undone', async () => {
+// Milkdown writes markdown its own way: a note only read would come back changed, and be saved so. A file of Windows lines
+// typed in keeps those
+test('A note nobody has typed in reads as it was given, and so once more when what was typed is undone; typed in, it has lines as before', async () => {
   const given = 'Plan\r\n\r\n- one\r\n- two  \r\n\r\n3. three\r\n3. four\r\n\r\n| a | b |\r\n|---|:-:|\r\n| 1 | 2 |';
   const { editor, type } = await noteIn(given);
 
@@ -138,7 +139,8 @@ test('A note nobody has typed in reads as it was given, and so once more when wh
   editor.dispose();
 
   assert.deepEqual([opened, undone, cameAgain, undoneAgain], [given, given, 'From the phone\n\n- one', 'From the phone\n\n- one']);
-  assert.match(typed, /^Plan for May\n/);
+  assert.match(typed, /^Plan for May\r\n/);
+  assert.doesNotMatch(typed, /[^\r]\n/);
 });
 
 const withCode = 'Run it\n\n```\nnpm test\n```';

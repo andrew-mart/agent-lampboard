@@ -8,7 +8,7 @@
  * What an editor has to do for that.
  * @typedef {object} TextEditor
  * @property {() => string} text — as it was given until something is typed in it, however the editor itself writes a text:
- *   what was only read is not to be saved
+ *   what was only read is not to be saved. Its lines stay broken as they were
  * @property {(text: string) => void} replace — with one come from elsewhere: there is nothing to undo then
  * @property {() => void} dispose
  */
@@ -68,4 +68,14 @@ export function createEditedText(text) {
     },
     letGo,
   };
+}
+
+/**
+ * What an editor has written, its lines broken as in the text it was given. The editors write \n alone: a file of Windows
+ * lines would have every one of them changed.
+ * @param {string} given
+ * @param {string} written
+ */
+export function withLinesOf(given, written) {
+  return given.includes('\r\n') ? written.replaceAll('\n', '\r\n') : written;
 }
