@@ -406,13 +406,88 @@ for (const [agent, what, asked, pressed] of alikeAtTheirEnd) {
   });
 }
 
-// Two commands that Codex shows a part of may be alike in that. The viewer tells them apart by the transcript, once it is told that this is
-// such a one (test/server.test.js)
-test('Codex: a command shown in part is told to be so', async () => {
-  const asked = (/** @type {readonly string[]} */ rest) => ['  Would you like to run the following command?', '', "  $ python3 - <<'EOF'", '  import os', '', ...rest, '› 1. Yes, proceed (y)', '  2. No (esc)', '', '  Press enter to confirm or esc to cancel'];
-  const told = [asked(['  [… 61 lines] ^a view all']), asked(['  EOF', ''])].map(async (screen) => (await askedIn(codexIs('busy')(showing(simulatedCodex(), () => screen))))?.isPart);
+/**
+ * Codex asking about a script. It writes nothing into the session's file while it waits for an answer, and what came of the script before it asks about the
+ * next, which begins as this one and has as many lines.
+ * @param {object} [asked]
+ * @param {readonly string[]} [asked.end] - how the script ends on the screen: cut short, unless told
+ * @param {number} [asked.cursor]
+ * @param {number} [asked.growth] - how much is written into the file with each look at it, for something else that Codex does meanwhile
+ */
+function askingAboutScript({ end = ['  [… 61 lines] ^a view all'], cursor: from = 0, growth = 0 } = {}) {
+  let cursor = from;
+  let length = 100;
+  /** What is looked at, its screen or its file, and what is pressed, in order. @type {string[]} */
+  const log = [];
+  let left = Infinity;
+  const next = () => {
+    log.push('next');
+    length += 100;
+    cursor = 0;
+  };
+  /** @param {string} what */
+  const note = (what) => {
+    if (--left === 0) next();
+    log.push(what);
+  };
+  const answers = ['1. Yes, proceed (y)', '2. No, and tell Codex what to do differently (esc)'];
+  const screen = () => ['  Would you like to run the following command?', '', "  $ python3 - <<'EOF'", '  import os', '', ...end, ...answers.map((answer, at) => `${at === cursor ? '›' : ' '} ${answer}`), '', '  Press enter to confirm or esc to cancel'];
+  const composer = createComposer({
+    find: inPane({ agent: 'codex', pane: 'w1:p1', status: 'busy' }),
+    async herdr([, command, , ...keys]) {
+      note(command === 'read' ? 'screen' : keys.join(' '));
+      if (command === 'read') return { ok: true, json: undefined, text: screen().join('\n') };
+      if (keys.includes('up')) cursor = 0;
+      return { ok: true, json: { result: { type: 'ok' } }, text: '' };
+    },
+    async codexLength() {
+      note('file');
+      return (length += growth);
+    },
+  });
+  /** @param {number} [from] - of the log */
+  const pressed = (from = 0) => log.slice(from).filter((what) => what !== 'screen' && what !== 'file' && what !== 'next');
+  /** It goes on right before the nth thing looked at or pressed from now on. @param {number} nth */
+  const nextAt = (nth) => void (left = nth);
+  return { composer, log, pressed, next, nextAt };
+}
 
-  assert.deepEqual(await Promise.all(told), [true, false]);
+test('Codex: an answer to a script shown in part is refused once the next one is asked, though it looks the same', async () => {
+  const { composer, pressed, next } = askingAboutScript();
+  const [first, again] = [await askedIn(composer), await askedIn(composer)];
+
+  next();
+  const outcomes = [await composer.answer(session, pressing(first, 'Yes'), async () => []), await answering('Yes')(composer)];
+
+  assert.deepEqual({ isSame: first?.id === again?.id, outcomes, pressed: pressed() }, { isSame: true, outcomes: [{ ok: false, error: 'no-dialog' }, { ok: true }], pressed: ['enter'] });
+});
+
+// It goes on to the next one at a moment of its own: as the page is told of the one before, or as that one is answered
+test('Codex: no key meant for a script shown in part goes to the next one, whenever that is asked', async () => {
+  const strays = [];
+  // from the other answer, the cursor moved there, two keys go
+  for (const cursor of [0, 1]) {
+    for (let nth = 1, isOver = false; !isOver; nth++) {
+      const { composer, log, pressed, nextAt } = askingAboutScript({ cursor });
+      nextAt(nth);
+      const card = await askedIn(composer);
+      // with the screen read since, the card is the next one's
+      const isOfNext = log.includes('next') && log.lastIndexOf('screen') > log.indexOf('next');
+      if (card !== undefined && !isOfNext) await composer.answer(session, pressing(card, 'Yes'), async () => []);
+      isOver = !log.includes('next');
+      // one pressed at that very moment was on its way
+      if (!isOver) strays.push(...pressed(log.indexOf('next') + 2).map((key) => `${key}, the next one asked at step ${nth}, the cursor at ${cursor}`));
+    }
+  }
+
+  assert.deepEqual(strays, []);
+});
+
+// Codex may write into the file for something else meanwhile. A script shown whole tells itself
+test('Codex: a script shown in part has no card while its file grows as the screen is read', async () => {
+  const whole = askingAboutScript({ growth: 1, end: ['  EOF', ''] });
+
+  assert.deepEqual([await askedIn(askingAboutScript({ growth: 1 }).composer), await answering('Yes')(whole.composer), whole.pressed()], [undefined, { ok: true }, ['enter']]);
 });
 
 // The question may be answered in the terminal between the keys of an answer, and the next one asked in the same words about

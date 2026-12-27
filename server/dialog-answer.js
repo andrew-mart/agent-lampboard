@@ -32,7 +32,7 @@ const answerStepMs = 150;
  * @returns {import('../public/model/dialog.js').Dialog}
  */
 export function toldOf(asked) {
-  const { lines, options, effort, ways, sessionOnly, isPart } = asked;
+  const { lines, options, effort, ways, sessionOnly } = asked;
   return {
     id: idOf(asked),
     lines,
@@ -40,7 +40,6 @@ export function toldOf(asked) {
     effort: effort && { ...effort, levels: effort.levels.map(({ steps, ...level }) => level) },
     ways: ways.map(({ steps, ...way }) => way),
     sessionOnly: sessionOnly === true,
-    isPart,
   };
 }
 
@@ -155,7 +154,7 @@ function holdsWords(terminal, screen, words) {
  * @param {TerminalDialog} asked
  */
 function asksStill(now, asked) {
-  return questionOf(now) === questionOf(asked);
+  return questionOf(now) === questionOf(asked) && now.since === asked.since;
 }
 
 /** @param {TerminalDialog} dialog */
