@@ -1130,21 +1130,20 @@ test('What is in the box stays there as the agent is stopped and gives a prompt 
   assert.deepEqual([page.shown().sideQuestion?.answer, page.shown().images.length], ['A real one.', 1]);
 });
 
-test('A prompt that came cut short comes back whole once each time, sent the same again too', async (t) => {
+test('A prompt that came cut short comes back whole once each time, sent the same again too and cut short at the same place', async (t) => {
   const page = openPage(t);
-  const cut = { ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } };
-  await page.open(cut);
+  const cut = { id: 'c1', text: 'Check the totals', lost: 6, after: 'Check' };
+  await page.open({ ...idle, cut });
   // told until the viewer knows that it was taken: the box says so each time
-  await page.isLookedAt(cut);
+  await page.isLookedAt({ ...idle, cut });
   const once = [page.shown().text, page.told(), page.viewer.next('POST /api/cut-taken').body];
   await page.send();
   await page.viewer.next('POST /api/send').answer(taken);
-  await page.viewer.next('GET /api/live').answer(idle);
   const sent = page.shown().text;
 
-  await page.isLookedAt(cut);
+  await page.viewer.next('GET /api/live').answer({ ...idle, cut: { ...cut, id: 'c2' } });
 
-  assert.deepEqual([once, sent], [['Check the totals', ['POST /api/cut-taken', 'POST /api/cut-taken'], { session: page.session }], '']);
+  assert.deepEqual([once, sent], [['Check the totals', ['POST /api/cut-taken', 'POST /api/cut-taken'], { session: page.session, id: 'c1' }], '']);
   assert.deepEqual([page.shown().text, page.shown().wasCut], ['Check the totals', true]);
   assert.equal(page.shown().notice?.text, 'Claude Code got the message without 6 characters after “Check”. The whole message is back in the box.');
 });
@@ -1152,14 +1151,14 @@ test('A prompt that came cut short comes back whole once each time, sent the sam
 test('What went wrong is told in the name of the agent whose session it is', async (t) => {
   const page = openPage(t, { agent: 'agy' });
 
-  await page.open({ ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } });
+  await page.open({ ...idle, cut: { id: 'c1', text: 'Check the totals', lost: 6, after: 'Check' } });
 
   assert.match(page.shown().notice?.text ?? '', /^Antigravity CLI got the message without/);
 });
 
 test('A prompt that came cut short is not put back again because the viewer was out of reach before it heard so', async (t) => {
   const page = openPage(t);
-  const cut = { ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } };
+  const cut = { ...idle, cut: { id: 'c1', text: 'Check the totals', lost: 6, after: 'Check' } };
   await page.open(cut);
   page.box.type('');
   await page.viewer.next('POST /api/cut-taken').fail();
@@ -1168,17 +1167,6 @@ test('A prompt that came cut short is not put back again because the viewer was 
   await page.isLookedAt(cut);
 
   assert.deepEqual([page.shown().text, page.told()], ['', ['POST /api/cut-taken']]);
-});
-
-test('A prompt cut short once more, at another place, comes back though the terminal was not looked at in between', async (t) => {
-  const page = openPage(t);
-  await page.open({ ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } });
-  await page.send();
-  await page.viewer.next('POST /api/send').answer(taken);
-
-  await page.viewer.next('GET /api/live').answer({ ...idle, cut: { text: 'Check the totals', lost: 9, after: '' } });
-
-  assert.equal(page.shown().text, 'Check the totals');
 });
 
 test('A prompt that came cut short is left with the viewer by a page that shows its box no more as it hears of it', async (t) => {
@@ -1191,7 +1179,7 @@ test('A prompt that came cut short is left with the viewer by a page that shows 
   await other.open();
   other.box.type('Then commit');
 
-  await late.answer({ ...idle, cut: { text: 'Run the tests', lost: 4, after: 'Run' } });
+  await late.answer({ ...idle, cut: { id: 'c1', text: 'Run the tests', lost: 4, after: 'Run' } });
   const kept = [page.draft(), page.told()];
   await page.open();
 
@@ -1220,7 +1208,7 @@ test('A prompt cut short may go through a file for as long as it is in the box, 
 
   for (const [what, act] of Object.entries(ways)) {
     const page = openPage(t);
-    await page.open({ ...idle, cut: { text: 'Check the totals', lost: 6, after: 'Check' } });
+    await page.open({ ...idle, cut: { id: 'c1', text: 'Check the totals', lost: 6, after: 'Check' } });
     const before = page.shown().wasCut;
     await act(page);
     offered.push([what, before, page.shown().wasCut]);

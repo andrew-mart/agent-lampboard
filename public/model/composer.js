@@ -272,12 +272,12 @@ function keptOf(pieces, length) {
  * The prompt Claude Code got cut short, held whole by the viewer — Claude stopped on it — as the session's live state
  * carries it; none in a reply without it, or of another shape.
  * @param {unknown} json — the viewer's /api/live reply
- * @returns {{ text: string, cut: PromptCut } | undefined}
+ * @returns {{ id: string, text: string, cut: PromptCut } | undefined}
  */
 export function parseHeldCut(json) {
   const held = isRecord(json) ? json.cut : undefined;
-  if (!isRecord(held) || typeof held.text !== 'string' || typeof held.lost !== 'number' || typeof held.after !== 'string') return undefined;
-  return { text: held.text, cut: { lost: held.lost, after: held.after } };
+  if (!isRecord(held) || typeof held.id !== 'string' || typeof held.text !== 'string' || typeof held.lost !== 'number' || typeof held.after !== 'string') return undefined;
+  return { id: held.id, text: held.text, cut: { lost: held.lost, after: held.after } };
 }
 
 /**

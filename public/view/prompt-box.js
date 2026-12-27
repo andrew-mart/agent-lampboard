@@ -256,21 +256,20 @@ function createPromptBox(session, page) {
 
   // ---------- The looks at the terminal
 
-  /** The one this box took last, until the viewer tells of none: till then it is told again. @type {HeldCut | undefined} */
+  /** The one this box took last, by its id: it is told again until the viewer knows that. @type {string | undefined} */
   let cutTaken;
   /**
    * The prompt that the agent got cut short, held whole by the viewer: put back, and the viewer told so, for no other page
    * to put it back too.
    * @param {HeldCut} told
    */
-  const takeCut = (told) => {
-    void tellViewer('/api/cut-taken', { session });
-    // the same words may come cut short again, seldom at the same place
-    if (JSON.stringify(told) === JSON.stringify(cutTaken)) return;
-    cutTaken = told;
-    giveBack(told.text);
+  const takeCut = ({ id, text, cut }) => {
+    void tellViewer('/api/cut-taken', { session, id });
+    if (id === cutTaken) return;
+    cutTaken = id;
+    giveBack(text);
     set({ wasCut: true });
-    say(promptCutMessage(told.cut, agent), 'error');
+    say(promptCutMessage(cut, agent), 'error');
   };
   /** Asks what the session's terminal shows now, and has what waits for it go. */
   const lookOnce = async () => {
@@ -280,9 +279,8 @@ function createPromptBox(session, page) {
     set({ terminal, queued: live?.state === 'live' ? live.queued : [] });
     prompts.showLine();
     const cut = parseHeldCut(json);
-    if (cut === undefined && live !== undefined) cutTaken = undefined;
     // it is for a page that shows the box: this one may have been left while it looked
-    else if (cut !== undefined && draw !== undefined) takeCut(cut);
+    if (cut !== undefined && draw !== undefined) takeCut(cut);
     // not while the agent asks something, or its terminal shows a thread that takes no prompt: it would go to that. Nor while
     // the session does not run, or herdr is away: it may be for a moment, and what was refused then would wait for the reader
     if (live?.state === 'live' && terminal.view.enabled) void prompts.flush();

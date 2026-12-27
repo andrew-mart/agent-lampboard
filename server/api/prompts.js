@@ -85,9 +85,9 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
         '/api/queue/back': async ({ session, body, response }) => {
           return sendJson(response, await composer.takeBackQueue(session, text(fieldsOf(body).shown)));
         },
-        // a page put the prompt cut short back into its box: no other page puts it there again
-        '/api/cut-taken': ({ session, response }) => {
-          cuts.take(session);
+        // a page put the prompt cut short back into its box: no other page puts it there again. One of an older version names none
+        '/api/cut-taken': ({ session, body, response }) => {
+          cuts.take(session, text(fieldsOf(body).id) ?? cuts.held(session)?.id);
           return sendJson(response, { ok: true });
         },
         '/api/rewind': rewind,
@@ -101,7 +101,7 @@ export function promptAddresses({ composer, transcripts, sessions, state }) {
   async function sendLive({ session, response }) {
     const live = await composer.liveState(session);
     const held = cuts.held(session);
-    return sendJson(response, held === undefined ? live : { ...live, cut: { text: held.text, lost: held.cut.lost, after: held.cut.after } });
+    return sendJson(response, held === undefined ? live : { ...live, cut: { id: held.id, text: held.text, lost: held.cut.lost, after: held.cut.after } });
   }
 
   /**

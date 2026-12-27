@@ -34,10 +34,26 @@ test('cutWatch_Should_StopClaudeAndHoldThePromptWhole_OnlyWhenItIsWrittenDownCut
 
   await Promise.all([...['s-whole', 's-cut', 's-silent'].map((session) => watch.watch(session, sent, 0)), watch.watch('s-short', '1. Check the totals.\n2. Round the taxes.', 0)]);
   const held = { whole: watch.held('s-whole'), cut: watch.held('s-cut'), silent: watch.held('s-silent'), short: watch.held('s-short') };
-  watch.take('s-cut');
+  const id = held.cut?.id;
+  watch.take('s-cut', id);
 
   assert.deepEqual(
     { held, stopped, taken: watch.held('s-cut') },
-    { held: { whole: undefined, cut: { text: sent, cut: { lost: 413, after: 'notes short and clear.' } }, silent: undefined, short: undefined }, stopped: ['s-cut'], taken: undefined },
+    { held: { whole: undefined, cut: { id, text: sent, cut: { lost: 413, after: 'notes short and clear.' } }, silent: undefined, short: undefined }, stopped: ['s-cut'], taken: undefined },
   );
+});
+
+test('Of prompts cut short one after another each is held until a page has taken that one, the same words twice too', async () => {
+  const watch = createCutWatch({ written: async () => ({ prompts: [cut], mark: 0 }), stop: async () => undefined, wait: async () => undefined, now: () => 0, pollMs: 100, giveUpMs: 1000 });
+  for (let times = 0; times < 2; times += 1) await watch.watch('s1', sent, 0);
+
+  const first = watch.held('s1');
+  watch.take('s1', first?.id);
+  // told once more, its answer having been lost
+  watch.take('s1', first?.id);
+  const second = watch.held('s1');
+  watch.take('s1', second?.id);
+
+  assert.deepEqual([first?.text, second?.text, watch.held('s1')], [sent, sent, undefined]);
+  assert.notEqual(second?.id, first?.id);
 });

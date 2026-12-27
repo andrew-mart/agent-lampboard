@@ -5,6 +5,7 @@
 // comes; written with a piece gone, the agent is stopped at once — as the page's Stop does: Claude Code, not begun on
 // it, gives the prompt back to its box and the box is emptied — and the prompt is held whole for a page to put back
 // into its box, whichever page opens the session first.
+import { randomUUID } from 'node:crypto';
 import { promptCut } from '../public/model/composer.js';
 
 /** How much of its terminal Claude Code reads at a time: a prompt no longer comes in one read — whole, or not at all. */
@@ -12,7 +13,8 @@ const readBytes = 1024;
 
 /**
  * @typedef {import('../public/model/composer.js').PromptCut} PromptCut
- * @typedef {{ text: string, cut: PromptCut }} HeldCut — the prompt as the page sent it, and what the agent lost of it
+ * @typedef {{ id: string, text: string, cut: PromptCut }} HeldCut — the prompt as the page sent it, and what the agent lost of it.
+ *   id: its own, for the same words may come cut short once more
  */
 
 /**
@@ -23,8 +25,10 @@ const readBytes = 1024;
  *   for — Claude Code writes one it queued only once it takes it
  */
 export function createCutWatch({ written, stop, wait, now, pollMs, giveUpMs }) {
-  /** @type {Map<string, HeldCut>} */
+  /** Of each session those that no page has taken yet, the earliest first. @type {Map<string, readonly HeldCut[]>} */
   const held = new Map();
+  /** @param {string} session */
+  const heldOf = (session) => held.get(session) ?? [];
   return {
     /**
      * Reads what the session writes down till the prompt sent comes, or the watch gives up. A prompt that comes in one
@@ -44,7 +48,7 @@ export function createCutWatch({ written, stop, wait, now, pollMs, giveUpMs }) {
           if (oneSpaced(prompt) === oneSpaced(sent)) return;
           const cut = promptCut(sent, prompt);
           if (cut === undefined) continue;
-          held.set(session, { text: sent, cut });
+          held.set(session, [...heldOf(session), { id: randomUUID(), text: sent, cut }]);
           await stop(session);
           return;
         }
@@ -52,17 +56,18 @@ export function createCutWatch({ written, stop, wait, now, pollMs, giveUpMs }) {
       }
     },
     /**
-     * The prompt the session got cut short, held whole till a page takes it.
+     * The prompt the session got cut short, held whole till a page takes it; of several, the earliest.
      * @param {string} session
      * @returns {HeldCut | undefined}
      */
-    held: (session) => held.get(session),
+    held: (session) => heldOf(session)[0],
     /**
      * Taken by a page — put back into its box: no other page puts it there again.
      * @param {string} session
+     * @param {string | undefined} id
      */
-    take(session) {
-      held.delete(session);
+    take(session, id) {
+      held.set(session, heldOf(session).filter((one) => one.id !== id));
     },
   };
 }

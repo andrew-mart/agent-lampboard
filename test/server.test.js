@@ -1415,9 +1415,25 @@ test('send_Should_StopClaudeAndHoldThePromptWhole_When_ClaudeCodeWritesItDownCut
   await appendFile(file, promptLine('u2', [first, third].join('\n')));
   const held = await cutHeldSoon(base, sessionId);
   const stopped = calls.filter(([call]) => call === 'interrupt').length;
-  const taken = await post(port, '/api/cut-taken', pageHeaders(port), JSON.stringify({ session: sessionId }));
+  const { id } = held;
+  const another = await post(port, '/api/cut-taken', pageHeaders(port), JSON.stringify({ session: sessionId, id: 'another' }));
+  const isHeldStill = (await cutHeld(base, sessionId)) !== undefined;
+  const taken = await post(port, '/api/cut-taken', pageHeaders(port), JSON.stringify({ session: sessionId, id }));
 
-  assert.deepEqual({ held, stopped, taken: taken.status, after: await cutHeld(base, sessionId) }, { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1, taken: 200, after: undefined });
+  assert.deepEqual({ held, stopped }, { held: { id, text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 });
+  assert.deepEqual([another.status, isHeldStill, taken.status, await cutHeld(base, sessionId)], [200, true, 200, undefined]);
+});
+
+test('A page of an older version, which does not say which prompt cut short it took, took the one it was told of', async (t) => {
+  const { base, port, file } = await withServer(t);
+  const [first, second, third] = longLines;
+  await post(port, '/api/send', pageHeaders(port), JSON.stringify({ session: sessionId, text: [first, second, third].join('\n') }));
+  await appendFile(file, promptLine('u2', [first, third].join('\n')));
+  await cutHeldSoon(base, sessionId);
+
+  await post(port, '/api/cut-taken', pageHeaders(port), JSON.stringify({ session: sessionId }));
+
+  assert.equal(await cutHeld(base, sessionId), undefined);
 });
 
 /** Makes the line of a prompt that Claude Code writes down now. @param {string} uuid @param {string} text */
@@ -1435,7 +1451,7 @@ test('send_Should_StopClaudeAndHoldThePromptWhole_When_ItIsTheSessionsFirst', as
   await writeFile(join(root, 'D--dev-x', `${fresh}.jsonl`), promptWrittenNow('f1', [first, third].join('\n')));
   const held = await cutHeldSoon(base, fresh);
 
-  assert.deepEqual({ held, stopped: calls.filter(([call, session]) => call === 'interrupt' && session === fresh).length }, { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 });
+  assert.deepEqual({ held, stopped: calls.filter(([call, session]) => call === 'interrupt' && session === fresh).length }, { held: { id: held.id, text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 });
 });
 
 // A fork's transcript is made with its first prompt, and begins with its parent's conversation. An old prompt there may be a
@@ -1485,7 +1501,7 @@ test('send_Should_StopAgyAndHoldThePromptWhole_When_AgyWritesItDownCutShort', as
 
   assert.deepEqual(
     { held, stopped: calls.filter(([call, session]) => call === 'interrupt' && session === id).length },
-    { held: { text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 },
+    { held: { id: held.id, text: sent, lost: 413, after: 'notes short and clear.' }, stopped: 1 },
   );
 });
 
