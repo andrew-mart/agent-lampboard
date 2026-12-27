@@ -291,6 +291,11 @@ export function simulatedClaude({ box: draft = '', queue: waiting = [], name, sh
   const presses = {
     /** @param {string} key */
     box(key) {
+      // a \ right before Enter makes a line break of it
+      if (key === 'enter' && !pasted && box.endsWith('\\')) {
+        box = `${box.slice(0, -1)}\n`;
+        return;
+      }
       if (pasted && (key === 'enter' || key === 'backspace')) {
         if (key === 'enter') queue.push(box);
         [box, pasted] = ['', false];

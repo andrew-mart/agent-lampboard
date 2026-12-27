@@ -387,7 +387,7 @@ test('A prompt is not typed behind a shell command that stands in the box', asyn
 // Claude Code marks none of its lines then, nor is a question it quotes one that is asked; Codex has an ↑ at the edge, no letter
 // of the prompt. A shell command has its ! in the mark's place. A numbered list in Codex's box looks as its lists to pick from
 // do, but for the rules around the box; and a file or a skill named last opens a list there that takes the key that sends. A Mac
-// parts the letters of a file's name, which Claude Code shows whole
+// parts the letters of a file's name, which Claude Code shows whole; and a \ before Enter makes a line break of it there
 const quoting = [...Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`), 'It asked me this:', '────────', 'Which bed?', '❯ 1. The sunny one', '  2. The other', 'Enter to select · Esc to cancel'].join('\n');
 const shortLines = ['To buy now', 'tea', 'oil', 'rye', 'jam', 'ham', 'nut', 'egg', 'fig', 'yam', 'pea'].join('\n');
 /** @type {readonly [Agent, what: string, prompt: string][]} */
@@ -396,6 +396,7 @@ const drawnInPart = [
   ['Claude Code', 'of short lines, taller than its box', shortLines],
   ['Claude Code', 'that is a shell command', '!npm test'],
   ['Claude Code', 'that ends in the name of a file as a Mac has it', 'look at 정원.md'.normalize('NFD')],
+  ['Claude Code', 'that ends in a \\', 'look into C:\\garden\\'],
   ['Codex', 'taller than its box', Array.from({ length: 12 }, (_, at) => `Water bed ${at + 1}`).join('\n')],
   ['Codex', 'of short lines, taller than its box', shortLines],
   ['Codex', 'that is a numbered list', '1. Water the beds\n2. Weed them'],
