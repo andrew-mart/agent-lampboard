@@ -361,6 +361,15 @@ for (const [agent, what, asked, pressed] of alikeAtTheirEnd) {
   });
 }
 
+// Two commands that Codex shows a part of may be alike in that. The viewer tells them apart by the transcript, once it is told that this is
+// such a one (test/server.test.js)
+test('Codex: a command shown in part is told to be so', async () => {
+  const asked = (/** @type {readonly string[]} */ rest) => ['  Would you like to run the following command?', '', "  $ python3 - <<'EOF'", '  import os', '', ...rest, '› 1. Yes, proceed (y)', '  2. No (esc)', '', '  Press enter to confirm or esc to cancel'];
+  const told = [asked(['  [… 61 lines] ^a view all']), asked(['  EOF', ''])].map(async (screen) => (await askedIn(codexIs('busy')(showing(simulatedCodex(), () => screen))))?.isPart);
+
+  assert.deepEqual(await Promise.all(told), [true, false]);
+});
+
 // The question may be answered in the terminal between the keys of an answer, and the next one asked in the same words about
 // another command, its cursor on the first answer — where the arrows were going, it may be: the keys left are not for it. Claude Code
 // takes one key for either answer
