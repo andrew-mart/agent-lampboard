@@ -9,7 +9,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isRecord } from '../public/model/narrow.js';
 import { createHerdrRunner, pasteAsTyped } from './herdr.js';
 
-/** A request that has not been answered by then is given up: herdr answers in milliseconds. */
+/**
+ * A request that has not been answered by then is given up: herdr answers in milliseconds. One that waited for its turn that
+ * long is not made any more: a key was for what the terminal showed as it was to be pressed.
+ */
 const replyTimeoutMs = 5000;
 /** The pause between one connection's close and the next one, for herdr to have its next pipe ready. */
 const pipeReadyMs = 1;
@@ -47,20 +50,30 @@ export function reachHerdr(target) {
  * before the requests queued for the sidebar.
  */
 const urgentMethods = new Set(['pane.get', 'pane.process_info', 'pane.read', 'pane.send_text', 'pane.send_input', 'pane.send_keys']);
+/** How many of those are asked in a row while others wait: terminals open on the page are read all the time. */
+const urgentInARow = 4;
 
 /**
- * @typedef {{ method: string, params: Record<string, unknown>, resolve: (reply: SocketReply) => void }} Job
+ * @typedef {{ method: string, params: Record<string, unknown>, since: number, resolve: (reply: SocketReply) => void }} Job —
+ *   since: when it was queued, ms
  */
 
 /**
  * @param {string} socketPath — HERDR_SOCKET_PATH
+ * @param {number} [timeoutMs]
  */
-export function createHerdrSocket(socketPath) {
+export function createHerdrSocket(socketPath, timeoutMs = replyTimeoutMs) {
   const address = socketAddress(socketPath);
   /** @type {{ urgent: Job[], background: Job[] }} */
   const queued = { urgent: [], background: [] };
   let asking = false;
-  const take = () => queued.urgent.shift() ?? queued.background.shift();
+  let inARow = 0;
+  const take = () => {
+    const isOthersTurn = inARow >= urgentInARow && queued.background.length > 0;
+    const urgent = isOthersTurn ? undefined : queued.urgent.shift();
+    inARow = urgent === undefined ? 0 : inARow + 1;
+    return urgent ?? queued.background.shift();
+  };
   /**
    * Asks the queued requests one after another until none is left. On Windows herdr's next pipe is not ready at once
    * when one closes: a connection opened straight after waits a tenth of a second for it, a millisecond later it does not.
@@ -69,7 +82,11 @@ export function createHerdrSocket(socketPath) {
     if (asking) return;
     asking = true;
     for (let job = take(); job !== undefined; job = take()) {
-      job.resolve(await ask(address, job.method, job.params));
+      if (performance.now() - job.since >= timeoutMs) {
+        job.resolve({ ok: false, error: `herdr had not come to ${job.method} within ${timeoutMs} ms` });
+        continue;
+      }
+      job.resolve(await ask(address, job, timeoutMs));
       await delay(pipeReadyMs);
     }
     asking = false;
@@ -82,7 +99,7 @@ export function createHerdrSocket(socketPath) {
      */
     request(method, params) {
       return new Promise((resolve) => {
-        (urgentMethods.has(method) ? queued.urgent : queued.background).push({ method, params, resolve });
+        (urgentMethods.has(method) ? queued.urgent : queued.background).push({ method, params, since: performance.now(), resolve });
         void work();
       });
     },
@@ -91,17 +108,17 @@ export function createHerdrSocket(socketPath) {
 
 /**
  * @param {string} address
- * @param {string} method
- * @param {Record<string, unknown>} params
+ * @param {Pick<Job, 'method' | 'params'>} asked
+ * @param {number} timeoutMs
  * @returns {Promise<SocketReply>}
  */
-function ask(address, method, params) {
+function ask(address, { method, params }, timeoutMs) {
   return new Promise((resolve) => {
     const socket = connect(address);
     // a long reply comes in pieces, and a piece may end in the middle of a letter
     socket.setEncoding('utf8');
     let text = '';
-    const timer = setTimeout(() => socket.destroy(new Error(`herdr did not answer ${method} within ${replyTimeoutMs} ms`)), replyTimeoutMs);
+    const timer = setTimeout(() => socket.destroy(new Error(`herdr did not answer ${method} within ${timeoutMs} ms`)), timeoutMs);
     socket.on('connect', () => socket.write(`${JSON.stringify({ id: method, method, params })}\n`));
     socket.on('data', (/** @type {string} */ chunk) => {
       text += chunk;
