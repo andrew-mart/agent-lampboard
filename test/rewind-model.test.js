@@ -14,5 +14,9 @@ test('rewindMessage_Should_SayWhatHappenedAndWhatToDoNext', () => {
   assert.equal(rewindMessage({ ok: true, prompt: undefined }), 'Rewound.');
   assert.equal(rewindMessage({ ok: false, error: 'busy' }), 'Claude is working — press Stop or wait, then rewind.');
   assert.equal(rewindMessage({ ok: false, error: 'no-code-changes' }), 'This message has no code changes to restore.');
+  assert.equal(rewindMessage({ ok: false, error: 'box-not-cleared' }), 'The terminal’s box holds words that could not be cleared — clear them there, then rewind.');
+  assert.equal(rewindMessage({ ok: false, error: 'menu-not-shown' }), 'The rewind menu did not open — rewind in the terminal.');
+  assert.equal(rewindMessage({ ok: false, error: 'option-not-found' }), 'The terminal does not offer this choice for this message.');
+  assert.equal(rewindMessage({ ok: false, error: 'not-finished' }), 'The rewind did not finish — check the terminal.');
   assert.equal(rewindMessage({ ok: false, error: 'something new' }), 'The rewind did not go through (something new) — check the terminal.');
 });

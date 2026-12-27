@@ -20,6 +20,10 @@ const refusals = {
   'not-listed': 'The rewind menu does not list this message: it was sent while Claude was working.',
   'screen-unreadable': 'The terminal shows a dialog — answer it there, then rewind.',
   subagent: 'Codex’s terminal shows a sub-agent — switch it to the main thread, then rewind.',
+  'box-not-cleared': 'The terminal’s box holds words that could not be cleared — clear them there, then rewind.',
+  'menu-not-shown': 'The rewind menu did not open — rewind in the terminal.',
+  'option-not-found': 'The terminal does not offer this choice for this message.',
+  'not-finished': 'The rewind did not finish — check the terminal.',
 };
 
 /**
