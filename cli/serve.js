@@ -6,6 +6,7 @@ import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { openInEditor } from '../server/editor.js';
+import { wholePath } from '../server/files.js';
 import { reachHerdr } from '../server/herdr-socket.js';
 import { findHerdr, herdrTurnedOff } from '../server/herdr.js';
 import { createLocalSystemEditor } from '../server/system-editor.js';
@@ -58,7 +59,7 @@ export async function serve(command, { about, computers, power }) {
     herdr,
     restartEnv: command.restartEnv,
     computer: thisComputer(),
-    openInEditor: editor === undefined ? createLocalSystemEditor() : (path, line) => openInEditor(editor.command, path, line),
+    openInEditor: editor === undefined ? createLocalSystemEditor() : (path, line) => openInEditor(editor, path, line),
     vscodeCli: vscode,
     csharpServer,
     power,
@@ -96,6 +97,7 @@ export async function serve(command, { about, computers, power }) {
  */
 function agentSettingsOf({ claudeCommand, claudeGptCommand, codexCommand, chatgptUsageFile, agyCommand }, env) {
   const home = homedir();
+  const usageFile = chatgptUsageFile === undefined ? undefined : wholePath(chatgptUsageFile, home);
   return {
     claude: {
       folder: env.CLAUDE_CONFIG_DIR ?? join(home, '.claude'),
@@ -104,7 +106,7 @@ function agentSettingsOf({ claudeCommand, claudeGptCommand, codexCommand, chatgp
       gptCommand: claudeGptCommand,
     },
     agy: { folder: join(home, '.gemini'), command: agyCommand },
-    codex: { folder: env.CODEX_HOME ?? join(home, '.codex'), command: codexCommand, chatgptUsageFile },
+    codex: { folder: env.CODEX_HOME ?? join(home, '.codex'), command: codexCommand, chatgptUsageFile: usageFile },
   };
 }
 

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isRecord, text } from '../public/model/narrow.js';
 import { wholePath } from '../server/files.js';
-import { backgroundArguments, parseCommand } from './args.js';
+import { backgroundArguments, parseCommand, shortcutArguments } from './args.js';
 import { readComputers } from './computers.js';
 import { openBrowser, serve, stateDir } from './serve.js';
 import { installShortcut, isTemporaryInstall } from './shortcut.js';
@@ -66,8 +66,9 @@ Usage: agent-lampboard [options]
       --computers <file>  open files of other computers too, through the viewers that run there:
                         a JSON list of them, each with its folders and the way to its viewer —
                         see the README (default: ${computersFile}, if it is there)
-      --install-shortcut  create a desktop shortcut that starts the viewer (Windows);
-                        add --start-menu to put it into the Start menu instead
+      --install-shortcut  create a desktop shortcut that starts the viewer (Windows)
+                        with the other options given here; add --start-menu
+                        to put it into the Start menu instead
   -h, --help            show this help
   -v, --version         show the version
 
@@ -110,14 +111,15 @@ export async function main(argv, launcher) {
         return stopped === 0 ? startInBackground(command, argv, launcher?.entry) : stopped;
       });
     case 'install-shortcut':
-      return shortcut(command.startMenu);
+      return withComputers(command, () => shortcut(command.startMenu, argv));
     default:
       return exhaustive(command.action);
   }
 }
 
 /**
- * The viewer started with the other computers' settings — or, with a mistake in them, nothing started or stopped.
+ * The viewer started with the other computers' settings, or a shortcut made to one — or, with a mistake in them, nothing
+ * started, stopped or made.
  * @param {import('./args.js').Command} command
  * @param {(computers: readonly import('../server/other-viewer.js').Computer[]) => Promise<number>} start
  * @returns {Promise<number>}
@@ -219,9 +221,10 @@ async function stop(port) {
 
 /**
  * @param {boolean} startMenu
+ * @param {readonly string[]} argv — what the command was read from
  * @returns {Promise<number>}
  */
-async function shortcut(startMenu) {
+async function shortcut(startMenu, argv) {
   if (process.platform !== 'win32') {
     console.error('Shortcuts are created on Windows only. Elsewhere run "agent-lampboard --background".');
     return 1;
@@ -230,7 +233,7 @@ async function shortcut(startMenu) {
     console.error('This copy runs from the npx cache, which npm may clean up — a shortcut to it would break.\nInstall the package globally and create the shortcut from there:\n  npm install -g agent-lampboard\n  agent-lampboard --install-shortcut');
     return 1;
   }
-  const link = await installShortcut({ scriptPath: binPath, iconPath, workingDir: homedir(), folder: startMenu ? 'Programs' : 'Desktop' });
+  const link = await installShortcut({ args: [binPath, ...shortcutArguments(argv)], iconPath, workingDir: homedir(), folder: startMenu ? 'Programs' : 'Desktop' });
   console.log(`Shortcut created: ${link}`);
   return 0;
 }

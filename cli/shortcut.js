@@ -2,6 +2,7 @@
 // The "Agent Lampboard" shortcut on the desktop or in the Start menu (Windows only).
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { verbatim } from '../server/powershell.js';
 
 const run = promisify(execFile);
 
@@ -15,22 +16,32 @@ export function isTemporaryInstall(scriptPath) {
 }
 
 /**
- * The shortcut runs node with the command in the background (--background): the window is minimized, the console only flashes in the taskbar.
- * Windows provides the folder (the desktop may be relocated, e.g. to OneDrive). Paths are inserted into the PowerShell
- * script in single quotes; a quote inside a path is doubled.
- * @param {{ scriptPath: string, iconPath: string, workingDir: string, folder: 'Desktop' | 'Programs' }} options
+ * Arguments as one line, for Windows to take apart into the same ones (CommandLineToArgvW). A quote within one has a backslash
+ * before it, and two backslashes stand for one where a quote follows, be it the closing one; elsewhere each is itself.
+ * @param {readonly string[]} args
+ * @returns {string}
+ */
+export function commandLine(args) {
+  const quoted = (/** @type {string} */ arg) => `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&')}"`;
+  return args.map((arg) => (/^[^\s"]+$/.test(arg) ? arg : quoted(arg))).join(' ');
+}
+
+/**
+ * A shortcut that runs node: its window is minimized, the console only flashes in the taskbar. Windows provides the folder
+ * (the desktop may be relocated, e.g. to OneDrive).
+ * @param {{ args: readonly string[], iconPath: string, workingDir: string, folder: 'Desktop' | 'Programs' }} options — args:
+ *   what node is given
  * @returns {Promise<string>} — path to the created shortcut
  */
-export async function installShortcut({ scriptPath, iconPath, workingDir, folder }) {
-  const quote = (/** @type {string} */ value) => `'${value.replaceAll("'", "''")}'`;
+export async function installShortcut({ args, iconPath, workingDir, folder }) {
   const script = [
     `$folder = [Environment]::GetFolderPath('${folder}')`,
     "$link = Join-Path $folder 'Agent Lampboard.lnk'",
     '$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)',
-    `$shortcut.TargetPath = ${quote(process.execPath)}`,
-    `$shortcut.Arguments = ${quote(`"${scriptPath}" --background`)}`,
-    `$shortcut.WorkingDirectory = ${quote(workingDir)}`,
-    `$shortcut.IconLocation = ${quote(iconPath)}`,
+    `$shortcut.TargetPath = ${verbatim(process.execPath)}`,
+    `$shortcut.Arguments = ${verbatim(commandLine(args))}`,
+    `$shortcut.WorkingDirectory = ${verbatim(workingDir)}`,
+    `$shortcut.IconLocation = ${verbatim(iconPath)}`,
     "$shortcut.Description = 'Agent Lampboard — Claude Code, Codex, and Antigravity CLI in the browser'",
     '$shortcut.WindowStyle = 7',
     '$shortcut.Save()',
