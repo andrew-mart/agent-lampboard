@@ -3,6 +3,7 @@
 // viewer of a made-up computer is given another of these (viewer.js).
 import { uptime } from 'node:os';
 import { agyProcessesAmong, processAlive } from './agy-live.js';
+import { readAgyModelsOutput } from './agy-models.js';
 import { lockHeld } from './codex-live.js';
 import { endProcess } from './end-process.js';
 import { openInFileManager } from './file-manager.js';
@@ -23,6 +24,8 @@ export function thisComputer() {
     bootedAt: Date.now() - uptime() * 1000,
     /** Which of these processes are agy's. */
     agyAmong: agyProcessesAmong,
+    /** What agy lists of the models there are, asked by the command that starts it. */
+    agyModels: readAgyModelsOutput,
     /** Whether Codex holds on to this lock of its. */
     isLockHeld: lockHeld,
     /** @param {number} pid @param {string} [program] - the one to end, where a launcher of it may be in front (end-process.js) */

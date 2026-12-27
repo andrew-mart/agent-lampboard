@@ -34,6 +34,7 @@ export const idleComputer = {
   isAlive: () => true,
   bootedAt: 0,
   agyAmong: async () => [],
+  agyModels: async () => '',
   isLockHeld: async () => false,
   endProcess: async () => false,
   processTree: async () => [],

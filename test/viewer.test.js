@@ -193,6 +193,15 @@ test('The model of a Codex session is the one its terminal shows now', async (t)
   assert.match(await feed(peas.id, /event: ready/), /event: session-status\ndata: \{[^\n]*"model":"gpt-6-luna","effort":"low"/);
 });
 
+test('The models to choose from in agy are those it lists itself, by the command that the viewer was given for it', async (t) => {
+  const home = await newHome();
+  await mkdir(join(home, 'gemini', 'antigravity-cli'), { recursive: true });
+  const agyModels = async (/** @type {string} */ command) => (command === 'agy' ? 'gemini-4-neon-high\tGemini 4 Neon (High)\n' : '');
+  const { ask } = pageOf(await startViewerIn(t, home, { herdr: { run: simulatedHerdr().run, isQuick: true }, computer: { ...computer, agyModels } }));
+
+  assert.deepEqual((await ask('/api/agy/models')).models.map((/** @type {{ name: string }} */ { name }) => name), ['Gemini 4 Neon']);
+});
+
 /** Claude Code as it starts in a folder it was not in before. @returns {import('../test-support/simulated-agents.js').SimulatedAgent} */
 function askingToTrust() {
   /** @type {string[]} */

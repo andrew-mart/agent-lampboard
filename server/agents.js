@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createAgyConversations } from './agy-conversations.js';
 import { agyStartedSessions, createAgyCheck, createAgyProcesses, readAgyQueuedMode } from './agy-live.js';
-import { createAgyModels, readAgyModelsOutput } from './agy-models.js';
+import { createAgyModels } from './agy-models.js';
 import { agyInTabs } from './agy-tabs.js';
 import { agySessions } from './agy-terminal.js';
 import { claudeInTabs } from './claude-tabs.js';
@@ -70,7 +70,7 @@ import { readAgyUsage, readChatGptUsage, readCodexUsage, readUsage } from './usa
  * @property {(session: string) => Promise<{ agent: string | undefined, pane: string } | undefined>} seenIn It tells the pane
  *   that a session was last seen in (herdr-view.js).
  * @property {import('./viewer-state.js').ViewerState} state
- * @property {Pick<import('./this-computer.js').ThisComputer, 'isAlive' | 'bootedAt' | 'agyAmong' | 'isLockHeld'>} computer
+ * @property {Pick<import('./this-computer.js').ThisComputer, 'isAlive' | 'bootedAt' | 'agyAmong' | 'agyModels' | 'isLockHeld'>} computer
  * @property {import('./herdr-view.js').Restarting} restart
  */
 
@@ -147,7 +147,7 @@ async function antigravity({ folder, command }, home, { herdr, state, computer, 
   const processes = createAgyProcesses({ home, agyOnes: check.agyOnes });
   // a viewer that runs apart from agy, in a container, is told its models by a file
   const savedModels = () => readFile(state.at('agy-models.txt'), 'utf8').catch(() => '');
-  const models = isInstalled ? createAgyModels({ read: () => readAgyModelsOutput(command), fallback: savedModels }) : undefined;
+  const models = isInstalled ? createAgyModels({ read: () => computer.agyModels(command), fallback: savedModels }) : undefined;
   // asked ahead of the page: agy takes seconds to tell them
   void models?.list().catch(() => undefined);
   /** @type {Agent} */
