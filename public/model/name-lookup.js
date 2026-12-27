@@ -7,7 +7,8 @@ import { isRecord, text } from './narrow.js';
 import { languageOfPath } from './code-language.js';
 import { definitionsOf, typed } from './definitions.js';
 import { knownAt } from './name-scope.js';
-import { parseMatches, samePath } from './project.js';
+import { samePath } from './paths.js';
+import { parseMatches } from './project.js';
 
 /**
  * @typedef {import('./code-language.js').CodeLanguage} CodeLanguage

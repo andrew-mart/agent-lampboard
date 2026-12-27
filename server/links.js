@@ -6,6 +6,7 @@
 // (project.js), each line found read as an import and kept when it leads here.
 import { readFile, stat } from 'node:fs/promises';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { samePath } from '../public/model/paths.js';
 import { searchProject, searchTimeoutMs } from './project.js';
 
 /**
@@ -56,7 +57,7 @@ export async function fileLinks(requested, root, { home, maxMatches, maxBytes })
   if (info.size > maxBytes) return { ok: false, error: 'too-large' };
   const text = await readFile(requested, 'utf8');
   const imports = await importsOf(requested, text, root);
-  const importers = await importersOf(requested, root, { home, maxMatches });
+  const importers = await importersOf(resolve(requested), root, { home, maxMatches });
   if (!importers.ok) return importers;
   return { ok: true, imports, importedBy: importers.importedBy, more: importers.more };
 }
@@ -176,15 +177,6 @@ async function firstFile(paths) {
 function languageOf(path) {
   const extension = extname(path).slice(1).toLowerCase();
   return Object.hasOwn(languages, extension) ? languages[extension] : undefined;
-}
-
-/**
- * @param {string} one
- * @param {string} other
- */
-function samePath(one, other) {
-  const plain = (/** @type {string} */ path) => (process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path));
-  return plain(one) === plain(other);
 }
 
 /** @param {string} text */

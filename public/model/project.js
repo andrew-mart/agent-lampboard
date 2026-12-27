@@ -2,6 +2,7 @@
 // A session's project in the file panel: a folder's folders and files, the project's text searched, its files downloaded
 // and uploaded. The /api/dir, /api/search and transfers' contract, shared with the server (project.js, transfer.js there).
 import { count, isRecord, text } from './narrow.js';
+import { holdsPath } from './paths.js';
 
 /**
  * @typedef {{ text: string, mode: 'text' | 'regex', caseSensitive: boolean, wholeWord: boolean }} SearchQuery
@@ -107,33 +108,6 @@ function isFolderRefusal(value) {
  */
 function kindOf(value) {
   return value === 'folder' || value === 'file' ? value : undefined;
-}
-
-/**
- * A path to compare: one kind of slashes, none at the end, a Windows drive's in one case.
- * @param {string} path
- */
-function plain(path) {
-  const slashed = path.replaceAll('\\', '/').replace(/\/+$/, '');
-  return /^[A-Za-z]:(?:\/|$)/.test(slashed) ? slashed.toLowerCase() : slashed;
-}
-
-/**
- * @param {string} one
- * @param {string} other
- * @returns {boolean} — whether both lead to one file, whichever slashes and case they are written with
- */
-export function samePath(one, other) {
-  return plain(one) === plain(other);
-}
-
-/**
- * @param {string} folder
- * @param {string} path
- * @returns {boolean} — whether the path is in the folder, at any depth, or is the folder itself
- */
-export function holdsPath(folder, path) {
-  return `${plain(path)}/`.startsWith(`${plain(folder)}/`);
 }
 
 /**
