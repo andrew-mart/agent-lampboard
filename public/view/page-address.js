@@ -20,6 +20,11 @@ export function isHomeScreenApp() {
   return 'standalone' in navigator && navigator.standalone === true;
 }
 
+/** Whether the page runs as an app, in a window of its own: from such a home screen, or installed by another browser. */
+export function runsAsApp() {
+  return isHomeScreenApp() || matchMedia('(display-mode: standalone)').matches;
+}
+
 /**
  * @param {object} parts
  * @param {Pick<Window, 'document' | 'location' | 'addEventListener'>} parts.page

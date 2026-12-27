@@ -42,7 +42,7 @@ import { keepPageToOpen, openOfflineStore } from './view/offline-store.js';
 import { createOtherComputers } from './view/other-computers.js';
 import { createOutlines } from './view/outline-view.js';
 import { createOverlays } from './view/overlays.js';
-import { createPageAddress, isHomeScreenApp } from './view/page-address.js';
+import { createPageAddress, isHomeScreenApp, runsAsApp } from './view/page-address.js';
 import { createPageState } from './view/page-state.js';
 import { createPathOpener } from './view/path-opener.js';
 import { createPhrases } from './view/phrase-bar.js';
@@ -84,8 +84,7 @@ const usageEveryMs = 60_000;
 const layout = byId('layout', HTMLElement);
 const main = byId('main', HTMLElement);
 const isFromHomeScreen = isHomeScreenApp();
-/** The page runs as an app, in a window of its own. */
-const isApp = isFromHomeScreen || matchMedia('(display-mode: standalone)').matches;
+const isApp = runsAsApp();
 /** What is open over the page, and in what order: Escape closes the one opened last. */
 const overlays = createOverlays();
 /** Of the view. One that resizes the feed keeps the reader at the message they were at. */
@@ -254,7 +253,7 @@ const boxes = createPromptBoxes({
 /** Those sent most, over whichever box is shown. */
 const phrases = createPhrases(settings);
 const voices = createVoiceDock(
-  (id) => whereItRuns({ kind: 'session', id }, state.now().layout) ?? `Codex · ${id.slice(0, 8)}`,
+  (id) => whereItRuns({ kind: 'session', id }, state.now().layout),
   (calls) => state.change({ calls }),
 );
 const rewindDialog = createRewindDialog({
