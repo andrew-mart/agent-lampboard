@@ -34,7 +34,7 @@ function editing(files, { tools = 'code', isSlow = false } = {}) {
   const madeIn = [];
   /** @type {Map<string, { text: string, version: number }>} */
   const disk = new Map(Object.entries(files).map(([path, text]) => [path, { text, version: 1 }]));
-  /** @type {unknown[]} */
+  /** @type {{ body: { path: string, content: string, version: string }, headers: HeadersInit | undefined }[]} */
   const saves = [];
   /** @type {FakeEditor | undefined} */
   let editor;
@@ -211,7 +211,7 @@ test('fileEditor_Should_MakeProseAnewInNotesEditorSwitchedTo_KeepingWhatIsTypedA
   await untouched.settle();
 
   assert.deepEqual(
-    { switched, saved: typedInto.saves.map((one) => (one instanceof Object && 'body' in one ? one.body : one)), untouched: { text: untouched.editor()?.text, status: untouched.status(), isToSave: isToSave(untouched) } },
+    { switched, saved: typedInto.saves.map(({ body }) => body), untouched: { text: untouched.editor()?.text, status: untouched.status(), isToSave: isToSave(untouched) } },
     {
       switched: { madeIn: ['live', 'blocks'], firstLetGo: true, text: '* one\n* two\n', status: 'Unsaved changes' },
       saved: [{ path: 'D:/dev/shop/plan.md', content: '* one\n* two\n', version: 'v1' }],
@@ -235,27 +235,28 @@ test('Typed back to what the file says, a text has nothing to save once the typi
 });
 
 // Each save goes over the version of the file that the one before it made: sent before that is known, it would be refused
-test('Saved again before the viewer has answered, a file is written once that save is over, with what is typed by then', async () => {
+test('Saved again before the viewer has answered, a file is written as it was at the press once that save is over, not with what is typed since', async () => {
   const path = 'D:/dev/shop/limits.ts';
   const page = editing({ [path]: 'one' });
   await page.files.open({ path, line: undefined, endLine: undefined });
-  /** @param {string} text */
-  const save = async (text) => {
+  /** @param {string} text @param {string} since — what is typed after the press */
+  const save = async (text, since) => {
     page.editor()?.typed(text);
     page.press('Save');
+    page.editor()?.typed(since);
     await page.settle();
-    return page.saves.length;
   };
 
   const letFirst = page.hold('writes');
-  const sent = [await save('one, two'), await save('one, two, three')];
+  await save('one, two', 'one, two, th');
+  await save('one, two, three', 'one, two, three, fo');
   const letSecond = page.hold('writes');
   await letFirst();
-  sent.push(await save('one, two, three, four'));
+  await save('one, two, three, four', 'one, two, three, four, fi');
   await letSecond();
 
-  assert.deepEqual([sent, page.saves.length, page.disk.get(path)?.text], [[1, 1, 2], 3, 'one, two, three, four']);
-  assert.deepEqual([page.status(), page.files.element.querySelector('.code-edit-note')?.textContent], ['Saved', '']);
+  assert.deepEqual(page.saves.map(({ body }) => body.content), ['one, two', 'one, two, three', 'one, two, three, four']);
+  assert.deepEqual([page.files.text(), page.status(), isToSave(page), page.says()], ['one, two, three, four, fi', 'Unsaved changes', true, '']);
 });
 
 test('A file saved and left is read anew as it is opened again', async () => {

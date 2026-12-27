@@ -227,14 +227,18 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     if (editing?.words.editor()?.tools === 'prose') await edit(editing, undefined);
   };
 
-  /** The file in the editor saved, once what was sent of it before is answered: each save goes over the version of the last. */
+  /**
+   * The file in the editor saved as it is now, once what was sent of it before is answered: each save goes over the version of
+   * the last. What is typed meanwhile nobody has asked to save.
+   */
   const saveNow = async () => {
     const file = editing;
     if (file === undefined) return;
+    const content = file.words.now();
     const before = file.saving;
     const saving = (async () => {
       await before;
-      await write(file);
+      await write(file, content);
     })();
     file.saving = saving;
     await saving;
@@ -242,9 +246,8 @@ export function createFileEditor({ makeEditor, onName, notesEngine }) {
     file.saving = undefined;
     letGoOnceSaved(file);
   };
-  /** @param {FileEdited} file */
-  const write = async (file) => {
-    const content = file.words.now();
+  /** @param {FileEdited} file @param {string} content */
+  const write = async (file, content) => {
     if (content === file.saved) return;
     if (file === editing) {
       clearTimeout(comparing);
